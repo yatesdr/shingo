@@ -134,6 +134,7 @@ func (e *Engine) sendSwap(node *processes.Node, quantity int64, swap *SwapDispat
 	if err != nil {
 		return nil, err
 	}
+	e.buttonSent(requestsAt(node.CoreNodeName))
 	var orderBID *int64
 	if orderB != nil {
 		orderBID = &orderB.ID

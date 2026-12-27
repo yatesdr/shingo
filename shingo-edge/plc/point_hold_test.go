@@ -6,7 +6,7 @@ import (
 )
 
 // TestPoll_AHeldPointCountsItsStrokesWhenLetGo: while the engine holds a
-// point (a re-point's catch-up waiting for the new slot's part identity) its
+// counter's tag (a re-point's catch-up waiting for the new slot's part identity) its
 // passes write nothing — no row, no delta, its count where it stood — and the
 // first pass after it lets go counts every stroke since, in one row, past the
 // jump threshold too (a jump is counted like any delta).
@@ -23,8 +23,8 @@ func TestPoll_AHeldPointCountsItsStrokesWhenLetGo(t *testing.T) {
 	if got := em.emitted(); len(got) != 0 {
 		t.Fatalf("emitted while held = %+v, want nothing", got)
 	}
-	if rp := r.rp(); rp.LastCount != 0 {
-		t.Fatalf("the held point's count = %d, want 0 where it stood", rp.LastCount)
+	if made := r.made(); made.LastCount != 0 {
+		t.Fatalf("the held counter's count = %d, want 0 where it stood", made.LastCount)
 	}
 
 	held.Store(false)

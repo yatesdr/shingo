@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 
 	"shingo/protocol"
@@ -25,17 +24,12 @@ func (d *Dispatcher) recordCartsForPlan(order *orders.Order, plan []resolvedStep
 	if bin == nil {
 		return nil
 	}
-	j, err := json.Marshal(plan)
-	if err != nil {
-		return fmt.Errorf("order %d: marshal its plan for its carts: %w", order.ID, err)
-	}
-	planned := *order
-	planned.StepsJSON = string(j)
-	pick := domain.FirstPickup(domain.OrderPlan(&planned))
+	planned := onPlan(order, plan)
+	pick := domain.FirstPickup(domain.OrderPlan(planned))
 	if pick < 0 {
 		pick = domain.InHand
 	}
-	rows := orders.CartRows(&planned, map[int]int64{pick: *bin})
+	rows := orders.CartRows(planned, map[int]int64{pick: *bin})
 	if sameCarts(order.Carts, rows) {
 		return nil
 	}
@@ -131,6 +125,16 @@ func materialCart(order *orders.Order) *int64 {
 	}
 	b := finals[0].BinID
 	return &b
+}
+
+// onPlan is a copy of the order that carries steps as its plan, for a reader of the
+// order's plan asked of one not written yet.
+func onPlan(order *orders.Order, steps []resolvedStep) *orders.Order {
+	planned := *order
+	if j, err := json.Marshal(steps); err == nil {
+		planned.StepsJSON = string(j)
+	}
+	return &planned
 }
 
 // cartLiftedAt is the cart the order lifts at node (its row whose pick step is

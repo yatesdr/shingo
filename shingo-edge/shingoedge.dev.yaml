@@ -53,7 +53,7 @@ sim:
   # and compose hands the SAME instant to core and every edge as SHINGO_SIM_ANCHOR,
   # read identically by clock.ResolveAnchor. The lockstep this pair existed to hold
   # is kept; the origin is current. See shingocore.dev.yaml for the full note.
-  # plc_name/tag_name MUST exactly match the reporting_points the seed tool
+  # plc_name/tag_name MUST exactly match the production counters the seed tool
   # creates. This list is the source of truth for those names.
   # Rate parity (the anti-starvation core): each press feeds exactly one weld, so press
   # rate = weld rate = 6/min (10s tick, 1 uop/tick). The supermarket is pure decoupling
@@ -204,7 +204,7 @@ sim:
       line_depth: 16
       identity_tag: MES_WELD_6.CATID_01
     # The Kanban rig's two cells (plants/master.yaml [kanban], whose intro has the arithmetic).
-    # Nothing reports these counters under any other plant: a tick with no reporting point
+    # Nothing reports these counters under any other plant: a tick with no production counter
     # counts nothing. The plc_name is the process name, which is how simcalc keys its rates.
     - plc_name: KP-PRESS
       tag_name: KP-PRESS_COUNTER

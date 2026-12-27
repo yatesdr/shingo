@@ -80,6 +80,10 @@
 
       <div class="cs-note" id="cs-note">{{if .Health.Reasons}}{{index .Health.Reasons 0}}{{end}}</div>
     </div>
+    <!-- A line for each station whose log Core could not take whole, and the
+         door to its row on the Edges page. The page's script writes them, at load
+         and at each poll (renderStationLogs). -->
+    <ul class="cs-anomalies" id="cs-logs" hidden></ul>
     {{with .CountAnomalies}}
     <ul class="cs-anomalies">
       {{range .}}<li><code>{{.Bin}}</code> <span class="text-muted-xs">{{.Payload}}</span> at {{.Seat}} &mdash; {{.Class}}: Edge <b>{{.Edge}}</b>{{with .EdgeParts}} <span class="text-muted-xs">{{.}}</span>{{end}}, Core <b>{{.Core}}</b>{{with .CoreParts}} <span class="text-muted-xs">{{.}}</span>{{end}} <span class="text-muted-xs">{{.Station}}, open {{.Open}}</span></li>{{end}}

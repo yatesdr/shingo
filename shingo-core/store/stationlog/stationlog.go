@@ -1,22 +1,20 @@
 // Package stationlog is Core's copy of each station's Edge log: the page apply
 // (ApplyPage), which stores a page's rows in station_log above the station's
 // applied row (station_log_applied) and sets aside in station_log_exceptions
-// the rows it cannot store, with each cart-moving row judged (whoseParts) and its
-// verdict stored, and each draw above the station's cutover row counted into
-// its cart (countDraws) and each person's count declared at its row
-// (declarePersons). No threshold is checked here.
+// the rows it cannot store or count (aside.go), with each cart-moving row
+// judged (whoseParts) and its verdict stored, and each draw above the station's
+// cutover row counted into its cart (countDraws), each person's count declared
+// at its row (declarePersons) and each act opened at its own (acts.go). No
+// threshold is checked here.
 package stationlog
 
 import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"shingo/protocol"
 	"shingocore/store/internal/helpers"
@@ -29,15 +27,6 @@ type Row struct {
 	Kind string
 	Body []byte
 	Raw  []byte
-}
-
-// Aside is a row the apply sets aside: its place in the page, the kind it
-// named ("" when the row could not be read), the bytes received, and why.
-type Aside struct {
-	ID     int64
-	Kind   string
-	Raw    []byte
-	Reason string
 }
 
 // Page is a log page as the apply takes it (DecodePage): the station, the era,
@@ -73,7 +62,7 @@ func DecodePage(station string, p protocol.LogPage) Page {
 		id := p.First + int64(i)
 		row, reason := decodeRow(id, raw)
 		if reason != "" {
-			out.Aside = append(out.Aside, Aside{ID: id, Kind: row.Kind, Raw: raw, Reason: reason})
+			out.Aside = append(out.Aside, Aside{Era: p.Era, ID: id, Kind: row.Kind, Raw: raw, Reason: reason})
 			continue
 		}
 		out.Rows = append(out.Rows, Row{ID: id, Kind: row.Kind, Body: row.Body, Raw: raw})
@@ -151,11 +140,13 @@ type Result struct {
 // then the page judged in its era (pageEra), the station's own or one Core
 // holds open; a page it cannot take there (judge) writes nothing. A live page
 // is applied from the applied row plus one (Page.above): rows into station_log
-// in id order, set-aside rows into station_log_exceptions, cart-moving rows
-// judged and counted (judgeAndCount), and the era's applied row moved to its
-// last id (setApplied); a history era's page is stored by key. A row Postgres
-// refuses as data (SQLSTATE class 22) is set aside and the page applied again
-// row by row. beforeCommit runs last; its error rolls back.
+// in id order, cart-moving rows judged and counted (judgeAndCount), set-aside
+// rows into station_log_exceptions, and the era's applied row moved to its
+// last id (setApplied); a history era's page is stored by key. A row at fault
+// as it is stored, judged or counted is set aside by applying the page again
+// without it (rowSteps); a page that cannot store a row its log cannot go on
+// without fails (Page.holds). A panic is returned as an error. beforeCommit
+// runs last; its error rolls back.
 // PIN: TestApplyPage_ARepeatedPageIsANoOp
 // PIN: TestApplyPage_APageNotAtAppliedPlusOneIsRefusedAndWritesNothing
 // PIN: TestApplyPage_APageOverlappingTheAppliedRowAppliesFromItsNewRows
@@ -168,25 +159,29 @@ func ApplyPage(db *sql.DB, p Page, beforeCommit func(*sql.Tx) error) (Result, er
 	if p.Len() == 0 {
 		return Result{Outcome: Empty}, nil
 	}
-	res, err := applyOnce(db, p, false, beforeCommit)
-	if errors.Is(err, errDataRefused) {
-		return applyOnce(db, p, true, beforeCommit)
+	s := &rowSteps{station: p.Station, out: map[verdictKey]leftOut{}}
+	for {
+		var res Result
+		err := recovered(p.Station, func() (err error) {
+			res, err = applyOnce(db, p, s, beforeCommit)
+			return err
+		})
+		if !s.again {
+			return res, err
+		}
+		s.byRow, s.again = true, false
 	}
-	return res, err
 }
 
-// errDataRefused is the batch insert refused as data: the page is applied
-// again row by row.
-var errDataRefused = errors.New("a row was refused as data")
-
-// applyOnce is one transaction of ApplyPage; byRow inserts each row under its
-// own savepoint and sets aside the ones Postgres refuses as data.
-func applyOnce(db *sql.DB, p Page, byRow bool, beforeCommit func(*sql.Tx) error) (Result, error) {
+// applyOnce is one pass of ApplyPage, one transaction: p less the rows s has
+// left out. A pass that meets a row at fault (s.again) commits nothing.
+func applyOnce(db *sql.DB, p Page, s *rowSteps, beforeCommit func(*sql.Tx) error) (Result, error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return Result{}, fmt.Errorf("begin the page: %w", err)
 	}
 	defer tx.Rollback()
+	s.tx = tx
 	a, err := helpers.LockStationForApplyTx(tx, p.Station)
 	if err != nil {
 		return Result{}, err
@@ -205,18 +200,14 @@ func applyOnce(db *sql.DB, p Page, byRow bool, beforeCommit func(*sql.Tx) error)
 	if out == Stored {
 		p = p.above(at.Applied)
 	}
-	aside := p.Aside
-	var stored []int64
-	if byRow {
-		var refused []Aside
-		if stored, refused, err = insertRowByRow(tx, p); err != nil {
-			return Result{}, err
+	for _, r := range p.Aside {
+		if p.holds(r.ID, r.Kind) {
+			return Result{}, fmt.Errorf("station %s's row %d/%d, which its log cannot go on without: %s", p.Station, r.Era,
+				r.ID, r.Reason)
 		}
-		aside = append(append([]Aside(nil), aside...), refused...)
-	} else if stored, err = insertRows(tx, p.Station, p.Era, p.Rows); err != nil {
-		return Result{}, err
 	}
-	if err := insertAside(tx, p.Station, p.Era, aside); err != nil {
+	stored, err := s.store(p)
+	if err != nil {
 		return Result{}, err
 	}
 	var (
@@ -225,13 +216,20 @@ func applyOnce(db *sql.DB, p Page, byRow bool, beforeCommit func(*sql.Tx) error)
 	)
 	if out == Stored {
 		last := p.First + int64(p.Len()) - 1
-		if cut, counted, err = judgeAndCount(tx, at, p, last, stored); err != nil {
+		if cut, counted, err = judgeAndCount(tx, at, p, last, stored, s); err != nil {
 			return Result{}, err
 		}
 		at.Applied = last
 		if err := setApplied(tx, a, at); err != nil {
 			return Result{}, err
 		}
+	}
+	if s.again {
+		return Result{}, nil
+	}
+	aside, err := s.setAside(p)
+	if err != nil {
+		return Result{}, err
 	}
 	if beforeCommit != nil {
 		if err := beforeCommit(tx); err != nil {
@@ -251,12 +249,15 @@ func applyOnce(db *sql.DB, p Page, byRow bool, beforeCommit func(*sql.Tx) error)
 // rows (judgeRows), after marking the ones that are a counter's first count
 // since the station's era closed (markFirstSinceClose), then counts into
 // their carts the verdicts of the rows and of the waits they settled standing
-// (countDraws), then declares each person's count among them (declarePersons),
-// then folds each placed count's cart (recountPlaced). It returns the cutover
-// row taken and every change to a cart's count, the carry's first.
-func judgeAndCount(tx *sql.Tx, at helpers.StationApplied, p Page, last int64, stored []int64) (*Cutover, []Counted, error) {
+// (countDraws), then declares each person's count among them (declarePersons)
+// and opens each act (openActs), then folds each placed count's cart
+// (recountPlaced). It returns the cutover row taken and every change to a cart's
+// count, the carry's first. The rows s has left out are judged, counted and
+// opened by none of these, and read by the rest.
+func judgeAndCount(tx *sql.Tx, at helpers.StationApplied, p Page, last int64, stored []int64,
+	s *rowSteps) (*Cutover, []Counted, error) {
 	rows := storedRows(p.Rows, stored)
-	cut, counted, err := applyCutover(tx, p.Station, p.Era, rows, p.Effects)
+	cut, counted, err := applyCutover(tx, p.Station, p.Era, rows, p.Effects, s)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -272,7 +273,8 @@ func judgeAndCount(tx *sql.Tx, at helpers.StationApplied, p Page, last int64, st
 	if err != nil {
 		return nil, nil, err
 	}
-	stood, err := judgeRows(tx, at, p.Era, last, rows, marked, p.Absorbed)
+	counting := s.counting(p.Era, rows)
+	stood, err := judgeRows(tx, at, p.Era, last, counting, marked, p.Absorbed, s)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -280,12 +282,15 @@ func judgeAndCount(tx *sql.Tx, at helpers.StationApplied, p Page, last int64, st
 	for _, id := range stored {
 		keys = append(keys, verdictKey{era: p.Era, id: id})
 	}
-	drawn, err := countDraws(tx, p.Station, append(keys, stood...), p.Effects)
+	drawn, err := countDraws(tx, p.Station, append(keys, stood...), p.Effects, s)
 	if err != nil {
 		return nil, nil, err
 	}
-	persons, err := declarePersons(tx, p.Station, p.Era, rows, p.Persons)
+	persons, err := declarePersons(tx, p.Station, p.Era, counting, p.Persons, s)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := openActs(tx, p.Station, p.Era, counting, s); err != nil {
 		return nil, nil, err
 	}
 	recounted, err := recountPlaced(tx, p.Station, p.Era, last, placed)
@@ -344,8 +349,7 @@ func (p Page) above(applied int64) Page {
 }
 
 // insertRows is the rows in one statement, in id order, and the ids it
-// stored; a repeat of a row Core holds is skipped by key. Refused as data, it
-// returns errDataRefused.
+// stored; a repeat of a row Core holds is skipped by key.
 func insertRows(tx *sql.Tx, station string, era int64, rows []Row) ([]int64, error) {
 	if len(rows) == 0 {
 		return nil, nil
@@ -362,9 +366,6 @@ func insertRows(tx *sql.Tx, station string, era int64, rows []Row) ([]int64, err
 	var stored []int64
 	if err == nil {
 		stored, err = sortedIDs(rs)
-	}
-	if isDataError(err) {
-		return nil, errDataRefused
 	}
 	if err != nil {
 		return nil, fmt.Errorf("store station %s's rows: %w", station, err)
@@ -387,67 +388,11 @@ func sortedIDs(rs *sql.Rows) ([]int64, error) {
 	return ids, rs.Err()
 }
 
-// insertRowByRow stores each row under its own savepoint and returns the ids
-// it stored and the rows Postgres refused as data, set aside with its error.
-func insertRowByRow(tx *sql.Tx, p Page) ([]int64, []Aside, error) {
-	var stored []int64
-	var refused []Aside
-	for _, r := range p.Rows {
-		if _, err := tx.Exec(`SAVEPOINT station_log_row`); err != nil {
-			return nil, nil, fmt.Errorf("store station %s's row %d: %w", p.Station, r.ID, err)
-		}
-		res, err := tx.Exec(`INSERT INTO station_log (station_uid, era, id, kind, body) VALUES ($1, $2, $3, $4, $5::text::jsonb)
-			ON CONFLICT (station_uid, era, id) DO NOTHING`, p.Station, p.Era, r.ID, r.Kind, string(r.Body))
-		if isDataError(err) {
-			if _, rerr := tx.Exec(`ROLLBACK TO SAVEPOINT station_log_row`); rerr != nil {
-				return nil, nil, fmt.Errorf("store station %s's row %d: %w", p.Station, r.ID, rerr)
-			}
-			refused = append(refused, Aside{ID: r.ID, Kind: r.Kind, Raw: r.Raw, Reason: "Postgres refused the body: " + err.Error()})
-			continue
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("store station %s's row %d: %w", p.Station, r.ID, err)
-		}
-		if n, err := res.RowsAffected(); err == nil && n == 1 {
-			stored = append(stored, r.ID)
-		}
-	}
-	return stored, refused, nil
-}
-
-// insertAside is the set-aside rows in one statement; a repeat is skipped by
-// key.
-func insertAside(tx *sql.Tx, station string, era int64, aside []Aside) error {
-	if len(aside) == 0 {
-		return nil
-	}
-	ids, kinds, raws, reasons := make([]int64, len(aside)), make([]string, len(aside)), make([][]byte, len(aside)),
-		make([]string, len(aside))
-	for i, a := range aside {
-		ids[i], kinds[i], raws[i], reasons[i] = a.ID, a.Kind, a.Raw, a.Reason
-	}
-	if _, err := tx.Exec(`INSERT INTO station_log_exceptions (station_uid, era, id, kind, raw, reason)
-		SELECT $1, $2, r.id, r.kind, r.raw, r.reason
-		  FROM unnest($3::bigint[], $4::text[], $5::bytea[], $6::text[]) AS r(id, kind, raw, reason)
-		 ORDER BY r.id
-		ON CONFLICT (station_uid, era, id) DO NOTHING`, station, era, ids, kinds, raws, reasons); err != nil {
-		return fmt.Errorf("set aside station %s's rows: %w", station, err)
-	}
-	return nil
-}
-
-// isDataError reports a Postgres data exception (SQLSTATE class 22): the
-// value refused, not the connection or the transaction.
-func isDataError(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && len(pgErr.Code) == 5 && pgErr.Code[:2] == "22"
-}
-
-// PurgeOld deletes the log rows and the set-aside rows Core stored before
-// keepDays ago, but the rows a seat's closed cart is read from (HoldsClosed),
+// PurgeOld deletes the log rows, the set-aside rows and the acts Core stored
+// before keepDays ago, but the rows a seat's closed cart is read from (HoldsClosed),
 // however old: the seat's latest cart row while it holds a cart closed, and
 // the RELEASE that closed that cart; and every cutover row, where its
-// station's count from the log starts (countDraws). Two statements.
+// station's count from the log starts (countDraws). Three statements.
 // PIN: TestStationLog_PurgeKeepsTheLastDays, TestSeatRepair_AClosedCartOutlivesTheCopysPurge
 // PIN: TestCount_TheCutoverRowOutlivesThePurge
 func PurgeOld(db *sql.DB, keepDays int, now time.Time) (int64, error) {
@@ -470,6 +415,7 @@ func PurgeOld(db *sql.DB, keepDays int, now time.Time) (int64, error) {
 		DELETE FROM station_log d WHERE d.applied_at < $1 AND d.kind <> '` + KindCutover + `'
 		   AND NOT EXISTS (SELECT 1 FROM held h WHERE h.station_uid = d.station_uid AND h.era = d.era AND h.id = d.id)`,
 		`DELETE FROM station_log_exceptions WHERE set_aside_at < $1`,
+		`DELETE FROM station_acts WHERE COALESCE(stored_at, listed_at) < $1`,
 	} {
 		res, err := db.Exec(q, cutoff)
 		if err != nil {

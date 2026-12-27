@@ -122,9 +122,9 @@ func TestRegression_PartialBackTicksAttributeToReleasedBin(t *testing.T) {
 	// Phase 1: 2 ticks during the pickup window — both must attribute
 	// to the released bin.
 	for i := 0; i < 2; i++ {
-		eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 4,
-		}})
+		})
 	}
 	for _, c := range sink.binCalls {
 		if c.BinID != binID {
@@ -142,9 +142,9 @@ func TestRegression_PartialBackTicksAttributeToReleasedBin(t *testing.T) {
 	// A tick after pickup: the seat's active_bin_id is clear, so binAtNode
 	// returns 0 and no bin delta fires. No further call against the released
 	// bin.
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 3,
-	}})
+	})
 
 	postCalls := len(sink.binCalls) - preCalls
 	for _, c := range sink.binCalls[preCalls:] {
@@ -233,9 +233,9 @@ func TestRegression_TwoRobotSupplyLegSupermarketPickupDoesNotFreezeCache(t *test
 	// Assertion 2 (the symptom): a PLC tick after the supermarket pickup
 	// still decrements remaining_uop_cached. Pre-fix the cache would
 	// have stayed at 95 because active_bin_id had been nulled.
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 3,
-	}})
+	})
 
 	afterRt, errRt := db.GetProcessNodeRuntime(nodeID)
 	after := testutil.Must(t, afterRt, errRt, "load node runtime")
@@ -313,9 +313,9 @@ func TestRegression_AbortedEvacPickupClearsActiveBinByIdentity(t *testing.T) {
 	// bin. The pickup zeroed the count with the departure (it was the departed
 	// bin's), so the held tick lands in pending and the cached count stays 0.
 	// Pre-fix the count would have drained from 60 against a bin that was gone.
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 5,
-	}})
+	})
 	afterRt, errRt := db.GetProcessNodeRuntime(nodeID)
 	after := testutil.Must(t, afterRt, errRt, "load node runtime")
 	if after.RemainingUOPCached != 0 {

@@ -156,9 +156,11 @@ func (m *Manager) CreateMoveOrderForBinServing(press string, processNodeID *int6
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, true, true, namedBin{SeenBin: bin}, press, origin)
 }
 
-// SeenBin is the bin an order is for, as the person who pressed saw it: Core's id
-// for it (0 names none), the load it held (0 names none) and, for a release, when
-// the hold on it was put on (protocol.OrderRequest.BinID, Epoch, HoldAt).
+// SeenBin is the bin a press was made on, as the page drew it when the person
+// opened the button: Core's id for it (0 where it drew none), which load of it
+// (bins.delta_epoch, 0 names none) and, for a bin on hold, when the hold went on.
+// A press and an order name it whatever stands there by now, and Core refuses one
+// that has gone, or been loaded, emptied or held anew since.
 type SeenBin struct {
 	ID, Epoch int64
 	HoldAt    *time.Time

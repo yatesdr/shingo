@@ -1,0 +1,263 @@
+== first reads
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=500 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 active_pull=1 updated_at=set
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=500 active_pull=1 updated_at=set
+seat    id=4 process_node_id=4 active_claim_id=10 active_bin_id=7004 remaining_uop_cached=500 active_pull=1 updated_at=set
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=100 last_poll_at=set enabled=1 warlink_managed=1
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=10 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=20 last_poll_at_2=set
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_count=30 last_poll_at=set
+== nothing moved
+== 3 made, 2 on hand 1, 1 at station 2
+log     10 reading {"catid":"1001","delta":3,"point":1,"process":1,"style":1,"value":103}
+log     11 draw {"after":{"cart":7001,"closed":false,"count":497,"held":0,"held_part":"","stopped":false},"cart":7001,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":500,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":3,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":3,"hold":0,"kind":"charged"},"reading":10,"rule":2,"seat":1,"told":null}
+log     12 draw {"after":{"cart":7002,"closed":false,"count":3,"held":0,"held_part":"","stopped":false},"cart":7002,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":0,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":3,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":3,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":10,"rule":2,"seat":2,"told":null}
+log     13 reading {"catid":"1001","counter":2,"delta":2,"process":1,"style":1,"value":12}
+log     14 draw {"after":{"cart":7003,"closed":false,"count":498,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":500,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":2,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":2,"hold":0,"kind":"charged"},"reading":13,"rule":2,"seat":3,"told":null}
+log     15 reading {"catid":"1001","counter":3,"delta":1,"process":1,"style":1,"value":31}
+log     16 draw {"after":{"cart":7004,"closed":false,"count":499,"held":0,"held_part":"","stopped":false},"cart":7004,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":500,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-2","out":{"charge":1,"hold":0,"kind":"charged"},"reading":15,"rule":2,"seat":4,"told":null}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=497 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=3 active_pull=1 updated_at=set
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=498 active_pull=1 updated_at=set
+seat    id=4 process_node_id=4 active_claim_id=10 active_bin_id=7004 remaining_uop_cached=499 active_pull=1 updated_at=set
+hour    id=1 made=3
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=103 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=10
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=12 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=20 last_poll_at_2=set deepest_run_out=3
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_count=31 last_poll_at=set deepest_run_out=3
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1001","kind":"today","delta":3,"new_count":103,"anomaly":""}
+page    counter-update {"counter_id":2,"process_id":1}
+page    counter-update {"counter_id":3,"process_id":1}
+== a click on each hand
+log     17 reading {"catid":"1001","counter":2,"delta":2,"process":1,"style":1,"value":13,"value2":21}
+log     18 draw {"after":{"cart":7003,"closed":false,"count":496,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":498,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":2,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":2,"hold":0,"kind":"charged"},"reading":17,"rule":2,"seat":3,"told":null}
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=496 active_pull=1 updated_at=set
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=13 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=21 last_poll_at_2=set deepest_run_out=3
+page    counter-update {"counter_id":2,"process_id":1}
+== 3 on hand 2 alone
+log     19 reading {"catid":"1001","counter":2,"delta":3,"process":1,"style":1,"value":0,"value2":24}
+log     20 draw {"after":{"cart":7003,"closed":false,"count":493,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":496,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":3,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":3,"hold":0,"kind":"charged"},"reading":19,"rule":2,"seat":3,"told":null}
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=493 active_pull=1 updated_at=set
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=13 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=24 last_poll_at_2=set deepest_run_out=3
+page    counter-update {"counter_id":2,"process_id":1}
+== every counter starts over: 2 made, 1 on hand 1, none at station 2
+log     21 reading {"anomaly":"reset","catid":"1001","delta":2,"point":1,"process":1,"style":1,"value":2}
+log     22 draw {"after":{"cart":7001,"closed":false,"count":495,"held":0,"held_part":"","stopped":false},"cart":7001,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":497,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":2,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":2,"hold":0,"kind":"charged"},"reading":21,"rule":2,"seat":1,"told":null}
+log     23 draw {"after":{"cart":7002,"closed":false,"count":5,"held":0,"held_part":"","stopped":false},"cart":7002,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":3,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":2,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":2,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":21,"rule":2,"seat":2,"told":null}
+log     24 reading {"anomaly":"reset","catid":"1001","counter":2,"delta":1,"process":1,"style":1,"value":1}
+log     25 draw {"after":{"cart":7003,"closed":false,"count":492,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":493,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":1,"hold":0,"kind":"charged"},"reading":24,"rule":2,"seat":3,"told":null}
+log     26 reading {"anomaly":"reset","counter":3,"delta":0,"process":1,"style":0,"value":0}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=495 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=5 active_pull=1 updated_at=set
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=492 active_pull=1 updated_at=set
+hour    id=1 made=5
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=2 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=21
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=1 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=24 last_poll_at_2=set deepest_run_out=3
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_poll_at=set deepest_run_out=3
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1001","kind":"today","delta":2,"new_count":2,"anomaly":"reset"}
+page    counter-update {"counter_id":2,"process_id":1}
+== every counter jumps
+log     27 reading {"anomaly":"jump","catid":"1001","delta":40,"point":1,"process":1,"style":1,"value":42}
+log     28 draw {"after":{"cart":7001,"closed":false,"count":455,"held":0,"held_part":"","stopped":false},"cart":7001,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":495,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":40,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":40,"hold":0,"kind":"charged"},"reading":27,"rule":2,"seat":1,"told":null}
+log     29 draw {"after":{"cart":7002,"closed":false,"count":45,"held":0,"held_part":"","stopped":false},"cart":7002,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":5,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":40,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":40,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":27,"rule":2,"seat":2,"told":null}
+log     30 reading {"anomaly":"jump","catid":"1001","counter":2,"delta":30,"process":1,"style":1,"value":31}
+log     31 draw {"after":{"cart":7003,"closed":false,"count":462,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":492,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":30,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":30,"hold":0,"kind":"charged"},"reading":30,"rule":2,"seat":3,"told":null}
+log     32 reading {"anomaly":"jump","catid":"1001","counter":3,"delta":25,"process":1,"style":1,"value":25}
+log     33 draw {"after":{"cart":7004,"closed":false,"count":474,"held":0,"held_part":"","stopped":false},"cart":7004,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":499,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":25,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-2","out":{"charge":25,"hold":0,"kind":"charged"},"reading":32,"rule":2,"seat":4,"told":null}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=455 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=45 active_pull=1 updated_at=set
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=462 active_pull=1 updated_at=set
+seat    id=4 process_node_id=4 active_claim_id=10 active_bin_id=7004 remaining_uop_cached=474 active_pull=1 updated_at=set
+hour    id=1 made=45
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=42 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=27
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=31 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=24 last_poll_at_2=set deepest_run_out=40
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_count=25 last_poll_at=set deepest_run_out=42
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1001","kind":"today","delta":40,"new_count":42,"anomaly":"jump"}
+page    counter-update {"counter_id":2,"process_id":1}
+page    counter-update {"counter_id":3,"process_id":1}
+== the production counter, hand 2 and station 2 read no number
+== they read again: 5 made, 2 on hand 2, station 2 where it stood
+log     34 reading {"catch_up":"read_failed","catid":"1001","delta":5,"point":1,"process":1,"style":1,"value":47}
+log     35 draw {"after":{"cart":7001,"closed":false,"count":450,"held":0,"held_part":"","stopped":false},"cart":7001,"cart_before":7001,"catch_up":"read_failed","closed":false,"count_before":455,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":455,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":5,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":5,"hold":0,"kind":"charged"},"reading":34,"rule":2,"seat":1,"told":null}
+log     36 draw {"after":{"cart":7002,"closed":false,"count":50,"held":0,"held_part":"","stopped":false},"cart":7002,"cart_before":7002,"catch_up":"read_failed","closed":false,"count_before":45,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":45,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":5,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":5,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":34,"rule":2,"seat":2,"told":null}
+log     37 reading {"catch_up":"read_failed","catid":"1001","counter":2,"delta":2,"process":1,"style":1,"value":0,"value2":26}
+log     38 draw {"after":{"cart":7003,"closed":false,"count":460,"held":0,"held_part":"","stopped":false},"cart":7003,"cart_before":7003,"catch_up":"read_failed","closed":false,"count_before":462,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":462,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":2,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":2,"hold":0,"kind":"charged"},"reading":37,"rule":2,"seat":3,"told":null}
+log     39 reading {"catch_up":"read_failed","counter":3,"delta":0,"process":1,"style":0,"value":25}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=450 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=50 active_pull=1 updated_at=set
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=460 active_pull=1 updated_at=set
+hour    id=1 made=50
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=47 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=34
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=31 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=26 last_poll_at_2=set deepest_run_out=40
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1001","kind":"today","delta":5,"new_count":47,"anomaly":""}
+page    counter-update {"counter_id":2,"process_id":1}
+== a restart: 3 made and 2 on hand 1 meanwhile, hand 2 not there, the second PLC not connected
+log     41 reading {"catch_up":"start","catid":"1001","delta":3,"point":1,"process":1,"style":1,"value":50}
+log     42 draw {"after":{"cart":7001,"closed":false,"count":447,"held":0,"held_part":"","stopped":false},"cart":7001,"cart_before":7001,"catch_up":"start","closed":false,"count_before":450,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":450,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":3,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":3,"hold":0,"kind":"charged"},"reading":41,"rule":2,"seat":1,"told":null}
+log     43 draw {"after":{"cart":7002,"closed":false,"count":53,"held":0,"held_part":"","stopped":false},"cart":7002,"cart_before":7002,"catch_up":"start","closed":false,"count_before":50,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":50,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":3,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":3,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":41,"rule":2,"seat":2,"told":null}
+log     44 reading {"catch_up":"start","catid":"1001","counter":2,"delta":2,"process":1,"style":1,"value":33}
+log     45 draw {"after":{"cart":7003,"closed":false,"count":458,"held":0,"held_part":"","stopped":false},"cart":7003,"cart_before":7003,"catch_up":"start","closed":false,"count_before":460,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":460,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":2,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":2,"hold":0,"kind":"charged"},"reading":44,"rule":2,"seat":3,"told":null}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=447 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=53 active_pull=1 updated_at=set
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=458 active_pull=1 updated_at=set
+hour    id=1 made=53
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=50 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=41
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=33 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=26 last_poll_at_2=set deepest_run_out=40
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1001","kind":"today","delta":3,"new_count":50,"anomaly":""}
+page    counter-update {"counter_id":2,"process_id":1}
+== hand 2 and the second PLC are back, 1 and 4 on
+log     46 reading {"catch_up":"start","catid":"1001","counter":2,"delta":1,"process":1,"style":1,"value":0,"value2":27}
+log     47 draw {"after":{"cart":7003,"closed":false,"count":457,"held":0,"held_part":"","stopped":false},"cart":7003,"cart_before":7003,"catch_up":"start","closed":false,"count_before":460,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":458,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":1,"hold":0,"kind":"charged"},"reading":46,"rule":2,"seat":3,"told":null}
+log     48 reading {"catch_up":"start","catid":"1001","counter":3,"delta":4,"process":1,"style":1,"value":29}
+log     49 draw {"after":{"cart":7004,"closed":false,"count":470,"held":0,"held_part":"","stopped":false},"cart":7004,"cart_before":7004,"catch_up":"start","closed":false,"count_before":474,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":474,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":4,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-2","out":{"charge":4,"hold":0,"kind":"charged"},"reading":48,"rule":2,"seat":4,"told":null}
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=457 active_pull=1 updated_at=set
+seat    id=4 process_node_id=4 active_claim_id=10 active_bin_id=7004 remaining_uop_cached=470 active_pull=1 updated_at=set
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=33 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=27 last_poll_at_2=set deepest_run_out=40
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_count=29 last_poll_at=set deepest_run_out=42
+page    counter-update {"counter_id":2,"process_id":1}
+page    counter-update {"counter_id":3,"process_id":1}
+== a stroke each on C's part, off the plan
+log     50 reading {"catid":"1003","delta":1,"point":1,"process":1,"style":3,"value":51}
+log     51 draw {"after":{"cart":7001,"closed":false,"count":447,"held":0,"held_part":"","stopped":false},"cart":7001,"closed":false,"gen":0,"in":{"allowed_parts":["PART-C"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":447,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-C","parts":1,"plc_part":"other","role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"hold":0,"kind":"wrong_part","ledger":1},"reading":50,"rule":2,"seat":1,"told":null}
+log     52 draw {"after":{"cart":7002,"closed":false,"count":53,"held":0,"held_part":"","stopped":false},"cart":7002,"closed":false,"gen":0,"in":{"allowed_parts":["PART-C"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":53,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-C","parts":1,"plc_part":"other","role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"hold":0,"kind":"wrong_part","ledger":1},"reading":50,"rule":2,"seat":2,"told":null}
+log     53 reading {"catid":"1003","counter":2,"delta":1,"process":1,"style":3,"value":34}
+log     54 draw {"after":{"cart":7003,"closed":false,"count":457,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-C"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":457,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-C","parts":1,"plc_part":"other","role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"hold":0,"kind":"wrong_part","ledger":1},"reading":53,"rule":2,"seat":3,"told":null}
+log     55 reading {"catid":"1003","counter":3,"delta":1,"process":1,"style":3,"value":30}
+log     56 draw {"after":{"cart":7004,"closed":false,"count":470,"held":0,"held_part":"","stopped":false},"cart":7004,"closed":false,"gen":0,"in":{"allowed_parts":["PART-C"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":470,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-C","parts":1,"plc_part":"other","role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-2","out":{"hold":0,"kind":"wrong_part","ledger":1},"reading":55,"rule":2,"seat":4,"told":null}
+hour    id=3 made=1
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=51 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=50
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=34 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=27 last_poll_at_2=set deepest_run_out=40
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_count=30 last_poll_at=set deepest_run_out=42
+cutover hears off-plan 1003
+page    catid-mismatch {"process_id":1,"process_name":"LINE","plc_name":"plc","style_id":1,"style_name":"A","live_catid":"1003","expected_catid":"1001"}
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":3,"catid":"1003","kind":"off-plan","delta":1,"new_count":51,"anomaly":""}
+page    counter-update {"counter_id":2,"process_id":1}
+page    counter-update {"counter_id":3,"process_id":1}
+== a stroke each on a part no style runs: held
+log     57 reading {"catid":"1009","delta":1,"point":1,"process":1,"style":1,"value":52}
+log     58 draw {"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":false,"count":0,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":0,"part":"","parts":1,"plc_part":"unplaced","role":"","stopped":false,"strict":false,"tolerance_pct":0},"out":{"hold":0,"kind":"wrong_part","ledger":1},"reading":57,"rule":2,"seat":0}
+log     59 reading {"catid":"1009","counter":2,"delta":1,"process":1,"style":1,"value":35}
+log     60 draw {"after":{"cart":7003,"closed":false,"count":457,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":false,"count":0,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":0,"part":"","parts":1,"plc_part":"unplaced","role":"","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"hold":0,"kind":"wrong_part","ledger":1},"reading":59,"rule":2,"seat":3,"told":null}
+log     61 reading {"catid":"1009","counter":3,"delta":1,"process":1,"style":1,"value":31}
+log     62 draw {"after":{"cart":7004,"closed":false,"count":470,"held":0,"held_part":"","stopped":false},"cart":7004,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":false,"count":0,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":0,"part":"","parts":1,"plc_part":"unplaced","role":"","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-2","out":{"hold":0,"kind":"wrong_part","ledger":1},"reading":61,"rule":2,"seat":4,"told":null}
+hour    id=1 made=54
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=52 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=57
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=35 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=27 last_poll_at_2=set deepest_run_out=40
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_count=31 last_poll_at=set deepest_run_out=42
+cutover hears held 1009
+page    catid-mismatch {"process_id":1,"process_name":"LINE","plc_name":"plc","style_id":1,"style_name":"A","live_catid":"1009","expected_catid":"1001"}
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1009","kind":"held","delta":1,"new_count":52,"anomaly":""}
+page    counter-update {"counter_id":2,"process_id":1}
+page    counter-update {"counter_id":3,"process_id":1}
+== a changeover to B is open, a stroke each on A's part
+log     63 reading {"catid":"1001","delta":1,"point":1,"process":1,"style":1,"value":53}
+log     64 draw {"after":{"cart":7001,"closed":false,"count":446,"held":0,"held_part":"","stopped":false},"cart":7001,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":447,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":1,"hold":0,"kind":"charged"},"reading":63,"rule":2,"seat":1,"told":null}
+log     65 draw {"after":{"cart":7002,"closed":false,"count":54,"held":0,"held_part":"","stopped":false},"cart":7002,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":53,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":1,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":63,"rule":2,"seat":2,"told":null}
+log     66 reading {"catid":"1001","counter":2,"delta":1,"process":1,"style":1,"value":36}
+log     67 draw {"after":{"cart":7003,"closed":false,"count":456,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":457,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":1,"hold":0,"kind":"charged"},"reading":66,"rule":2,"seat":3,"told":null}
+log     68 reading {"catid":"1001","counter":3,"delta":1,"process":1,"style":1,"value":32}
+log     69 draw {"after":{"cart":7004,"closed":false,"count":469,"held":0,"held_part":"","stopped":false},"cart":7004,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":470,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-2","out":{"charge":1,"hold":0,"kind":"charged"},"reading":68,"rule":2,"seat":4,"told":null}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=446 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=54 active_pull=1 updated_at=set
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=456 active_pull=1 updated_at=set
+seat    id=4 process_node_id=4 active_claim_id=10 active_bin_id=7004 remaining_uop_cached=469 active_pull=1 updated_at=set
+hour    id=1 made=55
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=53 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=63
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=36 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=27 last_poll_at_2=set deepest_run_out=40
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_count=32 last_poll_at=set deepest_run_out=42
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1001","kind":"today","delta":1,"new_count":53,"anomaly":""}
+page    counter-update {"counter_id":2,"process_id":1}
+page    counter-update {"counter_id":3,"process_id":1}
+== B's part is at station 1 and not yet at the end of the line
+log     70 reading {"catid":"1002","counter":2,"delta":1,"process":1,"style":2,"value":37}
+log     71 draw {"after":{"cart":7003,"closed":false,"count":455,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-B"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":456,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-B","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":1,"hold":0,"kind":"charged"},"reading":70,"rule":2,"seat":3,"told":null}
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=455 active_pull=1 updated_at=set
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=37 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=27 last_poll_at_2=set deepest_run_out=40
+page    catid-mismatch {"process_id":1,"process_name":"LINE","plc_name":"plc","style_id":1,"style_name":"A","live_catid":"1002","expected_catid":"1001","changeover_to_style":"B"}
+page    counter-update {"counter_id":2,"process_id":1}
+== a stroke each on B's part, B not yet running
+log     72 reading {"catid":"1002","delta":1,"point":1,"process":1,"style":2,"value":54}
+log     73 draw {"after":{"cart":7001,"closed":false,"count":445,"held":0,"held_part":"","stopped":false},"cart":7001,"closed":false,"gen":0,"in":{"allowed_parts":["PART-B"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":446,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-B","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":1,"hold":0,"kind":"charged"},"reading":72,"rule":2,"seat":1,"told":null}
+log     74 draw {"after":{"cart":7002,"closed":false,"count":55,"held":0,"held_part":"","stopped":false},"cart":7002,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":54,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-B","parts":1,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":1,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":72,"rule":2,"seat":2,"told":null}
+log     75 reading {"catid":"1002","counter":2,"delta":1,"process":1,"style":2,"value":38}
+log     76 draw {"after":{"cart":7003,"closed":false,"count":454,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-B"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":455,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-B","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":1,"hold":0,"kind":"charged"},"reading":75,"rule":2,"seat":3,"told":null}
+log     77 reading {"catid":"1002","counter":3,"delta":1,"process":1,"style":2,"value":33}
+log     78 draw {"after":{"cart":7004,"closed":false,"count":468,"held":0,"held_part":"","stopped":false},"cart":7004,"closed":false,"gen":0,"in":{"allowed_parts":["PART-B"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":469,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-B","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-2","out":{"charge":1,"hold":0,"kind":"charged"},"reading":77,"rule":2,"seat":4,"told":null}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=445 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=55 active_pull=1 updated_at=set
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=454 active_pull=1 updated_at=set
+seat    id=4 process_node_id=4 active_claim_id=10 active_bin_id=7004 remaining_uop_cached=468 active_pull=1 updated_at=set
+hour    id=2 made=1
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=54 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=72
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=38 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=27 last_poll_at_2=set deepest_run_out=40
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_count=33 last_poll_at=set deepest_run_out=42
+cutover hears target 1002
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":2,"catid":"1002","kind":"target","delta":1,"new_count":54,"anomaly":""}
+page    counter-update {"counter_id":2,"process_id":1}
+page    counter-update {"counter_id":3,"process_id":1}
+== B runs, a stroke each
+log     79 reading {"catid":"1002","delta":1,"point":1,"process":1,"style":2,"value":55}
+log     80 draw {"after":{"cart":7001,"closed":false,"count":444,"held":0,"held_part":"","stopped":false},"cart":7001,"closed":false,"gen":0,"in":{"allowed_parts":["PART-B"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":445,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-B","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":1,"hold":0,"kind":"charged"},"reading":79,"rule":2,"seat":1,"told":null}
+log     81 draw {"after":{"cart":7002,"closed":false,"count":56,"held":0,"held_part":"","stopped":false},"cart":7002,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":55,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-B","parts":1,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":1,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":79,"rule":2,"seat":2,"told":null}
+log     82 reading {"catid":"1002","counter":2,"delta":1,"process":1,"style":2,"value":39}
+log     83 draw {"after":{"cart":7003,"closed":false,"count":453,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-B"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":454,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-B","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":1,"hold":0,"kind":"charged"},"reading":82,"rule":2,"seat":3,"told":null}
+log     84 reading {"catid":"1002","counter":3,"delta":1,"process":1,"style":2,"value":34}
+log     85 draw {"after":{"cart":7004,"closed":false,"count":467,"held":0,"held_part":"","stopped":false},"cart":7004,"closed":false,"gen":0,"in":{"allowed_parts":["PART-B"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":468,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-B","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-2","out":{"charge":1,"hold":0,"kind":"charged"},"reading":84,"rule":2,"seat":4,"told":null}
+seat    id=1 process_node_id=1 active_claim_id=2 active_bin_id=7001 remaining_uop_cached=444 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=5 active_bin_id=7002 remaining_uop_cached=56 active_pull=1 updated_at=set
+seat    id=3 process_node_id=3 active_claim_id=8 active_bin_id=7003 remaining_uop_cached=453 active_pull=1 updated_at=set
+seat    id=4 process_node_id=4 active_claim_id=11 active_bin_id=7004 remaining_uop_cached=467 active_pull=1 updated_at=set
+hour    id=2 made=2
+line    id=1 style_id=2 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=55 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=79
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=39 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=27 last_poll_at_2=set deepest_run_out=40
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_count=34 last_poll_at=set deepest_run_out=42
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":2,"catid":"1002","kind":"today","delta":1,"new_count":55,"anomaly":""}
+page    counter-update {"counter_id":2,"process_id":1}
+page    counter-update {"counter_id":3,"process_id":1}
+== A runs again, a stroke each
+log     86 reading {"catid":"1001","delta":1,"point":1,"process":1,"style":1,"value":56}
+log     87 draw {"after":{"cart":7001,"closed":false,"count":443,"held":0,"held_part":"","stopped":false},"cart":7001,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":444,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":1,"hold":0,"kind":"charged"},"reading":86,"rule":2,"seat":1,"told":null}
+log     88 draw {"after":{"cart":7002,"closed":false,"count":57,"held":0,"held_part":"","stopped":false},"cart":7002,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":56,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":1,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":86,"rule":2,"seat":2,"told":null}
+log     89 reading {"catid":"1001","counter":2,"delta":1,"process":1,"style":1,"value":40}
+log     90 draw {"after":{"cart":7003,"closed":false,"count":452,"held":0,"held_part":"","stopped":false},"cart":7003,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":453,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-1","out":{"charge":1,"hold":0,"kind":"charged"},"reading":89,"rule":2,"seat":3,"told":null}
+log     91 reading {"catid":"1001","counter":3,"delta":1,"process":1,"style":1,"value":35}
+log     92 draw {"after":{"cart":7004,"closed":false,"count":466,"held":0,"held_part":"","stopped":false},"cart":7004,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":467,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"STATION-2","out":{"charge":1,"hold":0,"kind":"charged"},"reading":91,"rule":2,"seat":4,"told":null}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=443 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=57 active_pull=1 updated_at=set
+seat    id=3 process_node_id=3 active_claim_id=7 active_bin_id=7003 remaining_uop_cached=452 active_pull=1 updated_at=set
+seat    id=4 process_node_id=4 active_claim_id=10 active_bin_id=7004 remaining_uop_cached=466 active_pull=1 updated_at=set
+hour    id=1 made=56
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=56 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=86
+station id=2 process_id=1 label=station 1 plc_name=plc tag_name=Sta010.Hand_1.ACC last_count=40 last_poll_at=set tag_name_2=Sta010.Hand_2.ACC last_count_2=27 last_poll_at_2=set deepest_run_out=40
+station id=3 process_id=1 label=station 2 plc_name=plc-2 tag_name=Sta020.Clicks.ACC last_count=35 last_poll_at=set deepest_run_out=42
+page    catid-mismatch {"process_id":1,"process_name":"LINE","plc_name":"plc","style_id":2,"style_name":"B","live_catid":"1001","expected_catid":"1002"}
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1001","kind":"today","delta":1,"new_count":56,"anomaly":""}
+page    counter-update {"counter_id":2,"process_id":1}
+page    counter-update {"counter_id":3,"process_id":1}
+== 2 made, the last on slot 01
+log     93 reading {"catid":"1001","delta":2,"point":1,"process":1,"style":1,"value":58}
+log     94 draw {"after":{"cart":7001,"closed":false,"count":441,"held":0,"held_part":"","stopped":false},"cart":7001,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":443,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":2,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":2,"hold":0,"kind":"charged"},"reading":93,"rule":2,"seat":1,"told":null}
+log     95 draw {"after":{"cart":7002,"closed":false,"count":59,"held":0,"held_part":"","stopped":false},"cart":7002,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":57,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":2,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":2,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":93,"rule":2,"seat":2,"told":null}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=441 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=59 active_pull=1 updated_at=set
+hour    id=1 made=58
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_01 last_count=58 last_poll_at=set last_part_at=set enabled=1 warlink_managed=1 last_counted_era=set last_counted_id=93
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1001","kind":"today","delta":2,"new_count":58,"anomaly":""}
+== re-pointed to slot 02, whose part is not read yet: held
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_02 last_count=10 last_poll_at=set last_part_at=set enabled=1
+== slot 02's part is read: the 7 since the PLC moved
+log     96 reading {"catch_up":"held","catid":"1001","delta":7,"point":1,"process":1,"style":1,"value":17}
+log     97 draw {"after":{"cart":7001,"closed":false,"count":434,"held":0,"held_part":"","stopped":false},"cart":7001,"cart_before":7001,"catch_up":"held","closed":false,"count_before":441,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":441,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":7,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":7,"hold":0,"kind":"charged"},"reading":96,"rule":2,"seat":1,"told":null}
+log     98 draw {"after":{"cart":7002,"closed":false,"count":66,"held":0,"held_part":"","stopped":false},"cart":7002,"cart_before":7002,"catch_up":"held","closed":false,"count_before":59,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":59,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":7,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":7,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":96,"rule":2,"seat":2,"told":null}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=434 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=66 active_pull=1 updated_at=set
+hour    id=1 made=65
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_02 last_count=17 last_poll_at=set last_part_at=set enabled=1 last_counted_era=set last_counted_id=96
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1001","kind":"today","delta":7,"new_count":17,"anomaly":""}
+== 1 more on slot 02
+log     99 reading {"catid":"1001","delta":1,"point":1,"process":1,"style":1,"value":18}
+log     100 draw {"after":{"cart":7001,"closed":false,"count":433,"held":0,"held_part":"","stopped":false},"cart":7001,"closed":false,"gen":0,"in":{"allowed_parts":["PART-A"],"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":434,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"consume","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-IN","out":{"charge":1,"hold":0,"kind":"charged"},"reading":99,"rule":2,"seat":1,"told":null}
+log     101 draw {"after":{"cart":7002,"closed":false,"count":67,"held":0,"held_part":"","stopped":false},"cart":7002,"closed":false,"gen":0,"in":{"cart_closed":false,"cart_coming":false,"cart_part":"","cart_part_recorded":false,"cart_present":true,"count":66,"departed":false,"held":0,"held_part":"","hold_limit":0,"pack":1000,"part":"PART-A","parts":1,"role":"produce","stopped":false,"strict":false,"tolerance_pct":0},"node":"LINE-OUT","out":{"charge":1,"ends_stretch":true,"hold":0,"kind":"charged"},"reading":99,"rule":2,"seat":2,"told":null}
+seat    id=1 process_node_id=1 active_claim_id=1 active_bin_id=7001 remaining_uop_cached=433 active_pull=1 updated_at=set
+seat    id=2 process_node_id=2 active_claim_id=4 active_bin_id=7002 remaining_uop_cached=67 active_pull=1 updated_at=set
+hour    id=1 made=66
+line    id=1 style_id=1 plc_name=plc tag_name=MES_Cell.Prod_Counter_02 last_count=18 last_poll_at=set last_part_at=set enabled=1 last_counted_era=set last_counted_id=99
+page    counter-update {"reporting_point_id":1,"process_id":1,"style_id":1,"catid":"1001","kind":"today","delta":1,"new_count":18,"anomaly":""}

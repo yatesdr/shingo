@@ -404,8 +404,11 @@ type Reseated struct {
 // PIN: TestSeatRepair_TheLandingCarriesThePlacementsStampAndNamesWhatTheSeatSaw, TestReseat_ALandingInFlightComesFirst, TestResident_TheFeedAndReseatNameTheSameCarrier
 func (s *BinService) Reseat(station, node string, saw *protocol.SeatSaw) (Reseated, error) {
 	n, err := s.db.GetNodeByDotName(node)
-	if err != nil || n == nil {
+	switch {
+	case errors.Is(err, sql.ErrNoRows), err == nil && n == nil:
 		return Reseated{}, fmt.Errorf("reseat %s: %w", node, ErrReseatUnknownNode)
+	case err != nil:
+		return Reseated{}, fmt.Errorf("reseat %s: read the node: %w", node, err)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {

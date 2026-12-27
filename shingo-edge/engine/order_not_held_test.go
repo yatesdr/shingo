@@ -320,9 +320,16 @@ func TestOrderNotHeld_ThePassAsksOnlyWithALiveOrderAndCoreHeard(t *testing.T) {
 	passes("Core not heard", 0)
 	ackHeld(r.eng)
 	passes("a live order, Core heard", 1)
-	core.after(orderAskEvery - time.Second)
-	passes("less than orderAskEvery later", 0)
-	core.after(time.Second)
+	last, n := r.eng.coreSync.ask.at, len(core.asks)
+	r.eng.coreSync.askAboutLiveOrders(last.Add(orderAskEvery - time.Nanosecond))
+	if got := len(core.asks) - n; got != 0 {
+		t.Errorf("just before orderAskEvery: the pass asked %d times, want 0", got)
+	}
+	r.eng.coreSync.askAboutLiveOrders(last.Add(orderAskEvery))
+	if got := len(core.asks) - n; got != 1 {
+		t.Errorf("at orderAskEvery: the pass has asked %d times, want 1", got)
+	}
+	core.after(orderAskEvery)
 	passes("orderAskEvery later", 1)
 	core.after(orderAskEvery)
 	r.eng.feeds.now = func() time.Time { return time.Now().Add(corecopy.ActableAckWithin + time.Second) }

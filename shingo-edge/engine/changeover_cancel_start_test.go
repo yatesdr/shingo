@@ -828,6 +828,7 @@ func TestChangeoverStart_NoReleaseWhileCoreActs(t *testing.T) {
 			h.coreStagesAt("supply", 0)
 			h.coreStagesAt("evac", 0)
 			coreFor(t, h.eng).holdActs(true)
+			setAskClock(h.eng, waitRunOut{clock.Real()}) // the tap of a START whose act is held
 			co := h.startOver(spec)
 			c.then(h)
 			if tk := h.positionTask(co); tk.State != domain.NodeTaskWaiting {

@@ -12,36 +12,65 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol"
+	"shingoedge/domain"
 	"shingoedge/engine"
+	"shingoedge/orders"
 )
 
 // binSeen is the bin a press was made on, in its body: the bin its tile drew
 // when the person opened the button, and which load of it; both 0 where the
-// tile drew none.
+// tile drew none. A bin on hold adds when the hold its row drew was put on.
 type binSeen struct {
-	BinID *int64 `json:"bin_id"`
-	Epoch *int64 `json:"epoch"`
+	BinID  *int64     `json:"bin_id"`
+	Epoch  *int64     `json:"epoch"`
+	HoldAt *time.Time `json:"hold_at"`
 }
 
-// errOldPage refuses a press that does not say which bin and which load it is on:
-// one from a page loaded before the station was upgraded to ask. A station's page
-// reloads when it hears of a new build (sse.go, serverInstance), but a press can
-// come first, a page whose first stream is to the new station has no older build
-// to tell it from, and the Production page shows a banner and stays as it is.
+// loaderRequest is a REQUEST EMPTY's or a REQUEST FULL's body: the part, and each
+// loader's tile as the screen drew it when the person opened the button, none on
+// a screen with no loader. A body without the list is an old page's.
+type loaderRequest struct {
+	PayloadCode string             `json:"payload_code"`
+	Seen        *[]domain.TileSeen `json:"seen"`
+}
+
+// loaderRequestOf reads a request's node and body; false has answered the page.
+func loaderRequestOf(w http.ResponseWriter, r *http.Request) (id int64, part string, tiles []domain.TileSeen, ok bool) {
+	var req loaderRequest
+	id, err := parseID(r, "id")
+	if err != nil {
+		err = errors.New("invalid node id")
+	} else if err = json.NewDecoder(r.Body).Decode(&req); err == nil && req.Seen == nil {
+		err = errOldPage
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return 0, "", nil, false
+	}
+	return id, req.PayloadCode, *req.Seen, true
+}
+
+// errOldPage refuses a press that does not say what its screen drew: which bin and
+// which load it is on, or what was coming to the loader it asks. It is from a page
+// loaded before the station was upgraded to ask. A station's page reloads when it
+// hears of a new build (sse.go, serverInstance), but a press can come first, a page
+// whose first stream is to the new station has no older build to tell it from, and
+// the Production page shows a banner and stays as it is.
 var errOldPage = errors.New("this page is older than the station: refresh the page, then press again")
 
 // drawn is the bin as the engine takes it, or errOldPage. Nothing is filled in
 // for a page that did not say.
 // PIN: TestBinPress_FromAPageBeforeTheUpgrade
-func (b binSeen) drawn() (engine.BinSeen, error) {
+func (b binSeen) drawn() (orders.SeenBin, error) {
 	if b.BinID == nil || b.Epoch == nil {
-		return engine.BinSeen{}, errOldPage
+		return orders.SeenBin{}, errOldPage
 	}
-	return engine.BinSeen{BinID: *b.BinID, Epoch: *b.Epoch}, nil
+	return orders.SeenBin{ID: *b.BinID, Epoch: *b.Epoch, HoldAt: b.HoldAt}, nil
 }
 
 func (h *Handlers) apiLoadBin(w http.ResponseWriter, r *http.Request) {
@@ -91,19 +120,11 @@ func writeTap(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (h *Handlers) apiRequestEmptyBin(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
+	id, part, tiles, ok := loaderRequestOf(w, r)
+	if !ok {
 		return
 	}
-	var req struct {
-		PayloadCode string `json:"payload_code"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	_, err = h.orchestration.RequestEmptyBin(id, req.PayloadCode)
+	_, err := h.orchestration.RequestEmptyBin(id, part, tiles)
 	if err != nil {
 		// At a loader the empty is Core's to order (loader.retrieve): an answer
 		// still coming is "sent", not a refusal.
@@ -118,19 +139,11 @@ func (h *Handlers) apiRequestEmptyBin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handlers) apiRequestFullBin(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
+	id, part, tiles, ok := loaderRequestOf(w, r)
+	if !ok {
 		return
 	}
-	var req struct {
-		PayloadCode string `json:"payload_code"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	_, err = h.orchestration.RequestFullBin(id, req.PayloadCode)
+	_, err := h.orchestration.RequestFullBin(id, part, tiles)
 	if err != nil {
 		// The full is Core's to order (loader.retrieve), as the empty is: an
 		// answer still coming is "sent", and a second press meanwhile a notice.

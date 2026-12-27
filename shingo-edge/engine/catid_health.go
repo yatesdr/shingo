@@ -237,8 +237,8 @@ func (e *Engine) partItems(proc *processes.Process, f catidFacts, sets []styleCA
 	if len(active.Set) == 0 {
 		return nil
 	}
-	// The parts on v since the confirm: the log's point readings, the
-	// readings history included (store.DB.SumCounterDeltaSince).
+	// The parts on v since the confirm: the log's point readings
+	// (store.DB.SumCounterDeltaSince).
 	n, _ := e.db.SumCounterDeltaSince(proc.ID, v, f.confirmedAt.UnixMilli())
 	since := "since restart"
 	countedAs := e.countedAs(proc, v, sets)

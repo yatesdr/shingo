@@ -57,13 +57,15 @@ func scanProcess(scanner interface{ Scan(...any) error }) (Process, error) {
 	return p, nil
 }
 
-// processSelect is a process row and its newest auto-reorder flip (the
-// line's switch, Process.AutoReorderLastFlip), in one statement: every read of
-// a process carries the switch both keepers read.
-const processSelect = `processes.id, name, description, active_style_id, target_style_id, counter_plc_name, counter_tag_name, counter_enabled,
+// processSelect is a process row, the PLC and tag of its production counter
+// (line_counters) and its newest auto-reorder flip (the line's switch,
+// Process.AutoReorderLastFlip), in one statement: every read of a process
+// carries the switch both keepers read.
+const processSelect = `processes.id, name, description, active_style_id, target_style_id, COALESCE(c.plc_name, ''), COALESCE(c.tag_name, ''), counter_enabled,
 	identity_tag_name, identity_none, identity_warlink_managed, changeover_auto_arm, group_id, flow_composer_enabled, created_at,
 	auto_reorder_switch_hmi, deleted_at, f.id, COALESCE(f.turned_on, 1), COALESCE(f.by, ''), COALESCE(f.source, ''), COALESCE(f.at, '')
 	FROM processes
+	LEFT JOIN line_counters c ON c.process_id = processes.id AND c.point IS NOT NULL
 	LEFT JOIN auto_reorder_flips f ON f.id = (SELECT MAX(id) FROM auto_reorder_flips WHERE process_id = processes.id)`
 
 // liveProcessRow is the WHERE fragment for "this processes row is not a
@@ -112,11 +114,10 @@ func GetLive(db DBTX, id int64) (*Process, error) {
 	return p, err
 }
 
-// Create inserts a process and returns the new row id; a name another process
-// holds is ErrNameTaken.
-func Create(db *sql.DB, name, description string, counterPLC, counterTag string, counterEnabled bool) (int64, error) {
-	res, err := db.Exec(`INSERT INTO processes (name, description, counter_plc_name, counter_tag_name, counter_enabled) VALUES (?, ?, ?, ?, ?)`,
-		name, description, counterPLC, counterTag, counterEnabled)
+// Create inserts a process, switched to count or not, and returns the new row
+// id; a name another process holds is ErrNameTaken.
+func Create(db DBTX, name, description string, counterEnabled bool) (int64, error) {
+	res, err := db.Exec(`INSERT INTO processes (name, description, counter_enabled) VALUES (?, ?, ?)`, name, description, counterEnabled)
 	if err != nil {
 		return 0, nameTakenOr(err)
 	}
@@ -153,14 +154,16 @@ func NameTaken(db *sql.DB, name string, exceptID int64) (bool, error) {
 	return n > 0, err
 }
 
-// SetCounter writes the process's counter and part-identity configuration.
-// Its one caller is the engine's counter edit (EditProcessCounter), which
-// holds the changeover door's lock across it.
-func SetCounter(db *sql.DB, id int64, plcName, tagName string, enabled bool, identityTag string, identityNone bool) error {
-	_, err := db.Exec(`UPDATE processes SET counter_plc_name=?, counter_tag_name=?, counter_enabled=?,
-		identity_tag_name=?, identity_none=? WHERE id=?`+liveProcessRow,
-		plcName, tagName, enabled, identityTag, identityNone, id)
-	return err
+// SetCounting writes the process's count switch and its part-identity
+// configuration, and reports whether the process is a live one.
+func SetCounting(db DBTX, id int64, enabled bool, identityTag string, identityNone bool) (bool, error) {
+	res, err := db.Exec(`UPDATE processes SET counter_enabled=?, identity_tag_name=?, identity_none=? WHERE id=?`+liveProcessRow,
+		enabled, identityTag, identityNone, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // SetIdentityManaged records whether shingo enabled the identity tag's WarLink
@@ -170,23 +173,11 @@ func SetIdentityManaged(db *sql.DB, id int64, managed bool) error {
 	return err
 }
 
-// CounterOwner returns the id of a process other than exceptID that counts
-// on (plcName, tagName), or 0 when none does.
-func CounterOwner(db *sql.DB, plcName, tagName string, exceptID int64) (int64, error) {
-	var id int64
-	err := db.QueryRow(`SELECT id FROM processes WHERE counter_plc_name = ? AND counter_tag_name = ? AND id <> ? LIMIT 1`,
-		plcName, tagName, exceptID).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	return id, err
-}
-
 // Delete tombstones a process and retires the rows that mean nothing without
 // it, each the way deleting it alone would: styles soft-deleted with their
-// reporting points off and their claims retired, nodes retired with their
-// runtime rows and piles gone, stations tombstoned, and the routing set,
-// payload list, sourcing_state and demand_origins_open rows deleted.
+// claims retired, nodes retired with their runtime rows and piles gone,
+// stations tombstoned, and the production counter, routing set, payload list,
+// sourcing_state and demand_origins_open rows deleted.
 // hourly_counts, process_changeovers and orders are history and are not
 // touched. Edge SQLite runs with foreign keys off, so no cascade does any of
 // it; why each child goes as it does is docs/data-model.md, "Deleting on the
@@ -223,7 +214,11 @@ func Delete(db *sql.DB, id int64) error {
 		{`UPDATE style_node_claims SET retired_at = datetime('now'), updated_at = datetime('now')
 			WHERE retired_at IS NULL AND style_id IN (SELECT id FROM styles WHERE process_id=?)`, id},
 		{`UPDATE styles SET deleted_at = datetime('now') WHERE process_id=? AND` + liveStyles, id},
-		{`UPDATE reporting_points SET enabled = 0 WHERE style_id IN (SELECT id FROM styles WHERE process_id=?)`, id},
+		// The production counter goes, which frees its PLC tag for the next
+		// process (one counter per tag) and stops the poll of the process's
+		// station counters; Engine.DeleteProcess has deleted those. Its number
+		// is given to no other counter, so the log's rows still name it alone.
+		{`DELETE FROM line_counters WHERE process_id=? AND point IS NOT NULL`, id},
 		{`DELETE FROM process_node_runtime_states WHERE process_node_id IN (SELECT id FROM process_nodes WHERE process_id=?)`, id},
 		// The process's lineside piles go with it, active and stranded. A
 		// BACKSTOP: Engine.DeleteProcess retires every node first (RetireNode
@@ -251,11 +246,10 @@ func Delete(db *sql.DB, id int64) error {
 		// THE ROW IS TOMBSTONED, NOT DELETED (Edge v64): history names it
 		// (process_changeovers, hourly_counts), and so do its retired styles,
 		// nodes and stations. What a live row may want from it is freed: the
-		// UNIQUE name, its counter and identity tags (one counter per PLC
-		// tag), its group, its style pointers. Lists leave it out (List).
+		// UNIQUE name, its identity tag, its group, its style pointers. Lists
+		// leave it out (List).
 		{`UPDATE processes SET deleted_at = datetime('now'), name = name || ' (deleted ' || id || ')',
-			active_style_id = NULL, target_style_id = NULL, counter_plc_name = '', counter_tag_name = '',
-			counter_enabled = 0, identity_tag_name = '', identity_warlink_managed = 0, group_id = NULL,
+			active_style_id = NULL, target_style_id = NULL, counter_enabled = 0, identity_tag_name = '', identity_warlink_managed = 0, group_id = NULL,
 			flow_composer_enabled = 0, auto_reorder_switch_hmi = 0 WHERE id=? AND deleted_at IS NULL`, id},
 	}
 	seats, err := seatsOfProcess(tx, id)
@@ -1083,48 +1077,70 @@ func SetRuntimeClaim(db DBTX, processNodeID int64, activeClaimID *int64) error {
 	return err
 }
 
-// writeRuntimeClaimCountAndEpoch writes active_claim_id and
-// remaining_uop_cached and moves the stamp forward (epochAssignForBoundBin)
-// for binID, the carrier Core named, leaving the bin pointer alone: a count
-// Core made with its new stamp (a clear's zero, an unfenced Record Count;
-// engine setSeatCountLocked). It lands while binID is bound, by the bin and
-// not the epoch (a clear for reuse is the same carrier's next generation), or,
-// when the act read the seat with no cart (read), while it holds none as read.
-// Its count row ends the seat's closed cart when it names it: the count is
-// open again, and the cart binds by Core's broadcast of the count, as at an
-// empty seat. landed is false otherwise: nothing is written.
-// PIN: TestClearBin_TheZeroLandsOnlyOnTheClearedCarrier, TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves
-func writeRuntimeClaimCountAndEpoch(db DBTX, read Carrier, activeClaimID *int64, remainingUOPCached int, binID, deltaEpoch int64) (landed bool, err error) {
-	readNone := boolInt(read.binID == nil)
-	args := []any{activeClaimID, remainingUOPCached}
-	args = append(args, epochArgs(binID, deltaEpoch)...)
-	args = append(args, read.nodeID, binID, readNone, read.epoch)
-	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET
-		active_claim_id=?, remaining_uop_cached=?, `+epochAssignForBoundBin+`, updated_at=datetime('now')
-		WHERE process_node_id=? AND (active_bin_id=? OR (?=1 AND active_bin_id IS NULL AND active_bin_epoch=?))`, args...))
+// CoreCount is a number Core set for a bin, and the seat it is for.
+type CoreCount struct {
+	Seat       Carrier // as the act read it
+	Claim      *int64
+	Bin, Epoch int64 // the bin Core named, at the load it holds
+	Count      int
+	Parts      int            // Count less the number Core said, for the seat's rows since At
+	At         stationlog.Ref // the row of this station's log it is as of; zero for none
+	By         string         // the door or the person, on the seat's row
+	Onto       CountOnto
 }
 
-// writeCountFromCore writes Core's count, the claim and Core's stamp (forward
-// only) for binID, the carrier Core named, only while it is the one bound
-// here; it moves no pointer. landed is false when another carrier, or none, is bound: nothing is written. db is a DBTX
-// so a person's count shares a transaction with the hold it clears.
+// CountOnto is which seat a count of Core's lands on, and whether it binds the bin.
+type CountOnto int
+
+const (
+	OntoHeld  CountOnto = iota // the seat holding the bin: Core's own word
+	OntoRead                   // that one, or one holding none, as read: a CLEAR's, a home clear's or a COUNT's answer
+	OntoEmpty                  // binds the bin at a seat holding none: a person's count Core announces
+	OntoAny                    // binds the bin whatever the seat holds: a LOAD
+)
+
+// writeCountFromCore writes the count, the claim and the load (forward only for the
+// bin the seat holds) in one statement; where it may land is its WHERE. The bin and
+// not the load names the seat (a clear for reuse is the same bin's next load). On
+// OntoEmpty it refuses the bin that last left the seat at c's load or a newer one:
+// the word that it left ends that stay. Another bin, or the same at a newer load
+// (as after a produce RELEASE's ingest), binds, and lifts the stop. A LOAD's stop is
+// its caller's to lift, on the same db (LiftSeatStop). landed false wrote nothing.
 // PIN: TestUOPAdjustment_CoresCountBindsNothing, TestUOPAdjustment_OlderCoreKeepsItsEpoch
-func writeCountFromCore(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int) (landed bool, err error) {
-	args := []any{activeClaimID}
-	args = append(args, epochArgs(binID, deltaEpoch)...)
-	args = append(args, remainingUOPCached, processNodeID, binID)
-	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET
-		active_claim_id=?, `+epochAssignOnBind+`, remaining_uop_cached=?,
-		updated_at=datetime('now')
-		WHERE process_node_id=? AND active_bin_id=?`, args...))
+// PIN: TestClearBin_TheZeroLandsOnlyOnTheClearedCarrier, TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves
+// PIN: TestEmptySlotBind_RefusesADepartedCarriersOldStamp, TestUOPAdjustment_AStagedBindDisplacesNoCart
+// PIN: TestEmptySlotBind_TheCarrierThatLeftIsNotBoundAtTheStampItLeftAt, TestRunTwice_EveryInboundKey
+func writeCountFromCore(db DBTX, c CoreCount) (landed bool, err error) {
+	set, args := epochAssignForBoundBin, append([]any{c.Claim, c.Count}, epochArgs(c.Bin, c.Epoch)...)
+	if c.Onto == OntoEmpty || c.Onto == OntoAny {
+		set = epochAssignOnBind + `, active_bin_id=?, ` + rememberDepartedBin
+		args = append(args, c.Bin)
+	}
+	where := ""
+	args = append(args, c.Seat.nodeID)
+	switch c.Onto {
+	case OntoHeld:
+		where = ` AND active_bin_id=?`
+		args = append(args, c.Bin)
+	case OntoRead:
+		where = ` AND (active_bin_id=? OR (?=1 AND active_bin_id IS NULL AND active_bin_epoch=?))`
+		args = append(args, c.Bin, boolInt(c.Seat.binID == nil), c.Seat.epoch)
+	case OntoEmpty:
+		set += `, hold_stopped=0`
+		where = ` AND active_bin_id IS NULL AND NOT (last_bin_id IS ? AND last_bin_epoch >= ?)`
+		args = append(args, c.Bin, c.Epoch)
+	}
+	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET active_claim_id=?, remaining_uop_cached=?, `+set+`,
+		updated_at=datetime('now') WHERE process_node_id=?`+where, args...))
 }
 
 // RefreshEpoch moves the stamp of binID forward to deltaEpoch, and writes
 // nothing else, only while binID is the one bound here and its stamp is
-// older (HandleBinEpochRefresh, and the seat repair's compare). landed is
-// false otherwise: another carrier or none bound, or a stamp already as new.
+// older (HandleBinEpochRefresh, the seat repair's compare, and a press's answer
+// behind a later count). landed is false otherwise: another carrier or none
+// bound, or a stamp already as new.
 // PIN: TestBinEpochRefresh_RebindsNothing, TestBinEpochRefresh_NeverWalksTheStampBackwards
-func RefreshEpoch(db *sql.DB, processNodeID, binID, deltaEpoch int64) (landed bool, err error) {
+func RefreshEpoch(db DBTX, processNodeID, binID, deltaEpoch int64) (landed bool, err error) {
 	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET active_bin_epoch=?, updated_at=datetime('now')
 		WHERE process_node_id=? AND active_bin_id=? AND active_bin_epoch<?`,
 		deltaEpoch, processNodeID, binID, deltaEpoch))
@@ -1176,7 +1192,7 @@ const epochAssignForBoundBin = `active_bin_epoch=CASE
 // Its writer's bind row ends a closed cart (RuntimeState.ClosedBinID, through
 // stationlog.AppendSeat): a pointer write is another stay at the seat, or the
 // closed cart bound again. No bind parameters, no statement of its own. The departed guards of
-// BindEmptySlotUnlessDeparted and BindLanding read it.
+// SetCountFromCore (OntoEmpty) and BindLanding read it.
 // PIN: TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves
 const rememberDepartedBin = `last_bin_id=CASE WHEN active_bin_id IS NOT NULL THEN active_bin_id ELSE last_bin_id END,
 		last_bin_epoch=CASE WHEN active_bin_id IS NOT NULL THEN active_bin_epoch ELSE last_bin_epoch END`
@@ -1189,7 +1205,7 @@ func epochArgs(activeBinID any, deltaEpoch int64) []any {
 
 // SetRuntimeWithBinAndEpoch is SetRuntimeWithBin that also writes the epoch
 // (under epochAssignOnBind), by the node alone. Test fixtures seed a seat
-// with it; a LOAD writes the same columns through SetRuntimeForLoad.
+// with it; a LOAD writes the same columns through SetCountFromCore.
 func SetRuntimeWithBinAndEpoch(db DBTX, processNodeID int64, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOPCached int) error {
 	args := []any{activeClaimID, activeBinID}
 	args = append(args, epochArgs(activeBinID, deltaEpoch)...)
@@ -1199,52 +1215,6 @@ func SetRuntimeWithBinAndEpoch(db DBTX, processNodeID int64, activeClaimID, acti
 		updated_at=datetime('now')
 		WHERE process_node_id=?`, args...)
 	return err
-}
-
-// writeRuntimeForLoad writes a LOAD's claim, carrier, stamp (epochAssignOnBind)
-// and Core's count in one statement, whatever the seat holds: the caller has
-// asked whether the seat may take the answer (engine takesAnswer). It leaves
-// hold_stopped alone: the hand load lifts the stop in its own transaction
-// (LiftSeatStop), which db, a DBTX, shares.
-func writeRuntimeForLoad(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int) (landed bool, err error) {
-	args := []any{activeClaimID, binID}
-	args = append(args, epochArgs(binID, deltaEpoch)...)
-	args = append(args, remainingUOPCached, processNodeID)
-	return oneRow(db.Exec(`UPDATE process_node_runtime_states SET
-		active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, remaining_uop_cached=?,
-		updated_at=datetime('now')
-		WHERE process_node_id=?`, args...))
-}
-
-// writeBindEmptySlotUnlessDeparted is SetRuntimeWithBinAndEpoch for a bind into a
-// slot the caller read as empty, landing only while it is still empty. It is
-// refused when binID last left this slot at the count's stamp or a newer one
-// (last_bin_id, last_bin_epoch): the word that the cart left ends that stay, so
-// a count of that load (a copy redelivered after the pickup, a late
-// correction) binds nothing. A different bin, or the same bin at a newer stamp (Core's
-// count for its next life, as after a produce RELEASE's ingest), binds. Both
-// refusals are the bind's WHERE; a bind that lands clears hold_stopped. It
-// reports whether it landed; db is a DBTX so a person's count that binds over a
-// pile drops it in the same transaction (engine bindEndingHold).
-// PIN: TestEmptySlotBind_RefusesADepartedCarriersOldStamp, TestUOPAdjustment_AStagedBindDisplacesNoCart
-// PIN: TestEmptySlotBind_TheCarrierThatLeftIsNotBoundAtTheStampItLeftAt, TestRunTwice_EveryInboundKey
-func writeBindEmptySlotUnlessDeparted(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int) (bool, error) {
-	args := []any{activeClaimID, binID}
-	args = append(args, epochArgs(binID, deltaEpoch)...)
-	args = append(args, remainingUOPCached, processNodeID, binID, deltaEpoch)
-	res, err := db.Exec(`UPDATE process_node_runtime_states SET
-		active_claim_id=?, active_bin_id=?, `+rememberDepartedBin+`, `+epochAssignOnBind+`, remaining_uop_cached=?,
-		hold_stopped=0, updated_at=datetime('now')
-		WHERE process_node_id=? AND active_bin_id IS NULL
-		  AND NOT (last_bin_id IS ? AND last_bin_epoch >= ?)`, args...)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n == 1, nil
 }
 
 // LandingBind is one landing's bind: the carrier Core placed at this seat, its
@@ -1773,15 +1743,15 @@ func writeSeatHold(db DBTX, hold int, part string, seat SeatAsRead) (bool, error
 	return oneRow(res, err)
 }
 
-// writeDropSeatHold drops a seat's standing hold of pile, which the caller read
-// under the engine's count lock: a bind no order of this Edge's placed or a
-// person's count ends it. It runs on the transaction of that bind or
-// count, beside the hold_dropped row that records it; a hold that is no longer
-// pile refuses (false), and the caller rolls the whole transaction back.
-func writeDropSeatHold(db DBTX, processNodeID, pile int64) (bool, error) {
+// writeDropSeatHold drops pile of a seat's standing hold and leaves kept, which the
+// caller read under the engine's count lock: a bind no order of this Edge's placed or
+// a person's count ends it. It runs on the transaction of that bind or
+// count, beside the hold_dropped row that records it; a hold that is no longer the
+// two together refuses (false), and the caller rolls the whole transaction back.
+func writeDropSeatHold(db DBTX, processNodeID, pile, kept int64) (bool, error) {
 	res, err := db.Exec(`UPDATE process_node_runtime_states SET
-		pending_uop_delta = 0, pending_uop_payload = '', updated_at=datetime('now')
-		WHERE process_node_id=? AND pending_uop_delta=?`, processNodeID, pile)
+		pending_uop_delta = ?1, pending_uop_payload = CASE WHEN ?1 = 0 THEN '' ELSE pending_uop_payload END, updated_at=datetime('now')
+		WHERE process_node_id=?2 AND pending_uop_delta=?3`, kept, processNodeID, pile+kept)
 	return oneRow(res, err)
 }
 
@@ -1804,10 +1774,9 @@ func StopSeatHold(db DBTX, processNodeID int64, by string) error {
 // count, on any path, or a hand load lifts it. The landing and the staged bind
 // clear it in their own statements (another cart; a re-landing of the cart
 // bound keeps it). Guarded only on the flag (a seat not stopped writes nothing
-// and no stop-lifted row): its caller (engine writeEndingHold, under
-// writeCountClearingHold and bindEndingHold) runs it on the transaction of
-// their write, after that write landed, under the engine's count lock, and
-// only for a seat read stopped. Its row names by.
+// and no stop-lifted row): its caller (engine writeEndingHold) runs it on the
+// transaction of its write, after that write landed, under the engine's count
+// lock, and only for a seat read stopped. Its row names by.
 func LiftSeatStop(db DBTX, processNodeID int64, by string) error {
 	_, err := logged(db, func(ex DBTX) (bool, error) {
 		return oneRow(ex.Exec(`UPDATE process_node_runtime_states SET hold_stopped=0, updated_at=datetime('now')
@@ -1953,34 +1922,24 @@ func EnsureRuntimeRow(ex DBTX, processNodeID int64, activePull bool) (made bool,
 		seatRow(stationlog.KindSeatCreated, processNodeID, stationlog.Change{Seat: processNodeID}))
 }
 
-// SetRuntimeClaimCountAndEpoch is a count Core made for the seat's cart
-// (writeRuntimeClaimCountAndEpoch) with its count row naming by (the door that
-// asked Core) and the row it was declared at (at; zero for none), one
-// transaction.
-func SetRuntimeClaimCountAndEpoch(db DBTX, read Carrier, activeClaimID *int64, remainingUOPCached int, binID, deltaEpoch int64, by string, at stationlog.Ref) (landed bool, err error) {
-	return logged(db, func(ex DBTX) (bool, error) {
-		return writeRuntimeClaimCountAndEpoch(ex, read, activeClaimID, remainingUOPCached, binID, deltaEpoch)
-	}, seatRow(stationlog.KindCount, read.nodeID, stationlog.Change{Seat: read.nodeID, Cart: binID, Gen: deltaEpoch,
-		Count: &remainingUOPCached, Reason: "core_count", By: by, AsOf: at.OrNil()}))
-}
-
-// SetCountFromCore is Core's count for the bound cart (writeCountFromCore)
-// with its count row naming by (the adjustment's actor) and the row it was
-// declared at (at; zero for none), one transaction.
-func SetCountFromCore(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int, by string, at stationlog.Ref) (landed bool, err error) {
-	return logged(db, func(ex DBTX) (bool, error) {
-		return writeCountFromCore(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOPCached)
-	}, seatRow(stationlog.KindCount, processNodeID, stationlog.Change{Seat: processNodeID, Cart: binID, Gen: deltaEpoch,
-		Count: &remainingUOPCached, Reason: "core", By: by, AsOf: at.OrNil()}))
-}
-
-// SetRuntimeForLoad is a hand load (writeRuntimeForLoad) with its bind row,
-// one transaction. Its one door is the station's LOAD (by edge:manual-load).
-func SetRuntimeForLoad(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int) (landed bool, err error) {
-	return logged(db, func(ex DBTX) (bool, error) {
-		return writeRuntimeForLoad(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOPCached)
-	}, seatRow(stationlog.KindBind, processNodeID, stationlog.Change{Seat: processNodeID, Cart: binID, Gen: deltaEpoch,
-		Count: &remainingUOPCached, Reason: "load", By: "edge:manual-load"}))
+// SetCountFromCore is a number Core set for a bin, written to its seat
+// (writeCountFromCore) with the seat's row naming the door and the row it is as of,
+// one transaction: a bind row where it binds the bin, else a count row, which ends
+// the seat's closed cart when it names it.
+// PIN: TestPressCount_TheSeatTakesItAtThePressesRow
+func SetCountFromCore(db DBTX, c CoreCount) (landed bool, err error) {
+	kind, reason := stationlog.KindCount, "core"
+	switch c.Onto {
+	case OntoRead:
+		reason = "core_count"
+	case OntoEmpty:
+		kind, reason = stationlog.KindBind, "count"
+	case OntoAny:
+		kind, reason = stationlog.KindBind, "load"
+	}
+	return logged(db, func(ex DBTX) (bool, error) { return writeCountFromCore(ex, c) },
+		seatRow(kind, c.Seat.nodeID, stationlog.Change{Seat: c.Seat.nodeID, Cart: c.Bin, Gen: c.Epoch,
+			Count: &c.Count, Parts: int64(c.Parts), Reason: reason, By: c.By, AsOf: c.At.OrNil()}))
 }
 
 // SetCountAtRow is a person's count of the cart bound at the seat, written as
@@ -2012,16 +1971,6 @@ func SetCountAtRow(db DBTX, processNodeID, binID, deltaEpoch int64, count int, r
 	return at, true, nil
 }
 
-// BindEmptySlotUnlessDeparted is a bind by count at an empty seat
-// (writeBindEmptySlotUnlessDeparted) with its bind row naming by (the count's
-// actor), one transaction.
-func BindEmptySlotUnlessDeparted(db DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOPCached int, by string) (bool, error) {
-	return logged(db, func(ex DBTX) (bool, error) {
-		return writeBindEmptySlotUnlessDeparted(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOPCached)
-	}, seatRow(stationlog.KindBind, processNodeID, stationlog.Change{Seat: processNodeID, Cart: binID, Gen: deltaEpoch,
-		Count: &remainingUOPCached, Reason: "count", By: by}))
-}
-
 // SetSeatHold is a seat's hold set (writeSeatHold) with its row, one
 // transaction: hold dropped when it sets none, else hold carried.
 func SetSeatHold(db DBTX, hold int, part string, seat SeatAsRead) (bool, error) {
@@ -2047,11 +1996,11 @@ func SetSeatHoldBesideDrops(db DBTX, hold int, part string, seat SeatAsRead, dro
 	return writeSeatHold(db, 0, part, seat)
 }
 
-// DropSeatHold is a seat's hold of pile ended (writeDropSeatHold) with its row
-// of kind (hold cleared by a person's count, hold dropped by another cart's
-// bind) naming by, one transaction.
-func DropSeatHold(db DBTX, processNodeID, pile int64, kind stationlog.Kind, by string) (bool, error) {
-	return logged(db, func(ex DBTX) (bool, error) { return writeDropSeatHold(ex, processNodeID, pile) },
+// DropSeatHold is pile of a seat's hold ended, and kept of it left
+// (writeDropSeatHold), with its row of kind (hold cleared by a person's count, hold
+// dropped by another cart's bind) naming by, one transaction.
+func DropSeatHold(db DBTX, processNodeID, pile, kept int64, kind stationlog.Kind, by string) (bool, error) {
+	return logged(db, func(ex DBTX) (bool, error) { return writeDropSeatHold(ex, processNodeID, pile, kept) },
 		seatRow(kind, processNodeID, stationlog.Change{Seat: processNodeID, Parts: pile, By: by}))
 }
 

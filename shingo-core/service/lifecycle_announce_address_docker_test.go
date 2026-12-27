@@ -247,19 +247,19 @@ func TestLifecycleAnnounce_ALoadAtAPublishedLoaderWindowGoesToItsStation(t *test
 // person's count on a bin at a group's child a station publishes is announced
 // to that station alone (bins.LifecycleAddressSQL reads the landing's
 // not-a-seat judgement); at the child nobody claims it is told to nobody, not
-// the last arm (the storage-slot guard). Budgets, exact: 14 statements at the
-// published child (the count's 8, the stations its count anchors at locked
-// first (audit.LockAnchorsTx, two), the count it declares in bin_declarations,
-// its seat's count correction as of before any row of the station's log, which
-// has sent no page (its state read and its write, two), and the outbox row), 10
-// at the other (one to lock no station).
+// the last arm (the storage-slot guard). Budgets, exact: 15 statements at the
+// published child (the count's 8, its audit_log row, the stations its count
+// anchors at locked first (audit.LockAnchorsTx, two), the count it declares in
+// bin_declarations, its seat's count correction as of before any row of the
+// station's log, which has sent no page (its state read and its write, two),
+// and the outbox row), 11 at the other (one to lock no station).
 func TestLifecycleAnnounce_ACountInAGroupGoesToTheStationPublishingTheChild(t *testing.T) {
 	t.Parallel()
 	g := newGroupSeats(t, "syn-seat-count")
 	svc := NewBinService(g.cdb, announcingService(g.cdb))
 	for _, c := range []groupChild{
-		{name: "published child", node: g.published, seat: true, budget: 14},
-		{name: "child nobody claims", node: g.unclaimed, seat: false, budget: 10},
+		{name: "published child", node: g.published, seat: true, budget: 15},
+		{name: "child nobody claims", node: g.unclaimed, seat: false, budget: 11},
 	} {
 		bin := createTestBin(t, g.db, c.node.ID, c.node.Name+"-BIN", "PART-A", 60)
 		b, err := g.db.GetBin(bin.ID)
@@ -463,7 +463,7 @@ func TestAnnouncement_EveryCountMadeAtCoreNamesItsDeclarationsRow(t *testing.T) 
 		{"a release of part of the cart", release(10), 7},
 		{"a release of the whole cart", release(0), 7},
 		{"the line count at its row", func(t *testing.T, bin *bins.Bin, station string) error {
-			_, err := binSvc.RecordCountAtLogRow(bin, 30, "edge-operator", &LogAnchor{Station: station, Era: 1, ID: 9})
+			_, err := binSvc.RecordCountAtLogRow(bin, 30, "edge-operator", &LogAnchor{Station: station, Era: 1, ID: 9}, nil)
 			return err
 		}, 9},
 	} {
@@ -536,7 +536,7 @@ func TestAnnouncement_EveryCountMadeAtCoreNamesItsDeclarationsRow(t *testing.T) 
 	t.Run("the line count at a row Core does not count the station from its log at", func(t *testing.T) {
 		station, a := d35Station(t, db, binSvc, sd, "row-below-cutover", true,
 			[]string{"draw", "draw", "draw", "draw", "cutover"}, 3, -1)
-		_, err := binSvc.RecordCountAtLogRow(a, 30, "edge-operator", &LogAnchor{Station: station, Era: 1, ID: 3})
+		_, err := binSvc.RecordCountAtLogRow(a, 30, "edge-operator", &LogAnchor{Station: station, Era: 1, ID: 3}, nil)
 		testutil.MustNoErr(t, err, "the count")
 		adj := fencedTo(t, db, a.ID)[station]
 		if adj.NewRemaining != 30 {

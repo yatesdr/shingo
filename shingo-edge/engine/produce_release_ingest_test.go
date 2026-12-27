@@ -15,7 +15,6 @@ import (
 	"shingoedge/logship"
 	"shingoedge/store"
 	"shingoedge/store/catalog"
-	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 )
 
@@ -674,22 +673,18 @@ func TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves(t *testing.T) {
 				Epoch: releasedEpoch + 1, Actor: "operator"})
 		}},
 		{"a count Core made for it (Record Count's, CLEAR's)", "open none, closed none", func(t *testing.T, h *relHarness, _ int64) {
-			rt := runtimeOf(t, h.eng, h.nodeID)
-			landed, err := h.eng.setSeatCountLocked(processes.CarrierOf(rt), rt.ActiveClaimID, 40, fxBin, releasedEpoch+1, "")
+			landed, _, err := h.eng.countAtRow(atSeat(h.eng, h.nodeID, answered(fxBin, releasedEpoch+1, 40)))
 			testutil.MustNoErr(t, err, "the count")
 			if !landed {
 				t.Error("the count did not land on the empty seat")
 			}
 		}},
 		{"a count Core made for another cart", closedCart, func(t *testing.T, h *relHarness, _ int64) {
-			rt := runtimeOf(t, h.eng, h.nodeID)
-			_, err := h.eng.setSeatCountLocked(processes.CarrierOf(rt), rt.ActiveClaimID, 40, other, 1, "")
+			_, _, err := h.eng.countAtRow(atSeat(h.eng, h.nodeID, answered(other, 1, 40)))
 			testutil.MustNoErr(t, err, "the count")
 		}},
-		{"a LOAD", fmt.Sprintf("open %d, closed none", next), func(t *testing.T, h *relHarness, _ int64) {
-			node, err := h.db.GetProcessNode(h.nodeID)
-			testutil.MustNoErr(t, err, "read the node")
-			h.eng.seatManuallyLoadedBin(node, runtimeOf(t, h.eng, h.nodeID).ActiveClaimID, next, 1, 10, fxPart)
+		{"a LOAD", fmt.Sprintf("open %d, closed none", next), func(_ *testing.T, h *relHarness, _ int64) {
+			h.eng.seatPressed(atSeat(h.eng, h.nodeID, loadCount(next, 1, 10)), fxPart)
 		}},
 		{"Core's lifecycle count and generation refresh", closedCart, func(_ *testing.T, h *relHarness, _ int64) {
 			h.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: fxBin, CoreNodeName: fxPress, NewRemaining: 0,
@@ -797,7 +792,7 @@ func TestProduceRelease_ABinTheStrokesFilledShipsAsTheClaimsPart(t *testing.T) {
 	nodeID := f.node(t, "PROD")
 	charges := []int{1, 39}
 	for _, n := range charges {
-		e.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: int64(n)})
+		countStrokes(e, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: int64(n)})
 	}
 	draws := drawsAt(t, db, nodeID)
 	if len(draws) != len(charges) || draws[0].In.CartPart != "PART-OLD" {

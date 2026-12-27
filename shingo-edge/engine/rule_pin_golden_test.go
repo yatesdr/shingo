@@ -16,7 +16,6 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/internal/testdb"
-	"shingoedge/plc"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
@@ -704,8 +703,7 @@ func (p *rulePin) stationRows() {
 	testutil.MustNoErr(p.g.t, p.g.db.SetNodeLineCounter(c.seat("ST").nodeID, &lc), "bind ST")
 	p.row(c, "the cell counter's stroke of 2", p.stroke(c, 2), "-", "charged")
 	p.row(c, "the station counter's stroke of 3", func() {
-		(&plcEmitter{bus: p.g.eng.Events, eng: p.g.eng}).EmitLineCounterDelta(lc, c.pid, 3, "",
-			plc.TickIdentity{StyleID: c.style, Kind: plc.TickToday})
+		countStrokes(p.g.eng, CounterDeltaEvent{CounterID: lc, ProcessID: c.pid, StyleID: c.style, Delta: 3})
 	}, "charged", "-")
 }
 
@@ -1100,10 +1098,7 @@ func (p *rulePin) namedTestRows() {
 		{"another cart lands, ours", func(c *pinCell, s *pinSeat) { p.land(c, s, 0, p.coming(s)) }},
 		{"another cart lands, a stranger's", func(c *pinCell, s *pinSeat) { p.land(c, s, 0, "") }},
 		{"a hand load", func(c *pinCell, s *pinSeat) {
-			node, err := p.g.db.GetProcessNode(s.nodeID)
-			testutil.MustNoErr(p.g.t, err, "read node")
-			claim, bin := s.claim, p.newCart(c)
-			p.g.eng.seatManuallyLoadedBin(node, &claim, bin, 1, 0, "SYN-P")
+			p.g.eng.seatPressed(atSeat(p.g.eng, s.nodeID, loadCount(p.newCart(c), 1, 0)), "SYN-P")
 		}},
 		{"a person's unfenced count of 50", func(_ *pinCell, s *pinSeat) {
 			p.g.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: p.boundCart(s), CoreNodeName: s.core,
@@ -1155,8 +1150,7 @@ func (p *rulePin) namedTestRows() {
 	testutil.MustNoErr(p.g.t, err, "station counter")
 	testutil.MustNoErr(p.g.t, p.g.db.SetNodeLineCounter(c.seat("ST").nodeID, &lc), "bind ST")
 	p.row(c, "a station counter's stroke of 1", func() {
-		(&plcEmitter{bus: p.g.eng.Events, eng: p.g.eng}).EmitLineCounterDelta(lc, c.pid, 1, "",
-			plc.TickIdentity{StyleID: c.style, Kind: plc.TickToday})
+		countStrokes(p.g.eng, CounterDeltaEvent{CounterID: lc, ProcessID: c.pid, StyleID: c.style, Delta: 1})
 	}, "charged", "-")
 	p.row(c, "the cell counter's stroke of 1 (the produce spot adds what it counted)", p.stroke(c, 1), "-", "charged")
 

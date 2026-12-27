@@ -10,11 +10,14 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/acts"
+	"shingocore/asks"
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
@@ -540,6 +543,24 @@ func (m *countMonitor) OnBinUOPDelta(payloadCode string, delta int) {
 	m.told = append(m.told, fmt.Sprintf("%s:%+d", payloadCode, delta))
 }
 
+// countedSeat makes a consume seat with a cart of 40 PART-A that arrived there on
+// station's log, and returns the cart with the body of a draw of one part of it.
+func countedSeat(t *testing.T, db *store.DB, binType int64, station, seat string) (cart int64, draw []byte) {
+	t.Helper()
+	var nodeID, stamp int64
+	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO nodes (name) VALUES ($1) RETURNING id`, seat).Scan(&nodeID), "the node")
+	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bins (bin_type_id, payload_code, uop_remaining) VALUES ($1, 'PART-A', 40)
+		RETURNING id`, binType).Scan(&cart), "its cart")
+	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_placements (seq, bin_id, source, to_node_id, to_station_uid, to_era, to_applied)
+		VALUES (5000 + $1, $1, 'arrival', $2, $3, 1, 0) RETURNING seq`, cart, nodeID, station).Scan(&stamp), "its arrival")
+	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+		Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 10}
+	draw, err := json.Marshal(map[string]any{"seat": 11, "node": seat, "rule": protocol.CountRuleVersion,
+		"in": in, "out": protocol.Stroke(in), "cart": cart, "told": stamp})
+	testutil.MustNoErr(t, err, "a draw")
+	return cart, draw
+}
+
 // TestHandleLogPage_ACountedDrawFiresTheThresholdAndTheBinCountOnce: a page
 // of a born station whose cutover row carries 5 onto cart B, then a reading
 // that is a tick and two draws on cart A, tells the threshold monitor and the
@@ -550,20 +571,10 @@ func TestHandleLogPage_ACountedDrawFiresTheThresholdAndTheBinCountOnce(t *testin
 	t.Parallel()
 	db := testdb.Open(t)
 	bt := testdb.SetupStandardData(t, db).BinType.ID
-	var nodeID, a, b int64
-	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO nodes (name) VALUES ('COUNTED-SEAT') RETURNING id`).Scan(&nodeID), "the node")
-	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bins (bin_type_id, payload_code, uop_remaining) VALUES ($1, 'PART-A', 40)
-		RETURNING id`, bt).Scan(&a), "cart A")
+	a, draw := countedSeat(t, db, bt, "stn-counted", "COUNTED-SEAT")
+	var b int64
 	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bins (bin_type_id, payload_code, uop_remaining) VALUES ($1, 'PART-B', 10)
 		RETURNING id`, bt).Scan(&b), "cart B")
-	_, err := db.Exec(`INSERT INTO bin_placements (seq, bin_id, source, to_node_id, to_station_uid, to_era, to_applied)
-		VALUES (5001, $1, 'arrival', $2, 'stn-counted', 1, 0)`, a, nodeID)
-	testutil.MustNoErr(t, err, "A's arrival")
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
-		Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 10}
-	draw, err := json.Marshal(map[string]any{"seat": 11, "node": "COUNTED-SEAT", "rule": protocol.CountRuleVersion,
-		"in": in, "out": protocol.Stroke(in), "cart": a, "told": 5001})
-	testutil.MustNoErr(t, err, "a draw")
 	at := time.Date(2026, 12, 1, 6, 0, 0, 0, time.UTC).Format(protocol.LogTimeLayout)
 	page := protocol.LogPage{Era: 1, First: 1, Rows: []json.RawMessage{
 		json.RawMessage(`{"id":1,"kind":"start","body":{"mark":"m-c","at":"` + at + `"}}`),
@@ -702,5 +713,173 @@ func TestHandleLogPage_APersonsCountIsDeclaredAtItsRowAndFiresOnce(t *testing.T)
 	}
 	if want := []string{fmt.Sprint(a), fmt.Sprint(a), fmt.Sprint(a)}; !reflect.DeepEqual(bins, want) {
 		t.Errorf("the bins pages were told %q, want %q", bins, want)
+	}
+}
+
+// actsRun gives the station's Core a runner of acts whose doors, one for each of
+// kinds, close each act they are handed, and returns the acts run, in order.
+func (s *logStation) actsRun(kinds ...string) (*acts.Runner, func() []string) {
+	s.t.Helper()
+	var (
+		mu  sync.Mutex
+		ran []string
+	)
+	r := acts.NewRunner(s.db, NewCoreHandler(s.db, nil, "core", "shingo.dispatch", nil).ReplyAct, nil)
+	s.t.Cleanup(r.Stop)
+	doors := map[string]acts.Door{}
+	for _, k := range kinds {
+		doors[k] = func(a acts.Act, close acts.Close) asks.Result {
+			mu.Lock()
+			ran = append(ran, a.Act)
+			mu.Unlock()
+			tx, err := s.db.Begin()
+			if err != nil {
+				return asks.CouldNot("begin", err)
+			}
+			defer tx.Rollback()
+			if err := close(tx, acts.Outcome{}); err != nil {
+				return asks.CouldNot("close the act", err)
+			}
+			if err := tx.Commit(); err != nil {
+				return asks.CouldNot("commit", err)
+			}
+			return asks.Result{Status: protocol.AnswerOK}
+		}
+	}
+	r.Register(doors)
+	return r, func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(ran) }
+}
+
+// actPage is a page of era from row first: a press nobody can read, then act, a
+// LOAD, at first+1, with the page's list of it.
+func actPage(t *testing.T, era, first int64, act string) *protocol.LogPage {
+	t.Helper()
+	var p protocol.LogPage
+	testutil.MustNoErr(t, json.Unmarshal([]byte(fmt.Sprintf(`{"era":%[1]d,"first":%[2]d,"rows":[{"id":%[2]d,"kind":"act","body":{"act":5}},
+		{"id":%[3]d,"kind":"act","body":{"act":"%[4]s","kind":"bin.load","node":"N-1","seat":11,"ask":{}}}],
+		"acts":{"era":%[1]d,"row":%[3]d,"acts":[{"act":"%[4]s","kind":"bin.load","era":%[1]d,"row":%[3]d}]}}`,
+		era, first, first+1, act)), &p), "the page")
+	return &p
+}
+
+// answered waits for n answers on Core's outbox for the station's acts.
+func (s *logStation) answered(n int) {
+	s.t.Helper()
+	testutil.Eventually(s.t, 10*time.Second, func() bool {
+		var got int
+		testutil.MustNoErr(s.t, s.db.QueryRow(`SELECT COUNT(*) FROM outbox WHERE dst_station = $1`, s.uid).Scan(&got), "count answers")
+		return got >= n
+	})
+}
+
+// TestActs_APagesListIsTakenOnceItsRowsAreIn: a page brings a press beside one
+// nobody can read, and the list of it. The press is run, once, and answered. The
+// page again, two minutes on, runs nothing and sends nothing, and a heartbeat
+// that still names the press has it answered again; where Core stopped after the
+// page's commit and before its list, the page again is what runs it. A page that
+// fails, and one Core refuses, are no list.
+func TestActs_APagesListIsTakenOnceItsRowsAreIn(t *testing.T) {
+	t.Parallel()
+	s := newLogStation(t, testdb.Open(t), "stn-acts")
+	runner, ran := s.actsRun(protocol.AskBinLoad)
+	handle := func(p *protocol.LogPage) { s.svc.HandleLogPage(ticksEnv(s.uid), p) }
+	s.beat(`{"log":{"era":1,"head":2}}`)
+	handle(actPage(t, 1, 1, "a-1"))
+	s.svc.SetActs(runner)
+	if got := ran(); len(got) != 0 {
+		t.Fatalf("with no runner Core ran %q", got)
+	}
+	handle(actPage(t, 1, 1, "a-1"))
+	s.answered(1)
+	handle(actPage(t, 1, 3, "a-2"))
+	s.answered(2)
+	_, err := s.db.Exec(`UPDATE station_acts SET closed_at = closed_at - interval '2 minutes'`)
+	testutil.MustNoErr(t, err, "two minutes on")
+	handle(actPage(t, 1, 3, "a-2"))
+	<-runner.Idle()
+	var sent int
+	testutil.MustNoErr(t, s.db.QueryRow(`SELECT COUNT(*) FROM outbox WHERE dst_station = $1`, s.uid).Scan(&sent), "count answers")
+	if sent != 2 {
+		t.Errorf("a page names a press closed two minutes ago: Core has sent %d answers, want the 2 it had", sent)
+	}
+	s.beat(`{"log":{"era":1,"head":4,"acts":{"era":1,"row":4,"acts":[{"act":"a-2","kind":"bin.load","era":1,"row":4}]}}}`)
+	s.answered(sent + 1)
+
+	s.svc.SetLogPageFault(func(string, int64, int64) error { return errors.New("the database went away") })
+	handle(actPage(t, 1, 5, "a-3"))
+	s.svc.SetLogPageFault(nil)
+	handle(actPage(t, 1, 9, "a-4"))
+	var known string
+	testutil.MustNoErr(t, s.db.QueryRow(`SELECT string_agg(act, ' ' ORDER BY act) FROM station_acts`).Scan(&known), "the acts")
+	if want := []string{"a-1", "a-2"}; !slices.Equal(ran(), want) || known != "a-1 a-2" {
+		t.Errorf("Core ran %q and holds acts %q, want %q for both", ran(), known, want)
+	}
+}
+
+// TestActs_AHeartbeatNamesTheKindsAndTakesTheList: the ack names the kinds of
+// act Core takes, and none while it has no runner. A list on a heartbeat whose
+// log Core answers has the press run whose page's list was lost.
+func TestActs_AHeartbeatNamesTheKindsAndTakesTheList(t *testing.T) {
+	t.Parallel()
+	s := newLogStation(t, testdb.Open(t), "stn-acts")
+	named := func() []string {
+		return s.resp.replies[len(s.resp.replies)-1].payload.(*protocol.EdgeHeartbeatAck).Acts
+	}
+	const list = `{"log":{"era":1,"head":2,"acts":{"era":1,"row":2,"acts":[{"act":"a-1","kind":"bin.load","era":1,"row":2}]}}}`
+	s.beat(`{"log":{"era":1,"head":2}}`)
+	s.svc.HandleLogPage(ticksEnv(s.uid), actPage(t, 1, 1, "a-1"))
+	s.beat(list)
+	if got := named(); got != nil {
+		t.Errorf("with no runner the ack names %q, want none", got)
+	}
+	kinds := []string{protocol.AskBinClear, protocol.AskBinCount, protocol.AskBinLoad, protocol.AskBinPush}
+	runner, ran := s.actsRun(kinds...)
+	s.svc.SetActs(runner)
+	s.beat(list)
+	if got := named(); !slices.Equal(got, kinds) {
+		t.Errorf("the ack names %q, want %q", got, kinds)
+	}
+	s.answered(1)
+	if got := ran(); !slices.Equal(got, []string{"a-1"}) {
+		t.Errorf("Core ran %q, want a-1 once", got)
+	}
+}
+
+// TestActs_ADoorThatHangsHoldsNoCount: the door of one station's press hangs.
+// Its next page is taken all the same, and so is another station's: the draw on
+// each is counted on its cart.
+func TestActs_ADoorThatHangsHoldsNoCount(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	bt := testdb.SetupStandardData(t, db).BinType.ID
+	a, b := newLogStation(t, db, "stn-hangs"), newLogStation(t, db, "stn-other")
+	runner := acts.NewRunner(db, NewCoreHandler(db, nil, "core", "shingo.dispatch", nil).ReplyAct, nil)
+	in, out := make(chan struct{}), make(chan struct{})
+	runner.Register(map[string]acts.Door{protocol.AskBinLoad: func(acts.Act, acts.Close) asks.Result {
+		close(in)
+		<-out
+		return asks.Result{Status: protocol.AnswerRefused}
+	}})
+	t.Cleanup(runner.Stop)
+	t.Cleanup(func() { close(out) })
+	draws := func(s *logStation, seat string, first int64) (cart int64) {
+		cart, draw := countedSeat(t, db, bt, s.uid, seat)
+		s.svc.HandleLogPage(ticksEnv(s.uid), &protocol.LogPage{Era: 1, First: first, Rows: []json.RawMessage{
+			json.RawMessage(fmt.Sprintf(`{"id":%d,"kind":"cutover","body":{}}`, first)),
+			json.RawMessage(fmt.Sprintf(`{"id":%d,"kind":"draw","body":%s}`, first+1, draw))}})
+		return cart
+	}
+	for _, s := range []*logStation{a, b} {
+		s.svc.SetActs(runner)
+		s.beat(`{"log":{"era":1,"head":1}}`)
+	}
+	a.svc.HandleLogPage(ticksEnv(a.uid), actPage(t, 1, 1, "a-1"))
+	<-in
+	for who, cart := range map[string]int64{"its own": draws(a, "HANG-SEAT", 3), "the other": draws(b, "OTHER-SEAT", 1)} {
+		var left int
+		testutil.MustNoErr(t, db.QueryRow(`SELECT uop_remaining FROM bins WHERE id = $1`, cart).Scan(&left), "the cart")
+		if left != 39 {
+			t.Errorf("while a door hangs, %s station's cart reads %d, want 39: its draw is not counted", who, left)
+		}
 	}
 }

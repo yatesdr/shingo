@@ -477,6 +477,7 @@ func New(c Config) *Engine {
 	// Core delivers with every node-list sync.
 	e.stationService.SetPartCarriers(e.partCarriers)
 	e.stationService.SetBinsRowResolver(e.copies.BinsRow)
+	e.stationService.SetPressedResolver(func(rt *processes.RuntimeState) *processes.RuntimeState { return asPressed(e, rt) })
 	e.stationService.SetCarrierCatalog(e.PayloadBinTypes)
 	e.stationService.SetBinTypeFamilies(e.BinTypeFamilies)
 	// The composer read draws the new-part door only where Core answers it.
@@ -542,7 +543,7 @@ func (e *Engine) Start() {
 	e.writeStartRow()
 
 	// Create subsystem emitter adapters
-	plcEmit := &plcEmitter{bus: e.Events, eng: e}
+	plcEmit := NewPLCEmitter(e)
 	orderEmit := &orderEmitter{bus: e.Events}
 
 	// Create managers
@@ -570,7 +571,7 @@ func (e *Engine) Start() {
 
 	// Reconcile any in-progress changeover against order statuses
 	e.restoreChangeoverState()
-	e.adoptPresses()
+	adoptActs(e)
 
 	// Core's loaders as this Edge holds them, and the take run once without a
 	// send: the positions they hold marked as loader windows (the rows from

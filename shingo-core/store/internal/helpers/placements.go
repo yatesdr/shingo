@@ -457,6 +457,21 @@ func NodePlacedAt(q QueryRower, node int64) (NodePlaced, error) {
 	return p, err
 }
 
+// AnotherBroughtSince reports whether a robot has landed a bin other than binID at
+// node nodeID since placement stamp seq (RobotLanded). A landing of binID itself
+// says the bin is the one that was there. One statement.
+// PIN: TestWindowActs_ALoad (www)
+func AnotherBroughtSince(q QueryRower, nodeID, binID, seq int64) (bool, error) {
+	var came bool
+	err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM bin_placements
+		WHERE to_node_id = $1 AND seq > $2 AND bin_id <> $3 AND source = ANY($4::text[]))`,
+		nodeID, seq, binID, RobotLanded).Scan(&came)
+	if err != nil {
+		return false, fmt.Errorf("read what robots brought to node %d since stamp %d: %w", nodeID, seq, err)
+	}
+	return came, nil
+}
+
 // NodesPlacedSeq is the stamp of each node's latest placement but an
 // upgrade's or a claim's (PlacedByUpgrade, PlacedByClaim), by node id, for the
 // bins feed's rows; a node with none is absent. Neither is a move an Edge was

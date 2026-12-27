@@ -41,7 +41,6 @@
 #   SIM_RIG_UPGRADE_IDLE (default 15) the line idle before step 3 (idle; the flush window is 5 s);
 #   SIM_RIG_UPGRADE_CUT (default 0) the Edge off the broker before step 4 (running; 0: no cut);
 #   SIM_RIG_UPGRADE_TICK (default 2s) each sim process's stroke interval;
-#   SIM_RIG_HISTORY_WAIT (default 900) for the readings history to reach Core after the start;
 #   SIM_RIG_UPGRADE_SETTLE (default 120) for Core's corrections sender while one is due (the flip).
 #
 # What the rig cannot run literally, what it does instead, and why it is the same test:
@@ -220,7 +219,7 @@ verb_upgrade() {
   fi
   export MSYS_NO_PATHCONV=1
   local warm="${SIM_RIG_UPGRADE_WARM:-90}" lag="${SIM_RIG_UPGRADE_LAG:-20}" idle="${SIM_RIG_UPGRADE_IDLE:-15}" cut="${SIM_RIG_UPGRADE_CUT:-0}"
-  local tick="${SIM_RIG_UPGRADE_TICK:-2s}" hwait="${SIM_RIG_HISTORY_WAIT:-900}"
+  local tick="${SIM_RIG_UPGRADE_TICK:-2s}"
   local img="$IMG_REPO:$tag" old_yml new_yml st sha_before
 
   UP_WORK="$DIR/upgrade-$tag-$mode-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -272,9 +271,15 @@ verb_upgrade() {
     echo "+ write $UP_WORK/processes.tsv, $UP_WORK/etc/{old,new}/shingo{core,edge}.yaml, $old_yml, $new_yml" >&2
   else
     printf '%s\n' "$st" >"$UP_WORK/station"
-    seed_db "SELECT DISTINCT plc_name, tag_name FROM reporting_points WHERE enabled = 1 AND plc_name <> '' AND tag_name <> '' ORDER BY 1, 2" \
+    # The production counters switched on: a table of their own before Edge v85,
+    # rows of line_counters since.
+    local made="reporting_points WHERE enabled = 1"
+    if [ "$(seed_db "SELECT COUNT(*) FROM pragma_table_info('line_counters') WHERE name = 'point'")" = 1 ]; then
+      made="line_counters JOIN processes p ON p.id = process_id WHERE point IS NOT NULL AND p.counter_enabled = 1"
+    fi
+    seed_db "SELECT DISTINCT plc_name, tag_name FROM $made AND plc_name <> '' AND tag_name <> '' ORDER BY 1, 2" \
       >"$UP_WORK/processes.tsv"
-    [ -s "$UP_WORK/processes.tsv" ] || die "no input: the seed Edge has no enabled reporting point"
+    [ -s "$UP_WORK/processes.tsv" ] || die "no input: the seed Edge has no production counter switched on"
     up_configs "$tag" "$st" "$tick" "$img"
   fi
 
@@ -395,7 +400,7 @@ verb_upgrade() {
   say "step 7: this tree's Core answers; 'no handler registered for subject' lines in its log: $no_handler"
   rec step7.tsv "no_handler$UP_TAB$no_handler"
 
-  step 8 "upgrade the Edge (install-edge.sh: the database tarred after the stop, this build started, R1 and R2 on open)"
+  step 8 "upgrade the Edge (install-edge.sh: the database tarred after the stop, this build started, R1 on open)"
   local t8 o8
   run docker run --rm -v "${PROJECT}_edge-data:/data" -v "$UP_WORK:/out" "$UP_TOOLS" tar czf /out/edge-pre-install.tar.gz -C /data . \
     || die "the installer's backup (the tar of /data) failed"
@@ -407,11 +412,10 @@ verb_upgrade() {
   rec step8.tsv "kafka_from$UP_TAB$o8" "first_answer_ms$UP_TAB$(($(now_ms) - t8))"
 
   step 9 "checks after the start"
-  up_step9 "$st" "$t4" "$t8" "$o8" "$hwait" "$build_old" "$mode"
+  up_step9 "$st" "$t4" "$t8" "$build_old" "$mode"
   step_end
 
   up_r1 "$st" "$mode"
-  up_r2 "$st" "$mode"
   up_sim11 "$st" "$t0"
   up_flip_reads "$st" "$t7"
   [ "$DRY" = 1 ] || up_flip_judge "$st" "$mode"
@@ -499,7 +503,6 @@ up_seed_read() {
   scopes="$(wc -l <"$UP_WORK/seed-edge-scopes.tsv" | tr -d ' ')"
   [ "$reg" = 1 ] || die "no input: Core's copy has no edge_registry row for the seed's station"
   [ "$scopes" -gt 0 ] || die "no input: the seed Edge holds no bin scope (inventory_delta_seq): R1 would have nothing to carry"
-  [ "$ticks" -gt 0 ] || die "no input: the seed Edge holds no shippable snapshot in 14 days: R2 would have nothing to ship"
   awk -F"$UP_TAB" -v OFS="$UP_TAB" 'NR == FNR { a[$1 FS $2] = $4; next }
     { k = $1 FS $2; core = (k in a) ? a[k] : 0; if (core == "NULL") next; print $1, $2, $4 - core }' \
     "$UP_WORK/seed-core-dedup.tsv" "$UP_WORK/seed-edge-scopes.tsv" >"$UP_WORK/seed-gap.tsv"
@@ -592,8 +595,7 @@ up_step6() {
 
 # up_core_stopped_reads STATION T0: with no Core running, the inputs of the checks after the start:
 # what Core applied, what the broker holds that it did not, its production before step 0, the
-# retired carts, the era -1 count before, R2's gap below Core's last snapshot, and for the flip's
-# checks each cart's count and generation and the ledger's last row.
+# retired carts, and for the flip's checks each cart's count and generation and the ledger's last row.
 up_core_stopped_reads() {
   local st=$1 t0=$2 cur end
   pg "SELECT scope_key, epoch, last_seq, COALESCE(applied_net::text, 'NULL') FROM inventory_delta_dedup WHERE station_uid = '$st' AND scope_kind = 'bin'" \
@@ -605,19 +607,7 @@ up_core_stopped_reads() {
        WHERE station_uid = '$st' AND recorded_at < '$t0' AND recorded_at >= timestamptz '$t0' - interval '14 days' GROUP BY 1, 2 ORDER BY 1, 2" \
     | { if [ "$DRY" = 1 ]; then cat >/dev/null; else cat >"$UP_WORK/prod-before.tsv"; fi; }
   pg "SELECT id FROM bins WHERE status = 'retired' ORDER BY id" | { if [ "$DRY" = 1 ]; then cat >/dev/null; else cat >"$UP_WORK/retired-bins.txt"; fi; }
-  local c7
-  c7="$(pg "SELECT COALESCE(max(edge_snapshot_id), 0) FROM cell_part_events WHERE station_uid = '$st'")"
-  rec step7.tsv "core_max_snapshot$UP_TAB$c7" \
-    "era_minus1_before$UP_TAB$(pg "SELECT count(*) FROM station_log WHERE station_uid = '$st' AND era = -1" 2>/dev/null || echo 0)"
-  # The shippable ticks at or below that snapshot Core has no row for (up_r2_below reports them),
-  # read here: Core from v211 on drops cell_part_events as it starts.
-  if [ "$DRY" = 1 ]; then
-    echo "+ step 7: the shippable ticks at or below Core's last snapshot it has no cell_part_events row for" >&2
-  else
-    { printf '%s\n' "CREATE TEMP TABLE r2b(id bigint);" "COPY r2b FROM STDIN;"; awk -v c="${c7:-0}" '$1 <= c' "$UP_WORK/step5-ticks.txt"; printf '%s\n' '\.' \
-      "SELECT count(*), COALESCE(min(id), 0), COALESCE(max(id), 0) FROM r2b WHERE NOT EXISTS (SELECT 1 FROM cell_part_events e WHERE e.station_uid = '$st' AND e.edge_snapshot_id = r2b.id);"; } \
-      | pg_stdin >"$UP_WORK/step7-r2-below.tsv"
-  fi
+  rec step7.tsv "core_max_snapshot$UP_TAB$(pg "SELECT COALESCE(max(edge_snapshot_id), 0) FROM cell_part_events WHERE station_uid = '$st'")"
   read -r cur end <<<"$(kafka_offsets)"
   [ -n "${cur:-}" ] && [ -n "${end:-}" ] || die "Core's committed offset on shingo.orders could not be read"
   rec step7.tsv "kafka_committed$UP_TAB$cur" "kafka_end$UP_TAB$end"
@@ -631,16 +621,19 @@ up_core_stopped_reads() {
   say "step 7: on the broker unapplied: $(wc -l <"$UP_WORK/broker-deltas.tsv" | tr -d ' ') bin delta(s), $(wc -l <"$UP_WORK/broker-ticks.txt" | tr -d ' ') tick(s)"
 }
 
-# up_step9 STATION T4 T8 KAFKA_FROM HISTORY_WAIT OLD_BUILD MODE: the procedure's checks after the start,
-# with the floor's time without an Edge and R2's re-ship measured.
+# up_step9 STATION T4 T8 OLD_BUILD MODE: the procedure's checks after the start, with the floor's
+# time without an Edge measured. Step 9's check of the readings from before the log is not run: this
+# tree's Edge deletes them as it starts (its migration v83) and sends none, and its Core takes no
+# production.ticks off the broker, so the ticks Core had not applied at the stop are not at Core after
+# it; they are counted here.
 up_step9() {
-  local st=$1 t4=$2 t8=$3 o8=$4 hwait=$5 build_old mode first="" state reg first_era="" t9="" i s9 want got before after rows pages tdone=""
-  if dry "9 Edge /status starting to shipping; 9 registry schema_version and log_era; 9 one cutover row; 9 era -1 grows by step 5 (2); 9 the board's build"; then
+  local st=$1 t4=$2 t8=$3 build_old mode first="" state reg first_era="" t9="" i s9 want got c7 t
+  if dry "9 Edge /status starting to shipping; 9 registry schema_version and log_era; 9 one cutover row; 9 the board's build"; then
     pg "SELECT schema_version, COALESCE(log_era::text, 'NULL') FROM edge_registry WHERE station_uid = '$st'" >/dev/null
     pg "SELECT count(*) FROM station_log WHERE station_uid = '$st' AND kind = 'cutover'" >/dev/null
     return 0
   fi
-  build_old=$6 mode=$7
+  build_old=$4 mode=$5
   for i in $(seq 1 300); do
     status_read
     state="$(status_state)"
@@ -658,62 +651,26 @@ up_step9() {
     red "9 Edge /status" "station_log.state never reached shipping in 300 s (first $first, last ${state:-none})"
   fi
   say "9: the registry's log_era on the first read after the start: $first_era (NULL there is F1, not a fault)"
-  # The readings history (R2's re-ship). The shipper sends one page of it (500 rows) a ring, after
-  # the live rows, and a ring is a row written or a Core answer: an idle Edge rings about once a
-  # minute (the heartbeat's answer), a running line many times a second.
-  #   idle     the line stays idle (loading paused again on the new Edge), and the wait is for R2's
-  #            ticks only (those above Core's last snapshot at the stop in era -1), not the history;
-  #   running  the line runs from the first shipping, as a plant's does, and the wait is for the
-  #            whole history: the live rows Core's copy lacks under a page (log_unsent), Core's
-  #            reader under 50 messages behind, and Core's era -1 still for 15 s.
-  # Core's reader lag on shingo.orders is sampled every pass (history.tsv: ms after the start, era
-  # -1 at Core, the live rows Core lacks, the lag).
-  local c7 tfile miss lag lagmax=0 still=0 prev=-1 pend cur end
-  before="$(awk -F"$UP_TAB" '$1 == "era_minus1_before" { print $2 }' "$UP_WORK/step7.tsv")"
-  c7="$(awk -F"$UP_TAB" '$1 == "core_max_snapshot" { print $2 }' "$UP_WORK/step7.tsv")"
-  tfile="$UP_WORK/r2-ticks.txt"
-  awk -v c="$c7" '$1 > c' "$UP_WORK/step5-ticks.txt" >"$tfile"
+  # The line as the rest of the run wants it: paused again (idle), or running from the first shipping
+  # as a plant's does. Then a wait, 5 min at most, for Core's copy to come within a page of the log
+  # (log_unsent) and its reader under 50 messages behind; its lag is sampled each look.
   if [ "$mode" = running ]; then sim_lines overrun; else sim_lines pause; fi
-  local passes=$((hwait / 5))
-  # Idle, R2's ticks go on the history's first rings: three heartbeat answers bound the wait.
-  [ "$mode" = running ] || [ "$passes" -le 36 ] || passes=36
-  for i in $(seq 1 "$passes"); do
+  local pend cur end lag lagmax=0
+  for i in $(seq 1 60); do
     status_read
     pend="$(log_unsent "$st")"
-    after="$(pg "SELECT count(*) FROM station_log WHERE station_uid = '$st' AND era = -1")"
     read -r cur end <<<"$(kafka_offsets)"
     lag=$(( ${end:-0} - ${cur:-0} ))
     [ "$lag" -le "$lagmax" ] || lagmax=$lag
-    rec history.tsv "$(($(now_ms) - t8))$UP_TAB$after$UP_TAB${pend:-?}$UP_TAB$lag"
-    if [ "$mode" = idle ]; then
-      miss="$({ printf '%s\n' "CREATE TEMP TABLE r2w(id bigint);" "COPY r2w FROM STDIN;"; cat "$tfile"; printf '%s\n' '\.' \
-        "SELECT count(*) FROM r2w LEFT JOIN station_log s ON s.station_uid = '$st' AND s.era = -1 AND s.id = r2w.id WHERE s.id IS NULL;"; } | pg_stdin)"
-      if [ "$miss" = 0 ]; then tdone=$(now_ms); break; fi
-    else
-      if [ "$after" = "$prev" ]; then still=$((still + 1)); else still=0; fi
-      prev=$after
-      if [ "$still" -ge 3 ] && [ "${pend:-1000}" -lt 500 ] && [ "$lag" -lt 50 ]; then tdone=$(now_ms); break; fi
-    fi
+    if [ "${pend:-1000}" -lt 500 ] && [ "$lag" -lt 50 ]; then break; fi
     sleep 5
   done
   s9="$(status_line)"
-  after="$(pg "SELECT count(*) FROM station_log WHERE station_uid = '$st' AND era = -1")"
-  rows=$((after - before))
-  pages="$(kafka_read "$o8" "$(($(kafka_end) - o8))" | jqf --arg st "$st" 'select(.src.station == $st and .p.subject == "log.page" and .p.data.era == -1) | .p.data.rows | length' | awk '{ n++; r += $1 } END { printf "%d page(s), %d row(s)", n, r }')"
-  rec measure.tsv "history_rows$UP_TAB$rows" "history_pages$UP_TAB$pages" "core_reader_lag_max$UP_TAB$lagmax"
-  if [ "$mode" = idle ]; then
-    if [ -n "$tdone" ]; then
-      say "9: R2's $(wc -l <"$tfile" | tr -d ' ') tick(s) above Core's last snapshot $c7 in era -1 $(fmt_ms $((tdone - t8))) after the start, the line idle; the history not waited for: $rows row(s) into era -1 by then ($pages on the wire); Core's reader at most $lagmax message(s) behind"
-      rec measure.tsv "r2_ticks_done_ms$UP_TAB$((tdone - t8))"
-    else
-      say "9: R2's ticks above Core's last snapshot $c7 not all in era -1 in $((passes * 5)) s, the line idle ($miss missing; $rows row(s) into era -1, $pages); R2 below says which"
-    fi
-  elif [ -n "$tdone" ]; then
-    say "R2's re-ship, the line running: $rows row(s) into era -1, $pages on the wire, the whole history done $(fmt_ms $((tdone - t8))) after the start (the last 15 s of it the wait for a still era -1); Core's reader at most $lagmax message(s) behind ($UP_WORK/history.tsv)"
-    rec measure.tsv "history_done_ms$UP_TAB$((tdone - t8))"
-  else
-    red "9 history" "the readings history not done in $hwait s with the line running: $s9; era -1 took $rows row(s) ($pages); Core's reader at most $lagmax behind"
-  fi
+  say "9: Core's copy ${pend:-?} row(s) behind the log and its reader $lag message(s) behind, $(fmt_ms $(($(now_ms) - t8))) after the start (at most $lagmax)"
+  c7="$(awk -F"$UP_TAB" '$1 == "core_max_snapshot" { print $2 }' "$UP_WORK/step7.tsv")"
+  t="$(awk -v c="$c7" '$1 > c' "$UP_WORK/step5-ticks.txt" | wc -l | tr -d ' ')"
+  say "9: $t shippable tick(s) of the days before were above Core's last snapshot $c7 at the stop; neither the Edge nor the broker brings them to Core now"
+  rec measure.tsv "core_reader_lag_max$UP_TAB$lagmax" "ticks_above_core_at_the_stop$UP_TAB$t"
   if [ "$(status_field outbox_depth)" = 0 ] && [ "$(status_field dead_letters)" = 0 ]; then
     held "9 outbox" "outbox_depth 0 and dead_letters 0 ($s9)"
   else
@@ -732,14 +689,6 @@ up_step9() {
     0) red "9 cutover" "no cutover row at Core (SELECT ... FROM station_log WHERE station_uid = <station> AND kind = 'cutover' gave 0): the K12 Edge migration that writes it, with R1's carry, is not on this tree" ;;
     *) red "9 cutover" "$got cutover rows; want one" ;;
   esac
-  want="$(cat "$UP_WORK/step5-2.tsv")"
-  if [ "$want" = 0 ]; then
-    notex "9 era -1" "step 5 (2) found no snapshot above the cursor, so era -1 had nothing it must take (it took $rows)"
-  elif [ "$rows" -ge "$want" ]; then
-    held "9 era -1" "era -1 grew by $rows, at least step 5 (2)'s $want"
-  else
-    red "9 era -1" "era -1 grew by $rows, less than step 5 (2)'s $want"
-  fi
   got="$(board_build)"
   if [ -n "$got" ] && [ "$got" != "$build_old" ]; then
     held "9 board" "the board's stream names a new build ($build_old to $got), so a board left open reloads onto it"
@@ -803,49 +752,6 @@ up_r1() {
   else
     red "R1 carry" "of step 5 (3)'s scopes: missing from the cutover row, carried at another net, Core's applied_net not the carried net: $n"
   fi
-}
-
-# up_r2 STATION MODE: R2. Every shippable tick above Core's last applied snapshot at the stop is in
-# era -1, once.
-up_r2() {
-  local st=$1 mode=$2 c7 cursor t out missing lowest dup
-  dry "R2 every tick above Core's last snapshot in era -1 once" && return 0
-  c7="$(awk -F"$UP_TAB" '$1 == "core_max_snapshot" { print $2 }' "$UP_WORK/step7.tsv")"
-  cursor="$(awk -F"$UP_TAB" '$1 == "cursor" { print $2 }' "$UP_WORK/step5.tsv")"
-  awk -v c="$c7" '$1 > c' "$UP_WORK/step5-ticks.txt" >"$UP_WORK/r2-ticks.txt"
-  t="$(wc -l <"$UP_WORK/r2-ticks.txt" | tr -d ' ')"
-  up_r2_below "$c7"
-  if [ "$t" -eq 0 ]; then
-    if [ "$mode" = running ]; then
-      noinput "R2" "no shippable tick above Core's last snapshot ($c7) at the stop: the run gave R2 nothing to ship"
-    else
-      notex "R2" "no shippable tick above Core's last snapshot ($c7): the idle line and the seed left Core square"
-    fi
-    return 0
-  fi
-  out="$({ printf '%s\n' "CREATE TEMP TABLE r2(id bigint);" "COPY r2 FROM STDIN;"; cat "$UP_WORK/r2-ticks.txt"; printf '%s\n' '\.' \
-    "SELECT count(*), COALESCE(min(r2.id), 0) FROM r2 LEFT JOIN station_log s ON s.station_uid = '$st' AND s.era = -1 AND s.id = r2.id WHERE s.id IS NULL;"; } | pg_stdin)"
-  missing="${out%%"$UP_TAB"*}" lowest="${out#*"$UP_TAB"}"
-  dup="$(pg "SELECT count(*) - count(DISTINCT id) FROM station_log WHERE station_uid = '$st' AND era = -1")"
-  say "R2: $t shippable tick(s) above Core's last snapshot $c7 (the Edge's cursor was $cursor; $(awk -v c="$cursor" '$1 <= c' "$UP_WORK/r2-ticks.txt" | wc -l | tr -d ' ') at or below it)"
-  if [ "$missing" = 0 ] && [ "$dup" = 0 ]; then
-    held "R2" "all $t tick(s) above Core's last snapshot $c7 are in era -1, once"
-  else
-    red "R2" "$missing of $t tick(s) above Core's last snapshot $c7 are not in era -1 (the lowest $lowest; the history starts at the tick cursor $cursor, not 0); $dup id(s) twice"
-  fi
-}
-
-# up_r2_below C7: the shippable ticks at or below Core's last snapshot that Core has no
-# cell_part_events row for (the seed's own gap: the plant's Core dump is older than its Edge's
-# file), as step 7 read them with the old Core's table still there. R2 is asserted above C7 only;
-# these are counted for the hand-back, since a history streamed from 0 would offer them again and
-# one streamed from the tick cursor does not.
-up_r2_below() {
-  local c7=$1 out
-  out="$(cat "$UP_WORK/step7-r2-below.tsv" 2>/dev/null)"
-  [ -n "$out" ] || { say "R2 (for the record): step 7 did not read the gap below Core's last snapshot $c7"; return 0; }
-  rec measure.tsv "core_lacks_at_or_below_c7$UP_TAB${out//$UP_TAB/ }"
-  say "R2 (for the record): Core has no cell_part_events row for $(echo "$out" | awk -F"$UP_TAB" -v c="$c7" '{ printf "%d shippable tick(s) at or below its last snapshot %s (ids %d to %d)", $1, c, $2, $3 }')"
 }
 
 # up_sim11_repair STATION N: sim 11's retired-cart seats (the N of sim11-retired-seats.tsv: the seat,
@@ -959,10 +865,10 @@ up_sim11() {
   fi
   # What Core held at the stop (each row of a snapshot at or below C7; prod-before.tsv, read off the
   # old Core's cell_part_events at step 7) is what must not move; a tick recorded before step 0 that
-  # reached Core after the stop (one the broker held, one R2 shipped) is an arrival, listed. After
-  # the start Core's production is its copy of the log (heartbeat.ListEvents): the readings history,
-  # era -1, holds each cell_part_events row by its snapshot id (v202) and R2's re-ship, and Core
-  # from v211 on drops cell_part_events as it starts, so the after side is read there. A
+  # reached Core after the stop is an arrival, listed. After the start Core's production is its copy
+  # of the log (heartbeat.ListEvents): the readings history, era -1, holds each cell_part_events row
+  # by its snapshot id (v202), and Core from v211 on drops cell_part_events as it starts, so the
+  # after side is read there. A
   # snapshot of no id was never copied, so its rows read as moved. The key is the snapshot id, so
   # the second-row count can only be 0.
   local c7 arr hist

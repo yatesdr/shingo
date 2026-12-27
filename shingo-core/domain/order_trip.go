@@ -27,7 +27,8 @@ const (
 	TripSetDown
 	// TripSetDownShort is one bin's answer only: it stands on one of its drops
 	// that is not its last, away from where the order first lifted it. A
-	// relay's cart parked on staging reads here, claimed or not.
+	// relay's cart parked on staging reads here, claimed or not, and so does one
+	// a person set down there before the order's robot was sent for it.
 	TripSetDownShort
 )
 

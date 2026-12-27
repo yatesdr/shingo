@@ -228,7 +228,6 @@ func (s *stubEngine) RequestCatalogSync() error                      { return ni
 func (s *stubEngine) EditProcessCounter(processID int64, edit domain.ProcessCounterEdit) error {
 	return s.db.SetProcessCounter(processID, edit.PLCName, edit.TagName, edit.Enabled, edit.IdentityTagName, edit.IdentityNone)
 }
-func (s *stubEngine) EnsureTagPublished(int64, string, string) {}
 func (s *stubEngine) RequestNodeMaterial(int64, int64) (*engine.NodeOrderResult, error) {
 	return nil, s.requestNodeMaterialErr
 }
@@ -254,7 +253,7 @@ func (s *stubEngine) ReleaseOrderWithLineside(orderID int64, disp engine.Release
 }
 func (s *stubEngine) RestartKeeper(int64, domain.Keeper) error          { return nil }
 func (s *stubEngine) FlipAutoReorder(int64, bool, string, string) error { return nil }
-func (s *stubEngine) SendBack(int64) (*engine.SendBackResult, error) {
+func (s *stubEngine) SendBack(int64, orders.SeenBin) (*engine.SendBackResult, error) {
 	return &engine.SendBackResult{}, nil
 }
 func (s *stubEngine) CancelSendBack(int64) (int, error) { return 0, nil }
@@ -276,32 +275,32 @@ func (s *stubEngine) ReleaseChangeoverWaitFor(processID, processNodeID int64, pu
 func (s *stubEngine) RequestProduceSwap(int64, int64) (*engine.NodeOrderResult, error) {
 	return nil, s.requestProduceSwapErr
 }
-func (s *stubEngine) LoadBin(int64, engine.BinSeen, string, *int64, []protocol.IngestManifestItem) error {
+func (s *stubEngine) LoadBin(int64, orders.SeenBin, string, *int64, []protocol.IngestManifestItem) error {
 	return nil
 }
-func (s *stubEngine) PushBin(int64, engine.BinSeen) error { return s.pushBinErr }
-func (s *stubEngine) ClearBin(_ int64, _ engine.BinSeen, _ string, unload bool, layers *int) error {
+func (s *stubEngine) PushBin(int64, orders.SeenBin) error { return s.pushBinErr }
+func (s *stubEngine) ClearBin(_ int64, _ orders.SeenBin, _ string, unload bool, layers *int) error {
 	s.lastClearBinLayers, s.lastClearBinUnload = layers, unload
 	return nil
 }
-func (s *stubEngine) RecordBinCount(int64, engine.BinSeen, int, string) error { return nil }
-func (s *stubEngine) ClearLoaderHome(int64, engine.BinSeen) (string, error) {
+func (s *stubEngine) RecordBinCount(int64, orders.SeenBin, int, string) error { return nil }
+func (s *stubEngine) ClearLoaderHome(int64, orders.SeenBin) (string, error) {
 	s.clearLoaderHomeCalls++
 	return engine.HomeClearTrade, s.clearLoaderHomeErr
 }
-func (s *stubEngine) RequestEmptyBin(int64, string) (*storeorders.Order, error) {
+func (s *stubEngine) RequestEmptyBin(int64, string, []domain.TileSeen) (*storeorders.Order, error) {
 	return nil, s.requestEmptyBinErr
 }
-func (s *stubEngine) RequestFullBin(int64, string) (*storeorders.Order, error) {
+func (s *stubEngine) RequestFullBin(int64, string, []domain.TileSeen) (*storeorders.Order, error) {
 	return nil, s.requestFullBinErr
 }
 
 // Quality containment: the stub answers the happy shape with no order
 // (nil, nil) and has no refusal path.
-func (s *stubEngine) SendBinToQualityHold(int64, string) (*storeorders.Order, error) {
+func (s *stubEngine) SendBinToQualityHold(int64, orders.SeenBin, string) (*storeorders.Order, error) {
 	return nil, nil
 }
-func (s *stubEngine) ReleaseFromContainment(string, int64, string) (*storeorders.Order, error) {
+func (s *stubEngine) ReleaseFromContainment(string, orders.SeenBin, string) (*storeorders.Order, error) {
 	return nil, nil
 }
 func (s *stubEngine) RecallContainedPayload(string, string) (int, []string, error) {
@@ -386,13 +385,13 @@ func (s *stubEngine) CountingSlots(processID int64) ([]engine.MESSlot, error) {
 	}
 	return slots, nil
 }
-func (s *stubEngine) CreateStationCounter(processID int64, label, tagName, tagName2 string) (*counters.LineCounter, error) {
+func (s *stubEngine) CreateStationCounter(processID int64, label, _, tagName, tagName2 string) (*counters.LineCounter, error) {
 	if processID != 1 {
 		return nil, &engine.StationCounterRefused{Sentence: "no production counter wired"}
 	}
 	return &counters.LineCounter{ID: 8, ProcessID: 1, Label: label, PLCName: "plc", TagName: tagName, TagName2: tagName2}, nil
 }
-func (s *stubEngine) UpdateStationCounter(_ int64, label, tagName string, tagName2 *string) error {
+func (s *stubEngine) UpdateStationCounter(_ int64, label, _, tagName string, tagName2 *string) error {
 	second := "<nil>"
 	if tagName2 != nil {
 		second = *tagName2

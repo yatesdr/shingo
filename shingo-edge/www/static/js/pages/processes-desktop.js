@@ -6815,27 +6815,37 @@ async function loadStationCounters() {
     S.stationCounters = res.ok ? res.body || [] : [];
 }
 
-// openStationCounter is the station counter's editor: its label, its tag and
-// an optional second tag (the process's counter PLC; the counter counts the
-// two tags' sum), with the rule. bindNode, when given, is the Counted at row
-// whose draft counts at the new counter once it is made.
+// openStationCounter is the station counter's editor: its label, its PLC (the
+// production counter's until another is picked; fixed once the counter is
+// made), its tag there and an optional second one (the counter counts the two
+// tags' sum), with the rule. bindNode, when given, is the Counted at row whose
+// draft counts at the new counter once it is made.
 function openStationCounter(id, bindNode) {
     const p = process() || {};
-    const c = (S.stationCounters || []).find(x => x.id === id) || { label: '', tag_name: '', tag_name_2: '' };
+    const c = (S.stationCounters || []).find(x => x.id === id) ||
+        { label: '', plc_name: p.counter_plc_name || '', tag_name: '', tag_name_2: '' };
     // The station kind: each station struct's count member by the family's
     // convention. Not the counter kind, which leads with the MES slots a
     // station counter may not read (stationTagFree).
     const tagBox = (inputID, value) =>
-        '<span class="pd-combo" data-combo="tag" data-suggest="station" data-plcname="' + esc(p.counter_plc_name || '') + '">' +
+        '<span class="pd-combo" data-combo="tag" data-suggest="station" data-plcsel="#sc-plc">' +
         '<input class="pd-inp wide" id="' + inputID + '" value="' + esc(value) + '" autocomplete="off" spellcheck="false">' +
         '<div class="pd-pop pd-combo-list" data-combolist hidden></div></span>';
+    const lbl = (inputID, words) => '<div><label class="pd-lbl" for="' + inputID + '">' + words + '</label></div>';
     pageSheet(id ? 'Edit station counter' : 'New station counter', window.StationCard.RULE,
-        '<label class="pd-lbl">Label</label><input class="pd-inp wide" id="sc-label" value="' + esc(c.label) + '">' +
-        '<label class="pd-lbl">Tag on ' + esc(p.counter_plc_name || '') + '</label>' + tagBox('sc-tag', c.tag_name) +
-        '<label class="pd-lbl">Second tag (optional)</label>' + tagBox('sc-tag2', c.tag_name_2 || '') +
+        lbl('sc-label', 'Label') + '<input class="pd-inp wide" id="sc-label" value="' + esc(c.label) + '">' +
+        lbl('sc-plc', 'PLC') + '<span class="pd-combo" data-combo="plc">' +
+        '<input class="pd-inp wide" id="sc-plc" value="' + esc(c.plc_name || '') + '" autocomplete="off" spellcheck="false"' +
+        (id ? ' disabled' : '') + '><div class="pd-pop pd-combo-list" data-combolist hidden></div></span>' +
+        (id ? '<p class="pd-note">A counter stays on its PLC. To count on another, remove this one and add one there.</p>' : '') +
+        lbl('sc-tag', 'Tag') + tagBox('sc-tag', c.tag_name) +
+        lbl('sc-tag2', 'Second tag (optional)') + tagBox('sc-tag2', c.tag_name_2 || '') +
         '<p class="pd-note">' + esc(window.StationCard.SECOND_TAG) + '</p>',
         'Save', async () => {
-            const body = { label: $('sc-label').value, tag_name: $('sc-tag').value, tag_name_2: $('sc-tag2').value };
+            const body = {
+                label: $('sc-label').value, plc_name: $('sc-plc').value,
+                tag_name: $('sc-tag').value, tag_name_2: $('sc-tag2').value,
+            };
             const url = id ? '/api/station-counters/' + id : '/api/processes/' + S.processID + '/station-counters';
             const out = await send(id ? 'PUT' : 'POST', url, body, NO_NOTICE);
             if (!out.ok) { sheetStatus(said(out), true); return; }
@@ -7125,8 +7135,9 @@ function openPLCPick(btn) {
     }, { selected: cur || '-', placeholder: 'find a PLC' });
 }
 
-// loadPLCs reads WarLink's PLCs once per page for the PLC pick; a failed read
-// is not cached (null: the typed box, and the next open asks again).
+// loadPLCs reads WarLink's PLCs once per page for the PLC pick and the PLC
+// boxes; a failed read is not cached (null: the typed box, and the next open
+// asks again).
 async function loadPLCs() {
     if (Array.isArray(S._plcList)) return;
     const res = await send('GET', '/api/plcs');
@@ -7460,16 +7471,13 @@ function bindCombos(container) {
         const load = async () => {
             const kind = wrap.dataset.combo;
             if (kind === 'plc') {
-                if (!S._plcList) {
-                    const res = await send('GET', '/api/plcs');
-                    S._plcList = res.ok ? res.body || [] : [];
-                }
+                await loadPLCs();
                 return (S._plcList || []).map(p => ({
                     name: p.name, note: p.connected ? 'connected' : 'not connected',
                 })).sort((a, b) => a.name.localeCompare(b.name));
             }
             // The PLC is a sibling field's (plcsel: the curtain's own PLC input,
-            // the counter's) or a fixed one (plcname: the process's counter PLC).
+            // the production counter's, a station counter's) or a fixed one (plcname).
             const src = wrap.dataset.plcsel ? document.querySelector(wrap.dataset.plcsel) : null;
             const plcName = (wrap.dataset.plcname || (src ? src.value : '') || '').trim();
             if (!plcName) return [{ name: '', note: 'pick a PLC first' }];
@@ -7486,7 +7494,10 @@ function bindCombos(container) {
                     .sort((a, b) => a.name.localeCompare(b.name));
         };
         const render = items => {
-            const q = (input.value || '').trim().toLowerCase();
+            // A PLC box that names a PLC lists them all: it opens filled in, and
+            // the others are what it is opened to find.
+            const typed = (input.value || '').trim();
+            const q = wrap.dataset.combo === 'plc' && items.some(o => o.name === typed) ? '' : typed.toLowerCase();
             // Closest first; among equally close, the options' own order (the
             // suggestions' ranking, else name order where they load).
             const matches = items
@@ -7515,12 +7526,14 @@ function bindCombos(container) {
         // survives the close.
         list.addEventListener('mousedown', ev => {
             const b = ev.target.closest('[data-comboopt]');
+            if (b && b.dataset.comboopt) {
+                ev.preventDefault();
+                input.value = b.dataset.comboopt;
+                // Through the input's own binding, as a keystroke goes; the
+                // list it draws again would cover the field below.
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
             closeLayer(list);
-            if (!b || !b.dataset.comboopt) return;
-            ev.preventDefault();
-            input.value = b.dataset.comboopt;
-            // Through the input's own binding, as a keystroke goes.
-            input.dispatchEvent(new Event('input', { bubbles: true }));
         });
     }
 }

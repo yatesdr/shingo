@@ -223,23 +223,41 @@ func holdAgainTx(tx *sql.Tx, binID, orderID int64) (bool, error) {
 //
 // An id no bin has wraps sql.ErrNoRows: the UPDATE matched nothing, so nothing
 // was held or cleared, and a caller must not report that as done. Read off the
-// write's own row count, so the check costs no statement.
-func (db *DB) SetBinQualityHold(binID int64, hold bool, by string) error {
+// write's own row count, so the check costs no statement. then is markHold's.
+func (db *DB) SetBinQualityHold(binID int64, hold bool, by string, then ...func(*sql.Tx) error) error {
 	if hold && by == "" {
 		return fmt.Errorf("quality hold requires an attribution (station)")
 	}
-	res, err := db.DB.Exec(markHoldSQL, binID, hold, by)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
+	return db.markHold(func(tx *sql.Tx) error {
+		res, err := tx.Exec(markHoldSQL, binID, hold, by)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			return err
+		}
 		return fmt.Errorf("bin %d: %w", binID, sql.ErrNoRows)
+	}, then)
+}
+
+// markHold runs a hold marker's write, and then each of then, what its caller
+// commits with it, in one transaction: an error undoes all of it.
+// PIN: TestActs_BehindAnother (www)
+func (db *DB) markHold(write func(*sql.Tx) error, then []func(*sql.Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
 	}
-	return nil
+	defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
+	if err := write(tx); err != nil {
+		return err
+	}
+	for _, step := range then {
+		if err := step(tx); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ErrHoldChanged is the answer to a press on a bin that has been put on hold
@@ -255,24 +273,26 @@ var ErrLoadChanged = errors.New("the bin holds another load than the one that wa
 // Held again, loaded or cleared since, the bin keeps its hold (ErrHoldChanged).
 // A release's end does not put it back (holdAgainTx).
 // One that is not held any more is left as it is, with no error; an id no bin
-// has wraps sql.ErrNoRows, as from SetBinQualityHold.
+// has wraps sql.ErrNoRows, as from SetBinQualityHold. then is markHold's.
 // PIN: TestQualityHoldDoor_ACopyThatLandsAnHourLate
-func (db *DB) ClearSeenHold(binID, epoch int64, holdAt time.Time) error {
-	res, err := db.DB.Exec(markHoldSQL+` AND delta_epoch = $4 AND hold_at = $5`, binID, false, "", epoch, holdAt)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n > 0 {
-		return err
-	}
-	var held bool
-	if err := db.DB.QueryRow(`SELECT quality_hold FROM bins WHERE id = $1`, binID).Scan(&held); err != nil {
-		return fmt.Errorf("bin %d: %w", binID, err)
-	}
-	if held {
-		return ErrHoldChanged
-	}
-	return nil
+func (db *DB) ClearSeenHold(binID, epoch int64, holdAt time.Time, then ...func(*sql.Tx) error) error {
+	return db.markHold(func(tx *sql.Tx) error {
+		res, err := tx.Exec(markHoldSQL+` AND delta_epoch = $4 AND hold_at = $5`, binID, false, "", epoch, holdAt)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			return err
+		}
+		var held bool
+		if err := tx.QueryRow(`SELECT quality_hold FROM bins WHERE id = $1`, binID).Scan(&held); err != nil {
+			return fmt.Errorf("bin %d: %w", binID, err)
+		}
+		if held {
+			return ErrHoldChanged
+		}
+		return nil
+	}, then)
 }
 
 // HoldBinForCarrierRule sets the hold marker on a full that is going into

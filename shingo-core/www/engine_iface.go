@@ -133,15 +133,14 @@ type EngineOrchestration interface {
 	// rows the clear would otherwise destroy the inputs to, and the order that
 	// takes the emptied bin out. stamp is the two-stage cart stamp (domain.BareStamp), resolved
 	// in the same transaction; StampNone writes binTypeID as given. layers is
-	// the height the clear declared, nil when none. Returns the epoch and the
-	// bin's trip out.
-	ClearAtWindow(tap engine.WindowTap, binTypeID *int64, stamp domain.BareStamp, layers *int) (int64, dispatch.Trip, error)
+	// the height the clear declared, nil when none. Returns the bin's trip out;
+	// what was written is the tap's Then's.
+	ClearAtWindow(tap engine.WindowTap, binTypeID *int64, stamp domain.BareStamp, layers *int) (dispatch.Trip, error)
 	// LoadAtWindow is the LOAD, ClearAtWindow's twin, with the window's hold;
 	// replace is the one that replaces a tote (expect replace): the clear, the
 	// departure the old tote owes CMS, and the load of the new count with a
-	// fresh FIFO date. Returns the final epoch, the count written and the
-	// bin's trip out.
-	LoadAtWindow(tap engine.WindowTap, manifestJSON, payloadCode string, declared *int64, replace bool) (int64, int, dispatch.Trip, error)
+	// fresh FIFO date. Returns as ClearAtWindow.
+	LoadAtWindow(tap engine.WindowTap, manifestJSON, payloadCode string, declared *int64, replace bool) (dispatch.Trip, error)
 	// PushAtWindow is PUSH: the window's hold off the bin, and its trip out.
 	PushAtWindow(tap engine.WindowTap) (dispatch.Trip, error)
 	// ClearOnPage is the bins page's Clear. It books nothing, since repairing a
@@ -151,7 +150,7 @@ type EngineOrchestration interface {
 	// ClearLoaderHome is a dedicated loader home's clear, the Edge's one request
 	// (engine/clear_home.go). Orchestration because it spans the scanner's lock,
 	// the orders it authors and the carrier's zero in one transaction.
-	ClearLoaderHome(station string, req protocol.ClearHomeRequest) engine.ClearHomeAnswer
+	ClearLoaderHome(station string, req protocol.ClearHomeRequest, press engine.ClearPress) engine.ClearHomeAnswer
 
 	// ── Orders ─────────────────────────────────────────────────────
 	CreateBinMove(req engine.BinMoveRequest) (*engine.BinMoveResult, error)

@@ -44,6 +44,9 @@ import (
 // BareMarkerSuffix names the bare marker derived from a carrier type.
 const BareMarkerSuffix = bins.BareMarkerSuffix
 
+// ErrBareMarkerTaken is bins.ErrBareMarkerTaken, for the CLEAR's door.
+var ErrBareMarkerTaken = bins.ErrBareMarkerTaken
+
 // ErrWindowInAnotherGroup refuses a new position Core would have to take out of
 // the group it already stands in (checkNewPosition): a dedicated loader's home
 // or buffer, a stage-1 window, or a stage-2 window stage 1 sends carts into.

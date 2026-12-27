@@ -6,7 +6,7 @@ import (
 	"log"
 
 	"shingo/protocol"
-	"shingo/protocol/clock"
+	ordermgr "shingoedge/orders"
 	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 )
@@ -23,7 +23,7 @@ import (
 // carrier's current life.
 // PIN: TestRecordBinCount_DeclaresToCoreAndTakesTheAnswerBack, TestRecordBinCount_WritesNothingLocallyWhenCoreRefuses
 // PIN: TestLineCount_TheCountIsRebasedByTheDrawsAfterItsRow, TestCount_ACountWithNoRowIsWrittenAsStated
-func (e *Engine) RecordBinCount(nodeID int64, seen BinSeen, actualUOP int, actor string) error {
+func (e *Engine) RecordBinCount(nodeID int64, seen ordermgr.SeenBin, actualUOP int, actor string) error {
 	if actualUOP < 0 {
 		return fmt.Errorf("count must be 0 or more")
 	}
@@ -34,145 +34,128 @@ func (e *Engine) RecordBinCount(nodeID int64, seen BinSeen, actualUOP int, actor
 	if err := e.drewNoBin(node, seen); err != nil {
 		return err
 	}
-	counted, at, err := e.declareCount(nodeID, node.CoreNodeName, rt, seen, actualUOP, actor)
+	counted, p, err := e.declareCount(nodeID, node.CoreNodeName, rt, seen, actualUOP, actor)
 	if err != nil {
 		return tapError("record count", err)
 	}
-
-	remaining := counted.UOPRemaining
-	// claim.ID is 0 for a synthesized Core-loader claim — pass nil, not a 0 FK.
-	var claimIDPtr *int64
-	if claim != nil && claim.ID != 0 {
-		claimIDPtr = &claim.ID
+	if p.act != nil {
+		return nil // its answer set the seat (applyCount)
 	}
-	holds := rt != nil && rt.ActiveBinID != nil && *rt.ActiveBinID == counted.BinID
-	switch {
-	case counted.AsOfNet != nil && e.deltaSink() != nil && holds && rt.ActiveBinEpoch == counted.DeltaEpoch:
-		read := processes.CarrierOf(rt)
-		e.countMu.Lock()
-		ok, err := e.writeCountClearingHold(node, true, func(ex processes.DBTX) (bool, error) {
-			return processes.SetRuntimeClaimCountAndEpoch(ex, read, claimIDPtr, counted.UOPRemaining, counted.BinID,
-				counted.DeltaEpoch, actor, stationlog.Ref{})
-		})
-		e.countMu.Unlock()
-		if err != nil || !ok {
-			log.Printf("record_count: count %d for bin %d at node %s not written (%v): the seat changed under it",
-				counted.UOPRemaining, counted.BinID, node.CoreNodeName, err)
-			return nil
-		}
-	case counted.AsOfNet == nil && at != (stationlog.Ref{}) && e.deltaSink() != nil && holds:
-		read := processes.CarrierOf(rt)
-		ok, n, _ := e.countAtRow(node, counted.BinID, counted.UOPRemaining, actor, at,
-			func(ex processes.DBTX, n int) (bool, error) {
-				return processes.SetRuntimeClaimCountAndEpoch(ex, read, claimIDPtr, n, counted.BinID, counted.DeltaEpoch,
-					actor, at)
-			})
-		if !ok {
-			// Logged by countAtRow: superseded, refused or failed, nothing written.
-			return nil
-		}
-		remaining = n
-	default:
-		landed, err := e.setSeatCountLocked(processes.CarrierOf(rt), claimIDPtr, counted.UOPRemaining, counted.BinID, counted.DeltaEpoch, actor)
-		if err != nil {
-			log.Printf("record_count: set runtime for node %d: %v", nodeID, err)
-		}
-		if err == nil && !landed {
-			// Core took the count for the carrier it names; the seat holds
-			// another, so it has no new number to show.
-			e.logRefusedCartWrite("Record Count", nodeID, node.CoreNodeName, fmt.Sprintf("bin %d", counted.BinID), "")
-			return nil
-		}
+	at := pressedAt{node: node, seat: rt, claim: claim}
+	// Logged by countAtRow where it does not land. Core took the count for the bin it
+	// names; a seat that holds another, or a later count of it, has no new number to
+	// show.
+	if landed, remaining, _ := e.countAtRow(personsCount(at, counted, p.row, actor)); landed {
+		sayCounted(e, at, counted, remaining, actor)
 	}
-	log.Printf("record_count: node %s bin %d expected=%d actual=%d actor=%s discrepancy=%t",
-		node.CoreNodeName, counted.BinID, counted.Expected, counted.UOPRemaining, actor, counted.Discrepancy)
-
-	e.Events.Emit(Event{Type: EventUOPAdjusted, Payload: UOPAdjustedEvent{
-		ProcessNodeID: nodeID,
-		CoreNodeName:  node.CoreNodeName,
-		BinID:         counted.BinID,
-		NewRemaining:  remaining,
-		Actor:         actor,
-	}})
 	return nil
 }
 
-// declareCount sends the count to Core and answers Core's reply, with the log's
-// head the count was asked at (at), where Core declares it: its reply and its
-// announcement (naming the row) land at it (countAtRow), the second finding the
-// first's row and writing nothing. It says when it was pressed, which Core holds
-// against a count made at Core. A refusal for an ended generation carries the
-// current stamp, which the seat adopts (HandleBinEpochRefresh); the count is not
-// asked again under it, since the number was read off the load that ended.
-// PIN: TestWrites_CountFromAnEndedGenerationIsRefusedAndTheSeatAdopts
-func (e *Engine) declareCount(nodeID int64, coreNode string, rt *processes.RuntimeState, seen BinSeen, actualUOP int, actor string) (*BinCountResponse, stationlog.Ref, error) {
-	pressed := clock.Now().UTC()
-	req := protocol.BinCountRequest{NodeName: coreNode, BinID: seen.BinID, Epoch: seen.Epoch,
-		ActualUOP: actualUOP, Actor: actor, PressedAt: &pressed}
-	row, err := e.pressRow(nil)
+// personsCount is Core's reply to a person's count on its way to the seat, at row,
+// or as stated where the reply is fenced: Core did not count it at a row.
+func personsCount(at pressedAt, counted *BinCountResponse, row stationlog.Ref, actor string) coreCount {
+	rt, fenced := at.seat, counted.AsOfNet != nil
+	if fenced {
+		row = stationlog.Ref{}
+	}
+	c := coreCount{node: at.node, writer: "Record Count", CoreCount: processes.CoreCount{Seat: processes.CarrierOf(rt),
+		Claim: persistedClaimID(at.claim), Bin: counted.BinID, Epoch: counted.DeltaEpoch, Count: counted.UOPRemaining, At: row,
+		By: actor, Onto: processes.OntoRead}}
+	holds := rt != nil && rt.ActiveBinID != nil && *rt.ActiveBinID == counted.BinID
+	if holds && (row != (stationlog.Ref{}) || fenced && rt.ActiveBinEpoch == counted.DeltaEpoch) {
+		c.ends = byRecount
+	}
+	return c
+}
+
+// sayCounted logs a person's count the seat has taken, and has the boards show it.
+func sayCounted(e *Engine, at pressedAt, counted *BinCountResponse, remaining int, actor string) {
+	log.Printf("record_count: node %s bin %d expected=%d actual=%d actor=%s discrepancy=%t",
+		at.node.CoreNodeName, counted.BinID, counted.Expected, counted.UOPRemaining, actor, counted.Discrepancy)
+	e.Events.Emit(Event{Type: EventUOPAdjusted, Payload: UOPAdjustedEvent{ProcessNodeID: at.node.ID,
+		CoreNodeName: at.node.CoreNodeName, BinID: counted.BinID, NewRemaining: remaining, Actor: actor}})
+}
+
+// applyCount is the applier of a count. A refusal for an ended generation carries
+// the bin's current one: the seat adopts it, as from a bin epoch refresh, and the
+// count is not asked again (declareCount). The yes to an ask is written by the tap
+// that waits, or by Core's announcement of the count; an act's goes to the seat with
+// the row of its answer (actAnswer).
+func applyCount(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk, p *press) {
+	counted, err := askInto[BinCountResponse](a)
 	if err != nil {
-		log.Printf("record count at %s: %v", coreNode, err)
+		var r *CoreRefusal
+		if errors.As(err, &r) && r.EpochRefresh != nil {
+			e.HandleBinEpochRefresh(*r.EpochRefresh)
+		}
+		return
 	}
-	req.LogEra, req.LogID = row.LogEra, row.LogID
-	if rt != nil {
-		req.Gen = rt.ActiveBinEpoch
+	if p == nil || p.answer == nil {
+		return
 	}
+	at, err := whereTapped(e, p)
+	if err != nil {
+		p.said = fmt.Errorf("Core counted it, and the station has no node for %s: %w", p.NodeName, err)
+		return
+	}
+	counted.AsOfNet = nil // an act's number is as of the row its answer names
+	if p.answer.takes(e, at, personsCount(at, counted, p.row, p.count.Actor)) {
+		p.answer.say = func(remaining int) { sayCounted(e, at, counted, remaining, p.count.Actor) }
+	}
+}
+
+// declareCount sends the count to Core and answers Core's reply, with the press it
+// was: that has the row of the log it was made at, the head as an ask was sent, or
+// its own row. Core declares it there: its reply and its announcement (naming the row) land at it
+// (countAtRow), the second finding the first's row and writing nothing. A refusal for an ended
+// generation carries the current stamp, which the seat adopts (HandleBinEpochRefresh); the count is
+// not asked again under it, since the number was read off the load that ended.
+// PIN: TestWrites_CountFromAnEndedGenerationIsRefusedAndTheSeatAdopts
+func (e *Engine) declareCount(nodeID int64, coreNode string, rt *processes.RuntimeState, seen ordermgr.SeenBin, actualUOP int, actor string) (*BinCountResponse, *press, error) {
+	req := protocol.BinCountRequest{NodeName: coreNode, BinID: seen.ID, Epoch: seen.Epoch, ActualUOP: actualUOP, Actor: actor}
 	// Every refusal redraws the node from Core's rows before anything else.
-	counted, err := e.sendCount(nodeID, req)
+	counted, p, err := e.sendCount(nodeID, &req, func() (stationlog.Ref, error) {
+		at, err := e.pressRow()
+		if err != nil {
+			log.Printf("record count at %s: %v", coreNode, err)
+		}
+		req.LogEra, req.LogID = at.Era, at.ID
+		if rt != nil {
+			req.Gen = rt.ActiveBinEpoch
+		}
+		return at, nil
+	})
 	err = e.refused(err)
 	var refused *CoreRefusal
 	if errors.As(err, &refused) && refused.EpochRefresh != nil {
 		e.HandleBinEpochRefresh(*refused.EpochRefresh)
 	}
-	return counted, stationlog.Ref{Era: row.LogEra, ID: row.LogID}, err
+	return counted, p, err
 }
 
-// pressRow is the row a press made now is made at, for what Core declares for it.
-// count is the count the press brings, nil for none: what the station's rows
-// after it have moved its bin by goes on it (Since), read with that row, so the
-// two agree. Two statements, one with no count.
-// PIN: TestPress_TheRowItWasPressedAtGoesWithIt
-func (e *Engine) pressRow(count *protocol.CarriedCount) (row protocol.PressRow, err error) {
+// pressRow is the row a press made now is made at: the log's head, under the count
+// lock, so each stroke is on one side of it. One statement.
+// PIN: TestPressCount_TheSeatTakesItAtThePressesRow
+func (e *Engine) pressRow() (stationlog.Ref, error) {
 	e.countMu.Lock()
 	defer e.countMu.Unlock()
 	head, err := stationlog.Head(e.db.DB)
 	if err != nil {
-		return row, fmt.Errorf("read the station log's head: %w", err)
+		return stationlog.Ref{}, fmt.Errorf("read the station log's head: %w", err)
 	}
-	if count != nil && count.LogEra != 0 { // one that names no row has none to read from
-		at := stationlog.Ref{Era: count.LogEra, ID: count.LogID}
-		if count.Since, err = stationlog.CartPartsAfter(e.db.DB, count.BinID, at); err != nil {
-			return row, fmt.Errorf("read what was used of the bin since its count: %w", err)
-		}
-	}
-	return protocol.PressRow{LogEra: head.Era, LogID: head.ID}, nil
-}
-
-// countWaiting is the count at coreNode Core has not answered, as it was asked,
-// marked as asked again: the CLEAR or PUSH that takes its place there brings it
-// to Core (pressRow). Whether it is of that press's bin is Core's to say. nil
-// for none.
-// PIN: TestPress_AClearOrAPushBringsTheCountItReplaces
-func (e *Engine) countWaiting(coreNode string) *protocol.CarriedCount {
-	e.asks.mu.Lock()
-	defer e.asks.mu.Unlock()
-	last := e.asks.presses[coreNode]
-	if last == nil || last.press.answered || last.press.count == nil {
-		return nil
-	}
-	count := *last.press.count
-	count.Again = true
-	return &count
+	return head, nil
 }
 
 // sendCount is the count's one send: a press (askPress), refused when Core does
-// not answer that kind. Past AskWait the count is out, and the corrected number
-// reaches the seat by Core's own UOPAdjustment broadcast, which the count
-// enqueues in its transaction, so a late yes needs no applier of its own.
-func (e *Engine) sendCount(nodeID int64, req protocol.BinCountRequest) (*BinCountResponse, error) {
-	a, _, err := e.askPress(nodeID, protocol.AskBinCount, req)
+// not answer that kind, and the press it was. Past AskWait the count is out,
+// and the corrected number reaches the seat by Core's own UOPAdjustment broadcast,
+// which the count enqueues in its transaction, so a late yes needs no applier of its
+// own.
+func (e *Engine) sendCount(nodeID int64, req *protocol.BinCountRequest, asked func() (stationlog.Ref, error)) (*BinCountResponse, *press, error) {
+	a, p, err := askPress(e, nodeID, protocol.AskBinCount, req, asked)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return askInto[BinCountResponse](a)
+	counted, err := askInto[BinCountResponse](a)
+	return counted, p, err
 }

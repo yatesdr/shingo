@@ -297,8 +297,9 @@ func TestApplyPage_AHistoryPageIsAppliedByKey(t *testing.T) {
 	}
 }
 
-// TestStationLog_PurgeKeepsTheLastDays: rows stored and set aside 91 days ago
-// go in a 90-day purge; rows from 89 days ago stay.
+// TestStationLog_PurgeKeepsTheLastDays: rows stored and set aside 91 days ago,
+// and acts whose row came then or, never come, were listed then, go in a 90-day
+// purge; those from 89 days ago stay.
 func TestStationLog_PurgeKeepsTheLastDays(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -314,12 +315,17 @@ func TestStationLog_PurgeKeepsTheLastDays(t *testing.T) {
 			now.AddDate(0, 0, -days))
 		testutil.MustNoErr(t, err, "age a set-aside row")
 	}
+	_, err := db.Exec(`INSERT INTO station_acts (station_uid, act, kind, era, row_id, listed_at, stored_at) VALUES
+		($1, 'a-1', 'bin.load', 0, 1, $2, $3), ($1, 'a-2', 'bin.load', 0, 2, $3, $2), ($1, 'a-6', 'bin.load', 0, 6, $3, NULL)`,
+		station, now.AddDate(0, 0, -89), now.AddDate(0, 0, -91))
+	testutil.MustNoErr(t, err, "the acts")
 	purged, err := db.PurgeOldStationLog(90, now)
 	testutil.MustNoErr(t, err, "the purge")
 	ids := rows(t, db, `SELECT id::text FROM station_log WHERE station_uid = $1
-		UNION ALL SELECT 'x' || id FROM station_log_exceptions WHERE station_uid = $1 ORDER BY 1`, station)
-	if want := []string{"2", "3", "x5"}; purged != 2 || !reflect.DeepEqual(ids, want) {
-		t.Errorf("the purge removed %d and left %q, want 2 removed and %q left", purged, ids, want)
+		UNION ALL SELECT 'x' || id FROM station_log_exceptions WHERE station_uid = $1
+		UNION ALL SELECT act FROM station_acts WHERE station_uid = $1 ORDER BY 1`, station)
+	if want := []string{"2", "3", "a-2", "x5"}; purged != 4 || !reflect.DeepEqual(ids, want) {
+		t.Errorf("the purge removed %d and left %q, want 4 removed and %q left", purged, ids, want)
 	}
 }
 
@@ -639,16 +645,16 @@ func TestApplyPage_EachDrawIsJudgedOnceAcrossReplays(t *testing.T) {
 	}
 }
 
-// TestApplyPage_APageReadsItsOwnRowsNotItsStations: a page, and /inventory's
-// read of the seats that disagree, should cost the same however long a station
-// has run. Each here has a past of 3000 judged strokes, 3000 placements at its
-// seat, 3000 elsewhere since and 3000 counts, and a read should take under a
-// tenth of that from any table, and under 30 pages of any index of its log or
-// verdicts, as Postgres counts them: its rows leave out the index entries a
-// scan passes over. Asked of plans made for the page's values and for any,
-// with no statistics, with statistics the station is not in, and with fresh
-// ones: a plant's session picks among them. One station's cutover row is its
-// latest row, the others' their first.
+// TestApplyPage_APageReadsItsOwnRowsNotItsStations: a page, the ticks read for
+// it, a heartbeat's starts and /inventory's read of the seats that disagree
+// should cost the same however long a station has run. Each here has a past of
+// 3000 judged strokes, 3000 placements at its seat, 3000 elsewhere since and
+// 3000 counts, and a read should take under a tenth of that from any table, and
+// under 30 pages of any index of its log or verdicts, as Postgres counts them:
+// its rows leave out the index entries a scan passes over. Asked of plans made
+// for the page's values and for any, with no statistics, with statistics the
+// station is not in, and with fresh ones: a plant's session picks among them.
+// One station's cutover row is its latest row, the others' their first.
 func TestApplyPage_APageReadsItsOwnRowsNotItsStations(t *testing.T) {
 	t.Parallel()
 	const past = 3000
@@ -702,43 +708,59 @@ func TestApplyPage_APageReadsItsOwnRowsNotItsStations(t *testing.T) {
 		stamp += 2*past + 100
 
 		var mode string
-		weigh := func(tx *sql.Tx, what string) error {
-			rs, err := tx.Query(`SELECT 'rows', relname::text, COALESCE(seq_tup_read, 0) + COALESCE(idx_tup_fetch, 0), $1::int
-				  FROM pg_stat_xact_user_tables
+		// counted is every row and index page Postgres has read of the log's
+		// tables, by what it is of.
+		counted := func() map[string]int {
+			t.Helper()
+			exec(`SELECT pg_stat_force_next_flush()`)
+			rs, err := db.Query(`SELECT 'rows of ' || relname, COALESCE(seq_tup_read, 0) + COALESCE(idx_tup_fetch, 0)
+				  FROM pg_stat_user_tables
 				 WHERE relname IN ('station_log_verdicts', 'station_log', 'bin_placements', 'bin_declarations')
-				UNION ALL SELECT 'pages', indexrelid::regclass::text, pg_stat_get_xact_blocks_fetched(indexrelid), $2
-				  FROM pg_index WHERE indrelid IN ('station_log_verdicts'::regclass, 'station_log'::regclass)`, past/10, past/100)
-			if err != nil {
-				return err
-			}
+				UNION ALL SELECT 'pages of ' || indexrelid::regclass, pg_stat_get_blocks_fetched(indexrelid)
+				  FROM pg_index WHERE indrelid IN ('station_log_verdicts'::regclass, 'station_log'::regclass)`)
+			testutil.MustNoErr(t, err, "the reads counted")
 			defer rs.Close()
+			out := map[string]int{}
 			for rs.Next() {
-				var unit, of string
-				var read, limit int
-				if err := rs.Scan(&unit, &of, &read, &limit); err != nil {
-					return err
+				var of string
+				var n int
+				testutil.MustNoErr(t, rs.Scan(&of, &n), "the reads counted")
+				out[of] = n
+			}
+			testutil.MustNoErr(t, rs.Err(), "the reads counted")
+			return out
+		}
+		weigh := func(what string, read func()) {
+			t.Helper()
+			before := counted()
+			read()
+			for of, n := range counted() {
+				limit := past / 10
+				if strings.HasPrefix(of, "pages") {
+					limit = past / 100
 				}
-				if read >= limit {
-					t.Errorf("%s, %s: %s read %d %s of %s; read them by the page's keys", c.stats, mode, what, read, unit, of)
+				if n -= before[of]; n >= limit {
+					t.Errorf("%s, %s: %s read %d %s; read them by the page's keys", c.stats, mode, what, n, of)
 				}
 			}
-			return rs.Err()
 		}
 		send := func(what string, rows ...any) {
 			t.Helper()
 			page := stationlog.DecodePage(w.station, w.page(next, rows...))
 			next += int64(len(rows) / 2)
-			exec(`SELECT pg_stat_force_next_flush()`)
-			res, err := db.ApplyLogPage(page, func(tx *sql.Tx) error { return weigh(tx, what) })
-			testutil.MustNoErr(t, err, what)
-			if res.Outcome != stationlog.Stored {
-				t.Fatalf("%s: %+v, want stored", what, res)
-			}
+			weigh(what, func() {
+				res, err := db.ApplyLogPage(page, nil)
+				testutil.MustNoErr(t, err, what)
+				if res.Outcome != stationlog.Stored {
+					t.Fatalf("%s: %+v, want stored", what, res)
+				}
+			})
 		}
 		now := func() string { return time.Now().UTC().Format(protocol.LogTimeLayout) }
-		reading := func(more string) json.RawMessage {
-			return json.RawMessage(fmt.Sprintf(`{"point":3,"delta":1,"at":%q%s}`, now(), more))
+		readingOf := func(point int, more string) json.RawMessage {
+			return json.RawMessage(fmt.Sprintf(`{"point":%d,"process":1,"style":1,"value":1,"delta":1,"at":%q%s}`, point, now(), more))
 		}
+		reading := func(more string) json.RawMessage { return readingOf(3, more) }
 		a := w.cart("PART-A")
 		w.declare(a, 500, audit.OpSetForProduction, 0)
 		arrive := func() {
@@ -746,14 +768,33 @@ func TestApplyPage_APageReadsItsOwnRowsNotItsStations(t *testing.T) {
 			w.arrive(stamp, a, next-1)
 			send("a landing", "told", w.told("landing", stamp, a))
 		}
-		for _, mode = range []string{"force_custom_plan", "force_generic_plan"} {
+		modes := []string{"force_custom_plan", "force_generic_plan"}
+		for i := range modes {
+			mode = modes[i]
+			exec(`SET plan_cache_mode = ` + mode)
+			send("a new counter's first reading", "reading", readingOf(90+i, `,"catch_up":"start"`))
+		}
+		for _, mode = range modes {
 			exec(`SET plan_cache_mode = ` + mode)
 			arrive()
 			send("a draw", "reading", reading(""), "draw", w.consumeDraw(a, stamp))
+			weigh("the ticks a page stored", func() {
+				if ticks, err := db.StoredLogTicks(w.station, 1, []int64{next - 2, next - 1}); err != nil || len(ticks) != 1 {
+					t.Errorf("the ticks of a page of one reading are %v (%v), want one", ticks, err)
+				}
+			})
+			weigh("a heartbeat's starts", func() {
+				ans, err := db.AnswerLogHeartbeat(w.station, protocol.LogHead{Era: 1, Head: next - 1,
+					Starts: []protocol.LogStart{{ID: 2, Mark: "m-1"}}})
+				if err != nil || ans.Closed || ans.Applied != next-1 {
+					t.Errorf("the heartbeat is answered %+v (%v), want its era open at row %d", ans, err, next-1)
+				}
+			})
 			send("a draw at a node quiet for long", "reading", reading(""), "draw", quiet.consumeDraw(0, quietTold))
 			send("a catch-up", "reading", reading(""),
 				"draw", w.splitDraw(protocol.ClaimRoleConsume, a, stamp, 1, 500, stamp, a, 500))
-			send("a first reading after a start", "reading", reading(`,"catch_up":"start"`))
+			send("a first reading after a start", "start", json.RawMessage(fmt.Sprintf(`{"mark":"m-2","at":%q}`, now())),
+				"reading", reading(`,"catch_up":"start"`))
 			send("the end of an unheard stretch", "core_heard",
 				json.RawMessage(fmt.Sprintf(`{"at":%[1]q,"last_ack":%[1]q}`, now())))
 			exec(`INSERT INTO bin_placements (seq, bin_id, source, from_node_id, from_claimed_by_several)
@@ -764,13 +805,11 @@ func TestApplyPage_APageReadsItsOwnRowsNotItsStations(t *testing.T) {
 			exec(`DELETE FROM station_log_corrections WHERE node = $1`, quiet.node)
 			exec(`INSERT INTO station_log_corrections (station_uid, seat, node, kind, cart, seat_cart, as_of_era, as_of, cause, state)
 				VALUES ($1, 11, $2, 'seat', $3, $4, 1, 3, '', 'held')`, w.station, quiet.node, q, old)
-			read, err := db.Begin()
-			testutil.MustNoErr(t, err, "begin")
-			if open, err := stationlog.OpenSeatDisagreements(read); err != nil || len(open) == 0 {
-				t.Errorf("the seats that disagree are %v (%v), want the quiet seat among them", open, err)
-			}
-			testutil.MustNoErr(t, weigh(read, "the read of the seats that disagree"), "weigh the read")
-			testutil.MustNoErr(t, read.Rollback(), "roll back the read")
+			weigh("the read of the seats that disagree", func() {
+				if open, err := stationlog.OpenSeatDisagreements(db.DB); err != nil || len(open) == 0 {
+					t.Errorf("the seats that disagree are %v (%v), want the quiet seat among them", open, err)
+				}
+			})
 			send("a draw at a seat that disagreed long ago", "reading", reading(""), "draw", quiet.consumeDraw(old, quietTold+1))
 			if got, want := quiet.seatRows(), []string{fmt.Sprintf("%d>%d@1|%d", old, q, next-1)}; !reflect.DeepEqual(got, want) {
 				t.Errorf("a draw at a seat that disagreed long ago: its corrections are %q, want the one there was, moved to it: %q", got, want)
@@ -3505,7 +3544,9 @@ func TestRestore_TheFirstCountSinceACloseIsFlaggedAndCountsNothing(t *testing.T)
 // counter counted since the close (point 7, station counter 9) is not marked,
 // the table judging point 7's (row 3, standing on the seat's cart, counted),
 // and one whose counter had not (point 8, station counter 7, not point 7) is.
-// Not marked either: the catch-up after a restart whose file went back
+// Station counter 5 is caught up from one start three times, as a tag of it
+// read later than the other is, on two pages: the first alone is marked. Not
+// marked either: the catch-up after a restart whose file went back
 // nowhere (era 1, nothing closed), and one in an era Core adopted, as an
 // Edge's re-key of its own gap begins one (era 2 named above Core's era 1).
 func TestRestore_OnlyAStartsCatchUpInACloseNextEraIsMarked(t *testing.T) {
@@ -3515,8 +3556,6 @@ func TestRestore_OnlyAStartsCatchUpInACloseNextEraIsMarked(t *testing.T) {
 		return fmt.Sprintf("%d|draw|3|stands|%d|%d|-||%d", draw, cart, parts, count)
 	}
 	r := newRestoredRun(t, db, restoreCase{name: "second-start", stamp: 4000, before: 2, lost: 1, gap: 2})
-	applyCounting(t, db, r.w.station, r.ship(1))
-	next := int64(len(r.file)) + 1
 	other := func(key string, id, value int64, catchUp string) int64 {
 		b := map[string]any{"process": 2, key: id, "style": 1, "value": value, "delta": 1, "at": r.stamp()}
 		if catchUp != "" {
@@ -3524,6 +3563,11 @@ func TestRestore_OnlyAStartsCatchUpInACloseNextEraIsMarked(t *testing.T) {
 		}
 		return r.add(protocol.LogKindReading, b)
 	}
+	counter5 := other("counter", 5, 10, "start")
+	other("counter", 5, 22, "start")
+	applyCounting(t, db, r.w.station, r.ship(1))
+	next := int64(len(r.file)) + 1
+	other("counter", 5, 31, "start")
 	other("counter", 9, 50, "")
 	r.start("m-3")
 	_, again := r.read(r.value+3, "", "start", r.told)
@@ -3531,10 +3575,10 @@ func TestRestore_OnlyAStartsCatchUpInACloseNextEraIsMarked(t *testing.T) {
 	other("counter", 9, 52, "start")
 	applyCounting(t, db, r.w.station, r.ship(next))
 	want := []string{fmt.Sprintf("2|%d", r.catchUp.reading), fmt.Sprintf("2|%d", r.catchUp.draw),
-		fmt.Sprintf("2|%d", point8), fmt.Sprintf("2|%d", counter7)}
+		fmt.Sprintf("2|%d", counter5), fmt.Sprintf("2|%d", point8), fmt.Sprintf("2|%d", counter7)}
 	if got := r.w.marks(); !reflect.DeepEqual(got, want) {
 		t.Errorf("a second start in the close's next era: marked %q, want the first start's catch-up and the "+
-			"catch-ups of the counters with no reading since the close, point 8 and station counter 7 %q", got, want)
+			"first catch-ups of the counters with no reading since the close, station counters 5 and 7 and point 8 %q", got, want)
 	}
 	if got := r.w.eraVerdicts(2); len(got) != 2 || got[1] != standing(again, r.a, -3, r.before[r.a]-3) {
 		t.Errorf("a second start in the close's next era: era 2's verdicts %q, want its catch-up standing on A", got)

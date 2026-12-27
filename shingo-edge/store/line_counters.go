@@ -2,13 +2,12 @@ package store
 
 import (
 	"database/sql"
-	"time"
 
 	"shingoedge/store/counters"
 	"shingoedge/store/processes"
 )
 
-// The station counters (store/counters/line_counters.go).
+// The counters of both kinds (store/counters/line_counters.go).
 
 func (db *DB) CreateLineCounter(processID int64, label, plcName, tagName, tagName2 string) (int64, error) {
 	return counters.CreateLineCounter(db.DB, processID, label, plcName, tagName, tagName2)
@@ -26,24 +25,28 @@ func (db *DB) ListPolledLineCounters() ([]counters.LineCounter, error) {
 	return counters.ListPolledLineCounters(db.DB)
 }
 
-func (db *DB) UpdateLineCounterRead(id int64, plcName, tagName string, second bool, count int64, at time.Time) (bool, error) {
-	return counters.UpdateLineCounterRead(db.DB, id, plcName, tagName, second, count, at)
-}
-
 func (db *DB) LineCounterByTag(plcName, tagName string) (*counters.LineCounter, error) {
 	return counters.LineCounterByTag(db.DB, plcName, tagName)
 }
 
-func (db *DB) ReportingPointOnTag(plcName, tagName string) (bool, error) {
-	return counters.ReportingPointOnTag(db.DB, plcName, tagName)
+// ProductionCounter is the process's production counter, nil for one that names
+// none.
+func (db *DB) ProductionCounter(processID int64) (*counters.LineCounter, error) {
+	return counters.ProductionCounter(db.DB, processID)
+}
+
+// ListProductionCounters is every live process's production counter that names
+// a tag: the cell catalog.
+func (db *DB) ListProductionCounters() ([]counters.LineCounter, error) {
+	return counters.ListProductionCounters(db.DB)
 }
 
 func (db *DB) RenameLineCounter(id int64, label string) error {
 	return counters.RenameLineCounter(db.DB, id, label)
 }
 
-func (db *DB) RepointLineCounter(id int64, label, tagName, tagName2 string, managed, managed2 bool) error {
-	return counters.RepointLineCounter(db.DB, id, label, tagName, tagName2, managed, managed2)
+func (db *DB) RepointLineCounter(id int64, label, plcName, tagName, tagName2 string, managed, managed2 bool) error {
+	return counters.RepointLineCounter(db.DB, id, label, plcName, tagName, tagName2, managed, managed2)
 }
 
 func (db *DB) SetLineCounterManaged(id int64, second, managed bool) error {

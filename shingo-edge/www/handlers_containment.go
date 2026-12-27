@@ -21,6 +21,7 @@ package www
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/engine"
+	"shingoedge/orders"
 )
 
 // The page's lines for a missing copy: with nothing held, no snapshot has
@@ -62,6 +64,8 @@ type containmentHeldRow struct {
 	NodeName    string `json:"node_name"`
 	HoldBy      string `json:"hold_by"`
 	HoldAt      string `json:"hold_at"`
+	// Epoch is the bin's load, which UNHOLD sends with the bin and the hold.
+	Epoch int64 `json:"epoch,omitempty"`
 	// Press is what the row says of the last UNHOLD of the bin that Core has not
 	// answered, or refused; nil for neither.
 	Press *domain.TilePress `json:"press,omitempty"`
@@ -75,6 +79,10 @@ type containmentBin struct {
 	Label       string `json:"label"`
 	PayloadCode string `json:"payload_code"`
 	UOP         int    `json:"uop"`
+	// Epoch and HoldAt are the bin's load and its hold, "" for none, which VERIFY
+	// GOOD sends with the bin.
+	Epoch  int64  `json:"epoch,omitempty"`
+	HoldAt string `json:"hold_at,omitempty"`
 	// Press is what the row says of a VERIFY GOOD of the bin that Core has not
 	// answered, or refused; nil for neither.
 	Press *domain.TilePress `json:"press,omitempty"`
@@ -281,7 +289,7 @@ func containmentSections(claimRows []domain.NodeClaim, dests map[string]protocol
 		for _, b := range d.Bins {
 			sec.Bins = append(sec.Bins, containmentBin{
 				NodeName: childDisplaySuffix(name, b.Node), BinID: b.BinID,
-				Label: b.Label, PayloadCode: b.PayloadCode, UOP: b.UOP,
+				Label: b.Label, PayloadCode: b.PayloadCode, UOP: b.UOP, Epoch: b.Epoch, HoldAt: wireTimeText(b.HoldAt),
 			})
 		}
 		sections = append(sections, *sec)
@@ -320,7 +328,7 @@ func containmentHeldRows(rows []protocol.HeldBinRow, presses map[int64]*domain.T
 	for i, r := range rows {
 		out[i] = containmentHeldRow{
 			BinID: r.BinID, Label: r.Label, PayloadCode: r.PayloadCode,
-			NodeName: r.NodeName, HoldBy: r.HoldBy, HoldAt: wireTimeText(r.HoldAt), Press: presses[r.BinID],
+			NodeName: r.NodeName, HoldBy: r.HoldBy, HoldAt: wireTimeText(r.HoldAt), Epoch: r.Epoch, Press: presses[r.BinID],
 		}
 	}
 	return out
@@ -354,8 +362,8 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// apiQualityHoldNode is the station screen's "Send to Quality Hold": the bin
-// standing at this produce node goes to its claim's containment destination,
+// apiQualityHoldNode is the station screen's "Send to Quality Hold": the bin its
+// tile drew at this produce node goes to its claim's containment destination,
 // now, as a move order.
 func (h *Handlers) apiQualityHoldNode(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
@@ -364,10 +372,16 @@ func (h *Handlers) apiQualityHoldNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		binSeen
 		Actor string `json:"actor"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	order, err := h.orchestration.SendBinToQualityHold(id, body.Actor)
+	_ = json.NewDecoder(r.Body).Decode(&body) // no body at all is an old page's
+	seen, err := body.drawn()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	order, err := h.orchestration.SendBinToQualityHold(id, seen, body.Actor)
 	if err != nil {
 		writeRefusal(w, http.StatusBadRequest, err)
 		return
@@ -379,8 +393,8 @@ func (h *Handlers) apiQualityHoldNode(w http.ResponseWriter, r *http.Request) {
 // for its claim's outbound.
 func (h *Handlers) apiContainmentRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		binSeen
 		NodeName string `json:"node_name"`
-		BinID    int64  `json:"bin_id"`
 		Actor    string `json:"actor"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -388,11 +402,18 @@ func (h *Handlers) apiContainmentRelease(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	req.NodeName = strings.TrimSpace(req.NodeName)
-	if req.NodeName == "" || req.BinID == 0 {
-		writeError(w, http.StatusBadRequest, "node_name and bin_id are required")
+	seen, err := req.drawn()
+	switch {
+	case req.NodeName == "":
+		err = errors.New("node_name is required")
+	case err == nil && seen.ID == 0:
+		err = errors.New("bin_id is required")
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	order, err := h.orchestration.ReleaseFromContainment(req.NodeName, req.BinID, req.Actor)
+	order, err := h.orchestration.ReleaseFromContainment(req.NodeName, seen, req.Actor)
 	if err != nil {
 		writeRefusal(w, http.StatusBadRequest, err)
 		return
@@ -408,15 +429,17 @@ func (h *Handlers) apiContainmentRelease(w http.ResponseWriter, r *http.Request)
 // (engine.ClearBinQualityHold), attributed to the containment screen, and the
 // bin's row says that it waits for Core, or Core's refusal of it.
 func (h *Handlers) apiContainmentUnhold(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		BinID int64 `json:"bin_id"`
-	}
+	var req binSeen
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.BinID == 0 {
-		writeError(w, http.StatusBadRequest, "bin_id is required")
+	seen, err := req.drawn()
+	if err == nil && seen.ID == 0 {
+		err = errors.New("bin_id is required")
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	marker, ok := h.orchestration.(holdMarker)
@@ -424,7 +447,7 @@ func (h *Handlers) apiContainmentUnhold(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "the hold marker cannot be cleared from here")
 		return
 	}
-	if err := marker.ClearBinQualityHold(req.BinID, "containment-screen"); err != nil {
+	if err := marker.ClearBinQualityHold(seen, "containment-screen"); err != nil {
 		if !writeAskPending(w, r, err) {
 			writeRefusal(w, http.StatusBadRequest, err)
 		}
@@ -463,5 +486,5 @@ func (h *Handlers) apiContainmentRecall(w http.ResponseWriter, r *http.Request) 
 // (engine.ClearBinQualityHold). Asserted, as catalogFeedClock is, so the
 // orchestration interface does not widen for it.
 type holdMarker interface {
-	ClearBinQualityHold(binID int64, by string) error
+	ClearBinQualityHold(seen orders.SeenBin, by string) error
 }

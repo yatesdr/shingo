@@ -104,10 +104,10 @@ func v71Want(t *testing.T, id int64, r stationlog.Reading) string {
 // its body the reading the poll writes for it (a row from before the stamp
 // columns takes its point's process, style 0 and its recorded_at); the stream
 // starts above the newest history row, whatever the tick shipper's cursor, so
-// the whole kept history goes, newest first (R2, decision D24); the live era
-// starts at era 1, id 1; a second run writes nothing and leaves where the
-// stream has got to; `migrate down 71` deletes the history and the stream's
-// start and nothing else.
+// the whole kept history goes, newest first (R2, decision D24); a second run
+// writes nothing and leaves where the stream has got to; `migrate down 71`
+// deletes the history and the stream's start and nothing else, the live rows
+// included.
 func TestV71_TheSnapshotsBecomeTheReadingsHistoryOnceAndGoWithTheDownStep(t *testing.T) {
 	t.Parallel()
 	path, newest := v71Fixture(t, 6)
@@ -142,11 +142,8 @@ func TestV71_TheSnapshotsBecomeTheReadingsHistoryOnceAndGoWithTheDownStep(t *tes
 		t.Errorf("the stream starts below row %d, want 9 (above the newest history row): the whole kept history "+
 			"goes, newest first, the ticks the old Edge published at or below its cursor (6) included", through)
 	}
-	ref, err := stationlog.Append(db.DB, protocol.LogKindStart, protocol.LogStartBody{Mark: "m", At: "t"})
+	_, err = db.Exec(`INSERT INTO station_log (era, id, kind, body) VALUES (1, 1, 'start', '{"mark":"m","at":"t"}')`)
 	testutil.MustNoErr(t, err, "the first live row")
-	if ref != (stationlog.Ref{Era: 1, ID: 1}) {
-		t.Errorf("the first live row is %+v, want era 1 id 1", ref)
-	}
 	_, err = db.Exec(`UPDATE station_log_history_sent SET through = 7`)
 	testutil.MustNoErr(t, err, "the stream moves on")
 
@@ -191,8 +188,8 @@ func TestV71_TheSnapshotsBecomeTheReadingsHistoryOnceAndGoWithTheDownStep(t *tes
 func TestV71_AnEdgeAlreadyWritingTheLogTakesOnlyTheSnapshotsBeforeIt(t *testing.T) {
 	t.Parallel()
 	ids := func(t *testing.T, path string) []string {
-		db, err := Open(path)
-		testutil.MustNoErr(t, err, "this build")
+		db, err := openAt(path, 71)
+		testutil.MustNoErr(t, err, "v71 on the file")
 		defer db.Close()
 		var out []string
 		for _, r := range v71History(t, db) {
@@ -239,12 +236,13 @@ func TestV71_AnEdgeAlreadyWritingTheLogTakesOnlyTheSnapshotsBeforeIt(t *testing.
 		}
 	})
 	t.Run("nothing kept", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "empty.db")
-		db, err := Open(path)
-		testutil.MustNoErr(t, err, "born")
-		db.Close()
+		path, _ := v71Fixture(t, 0)
+		execAll(t, rawDB(t, path), `DELETE FROM counter_snapshots`)
+		if got := ids(t, path); len(got) != 0 {
+			t.Errorf("history ids %v with no snapshot kept, want none", got)
+		}
 		if n := v62Count(t, path, `SELECT COUNT(*) FROM station_log_history_sent`); n != 0 {
-			t.Errorf("a born database holds a stream's start")
+			t.Errorf("an Edge with no snapshot kept holds a stream's start")
 		}
 	})
 }
@@ -252,11 +250,10 @@ func TestV71_AnEdgeAlreadyWritingTheLogTakesOnlyTheSnapshotsBeforeIt(t *testing.
 // TestV71_EachPointCarriesItsNewestCountedReadingAsTheLastCountWas: v71Counted
 // on v71Fixture's v70 file plus point 12 read for process 1 (it has since moved
 // to process 2's style). Each point starts at its newest counted reading read
-// for its process now: 11 at history row 7, 12 at row 8, not row 9. The last
-// count after the upgrade is the snapshots' (by the process each was read for)
-// for process 2 and for process 3, which has none, and for process 1 its own
-// point's newest: a point moved to another process does not answer for its old
-// one. A second run changes nothing, the down step drops the columns, and a
+// for its process now: 11 at history row 7, 12 at row 8, not row 9. A
+// process's newest is the snapshots' (by the process each was read for) for
+// process 2 and for process 3, which has none, and for process 1 its own
+// point's: a point moved to another process does not answer for its old one. A second run changes nothing, the down step drops the columns, and a
 // file that ran v71 without them (a build before the columns) runs it again and
 // gets them.
 func TestV71_EachPointCarriesItsNewestCountedReadingAsTheLastCountWas(t *testing.T) {
@@ -303,10 +300,18 @@ func TestV71_EachPointCarriesItsNewestCountedReadingAsTheLastCountWas(t *testing
 		if process == 1 {
 			want = time.UnixMilli(v71Ms(t, db, 7))
 		}
-		got, err := db.LastCountedAt(process)
-		testutil.MustNoErr(t, err, "the last count")
+		var at sql.NullString
+		testutil.MustNoErr(t, db.QueryRow(`SELECT MAX(json_extract(l.body, '$.at')) FROM reporting_points rp
+			JOIN styles st ON st.id = rp.style_id
+			JOIN station_log l ON l.era = rp.last_counted_era AND l.id = rp.last_counted_id
+			WHERE st.process_id = ?`, process).Scan(&at), "the newest counted reading")
+		var got time.Time
+		if at.Valid {
+			got, err = time.Parse(time.RFC3339Nano, at.String)
+			testutil.MustNoErr(t, err, "its time")
+		}
 		if !got.Equal(want) {
-			t.Errorf("process %d's last count after the upgrade %v, want %v (the old source's %v)", process, got, want, old[process])
+			t.Errorf("process %d's newest counted reading after the upgrade is %v, want %v (the old source's %v)", process, got, want, old[process])
 		}
 	}
 	_, err = db.Exec(`UPDATE reporting_points SET last_counted_era = NULL, last_counted_id = NULL WHERE id = 11`)
@@ -334,11 +339,11 @@ func TestV71_EachPointCarriesItsNewestCountedReadingAsTheLastCountWas(t *testing
 	_, err = db.Exec(`ALTER TABLE reporting_points DROP COLUMN last_counted_id`)
 	testutil.MustNoErr(t, err, "a file from a build before the columns")
 	db.Close()
-	db, err = Open(path)
-	testutil.MustNoErr(t, err, "a start on it")
+	db, err = openAt(path, 71)
+	testutil.MustNoErr(t, err, "v71 again on it")
 	defer db.Close()
 	if got, want := points(), "11@-1/7 12@-1/8"; got != want {
-		t.Errorf("a v71 file without the columns, started: the points carry %s, want %s", got, want)
+		t.Errorf("a v71 file without the columns, run again: the points carry %s, want %s", got, want)
 	}
 }
 

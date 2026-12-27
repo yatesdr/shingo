@@ -80,7 +80,8 @@ func endOf(q querier, station string, era, id int64, node string, seat, cart, to
 		if err := rows.Scan(&r.ID, &r.Kind, &r.Body, &n); err != nil {
 			return 0, 0, fmt.Errorf("read the end of cart %d before row %d: %w", cart, id, err)
 		}
-		if _, ok := personsCount(station, era, r); r.Kind == KindRelease || ok {
+		// A count row that does not read ends no stay; its page set it aside.
+		if _, ok, _ := personsCount(station, era, r); r.Kind == KindRelease || ok {
 			return r.ID, n, nil
 		}
 	}

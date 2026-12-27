@@ -15,6 +15,7 @@ import (
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/internal/lockorder"
+	ordermgr "shingoedge/orders"
 	"shingoedge/release"
 	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
@@ -1034,12 +1035,12 @@ func (op *simOperator) fullOnPart(coreNode string) string {
 // sees is the bin at coreNode as a page's tile draws it, off the bins copy: a
 // page sends it with a press, and this operator, which has no page, looks as it
 // taps.
-func (op *simOperator) sees(coreNode string) BinSeen {
+func (op *simOperator) sees(coreNode string) ordermgr.SeenBin {
 	row, ok := op.e.copies.BinsRow(coreNode)
 	if !ok || !row.Occupied {
-		return BinSeen{}
+		return ordermgr.SeenBin{}
 	}
-	return BinSeen{row.BinID, row.Epoch}
+	return ordermgr.SeenBin{ID: row.BinID, Epoch: row.Epoch}
 }
 
 // loadBin loads the claim's payload at its capacity, with a one-item manifest
@@ -1089,7 +1090,7 @@ func (op *simOperator) clearedLabelledAtZero(nodeID int64) bool {
 	if !ok || !b.Occupied || b.PayloadCode == "" || b.Stocked {
 		return false
 	}
-	if cerr := op.e.ClearBin(nodeID, BinSeen{b.BinID, b.Epoch}, "", false, nil); cerr != nil {
+	if cerr := op.e.ClearBin(nodeID, ordermgr.SeenBin{ID: b.BinID, Epoch: b.Epoch}, "", false, nil); cerr != nil {
 		op.e.debugFn("[sim] operator: clear labelled carrier at 0 on %s: %v", node.CoreNodeName, cerr)
 		return false
 	}

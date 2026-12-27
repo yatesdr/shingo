@@ -153,10 +153,10 @@ func TestCoreNotHeard_IsANoticeFromEveryDoor(t *testing.T) {
 		body  map[string]any
 		older int // the status of a refusal that asks something of a person
 	}{
-		"PUSH":          {h.apiPushBin, seen, http.StatusBadRequest},
-		"BIN OFF HOME":  {h.apiClearLoaderHome, seen, http.StatusBadGateway},
-		"REQUEST EMPTY": {h.apiRequestEmptyBin, map[string]any{}, http.StatusBadRequest},
-		"REQUEST FULL":  {h.apiRequestFullBin, map[string]any{}, http.StatusBadRequest},
+		"PUSH":               {h.apiPushBin, seen, http.StatusBadRequest},
+		"BRING PARTIAL HOME": {h.apiClearLoaderHome, seen, http.StatusBadGateway},
+		"REQUEST EMPTY":      {h.apiRequestEmptyBin, map[string]any{"seen": []any{}}, http.StatusBadRequest},
+		"REQUEST FULL":       {h.apiRequestFullBin, map[string]any{"seen": []any{}}, http.StatusBadRequest},
 		"the order page's": {h.apiCreateRetrieveOrder, map[string]any{"payload_code": "SYN-A", "delivery_node": "SYN-L", "quantity": 1},
 			http.StatusInternalServerError},
 	} {

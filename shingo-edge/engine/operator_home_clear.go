@@ -7,7 +7,7 @@ import (
 	"net/http"
 
 	"shingo/protocol"
-	"shingoedge/store/processes"
+	ordermgr "shingoedge/orders"
 )
 
 // operator_home_clear.go — the station's clear of a dedicated loader's home.
@@ -15,7 +15,7 @@ import (
 // the checks, the orders (a compound parent and its plain moves, pushed back
 // here as rows) and the zero of the home's carrier. The Edge creates no order
 // and arms no intent; it records the zero, as every CLEAR does
-// (carrierClearedInPlace), so the home reads known-empty under the carrier's
+// (answerSeat), so the home reads known-empty under the carrier's
 // new generation stamp at once. The home's runtime order pointer is not
 // written: Core authored the orders, and the loader board draws a home's
 // orders from their rows.
@@ -65,7 +65,7 @@ func homeClearSentence(arm string) string {
 
 // ClearLoaderHome sends the clear of the bin seen on the home at nodeID
 // (askPress), and returns the board's one sentence for what Core did.
-func (e *Engine) ClearLoaderHome(nodeID int64, seen BinSeen) (string, error) {
+func (e *Engine) ClearLoaderHome(nodeID int64, seen ordermgr.SeenBin) (string, error) {
 	node, _, _, err := e.loadActiveNode(nodeID)
 	if err != nil {
 		return "", err
@@ -73,12 +73,8 @@ func (e *Engine) ClearLoaderHome(nodeID int64, seen BinSeen) (string, error) {
 	if err := e.drewNoBin(node, seen); err != nil {
 		return "", &HomeClearInvalid{Sentence: err.Error()}
 	}
-	row, err := e.pressRow(nil)
-	if err != nil {
-		return "", fmt.Errorf("clear home %s: %w", node.Name, err)
-	}
-	a, p, err := e.askPress(node.ID, protocol.AskClearHome, protocol.ClearHomeRequest{HomeNode: node.CoreNodeName,
-		BinID: seen.BinID, Epoch: seen.Epoch, PressRow: row})
+	req := protocol.ClearHomeRequest{HomeNode: node.CoreNodeName, BinID: seen.ID, Epoch: seen.Epoch}
+	a, p, err := askPress(e, node.ID, protocol.AskClearHome, &req, e.pressRow)
 	switch {
 	case err != nil:
 		return "", tapError("clear home "+node.Name, err)
@@ -114,17 +110,11 @@ func applyHomeClear(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk, p *press) {
 	if ans.DeltaEpoch == 0 {
 		return
 	}
-	at, err := e.whereTapped(p)
+	at, err := whereTapped(e, p)
 	if err != nil {
 		p.said = fmt.Errorf("Core cleared it, and the station has no node for %s: %w", p.NodeName, err)
 		return
 	}
 	log.Printf("home_clear: node %s cleared by Core (%s arm, job %s)", at.node.Name, ans.Arm, ans.ParentUUID)
-	if !e.takesAnswer(at, ans.BinID, ans.DeltaEpoch) {
-		e.logRefusedCartWrite("the home clear's zero", at.node.ID, at.node.CoreNodeName, fmt.Sprintf("bin %d", ans.BinID), "")
-		return
-	}
-	if err := e.carrierClearedInPlace(processes.CarrierOf(at.seat), at.node.CoreNodeName, persistedClaimID(at.claim), ans.BinID, ans.DeltaEpoch, byHomeClear); err != nil {
-		log.Printf("home_clear: record the zero at node %d: %v", at.node.ID, err)
-	}
+	e.answerSeat(at, p, zeroCount(ans.BinID, ans.DeltaEpoch, byHomeClear, "the home clear's zero"), "")
 }

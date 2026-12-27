@@ -45,6 +45,34 @@ type WindowTap struct {
 	// (protocol.LoaderWindow.TripOut): one of the two.
 	To   string
 	None protocol.NoTrip
+	// Receives is the delivery the tap is the receipt of, none for a station that
+	// sends its own (protocol.OrderReceipt).
+	Receives Delivery
+}
+
+// Delivery is a bin's delivery as a person's press on it receives it: the order
+// that brought bin BinID to node NodeID for Station, sourced by Intent
+// (orders.source_intent). A zero BinID is none.
+type Delivery struct {
+	Station       string
+	NodeID, BinID int64
+	Intent        string
+}
+
+// DeliveryAt is the delivery a station's press on bin binID at node nodeID is the
+// receipt of, as the station's own receipt had it: a LOAD's is the empty it
+// loads, and a CLEAR's, where fulls are unloaded, the full it clears.
+// PIN: TestWindowActs_ThePressIsTheReceipt (www)
+func (d *Dispatcher) DeliveryAt(tap Tap, station string, nodeID, binID int64) (Delivery, error) {
+	del := Delivery{Station: station, NodeID: nodeID, BinID: binID, Intent: SourceIntentEmpty}
+	if tap == TapClear {
+		window, err := d.db.LoaderWindowRules(nodeID)
+		if err != nil || window == nil || !window.Unloads() {
+			return Delivery{}, err
+		}
+		del.Intent = SourceIntentFull
+	}
+	return del, nil
 }
 
 // Trip is what a tap left the cart: the uuid of its trip out, or why it has
@@ -68,18 +96,35 @@ func (e *TripTakenError) Error() string {
 	return fmt.Sprintf("a robot has order %d, which takes the bin out", e.Order.ID)
 }
 
+// NoWayOutError is a tap refused because the setup gives the cart's trip no way
+// to go. Nothing is written.
+type NoWayOutError struct{ Label, From, Why string }
+
+func (e *NoWayOutError) Error() string {
+	return fmt.Sprintf("bin %s cannot be sent from %s: %s", e.Label, e.From, e.Why)
+}
+
+// noTripFor is why cart's trip cannot be chosen: err where a read or a write
+// failed (failedIn), else a *NoWayOutError that says why.
+func noTripFor(cart *bins.Bin, why string, err error) error {
+	if err := failedIn(err); err != nil {
+		return fmt.Errorf("choose where bin %s goes from %s: %w", cart.Label, cart.NodeName, err)
+	}
+	return &NoWayOutError{Label: cart.Label, From: cart.NodeName, Why: why}
+}
+
 // TapWindow runs act, the tap's own write, with the cart's trip out decided and
-// written at the front of its transaction (act's first), and returns the trip.
-// The locks, in order: act's stations (share), the cart's trips and the orders
-// that softly hold it (rows, by id), the new trip's slot, its hold on the cart,
-// the cart's row. The hand takes an order's row, then slots, then carts, so a
-// tap and a hand on one cart meet at the trip's row.
+// written at the front of its transaction (act's first: the trip, and the order
+// issued for it or 0), and returns the trip. The locks, in order: act's stations
+// (share), the cart's trips and the orders that softly hold it (rows, by id),
+// the new trip's slot, its hold on the cart, the cart's row. The hand takes an
+// order's row, then slots, then carts, so a tap and a hand meet at the trip's.
 //
 // The drop is chosen before the transaction, on the cart as act will leave it,
 // and rides the INSERT. A trip that cannot go yet is written all the same and
 // waits under its cause: no room at the drop, a window's hold, a person's lock.
 // PIN: TestWindowTrip_EveryWindow, TestWindowTrip_ATapAndTheHandNeitherErrs
-func (d *Dispatcher) TapWindow(tap WindowTap, act func(first func(*sql.Tx) (int64, error)) error) (Trip, error) {
+func (d *Dispatcher) TapWindow(tap WindowTap, act func(first func(*sql.Tx) (Trip, int64, error)) error) (Trip, error) {
 	run := &tapRun{WindowTap: tap, d: d}
 	if tap.To == "" {
 		if err := act(run.first); err != nil {
@@ -96,12 +141,12 @@ func (d *Dispatcher) TapWindow(tap WindowTap, act func(first func(*sql.Tx) (int6
 		actErr error
 	)
 	order, _, lerr := d.lifecycle.createInbound(tap.Station, req, tap.Cart,
-		func(o *orders.Order, _ string, cart *bins.Bin) (p plan.Plan) {
+		func(o *orders.Order, _ string, cart *bins.Bin) (p plan.Plan, err error) {
 			p, none, actErr = d.tripPlan(o, cart)
-			return p
+			return p, actErr
 		},
 		func(o *orders.Order, need Need, p plan.Plan) (taken Taken, err error) {
-			if none != "" || actErr != nil {
+			if none != "" {
 				return Taken{}, errNoTripWritten
 			}
 			need.WaitsForWindow = true
@@ -130,7 +175,7 @@ func (d *Dispatcher) TapWindow(tap WindowTap, act func(first func(*sql.Tx) (int6
 	case none == "" && lerr.Code == codeInvalidNode && errors.Is(lerr.Err, sql.ErrNoRows):
 		none = protocol.NoTripNoPlace
 	case none == "":
-		return Trip{}, fmt.Errorf("choose where bin %s goes from %s: %w", tap.Cart.Label, tap.Cart.NodeName, lerr)
+		return Trip{}, noTripFor(tap.Cart, lerr.Detail, lerr.Err)
 	}
 	tap.To, tap.None = "", none
 	return d.TapWindow(tap, act)
@@ -152,9 +197,9 @@ func (d *Dispatcher) tripPlan(o *orders.Order, cart *bins.Bin) (plan.Plan, proto
 	case dec.refused != nil && dec.refused.Code == codeSameNode:
 		return plan.Plan{}, protocol.NoTripItself, nil
 	case dec.refused != nil:
-		return plan.Plan{}, "", dec.refused
+		return plan.Plan{}, "", noTripFor(cart, dec.refused.Detail, dec.refused.Err)
 	case dec.destErr != nil:
-		return plan.Plan{}, "", dec.destErr
+		return plan.Plan{}, "", noTripFor(cart, "its drop is not a node Core has", dec.destErr)
 	case cart.Locked:
 		return plan.Plan{Outcome: plan.OutcomeWait}, "", nil
 	}
@@ -173,23 +218,39 @@ type tapRun struct {
 	// issue writes the cart's new trip, asked for by by; nil where it owes none.
 	issue func(tx *sql.Tx, by Actor) (*orders.Order, error)
 	trip  Trip
-	after func()
+	after []func()
 }
 
 func (r *tapRun) done() Trip {
-	if r.after != nil {
-		r.after()
+	for _, f := range r.after {
+		f()
 	}
 	return r.trip
 }
 
-// first is the tap's steps ahead of the act's own writes, and names the trip it
-// issued (service.Beside.First).
-func (r *tapRun) first(tx *sql.Tx) (int64, error) {
-	out, err := tripsOut(tx, r.NodeID, r.Cart.ID)
+// first is the tap's steps ahead of the act's own writes: the trip it leaves the
+// cart and the order it issued for it.
+func (r *tapRun) first(tx *sql.Tx) (Trip, int64, error) {
+	issued, err := r.firstTx(tx)
+	return r.trip, issued, err
+}
+
+// firstTx is first's writes. The delivery is received behind the trips' locks
+// and ahead of the read of who holds the cart.
+func (r *tapRun) firstTx(tx *sql.Tx) (int64, error) {
+	trips, err := orders.LockTripsOutTx(tx, r.NodeID, r.Cart.ID)
 	if err != nil {
 		return 0, err
 	}
+	received, err := r.d.receiveTx(tx, r.Receives)
+	if err != nil {
+		return 0, err
+	}
+	out, err := tripsOut(tx, trips, r.Cart.ID)
+	if err != nil {
+		return 0, err
+	}
+	r.after = []func(){received}
 	switch {
 	case r.Tap == TapPush && len(out.trips) > 0:
 		r.trip.Order = out.trips[0].EdgeUUID
@@ -201,9 +262,11 @@ func (r *tapRun) first(tx *sql.Tx) (int64, error) {
 	case out.other != 0 && r.Tap == TapLoad:
 		return 0, &service.HeldCarrierError{OrderID: out.other, Waiting: !out.robot}
 	}
-	if r.after, err = r.d.endTripsTx(tx, out.trips, r.why()); err != nil {
+	ended, err := r.d.endTripsTx(tx, out.trips, r.why())
+	if err != nil {
 		return 0, err
 	}
+	r.after = append(r.after, ended)
 	var issued int64
 	switch {
 	case r.issue == nil:
@@ -280,12 +343,10 @@ type cartTrips struct {
 	robot bool            // and a robot has it for that order
 }
 
-func tripsOut(tx *sql.Tx, nodeID, binID int64) (cartTrips, error) {
-	var out cartTrips
-	var err error
-	if out.trips, err = orders.LockTripsOutTx(tx, nodeID, binID); err != nil {
-		return cartTrips{}, err
-	}
+// tripsOut is what trips, the cart's as locked (orders.LockTripsOutTx), and its
+// holder are to a tap.
+func tripsOut(tx *sql.Tx, trips []*orders.Order, binID int64) (cartTrips, error) {
+	out := cartTrips{trips: trips}
 	holder, robot, err := orders.HolderTx(tx, binID)
 	if err != nil {
 		return cartTrips{}, err
@@ -302,6 +363,44 @@ func tripsOut(tx *sql.Tx, nodeID, binID int64) (cartTrips, error) {
 	return out, nil
 }
 
+// receiveTx confirms del on the caller's transaction, as the station's own
+// receipt would (LifecycleService.ConfirmReceipt): nothing where it is none, or
+// where no such order stands delivered. It returns what the caller runs once its
+// commit has succeeded.
+// PIN: TestWindowActs_ThePressIsTheReceipt (www)
+func (d *Dispatcher) receiveTx(tx *sql.Tx, del Delivery) (func(), error) {
+	if del.BinID == 0 {
+		return func() {}, nil
+	}
+	o, err := orders.LockDeliveredTx(tx, del.Station, del.NodeID, del.BinID, del.Intent)
+	if err != nil || o == nil {
+		return func() {}, err
+	}
+	return d.lifecycle.confirmTx(tx, o, del.Station, "confirmed", 0)
+}
+
+// Receive is receiveTx in a transaction of its own: a press that was refused has
+// received the delivery all the same.
+func (d *Dispatcher) Receive(del Delivery) error {
+	if del.BinID == 0 {
+		return nil
+	}
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
+	after, err := d.receiveTx(tx, del)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	after()
+	return nil
+}
+
 // EndWaitingTripsTx ends, on the caller's transaction, every live trip that
 // takes bin binID out of node nodeID and has no robot, whoever made it: each is
 // skipped as not needed, with why as its detail, and its station is told by the
@@ -312,7 +411,11 @@ func tripsOut(tx *sql.Tx, nodeID, binID int64) (cartTrips, error) {
 // written since it looked is ErrCartChanged, and the caller begins again.
 // PIN: TestWindowTrip_CoresClearEndsItAndMakesNone
 func (d *Dispatcher) EndWaitingTripsTx(tx *sql.Tx, nodeID, binID int64, why string) (ended []int64, after func(), err error) {
-	out, err := tripsOut(tx, nodeID, binID)
+	trips, err := orders.LockTripsOutTx(tx, nodeID, binID)
+	if err != nil {
+		return nil, nil, err
+	}
+	out, err := tripsOut(tx, trips, binID)
 	if err != nil {
 		return nil, nil, err
 	}

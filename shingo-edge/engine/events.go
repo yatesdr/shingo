@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"fmt"
+
 	"shingo/protocol"
 	"shingo/protocol/eventbus"
 	"shingoedge/domain"
@@ -15,10 +17,6 @@ const (
 	EventCounterRead EventType = iota + 1
 	EventCounterDelta
 	EventCounterReadError
-	// EventLineCounterDelta is a station counter's counted strokes
-	// (LineCounterDeltaEvent): the positions bound to it are charged. It runs
-	// no hourly, snapshot or Core path — the production counter is the record.
-	EventLineCounterDelta
 
 	// Order events
 	EventOrderCreated
@@ -184,14 +182,17 @@ type CounterReadEvent struct {
 	Value            int64  `json:"value"`
 }
 
-// CounterDeltaEvent is emitted when production count increases.
+// CounterDeltaEvent is a counter's strokes once they are counted
+// (Engine.countRead), for the pages: the process's production counter's, its
+// point named, or a station counter's, CounterID named.
 //
 // StyleID is the ATTRIBUTED style (attributeTick): the style that runs the
-// part the PLC reported, or the reporting point's when the part says nothing.
-// CATID is that part ("" when none) and Kind how the style was decided.
+// part the PLC reported, or the counter's when the part says nothing. CATID is
+// that part ("" when none) and Kind how the style was decided.
 type CounterDeltaEvent struct {
 	eventbus.PayloadBase
 	ReportingPointID int64        `json:"reporting_point_id"`
+	CounterID        int64        `json:"counter_id,omitempty"`
 	ProcessID        int64        `json:"process_id"`
 	StyleID          int64        `json:"style_id"`
 	CATID            string       `json:"catid,omitempty"`
@@ -202,28 +203,14 @@ type CounterDeltaEvent struct {
 	// threshold, "reset" backward (Delta is then the new count). A record
 	// only; every consumer counts the delta whatever it says.
 	Anomaly string `json:"anomaly"`
-	// Counted: the strokes were counted before the event (a counted poll's
-	// transaction, Engine.countRead), so the engine's subscriber counts
-	// nothing again. An event emitted without it is counted by the subscriber
-	// in a count of its own (countTickEvent).
-	Counted bool `json:"-"`
 }
 
-// LineCounterDeltaEvent is one station counter's counted strokes, with the
-// identity the poll attributed them (plc.EventEmitter.AttributeTick against
-// the process's active style).
-type LineCounterDeltaEvent struct {
-	eventbus.PayloadBase
-	CounterID int64        `json:"counter_id"`
-	ProcessID int64        `json:"process_id"`
-	StyleID   int64        `json:"style_id"`
-	CATID     string       `json:"catid,omitempty"`
-	Kind      plc.TickKind `json:"kind,omitempty"`
-	Delta     int64        `json:"delta"`
-	Anomaly   string       `json:"anomaly"`
-	// Counted says the strokes were counted in their read's transaction
-	// (Engine.countLineRead): the engine's subscriber does not count them again.
-	Counted bool `json:"-"`
+// source names the counter in a log line: "rp=N" or "lc=N".
+func (d CounterDeltaEvent) source() string {
+	if d.CounterID != 0 {
+		return fmt.Sprintf("lc=%d", d.CounterID)
+	}
+	return fmt.Sprintf("rp=%d", d.ReportingPointID)
 }
 
 // OrderCreatedEvent is emitted when a new order is placed.
@@ -419,11 +406,10 @@ type OrderDeliveredEvent struct {
 	// dropoff (which for a swap names the last leg, not where this bin
 	// landed). Empty from an older Core for a single-bin order.
 	BinDestNode string `json:"bin_dest_node,omitempty"`
-	// FromNotice says an order.delivered is behind this event: the notice's
-	// handler (orders.HandleDeliveredNotice) sets it. Either way the event
-	// binds nothing.
-	// False is a delivered no notice carried (a version-0 reconcile snapshot):
-	// always said, and no auto-clear.
+	// FromNotice says an order.delivered is behind this event: the order's row
+	// has its facts (domain.Order.DeliveredDest), or it is the fallback's. False
+	// is a delivered no notice carried (a version-0 reconcile snapshot). Either
+	// way the event binds nothing.
 	FromNotice bool `json:"from_notice,omitempty"`
 }
 

@@ -127,6 +127,11 @@ func (e *Engine) SetLevelChangedFunc(fn func(groupNodeID int64)) {
 	e.nodeService.SetLevelChangedFunc(fn)
 }
 
+// SetActsCaughtUpFunc wires the end of Core's catch-up (caughtUp) to the runner
+// of the presses in the stations' logs (acts.Runner.CaughtUp). fn runs on the one
+// inbound reader and starts its work elsewhere. Set once at the composition root.
+func (e *Engine) SetActsCaughtUpFunc(fn func()) { e.actsCaughtUp.Store(&fn) }
+
 // notifyBinChanged calls the bin hook, if one is wired.
 func (e *Engine) notifyBinChanged(binID int64) {
 	if fn := e.binChanged.Load(); fn != nil && *fn != nil {

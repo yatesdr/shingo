@@ -168,7 +168,7 @@ func TestSeedEdge_UnseededPairedEnvRefusesAProcessWithNothingToLeave(t *testing.
 // TestSeedEdge_NoClaimsLeavesTheProcessCountingWithNoSeat: with PRESS-1 named
 // in SHINGO_SEED_NO_CLAIMS, the Edge seed makes no claim, process node or
 // runtime row for PRESS-1, and still makes the process, its styles and its
-// reporting point, so its line counts with no seat; PRESS-2 seeds as with the
+// production counter, so its line counts with no seat; PRESS-2 seeds as with the
 // switch off, and the plant Core is seeded from keeps PRESS-1's claims.
 func TestSeedEdge_NoClaimsLeavesTheProcessCountingWithNoSeat(t *testing.T) {
 	t.Parallel()
@@ -183,8 +183,7 @@ func TestSeedEdge_NoClaimsLeavesTheProcessCountingWithNoSeat(t *testing.T) {
 			JOIN processes p ON p.id = s.process_id WHERE p.name = ?`
 		nodes  = `SELECT count(*) FROM process_nodes pn JOIN processes p ON p.id = pn.process_id WHERE p.name = ?`
 		styles = `SELECT count(*) FROM styles s JOIN processes p ON p.id = s.process_id WHERE p.name = ?`
-		points = `SELECT count(*) FROM reporting_points rp JOIN styles s ON s.id = rp.style_id
-			JOIN processes p ON p.id = s.process_id WHERE p.name = ?`
+		points = `SELECT count(*) FROM line_counters c JOIN processes p ON p.id = c.process_id WHERE c.point IS NOT NULL AND p.name = ?`
 	)
 	seed := func(list string) (*sql.DB, *plantspec.Plant) {
 		plant := loadFixture(t)

@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"errors"
 	"shingocore/store/reservations"
+	"time"
 
 	"shingo/protocol"
 	"shingocore/domain"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/stationlog"
 )
 
 // fakeStore is an in-memory Store used by the fulfillment scanner unit tests. It
@@ -40,6 +42,10 @@ type fakeStore struct {
 	errCountInFlight   error
 	errCountBinsByNode error
 	errReserveBin      error // soft-acquire (ReserveForDispatch) failure
+	errHoldsTrip       error
+
+	// tripHold is the press every cart's trip waits for; nil, none.
+	tripHold *stationlog.TripHold
 
 	// getNodeByDotNameFn, when non-nil, replaces the default map lookup for
 	// GetNodeByDotName — lets a test make specific names resolve or fail.
@@ -59,6 +65,7 @@ type fakeStore struct {
 	statusUpdates        []statusUpdate
 	queueReasons         []queueReasonUpdate
 	capacityExcludeIDs   []int64 // excludeID passed to each capacity-gate in-flight count
+	tripsAsked           []int64 // the carts a press was asked of (HoldsTrip)
 	childrenByParent     map[int64][]*nodes.Node
 }
 
@@ -121,6 +128,12 @@ func (f *fakeStore) GetOrderByUUID(uuid string) (*orders.Order, error) {
 // GetBin has no bin to read: an order whose cart cannot be read goes on to the
 // hand, which asks again (waitsForItsLock).
 func (f *fakeStore) GetBin(int64) (*bins.Bin, error) { return nil, errors.New("bin not found") }
+
+// HoldsTrip records the cart asked of and answers tripHold, or errHoldsTrip.
+func (f *fakeStore) HoldsTrip(bin int64, _ time.Duration) (*stationlog.TripHold, error) {
+	f.tripsAsked = append(f.tripsAsked, bin)
+	return f.tripHold, f.errHoldsTrip
+}
 
 func (f *fakeStore) GetOrder(id int64) (*orders.Order, error) {
 	if f.errGetOrder != nil {

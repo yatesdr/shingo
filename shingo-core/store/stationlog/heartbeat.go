@@ -142,6 +142,7 @@ type heldRow struct {
 // heldStarts is Core's rows at the ids of the starts at or below the applied
 // row, by id; an id Core holds no row at is absent. One statement, none when
 // no start is there.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 func heldStarts(tx *sql.Tx, a helpers.StationApplied, starts []protocol.LogStart) (map[int64]heldRow, error) {
 	var ids []int64
 	for _, s := range starts {
@@ -153,8 +154,8 @@ func heldStarts(tx *sql.Tx, a helpers.StationApplied, starts []protocol.LogStart
 	if len(ids) == 0 {
 		return held, nil
 	}
-	rows, err := tx.Query(`SELECT id, kind = $4, COALESCE(body->>'mark', '')
-		FROM station_log WHERE station_uid = $1 AND era = $2 AND id = ANY($3::bigint[])`,
+	rows, err := tx.Query(`SELECT s.id, s.kind = $4, COALESCE(s.body->>'mark', '')
+		  FROM unnest($3::bigint[]) k(id) CROSS JOIN LATERAL (`+ByKeySQL("station_log", "$1", "$2::bigint", "k.id")+`) s`,
 		a.Station, a.Era, ids, protocol.LogKindStart)
 	if err != nil {
 		return nil, fmt.Errorf("read station %s's start rows: %w", a.Station, err)

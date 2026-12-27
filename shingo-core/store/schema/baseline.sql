@@ -1,4 +1,4 @@
--- Core's schema at v220 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v221 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -1741,6 +1741,36 @@ CREATE SEQUENCE public.sourceability_events_id_seq
 
 ALTER SEQUENCE public.sourceability_events_id_seq OWNED BY public.sourceability_events.id;
 
+CREATE TABLE public.station_acts (
+    station_uid text NOT NULL,
+    act text NOT NULL,
+    era bigint NOT NULL,
+    row_id bigint NOT NULL,
+    kind text NOT NULL,
+    bin_id bigint DEFAULT 0 NOT NULL,
+    listed_at timestamp with time zone,
+    stored_at timestamp with time zone,
+    tries integer DEFAULT 0 NOT NULL,
+    tried_at timestamp with time zone,
+    closed_at timestamp with time zone,
+    status integer,
+    sentence text DEFAULT ''::text NOT NULL,
+    answer jsonb,
+    epoch bigint
+);
+
+COMMENT ON TABLE public.station_acts IS 'Each act of a station''s log (v221): a person''s LOAD, CLEAR, PUSH, count, hold taken off, home''s clear or request, one row an act by its uuid, with the log row it is at (era, row_id) and the bin it names (0 for none). The request itself is the log row''s body. Core runs an act once it is stored and listed, in row order, and closes it once.';
+
+COMMENT ON COLUMN public.station_acts.listed_at IS 'When the station named the act as waiting for its answer; NULL where a page has opened it at this row and no list since has named it. Core runs no act the station does not name.';
+
+COMMENT ON COLUMN public.station_acts.stored_at IS 'When a page brought the act''s own row; NULL while only a list has named it, and for good where Core could not read the row.';
+
+COMMENT ON COLUMN public.station_acts.status IS 'What the act was closed with, as an ask is answered: 200 taken, 4xx refused, 500 Core could not. NULL while it is open, and where it was closed because the station named it no more.';
+
+COMMENT ON COLUMN public.station_acts.answer IS 'What the answer carried beside its status and sentence: the ask''s response body and the number told to the seat. The bins'' rows of a refusal are read when it is sent.';
+
+COMMENT ON COLUMN public.station_acts.epoch IS 'The load (bins.delta_epoch) the act''s bin was on when Core closed it as one it could not do; NULL else. A bin''s trip out waits while a LOAD Core could not do holds it on that load.';
+
 CREATE TABLE public.station_log (
     station_uid text NOT NULL,
     era bigint NOT NULL,
@@ -1818,7 +1848,7 @@ CREATE TABLE public.station_log_exceptions (
     set_aside_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
-COMMENT ON TABLE public.station_log_exceptions IS 'The rows of a station''s log page that Core could not store in station_log (v200): one per row, keyed by its station, era and place in the page, with the kind it named ('''' when unreadable), the bytes received (raw) and the reason. The page''s other rows apply, and its applied row counts these.';
+COMMENT ON TABLE public.station_log_exceptions IS 'The rows of a station''s log Core set aside (v200): a row it could not store in station_log, and one it stored and could not read, judge or count, whose effect is left out. One per row, keyed by its station, era and place in the page, with the kind it named ('''' when unreadable), the bytes received (raw) and the reason. The page''s other rows apply, and its applied row counts these.';
 
 CREATE TABLE public.station_log_first_since_close (
     station_uid text NOT NULL,
@@ -2269,6 +2299,7 @@ INSERT INTO public.schema_migrations VALUES (217, now());
 INSERT INTO public.schema_migrations VALUES (218, now());
 INSERT INTO public.schema_migrations VALUES (219, now());
 INSERT INTO public.schema_migrations VALUES (220, now());
+INSERT INTO public.schema_migrations VALUES (221, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 
@@ -2648,6 +2679,9 @@ ALTER TABLE ONLY public.schema_migrations
 ALTER TABLE ONLY public.sourceability_events
     ADD CONSTRAINT sourceability_events_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.station_acts
+    ADD CONSTRAINT station_acts_pkey PRIMARY KEY (station_uid, act);
+
 ALTER TABLE ONLY public.station_log_applied
     ADD CONSTRAINT station_log_applied_pkey PRIMARY KEY (station_uid);
 
@@ -2855,6 +2889,12 @@ CREATE INDEX idx_scene_reflectors_current ON public.scene_reflectors USING btree
 CREATE INDEX idx_sourceability_events_key_time ON public.sourceability_events USING btree (process_key, style_id, observed_at DESC);
 
 CREATE INDEX idx_sourceability_events_payload_time ON public.sourceability_events USING btree (missing_payload, observed_at DESC) WHERE (missing_payload <> ''::text);
+
+CREATE INDEX idx_station_acts_bin ON public.station_acts USING btree (bin_id) WHERE (bin_id <> 0);
+
+CREATE INDEX idx_station_acts_given_up ON public.station_acts USING btree (closed_at) WHERE (tries >= 3);
+
+CREATE INDEX idx_station_acts_open ON public.station_acts USING btree (station_uid, era, row_id) WHERE (closed_at IS NULL);
 
 CREATE INDEX idx_station_log_applied_at ON public.station_log USING btree (applied_at);
 

@@ -97,7 +97,7 @@ func TestScenario_LineInbound_FromASiblingStation(t *testing.T) {
 			var f domain.Order
 			var last int64
 			for _, o := range c.everyRowAfter(before) {
-				if last = o.ID; o.DeliveryNode == ksrLine {
+				if last = max(last, o.ID); o.DeliveryNode == ksrLine {
 					f = o
 				}
 			}

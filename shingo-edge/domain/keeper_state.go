@@ -49,9 +49,8 @@ const (
 	// or sooner on a person's restart.
 	HoldRetry KeeperHold = "retry"
 	// HoldIdle: the line counted no part for its idle hour and its waiting
-	// robots were sent back (engine/idle_cancel.go), or Core gave up on an
-	// order that waited. Until the line counts a part after it, or a person's
-	// restart.
+	// robots were sent back (engine/idle_cancel.go). Until the line counts a part
+	// after it, or a person's restart.
 	HoldIdle KeeperHold = "idle"
 	// HoldPerson: a person cancelled an order of the keeper's at the position.
 	// No timer: only a person's restart ends it.
@@ -62,20 +61,17 @@ const (
 	HoldCount KeeperHold = "count"
 )
 
-// The row's who for the system's holds: Core's (its cancel, a failure, a
-// skip, its give-up) and the idle rule's. An idle hold says by them what ends
-// it: a part the line counts ends the idle rule's and leaves Core's give-up,
-// which the rule takes over once the line has stopped for its hour
-// (engine/idle_cancel.go).
+// The row's who for the system's holds: Core's (its cancel, a failure, a skip)
+// and the idle rule's.
 const (
 	KeeperByCore     = "Core"
 	KeeperByIdleRule = "the idle rule"
 )
 
 // KeeperHolds is every kind a row stores, lowest rank first: retry < idle <
-// a person's, and a write does not step down. Core abandons a two-robot swap
-// with two cancels in one call stack; with no rank a later, lower one would
-// undo the first. The rank is the WHERE of the one write
+// a person's, and a write does not step down: a person's cancel of one leg of a
+// swap has Core cancel the partner, whose retry would undo the person's hold. The
+// rank is the WHERE of the one write
 // (store/processes.HoldKeeper), built from this list.
 var KeeperHolds = []KeeperHold{HoldRetry, HoldIdle, HoldPerson}
 
@@ -97,8 +93,7 @@ const KeeperRetry = 10 * time.Minute
 
 // KeeperState is a keeper's row at a position: the hold, when it was set (the
 // engine's clock; zero when running), who set it and why (a retry's and an idle
-// hold's why is the board's words; a person's hold shows who and when; an idle
-// hold of Core's the idle rule took over has the rule's who and Core's why), and when
+// hold's why is the board's words; a person's hold shows who and when), and when
 // a person last restarted the keeper there (auto-reorder's only, which the idle
 // rule's hour starts from; zero on a keep-staged row).
 type KeeperState struct {

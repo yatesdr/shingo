@@ -23,7 +23,7 @@ func TestRequestEmptyBin_OpensACellEpisodeForTheOperator(t *testing.T) {
 	nodeID := seedCapManualSwap(t, db, "EPIS", "LOADER-EP", protocol.ClaimRoleProduce, []string{"P1"}, 2, false)
 	seedCoreLoader(t, eng, sharedLoaderInfo("LOADER-EP", "produce", "threshold", "P1", 0, 100))
 
-	if _, err := eng.RequestEmptyBin(nodeID, "P1"); err != nil {
+	if _, err := eng.RequestEmptyBin(nodeID, "P1", nil); err != nil {
 		t.Fatalf("RequestEmptyBin: %v", err)
 	}
 
@@ -50,7 +50,7 @@ func TestRequestEmptyBin_EpisodeRecordsTheOperatorTrigger(t *testing.T) {
 	nodeID := seedCapManualSwap(t, db, "EPIS2", "LOADER-EP2", protocol.ClaimRoleProduce, []string{"P1"}, 2, false)
 	seedCoreLoader(t, eng, sharedLoaderInfo("LOADER-EP2", "produce", "threshold", "P1", 0, 100))
 
-	if _, err := eng.RequestEmptyBin(nodeID, "P1"); err != nil {
+	if _, err := eng.RequestEmptyBin(nodeID, "P1", nil); err != nil {
 		t.Fatalf("RequestEmptyBin: %v", err)
 	}
 

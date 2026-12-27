@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -570,6 +571,91 @@ func TestBinsFeed_TheAckNamesTheBinsItsHeartbeatSent(t *testing.T) {
 	}
 	if got := ack.Feeds[protocol.FeedBins]; got != sent[0] {
 		t.Errorf("the heartbeat sent bins %s and its ack names %s", sent[0], got)
+	}
+}
+
+// sentBesideAck records the bins digests sent and the one the ack names, in the
+// order they go. beside runs as the ack is about to go.
+type sentBesideAck struct {
+	mu     sync.Mutex
+	went   []string
+	beside func()
+}
+
+func (r *sentBesideAck) dbg(string, ...any) {}
+func (r *sentBesideAck) sendData(_, _ string, v any) {
+	if snap, ok := v.(*protocol.NodeBinsSnapshot); ok {
+		r.note("bins " + snap.Digest)
+	}
+}
+func (r *sentBesideAck) replyData(_ *protocol.Envelope, _ string, v any) {
+	r.beside()
+	r.note("ack " + v.(*protocol.EdgeHeartbeatAck).Feeds[protocol.FeedBins])
+}
+func (r *sentBesideAck) note(what string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.went = append(r.went, what)
+}
+func (r *sentBesideAck) all() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.went)
+}
+
+// TestBinsFeed_NoPushGoesBetweenWhatTheAckNamesAndTheAck: newer bins pushed as a
+// heartbeat's ack goes are sent after it, or sent again after it. Sent only
+// between what the ack names and the ack, they would leave the Edge holding bins
+// the ack does not name, and deciding nothing from them until its next
+// heartbeat.
+func TestBinsFeed_NoPushGoesBetweenWhatTheAckNamesAndTheAck(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// before runs before the heartbeat, beside as its ack is about to go.
+		before, beside func(svc *CoreDataService, resp *sentBesideAck, f binsFixture)
+	}{
+		{"a change arms the push", nil, func(svc *CoreDataService, resp *sentBesideAck, f binsFixture) {
+			svc.BinsChanged(f.full, f.a1, f.a2)
+			for deadline := time.Now().Add(300 * time.Millisecond); len(resp.all()) < 2 && time.Now().Before(deadline); {
+				time.Sleep(time.Millisecond)
+			}
+		}},
+		{"the push has begun", func(svc *CoreDataService, _ *sentBesideAck, _ binsFixture) {
+			svc.bins.pushStarted("edge.a")
+		}, func(svc *CoreDataService, _ *sentBesideAck, _ binsFixture) {
+			svc.sendBins("edge.a", false)
+			svc.bins.pushDone("edge.a", svc.pushBins)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			f := newBinsFixture(t, db)
+			_, err := db.EnrollEdge("edge.a", "")
+			testutil.MustNoErr(t, err, "enroll")
+			resp := &sentBesideAck{}
+			svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+			svc.bins.delay = time.Millisecond
+			resp.beside = func() { tc.beside(svc, resp, f) }
+			svc.HandleBinWatch(feedsPinEnv("edge.a"), binsWatchList(t, binsFixtureNames...))
+			held := strings.TrimPrefix(resp.all()[0], "bins ")
+
+			placeAt(t, db, 903, f.full, "hand_move", f.a1, f.a2)
+			if tc.before != nil {
+				tc.before(svc, resp, f)
+			}
+			svc.HandleEdgeHeartbeat(feedsPinEnv("edge.a"), &protocol.EdgeHeartbeat{Feeds: map[string]string{protocol.FeedBins: held}})
+			settle(t, svc)
+			got := resp.all()
+			ack := slices.Index(got, "ack "+held)
+			if ack < 0 {
+				t.Fatalf("fixture: Core sent %q, want an ack naming the bins the Edge holds, %s", got, held)
+			}
+			if ack == len(got)-1 || got[len(got)-1] == got[0] {
+				t.Errorf("Core sent %q; want the newer bins after the ack that names the older", got)
+			}
+		})
 	}
 }
 

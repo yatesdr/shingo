@@ -905,16 +905,9 @@ func UpdateRemainingUOP(db *sql.DB, id int64, remainingUOP *int, logEra, logID i
 
 // Complete marks an order as completed (timestamp only; status transitions
 // happen via UpdateStatusFromWithReason and TerminalizeOrder).
-func Complete(db *sql.DB, id int64) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE orders SET completed_at=$2, updated_at=$2 WHERE id=$1`, id, clock.Now().UTC()); err != nil {
-		return err
-	}
-	return tx.Commit()
+func Complete(db helpers.Execer, id int64) error {
+	_, err := db.Exec(`UPDATE orders SET completed_at=$2, updated_at=$2 WHERE id=$1`, id, clock.Now().UTC())
+	return err
 }
 
 // Get fetches an order by ID, on a connection of its own or on a caller's
@@ -2203,13 +2196,35 @@ func ReadPartAtLoader(db helpers.RowsQuerier, windows, targets []string, payload
 	return out, rows.Err()
 }
 
+// ActOrderUUID is the uuid of the nth order made for a person's act (a request
+// for carriers), under prefix, so that the act tried again finds what it made.
+func ActOrderUUID(prefix, act string, n int) string {
+	return fmt.Sprintf("%sact-%s-%d", prefix, act, n)
+}
+
+// MadeForAct is the orders made for act so far, of the most it asks for, in the
+// order they were made. One statement.
+func MadeForAct(db *sql.DB, prefix, act string, most int) ([]*Order, error) {
+	uuids := make([]string, most)
+	for i := range uuids {
+		uuids[i] = ActOrderUUID(prefix, act, i+1)
+	}
+	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders WHERE edge_uuid = ANY($1::text[]) ORDER BY id`, SelectCols), uuids)
+	if err != nil {
+		return nil, fmt.Errorf("read the orders made for act %s: %w", act, err)
+	}
+	defer rows.Close()
+	return ScanOrders(rows)
+}
+
 // CarriersOrderedSince is the window of each pull (a retrieve or a
 // retrieve_empty; of payloadCode, "" for any) that came to be at windows for
 // station after the station saw them as seen: an order it did not know of, live,
 // or ended with its bin standing at a window where the station saw another or
 // none. The bin's last order is what brought it. One that came and has gone
-// again is not found, nor is another station's, which the asker is never told of.
-// One statement.
+// again is not found, nor is another station's, which the asker is never told of,
+// nor one made for an act (ActOrderUUID): a station's acts run in the order they
+// were pressed, so that one too had been asked for before this. One statement.
 func CarriersOrderedSince(db *sql.DB, windows []string, pull protocol.OrderType, payloadCode, station string, seen protocol.LoaderSeen) ([]string, error) {
 	at, bin := make([]string, 0, len(seen.Bins)), make([]int64, 0, len(seen.Bins))
 	for node, id := range seen.Bins {
@@ -2218,7 +2233,7 @@ func CarriersOrderedSince(db *sql.DB, windows []string, pull protocol.OrderType,
 	rows, err := db.Query(fmt.Sprintf(`SELECT delivery_node FROM orders
 		 WHERE delivery_node = ANY($1::text[]) AND order_type = $2 AND ($3 = '' OR payload_code = $3)
 		   AND CASE WHEN station_unaware THEN projects_to_station_uid ELSE station_uid END = $4
-		   AND edge_uuid <> ALL($5::text[])
+		   AND edge_uuid <> ALL($5::text[]) AND edge_uuid NOT LIKE 'core-__-act-%%'
 		   AND (status NOT IN (%s) OR id IN (
 		        SELECT (SELECT max(ob.order_id) FROM order_bins ob WHERE ob.bin_id = b.id)
 		          FROM unnest($6::text[], $7::bigint[]) AS saw(node, bin)
@@ -2285,17 +2300,18 @@ func ForgetHeldCart(db *sql.DB, orderID int64) error {
 
 // EndedWithARelaySince lists, oldest first, the cancelled and failed orders
 // whose end is at or after since, that are no order's return themselves, and
-// that carry a bin with a drop before its last: only such a bin can be set down
-// short. updated_at is no clock of the end (a vendor update moves it), but it
-// is never before the end, so it narrows the status index's rows and the
-// terminal history row decides.
+// that carry a bin with a drop before its last, or one a person had set down for
+// them (helpers.LiftsOwnSQL): only such a bin can be set down short. updated_at
+// is no clock of the end (a vendor update moves it), but it is never before the
+// end, so it narrows the status index's rows and the terminal history row
+// decides.
 func EndedWithARelaySince(db *sql.DB, since time.Time) ([]*Order, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders
 		WHERE status IN ($2, $3) AND recovers_order_id IS NULL AND updated_at >= $1
 		  AND EXISTS (SELECT 1 FROM order_history h
 		               WHERE h.order_id = orders.id AND h.status = orders.status AND h.created_at >= $1)
 		  AND EXISTS (SELECT 1 FROM order_bins ob WHERE ob.order_id = orders.id AND ob.drop_step IS NOT NULL
-		               GROUP BY ob.bin_id HAVING count(*) > 1)
+		               GROUP BY ob.bin_id HAVING count(*) > 1 OR `+helpers.LiftsOwnSQL("orders", "min(ob.pick_step)")+`)
 		ORDER BY id`, SelectCols), since, string(protocol.StatusCancelled), string(protocol.StatusFailed))
 	if err != nil {
 		return nil, fmt.Errorf("orders ended since %s with a relay: %w", since.Format(time.RFC3339), err)

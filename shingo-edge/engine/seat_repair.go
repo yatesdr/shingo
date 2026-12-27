@@ -82,7 +82,7 @@ func applySeatRepair(e *Engine, a *protocol.EdgeAnswer, seat *seatAsk, _ *press)
 	}
 	if seat != nil && a.Status == protocol.AnswerExpired {
 		e.asks.mu.Lock()
-		e.oweExpiredMadeSeatLocked(protocol.AskSeatRepair, seat)
+		e.asks.oweExpiredMadeSeatLocked(protocol.AskSeatRepair, seat)
 		e.asks.mu.Unlock()
 	}
 	r, err := askInto[protocol.SeatRepairAnswer](a)
@@ -414,7 +414,7 @@ func (e *Engine) leaveDue(rest []dueSeat) {
 	e.asks.mu.Lock()
 	for _, d := range rest {
 		if d.owe {
-			e.oweSeatLocked(d.seat)
+			e.asks.oweSeatLocked(d.seat)
 			owed++
 		}
 	}
@@ -487,7 +487,7 @@ func (e *Engine) askSeatRepair(seat *seatAsk) bool {
 	if answered {
 		return false
 	}
-	_, err := e.ask(protocol.AskSeatRepair, protocol.SeatRepairRequest{Node: seat.node, Saw: seat.saw}, 0, nil, seat)
+	_, err := askCore(e, protocol.AskSeatRepair, protocol.SeatRepairRequest{Node: seat.node, Saw: seat.saw}, 0, nil, seat)
 	switch {
 	case err == nil, errors.Is(err, ErrAskPending):
 		stamp := ""
@@ -536,24 +536,24 @@ type owedDelivery struct {
 // ask Core did not hear in its life (protocol.AskTTL: forgotten unanswered,
 // forgetExpiredLocked, or answered expired, applySeatRepair) to Core's next
 // ack (asksOnAck), as a seat made before the first ack is owed to that one.
-// Any other ask is not owed. Caller holds e.asks.mu.
+// Any other ask is not owed. Caller holds b.mu.
 // PIN: TestSeatRepair_AMadeSeatsExpiredAskIsOwedToTheNextAck
-func (e *Engine) oweExpiredMadeSeatLocked(kind string, seat *seatAsk) {
+func (b *askBook) oweExpiredMadeSeatLocked(kind string, seat *seatAsk) {
 	if kind != protocol.AskSeatRepair || seat == nil || !seat.made {
 		return
 	}
-	e.oweSeatLocked(seat)
+	b.oweSeatLocked(seat)
 }
 
 // oweSeatLocked owes the seat repair about seat to Core's next ack
 // (asksOnAck): its node, and the cart and order a delivery not bound names
 // (core, order), which a seat just made does not (bin 0: madeSeatAsk asks it).
-// Caller holds e.asks.mu.
-func (e *Engine) oweSeatLocked(seat *seatAsk) {
-	if e.asks.owed == nil {
-		e.asks.owed = map[int64]owedDelivery{}
+// Caller holds b.mu.
+func (b *askBook) oweSeatLocked(seat *seatAsk) {
+	if b.owed == nil {
+		b.owed = map[int64]owedDelivery{}
 	}
-	e.asks.owed[seat.nodeID] = owedDelivery{node: seat.node, bin: seat.core, order: seat.order}
+	b.owed[seat.nodeID] = owedDelivery{node: seat.node, bin: seat.core, order: seat.order}
 }
 
 // answersSeatRepairOrOwe reports whether this run's last ack named the seat
@@ -718,17 +718,17 @@ func (e *Engine) publishAwaited() {
 // failed, or no write rang one), is taken to be asked now; the rest are marked
 // for the next ack. An ack is a minute apart, and the report waits a fraction
 // of a second, so the sweep asks only a seat whose report was lost. Caller
-// holds e.asks.mu.
-func (e *Engine) claimsWaitDueLocked() []int64 {
+// holds b.mu.
+func (b *askBook) claimsWaitDueLocked() []int64 {
 	var due []int64
-	for id, w := range e.asks.claimsWait {
+	for id, w := range b.claimsWait {
 		if w.acked {
 			due = append(due, id)
-			delete(e.asks.claimsWait, id)
+			delete(b.claimsWait, id)
 			continue
 		}
 		w.acked = true
-		e.asks.claimsWait[id] = w
+		b.claimsWait[id] = w
 	}
 	slices.Sort(due)
 	return due

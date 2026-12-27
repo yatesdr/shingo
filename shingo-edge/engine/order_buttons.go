@@ -5,12 +5,12 @@ import (
 
 	"shingo/protocol"
 	"shingoedge/domain"
-	ordermgr "shingoedge/orders"
 	"shingoedge/store/processes"
 )
 
 // order_buttons.go: a button that sends an order for a bin (QUALITY HOLD, VERIFY
-// GOOD, a recall, SEND BACK) while Core has not answered. The order's row is the
+// GOOD, a recall, SEND BACK) while Core has not answered, and what a line's tile
+// says of its request once Core has refused it. The order's row is the
 // record of the press, and its message never expires: the button waits while Core
 // has not taken the order (domain.Order.AwaitsCore), across a restart. Core
 // refuses one whose bin has changed since (protocol.OrderRequest.Epoch), and its
@@ -50,9 +50,7 @@ func buttonWaits(button, dest string, live []domain.Order) error {
 func (e *Engine) buttonSent(place string) {
 	e.asks.mu.Lock()
 	defer e.asks.mu.Unlock()
-	if held := e.asks.presses[place]; held != nil && held.press.answered {
-		delete(e.asks.presses, place)
-	}
+	e.asks.dropLocked(func(p *press) bool { return p.answered && p.place == place })
 }
 
 // buttonRefused shows where it was pressed, until the next press there, that Core
@@ -66,13 +64,15 @@ func (e *Engine) buttonRefused(node *processes.Node, o *domain.Order, why string
 		return
 	}
 	p := &press{NodeName: place, place: place, PayloadCode: o.PayloadCode, button: button, at: o.CreatedAt,
-		kept: true, answered: true, refused: why}
+		answered: true, refused: why}
 	if o.BinID != nil {
 		p.BinID = *o.BinID
 	}
 	e.asks.mu.Lock()
-	if held := e.asks.presses[place]; held == nil || held.press.answered {
-		e.setPressLocked(place, &pendingAsk{press: p})
+	// A pair is two orders and one press: the first refusal of it stands.
+	if held := e.asks.lastLocked(place); held == nil || (held.press.answered && held.press.button != button) {
+		e.asks.dropLocked(func(p *press) bool { return p.answered && p.place == place })
+		e.asks.joinLocked(place, &pendingAsk{press: p})
 	}
 	e.asks.mu.Unlock()
 	if button == domain.ButtonSendBack {
@@ -85,7 +85,8 @@ func (e *Engine) buttonRefused(node *processes.Node, o *domain.Order, why string
 
 // buttonOf is the button that made o, and the core node of the tile it was
 // pressed on; "" when none of these did. node is o's process node. SEND BACK's
-// move is on the outside's, and was pressed on the line the outside feeds.
+// move is on the outside's, and was pressed on the line the outside feeds. A
+// line's request is said beside the presses on its bin (requestsAt).
 func (e *Engine) buttonOf(node *processes.Node, o *domain.Order) (button, place string) {
 	claims, err := e.db.ListAllContainmentClaims()
 	if err != nil {
@@ -94,20 +95,34 @@ func (e *Engine) buttonOf(node *processes.Node, o *domain.Order) (button, place 
 	if button := domain.QualityButton(o, claims, e.containmentNodeMatches); button != "" {
 		return button, node.CoreNodeName
 	}
-	if o.OrderType != protocol.OrderTypeMove || o.SourceNode != node.CoreNodeName {
-		return "", ""
-	}
-	nodes, err := e.db.ListProcessPositionsByProcess(node.ProcessID)
-	if err != nil {
-		e.logFn("order %d refused: read the process's nodes: %v", o.ID, err)
-	}
-	for i := range nodes {
-		c := e.claimAtNode(&nodes[i])
-		if c != nil && c.Role == protocol.ClaimRoleProduce && c.PairedCoreNode == o.SourceNode && c.OutboundDestination == o.DeliveryNode {
-			return domain.ButtonSendBack, c.CoreNodeName
+	if o.OrderType == protocol.OrderTypeMove && o.SourceNode == node.CoreNodeName {
+		nodes, err := e.db.ListProcessPositionsByProcess(node.ProcessID)
+		if err != nil {
+			e.logFn("order %d refused: read the process's nodes: %v", o.ID, err)
+		}
+		for i := range nodes {
+			c := e.claimAtNode(&nodes[i])
+			if c != nil && c.Role == protocol.ClaimRoleProduce && c.PairedCoreNode == o.SourceNode && c.OutboundDestination == o.DeliveryNode {
+				return domain.ButtonSendBack, c.CoreNodeName
+			}
 		}
 	}
+	if isLineRequest(e, node, o) {
+		return domain.ButtonRequest, requestsAt(node.CoreNodeName)
+	}
 	return "", ""
+}
+
+// isLineRequest reports whether o, on node, is what the line's tile says "Request
+// sent" of (coreWaitAt), but for a changeover's leg: its position's task says what
+// became of that one.
+func isLineRequest(e *Engine, node *processes.Node, o *domain.Order) bool {
+	claim := e.claimAtNode(node)
+	if claim == nil || claim.IsLoaderNode() || !isForTheLine(o, claim) {
+		return false
+	}
+	_, task, err := e.openTaskAt(node.ProcessID, node.ID)
+	return err == nil && (task == nil || !taskLinksLeg(task, o))
 }
 
 // cancelRefusedPull calls off the tops & bottoms of the SEND BACK whose move was
@@ -130,16 +145,11 @@ func (e *Engine) cancelRefusedPull(move *domain.Order) {
 func (e *Engine) refusedButtons() (out []domain.RefusedButton) {
 	e.asks.mu.Lock()
 	defer e.asks.mu.Unlock()
-	for _, held := range e.lastPressesLocked() {
+	for _, held := range e.asks.madeLocked() {
 		p := held.press
-		if says, ok := e.pressSays(held); ok && p.button != "" {
+		if says, ok := held.says(); ok && p.button != "" {
 			out = append(out, domain.RefusedButton{Button: p.button, Node: p.NodeName, PayloadCode: p.PayloadCode, BinID: p.BinID, Says: says})
 		}
 	}
 	return out
-}
-
-// seenBin is a bins row as an order names it: the bin, and the load of it.
-func seenBin(r protocol.NodeBinsRow) ordermgr.SeenBin {
-	return ordermgr.SeenBin{ID: r.BinID, Epoch: r.Epoch}
 }

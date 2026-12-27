@@ -2158,7 +2158,9 @@ tr.row-stale > td { background: color-mix(in srgb, var(--viz-coral) 7%, transpar
    verdict is fine — a red dot with no explanation is a puzzle, not a signal. */
 /* display:none, not visibility:hidden — an invisible row still costs its
    height, and on a healthy Core this is empty every time. */
-.cs-note { font-size: 0.72rem; color: var(--danger); }
+/* No width of its own (width 0, stretched to the zone), so a long reason wraps
+   and the zone stays beside the figures. */
+.cs-note { font-size: 0.72rem; color: var(--danger); width: 0; min-width: 100%; }
 .cs-note:empty { display: none; }
 
 /* Inventory count anomalies, named under the strip. Rendered only when one is
@@ -2166,6 +2168,8 @@ tr.row-stale > td { background: color-mix(in srgb, var(--viz-coral) 7%, transpar
 .cs-anomalies { flex-basis: 100%; margin: 0; padding: 0.4rem 0 0; list-style: none;
   border-top: 1px solid var(--border); font-size: 0.8rem; }
 .cs-anomalies li { padding: 0.1rem 0; }
+.cs-anomalies li a { color: inherit; text-decoration: none; }
+.cs-anomalies li.is-bad { color: var(--danger); }
 a.cs-fig { color: inherit; text-decoration: none; }
 
 @media (max-width: 900px) {

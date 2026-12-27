@@ -31,6 +31,9 @@ type Floor struct {
 	// is that no bin stands there and none is coming.
 	Line     string
 	LineBare bool
+	// Aside is the line's old bin where it stands on a spot the plan sets it down
+	// on: a person moved it there. The zero value is none.
+	Aside AsideBin
 	// Spares is each kept spot a fetch of the plan names (Step.SpareNode).
 	Spares map[string]Spare
 	// InTheWay is each node a lift of the plan is to clear (protocol.TakesClear)
@@ -49,6 +52,13 @@ type InTheWay struct {
 	Say  string
 }
 
+// AsideBin is a bin a person set down where the plan was to: the spot, by the name
+// the plan gives it, and the bin.
+type AsideBin struct {
+	Node string
+	Bin  int64
+}
+
 // Partner is the other leg of a pair: its plan as it stands, and how many of its
 // steps its robot has behind it, all of them once its order is over.
 type Partner struct {
@@ -58,7 +68,8 @@ type Partner struct {
 
 // AsSent is the plan steps was fitted from, with what was chosen for each step
 // since (a group's slot, a stamp) on the step it came from; steps itself when
-// it was not fitted. It is what an order that waits is stored as.
+// it was not fitted. It is what an order that waits is stored as. The bin a fit
+// named on the plan's own lift (Floor.Aside) is the floor's, and does not stay.
 // PIN: TestAsSent_KeepsWhatWasChosenSince
 func AsSent(steps []Step) []Step {
 	at := slices.IndexFunc(steps, func(s Step) bool { return s.Sent != nil })
@@ -70,6 +81,9 @@ func AsSent(steps []Step) []Step {
 		if s.From > 0 && s.From <= len(sent) {
 			i := s.From - 1
 			s.Sent, s.From = nil, 0
+			if s.Takes == protocol.TakesOwn {
+				s.BinID = sent[i].BinID
+			}
 			sent[i] = s
 		}
 	}
@@ -85,12 +99,29 @@ func SentAt(steps []Step, i int) int {
 	return steps[i].From - 1
 }
 
+// FirstLift is where lift i of the plan as sent first takes its bin: i itself, or
+// for a bin the plan set down there itself, the lift before that set-down.
+// PIN: TestFirstLift_IsWhereTheBinStoodBeforeThePlan
+func FirstLift(sent []Step, i int) int {
+	for i >= 0 && i < len(sent) && sent[i].Takes == protocol.TakesOwn {
+		set := lastAt(sent, i, protocol.ActionDropoff, sent[i].Node)
+		lift := lastAt(sent, set, protocol.ActionPickup, "")
+		if lift < 0 {
+			break
+		}
+		i = lift
+	}
+	return i
+}
+
 // Fit leaves out of a plan each step the floor has already done, by the word on
 // each lift (Step.Takes), and each wait it leaves nothing to wait for:
 //
 //   - clear, and its set-down, where nothing stands in the way; where a bin
 //     does, they take that bin home;
-//   - old, where the line holds none, with every later step that carries it;
+//   - old, where the line holds none, with every later step that carries it, or
+//     with those up to the spot it was moved to (Floor.Aside), its lift there
+//     naming it;
 //   - wait, a swap's where the line holds no old bin and either leg was to lift one
 //     (liftsOldBin), unless the two have yet to meet at a node (legsMeet) or it is
 //     marked to stay (Step.KeepWait);
@@ -114,7 +145,7 @@ func Fit(steps []Step, partner *Partner, f Floor) (fitted []Step, waitsAt string
 	}
 	out := withoutClearing(numbered(steps), f)
 	if f.LineBare {
-		out = withoutOldBin(out, f.Line)
+		out = withoutOldBin(out, f.Line, f.Aside)
 	}
 	for _, s := range out {
 		if namesSpare(s) && f.Spares[s.SpareNode] == SpareComes {
@@ -146,7 +177,7 @@ func (p *Partner) toRun(line string) []Step {
 	if p == nil {
 		return nil
 	}
-	left := withoutOldBin(numbered(WithTakes(p.Steps, line)), line)
+	left := withoutOldBin(numbered(WithTakes(p.Steps, line)), line, AsideBin{})
 	return slices.DeleteFunc(left, func(s Step) bool { return s.From > 0 && s.From <= p.Done })
 }
 
@@ -304,10 +335,11 @@ func moveFetch(steps []Step, i int, to Step) {
 // withoutOldBin leaves out the lift of the bin line does not hold and every
 // later step that carries it: its set-down, and the plan's own lift of it there
 // with the set-down after. Where that last one is on the line, the bin was to come
-// back: its lift fetches a new one, from where it names (Step.ElseFrom). steps is
-// not changed.
+// back: its lift fetches a new one, from where it names (Step.ElseFrom). A bin that
+// stands aside, on a spot the plan sets it down on, is lifted there, by name, and
+// the steps from there on stay. steps is not changed.
 // PIN: TestFit_AnOldBinGoesWhereTheNewOneComesFrom, TestFit_ACarriedOverBinComesBack
-func withoutOldBin(steps []Step, line string) []Step {
+func withoutOldBin(steps []Step, line string, aside AsideBin) []Step {
 	lift := nextLift(steps, 0, protocol.TakesOld, line)
 	if line == "" || lift < 0 {
 		return steps
@@ -322,6 +354,11 @@ func withoutOldBin(steps []Step, line string) []Step {
 		gone = append(gone, set)
 		lift = nextLift(steps, set+1, protocol.TakesOwn, steps[set].Node)
 		if lift < 0 {
+			break
+		}
+		if aside.Bin != 0 && steps[set].Node == aside.Node {
+			steps = slices.Clone(steps)
+			steps[lift].BinID = aside.Bin
 			break
 		}
 		if to := nextAt(steps, lift+1, protocol.ActionDropoff, ""); to >= 0 && steps[to].Node == line {
@@ -374,6 +411,17 @@ func nextLift(steps []Step, i int, takes protocol.Takes, node string) int {
 // node when node is blank; -1 for none.
 func nextAt(steps []Step, i int, action, node string) int {
 	for ; i < len(steps); i++ {
+		if steps[i].Action == action && (node == "" || steps[i].Node == node) {
+			return i
+		}
+	}
+	return -1
+}
+
+// lastAt is the index of the last step before i that does action at node, any
+// node when node is blank; -1 for none.
+func lastAt(steps []Step, i int, action, node string) int {
+	for i--; i >= 0; i-- {
 		if steps[i].Action == action && (node == "" || steps[i].Node == node) {
 			return i
 		}

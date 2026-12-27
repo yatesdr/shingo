@@ -264,7 +264,7 @@ func TestPinEcho_SharedWindowL1ToASiblingWindow(t *testing.T) {
 	core.set(w, false, "")
 
 	n := withBOwnOrder(t, &echoNodes{eng: eng, db: db, aID: xID, bID: wID, aCore: x, bCore: w})
-	o, err := eng.RequestEmptyBin(xID, "")
+	o, err := eng.RequestEmptyBin(xID, "", nil)
 	testutil.MustNoErr(t, err, "RequestEmptyBin")
 	checkEcho(t, n, observeAfterEcho(t, n, o), echoObserved{
 		rowNode: echoA, boardA: true, boardB: false, ctxNode: echoA,

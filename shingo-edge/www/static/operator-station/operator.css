@@ -457,9 +457,12 @@ body {
 .os-grid--short .os-node-count { flex: 0 1 auto; }
 .os-grid--short .os-node-status { flex: none; }
 
-/* On a filled tile everything is white: the fill is what speaks. */
+/* On a filled tile everything is white: the fill is what speaks. A refusal under
+   it is a pale amber, which reads on the fill as the plain amber does not. */
 .os-node-btn--act .os-node-status,
 .os-node-btn--stop .os-node-status { font-size: 21px; font-weight: 700; color: var(--os-text); }
+.os-node-btn--act .os-node-say--warn,
+.os-node-btn--stop .os-node-say--warn { color: #ffd27a; }
 .os-node-btn--act .os-node-capacity, .os-node-btn--act .os-node-parts,
 .os-node-btn--stop .os-node-capacity, .os-node-btn--stop .os-node-parts { color: rgba(255, 255, 255, 0.8); }
 .os-node-btn--act .os-node-level,

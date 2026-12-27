@@ -26,6 +26,7 @@ import (
 	"shingoedge/orders"
 	"shingoedge/plc"
 	"shingoedge/store"
+	"shingoedge/store/counters"
 	"shingoedge/store/processes"
 )
 
@@ -410,23 +411,35 @@ func TestRestore_FlippedRowCompletesThroughTheDoor(t *testing.T) {
 	}
 }
 
-// TestFlip_AdminSwitchCreatesThePointInTheEngine: the admin switch syncs the
-// point inside the flip, not in the HTTP handler — a new process's first
-// "Mark as running" counts from the engine verb alone.
-func TestFlip_AdminSwitchCreatesThePointInTheEngine(t *testing.T) {
+// TestFlip_AFirstStyleStartsTheCount: a new process's counter is not read until
+// "Mark as running" gives it a first style; the switch alone, from the engine
+// verb, starts the count under that style and has WarLink publish the tag.
+func TestFlip_AFirstStyleStartsTheCount(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
-	eng.plcMgr = seedRigManager()
+	wl := &recordingWarlink{}
+	eng.plcMgr = plc.NewManager(nil, config.WarLinkConfig{}, 0, 0, nil, wl)
 	processID, err := db.CreateProcess("NEW-CELL", "", "plc", "MES_Cell.Prod_Counter_01", true)
 	testutil.MustNoErr(t, err, "create process")
 	styleID, err := db.CreateStyle("FIRST", "", processID)
 	testutil.MustNoErr(t, err, "create style")
+	polled := func() []counters.LineCounter {
+		t.Helper()
+		list, err := db.ListPolledLineCounters()
+		testutil.MustNoErr(t, err, "the poll's list")
+		return list
+	}
+	if got := polled(); len(got) != 0 {
+		t.Fatalf("with no style yet the poll reads %+v, want nothing", got)
+	}
 
 	testutil.MustNoErr(t, eng.SetProcessActiveStyle(processID, &styleID), "admin switch")
-	rp, err := db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
-	if err != nil || rp == nil || rp.StyleID != styleID {
-		t.Fatalf("reporting point = %+v (%v), want one on style %d", rp, err, styleID)
+	if got := polled(); len(got) != 1 || got[0].StyleID != styleID || got[0].TagName != "MES_Cell.Prod_Counter_01" {
+		t.Errorf("after the switch the poll reads %+v, want the counter under style %d", got, styleID)
+	}
+	if got := wl.toggles(); len(got) != 1 || got[0] != "on plc.MES_Cell.Prod_Counter_01" || !production(t, db, processID).WarlinkManaged {
+		t.Errorf("after the switch WarLink was told %v, managed %t; want the tag on, and shingo's", got, production(t, db, processID).WarlinkManaged)
 	}
 }
 

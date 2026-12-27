@@ -50,8 +50,6 @@ func newIdleLine(t *testing.T, ago time.Duration) *idleLine {
 	_, err = db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	setLevel(t, db, nodeID, claimID, 0)
-	_, err = db.CreateReportingPoint("PLC1", "COUNT", styleID)
-	testutil.MustNoErr(t, err, "create reporting point")
 	l := &idleLine{eng: eng, db: db, processID: procID, nodeID: nodeID, styleID: styleID}
 	l.lastPart(t, ago)
 	eng.stationHealth.onRead("PLC1", "COUNT", "")
@@ -66,7 +64,7 @@ func newIdleLine(t *testing.T, ago time.Duration) *idleLine {
 func (l *idleLine) lastPart(t *testing.T, ago time.Duration) {
 	t.Helper()
 	at := time.Now().Add(-ago).UTC().Format("2006-01-02 15:04:05")
-	_, err := l.db.DB.Exec(`UPDATE reporting_points SET last_poll_at=?, last_part_at=? WHERE plc_name='PLC1' AND tag_name='COUNT'`, at, at)
+	_, err := l.db.DB.Exec(`UPDATE line_counters SET last_poll_at=?, last_part_at=? WHERE plc_name='PLC1' AND tag_name='COUNT'`, at, at)
 	testutil.MustNoErr(t, err, "set the last part")
 }
 
@@ -248,10 +246,7 @@ func TestIdleCancel_WhatItLeavesAlone(t *testing.T) {
 }
 
 // TestIdleCancel_APartAfterTheStopEndsTheOff: the rule's idle hold ends at the
-// first part the line counts after the stop. Core's give-up at a running line
-// (an idle hold by Core, the line's last part after it) does not end with the
-// line running on, neither at the Edge's first pass nor after, only after a
-// stop. A person's hold and a retry do not end at a part.
+// first part the line counts after the stop. A person's hold and a retry do not end at a part.
 func TestIdleCancel_APartAfterTheStopEndsTheOff(t *testing.T) {
 	t.Parallel()
 	t.Run("the rule's own hold", func(t *testing.T) {
@@ -268,24 +263,6 @@ func TestIdleCancel_APartAfterTheStopEndsTheOff(t *testing.T) {
 			t.Errorf("the position holds %q after the line counted again, want nothing", got)
 		}
 	})
-	t.Run("Core's give-up at a running line", func(t *testing.T) {
-		t.Parallel()
-		l := newIdleLine(t, time.Minute)
-		holdAt(t, l.eng, l.nodeID, domain.KeeperAutoReorder, domain.HoldIdle, time.Now().Add(-2*time.Minute), domain.KeeperByCore)
-		l.eng.idleCancelLines()
-		l.lastPart(t, -time.Second)
-		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.HoldIdle {
-			t.Fatalf("the line ran on and Core's give-up became %q; only a stop and a restart, or a person, end it", got)
-		}
-		l.lastPart(t, 61*time.Minute) // the line stops
-		l.eng.idleCancelLines()
-		l.lastPart(t, -2*time.Second) // and starts again
-		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.HoldNone {
-			t.Errorf("after a stop and a restart the position holds %q, want nothing", got)
-		}
-	})
 	for _, held := range []domain.KeeperHold{domain.HoldRetry, domain.HoldPerson} {
 		t.Run("a "+string(held)+" hold through a stop and a restart", func(t *testing.T) {
 			t.Parallel()
@@ -298,6 +275,40 @@ func TestIdleCancel_APartAfterTheStopEndsTheOff(t *testing.T) {
 			l.eng.idleCancelLines()
 			if got := l.hold(t); got != held {
 				t.Errorf("a part after a stop ended a %s hold (now %q); only a person's restart does", held, got)
+			}
+		})
+	}
+}
+
+// TestLinesStopped_TheStoreIsRebuiltOnlyWithNoLineRunning: the station's rebuild of
+// its file, which every tap and stroke waits for, is left while a line has counted a
+// part inside its idle hour, or its counter does not read; it runs once none has. A
+// station with no line has none running.
+func TestLinesStopped_TheStoreIsRebuiltOnlyWithNoLineRunning(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		ago   time.Duration // the line's last part; zero for a station with no line
+		deaf  bool          // its counter does not read
+		built bool
+	}{
+		{name: "a part ten minutes ago", ago: 10 * time.Minute},
+		{name: "a part an hour ago", ago: 61 * time.Minute, built: true},
+		{name: "a part an hour ago, and the counter does not read", ago: 61 * time.Minute, deaf: true},
+		{name: "no line", built: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			l := newIdleLine(t, c.ago)
+			if c.deaf {
+				l.eng.stationHealth.onRead("PLC1", "COUNT", "not connected")
+			}
+			if c.ago == 0 {
+				_, err := l.db.Exec(`DELETE FROM line_counters`)
+				testutil.MustNoErr(t, err, "no line")
+			}
+			if ran, err := l.db.VacuumIfFragmented(0, l.eng.LinesStopped); err != nil || ran != c.built {
+				t.Errorf("rebuilt %v (%v), want %v", ran, err, c.built)
 			}
 		})
 	}

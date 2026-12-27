@@ -136,7 +136,7 @@ func pressRows() []pressRow {
 		return func(t *testing.T) (*Engine, func() error) {
 			c := seedSendBackPress(t, testEngineDB(t))
 			if sent {
-				_, err := c.eng.SendBack(c.press)
+				_, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 				testutil.MustNoErr(t, err, "SEND BACK")
 			}
 			return c.eng, func() error { return press(c) }
@@ -184,9 +184,9 @@ func pressRows() []pressRow {
 		}, sends: []string{ask(protocol.AskBinPush), ask(protocol.AskLoaderRetrieve)}, why: "the bin's trip out, and the free window's next bin"},
 		{door: "PushBin", prep: atWindow("", func(e *Engine, id int64) error { return e.PushBin(id, drawn(e, id)) }),
 			sends: []string{ask(protocol.AskBinPush)}},
-		{door: "RequestEmptyBin", name: "at a loader's window", prep: atLoader(produce, func(e *Engine, id int64) error { _, err := e.RequestEmptyBin(id, "PART-L"); return err }),
+		{door: "RequestEmptyBin", name: "at a loader's window", prep: atLoader(produce, func(e *Engine, id int64) error { _, err := e.RequestEmptyBin(id, "PART-L", nil); return err }),
 			sends: []string{episode, ask(protocol.AskLoaderRetrieve)}, why: anEpisode},
-		{door: "RequestFullBin", prep: atLoader(consume, func(e *Engine, id int64) error { _, err := e.RequestFullBin(id, "PART-L"); return err }),
+		{door: "RequestFullBin", prep: atLoader(consume, func(e *Engine, id int64) error { _, err := e.RequestFullBin(id, "PART-L", nil); return err }),
 			sends: []string{episode, ask(protocol.AskLoaderRetrieve)}, why: anEpisode},
 		{door: "CreateRetrieveForAPI", name: "two, at a loader's window", prep: atLoader(produce, func(e *Engine, _ int64) error {
 			_, err := e.CreateRetrieveForAPI(APIRetrieveRequest{RetrieveEmpty: true, Quantity: 1, DeliveryNode: "PM-L1", PayloadCode: "PART-L", Count: 2})
@@ -214,7 +214,7 @@ func pressRows() []pressRow {
 		{door: "RequestProduceSwap", name: "a 2-Robot Swap", prep: atLine(produce, twoRobot, nothing, pressRequest),
 			sends: []string{episode, complexRequest, complexRequest}, why: anEpisode + ", " + oneForEachOrder},
 		{door: "RequestEmptyBin", name: "at a bare line", prep: atLine(produce, oneRobot, func(w *buttonWorld) { w.bare(ksLine) },
-			func(e *Engine, w *buttonWorld) error { _, err := e.RequestEmptyBin(w.node, ""); return err }),
+			func(e *Engine, w *buttonWorld) error { _, err := e.RequestEmptyBin(w.node, "", nil); return err }),
 			sends: []string{episode, complexRequest}, why: anEpisode},
 		{door: "CancelRequest", name: "a 1-Robot Swap", prep: atLine(produce, oneRobot, asked, pressCancelRequest), sends: []string{cancel}},
 		{door: "CancelRequest", name: "a 2-Robot Swap", prep: atLine(produce, twoRobot, asked, pressCancelRequest),
@@ -222,7 +222,7 @@ func pressRows() []pressRow {
 		{door: "CancelOrderByPerson", prep: atLine(produce, oneRobot, asked, func(e *Engine, w *buttonWorld) error {
 			return e.orderMgr.CancelOrderByPerson(w.lastOrder(), "op")
 		}), sends: []string{cancel}},
-		{door: "SendBack", prep: atSendBack(false, func(c sbCell) error { _, err := c.eng.SendBack(c.press); return err }),
+		{door: "SendBack", prep: atSendBack(false, func(c sbCell) error { _, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside)); return err }),
 			sends: []string{request, request}, why: oneForEachOrder + ": the bin away, and the empty in its place"},
 		{door: "CancelSendBack", prep: atSendBack(true, func(c sbCell) error { _, err := c.eng.CancelSendBack(c.press); return err }),
 			sends: []string{cancel, cancel}, why: oneForEachOrder},
@@ -248,16 +248,19 @@ func pressRows() []pressRow {
 			sends: []string{request}},
 
 		// containment: the hold and its release ride the bin's move
-		{door: "SendBinToQualityHold", prep: atHold(func(e *Engine, node int64) error { _, err := e.SendBinToQualityHold(node, "station-3"); return err }), sends: []string{request}},
+		{door: "SendBinToQualityHold", prep: atHold(func(e *Engine, node int64) error {
+			_, err := e.SendBinToQualityHold(node, drawn(e, node), "station-3")
+			return err
+		}), sends: []string{request}},
 		{door: "ReleaseFromContainment", prep: atHold(func(e *Engine, _ int64) error {
-			_, err := e.ReleaseFromContainment("CONT-1", 42, "quality")
+			_, err := e.ReleaseFromContainment("CONT-1", drawnHeld(e, 42), "quality")
 			return err
 		}), sends: []string{request}},
 		{door: "RecallContainedPayload", name: "one bin", prep: atHold(func(e *Engine, _ int64) error {
 			_, _, err := e.RecallContainedPayload("PART-HOLD", "quality")
 			return err
 		}), sends: []string{request}},
-		{door: "ClearBinQualityHold", prep: atHold(func(e *Engine, _ int64) error { return e.ClearBinQualityHold(42, "quality") }), sends: []string{ask(protocol.AskQualityHold)}},
+		{door: "ClearBinQualityHold", prep: atHold(func(e *Engine, _ int64) error { return e.ClearBinQualityHold(drawnHeld(e, 42), "quality") }), sends: []string{ask(protocol.AskQualityHold)}},
 
 		// a changeover: Core's one act on the old orders, then the new style's
 		{door: "StartChangeover", prep: func(t *testing.T) (*Engine, func() error) {
@@ -500,7 +503,7 @@ var pressesNoOne = map[string]string{
 	"MintStyle":       "a setting", "CreateStationCounter": "a setting",
 	"UpdateStationCounter": "a setting", "DeleteStationCounter": "a setting", "SetCountedAtMany": "a setting",
 	"EditProcessCounter": "a setting", "AddStyleCATID": "a setting", "StyleCATIDPinSaved": "a setting", "DeleteProcess": "a setting",
-	"EnsureTagPublished": "a setting", "ConfirmPostCutoverFlag": "a setting", "DismissPostCutoverFlag": "a setting", "ApplyWarLinkConfig": "a setting", "ReconnectKafka": "a setting",
+	"ConfirmPostCutoverFlag": "a setting", "DismissPostCutoverFlag": "a setting", "ApplyWarLinkConfig": "a setting", "ReconnectKafka": "a setting",
 	// a press made of another's
 	"SwitchOperatorStationToTarget": "SwitchNodeToTarget at each of the station's positions",
 	"SubmitOrder":                   "a status of the station's own: the order was sent when it was made",

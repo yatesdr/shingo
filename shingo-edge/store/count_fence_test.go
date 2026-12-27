@@ -31,7 +31,7 @@ func TestReleaseCount_WritesTheDeclaredCount(t *testing.T) {
 	for _, declared := range []int{7, 0} {
 		before := seatRowButTheCount(t, db, nodeID)
 		n := declared
-		written, _, found, err := db.ReleaseCount(processes.CarrierOf(read), &n, stationlog.Release{})
+		written, _, found, err := db.ReleaseCount(0, processes.CarrierOf(read), &n, nil, stationlog.Release{})
 		testutil.MustNoErr(t, err, "release count")
 		rt, err := db.GetProcessNodeRuntime(nodeID)
 		testutil.MustNoErr(t, err, "read runtime")
@@ -46,7 +46,7 @@ func TestReleaseCount_WritesTheDeclaredCount(t *testing.T) {
 
 	five := 5
 	gone := processes.CarrierOf(&processes.RuntimeState{ProcessNodeID: nodeID + 999, ActiveBinID: &bin, ActiveBinEpoch: 3})
-	if _, _, found, err := db.ReleaseCount(gone, &five, stationlog.Release{}); err != nil || found {
+	if _, _, found, err := db.ReleaseCount(0, gone, &five, nil, stationlog.Release{}); err != nil || found {
 		t.Fatalf("a node with no runtime row: found=%t err=%v, want false nil", found, err)
 	}
 }
@@ -70,15 +70,15 @@ func TestReleaseCountWithCursor_NoCountDeclaresTheSeatsOwn(t *testing.T) {
 	}{{seat: 13, want: 13}, {seat: 0, want: 0}, {seat: -2, want: -2}} {
 		before, err := db.GetProcessNodeRuntime(nodeID)
 		testutil.MustNoErr(t, err, "read the empty seat")
-		seated, err := db.SetProcessNodeRuntimeClaimCountAndEpoch(processes.CarrierOf(before), before.ActiveClaimID,
-			c.seat, 0, before.ActiveBinEpoch, "")
+		seated, err := db.SetProcessNodeCountFromCoreIn(db.DB, processes.CoreCount{Seat: processes.CarrierOf(before),
+			Claim: before.ActiveClaimID, Epoch: before.ActiveBinEpoch, Count: c.seat, Onto: processes.OntoRead})
 		if err != nil || !seated {
 			t.Fatalf("seat %d: Core's count at the empty seat landed=%t err=%v", c.seat, seated, err)
 		}
 		read, err := db.GetProcessNodeRuntime(nodeID)
 		testutil.MustNoErr(t, err, "read the seat")
 		row := seatRowButTheCount(t, db, nodeID)
-		written, _, found, err := db.ReleaseCount(processes.CarrierOf(read), nil, stationlog.Release{})
+		written, _, found, err := db.ReleaseCount(0, processes.CarrierOf(read), nil, nil, stationlog.Release{})
 		testutil.MustNoErr(t, err, "release with the seat's count")
 		rt, err := db.GetProcessNodeRuntime(nodeID)
 		testutil.MustNoErr(t, err, "read runtime")
@@ -140,7 +140,7 @@ func TestReleaseCountWithCursor_LandsOnlyOnTheCartRead(t *testing.T) {
 				c.between(t, db, nodeID)
 			}
 			five := 5
-			_, _, landed, err := db.ReleaseCount(processes.CarrierOf(read), &five, stationlog.Release{})
+			_, _, landed, err := db.ReleaseCount(0, processes.CarrierOf(read), &five, nil, stationlog.Release{})
 			testutil.MustNoErr(t, err, "the release's count")
 			rt, err := db.GetProcessNodeRuntime(nodeID)
 			testutil.MustNoErr(t, err, "read the seat after")

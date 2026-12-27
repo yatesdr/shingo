@@ -9,7 +9,9 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -179,15 +181,17 @@ func (db *DB) CheckpointWAL() error {
 // PIN: TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt
 const VacuumFreeFraction = 0.20
 
-// VacuumIfFragmented rebuilds the database when free pages reach
-// minFreeFraction of the file (callers pass VacuumFreeFraction), reclaiming
-// the disk a DELETE only returned to SQLite's freelist, and reports whether it
-// ran. VACUUM copies the whole file: it needs free disk equal to the
-// database's size and holds an exclusive lock throughout, an estimated floor
-// of seconds for a file of tens of megabytes on an SD card (no Pi has been
-// measured). That cost is why it waits for the threshold.
-func (db *DB) VacuumIfFragmented(minFreeFraction float64) (bool, error) {
-	var pageCount, freeCount int64
+// VacuumIfFragmented rebuilds the database when free pages reach minFreeFraction of
+// the file (callers pass VacuumFreeFraction) and stopped says that no line of the
+// station is running (engine.LinesStopped), and reports whether it did. It reclaims
+// the disk a DELETE only returned to SQLite's freelist. VACUUM copies the whole file:
+// it needs free disk equal to the database's size, and holds the one connection
+// throughout, so a tap or a stroke waits for all of it. A pass that finds a line
+// running leaves the file for the next one: the free pages are used again meanwhile.
+// It logs both, with the file's size and how long a rebuild took.
+// PIN: TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt, TestLinesStopped_TheStoreIsRebuiltOnlyWithNoLineRunning
+func (db *DB) VacuumIfFragmented(minFreeFraction float64, stopped func() (bool, error)) (bool, error) {
+	var pageCount, freeCount, pageSize int64
 	if err := db.QueryRow("PRAGMA page_count").Scan(&pageCount); err != nil {
 		return false, fmt.Errorf("page_count: %w", err)
 	}
@@ -197,6 +201,18 @@ func (db *DB) VacuumIfFragmented(minFreeFraction float64) (bool, error) {
 	if pageCount <= 0 || float64(freeCount) < minFreeFraction*float64(pageCount) {
 		return false, nil
 	}
+	if err := db.QueryRow("PRAGMA page_size").Scan(&pageSize); err != nil {
+		return false, fmt.Errorf("page_size: %w", err)
+	}
+	mb := func(pages int64) float64 { return float64(pages*pageSize) / 1e6 }
+	if ok, err := stopped(); err != nil {
+		return false, fmt.Errorf("is a line running: %w", err)
+	} else if !ok {
+		log.Printf("store: %.1f MB of the database's %.1f MB are free pages; not rebuilt, a line is running or its counter does not read",
+			mb(freeCount), mb(pageCount))
+		return false, nil
+	}
+	start := time.Now()
 	// VACUUM cannot run inside a transaction; the pool's one connection
 	// (connectStore) means no other statement of this process is mid-flight.
 	if _, err := db.Exec("VACUUM"); err != nil {
@@ -209,5 +225,10 @@ func (db *DB) VacuumIfFragmented(minFreeFraction float64) (bool, error) {
 	if err := db.CheckpointWAL(); err != nil {
 		return true, fmt.Errorf("checkpoint after vacuum: %w", err)
 	}
+	took, before := time.Since(start), pageCount
+	if err := db.QueryRow("PRAGMA page_count").Scan(&pageCount); err != nil {
+		return true, fmt.Errorf("page_count after vacuum: %w", err)
+	}
+	log.Printf("store: rebuilt the database in %s: %.1f MB before, %.1f MB after", took.Round(time.Millisecond), mb(before), mb(pageCount))
 	return true, nil
 }

@@ -115,7 +115,7 @@ func (s *LoaderService) checkDrainLoop(inboundSource, outboundDest string) error
 	if err := s.drainLoop("the outbound destination", out, src); err != nil {
 		return err
 	}
-	if over, _ := nodes.OverflowGroupOf(s.db, out); over != nil {
+	if over, _, _ := nodes.OverflowGroupOf(s.db, out); over != nil {
 		if err := s.drainLoop("the outbound destination's overflow", over, src); err != nil {
 			return err
 		}

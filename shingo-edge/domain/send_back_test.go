@@ -98,7 +98,9 @@ func TestSendBackLine_TheStates(t *testing.T) {
 			t.Errorf("%s: the line says %q, want the pull's own %q", k.name, got.QueueReason, pull.QueueReason)
 		}
 	}
-	if got := SendBackLine(sendBackPress()); got.Outside != "OUT" || got.Bin != "CART-7" || got.Outbound != "UNLOADER" {
+	f := sendBackPress()
+	f.Outside.BinID, f.Outside.Epoch = 77, 5
+	if got := SendBackLine(f); got.Outside != "OUT" || got.Bin != "CART-7" || got.Outbound != "UNLOADER" || got.BinID != 77 || got.Epoch != 5 {
 		t.Errorf("the enabled line names %+v", got)
 	}
 }

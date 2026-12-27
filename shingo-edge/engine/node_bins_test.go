@@ -801,9 +801,11 @@ func holdActableContainment(t *testing.T, eng *Engine, dests ...protocol.Contain
 // digest eng holds and eng's watch list: each held copy is confirmed by it.
 func ackHeld(eng *Engine) {
 	// The same Core: the kinds it answered, it still answers, and it keeps
-	// presses if it did.
+	// presses if it did, or takes them from the log.
 	_, own, _ := eng.binWatchList()
-	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: heldFeeds(eng), Owned: ownedBinWatch(own), Asks: kindsNow(eng), KeepPresses: eng.link.ChecksLate()})
+	acts := slices.DeleteFunc(slices.Clone(actKinds), func(kind string) bool { return !eng.link.TakesAct(kind) })
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: heldFeeds(eng), Owned: ownedBinWatch(own), Asks: kindsNow(eng), Acts: acts,
+		KeepPresses: eng.link.ChecksLate()})
 }
 
 // binsRowsOf is what Core's bins table says for rows written as node-bins

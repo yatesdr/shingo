@@ -462,7 +462,7 @@ func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 func TestStatusMirrorPin_ARejectionIsIgnoredUnlessTheRowIsInTransit(t *testing.T) {
 	t.Parallel()
 	const intent = `{"station_wait":0,"sent_at":"2026-11-17T09:00:00Z"}`
-	const sentence = "Core rejected the release: the fleet did not take it. Click release to retry."
+	const sentence = "RELEASE refused: the fleet did not take it"
 	for _, tc := range []struct {
 		name        string
 		from        protocol.Status

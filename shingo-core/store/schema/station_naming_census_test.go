@@ -49,6 +49,7 @@ var endStateUIDColumns = []string{
 	"station_log_verdicts.station_uid",
 	"station_log_corrections.station_uid",
 	"station_log_first_since_close.station_uid",
+	"station_acts.station_uid",
 	"bin_declarations.station_uid",
 }
 

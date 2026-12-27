@@ -1,0 +1,12 @@
+{
+  "about": "What a station is told where the first read of Core's door fails, by the ask's kind (protocol.AskKinds), {node} being the node the ask names and {part} its part. Core's doors are held to it by TestDoors_AFaultIsNeverARefusal, and the Edge's table of what a person sees of each button (button_states_cells_test.go, the state 'Core could not') has its Core answer with it. Change a sentence at the door and here together.",
+  "bin.load": "Core could not read {node}. Press again.",
+  "bin.count": "Core could not read {node}. Press again.",
+  "bin.clear": "Core could not read {node}. Press again.",
+  "bin.push": "Core could not read {node}. Press again.",
+  "bin.quality_hold": "Core could not take the hold off. Press again.",
+  "clear_home": "Core could not read {node}. Press again.",
+  "loader.retrieve": "Core could not read the loader's setup. Press again.",
+  "changeover.look": "Core could not read the process's orders. Press again.",
+  "changeover.act": "Core could not act on the process's orders. Press again."
+}

@@ -260,7 +260,7 @@ func (e *Engine) loadLeg(act *releaseAct, ll *legLoad, need release.Need) {
 			s.RuntimeErr = err
 			break
 		}
-		ll.runtime = runtime
+		ll.runtime = asPressed(e, runtime)
 		s.ActiveClaim = "<nil>"
 		if runtime != nil && runtime.ActiveClaimID != nil {
 			s.ActiveClaim = fmt.Sprintf("%d", *runtime.ActiveClaimID)
@@ -1040,7 +1040,7 @@ func evacDispositionForTask(e *Engine, task processes.NodeTask, override Release
 	if err != nil {
 		return ReleaseDisposition{}, fmt.Errorf("node %s: read its count: %w", task.NodeName, err)
 	}
-	if runtime != nil && runtime.RemainingUOPCached > 0 {
+	if runtime = asPressed(e, runtime); runtime != nil && runtime.RemainingUOPCached > 0 {
 		return ReleaseDisposition{Mode: DispositionSendPartialBack, CalledBy: override.CalledBy}, nil
 	}
 	return ReleaseDisposition{Mode: DispositionCaptureLineside, CalledBy: override.CalledBy}, nil

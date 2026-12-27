@@ -31,11 +31,11 @@ func holdRig(t *testing.T, live string) (eng *Engine, pid, a, b, produceNode int
 	return eng, pid, a, b, nodes[0].ID
 }
 
-// strokeAt emits one counted delta the way the poll does: attributed first.
+// strokeAt counts one delta the way the poll does: attributed first.
 func strokeAt(eng *Engine, pid, pointStyle int64, delta int64) plc.TickIdentity {
 	em := &plcEmitter{bus: eng.Events, eng: eng}
 	id := em.AttributeTick(pid, pointStyle)
-	em.EmitCounterDelta(0, pid, delta, delta, "", id)
+	countStrokes(eng, CounterDeltaEvent{ProcessID: pid, StyleID: id.StyleID, CATID: id.CATID, Kind: id.Kind, Delta: delta})
 	return id
 }
 
@@ -256,7 +256,7 @@ func TestHold_OffPlanStrokeAtAnABPairHoldsOneShare(t *testing.T) {
 			OutboundDestination: "DST", PairedCoreNode: side[1]})
 		testutil.MustNoErr(t, err, "claim "+side[0])
 	}
-	r.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: r.pid, StyleID: s, Delta: 2, CATID: "1003", Kind: plc.TickOffPlan})
+	countStrokes(r.eng, CounterDeltaEvent{ProcessID: r.pid, StyleID: s, Delta: 2, CATID: "1003", Kind: plc.TickOffPlan})
 	want := []ledgerLine{{"O-A", protocol.StrokeWrongPart, 2, "PART-S", protocol.PLCPartOther}}
 	if got := ledgerLines(t, r.db); !slices.Equal(got, want) {
 		t.Errorf("draws no cart took = %+v, want one share of 2 at the lit side", got)
@@ -422,13 +422,19 @@ func TestWrongPart_ACartAtTheSeatIsNotCharged(t *testing.T) {
 // charges the cart of that part there, as a planned stroke would: the part
 // drawn there is not in doubt whichever style the PLC runs, so the charge is
 // no guess. The cart counts down, the draw is charged, no draw goes
-// uncharged, and the hour's row is the PLC's style's.
+// uncharged, and the hour's row is the PLC's style's. So it is of a bare cart
+// whose LOAD of that part waits for Core.
 func TestWrongPart_ACommonPositionsCartIsCharged(t *testing.T) {
 	t.Parallel()
-	for _, n := range wrongPartBands {
+	for i, n := range append(wrongPartBands, wrongPartBands...) {
 		eng, pid, a, _, _ := holdRig(t, "1003")
 		s := pinnedStyle(t, eng, pid, "STYLE-S", "1003")
-		node := cartNode(t, eng, pid, s, "COMMON", "PART-C", "PART-C", 9901)
+		loads := i >= len(wrongPartBands)
+		node := cartNode(t, eng, pid, s, "COMMON", "PART-C", map[bool]string{false: "PART-C", true: ""}[loads], 9901)
+		if loads {
+			actAt(t, eng.db, node, "a1", protocol.AskBinLoad, 9901, protocol.BinLoadRequest{NodeName: "COMMON", BinID: 9901, PayloadCode: "PART-C"}, 0)
+			adoptActs(eng)
+		}
 		_, err := upsertClaimRetiredMode(eng.db, processes.NodeClaimInput{StyleID: a, CoreNodeName: "COMMON", Role: "consume",
 			SwapMode: "simple", PayloadCode: "PART-C", UOPCapacity: 100, InboundSource: "SRC"})
 		testutil.MustNoErr(t, err, "A's claim of the common part")

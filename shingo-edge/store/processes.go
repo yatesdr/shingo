@@ -1,6 +1,10 @@
 package store
 
 import (
+	"database/sql"
+	"fmt"
+
+	"shingoedge/store/counters"
 	"shingoedge/store/process_groups"
 	"shingoedge/store/processes"
 )
@@ -27,9 +31,29 @@ func (db *DB) GetLiveProcess(id int64) (*processes.Process, error) {
 	return processes.GetLive(db.DB, id)
 }
 
-// CreateProcess inserts a process and returns the new row id.
+// CreateProcess inserts a process with its production counter, in one
+// transaction, and returns the new row id; a tag another process counts on, at
+// its line or at a station, is counters.ErrTaken.
 func (db *DB) CreateProcess(name, description string, counterPLC, counterTag string, counterEnabled bool) (int64, error) {
-	return processes.Create(db.DB, name, description, counterPLC, counterTag, counterEnabled)
+	var id int64
+	err := db.InTx(func(tx *sql.Tx) error {
+		if counterTag != "" {
+			if lc, err := counters.LineCounterByTag(tx, counterPLC, counterTag); err != nil {
+				return err
+			} else if lc != nil {
+				return fmt.Errorf("%w: %s/%s", counters.ErrTaken, counterPLC, counterTag)
+			}
+		}
+		var err error
+		if id, err = processes.Create(tx, name, description, counterEnabled); err != nil {
+			return err
+		}
+		return counters.SetProductionCounter(tx, id, counterPLC, counterTag)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 // UpdateProcess modifies a live process's name and description; a name
@@ -44,22 +68,23 @@ func (db *DB) ProcessNameTaken(name string, exceptID int64) (bool, error) {
 	return processes.NameTaken(db.DB, name, exceptID)
 }
 
-// SetProcessCounter writes a process's counter and part-identity
-// configuration (processes.SetCounter).
+// SetProcessCounter writes a process's production counter, its count switch and
+// its part-identity configuration, in one transaction; a deleted process takes
+// none. Its one caller is the engine's counter edit (EditProcessCounter), which
+// holds the changeover door's lock across it.
 func (db *DB) SetProcessCounter(id int64, plcName, tagName string, enabled bool, identityTag string, identityNone bool) error {
-	return processes.SetCounter(db.DB, id, plcName, tagName, enabled, identityTag, identityNone)
+	return db.InTx(func(tx *sql.Tx) error {
+		if live, err := processes.SetCounting(tx, id, enabled, identityTag, identityNone); err != nil || !live {
+			return err
+		}
+		return counters.SetProductionCounter(tx, id, plcName, tagName)
+	})
 }
 
 // SetProcessIdentityManaged records whether shingo enabled the identity tag's
 // WarLink publishing.
 func (db *DB) SetProcessIdentityManaged(id int64, managed bool) error {
 	return processes.SetIdentityManaged(db.DB, id, managed)
-}
-
-// ProcessCounterOwner returns the id of a process other than exceptID that
-// counts on (plcName, tagName), or 0.
-func (db *DB) ProcessCounterOwner(plcName, tagName string, exceptID int64) (int64, error) {
-	return processes.CounterOwner(db.DB, plcName, tagName, exceptID)
 }
 
 // DeleteProcess tombstones a process and retires the rows that mean nothing

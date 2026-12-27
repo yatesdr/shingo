@@ -1,7 +1,7 @@
 // changeover_pointer_test.go — the pointer verb: a flip points every node the
 // incoming style claims at that claim, by name and never to NULL, without
 // touching the count; a cancel points the swapped nodes back at the staying
-// style; the flip syncs the reporting point itself.
+// style; the next tick is charged to the incoming style's cart.
 package engine
 
 import (
@@ -113,10 +113,10 @@ func TestCancel_PointsTheSwappedNodesBackAtTheStayingStyle(t *testing.T) {
 	}
 }
 
-// TestFlip_SyncsThePointInsideTheVerb: the reporting point is on the incoming
-// style when the flip returns, so the next tick the poll emits (stamped with
-// the point's style) is charged, not dropped as style_mismatch.
-func TestFlip_SyncsThePointInsideTheVerb(t *testing.T) {
+// TestFlip_TheNextTickIsChargedToTheIncomingStylesCart: the poll lists the
+// counter under the incoming style when the flip returns, so the next tick it
+// emits is charged, not dropped as style_mismatch.
+func TestFlip_TheNextTickIsChargedToTheIncomingStylesCart(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -124,16 +124,15 @@ func TestFlip_SyncsThePointInsideTheVerb(t *testing.T) {
 	eng.plcMgr = seedRigManager()
 	pid, nodeID, _, to, _, toClaim := seedChangeoverScenario(t, db)
 	testutil.MustNoErr(t, db.SetProcessCounter(pid, "plc", "CNT", true, "", false), "counter")
-	testutil.MustNoErr(t, eng.syncPrimaryPoint(pid, "", ""), "the point, on the from-style")
 
 	testutil.MustNoErr(t, eng.SetProcessActiveStyle(pid, &to), "flip")
-	rp, err := db.GetReportingPointByTag("plc", "CNT")
-	testutil.MustNoErr(t, err, "point")
-	if rp.StyleID != to {
-		t.Fatalf("point on style %d after the flip, want %d", rp.StyleID, to)
+	list, err := db.ListPolledLineCounters()
+	testutil.MustNoErr(t, err, "the poll's list")
+	if len(list) != 1 || list[0].StyleID != to {
+		t.Fatalf("after the flip the poll reads %+v, want the counter under style %d", list, to)
 	}
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &toClaim, binPtr(9201), 40), "a cart on the to-claim")
-	tickConsume(eng, pid, rp.StyleID, 1)
+	tickConsume(eng, pid, list[0].StyleID, 1)
 	if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; got != 39 {
 		t.Errorf("cart after one tick = %d, want 39: the tick was not charged", got)
 	}

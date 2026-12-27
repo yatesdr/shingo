@@ -2,7 +2,9 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -48,20 +50,32 @@ func (db *DB) ListFeedCopies() ([]FeedCopy, error) {
 	return out, rows.Err()
 }
 
-// ConfirmFeedCopy moves the confirmed time of fc's row and leaves its body as
-// it is. A row that is not fc's copy (a save that failed left an older one, or
-// none) is written whole, so the time never stands beside a copy it is not of.
+// ConfirmFeedCopies moves the confirmed time of each copy's row to at, in one
+// statement, and leaves the bodies as they are. Where a row is not the copy (a
+// save that failed left an older one, or none), each copy is then written
+// whole, so no time stands beside a copy it is not of.
 // PIN: TestOnCoreAck_AConfirmationWritesItsTimeAlone
-func (db *DB) ConfirmFeedCopy(fc FeedCopy) error {
-	res, err := db.Exec(`UPDATE feed_copy SET confirmed_at = ? WHERE feed = ? AND digest = ?`,
-		feedTime(fc.ConfirmedAt), fc.Feed, fc.Digest)
-	if err != nil {
-		return fmt.Errorf("confirm feed copy %s: %w", fc.Feed, err)
+func (db *DB) ConfirmFeedCopies(at time.Time, copies []FeedCopy) error {
+	if len(copies) == 0 {
+		return nil
 	}
-	if n, err := res.RowsAffected(); err != nil || n > 0 {
+	args := []any{feedTime(at)}
+	for _, fc := range copies {
+		args = append(args, fc.Feed, fc.Digest)
+	}
+	res, err := db.Exec(`UPDATE feed_copy SET confirmed_at = ?
+		WHERE (feed, digest) IN (VALUES `+strings.Repeat("(?, ?), ", len(copies)-1)+`(?, ?))`, args...)
+	if err != nil {
+		return fmt.Errorf("confirm feed copies: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == int64(len(copies)) {
 		return err
 	}
-	return db.SaveFeedCopy(fc)
+	var failed error
+	for _, fc := range copies {
+		failed = errors.Join(failed, db.SaveFeedCopy(fc))
+	}
+	return failed
 }
 
 // SaveFeedCopy writes one feed row whole, when its digest changed

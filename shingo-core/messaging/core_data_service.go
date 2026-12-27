@@ -70,6 +70,8 @@ type CoreDataService struct {
 	plantTimezone string
 	// askKinds is the ask kinds this Core answers, for the ack (SetAskKinds).
 	askKinds func() []string
+	// acts runs the acts of the stations' logs (SetActs); nil takes none.
+	acts ActRunner
 	// ephemeralTopic is the ephemeral topic this Core verified, "" for none
 	// (SetEphemeralTopic); nil names none.
 	ephemeralTopic func() string
@@ -402,7 +404,7 @@ func edgeCellsOf(catalog []protocol.CellCatalogEntry) []store.EdgeCell {
 
 // HandleEdgeHeartbeat marks the envelope's station alive (the body names none),
 // acks it with the feeds, the owned map and the log's answer (answerLog), and
-// after an answered log sends the corrections due (sendLogCorrections); it
+// after an answered log sends the corrections due and takes the list of acts. It
 // adds no registry row: an unknown uid is sent edge.register_request instead.
 // PIN: TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing,
 // TestHandleEdgeRegister_ANewEdgeIsIntroducedAndThenKnown
@@ -450,21 +452,23 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 	if err == nil && found {
 		name = &displayName
 	}
-	s.answerBinsLast(station, feeds)
-	s.resp.replyData(env, protocol.SubjectEdgeHeartbeatAck,
-		&protocol.EdgeHeartbeatAck{
-			ServerTS:    clock.Now().UTC(),
-			Timezone:    s.plantTimezone,
-			DisplayName: name,
-			Feeds:       feeds,
-			Owned:       owned,
-			Asks:        s.asksFor(),
-			KeepPresses: true,
-			// Core's verified topic, afresh on every ack: absent, the Edge
-			// closes its ephemeral reader and writer (protocol/ephemeral.go).
-			EphemeralTopic: s.ephemeralTopicName(),
-			Log:            logAnswer,
-		})
+	s.ackBinsInTurn(station, feeds, func() {
+		s.resp.replyData(env, protocol.SubjectEdgeHeartbeatAck,
+			&protocol.EdgeHeartbeatAck{
+				ServerTS:    clock.Now().UTC(),
+				Timezone:    s.plantTimezone,
+				DisplayName: name,
+				Feeds:       feeds,
+				Owned:       owned,
+				Asks:        s.asksFor(),
+				KeepPresses: true,
+				// Core's verified topic, afresh on every ack: absent, the Edge
+				// closes its ephemeral reader and writer (protocol/ephemeral.go).
+				EphemeralTopic: s.ephemeralTopicName(),
+				Log:            logAnswer,
+				Acts:           s.actKinds(),
+			})
+	})
 
 	if err == nil && !found {
 		log.Printf("core_handler: heartbeat from unenrolled station %s, requesting registration", station)
@@ -472,9 +476,13 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 			&protocol.EdgeRegisterRequest{Reason: "station not enrolled"})
 	}
 	// The sweep of the station's log corrections, after the ack: one a page's
-	// send left due goes on the next beat whose log Core answered.
+	// send left due goes on the next beat whose log Core answered. The list of
+	// the acts that wait is taken there too: an act Core could not do is tried
+	// again by it, and one a lost answer left waiting is answered again, by no
+	// other list.
 	if logAnswer != nil {
 		s.sendLogCorrections(station)
+		s.takeActs(station, p.Log.Acts, true)
 	}
 }
 

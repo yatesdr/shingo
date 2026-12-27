@@ -8,6 +8,7 @@ import (
 	"shingo/protocol"
 	"shingoedge/config"
 	"shingoedge/domain"
+	ordermgr "shingoedge/orders"
 	"shingoedge/service"
 	"shingoedge/store/processes"
 )
@@ -91,7 +92,7 @@ func (op *simOperator) tapUnloader(nodeID int64, coreNode, mode string) error {
 		return nil
 	}
 	tap := chooseUnloaderTap(mode, row.Stocked, litChoice(service.AssignmentAt(held.Groups, coreNode)))
-	seen := BinSeen{row.BinID, row.Epoch}
+	seen := ordermgr.SeenBin{ID: row.BinID, Epoch: row.Epoch}
 	if tap.pushEmpty {
 		return op.e.PushBin(nodeID, seen)
 	}

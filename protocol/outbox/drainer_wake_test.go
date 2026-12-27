@@ -207,32 +207,33 @@ func TestDrainer_MuteClearsOnSuccessfulTick(t *testing.T) {
 	d.Start()
 	defer d.Stop()
 
-	// Establish the muted state.
-	for range 20 {
+	// Establish the muted state: a pass that failed.
+	limit := time.Now().Add(10 * time.Second)
+	for store.retryCount(1) == 0 {
+		if time.Now().After(limit) {
+			t.Fatal("no publish failed in 10 s: the test could not mute the doorbell")
+		}
 		d.Notify()
 		time.Sleep(time.Millisecond)
 	}
 
-	// Broker recovers; let a ticker drain succeed and clear the mute.
+	// Broker recovers. The ticker alone drains once an interval, and once more
+	// for a tick that was waiting, however slow the machine: passes beyond that
+	// are the doorbell's.
 	pub.setPublishErr(nil)
-	time.Sleep(3 * interval)
-
-	// The doorbell should be live again: a burst of spaced wakes now drives far
-	// more drains than the ticker alone could in the same window.
-	before := store.calls()
-	deadline := time.After(60 * time.Millisecond)
+	start, before := time.Now(), store.calls()
+	limit = start.Add(10 * time.Second)
 	for {
-		select {
-		case <-deadline:
-			got := store.calls() - before
-			// ~2 ticks fit in 60ms; wakes should add many more than that.
-			if got < 5 {
-				t.Fatalf("only %d drains in 60ms after recovery, want >=5 — the wake "+
-					"arm did not re-arm, so the doorbell stays dead until restart", got)
-			}
+		d.Notify()
+		time.Sleep(2 * time.Millisecond)
+		got := store.calls() - before
+		ticks := int(time.Since(start)/interval) + 2
+		if got >= ticks+3 {
 			return
-		case <-time.After(2 * time.Millisecond):
-			d.Notify()
+		}
+		if time.Now().After(limit) {
+			t.Fatalf("%d drains in 10 s after recovery, and the ticker alone makes up to %d: the wake "+
+				"arm did not re-arm, so the doorbell stays dead until restart", got, ticks)
 		}
 	}
 }
@@ -312,15 +313,16 @@ func TestDrainer_WakeNeverOverlapsATickerDrain(t *testing.T) {
 
 	d := NewDrainer(store, pub, "orders", time.Millisecond, 50)
 	d.Start()
-	deadline := time.Now().Add(150 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	// Forty passes of 2 ms, with a tick due every 1 ms and a wake every 0.2 ms.
+	limit := time.Now().Add(10 * time.Second)
+	for store.calls() < 40 && time.Now().Before(limit) {
 		d.Notify()
 		time.Sleep(200 * time.Microsecond)
 	}
 	d.Stop()
 
-	if got := store.calls(); got < 10 {
-		t.Fatalf("only %d drains in 150ms, want >=10 — the pin needs both arms firing", got)
+	if got := store.calls(); got < 40 {
+		t.Fatalf("only %d drains in 10 s, want 40: the pin needs both arms firing", got)
 	}
 	if p := store.peak.Load(); p != 1 {
 		t.Fatalf("%d drain passes ran at once, want 1: a wake and a tick overlapped", p)

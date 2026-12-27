@@ -56,7 +56,7 @@ func (db *DB) ReplaceSceneGeometry(g *domain.SceneGeometry) error {
 		}
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO scene_geometry_meta (id, revision, synced_at) VALUES (1, ?, datetime('now'))`, g.Revision,
+		`INSERT INTO scene_geometry_meta (id, revision) VALUES (1, ?)`, g.Revision,
 	); err != nil {
 		return fmt.Errorf("record scene revision: %w", err)
 	}

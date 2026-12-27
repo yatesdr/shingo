@@ -194,28 +194,49 @@ ended order the job goes to the terminate chase, so no ended order carries an as
 ### Press (of a button)
 
 What a person's button at a station does to a bin, or orders to a loader: a LOAD, a CLEAR, a PUSH, a COUNT, a home's
-clear (BIN IS OFF), an UNHOLD on the containment page, a REQUEST EMPTY, a REQUEST FULL, or a manual order to a loader's
-window. The station keeps it until Core takes it or refuses it, across a restart and however long Core is silent. Where
-it was pressed the screen says "LOAD sent, waiting for Core since 10:42", then Core's refusal ("LOAD refused: ...")
-until the next press there.
-One place takes one press at a time: a window for its bin, a held bin's row, and a window for each thing requested
-there. So a REQUEST FULL of one part pressed again is the same press, and one of another part, or at another window, is
-another. Pressed again before the first has left the station, the last one wins; once it has left, the new one is not
-taken, and the screen says what it waits on. A COUNT that waits is not lost to the next press and does not stop it: Core
-counts the bin before it does what was pressed next. Each names what the person saw: the bin and its load, the hold, or,
-for a request, the orders on their way and the bin at each window. Core refuses one that lands after the bin or the hold
-has changed, and orders nothing for a request that a carrier ordered since already answers. A station that has started
-and not yet heard from Core takes an UNHOLD, whose bin and hold its stored list still names, and refuses the others,
-saying so. What a screen or a person only asks is a question, and so is what the station asks by itself: it is given up after
-`AskTTL` (`protocol.AskIsPress`, `shingo-edge/engine/press.go`;
-[what stays a question](wire-protocol.md#edgeask)).
+clear (BRING PARTIAL HOME), an UNHOLD on the containment page, a REQUEST EMPTY, a REQUEST FULL, or a manual order to a
+loader's window. The station keeps it until Core takes it or refuses it, across a restart and however long Core is
+silent. Where it was pressed the screen says "LOAD sent, waiting for Core since 10:42", then what a person has to know
+of it, until the next press there.
+
+For a Core that takes a press so, the press is a row of the station's log (`act`), in its place among the line's
+strokes, and nothing else leaves the station for it. Several can wait at one place: each names the one before it there,
+Core does them in that order, and the same button pressed again with the same content is the same press. A COUNT is so
+only while the bin's count at the station has not changed: 33, two strokes, and 33 again is a second count, and the
+line shows 33. The tile says each that waits, in that order. One that was not done is said with its time and its bin:
+"LOAD at 10:42 on bin B-17 refused: ...", or, where Core could not do it, "LOAD at 10:42 on bin B-17: Core could not do
+this. Press again." So is why the bin stays, of one Core did after the tap had stopped waiting: "PUSH at 10:42 on bin
+B-17: the bin at W1 is empty: LOAD it and it goes". Behind a CLEAR that waits the bin is drawn empty, so it can be
+filled and LOADed again before Core has done the CLEAR. A line's tile counts its bin as the presses that wait there
+left it, less what was drawn since, and a RELEASE lets the bin go with that count, whether or not Core has heard of
+them. Where Core is put back to a version that takes no press so, the station ends those that wait: "Not done, press
+again." for one that Core had not come to, and "Core may have done this: look at the bin." for the others.
+
+A window is a place for its bin, a held bin's row is one, and so is a window for each thing requested there: a REQUEST
+FULL of one part pressed again is the same press, and one of another part, or at another window, is another. Each names
+what the page had drawn when the person opened the button: the bin and its load, the hold, or, for a request, the orders
+on their way and the bin at each window. (The manual order's form draws no window, so its order says them as the station
+has them.) The station refuses a page that does not say. Core refuses one that lands after the bin or the hold has
+changed, and orders nothing for a request that a carrier ordered since already answers. A station that has started and
+not yet heard from Core goes by what Core said in the run before. One with no word of Core at all refuses a press, saying
+so, unless its stored list of held bins names a bin's load, which an older Core's does not.
+
+For any other Core a press is a question, as is what a screen or a person only asks and what the station asks by itself:
+it is given up after `AskTTL`, and the tile says nothing of it (`shingo-edge/engine/press.go`; [what is a question to
+every Core](wire-protocol.md#edgeask)).
 
 Four buttons send an order for the bin instead, and read alike: SEND TO QUALITY HOLD, VERIFY GOOD, SEND BACK, and each
-bin of a recall. The order names the bin's load, and a VERIFY GOOD its hold, and Core refuses it if either has changed.
-It waits as any order does, and cancelling the order calls it off. A station that has started and not yet heard from
-Core takes a VERIFY GOOD, whose bin's load only such a Core sends, and refuses the others. A recall is one press for
-many bins, each its own order: the part's row on the Containment page has a line for each that waits or was refused,
-and the rest go (`shingo-edge/engine/order_buttons.go`).
+bin of a recall. The order names the bin's load, and a VERIFY GOOD its hold, as the page had drawn them (a recall's as
+the station had them: its page shows the part and no bin), and Core refuses it if either has changed. It waits as any
+order does, and cancelling the order calls it off. A station that has started and not yet heard from Core takes a
+VERIFY GOOD, whose bin's load only such a Core sends, and refuses the others. A recall is one press for many bins,
+each its own order: the part's row on the Containment page has a line for each that waits or was refused, and the rest
+go (`shingo-edge/engine/order_buttons.go`).
+
+A line's own buttons read alike on its tile. A REQUEST that Core refuses says "Request refused: ..." until the next
+request or the next bin there. A RELEASE that waits says "RELEASE held: ..." with what it waits for and goes by itself;
+one that Core refuses says "RELEASE refused: ...", the line counts its bin as before, and RELEASE is pressed again
+(`service.releasePress`). A CANCEL SEND BACK waits and is refused as the presses above.
 
 ### Sourcing
 

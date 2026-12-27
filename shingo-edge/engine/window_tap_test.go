@@ -332,8 +332,8 @@ func TestPush_SaysWhyThereIsNothingToSend(t *testing.T) {
 // yes to a LOAD, a CLEAR or a PUSH (the seat, the bin's identity, the refusal a
 // LOAD ends, the window's trip, the next pull) is the same when it comes inside
 // the tap's wait, after it, and to a station started since, which reads the
-// press back off its outbox. A Core that does not check a late press gets one
-// that expires, and its answer does the same after the wait.
+// press back off its log. A Core that takes no press from the log gets one that
+// expires, and its answer does the same after the wait.
 func TestTap_ItsAnswerDoesTheSameWheneverItComes(t *testing.T) {
 	t.Parallel()
 	stageTwo := func(t *testing.T, window, part string) (*Engine, *scCore, int64) {
@@ -375,7 +375,7 @@ func TestTap_ItsAnswerDoesTheSameWheneverItComes(t *testing.T) {
 				testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, &bin, 2, 12), "the seat's bin")
 				eng.recordLinesideCarrier(nodeID, node.CoreNodeName, domain.KnownCarrier("PART-OLD"), domain.CarrierFromLanding)
 				testutil.MustNoErr(t, eng.db.OpenSupplyRefusal(node.CoreNodeName, "PART-W", "op"), "the part refused")
-				coreKeepsPresses(eng, when != "after it, from an older Core")
+				coreTakesPresses(eng, when != "after it, from an older Core")
 
 				if late {
 					// The wait runs out with no answer in.
@@ -391,8 +391,8 @@ func TestTap_ItsAnswerDoesTheSameWheneverItComes(t *testing.T) {
 					eng = testEngine(t, eng.db)
 					bridgeCore(t, eng, core.srv.URL)
 					coreAnswersToo(eng, protocol.AskLoaderRetrieve)
+					coreTakesPresses(eng, true)
 					core.bind(t, eng)
-					eng.adoptPresses()
 				}
 				if late {
 					bridgeAsks(t, eng, core.srv.Client(), core.srv.URL)

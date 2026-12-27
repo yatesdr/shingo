@@ -24,7 +24,7 @@ The backup represents the full local edge state at the time it was created. A re
 A backup includes:
 
 - Edge configuration
-- Processes, styles and their claims, flows and recipes, nodes, operator screens, reporting points, shifts
+- Processes, styles and their claims, flows and recipes, nodes, operator screens, shifts
 - Local order state
 - Local counters, order history and other persisted edge state in the SQLite database
 

@@ -11,6 +11,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	ordermgr "shingoedge/orders"
 )
 
 // writes_carry_assumptions_test.go — every Edge write says what it read
@@ -126,12 +127,12 @@ func TestBinPress_FromATileThatDrewNoBin(t *testing.T) {
 	} {
 		for door, press := range map[string]func(*Engine, int64) error{
 			"LOAD": func(e *Engine, id int64) error {
-				return e.LoadBin(id, BinSeen{}, "PART-AS", declaredUOP(5), scManifest)
+				return e.LoadBin(id, ordermgr.SeenBin{}, "PART-AS", declaredUOP(5), scManifest)
 			},
-			"CLEAR":        func(e *Engine, id int64) error { return e.ClearBin(id, BinSeen{}, "", false, nil) },
-			"PUSH":         func(e *Engine, id int64) error { return e.PushBin(id, BinSeen{}) },
-			"COUNT":        func(e *Engine, id int64) error { return e.RecordBinCount(id, BinSeen{}, 20, "op") },
-			"BIN OFF HOME": func(e *Engine, id int64) error { _, err := e.ClearLoaderHome(id, BinSeen{}); return err },
+			"CLEAR":              func(e *Engine, id int64) error { return e.ClearBin(id, ordermgr.SeenBin{}, "", false, nil) },
+			"PUSH":               func(e *Engine, id int64) error { return e.PushBin(id, ordermgr.SeenBin{}) },
+			"COUNT":              func(e *Engine, id int64) error { return e.RecordBinCount(id, ordermgr.SeenBin{}, 20, "op") },
+			"BRING PARTIAL HOME": func(e *Engine, id int64) error { _, err := e.ClearLoaderHome(id, ordermgr.SeenBin{}); return err },
 		} {
 			t.Run(name+"/"+door, func(t *testing.T) {
 				t.Parallel()

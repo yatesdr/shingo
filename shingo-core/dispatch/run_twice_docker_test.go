@@ -1045,3 +1045,33 @@ func TestRunTwice_Release(t *testing.T) {
 			first.Status, first.WaitIndex, again.Status, again.WaitIndex)
 	}
 }
+
+// TestLifecycle_ConfirmReceipt_IsOneCommit: a receipt whose completed_at cannot
+// be written leaves the order delivered, and a second receipt confirms it.
+// Confirmed with no completed_at, no receipt would finish it.
+func TestLifecycle_ConfirmReceipt_IsOneCommit(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	lc, emitter := newLifecycleForTest(t, db)
+	ord := makeOrderAt(t, db, "confirm-one-commit", StatusDelivered)
+	_, err := db.Exec(`ALTER TABLE orders ADD CONSTRAINT never_completed CHECK (completed_at IS NULL)`)
+	testutil.MustNoErr(t, err, "a completed_at that cannot be written")
+
+	_, err = lc.ConfirmReceipt(ord, "edge.test", "confirmed", 5)
+	persisted, readErr := db.GetOrder(ord.ID)
+	testutil.MustNoErr(t, readErr, "read the order")
+	if err == nil || persisted.Status != StatusDelivered || ord.Status != StatusDelivered || len(emitter.completed) != 0 {
+		t.Errorf("answered %v with the order %s (the caller's %s) and %d completions told, want an error and it delivered as before",
+			err, persisted.Status, ord.Status, len(emitter.completed))
+	}
+
+	_, err = db.Exec(`ALTER TABLE orders DROP CONSTRAINT never_completed`)
+	testutil.MustNoErr(t, err, "it can be written again")
+	ok, err := lc.ConfirmReceipt(persisted, "edge.test", "confirmed", 5)
+	testutil.MustNoErr(t, err, "the second receipt")
+	persisted, err = db.GetOrder(ord.ID)
+	testutil.MustNoErr(t, err, "read the order")
+	if !ok || persisted.Status != StatusConfirmed || persisted.CompletedAt == nil {
+		t.Errorf("the second receipt answered %t and left it %s, completed %v, want it confirmed and completed", ok, persisted.Status, persisted.CompletedAt)
+	}
+}

@@ -273,12 +273,10 @@ func TestWrongPartItem_StandsUntilThePartReturnsOrTheConfirm(t *testing.T) {
 func TestWrongPartItem_RelightsAfterARestart(t *testing.T) {
 	t.Parallel()
 	const counter = "MES_Cell.Prod_Counter_01"
-	// run is the first Edge, counted by its own poll at its point, up to the
+	// run is the first Edge, counted by its own poll at its counter, up to the
 	// second read of the wrong part; at is the monitor's next read time.
 	run := func(wrong string) (eng *Engine, db *store.DB, pid, a, b int64, cm *catidMonitor, count func(float64), at time.Time) {
 		eng, db, pid, a, b, cm = switchRig(t, "off")
-		_, err := db.CreateReportingPoint("plc", counter, a)
-		testutil.MustNoErr(t, err, "the point")
 		for _, v := range []string{"1001", "1002"} {
 			testutil.MustNoErr(t, db.RecordPLCCATIDObservation(pid, "plc", v), "seen "+v)
 		}

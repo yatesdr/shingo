@@ -5,7 +5,7 @@
 //	admin_service.go       admin users and their auth lookup
 //	catalog_service.go     the payload catalog synced from Core
 //	changeover_service.go  a process's changeovers
-//	counter_service.go     reporting points, counter snapshots, hourly counts
+//	counter_service.go     hourly counts
 //	flow_preset_service.go a process's flow presets (recipes)
 //	order_service.go       order queries (the lifecycle is orders.Manager's)
 //	process_service.go     processes, process nodes and their runtime rows

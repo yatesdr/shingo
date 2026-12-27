@@ -104,21 +104,21 @@ type EngineOrchestration interface {
 	ReleaseStagedOrders(nodeID int64, disp engine.ReleaseDisposition) error
 	RestartKeeper(nodeID int64, keeper domain.Keeper) error
 	FlipAutoReorder(processID int64, on bool, by, source string) error
-	SendBack(nodeID int64) (*engine.SendBackResult, error)
+	SendBack(nodeID int64, seen orders.SeenBin) (*engine.SendBackResult, error)
 	CancelSendBack(nodeID int64) (int, error)
 	ReleaseChangeoverWaitFor(processID, processNodeID int64, purpose release.Purpose, disp engine.ReleaseDisposition) (engine.ReleaseChangeoverWaitResult, error)
 	RequestProduceSwap(nodeID int64, pick int64) (*engine.NodeOrderResult, error)
-	LoadBin(nodeID int64, seen engine.BinSeen, payloadCode string, uopCount *int64, manifest []protocol.IngestManifestItem) error
+	LoadBin(nodeID int64, seen orders.SeenBin, payloadCode string, uopCount *int64, manifest []protocol.IngestManifestItem) error
 	// PushBin sends a window's bin on its way: PUSH and PUSH EMPTY (bin.push).
-	PushBin(nodeID int64, seen engine.BinSeen) error
-	ClearBin(nodeID int64, seen engine.BinSeen, binTypeCode string, unload bool, layers *int) error
-	RecordBinCount(nodeID int64, seen engine.BinSeen, actualUOP int, actor string) error
-	ClearLoaderHome(nodeID int64, seen engine.BinSeen) (string, error)
-	RequestEmptyBin(nodeID int64, payloadCode string) (*domain.Order, error)
-	RequestFullBin(nodeID int64, payloadCode string) (*domain.Order, error)
+	PushBin(nodeID int64, seen orders.SeenBin) error
+	ClearBin(nodeID int64, seen orders.SeenBin, binTypeCode string, unload bool, layers *int) error
+	RecordBinCount(nodeID int64, seen orders.SeenBin, actualUOP int, actor string) error
+	ClearLoaderHome(nodeID int64, seen orders.SeenBin) (string, error)
+	RequestEmptyBin(nodeID int64, payloadCode string, tiles []domain.TileSeen) (*domain.Order, error)
+	RequestFullBin(nodeID int64, payloadCode string, tiles []domain.TileSeen) (*domain.Order, error)
 
 	// ── Quality containment ────────────────────────────────────────
-	// SendBinToQualityHold parks the bin standing at a produce node into its
+	// SendBinToQualityHold parks the bin its tile drew at a produce node into its
 	// claim's containment destination (the station's Send-to-Quality-Hold
 	// action). ReleaseFromContainment is the containment screen's Verify
 	// Good: the verified bin walks to the claim's ordinary outbound.
@@ -126,8 +126,8 @@ type EngineOrchestration interface {
 	// FG outbound nodes into containment — the in-transit/landed-before-the-
 	// flag window the divert deliberately does not chase. See
 	// engine/operator_quality_hold.go.
-	SendBinToQualityHold(nodeID int64, actor string) (*domain.Order, error)
-	ReleaseFromContainment(containmentNodeName string, binID int64, actor string) (*domain.Order, error)
+	SendBinToQualityHold(nodeID int64, seen orders.SeenBin, actor string) (*domain.Order, error)
+	ReleaseFromContainment(containmentNodeName string, seen orders.SeenBin, actor string) (*domain.Order, error)
 	RecallContainedPayload(payloadCode, actor string) (int, []string, error)
 	// CreateRetrieveForAPI is the HTTP order API's creation path. A
 	// destination a loader owns is asked of Core (loader.retrieve), which
@@ -161,9 +161,11 @@ type EngineOrchestration interface {
 	ListStationCounters(processID int64) ([]engine.StationCounterCard, error)
 	// CountingSlots is the setup page's Counting block's MES slots.
 	CountingSlots(processID int64) ([]engine.MESSlot, error)
-	CreateStationCounter(processID int64, label, tagName, tagName2 string) (*counters.LineCounter, error)
-	// UpdateStationCounter: tagName2 nil keeps the second tag, blank removes it.
-	UpdateStationCounter(id int64, label, tagName string, tagName2 *string) error
+	// CreateStationCounter: a blank plcName is the production counter's PLC.
+	CreateStationCounter(processID int64, label, plcName, tagName, tagName2 string) (*counters.LineCounter, error)
+	// UpdateStationCounter: plcName is blank or the counter's own (another is
+	// refused); tagName2 nil keeps the second tag, blank removes it.
+	UpdateStationCounter(id int64, label, plcName, tagName string, tagName2 *string) error
 	DeleteStationCounter(id int64) error
 	// SetCountedAtMany writes a process's bindings in one transaction, all or
 	// none (Position settings' Counted at save).
@@ -211,8 +213,8 @@ type EngineOrchestration interface {
 	ReplanChangeoverNode(processID, nodeID int64) error
 	SwitchOperatorStationToTarget(processID, stationID int64) error
 	// EditProcessCounter writes a process's counter and part-identity
-	// configuration: refused while a changeover is open, re-points the
-	// reporting point by tag, and re-primes the CATID monitor.
+	// configuration: refused while a changeover is open, moves its WarLink
+	// publishing, and re-primes the CATID monitor.
 	EditProcessCounter(processID int64, edit domain.ProcessCounterEdit) error
 	// SetProcessActiveStyle is the admin style flip. It is here rather than
 	// on ProcessService because a flip is a cutover: it strands the
@@ -231,9 +233,6 @@ type EngineOrchestration interface {
 	// deletes the pile, active or stranded, and sends its level (0) so
 	// Core's mirror loses it too. There is no qty edit.
 	AdminClearLinesideBucket(bucketID int64) error
-
-	// ── WarLink tag management ─────────────────────────────────────
-	EnsureTagPublished(rpID int64, plcName, tagName string)
 }
 
 // Compile-time assertions: *engine.Engine must satisfy both interfaces.

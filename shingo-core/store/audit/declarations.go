@@ -12,17 +12,17 @@ import (
 // LogAnchor is where an Edge's count stands in its station's log: the row it
 // names (a RELEASE's row, a count's head as it was asked). Station "" is none.
 // Pressed is when a person pressed it, on the station's clock; zero for a
-// count that does not say. Again is a count asked before, which Core may have
-// (protocol.BinCountRequest.Again). Floor is a count made at Core for a press
-// made at the row (protocol.PressRow): it stands there or later.
+// count that does not say.
 type LogAnchor struct {
 	Station string
 	Era     int64
 	ID      int64
 	Pressed time.Time
-	Again   bool
-	Floor   bool
 }
+
+// AtRow reports whether a count at a stands at the row a names: a station's own,
+// not one made at Core.
+func (a *LogAnchor) AtRow() bool { return a != nil && a.Station != "" }
 
 // DeclarationOps are the ops whose write declares a bin's count, the count
 // the fold of whose parts (stationlog.Fold) starts from: after_uop is the
@@ -55,9 +55,8 @@ var DeclarationOps = []string{
 // Edge's row when the write carries one. Any other is made at Core, at the
 // applied row of the one station claiming the bin's node (era 0, row 0: before
 // any row of its log), share-locked so a page applying beside it lands at or
-// below it, or at a later one: that of a count of the bin's stay, which this one
-// follows, or of the station's press it is made for (LogAnchor.Floor); at none
-// for no such station. It is stamped with the bin's latest placement, its stay,
+// below it, or at the later one of a count of the bin's stay, which this one
+// follows; at none for no such station. It is stamped with the bin's latest placement, its stay,
 // and is its seat's count correction as of its row (helpers.WriteCorrectionTx).
 // One statement, three with the correction; its caller locks that station's
 // row first (LockAnchorsTx). It answers the row, nil for none.
@@ -66,12 +65,11 @@ var DeclarationOps = []string{
 // PIN: TestAnnouncement_EveryCountMadeAtCoreNamesItsDeclarationsRow
 // PIN: TestDeclaration_ACountAtCoreBeforeAStationsFirstPageCountsItsDraws
 // PIN: TestScenario_LastCount_CoresCountIsLaterThanTheLinesItHolds (integration/scenarios)
-// PIN: TestDeclaration_APressStandsNoEarlierThanItsRow
 func appendDeclaration(execer BinUOPExecer, binID int64, count int, op string, anchor *LogAnchor) (*LogAnchor, error) {
 	if !slices.Contains(DeclarationOps, op) {
 		return nil, nil
 	}
-	if anchor != nil && anchor.Station != "" && !anchor.Floor {
+	if anchor.AtRow() {
 		if _, err := execer.Exec(`INSERT INTO bin_declarations (bin_id, count, op, station_uid, era, anchor, edge, stamp)
 			VALUES ($1, $2, $3, $4, $5, $6, true, COALESCE((SELECT max(seq) FROM bin_placements WHERE bin_id = $1), 0))`,
 			binID, count, op, anchor.Station, anchor.Era, anchor.ID); err != nil {
@@ -79,9 +77,6 @@ func appendDeclaration(execer BinUOPExecer, binID int64, count int, op string, a
 		}
 		at := *anchor
 		return &at, nil
-	}
-	if anchor == nil {
-		anchor = &LogAnchor{} // no press: no station's row
 	}
 	var (
 		station   sql.NullString
@@ -103,16 +98,14 @@ func appendDeclaration(execer BinUOPExecer, binID int64, count int, op string, a
 			UNION ALL
 			SELECT st.station_uid, d.era, d.anchor FROM st JOIN bin_declarations d ON d.station_uid = st.station_uid
 			 WHERE d.bin_id = $1
-			   AND d.stamp = COALESCE((SELECT max(seq) FROM bin_placements WHERE bin_id = $1), 0)
-			UNION ALL
-			SELECT st.station_uid, $5::bigint, $6::bigint FROM st WHERE st.station_uid = $4) r
+			   AND d.stamp = COALESCE((SELECT max(seq) FROM bin_placements WHERE bin_id = $1), 0)) r
 			 ORDER BY r.station_uid, r.era DESC, r.id DESC)
 		INSERT INTO bin_declarations (bin_id, count, op, station_uid, era, anchor, edge, stamp)
 		SELECT $1, $2, $3, a.station_uid, a.era, a.applied_id, false,
 		       COALESCE((SELECT max(seq) FROM bin_placements WHERE bin_id = $1), 0)
 		  FROM (SELECT 1) one LEFT JOIN anchor a ON true
 		RETURNING station_uid, era, anchor`,
-		binID, count, op, anchor.Station, anchor.Era, anchor.ID).Scan(&station, &era, &made); err != nil {
+		binID, count, op).Scan(&station, &era, &made); err != nil {
 		return nil, fmt.Errorf("declare bin %d's count (%s): %w", binID, op, err)
 	}
 	if !station.Valid {

@@ -28,7 +28,7 @@ func TestTier1_BUG1_OperatorAndDemandShareLoaderKey(t *testing.T) {
 	nodeID := seedCapManualSwap(t, db, "PROC-X1", "PLK_X1", protocol.ClaimRoleProduce, []string{"PART-X"}, 2, false)
 	seedCoreLoader(t, eng, sharedLoaderInfo("PLK_X1", "produce", "threshold", "PART-X", 0, 100))
 
-	if _, err := eng.RequestEmptyBin(nodeID, "PART-X"); err != nil {
+	if _, err := eng.RequestEmptyBin(nodeID, "PART-X", nil); err != nil {
 		t.Fatalf("RequestEmptyBin: %v", err)
 	}
 	if got := core.lastAsk().LoaderKey; got != "loader:PLK_X1" {

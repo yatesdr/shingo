@@ -390,6 +390,23 @@ function drawSparkline(svg, points) {
     svg.appendChild(dot);
 }
 
+// The stations' logs, a line each (stationLogLines), red where the line is a
+// reason of the verdict. Text only: a line carries a database's own words.
+function renderStationLogs(lines) {
+    const list = document.getElementById('cs-logs');
+    if (!list) return;
+    list.hidden = !lines.length;
+    list.replaceChildren(...lines.map((l) => {
+        const link = document.createElement('a');
+        link.href = '/edges';
+        link.textContent = l.text;
+        const item = document.createElement('li');
+        item.classList.toggle('is-bad', !!l.reason);
+        item.append(link);
+        return item;
+    }));
+}
+
 function renderCoreHealth(h) {
     if (!h) return;
     const strip = document.getElementById('core-strip');
@@ -467,6 +484,7 @@ function renderCoreHealth(h) {
     // puzzle; the rest are in the payload for whoever wants them.
     const note = document.getElementById('cs-note');
     if (note) note.textContent = (h.reasons && h.reasons.length) ? h.reasons[0] : '';
+    renderStationLogs(h.station_logs || []);
 }
 
 async function refreshCoreHealth() {

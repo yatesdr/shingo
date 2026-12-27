@@ -132,7 +132,7 @@ func (m *Manager) applyCoreWord(order *orders.Order, w CoreWord) error {
 		row.FaultNoticeAfterS, row.FaultRef = w.FaultNoticeAfterS, w.FaultRef
 	}
 	row.Plan = m.planRow(order, w.Steps)
-	wrote, err := m.db.ApplyCoreWord(order.ID, row)
+	delivery, wrote, err := m.db.ApplyCoreWord(order.ID, row)
 	if err != nil {
 		return fmt.Errorf("apply core word to order %d: %w", order.ID, err)
 	}
@@ -145,6 +145,7 @@ func (m *Manager) applyCoreWord(order *orders.Order, w CoreWord) error {
 			order.ID, order.UUID, len(w.Steps.Steps), w.Steps.Done, row.Plan.DeliveryNode, row.Plan.NoReceipt, row.Plan.Departed)
 		order = withPlan(order, row.Plan)
 	}
+	order = withDelivery(order, delivery)
 	if w.Status == order.Status {
 		// The status stands; the robot, the wait, the clock, the ETA or the
 		// plan moved. No scoped event announces those, so the boards drawing
@@ -200,6 +201,14 @@ func withPlan(order *orders.Order, plan *orders.PlanRow) *orders.Order {
 	return &o
 }
 
+// withDelivery is order with what the row held of its delivery as the word
+// landed, which order, read before the write, may not have.
+func withDelivery(order *orders.Order, d orders.Delivery) *orders.Order {
+	o := *order
+	o.BinID, o.DeliveredDest = d.BinID, d.Dest
+	return &o
+}
+
 // coreMoved is a status Core told, applied: its history row, then the events in
 // the order every status move fires them (applyTransition's), then the
 // operator's word at the live→terminal edge.
@@ -218,19 +227,17 @@ func (m *Manager) coreMoved(order *orders.Order, w CoreWord) {
 		eta = *order.ETA
 	}
 	m.emitter.EmitOrderStatusChanged(order.ID, order.UUID, order.OrderType, string(old), string(w.Status), eta, nil, order.ProcessNodeID)
-	if w.Status == StatusDelivered {
-		m.coreDelivered(order)
+	// The delivered follow-ons, when order.delivered's facts are on the row:
+	// Core queues them before the status write, so they normally are, and
+	// HandleDeliveredNotice runs them when they come second. A dug order's
+	// confirm is its delivery (Core never says delivered).
+	// PIN: TestDelivery_TheFollowOnsRunOnceAcrossARestart
+	if order.DeliveredDest != nil &&
+		(w.Status == StatusDelivered || w.Status == StatusConfirmed && old != StatusDelivered) {
+		m.deliveredFollowOns(order, w.Status == StatusConfirmed)
 	}
 	if !IsTerminal(w.Status) {
 		return
-	}
-	// Held delivered facts can meet no delivered word now. A dug order's
-	// confirm is its delivery (Core never says delivered), so they run the
-	// follow-ons once; any other end drops them.
-	// PIN: TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept
-	if v, held := m.deliveredFacts.LoadAndDelete(order.ID); held && w.Status == StatusConfirmed {
-		m.DebugLog.Log("delivered follow-ons on Core's confirm: id=%d uuid=%s (no delivered word)", order.ID, order.UUID)
-		m.deliveredFollowOns(order, v.(deliveredSeed), true)
 	}
 	cancelBy := ""
 	if asked := askedCancel(order); asked != nil && w.Status == StatusCancelled {
@@ -274,8 +281,7 @@ func (m *Manager) endHold(order *orders.Order, status protocol.Status, detail st
 			}
 			return
 		}
-		held, why := coreCancelHold(detail)
-		m.holdKeeperAt(order, held, domain.KeeperByCore, why, detail)
+		m.holdCancelledAt(order, detail)
 	case StatusFailed:
 		m.holdFailedAt(order, detail)
 	case StatusSkipped:
@@ -339,63 +345,15 @@ func (m *Manager) resendCancel(order *orders.Order, w CoreWord) {
 		order.ID, w.Status, w.Version)
 }
 
-// coreDelivered is Core's word that an order is delivered, at the applier's
-// edge. The delivered follow-ons (EventOrderDelivered's carrier check, an
-// auto-confirmed order's confirm) need order.delivered's
-// facts as well, which Core queues before the status write, so they normally
-// land first. Whichever of the two lands second runs them, once
-// (deliveredFollowOns). Both halves are held in memory: an Edge restart between
-// the two drops the follow-ons for that order, and Core's stuck-delivered sweep
-// still confirms it.
-func (m *Manager) coreDelivered(order *orders.Order) {
-	if v, ok := m.deliveredFacts.LoadAndDelete(order.ID); ok {
-		m.deliveredFollowOns(order, v.(deliveredSeed), false)
-		return
-	}
-	m.deliveredAwaiting.Store(order.ID, struct{}{})
-}
-
-// deliveredFactsIn is a versioned order.delivered's facts, after their columns
-// are written: the follow-ons run now if Core's delivered has already been
-// applied, else they wait for it, unless the order has ended.
-func (m *Manager) deliveredFactsIn(order *orders.Order, seed deliveredSeed) {
-	if _, ok := m.deliveredAwaiting.LoadAndDelete(order.ID); ok {
-		fresh, err := m.db.GetOrder(order.ID)
-		if err != nil {
-			log.Printf("orders: delivered follow-ons for order %d: %v", order.ID, err)
-			return
-		}
-		// An order that ended before its facts landed (the operator confirmed
-		// it on Core's delivered) has had its completion: a carrier check
-		// after it would run in the wrong order. The facts are on the row.
-		if IsTerminal(fresh.Status) {
-			m.DebugLog.Log("delivered follow-ons dropped: id=%d uuid=%s ended %s before order.delivered landed",
-				fresh.ID, fresh.UUID, fresh.Status)
-			return
-		}
-		m.deliveredFollowOns(fresh, seed, false)
-		return
-	}
-	// An order already ended will hear no delivered word (coreMoved runs what
-	// it held at a confirm and drops it at any other end): the facts are on the
-	// row, and nothing waits for them.
-	if IsTerminal(order.Status) {
-		m.DebugLog.Log("delivered facts not held: id=%d uuid=%s ended %s before order.delivered landed",
-			order.ID, order.UUID, order.Status)
-		return
-	}
-	m.deliveredFacts.Store(order.ID, seed)
-}
-
 // deliveredFollowOns is a delivery's follow-ons, once: the delivered event with
-// the carrier's facts, then an auto-confirmed order's confirm. coreConfirmed is
-// a delivery Core confirmed with no delivered word (a dug order, coreMoved):
-// the confirm is Core's own, so none is sent. ConfirmDelivery takes only a
+// the bin's facts, then an auto-confirmed order's confirm. coreConfirmed is a
+// delivery Core confirmed with no delivered word (a dug order, coreMoved): the
+// confirm is Core's own, so none is sent. ConfirmDelivery takes only a
 // delivered row, and the receipt would reach an order Core has completed (its
 // ConfirmReceipt does nothing then).
-func (m *Manager) deliveredFollowOns(order *orders.Order, seed deliveredSeed, coreConfirmed bool) {
+func (m *Manager) deliveredFollowOns(order *orders.Order, coreConfirmed bool) {
 	m.emitter.EmitOrderDelivered(order.ID, order.UUID, order.OrderType, order.ProcessNodeID, order.BinID,
-		seed.binDestNode, order.DeliveryNode, seed.fromNotice)
+		order.DeliveredDest, order.DeliveryNode)
 	if order.AutoConfirm && !coreConfirmed {
 		m.DebugLog.Log("auto-confirm: id=%d uuid=%s qty=%d", order.ID, order.UUID, order.Quantity)
 		if err := m.ConfirmDelivery(order.ID, order.Quantity); err != nil {

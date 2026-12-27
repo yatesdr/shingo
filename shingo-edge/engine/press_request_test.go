@@ -17,7 +17,7 @@ import (
 // Core answers, naming what the station saw, and said where it was made.
 
 // requestStation is a loader of role with two windows, RQ-W1 where bin 9 stands
-// and RQ-W2 bare, one order coming to RQ-W2, at a Core that keeps presses (or
+// and RQ-W2 bare, one order coming to RQ-W2, at a Core that takes presses from the log (or
 // not) and answers none by itself. It returns the window's process nodes.
 func requestStation(t *testing.T, role string, keeps bool) (*Engine, map[string]int64) {
 	t.Helper()
@@ -35,7 +35,7 @@ func requestStation(t *testing.T, role string, keeps bool) (*Engine, map[string]
 	eng.asks.mu.Lock()
 	eng.asks.waitClock = waitRunOut{clock.Real()}
 	eng.asks.mu.Unlock()
-	coreKeepsPresses(eng, keeps)
+	coreTakesPresses(eng, keeps)
 	ids := map[string]int64{}
 	for _, w := range windows {
 		n, err := db.GetProcessNodeByCoreNodeName(w)
@@ -46,19 +46,9 @@ func requestStation(t *testing.T, role string, keeps bool) (*Engine, map[string]
 }
 
 // requestSent is the request s carries.
-func requestSent(t *testing.T, eng *Engine, s *sentPress) (req protocol.LoaderRetrieveRequest) {
+func requestSent(t *testing.T, s *sentPress) (req protocol.LoaderRetrieveRequest) {
 	t.Helper()
-	for _, key := range []string{protocol.OutboxPress, protocol.SubjectEdgeAsk} {
-		rows, err := eng.db.ListOutboxByType(key)
-		testutil.MustNoErr(t, err, "the outbox")
-		for _, m := range rows {
-			if m.ID == s.id {
-				_, ask, err := askOnRow(m.Payload)
-				testutil.MustNoErr(t, err, "read the request")
-				testutil.MustNoErr(t, json.Unmarshal(ask.Body, &req), "decode the request")
-			}
-		}
-	}
+	testutil.MustNoErr(t, json.Unmarshal(s.body, &req), "decode the request")
 	return req
 }
 
@@ -92,16 +82,15 @@ func theNext(t *testing.T, eng *Engine, node int64) string {
 }
 
 // TestRequest_IsKeptUntilCoreAnswers: a request pressed while Core is silent
-// goes with no expiry, naming the orders the station knew were coming, the bin
-// at each window, and what its earlier requests still wait for. Its window says
-// it waits, beside what it says of the bin's own press; the same request again
-// is not taken once it has left, and another is. Core's yes, however late,
+// names the orders the station knew were coming and the bin at each window. Its window
+// says it waits, beside what it says of the bin's own press; the same request again is
+// that request, and another is one more that waits. Core's yes, however late,
 // makes the order the window's next; its none is a refusal there until the next
 // request at that window.
 func TestRequest_IsKeptUntilCoreAnswers(t *testing.T) {
 	t.Parallel()
 	eng, at := requestStation(t, "consume", true)
-	full := func(window, part string) error { _, err := eng.RequestFullBin(at[window], part); return err }
+	full := func(window, part string) error { _, err := eng.RequestFullBin(at[window], part, nil); return err }
 	var out *PressOut
 
 	err := full("RQ-W1", "PART-A")
@@ -110,28 +99,24 @@ func TestRequest_IsKeptUntilCoreAnswers(t *testing.T) {
 	if !errors.Is(err, ErrAskPending) || !errors.As(err, &out) || err.Error() != waits || requestSays(eng, "RQ-W1") != waits {
 		t.Fatalf("pressed = %v, the window says %q; want %q in both", err, requestSays(eng, "RQ-W1"), waits)
 	}
-	if first.key != protocol.OutboxPress || !first.env.ExpiresAt.IsZero() {
-		t.Errorf("sent under %s, expiring %v; want %s, never", first.key, first.env.ExpiresAt, protocol.OutboxPress)
+	if first.key != inLog {
+		t.Errorf("it is an %s, want a row of the log", first.key)
 	}
 	want := protocol.LoaderSeen{Orders: []string{"RQ-KNOWN"}, Bins: map[string]int64{"RQ-W1": 9, "RQ-W2": 0}}
-	if got := requestSent(t, eng, first).Seen; got == nil || !reflect.DeepEqual(*got, want) {
+	if got := requestSent(t, first).Seen; got == nil || !reflect.DeepEqual(*got, want) {
 		t.Errorf("it says the station saw %+v, want %+v", got, want)
 	}
 
-	testutil.MustNoErr(t, eng.db.AckOutbox(first.id), "it left the station")
-	if err := full("RQ-W1", "PART-A"); !errors.As(err, &out) || out.Sent || err.Error() != waits {
-		t.Errorf("the same request again = %v, want it not taken: %q", err, waits)
+	if err := full("RQ-W1", "PART-A"); !errors.As(err, &out) || err.Error() != waits || len(pressesOut(t, eng)) != 1 {
+		t.Errorf("the same request again = %v with %d waiting, want it to be the first: %q", err, len(pressesOut(t, eng)), waits)
 	}
-	for _, o := range []struct {
-		window, part string
-		ahead        int
-	}{{"RQ-W1", "PART-B", 0}, {"RQ-W2", "PART-A", 1}} {
+	for _, o := range []struct{ window, part string }{{"RQ-W1", "PART-B"}, {"RQ-W2", "PART-A"}} {
 		if err := full(o.window, o.part); !errors.Is(err, ErrAskPending) {
 			t.Fatalf("a request for %s at %s = %v, want it sent too", o.part, o.window, err)
 		}
 		sent := pressesOut(t, eng)
-		if req := requestSent(t, eng, sent[len(sent)-1]); req.Seen.Ahead != o.ahead || req.PayloadCode != o.part {
-			t.Errorf("a request for %s at %s is for %s behind %d, want %d", o.part, o.window, req.PayloadCode, req.Seen.Ahead, o.ahead)
+		if req := requestSent(t, sent[len(sent)-1]); req.MemberNode != o.window || req.PayloadCode != o.part {
+			t.Errorf("a request for %s at %s is for %s at %s", o.part, o.window, req.PayloadCode, req.MemberNode)
 		}
 	}
 	sent := pressesOut(t, eng)
@@ -145,8 +130,8 @@ func TestRequest_IsKeptUntilCoreAnswers(t *testing.T) {
 		t.Errorf("answered late, the window's next order is %q, want the one Core made", got)
 	}
 	answerPress(t, eng, sent[1], protocol.AnswerOK, created("one was ordered since"), "")
-	if got := requestSays(eng, "RQ-W1"); got != "REQUEST FULL PART-B refused: one was ordered since" {
-		t.Errorf("none made, the window says %q", got)
+	if got, want := requestSays(eng, "RQ-W1"), refusedSays(sent[1], "REQUEST FULL PART-B", "", "one was ordered since"); got != want {
+		t.Errorf("none made, the window says %q, want %q", got, want)
 	}
 	if err := full("RQ-W1", "PART-A"); !errors.Is(err, ErrAskPending) {
 		t.Fatalf("the next request there = %v", err)
@@ -160,6 +145,41 @@ func TestRequest_IsKeptUntilCoreAnswers(t *testing.T) {
 	}
 }
 
+// TestRequest_WhatNoTileShowsIsTheStations: a loader's windows can stand on two
+// screens, and one screen's person cannot see what comes to the other's. What no
+// tile of the asking screen shows goes to Core as this station has it, so that
+// it refuses nobody for an order they had no way to see.
+func TestRequest_WhatNoTileShowsIsTheStations(t *testing.T) {
+	t.Parallel()
+	drew := int64(7)
+	for _, c := range []struct {
+		name  string
+		tiles func(at map[string]int64) []domain.TileSeen
+		want  protocol.LoaderSeen
+	}{
+		{"a screen of the first window alone", func(at map[string]int64) []domain.TileSeen {
+			return []domain.TileSeen{{NodeID: at["RQ-W1"], Node: "RQ-W1", BinID: &drew}}
+		}, protocol.LoaderSeen{Orders: []string{"RQ-KNOWN"}, Bins: map[string]int64{"RQ-W1": 7, "RQ-W2": 0}}},
+		{"a screen of both, which drew no order", func(at map[string]int64) []domain.TileSeen {
+			return []domain.TileSeen{{NodeID: at["RQ-W1"], Node: "RQ-W1", BinID: &drew}, {NodeID: at["RQ-W2"], Node: "RQ-W2", BinID: &drew}}
+		}, protocol.LoaderSeen{Bins: map[string]int64{"RQ-W1": 7, "RQ-W2": 7}}},
+		{"a tile that could not say what stands there", func(at map[string]int64) []domain.TileSeen {
+			return []domain.TileSeen{{NodeID: at["RQ-W1"], Node: "RQ-W1"}, {NodeID: at["RQ-W2"], Node: "RQ-W2"}}
+		}, protocol.LoaderSeen{Bins: map[string]int64{"RQ-W1": 9, "RQ-W2": 0}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			eng, at := requestStation(t, "consume", true)
+			if _, err := eng.RequestFullBin(at["RQ-W1"], "PART-A", c.tiles(at)); !errors.Is(err, ErrAskPending) {
+				t.Fatalf("the request answers %v, want it sent and waiting", err)
+			}
+			if got := requestSent(t, onePressOut(t, eng)).Seen; got == nil || !reflect.DeepEqual(*got, c.want) {
+				t.Errorf("it tells Core %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
 // TestRequest_AnOlderCoreGetsAQuestion: a Core that says nothing of keeping a
 // press is asked for AskTTL, as before, and the window says nothing of it; the
 // push for a freed window is a question at every Core.
@@ -169,7 +189,7 @@ func TestRequest_AnOlderCoreGetsAQuestion(t *testing.T) {
 		keeps bool
 		ask   func(eng *Engine, node int64) error
 	}{
-		"a person's, an older Core": {false, func(eng *Engine, node int64) error { _, err := eng.RequestEmptyBin(node, ""); return err }},
+		"a person's, an older Core": {false, func(eng *Engine, node int64) error { _, err := eng.RequestEmptyBin(node, "", nil); return err }},
 		"a freed window's": {true, func(eng *Engine, _ int64) error {
 			dl, err := eng.loaders().LoaderAt("RQ-W1", domain.RoleProduce)
 			if err == nil {
@@ -204,7 +224,7 @@ func TestRequest_IsReadBackAtBoot(t *testing.T) {
 		next  string // the window's next order after Core's yes
 		form  bool
 	}{
-		"REQUEST EMPTY": {press: func(eng *Engine, node int64) error { _, err := eng.RequestEmptyBin(node, ""); return err }, next: "core-l1-made"},
+		"REQUEST EMPTY": {press: func(eng *Engine, node int64) error { _, err := eng.RequestEmptyBin(node, "", nil); return err }, next: "core-l1-made"},
 		"the manual order": {press: func(eng *Engine, node int64) error {
 			_, err := eng.CreateRetrieveForAPI(APIRetrieveRequest{ProcessNodeID: &node, RetrieveEmpty: true, DeliveryNode: "RQ-W1", Quantity: 1})
 			return err
@@ -218,7 +238,7 @@ func TestRequest_IsReadBackAtBoot(t *testing.T) {
 			}
 			s := onePressOut(t, first)
 			eng := testEngine(t, first.db)
-			eng.adoptPresses()
+			adoptActs(eng)
 
 			waits := domain.PressWaits("REQUEST EMPTY", s.env.Timestamp)
 			var form []domain.TilePress

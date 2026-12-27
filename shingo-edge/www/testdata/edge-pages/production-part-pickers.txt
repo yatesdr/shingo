@@ -6,7 +6,7 @@ button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]"
   * value="PART-B"
     value="PART-A"
     value="PART-C"
-POST /api/process-nodes/2/request-empty {"payload_code":"PART-B"}
+POST /api/process-nodes/2/request-empty {"payload_code":"PART-B","seen":[]}
 answer: 200 {"status":"ok"}
 shows: toast success: "Empty bin requested"
 modal closed, re-payload="PART-B"
@@ -18,7 +18,7 @@ button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]"
     value="PART-A"
     value="PART-C"
 picked "PART-A"
-POST /api/process-nodes/2/request-empty {"payload_code":"PART-A"}
+POST /api/process-nodes/2/request-empty {"payload_code":"PART-A","seen":[]}
 answer: 200 {"status":"ok"}
 shows: toast success: "Empty bin requested"
 modal closed, re-payload="PART-A"
@@ -27,7 +27,7 @@ modal closed, re-payload="PART-A"
 button data-allowed-payloads="[\"PART-A\"]"
 #re-payload (Request empty bin compatible with:) — modal open picker value="PART-A"
   * value="PART-A"
-POST /api/process-nodes/2/request-empty {"payload_code":"PART-A"}
+POST /api/process-nodes/2/request-empty {"payload_code":"PART-A","seen":[]}
 answer: 200 {"status":"ok"}
 shows: toast success: "Empty bin requested"
 modal closed, re-payload="PART-A"
@@ -52,7 +52,7 @@ button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]"
   * value="PART-B"
     value="PART-A"
     value="PART-C"
-POST /api/process-nodes/2/request-empty {"payload_code":"PART-B"}
+POST /api/process-nodes/2/request-empty {"payload_code":"PART-B","seen":[]}
 answer: 400 {"error":"payload \"PART-B\" not in allowed list for node Slot one"}
 shows: toast error: "Error: payload \"PART-B\" not in allowed list for node Slot one"
 modal open, re-payload="PART-B"
@@ -64,7 +64,7 @@ button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]"
     value="PART-A"
     value="PART-C"
 picked "PART-A"
-POST /api/process-nodes/2/request-empty {"payload_code":"PART-A"}
+POST /api/process-nodes/2/request-empty {"payload_code":"PART-A","seen":[]}
 answer: 202 {"notice":"Request sent","pending":true,"status":"pending"}
 shows: toast info: "Request sent"
 modal closed, re-payload="PART-A"
@@ -77,7 +77,7 @@ button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]"
   * value="PART-B"
     value="PART-A"
     value="PART-C"
-POST /api/process-nodes/2/request-empty {"payload_code":"PART-B"}
+POST /api/process-nodes/2/request-empty {"payload_code":"PART-B","seen":[]}
 answer: 500 (empty body)
 shows: toast error: "Error: Server error (500)"
 modal open, re-payload="PART-B"
@@ -88,7 +88,7 @@ button data-allowed-payloads="[\"PART-B\",\"PART-A\",\"PART-C\"]"
   * value="PART-B"
     value="PART-A"
     value="PART-C"
-POST /api/process-nodes/2/request-empty {"payload_code":"PART-B"}
+POST /api/process-nodes/2/request-empty {"payload_code":"PART-B","seen":[]}
 answer: fetch rejects (TypeError: Failed to fetch)
 shows: toast error: "Error: TypeError: Failed to fetch"
 modal open, re-payload="PART-B"

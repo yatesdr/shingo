@@ -51,7 +51,8 @@ func countOf(t *testing.T, path, query string) int {
 // TestRetiredChainReleaseRunsOnThisSchema is v60's drop rule and its way back:
 // on each plant shape this build has migrated, the previous release boots and
 // reads orders, processes and claims, and this build then starts again on what
-// that boot added back, with the shape of a born database.
+// that boot added back, with the shape of a born database and the process's
+// counter as it was: that release makes the counters' old table again, empty.
 func TestRetiredChainReleaseRunsOnThisSchema(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -60,6 +61,10 @@ func TestRetiredChainReleaseRunsOnThisSchema(t *testing.T) {
 	for _, file := range []string{"plant_a_v59.sql", "plant_b_v59.sql"} {
 		t.Run(file, func(t *testing.T) {
 			path := v59File(t, file)
+			plant(t, path, // the process's counter, number 7, read at 42
+				`UPDATE processes SET active_style_id = 1, counter_plc_name = 'RUNS-PLC', counter_tag_name = 'COUNT', counter_enabled = 1`,
+				`INSERT INTO reporting_points (id, style_id, plc_name, tag_name, last_count, last_poll_at)
+					VALUES (7, 1, 'RUNS-PLC', 'COUNT', 42, '2026-03-04 06:00:00')`)
 			testutil.MustNoErr(t, startThisBuild(path), "this build on the v59 shape")
 			if _, err := rel.Boot(ctx, path); err != nil {
 				t.Fatal(err)
@@ -71,6 +76,10 @@ func TestRetiredChainReleaseRunsOnThisSchema(t *testing.T) {
 			testutil.MustNoErr(t, err, "")
 			if missing, differs := schema.Compare(born, schema.ParseShape(dump)); len(missing)+len(differs) > 0 {
 				t.Errorf("down and up again is not a born database's shape: missing %q, differs %q", missing, differs)
+			}
+			if countOf(t, path, `SELECT COUNT(*) FROM line_counters WHERE process_id = 1 AND plc_name = 'RUNS-PLC'
+				AND tag_name = 'COUNT' AND point = 7 AND last_count = 42 AND last_poll_at IS NOT NULL`) != 1 {
+				t.Error("the process's counter did not outlast the previous release: want number 7 on its tag, read at 42")
 			}
 		})
 	}

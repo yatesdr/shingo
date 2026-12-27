@@ -657,8 +657,8 @@ func TestFold_ACountAtCoreMidStayKeepsTheStrokesAfterIt(t *testing.T) {
 	if f.Count != 48 || f.From.Station != station || f.From.Era != 1 || f.From.Anchor != 2 || f.From.Edge {
 		t.Fatalf("A folds to %+v, want 48 from the count at Core anchored at %s's row 2", f, station)
 	}
-	_, err = binSvc.RecordCountAt(placedBinAt(t, db, a.ID), 40, "edge-operator",
-		&LogAnchor{Station: station, Era: 1, ID: 3})
+	_, err = binSvc.RecordCountAtLogRow(placedBinAt(t, db, a.ID), 40, "edge-operator",
+		&LogAnchor{Station: station, Era: 1, ID: 3}, nil)
 	testutil.MustNoErr(t, err, "the Edge's count")
 	f, err = stationlog.Fold(db.DB, a.ID)
 	testutil.MustNoErr(t, err, "fold A again")
@@ -1023,7 +1023,7 @@ func TestRecordCount_AtItsLogRowStrokesAfterTheRowCountOnce(t *testing.T) {
 		draws(1, c.applied)
 		epoch := binEpoch(t, db, a.ID)
 		res, err := binSvc.RecordCountAtLogRow(placedBinAt(t, db, a.ID), 30, "edge-operator",
-			&LogAnchor{Station: station, Era: 1, ID: c.row})
+			&LogAnchor{Station: station, Era: 1, ID: c.row}, nil)
 		testutil.MustNoErr(t, err, c.name+": the count")
 		if got := binRemaining(t, db, a.ID); got != c.written {
 			t.Errorf("%s: the count at row %d with rows 1-%d applied wrote A at %d, want %d",
@@ -1096,7 +1096,7 @@ func TestRecordCount_BehindACorrectionItIsToldAsOfTheRowCoreHas(t *testing.T) {
 		_, err = db.Exec(`INSERT INTO station_log_corrections (station_uid, node, kind, cart, count, as_of_era, as_of, cause, state, sent_at)
 			VALUES ($1, $2, $3, $4, 14, $5, $6, 'a test', 'held', now())`, station, node, kind, cart, c.era, c.asOf)
 		testutil.MustNoErr(t, err, c.name+": the correction")
-		res, err := binSvc.RecordCountAtLogRow(placedBinAt(t, db, a.ID), 35, "edge-operator", &LogAnchor{Station: station, Era: 1, ID: 2})
+		res, err := binSvc.RecordCountAtLogRow(placedBinAt(t, db, a.ID), 35, "edge-operator", &LogAnchor{Station: station, Era: 1, ID: 2}, nil)
 		testutil.MustNoErr(t, err, c.name+": the count")
 		if held := binRemaining(t, db, a.ID); held != 31 || res.Actual != 35 {
 			t.Errorf("%s: Core holds A at %d and answers %d, want 31, the count less rows 3-6, and 35 as counted", c.name, held, res.Actual)
@@ -1109,58 +1109,64 @@ func TestRecordCount_BehindACorrectionItIsToldAsOfTheRowCoreHas(t *testing.T) {
 	}
 }
 
-// TestDeclaration_APressStandsNoEarlierThanItsRow: a station's CLEAR, LOAD or LOAD
-// that replaces a tote was pressed at row 4 of its log, and Core has the rows
-// through 2, 4 or 6 when it comes. The strokes through row 4, or through what Core
-// had, are on the load before, and those after it come off the new count. A LOAD
-// of 40 at Core or a count of 40 there follows the press, before the strokes come.
-func TestDeclaration_APressStandsNoEarlierThanItsRow(t *testing.T) {
+// TestDeclaration_AnActsCountStandsAtItsRow: a person's LOAD of 20, the LOAD of
+// 20 that replaces a tote of 30, or that tote's CLEAR is row 4 of a station's log
+// and runs as an act, when Core has the station's rows through 2, 4 or 6, a
+// stroke on the bin each. Whichever, it is declared at row 4 by the station, the
+// strokes after it come off it once, those before it are on the load before, and
+// the station is told its count as of row 4. What a CLEAR or a REPLACE took is
+// the tote as of row 4, in its ledger row and to its caller. Where Core keeps the
+// seat a correction as of row 6 the station is told what the bin holds as of that
+// row. A count of 40 a person made at Core after the press refuses a LOAD, and
+// nothing is written; a CLEAR takes the 40 and stays at 0.
+func TestDeclaration_AnActsCountStandsAtItsRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)
 	announcer := announcingService(db)
 	binSvc := NewBinService(db, announcer)
-	manifest := `{"items":[{"part_number":"P1"}]}`
 	n := int64(20)
-	clears := func(id int64, beside Beside) error {
-		_, err := announcer.ClearForReuseResolved(id, func(*sql.Tx) (*int64, error) { return nil, nil },
-			protocol.DeclaredByLifecycle, nil, beside)
-		return err
-	}
-	loads := func(id int64, beside Beside) error {
-		_, _, err := announcer.LoadAtLine(id, manifest, sd.Payload.Code, &n, beside)
-		return err
-	}
-	for i, c := range []struct {
-		press string
-		run   func(id int64, beside Beside) error
-		count int
-		then  func(id int64) error // at Core, before the strokes come
-		after int
+	for _, press := range []struct {
+		name    string
+		n       int // the count it declares
+		empties bool
+		do      func(id int64, beside Beside) error
 	}{
-		{press: "CLEAR", run: clears},
-		{press: "LOAD", run: loads, count: 20},
-		{press: "LOAD that replaces", run: func(id int64, beside Beside) error {
-			_, _, err := announcer.ReplaceAtLine(id, manifest, sd.Payload.Code, &n, nil, beside)
+		{"LOAD", 20, false, func(id int64, beside Beside) error {
+			_, _, err := announcer.LoadAtLine(id, `{"items":[{"part_number":"P1"}]}`, sd.Payload.Code, &n, beside)
 			return err
-		}, count: 20},
-		{press: "CLEAR, then a LOAD at Core", run: clears, then: func(id int64) error {
-			forty := int64(40)
-			_, _, err := announcer.LoadAtLine(id, manifest, sd.Payload.Code, &forty, Beside{})
+		}},
+		{"REPLACE", 20, true, func(id int64, beside Beside) error {
+			_, _, err := announcer.ReplaceAtLine(id, `{"items":[{"part_number":"P1"}]}`, sd.Payload.Code, &n, beside)
 			return err
-		}, after: 40},
-		{press: "LOAD, then a count at Core", run: loads, count: 20, then: func(id int64) error {
-			_, err := binSvc.RecordCount(placedBinAt(t, db, id), 40, "core-counter")
+		}},
+		{"CLEAR", 0, true, func(id int64, beside Beside) error {
+			_, err := announcer.ClearForReuseResolved(id, func(*sql.Tx) (*int64, error) { return nil, nil }, protocol.DeclaredByLifecycle, nil, beside)
 			return err
-		}, after: 40},
+		}},
 	} {
-		for _, applied := range []int64{2, 4, 6} {
-			name := fmt.Sprintf("%s, Core has rows 1-%d", c.press, applied)
-			station := fmt.Sprintf("edge-pressrow-%d-%d.line", i, applied)
-			seat := ownedSeat(t, db, fmt.Sprintf("PRESSROW-%d-%d", i, applied), station)
+		for _, c := range []struct {
+			applied   int64
+			corrected bool
+			counted   bool
+			since     int // the strokes after row 4 in the number the station is told
+			asOf      int64
+		}{
+			{applied: 2, asOf: 4},
+			{applied: 4, asOf: 4},
+			{applied: 6, asOf: 4},
+			{applied: 6, corrected: true, since: 2, asOf: 6},
+			{applied: 4, counted: true, asOf: 4},
+			{applied: 6, counted: true, asOf: 6},
+		} {
+			name := fmt.Sprintf("%s, Core has rows 1-%d, corrected %t, counted %t", press.name, c.applied, c.corrected, c.counted)
+			station := fmt.Sprintf("edge-actrow-%s-%d-%t-%t.line", press.name, c.applied, c.corrected, c.counted)
+			seat := ownedSeat(t, db, "SEAT-"+station, station)
+			_, err := db.Exec(`INSERT INTO edge_registry (station_uid, clock_offset_ms) VALUES ($1, 0)`, station)
+			testutil.MustNoErr(t, err, "the station and its clock")
 			setApplied(t, db, station, 1, 0)
-			a := createTestBin(t, db, sd.StorageNode.ID, fmt.Sprintf("BIN-PRESSROW-%d-%d", i, applied), sd.Payload.Code, 30)
-			_, err := binSvc.MoveByHand(placedBinAt(t, db, a.ID), seat.ID)
+			a := createTestBin(t, db, sd.StorageNode.ID, "BIN-"+station, sd.Payload.Code, 30)
+			_, err = binSvc.MoveByHand(placedBinAt(t, db, a.ID), seat.ID)
 			testutil.MustNoErr(t, err, "the bin set down at the seat by hand")
 			landed := placementsOf(t, db, a.ID)[0].Seq
 			draws := func(first, last int64) {
@@ -1169,22 +1175,62 @@ func TestDeclaration_APressStandsNoEarlierThanItsRow(t *testing.T) {
 					logAt(t, db, station, seat, a.ID, landed, id, stationlog.KindDraw)
 				}
 			}
-			draws(1, applied)
-
-			testutil.MustNoErr(t, c.run(a.ID, Beside{Pressed: PressAnchor(station, protocol.PressRow{LogEra: 1, LogID: 4})}), name)
-			want := c.count
-			if c.then != nil {
-				testutil.MustNoErr(t, c.then(a.ID), name+": what Core does next")
-				want = c.after
+			draws(1, c.applied)
+			if c.corrected {
+				_, err = db.Exec(`INSERT INTO station_log_corrections (station_uid, node, kind, cart, count, as_of_era, as_of, cause, state, sent_at)
+					VALUES ($1, $2, 'count', $3, 14, 1, 6, 'a test', 'held', now())`, station, seat.Name, a.ID)
+				testutil.MustNoErr(t, err, name+": the correction")
 			}
-			draws(applied+1, 7)
+			pressed := time.Now().Add(-time.Minute)
+			if c.counted {
+				_, err = binSvc.RecordCount(placedBinAt(t, db, a.ID), 40, "core-counter")
+				testutil.MustNoErr(t, err, name+": the count at Core")
+			}
+			epoch, before := binEpoch(t, db, a.ID), len(outboxAdjustments(t, db, a.ID))
 
-			want -= int(7 - max(applied, 4))
+			var wrote Written
+			err = press.do(a.ID, Beside{Pressed: &LogAnchor{Station: station, Era: 1, ID: 4, Pressed: pressed},
+				Then: func(_ *sql.Tx, w Written) error { wrote = w; return nil }})
+			if c.counted && press.n != 0 {
+				var since *CountedSinceError
+				if !errors.As(err, &since) || since.Count != 40 || binEpoch(t, db, a.ID) != epoch || binRemaining(t, db, a.ID) != 40 {
+					t.Errorf("%s: the press answered %v and left the bin at %d, want it refused with the 40 and nothing written", name,
+						err, binRemaining(t, db, a.ID))
+				}
+				continue
+			}
+			testutil.MustNoErr(t, err, name)
+			after, gone, told := int(max(c.applied, 4)-4), 30-int(min(c.applied, 4)), press.n-c.since
+			if c.counted {
+				after, gone = 0, 40
+			}
+			if got, want := binRemaining(t, db, a.ID), press.n-after; got != want {
+				t.Errorf("%s: the bin is written at %d, want %d", name, got, want)
+			}
+			if press.empties {
+				var before int
+				testutil.MustNoErr(t, db.QueryRow(`SELECT before_uop FROM bin_uop_ledger WHERE bin_id = $1 AND op = 'clear_for_reuse'`, a.ID).Scan(&before), name)
+				if wrote.Gone != gone || before != gone {
+					t.Errorf("%s: it took %d from the bin and its ledger row says %d, want %d", name, wrote.Gone, before, gone)
+				}
+			}
+			adjs := outboxAdjustments(t, db, a.ID)[before:]
+			last := adjs[len(adjs)-1]
+			if last.NewRemaining != told || last.LogEra != 1 || last.LogID != c.asOf || last.Epoch != binEpoch(t, db, a.ID) {
+				t.Errorf("%s: the station is told %d as of row %d/%d under epoch %d, want %d as of 1/%d under the bin's", name,
+					last.NewRemaining, last.LogEra, last.LogID, last.Epoch, told, c.asOf)
+			}
+			if wrote.Epoch != last.Epoch || wrote.Told != told || wrote.AsOf == nil || wrote.AsOf.ID != c.asOf {
+				t.Errorf("%s: the press's own transaction is given %+v (as of %+v), want what the station is told", name, wrote, wrote.AsOf)
+			}
+			if c.counted {
+				continue
+			}
+			draws(c.applied+1, 7)
 			f, err := stationlog.Fold(db.DB, a.ID)
 			testutil.MustNoErr(t, err, name+": fold the bin")
-			if got := binRemaining(t, db, a.ID); got != want || f.Count != want || f.From.Edge || f.From.Anchor != max(applied, 4) {
-				t.Errorf("%s: with rows 1-7 here the bin holds %d and folds to %+v, want %d from row %d, a count made at Core", name, got,
-					f, want, max(applied, 4))
+			if got, want := binRemaining(t, db, a.ID), press.n-3; got != want || f.Count != want || !f.From.Edge || f.From.Anchor != 4 {
+				t.Errorf("%s: with rows 1-7 here the bin holds %d and folds to %+v, want %d from the station's own row 4", name, got, f, want)
 			}
 		}
 	}
@@ -1222,7 +1268,7 @@ func TestRecordCount_OnePressedBeforeACountAtCoreIsRefused(t *testing.T) {
 	line := func(pressed time.Time) (bool, *CountedSinceError) {
 		t.Helper()
 		_, err := binSvc.RecordCountAtLogRow(placedBinAt(t, db, a.ID), 35, "edge-operator",
-			&LogAnchor{Station: station, Era: 1, ID: 1, Pressed: pressed})
+			&LogAnchor{Station: station, Era: 1, ID: 1, Pressed: pressed}, nil)
 		var since *CountedSinceError
 		if err != nil && !errors.As(err, &since) {
 			t.Fatalf("the line's count: %v", err)
@@ -1686,7 +1732,7 @@ func TestPersonsCount_TheCountDoorIsDeclaredOnceAtItsRow(t *testing.T) {
 		draw := stationRow{kind: stationlog.KindDraw}
 		countedAt(t, db, station, seat, a.ID, landed, 1, draw, draw)
 		_, err = binSvc.RecordCountAtLogRow(placedBinAt(t, db, a.ID), 30, "edge-operator",
-			&LogAnchor{Station: station, Era: 1, ID: 2})
+			&LogAnchor{Station: station, Era: 1, ID: 2}, nil)
 		testutil.MustNoErr(t, err, reason+": the count door")
 		n := 30
 		countedAt(t, db, station, seat, a.ID, landed, 3, draw, draw,
@@ -1771,7 +1817,7 @@ func TestDeclaration_EveryDoorAtCoreWaitsForTheStationBeforeItHoldsTheCart(t *te
 		{"ReplaceAtLine", func(_ *testing.T, b *bins.Bin) func() error {
 			declared := int64(30)
 			return func() error {
-				_, _, err := manifest.ReplaceAtLine(b.ID, `{"items":[]}`, sd.Payload.Code, &declared, nil, Beside{})
+				_, _, err := manifest.ReplaceAtLine(b.ID, `{"items":[]}`, sd.Payload.Code, &declared, Beside{})
 				return err
 			}
 		}},
@@ -2197,7 +2243,7 @@ func TestRelease_AtItsLogRowOnlyWhereItsStationCountsFromItsLog(t *testing.T) {
 // any row, so the RELEASE-only cases do not apply). Where the station counts
 // from its log at the row, the count stands there: A written at 28, the two
 // strokes after the row kept once, the station's reply with no stream fence.
-// Elsewhere it is RecordCountAt's, anchored at the row: A written at 30 as
+// Elsewhere it is anchored at the row and stands at none: A written at 30 as
 // stated, the station's reply fenced at its cursor. Neither ends A's
 // generation.
 func TestRecordCount_AtItsLogRowOnlyWhereItsStationCountsFromItsLog(t *testing.T) {
@@ -2213,7 +2259,7 @@ func TestRecordCount_AtItsLogRowOnlyWhereItsStationCountsFromItsLog(t *testing.T
 		rows[2] = stationlog.KindDraw
 		station, a := d35Station(t, db, binSvc, sd, "count-"+c.name, c.old, rows, 3, -1)
 		epoch := binEpoch(t, db, a.ID)
-		res, err := binSvc.RecordCountAtLogRow(a, 30, "edge-operator", &LogAnchor{Station: station, Era: 1, ID: 3})
+		res, err := binSvc.RecordCountAtLogRow(a, 30, "edge-operator", &LogAnchor{Station: station, Era: 1, ID: 3}, nil)
 		testutil.MustNoErr(t, err, c.name+": the count")
 		net, _, _ := res.FenceFor(station)
 		written := binRemaining(t, db, a.ID)

@@ -101,7 +101,10 @@
           "asks": true
         }
       },
-      "last_release_error": "Manifest sync failed at Core: bin 42 is claimed by another order",
+      "release_press": {
+        "text": "Manifest sync failed at Core: bin 42 is claimed by another order",
+        "refused": true
+      },
       "orders": [
         {
           "id": 1,

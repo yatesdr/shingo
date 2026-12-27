@@ -38,7 +38,7 @@ func pressDoor(eng *Engine, nodeID int64, door string) error {
 	case doorProduce:
 		_, err = eng.RequestProduceSwap(nodeID, 0)
 	case doorEmptyBin:
-		_, err = eng.RequestEmptyBin(nodeID, ksPart)
+		_, err = eng.RequestEmptyBin(nodeID, ksPart, nil)
 	}
 	return err
 }

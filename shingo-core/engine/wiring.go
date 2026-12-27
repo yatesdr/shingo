@@ -630,5 +630,5 @@ func (e *Engine) wireEventHandlers() {
 // where the acquire landed from the write that put it there: a coordinated
 // dispatch, a plain dispatch's ack and waybill, or the park's `queued`.
 func (e *Engine) resumeAcquire(ev OrderResumedEvent) {
-	e.fulfillment.AcquireOne(ev.OrderID)
+	e.dispatcher.AcquireStanding(ev.OrderID)
 }

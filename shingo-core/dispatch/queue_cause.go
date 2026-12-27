@@ -136,6 +136,10 @@ const (
 	// window's hold until the PUSH or the dwell, or by a person. The order takes
 	// nothing at its drop while it waits.
 	CauseCartLocked QueueCause = "cart-locked"
+	// CausePressWaits — a cart's trip out of a loader's window, while a person's
+	// press that names the cart waits in its station's log, or is a LOAD Core gave
+	// up: the robot would take the cart away before Core knows what is in it.
+	CausePressWaits QueueCause = "press-waits"
 	// CauseSlotTaken — a dig whose demand outranks this order took the slot this
 	// order had only promised itself (the older demand wins; a reshuffle carries
 	// its demand's rank; the loser drops the hold and records who took it). The

@@ -121,7 +121,15 @@
           "created_at": "<ts>",
           "fault_line": ""
         }
-      ]
+      ],
+      "seen": {
+        "node_id": 1,
+        "node": "SMN_A1",
+        "bin_id": null,
+        "orders": [
+          1
+        ]
+      }
     }
   ],
   "cell_version": "<version>",

@@ -30,8 +30,8 @@ func TestMigrateCheck_ExitsAndSays(t *testing.T) {
 		code        int
 		out, errOut string
 	}{
-		{name: "at this build", code: 0, out: "database v82 -> v82"},
-		{name: "at v59", plant: `DELETE FROM schema_migrations WHERE version >= 60`, code: 0, out: "database v59 -> v82"},
+		{name: "at this build", code: 0, out: "database v85 -> v85"},
+		{name: "at v59", plant: `DELETE FROM schema_migrations WHERE version >= 60`, code: 0, out: "database v59 -> v85"},
 		{name: "a hole", plant: `DELETE FROM schema_migrations WHERE version = 30`, code: 1, errOut: "start it once"},
 		{name: "a table gone at this build", plant: `DROP TABLE shifts`, code: 1, errOut: "table shifts"},
 		{name: "no config", noConfig: true, code: 2, errOut: "is not there"},
@@ -114,7 +114,7 @@ func TestMigrateCheck_BesideARunningEdge(t *testing.T) {
 	}
 	_, err = running.Exec(`INSERT INTO shifts (name, shift_number, start_time, end_time) VALUES ('A', 1, '06:00', '14:00')`)
 	testutil.MustNoErr(t, err, "a write")
-	check(0, "database v82 -> v82")
+	check(0, "database v85 -> v85")
 	// Committed, and in the -wal alone.
 	_, err = running.Exec(`DELETE FROM schema_migrations WHERE version = 30`)
 	testutil.MustNoErr(t, err, "a hole")
@@ -152,9 +152,9 @@ func TestMigrateDown_RunsOnlyTheNewest(t *testing.T) {
 	}
 
 	refused("60", "has no down step")
-	refused("83", "carries no migration v83")
-	refused("61", "the newest version recorded is v82")
-	for n := 82; n > 60; n-- {
+	refused("86", "carries no migration v86")
+	refused("61", "the newest version recorded is v85")
+	for n := 85; n > 60; n-- {
 		v := strconv.Itoa(n)
 		if code, out, errOut := run("down", v); code != 0 || out != "migrate down "+v+": done\n" || errOut != "" {
 			t.Fatalf("down %s: exit %d, %q and %q; want 0 and done", v, code, out, errOut)
@@ -162,8 +162,8 @@ func TestMigrateDown_RunsOnlyTheNewest(t *testing.T) {
 	}
 	refused("61", "the newest version recorded is v60")
 	refused("60", "has no down step")
-	if code, out, _ := run("check"); code != 0 || out != "database v60 -> v82\n" {
-		t.Errorf("check after down 82 to 61: exit %d, %q; want 0 and v60 -> v82", code, out)
+	if code, out, _ := run("check"); code != 0 || out != "database v60 -> v85\n" {
+		t.Errorf("check after down 85 to 61: exit %d, %q; want 0 and v60 -> v85", code, out)
 	}
 
 	gone := filepath.Join(t.TempDir(), "absent.db")

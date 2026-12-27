@@ -146,7 +146,7 @@ func TestWiring_CounterDelta_ProduceIncrementsUOP(t *testing.T) {
 	bin := int64(7)
 	db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 10)
 
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     5,
@@ -170,7 +170,7 @@ func TestWiring_CounterDelta_ConsumeDecrementsUOP(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     3,
@@ -197,7 +197,7 @@ func TestWiring_CounterDelta_ConsumeAllowsNegative(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     10, // way more than remaining
@@ -400,7 +400,7 @@ func TestWiring_ABCycling_ActiveNodeDecrements(t *testing.T) {
 	eng.wireEventHandlers()
 
 	// Send a delta — only Node A (active) should decrement
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     5,
@@ -431,7 +431,7 @@ func TestWiring_ABCycling_InactiveNodeSkipped(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     10,
@@ -463,7 +463,7 @@ func TestWiring_ABCycling_FallthroughBothInactive(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     7,
@@ -561,7 +561,7 @@ func TestWiring_ABCycling_UnpairedNodeAlwaysDecrements(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     4,
@@ -722,7 +722,7 @@ func TestWiring_ABFlip_DuringChangeover(t *testing.T) {
 	}
 
 	// Counter delta should still be blocked by changeover guard (CanAcceptOrders)
-	// But handleCounterDelta doesn't use CanAcceptOrders — it checks claim directly
+	// But the count doesn't use CanAcceptOrders: it checks the claim directly
 	// Verify counter delta behavior during changeover
 	_ = styleID
 	_ = claimAID
@@ -738,7 +738,7 @@ func TestWiring_ABProducePair_ActiveIncrements(t *testing.T) {
 	eng.wireEventHandlers()
 
 	// Send delta — only Node A (active) should increment
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     5,
@@ -767,7 +767,7 @@ func TestWiring_ABFlip_ImmediateDelta(t *testing.T) {
 	// Flip then immediately send delta — Node B should get the decrement
 	testutil.MustNoErr(t, eng.writePullSide(nodeBID, nodeAID), "pull side to B")
 
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     7,
@@ -843,7 +843,7 @@ func TestWiring_ABPairsAcrossStyles(t *testing.T) {
 
 	// After cutover, active style is style2. Claims have no PairedCoreNode.
 	// Counter delta should decrement BOTH nodes (unpaired behavior).
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   style2ID,
 		Delta:     3,
@@ -886,7 +886,7 @@ func TestWiring_AB_AsymmetricPair(t *testing.T) {
 	eng.wireEventHandlers()
 
 	// Send counter delta — Node A is paired (checks ActivePull), Node B is unpaired (always decrements)
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     5,
@@ -908,7 +908,7 @@ func TestWiring_AB_AsymmetricPair(t *testing.T) {
 	db.SetActivePull(nodeAID, false)
 	db.SetActivePull(nodeBID, true)
 
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     3,
@@ -952,7 +952,7 @@ func TestWiring_CounterDelta_DrainsLinesideBeforeNodeCounter(t *testing.T) {
 	eng.wireEventHandlers()
 
 	// Drain 15 — should come entirely from the bucket, node counter untouched.
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     15,
@@ -985,7 +985,7 @@ func TestWiring_CounterDelta_CarriesRemainderToNodeCounter(t *testing.T) {
 	eng.wireEventHandlers()
 
 	// Drain 25 — 10 from bucket, 15 from node counter.
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     25,
@@ -1014,7 +1014,7 @@ func TestWiring_CounterDelta_NoLinesideBucket(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	eng.handleCounterDelta(CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID,
 		StyleID:   styleID,
 		Delta:     7,

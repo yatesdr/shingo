@@ -230,9 +230,9 @@ func TestRuntimeBinding_PLCTicksWithNoBinAreLoggedTheNextBinStartsFresh(t *testi
 	// in the ledger (durable), not dropped, and do not touch the
 	// cache.
 	for i := 0; i < 3; i++ {
-		eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 1,
-		}})
+		})
 	}
 	rt, _ := db.GetProcessNodeRuntime(nodeID)
 	if s := seatDrawn(t, eng, nodeID); rt.PendingUOPDelta != 0 || s.logged != 3 {
@@ -258,9 +258,9 @@ func TestRuntimeBinding_PLCTicksWithNoBinAreLoggedTheNextBinStartsFresh(t *testi
 	}})
 
 	// The first tick after binding is the new bin's alone: it lands fresh.
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 1,
-	}})
+	})
 	rt, _ = db.GetProcessNodeRuntime(nodeID)
 	if rt.RemainingUOPCached != newBinUOP-1 {
 		t.Errorf("cache = %d, want %d (the new bin's own stroke; nothing replays onto it)", rt.RemainingUOPCached, newBinUOP-1)
@@ -289,9 +289,9 @@ func TestRuntimeBinding_PLCTicksAfterPickupOnlyDrainLineside(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 3,
-	}})
+	})
 
 	rt, _ := db.GetProcessNodeRuntime(nodeID)
 	if rt.RemainingUOPCached != 1200 {
@@ -318,9 +318,9 @@ func TestRuntimeBinding_PLCTicksResumeCacheDecrementAfterDelivery(t *testing.T) 
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 3,
-	}})
+	})
 
 	rt, _ := db.GetProcessNodeRuntime(nodeID)
 	if rt.RemainingUOPCached != 1197 {
@@ -403,9 +403,9 @@ func TestRuntimeBinding_ManualSwapNodesSkipPLCTicks(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 5,
-	}})
+	})
 
 	rt, _ := db.GetProcessNodeRuntime(nodeID)
 	if rt.RemainingUOPCached != 100 {

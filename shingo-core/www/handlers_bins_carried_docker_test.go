@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol/testutil"
 	"shingocore/domain"
+	"shingocore/fleet"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -151,6 +153,27 @@ func TestApiRepairAnomaly_CarriedBinRefusalIsTheReasonVerbatim(t *testing.T) {
 	// operator is looking at already says.
 	if strings.Contains(body, "cannot be recovered by order right now") {
 		t.Errorf("body %q wraps the reason instead of showing it", body)
+	}
+}
+
+// A home Core could not read is no refusal: the button says what Core could not do
+// and to press again, and 500, never that the bin has nowhere to go.
+func TestApiRepairAnomaly_AHomeThatDoesNotReadIsNotARefusal(t *testing.T) {
+	t.Parallel()
+	h, db, robots := testHandlersWithRobotFleet(t)
+	sd := testdb.SetupStandardData(t, db)
+	deck := &nodes.Node{Name: bins.CarrierNodePrefix + "AMR-RU", IsSynthetic: true, Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(deck), "the robot's deck")
+	riding := testdb.CreateBinAtNode(t, db, sd.Payload.Code, deck.ID, "RIDING-RU")
+	_, err := db.Exec(`ALTER TABLE style_claims RENAME TO style_claims_hidden`)
+	testutil.MustNoErr(t, err, "hide where the claims send it")
+	robots.mu.Lock()
+	robots.robots = []fleet.RobotStatus{{VehicleID: "AMR-RU", Connected: true, Available: true, JackState: 1, JackIsFull: true, IsLoaded: true, LiftHeight: 0.0601}}
+	robots.mu.Unlock()
+	testutil.Eventually(t, 20*time.Second, func() bool { _, ok := h.engine.GetCachedRobotStatus("AMR-RU"); return ok })
+	rec := postJSON(t, h.apiRepairAnomaly, "/api/recovery/repair", map[string]any{"action": "recover_carried_bin", "bin_id": riding.ID})
+	if want := "Core could not read where the bin goes. Press again."; rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("%d %s, want 500 %q", rec.Code, rec.Body.String(), want)
 	}
 }
 

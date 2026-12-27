@@ -45,9 +45,9 @@ func TestHoldAndReplay_BinUOPDeltaLumpsAcrossBinSwapGap(t *testing.T) {
 	eng.SetInventoryDeltaSink(sink)
 
 	tick := func() {
-		eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 1,
-		}})
+		})
 	}
 
 	// ── 3 ticks while bin A is bound: each makes its own bin call ──
@@ -140,9 +140,9 @@ func TestProduceTick_KnownEmptyCarrierStillCarriesTheClaimsPart(t *testing.T) {
 	eng.SetInventoryDeltaSink(sink)
 	eng.recordLinesideCarrier(nodeID, "PRODUCE-NODE", domain.KnownCarrier(""), domain.CarrierFromDelivery)
 
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 1,
-	}})
+	})
 
 	if len(sink.binCalls) != 1 {
 		t.Fatalf("binCalls=%d, want 1: %+v", len(sink.binCalls), sink.binCalls)
@@ -183,9 +183,9 @@ func charSPProduceSeat(t *testing.T, held int) (eng *Engine, sink *fakeDeltaSink
 }
 
 func charSPTick(eng *Engine, processID, styleID, delta int64) {
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: delta,
-	}})
+	})
 }
 
 // TestCharSP_UnboundProduceTickWithNoCarrierDropsThePile — a produce seat with

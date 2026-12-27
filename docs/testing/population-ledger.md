@@ -10245,3 +10245,366 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### STALE — `TestProcessCounter_PLCEditRefusedWhileStationCountersExist`
+- test: `TestProcessCounter_PLCEditRefusedWhileStationCountersExist` · pkg `shingoedge/engine` · run `-run '^TestProcessCounter_PLCEditRefusedWhileStationCountersExist$'` · `shingo-edge/engine/station_counters_test.go:354` @ `896b4cbb` · tags `none`
+- code: STALE (a station counter names its own PLC and keeps it, so the production counter moves without it)
+- assertion map: the move refused while a station counter exists → the move saves and the station counter keeps its PLC and tag, TestProcessCounter_MovesPLCBesideItsStationCounters; "a refused edit writes no PLC" → same test, on the one move still refused (to the MES struct a station counter reads); a tag edit on the same PLC saves → dropped: the test moves the tag with the PLC
+- mutation: the MES struct check in `counterEditAllowed` made never to match, red: "a move to the struct end station reads = <nil>, want a refusal naming it"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestScenario_StationLog_ALiveReadingReachesCoreWhileTheHistoryShips`
+- test: `TestScenario_StationLog_ALiveReadingReachesCoreWhileTheHistoryShips` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_StationLog_ALiveReadingReachesCoreWhileTheHistoryShips$'` · `integration/scenarios/station_log_ship_test.go:656` @ `896b4cbb` · tags `docker`
+- code: DEAD
+- assertion map: the readings history's sending (`logship.Shipper.shipHistory`), deleted with the rows it sent (Edge v83): a live row has nothing to wait behind. The live log's own way to Core stays in this file's other tests
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestScenario_StationLog_TheNewestHistoryReachesCoreFirst`
+- test: `TestScenario_StationLog_TheNewestHistoryReachesCoreFirst` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_StationLog_TheNewestHistoryReachesCoreFirst$'` · `integration/scenarios/station_log_ship_test.go:611` @ `896b4cbb` · tags `docker`
+- code: DEAD
+- assertion map: the order of the readings history's sending, deleted with the rows it sent (Edge v83). Core's take of a history page from an older Edge, by key, stays: the history-era tests of Core's `stationlog_docker_test.go` and `log_page_docker_test.go`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestScenario_StationLog_TheWholeKeptHistoryReachesCoreOnce`
+- test: `TestScenario_StationLog_TheWholeKeptHistoryReachesCoreOnce` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_StationLog_TheWholeKeptHistoryReachesCoreOnce$'` · `integration/scenarios/station_log_ship_test.go:587` @ `896b4cbb` · tags `docker`
+- code: DEAD
+- assertion map: the same sending end to end, deleted with the rows it sent (Edge v83): that a history page is stored once by key, and a row Core holds is kept, stays with Core's history-era tests in `stationlog_docker_test.go`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLogShip_AHistoryPageCutByBytesKeepsItsNewestRows`
+- test: `TestLogShip_AHistoryPageCutByBytesKeepsItsNewestRows` · pkg `shingoedge/logship` · run `-run '^TestLogShip_AHistoryPageCutByBytesKeepsItsNewestRows$'` · `shingo-edge/logship/logship_test.go:449` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the byte cut of a page of the readings history (`Shipper.shipHistory`), deleted with the rows it sent (Edge v83). A live page's cut (`Shipper.encode`) keeps its tests here
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLogShip_ALiveRowIsNeverHeldBehindTheHistory`
+- test: `TestLogShip_ALiveRowIsNeverHeldBehindTheHistory` · pkg `shingoedge/logship` · run `-run '^TestLogShip_ALiveRowIsNeverHeldBehindTheHistory$'` · `shingo-edge/logship/logship_test.go:393` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the readings history's yield to live rows (`Shipper.shipHistory`), deleted with the rows it sent (Edge v83); `TestLogShip_AnUpgradedStationShipsItsOwnLogAlone` pins that a pass sends live rows and nothing after them
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLogShip_TheHistoryGoesAPageARingNeverInABurst`
+- test: `TestLogShip_TheHistoryGoesAPageARingNeverInABurst` · pkg `shingoedge/logship` · run `-run '^TestLogShip_TheHistoryGoesAPageARingNeverInABurst$'` · `shingo-edge/logship/logship_test.go:503` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the readings history's pace (`Shipper.shipHistory`), deleted with the rows it sent (Edge v83)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLogShip_TheWholeKeptHistoryShipsOnce`
+- test: `TestLogShip_TheWholeKeptHistoryShipsOnce` · pkg `shingoedge/logship` · run `-run '^TestLogShip_TheWholeKeptHistoryShipsOnce$'` · `shingo-edge/logship/logship_test.go:316` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the readings history's stream and its purge by age, deleted with the rows (Edge v83). Nothing sent before an answer naming the log, and the live rows alone after it → `TestLogShip_AnUpgradedStationShipsItsOwnLogAlone`, on a v0.24.2 file whose history is part sent
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestStationLog_AHistoryEraIsNeverTheEraAppendWritesIn`
+- test: `TestStationLog_AHistoryEraIsNeverTheEraAppendWritesIn` · pkg `shingoedge/store/stationlog` · run `-run '^TestStationLog_AHistoryEraIsNeverTheEraAppendWritesIn$'` · `shingo-edge/store/stationlog/stationlog_test.go:74` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the guards that kept a row below era 1 out of the head and out of the era a row is appended in: with no such row (Edge v83 deletes them, and its Verify runs v83 again at a start that finds one: `TestV83_ARunAfterTheHistoryCameBackDeletesItAgain`) there is nothing to guard against. The first row of a log is era 1, id 1 → `TestStationLog_AppendNumbersRowsDenselyWithinTheEra`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: `stationlog.FirstEra`'s PIN names the v83 test
+- verified at: the commit that adds this row
+
+### DEAD — `TestStationLog_TheHistoryAgesOutAfterKeep`
+- test: `TestStationLog_TheHistoryAgesOutAfterKeep` · pkg `shingoedge/store/stationlog` · run `-run '^TestStationLog_TheHistoryAgesOutAfterKeep$'` · `shingo-edge/store/stationlog/ship_test.go:281` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: `stationlog.PurgeHistory`, deleted with the rows it aged out (Edge v83). The log's own purge keeps `TestStationLog_PurgeKeepsTheFloorTheHeadAndTheLastDays`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestStationLog_TheHistoryShipsWhatTheTickShipperWouldHaveInRuns`
+- test: `TestStationLog_TheHistoryShipsWhatTheTickShipperWouldHaveInRuns` · pkg `shingoedge/store/stationlog` · run `-run '^TestStationLog_TheHistoryShipsWhatTheTickShipperWouldHaveInRuns$'` · `shingo-edge/store/stationlog/ship_test.go:231` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: `stationlog.HistoryToShip`, `HistorySent` and `SetHistorySent`, deleted with the rows and the table they read (Edge v83)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept`
+- test: `TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept` · pkg `shingoedge/orders` · run `-run '^TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept$'` · `shingo-edge/orders/manager_db_test.go:1474` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: both cases (a dug order: the facts then Core's confirm; the confirm then the facts), the bin id on the row, the repeat of Core's word and no receipt sent → `TestDelivery_TheFollowOnsRunOnceAcrossARestart`'s two dug rows, each with a stop and a start between the two messages. What it said of the facts held in memory is gone with that memory: they are on the row (`orders.delivered_dest`, Edge v83)
+- mutation: `coreMoved` runs the follow-ons on Core's delivered alone → the dug row fails: `fired ["completed"]`
+- coverage Δ: none - the same paths run
+- citations rewritten: the `PIN:` line in `coreMoved`
+- verified at: the commit that adds this row
+
+### FOLD — `TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry`
+- test: `TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry` · pkg `shingoedge/orders` · run `-run '^TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry$'` · `shingo-edge/orders/release_rejection_detail_test.go:17` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the sentence names what blocks the order and advises no retry, kept, as the whole sentence → TestReleaseRejectionDetail_NamesTheBlocker; the queue code beside it is gone: the reason says it in words
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReleaseRejectionDetail_AdvisesRetryWhenTheBlockerIsUnknown`
+- test: `TestReleaseRejectionDetail_AdvisesRetryWhenTheBlockerIsUnknown` · pkg `shingoedge/orders` · run `-run '^TestReleaseRejectionDetail_AdvisesRetryWhenTheBlockerIsUnknown$'` · `shingo-edge/orders/release_rejection_detail_test.go:42` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: with no blocker known the sentence is Core's reason alone → TestReleaseRejectionDetail_NamesTheBlocker; it no longer says to click RELEASE, which stands beside it
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestReleaseHeld`
+- test: `TestReleaseHeld` · pkg `shingoedge/service` · run `-run '^TestReleaseHeld$'` · `shingo-edge/service/release_render_test.go:244` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN
+- assertion map: every live leg's sentence, once, and none of an ended leg, kept → TestReleasePress; added: a remembered release reads held, and only one Core refused is a refusal
+- mutation: none run
+
+### STALE — `TestCoreCancel_AnAbandonedSwapEndsOff`
+- test: `TestCoreCancel_AnAbandonedSwapEndsOff` · pkg `shingoedge/engine` · run `-run '^TestCoreCancel_AnAbandonedSwapEndsOff$'` · `shingo-edge/engine/reorder_pause_test.go:95` @ `c30a1178e` · tags `none`
+- code: STALE (it read "abandoned:" on a cancel Core sends, which no Core since v0.9.0 writes)
+- assertion map: a cancel of Core's holds the position for a retry, whatever its reason opens with → TestReask_AfterEachKindOfEnd
+- mutation: `holdCancelledAt` holding idle for a reason that opens `protocol.CancelReasonAbandonedPrefix` · replacement red: `reorder_pause_test.go:84: the position holds "idle" by "Core", want "retry" by "Core"`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestIdleCancel_CoresGiveUpAcrossARestart`
+- test: `TestIdleCancel_CoresGiveUpAcrossARestart` · pkg `shingoedge/engine` · run `-run '^TestIdleCancel_CoresGiveUpAcrossARestart$'` · `shingo-edge/engine/idle_cancel_reboot_test.go:169` @ `c30a1178e` · tags `none`
+- code: STALE (an idle hold by Core, which nothing writes)
+- assertion map: none for Core's hold; the idle rule's own across a restart stays with TestIdleCancel_TheRulesOffEndsOnARestartAcrossAReboot
+- mutation: `endIdleOffs` skipping a line's first look after a start · red in the test named above: `idle_cancel_reboot_test.go:86: the line had restarted when the Edge booted and the position holds "idle", want nothing`
+
+### STALE — `TestPollReportingPointSafe_RecoversFromPanic`
+- test: `TestPollReportingPointSafe_RecoversFromPanic` · pkg `shingoedge/plc` · run `-run '^TestPollReportingPointSafe_RecoversFromPanic$'` · `shingo-edge/plc/manager_poll_recover_test.go:27` @ `896b4cbb` · tags `none`
+- code: STALE (a reporting point and a station counter are polled by one body, `pollCounter`, behind one recover)
+- assertion map: renamed `TestPollCounterSafe_RecoversFromPanic` (same file), every assertion kept: a panic raised by the read error's emit does not leave `pollCounterSafe`
+- mutation: `pollCounterSafe` without its recover, red: "panic: simulated downstream emit panic"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLinePoll_RollbackGapReseeds`
+- test: `TestLinePoll_RollbackGapReseeds` · pkg `shingoedge/plc` · run `-run '^TestLinePoll_RollbackGapReseeds$'` · `shingo-edge/plc/line_counters_test.go:213` · tags `none`
+- code: STALE (no build that can write this file leaves a station unpolled: an older build meets it only through the Downs, which stop at v60, and every release from there polls stations)
+- assertion map: none kept: the check it tests is gone; a stop with nothing polled still counts its clicks → TestLinePoll_ADowntimeIsCountedNotReseeded
+- mutation: the minute write back, red in TestCounterPoll_AnUnchangedReadWritesNothing: "after 3 unchanged reads the counters are"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLinePoll_AShortRollbackReseeds`
+- test: `TestLinePoll_AShortRollbackReseeds` · pkg `shingoedge/plc` · run `-run '^TestLinePoll_AShortRollbackReseeds$'` · `shingo-edge/plc/line_counters_test.go:298` · tags `none`
+- code: STALE (no build that can write this file leaves a station unpolled: an older build meets it only through the Downs, which stop at v60, and every release from there polls stations)
+- assertion map: as above
+- mutation: the minute write back, red in TestCounterPoll_AnUnchangedReadWritesNothing: "after 3 unchanged reads the counters are"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLinePoll_ARollbackOnAClockAheadOfTheWall`
+- test: `TestLinePoll_ARollbackOnAClockAheadOfTheWall` · pkg `shingoedge/plc` · run `-run '^TestLinePoll_ARollbackOnAClockAheadOfTheWall$'` · `shingo-edge/plc/line_counters_test.go:240` · tags `none`
+- code: STALE (no build that can write this file leaves a station unpolled: an older build meets it only through the Downs, which stop at v60, and every release from there polls stations)
+- assertion map: the check is gone; the point's last poll on the engine's clock → TestCatidMonitor_RunsOnTheEnginesClock
+- mutation: the minute write back, red in TestCounterPoll_AnUnchangedReadWritesNothing: "after 3 unchanged reads the counters are"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLinePoll_TheRollbackVerdictReadsTheLaterTag`
+- test: `TestLinePoll_TheRollbackVerdictReadsTheLaterTag` · pkg `shingoedge/plc` · run `-run '^TestLinePoll_TheRollbackVerdictReadsTheLaterTag$'` · `shingo-edge/plc/line_counters_test.go:454` · tags `none`
+- code: STALE (no build that can write this file leaves a station unpolled: an older build meets it only through the Downs, which stop at v60, and every release from there polls stations)
+- assertion map: none kept; each tag seeds on its own first read → the two-tag tests beside it
+- mutation: the minute write back, red in TestCounterPoll_AnUnchangedReadWritesNothing: "after 3 unchanged reads the counters are"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLinePoll_IdleStationIsNotAGap`
+- test: `TestLinePoll_IdleStationIsNotAGap` · pkg `shingoedge/plc` · run `-run '^TestLinePoll_IdleStationIsNotAGap$'` · `shingo-edge/plc/line_counters_test.go:258` · tags `none`
+- code: STALE (the minute write it asked for fed only that check)
+- assertion map: an idle station's next strokes count → TestLinePoll_AGapWithinARunIsCounted; the write itself is refused now → TestCounterPoll_AnUnchangedReadWritesNothing
+- mutation: the minute write back, red in TestCounterPoll_AnUnchangedReadWritesNothing: "after 3 unchanged reads the counters are"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_CreateReadUpdate`
+- test: `TestReportingPoints_CreateReadUpdate` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_CreateReadUpdate$'` · `shingo-edge/store/store_test.go:437` · tags `none`
+- code: STALE (a production counter is a line_counters row, made and moved by its process)
+- assertion map: made with its process, moved and read back → TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading; its style is the process's, read at each poll → TestProductionCounter_WhatThePollReads
+- mutation: a move that keeps the old tag's last poll (`RepointLineCounter`), red in TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading and TestCounterEdit_BlankNamesStopTheCount: "moved to \"PLC1\"/\"COUNTER_B\" the counter is"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_UpdateCounter`
+- test: `TestReportingPoints_UpdateCounter` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_UpdateCounter$'` · `shingo-edge/store/store_test.go:472` · tags `none`
+- code: STALE (the counted read is one write for both kinds (UpdateLineCounterRead))
+- assertion map: the read written and the lost write reported → TestProductionCounter_TheCountedReadStampsTheLastPart, TestPoll_RepointMidPassKeepsTheSeed (plc)
+- mutation: every read stamping a part (`UpdateLineCounterRead`), red in TestProductionCounter_TheCountedReadStampsTheLastPart: "after a read with no part"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_SetManaged`
+- test: `TestReportingPoints_SetManaged` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_SetManaged$'` · `shingo-edge/store/store_test.go:492` · tags `none`
+- code: STALE (one setter records publishing for both kinds (SetLineCounterManaged))
+- assertion map: the Edge's own publishing recorded and taken back → TestCounterEdit_PublishingFollowsTheTag (engine), TestStationCounter_ManagedLifecycle (engine)
+- mutation: a save that moves no publishing, red in TestCounterEdit_PublishingFollowsTheTag: "the save on \"MES_Other.Prod_Counter_01\" told WarLink []"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_ListPolledAndLookups`
+- test: `TestReportingPoints_ListPolledAndLookups` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_ListPolledAndLookups$'` · `shingo-edge/store/store_test.go:511` · tags `none`
+- code: STALE (the poll has one list of both kinds, off the process's switch and running style)
+- assertion map: what is polled, and in which order → TestProductionCounter_WhatThePollReads; the lookup by tag → TestStationCounterSave_RefusesATagAnotherCounterReads (engine)
+- mutation: the poll's list without the switch (`ListPolledLineCounters`), red in TestProductionCounter_WhatThePollReads: "switched off: the poll reads [2 1], want []"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_LookupMissingReturnsError`
+- test: `TestReportingPoints_LookupMissingReturnsError` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_LookupMissingReturnsError$'` · `shingo-edge/store/store_test.go:545` · tags `none`
+- code: STALE (no lookup by a point's id is left)
+- assertion map: a process with no counter answers nil → TestProductionCounter_WhatThePollReads
+- mutation: the poll's list without the switch (`ListPolledLineCounters`), red in TestProductionCounter_WhatThePollReads: "switched off: the poll reads [2 1], want []"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_TheCountedReadStampsTheLastPart`
+- test: `TestReportingPoints_TheCountedReadStampsTheLastPart` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_TheCountedReadStampsTheLastPart$'` · `shingo-edge/store/idle_rule_clocks_test.go:20` · tags `none`
+- code: STALE (the row is line_counters')
+- assertion map: renamed TestProductionCounter_TheCountedReadStampsTheLastPart (same file), every assertion kept
+- mutation: every read stamping a part (`UpdateLineCounterRead`), red in TestProductionCounter_TheCountedReadStampsTheLastPart: "after a read with no part"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCatalog_OmitsAnEnabledStrayPoint`
+- test: `TestCatalog_OmitsAnEnabledStrayPoint` · pkg `shingoedge/store` · run `-run '^TestCatalog_OmitsAnEnabledStrayPoint$'` · `shingo-edge/store/reporting_points_catalog_test.go:15` · tags `none`
+- code: STALE (a counter is its process's row, so none is a stray, and a tag is one process's (idx_line_counters_tag))
+- assertion map: a second process on the tag is refused → TestProductionCounter_ACreateOnATakenTagIsRefused; the catalog keeps a counter switched off → TestCatalog_KeepsADisabledCounter
+- mutation: a create that does not look for the tag's owner, red in TestProductionCounter_ACreateOnATakenTagIsRefused: "a process made on a taken tag is 0"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCountedReads_TheStyleImpactIsTheSnapshotsOnOneInput`
+- test: `TestCountedReads_TheStyleImpactIsTheSnapshotsOnOneInput` · pkg `shingoedge/store` · run `-run '^TestCountedReads_TheStyleImpactIsTheSnapshotsOnOneInput$'` · `shingo-edge/store/counter_snapshots_test.go:198` · tags `none`
+- code: STALE (a counter names no style, so the impact counts the readings made under the style, not those of the point last left on it)
+- assertion map: renamed TestCountedReads_TheStyleImpactIsTheReadingsMadeUnderIt (same file), its three styles' counts written for what each ran
+- mutation: the impact over every style's readings, red in TestCountedReads_TheStyleImpactIsTheReadingsMadeUnderIt: "style 4: 5 readings, want 0"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCountedReads_ARepointedPointDoesNotAnswerForItsOldProcess`
+- test: `TestCountedReads_ARepointedPointDoesNotAnswerForItsOldProcess` · pkg `shingoedge/store` · run `-run '^TestCountedReads_ARepointedPointDoesNotAnswerForItsOldProcess$'` · `shingo-edge/store/counter_snapshots_test.go:321` · tags `none`
+- code: STALE (a counter stays its process's; what moves is its tag)
+- assertion map: renamed TestCountedReads_ARepointedCounterDoesNotAnswerForItsOldTag (same file), over a move of the tag
+- mutation: a move that keeps the newest counted key, red in TestCountedReads_ARepointedCounterDoesNotAnswerForItsOldTag: "the last count ... after another tag and back"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPoll_OnePointPerProcess`
+- test: `TestPoll_OnePointPerProcess` · pkg `shingoedge/plc` · run `-run '^TestPoll_OnePointPerProcess$'` · `shingo-edge/plc/poll_one_point_test.go:20` · tags `none`
+- code: STALE (a process has one production counter (idx_line_counters_production))
+- assertion map: the second row is refused → TestProductionCounter_ACreateOnATakenTagIsRefused (store)
+- mutation: the baseline without idx_line_counters_production, red in TestProductionCounter_ACreateOnATakenTagIsRefused: "a process took a second production counter"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlip_AdminSwitchCreatesThePointInTheEngine`
+- test: `TestFlip_AdminSwitchCreatesThePointInTheEngine` · pkg `shingoedge/engine` · run `-run '^TestFlip_AdminSwitchCreatesThePointInTheEngine$'` · `shingo-edge/engine/changeover_door_test.go:416` · tags `none`
+- code: STALE (the counter is made with the process, not at its first style)
+- assertion map: renamed TestFlip_AFirstStyleStartsTheCount (same file): the first style publishes the tag and the poll reads it
+- mutation: a first style that publishes nothing (`flipActiveStyle`), red in TestFlip_AFirstStyleStartsTheCount: "after the switch WarLink was told []"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlip_SyncsThePointInsideTheVerb`
+- test: `TestFlip_SyncsThePointInsideTheVerb` · pkg `shingoedge/engine` · run `-run '^TestFlip_SyncsThePointInsideTheVerb$'` · `shingo-edge/engine/changeover_pointer_test.go:119` · tags `none`
+- code: STALE (the flip syncs nothing: the poll reads the process's style)
+- assertion map: renamed TestFlip_TheNextTickIsChargedToTheIncomingStylesCart (same file), what the sync was for
+- mutation: the poll attributing under no style, red in TestFlip_AStrokeAfterTheFlipIsTheIncomingStyles: "the readings are [2 under 0 3 under 0 4 under 0]"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlip_APollBetweenTheFlipAndThePointsSync`
+- test: `TestFlip_APollBetweenTheFlipAndThePointsSync` · pkg `shingoedge/engine` · run `-run '^TestFlip_APollBetweenTheFlipAndThePointsSync$'` · `shingo-edge/engine/counter_kinds_test.go:97` · tags `none`
+- code: STALE (no pass falls between the flip and a sync: there is no sync)
+- assertion map: renamed TestFlip_AStrokeAfterTheFlipIsTheIncomingStyles (same file)
+- mutation: the poll attributing under no style, red in TestFlip_AStrokeAfterTheFlipIsTheIncomingStyles: "the readings are [2 under 0 3 under 0 4 under 0]"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSync_TagEditNeverRepointsTheOrphan`
+- test: `TestSync_TagEditNeverRepointsTheOrphan` · pkg `shingoedge/engine` · run `-run '^TestSync_TagEditNeverRepointsTheOrphan$'` · `shingo-edge/engine/process_counter_edit_test.go:82` · tags `none`
+- code: STALE (a counter is found by its process, not its tag, so no orphan can be taken for it)
+- assertion map: the tag moves and its publishing follows → TestCounterEdit_PublishingFollowsTheTag; the number is kept → TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading (store)
+- mutation: a save that moves no publishing, red in TestCounterEdit_PublishingFollowsTheTag: "the save on \"MES_Other.Prod_Counter_01\" told WarLink []"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSync_BlankCounterDisablesThePoint`
+- test: `TestSync_BlankCounterDisablesThePoint` · pkg `shingoedge/engine` · run `-run '^TestSync_BlankCounterDisablesThePoint$'` · `shingo-edge/engine/process_counter_edit_test.go:117` · tags `none`
+- code: STALE (a counter with no tag is not polled; nothing is switched off)
+- assertion map: renamed TestCounterEdit_BlankNamesStopTheCount (same file)
+- mutation: a move that keeps the old tag's last poll (`RepointLineCounter`), red in TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading and TestCounterEdit_BlankNamesStopTheCount: "moved to \"PLC1\"/\"COUNTER_B\" the counter is"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSync_RecreatedProcessAdoptsTheDeletedProcessesPoint`
+- test: `TestSync_RecreatedProcessAdoptsTheDeletedProcessesPoint` · pkg `shingoedge/engine` · run `-run '^TestSync_RecreatedProcessAdoptsTheDeletedProcessesPoint$'` · `shingo-edge/engine/process_counter_edit_test.go:132` · tags `none`
+- code: STALE (a process made again on a deleted one's tag has a counter and a number of its own, and seeds)
+- assertion map: the tag is free and the counter new → TestProductionCounter_ACreateOnATakenTagIsRefused (store)
+- mutation: a create that does not look for the tag's owner, red in TestProductionCounter_ACreateOnATakenTagIsRefused: "a process made on a taken tag is 0"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCounterSeed_StyleRepointOnTheSameTagKeepsCounting`
+- test: `TestCounterSeed_StyleRepointOnTheSameTagKeepsCounting` · pkg `shingoedge/engine` · run `-run '^TestCounterSeed_StyleRepointOnTheSameTagKeepsCounting$'` · `shingo-edge/engine/warlink_counter_seed_test.go:56` · tags `none`
+- code: STALE (a style change moves nothing on the counter)
+- assertion map: the count goes on over a style change → TestFlip_TheNextTickIsChargedToTheIncomingStylesCart, TestFlip_StrokesWithNoRunningStyleCountUnderTheNext
+- mutation: the poll attributing under no style, red in TestFlip_AStrokeAfterTheFlipIsTheIncomingStyles: "the readings are [2 under 0 3 under 0 4 under 0]"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCounterSeed_TagChangeSeeds`
+- test: `TestCounterSeed_TagChangeSeeds` · pkg `shingoedge/engine` · run `-run '^TestCounterSeed_TagChangeSeeds$'` · `shingo-edge/engine/warlink_counter_seed_test.go:79` · tags `none`
+- code: STALE (the tag moves on the process's own row)
+- assertion map: the row is unread after a move and one row is left → TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading (store)
+- mutation: a move that keeps the old tag's last poll (`RepointLineCounter`), red in TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading and TestCounterEdit_BlankNamesStopTheCount: "moved to \"PLC1\"/\"COUNTER_B\" the counter is"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row

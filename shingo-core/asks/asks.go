@@ -1,11 +1,9 @@
 // Package asks is Core's half of the ask pair (protocol/ask.go): it takes an
-// Edge's edge.ask, routes it by kind to the door body that answers it, and
-// sends the answer back on Core's outbox as a reply to the ask.
-//
-// The door bodies are the retired HTTP doors' own, extracted wire-free
-// (www.Doors); this package knows nothing of any door. The composition root registers each kind's body
-// (cmd/shingocore), and a census there fences the list against
-// protocol.AskKinds.
+// Edge's edge.ask, routes it by kind to the door body that answers it (www.Doors,
+// registered by cmd/shingocore; a census there fences the list against
+// protocol.AskKinds), and sends the answer back on Core's outbox as a reply.
+// A door answers taken (200), refused (400, 404, 409: what stands there or what
+// was asked says no) or could not (CouldNot, 500: Core failed, a read included).
 //
 // Three things an ask needs that a door does not:
 //   - an expired ask is answered, not dropped (AnswerExpired): the ingestor
@@ -13,29 +11,59 @@
 //     ends with "nothing was done";
 //   - a kind whose repeat must not act twice (Replay) is answered, on a
 //     repeat of the same envelope, by re-sending the first answer: the ask's
-//     inbox row records its answer's outbox row (store.RecordInboundReply);
-//   - the answer carries Core's current bins rows for the nodes the act
-//     touched (Result.Rows), which the Edge writes into its table first.
+//     inbox row records its answer's outbox row (store.RecordInboundReply). A
+//     repeat with no answer recorded or kept is acted on again (replayed);
+//   - a "no" at a node, and a home clear's answer, carry Core's current bins
+//     rows for it (Result.Rows), which the Edge writes into its table first.
 package asks
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
 	"sync"
 
 	"shingo/protocol"
+
+	"shingocore/internal/fault"
 )
 
 // Result is a door's answer, in the door's own terms: its status (the HTTP
 // status the door answers with), the sentence a person reads when it is not
-// OK, its response body, and the rows for the nodes it touched.
+// OK, its response body, and the rows it brings for the nodes it names.
 type Result struct {
 	Status   int
 	Sentence string
 	Body     any
 	Rows     []protocol.NodeBinsRow
+	// Err is what failed, on a CouldNot; nil on a yes and on a refusal. It goes
+	// to the log (Handle) and whoever runs the door, never on the wire.
+	// PIN: TestHandle_ACouldNotSaysWhatAndLogsWhy
+	Err error
+}
+
+// CouldNot is the answer of a door Core failed in, a read or a write of its own:
+// what Core could not do, and that a person may press again. Nothing is known to
+// have been done, and err is not in the sentence.
+func CouldNot(what string, err error) Result {
+	return Result{Status: protocol.AnswerFailed, Sentence: "Core could not " + what + ". Press again.", Err: err}
+}
+
+// Answer is res as the wire carries it, to an ask or an act of kind. An error is
+// its body's, which the answer is then without.
+func (res Result) Answer(kind string) (*protocol.EdgeAnswer, error) {
+	a := &protocol.EdgeAnswer{Kind: kind, Status: res.Status, Sentence: res.Sentence, Rows: res.Rows}
+	if res.Body == nil {
+		return a, nil
+	}
+	b, err := json.Marshal(res.Body)
+	if err != nil {
+		return a, fmt.Errorf("encode the answer to %s: %w", kind, err)
+	}
+	a.Body = b
+	return a, nil
 }
 
 // Door answers one kind. station is the asking Edge's (the envelope's source,
@@ -110,15 +138,16 @@ func (s *Server) Handle(env *protocol.Envelope, ask *protocol.EdgeAsk) {
 			return
 		}
 	}
-	res := door(env.Src.Station, ask.Body)
-	answer := &protocol.EdgeAnswer{Kind: ask.Kind, Status: res.Status, Sentence: res.Sentence, Rows: res.Rows}
-	if res.Body != nil {
-		b, err := json.Marshal(res.Body)
-		if err != nil {
-			log.Printf("asks: encode %s answer for %s: %v", ask.Kind, env.Src.Station, err)
-		} else {
-			answer.Body = b
+	res := Run(func() Result { return door(env.Src.Station, ask.Body) })
+	if res.Err != nil {
+		log.Printf("asks: %s ask %s from %s: %s: %v", ask.Kind, env.ID, env.Src.Station, res.Sentence, res.Err)
+		if p := (*fault.Panic)(nil); errors.As(res.Err, &p) {
+			log.Printf("asks: %s", p.Stack)
 		}
+	}
+	answer, err := res.Answer(ask.Kind)
+	if err != nil {
+		log.Printf("asks: for %s: %v", env.Src.Station, err)
 	}
 	id, ok := s.send(env, ask.Kind, answer)
 	if ok && replay {
@@ -126,6 +155,20 @@ func (s *Server) Handle(env *protocol.Envelope, ask *protocol.EdgeAsk) {
 			log.Printf("asks: record the answer to %s ask %s: %v — a repeat will be acted on again (the door refuses a repeat it can tell)", ask.Kind, env.ID, err)
 		}
 	}
+}
+
+// Run is a door's answer, door being its call. A door that panics could not
+// finish: the station is told, where the message reader's own recover would
+// leave it waiting. The door's transaction, if it had one, rolls back as the
+// panic passes.
+// PIN: TestHandle_ADoorThatPanicsIsAnswered
+func Run(door func() Result) (res Result) {
+	defer func() {
+		if p := fault.Recovered(recover()); p != nil {
+			res = CouldNot("finish this", p)
+		}
+	}()
+	return door()
 }
 
 // replayed takes a replay kind's inbox row. true when this envelope was seen

@@ -44,7 +44,7 @@ func TestRequestEmptyBin_ABinOnItsWayRefuses(t *testing.T) {
 	testutil.MustNoErr(t, err, "prior order")
 	testutil.MustNoErr(t, eng.db.UpdateOrderStatus(prior.ID, string(protocol.StatusQueued)), "Core has taken it")
 
-	_, err = eng.RequestEmptyBin(nodeID, ksPart)
+	_, err = eng.RequestEmptyBin(nodeID, ksPart, nil)
 	if err == nil || !strings.Contains(err.Error(), "already bringing a bin") {
 		t.Fatalf("empty-bin request = %v, want the refusal that a bin is on its way", err)
 	}
@@ -62,7 +62,7 @@ func TestRequestEmptyBin_KeepStagedSpotIsRefilled(t *testing.T) {
 	eng, _, nodeID, _ := seedCell(t, protocol.ClaimRoleProduce, protocol.SwapModeSingleRobot, true,
 		map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksSpot: {Occupied: true}})
 
-	_, err := eng.RequestEmptyBin(nodeID, ksPart)
+	_, err := eng.RequestEmptyBin(nodeID, ksPart, nil)
 	testutil.MustNoErr(t, err, "empty-bin request")
 
 	legs, plain := liveLineRows(t, eng, nodeID)
@@ -86,7 +86,7 @@ func TestRequestEmptyBin_BlockedForOutgoingStyleDuringChangeover(t *testing.T) {
 	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 
-	_, err = eng.RequestEmptyBin(nodeID, "WIDGET-A")
+	_, err = eng.RequestEmptyBin(nodeID, "WIDGET-A", nil)
 	var armed *ChangeoverArmedError
 	if !errors.As(err, &armed) {
 		t.Fatalf("empty-bin request = %v, want the armed-changeover refusal", err)
@@ -103,7 +103,7 @@ func TestRequestEmptyBin_SwapModeNeedsNoPayloadCode(t *testing.T) {
 	eng, _, nodeID, _ := seedCell(t, protocol.ClaimRoleProduce, protocol.SwapModeSingleRobot, false,
 		map[string]protocol.NodeBinInfo{ksLine: {}})
 
-	_, err := eng.RequestEmptyBin(nodeID, "")
+	_, err := eng.RequestEmptyBin(nodeID, "", nil)
 	testutil.MustNoErr(t, err, "empty-bin request with no payload code")
 	if legs, _ := liveLineRows(t, eng, nodeID); len(legs) != 1 || legs[0].PayloadCode != ksPart {
 		t.Fatalf("swap legs %+v, want the one for the claim's part %s", legs, ksPart)
@@ -123,7 +123,7 @@ func TestRequestEmptyBin_AModeOutsideTheConfigurableSetIsRefused(t *testing.T) {
 		_, err := db.Exec(`UPDATE style_node_claims SET swap_mode = ? WHERE id = ?`, mode, claimID)
 		testutil.MustNoErr(t, err, "store a retired mode")
 
-		_, err = eng.RequestEmptyBin(nodeID, "WIDGET-A")
+		_, err = eng.RequestEmptyBin(nodeID, "WIDGET-A", nil)
 		if err == nil || !strings.Contains(err.Error(), "no request") {
 			t.Errorf("mode %q: empty-bin request = %v, want the refusal", mode, err)
 		}
@@ -157,7 +157,7 @@ func TestRequestEmptyBin_LoaderPullsFromItsInboundSource(t *testing.T) {
 			info.InboundSource = tc.inbound
 			seedCoreLoader(t, eng, info)
 
-			order, err := eng.RequestEmptyBin(nodeID, "P1")
+			order, err := eng.RequestEmptyBin(nodeID, "P1", nil)
 			testutil.MustNoErr(t, err, "request empty")
 			if !order.RetrieveEmpty || order.OrderType != orders.TypeRetrieve {
 				t.Fatalf("order = %s retrieve_empty=%v, want a retrieve of an empty", order.OrderType, order.RetrieveEmpty)

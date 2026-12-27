@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -10,9 +11,12 @@ import (
 	"shingoedge/domain"
 	"shingoedge/orders"
 	ordertestutil "shingoedge/orders/testutil"
+	"shingoedge/plc"
 	"shingoedge/service"
 	"shingoedge/store"
+	"shingoedge/store/counters"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // seedProduceNode creates a process, process node, style, claim, and runtime
@@ -65,6 +69,19 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 	testutil.MustNoErr(t, seatClaimCount(db, nodeID, &cID, 50), "set runtime")
 
 	return processID, nodeID, styleID, claimID
+}
+
+// countStrokes counts a counter's strokes as the poll does (countRead), with no
+// row of the counter's own to write: a test of what strokes do names the
+// process, the style and how many. No Kind is today's part.
+func countStrokes(e *Engine, d CounterDeltaEvent) {
+	if d.Kind == "" {
+		d.Kind = plc.TickToday
+	}
+	e.countRead(plc.CountedRead{PointID: d.ReportingPointID, CounterID: d.CounterID, ProcessID: d.ProcessID,
+		Tags: []plc.TagRead{{Value: d.NewCount, Delta: d.Delta}}, Delta: d.Delta, Anomaly: d.Anomaly,
+		ID: plc.TickIdentity{StyleID: d.StyleID, CATID: d.CATID, Kind: d.Kind}, At: time.Now(),
+		Write: func(counters.DBTX, stationlog.Ref) (bool, error) { return true, nil }})
 }
 
 // testEngine creates a minimal Engine with a real order manager backed by the

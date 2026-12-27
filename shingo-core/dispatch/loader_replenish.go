@@ -1,6 +1,8 @@
 package dispatch
 
 import (
+	"cmp"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -35,10 +37,11 @@ const (
 	// reading (BinsToReachThreshold); subtracts the demand episode's live
 	// orders; refused at an operator-driven loader.
 	ReplenishByThreshold ReplenishOrigin = "threshold"
-	// ReplenishByOperator: a person asked for Want carriers. Sized as asked. An
-	// ask for empties subtracts the asking episode's live orders; one for fulls
-	// does not, as an unloader's windows do not wait for each other: what stands
-	// at or is coming to a window keeps that window alone (byWindow).
+	// ReplenishByOperator: a person asked for Want carriers. Sized as asked, and
+	// limited by the windows and not by the demand: what stands at or is coming
+	// to a window keeps that window alone (plan.LoaderWindows), and the demand's
+	// orders at the others are not subtracted.
+	// PIN: TestScenario_LoaderWindow_ABinForEachWindow
 	ReplenishByOperator ReplenishOrigin = "operator"
 	// ReplenishBySideCycle: a release offered an unloader its parts (the side
 	// cycle's full-in; ReplenishRequest.Payloads, decided in order). Sized as asked
@@ -107,14 +110,11 @@ type ReplenishRequest struct {
 	// carriers ordered to the loader since are subtracted (subtracted). Nil
 	// subtracts none of them.
 	Seen *protocol.LoaderSeen
-}
-
-// byWindow reports whether req is a person's ask for fulls, which counts what
-// stands at or is coming to each window it could go to (plan.LoaderWindows) and
-// nothing at the others.
-// PIN: TestScenario_LoaderWindow_AFullForEachWindow
-func (r ReplenishRequest) byWindow() bool {
-	return r.Origin == ReplenishByOperator && r.OrderType == OrderTypeRetrieve
+	// Act, on the operator origin, is the act the person's request came as, ""
+	// for an ask. Its orders are named after it, and those an earlier try of it
+	// made are its own: Created has them, and only the rest are ordered.
+	// PIN: TestWindowActs_ARequest (www)
+	Act string
 }
 
 // ReplenishResult is what happened, in enough detail to explain a quiet run.
@@ -135,9 +135,13 @@ type ReplenishResult struct {
 	// Skipped explains a run that created nothing for a reason that is not
 	// per-window: at threshold, no capacity figure, loader serves no such
 	// payload. Empty when the per-window detail in HeldBy is the whole story,
-	// but for a person's ask for fulls, whose windows it names in words
-	// (heldWords).
+	// but for a person's ask, whose windows it names in words (heldWords).
 	Skipped string
+	// Unread is the read that failed behind Skipped or a held window, nil where
+	// Core read what it decided on. An ask that made nothing for want of it is
+	// Core's failure, not an answer about the loader.
+	// PIN: TestDoors_AFaultIsNeverARefusal (www)
+	Unread error
 	// Parts is a side-cycle ask's outcome per part, in the order asked; Created
 	// is every part's orders together. Nil for the other origins.
 	Parts []ReplenishPart
@@ -231,32 +235,27 @@ func (d *Dispatcher) episodeOutstanding(originID string) (int, error) {
 }
 
 // subtracted is what an ask subtracts from its want, by origin, or why it
-// orders nothing at all. The threshold and operator origins subtract the
-// episode's live orders (episodeOutstanding), and a person's request what was
-// ordered since it was pressed, if that is more (orderedSince): that alone for
-// fulls (byWindow), so nothing is read of the episode. The side cycle
-// has no episode, so it asks the loader in one statement (ReadPartAtLoader):
+// orders nothing at all. The threshold origin subtracts the episode's live
+// orders (episodeOutstanding), and a person's request what was ordered since it
+// was pressed (orderedSince) and nothing of the episode. The side cycle has no
+// episode, so it asks the loader in one statement (ReadPartAtLoader):
 // the part's live orders of this intent across the loader's windows are
 // subtracted, and a bin of the part standing on a target window stops the ask,
 // as the Edge's unloaderPullsCovered does. Every read fails closed: what cannot
-// be read as coming is not created again.
+// be read as coming is not created again, and the read is the error.
 // PIN: TestConsumeVectors_Core, TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate
-func (d *Dispatcher) subtracted(req ReplenishRequest, cfg LoaderReplenishConfig, in loaders.DeliveryTargetsInput, intent string) (int, string) {
-	if req.byWindow() {
+func (d *Dispatcher) subtracted(req ReplenishRequest, cfg LoaderReplenishConfig, in loaders.DeliveryTargetsInput, intent string) (int, string, error) {
+	switch req.Origin {
+	case ReplenishByOperator:
 		return d.orderedSince(req, in)
-	}
-	if req.Origin != ReplenishBySideCycle {
+	case ReplenishByThreshold:
 		n, err := d.episodeOutstanding(req.OriginID)
 		if err != nil {
 			d.dbg("loader_replenish loader=%d payload=%s: read outstanding for origin %s: %v",
 				req.LoaderID, req.PayloadCode, req.OriginID, err)
-			return 0, "could not read what this demand already ordered; not adding to it"
+			return 0, "could not read what this demand already ordered; not adding to it", err
 		}
-		since, why := d.orderedSince(req, in)
-		if n >= req.Want && why != "" {
-			why = "" // the demand's own sentence says it
-		}
-		return max(n, since), why
+		return n, "", nil
 	}
 	windows := make([]string, 0, len(cfg.Homes))
 	for _, h := range cfg.Homes {
@@ -272,23 +271,23 @@ func (d *Dispatcher) subtracted(req ReplenishRequest, cfg LoaderReplenishConfig,
 	part, err := d.db.ReadPartAtLoader(windows, names, req.PayloadCode, intent)
 	if err != nil {
 		d.dbg("loader_replenish loader=%d payload=%s: read the part at the loader: %v", req.LoaderID, req.PayloadCode, err)
-		return 0, "could not read what is already coming for this part; not adding to it"
+		return 0, "could not read what is already coming for this part; not adding to it", err
 	}
 	for _, n := range names {
 		if part.Standing[n] {
-			return 0, fmt.Sprintf("a full of %s already stands at %s; nothing more until it is cleared", req.PayloadCode, n)
+			return 0, fmt.Sprintf("a full of %s already stands at %s; nothing more until it is cleared", req.PayloadCode, n), nil
 		}
 	}
-	return part.Live, ""
+	return part.Live, "", nil
 }
 
 // orderedSince is how many carriers were ordered for the station to req's
-// windows since a person pressed req, less those its earlier requests asked for,
-// and why req orders none when that is all it wants. A request that says nothing
+// windows since a person pressed req, and why req orders none when that is all it
+// wants. A request that says nothing
 // of what was seen is not late, or is an older station's: none.
-func (d *Dispatcher) orderedSince(req ReplenishRequest, in loaders.DeliveryTargetsInput) (int, string) {
-	if req.Origin != ReplenishByOperator || req.Seen == nil {
-		return 0, ""
+func (d *Dispatcher) orderedSince(req ReplenishRequest, in loaders.DeliveryTargetsInput) (int, string, error) {
+	if req.Seen == nil {
+		return 0, "", nil
 	}
 	carrier, part := "an empty", ""
 	if req.OrderType == OrderTypeRetrieve {
@@ -302,13 +301,12 @@ func (d *Dispatcher) orderedSince(req ReplenishRequest, in loaders.DeliveryTarge
 	at, err := d.db.CarriersOrderedSince(names, req.OrderType, part, req.StationID, *req.Seen)
 	if err != nil {
 		d.dbg("loader_replenish loader=%d payload=%s: read what was ordered since the press: %v", req.LoaderID, req.PayloadCode, err)
-		return 0, "could not read what was ordered since this was pressed; not adding to it"
+		return 0, "could not read what was ordered since this was pressed; not adding to it", err
 	}
-	n := max(0, len(at)-req.Seen.Ahead)
-	if n < req.Want {
-		return n, ""
+	if len(at) < req.Want {
+		return len(at), "", nil
 	}
-	return n, fmt.Sprintf("%s was ordered to %s after this was pressed; press again for another", carrier, strings.Join(at, ", "))
+	return len(at), fmt.Sprintf("%s was ordered to %s after this was pressed; press again for another", carrier, strings.Join(at, ", ")), nil
 }
 
 // outstandingOwner names whose live orders an origin subtracted, for the
@@ -406,19 +404,20 @@ func (d *Dispatcher) ReplenishLoader(req ReplenishRequest, cfg LoaderReplenishCo
 	// One decision at a time per loader: what is coming is read, the windows
 	// chosen and the orders inserted under the loader's lock, so a second ask
 	// reads the first one's orders (TestPortedBudget_OneDecisionAtATimePerLoader).
-	// The acquires run after the lock is let go: each takes the scan lock and may
-	// dispatch, and the next decision counts the rows, sourced or not.
-	mu := d.loaderLock(req.LoaderID)
-	mu.Lock()
-	var err error
-	if req.Origin == ReplenishBySideCycle {
-		err = d.replenishPartsLocked(req, cfg, intent, want, &res)
-	} else {
-		err = d.replenishLocked(req, cfg, intent, want, &res)
-	}
-	mu.Unlock()
+	// The acquires run after the lock is let go, by a panic too: each takes the
+	// scan lock and may dispatch, and the next decision counts the rows.
+	// PIN: TestReplenishLoader_APanicLetsTheLoaderGo
+	err := func() error {
+		mu := d.loaderLock(req.LoaderID)
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Origin == ReplenishBySideCycle {
+			return d.replenishPartsLocked(req, cfg, intent, want, &res)
+		}
+		return d.replenishLocked(req, cfg, intent, want, &res)
+	}()
 	for _, o := range res.Created {
-		d.acquireCoreAsk(o)
+		d.AcquireStanding(o.ID)
 	}
 	return res, err
 }
@@ -472,6 +471,9 @@ func (d *Dispatcher) replenishPartsLocked(req ReplenishRequest, cfg LoaderReplen
 		err := d.replenishLocked(one, cfg, intent, want, &part)
 		res.Parts = append(res.Parts, ReplenishPart{PayloadCode: p, Created: part.Created, HeldBy: part.HeldBy, Skipped: part.Skipped})
 		res.Created = append(res.Created, part.Created...)
+		if part.Unread != nil {
+			res.Unread = part.Unread
+		}
 		if err != nil {
 			return err
 		}
@@ -502,11 +504,28 @@ func (d *Dispatcher) replenishPartsLocked(req ReplenishRequest, cfg LoaderReplen
 func (d *Dispatcher) replenishLocked(req ReplenishRequest, cfg LoaderReplenishConfig, intent string, want int, res *ReplenishResult) error {
 	in := deliveryInput(req, cfg)
 
+	if req.Act != "" {
+		made, err := d.db.OrdersMadeForAct(coreAskPrefix(intent), req.Act, want)
+		if err != nil {
+			res.Skipped, res.Unread = "could not read what was ordered for this press; not adding to it", err
+			return nil
+		}
+		// Core may have stopped before it sent the station one it had made.
+		for _, o := range made {
+			d.projectCoreAsk(o)
+		}
+		res.Created = append(res.Created, made...)
+		if want -= len(made); want == 0 {
+			return nil
+		}
+		req.Want = want
+	}
+
 	// What is already coming, subtracted from what this ask is about to ask for:
 	// each origin's own question (subtracted).
-	outstanding, skip := d.subtracted(req, cfg, in, intent)
+	outstanding, skip, unread := d.subtracted(req, cfg, in, intent)
 	if skip != "" {
-		res.Skipped = skip
+		res.Skipped, res.Unread = skip, unread
 		return nil
 	}
 	if remaining := want - outstanding; remaining < want {
@@ -541,11 +560,12 @@ func (d *Dispatcher) replenishLocked(req ReplenishRequest, cfg LoaderReplenishCo
 	}
 	res.HeldBy = w.HeldBy
 	for node, err := range w.ReadErrs {
-		d.dbg("loader_replenish loader=%d payload=%s window=%s: count live carrier requests: %v",
+		d.dbg("loader_replenish loader=%d payload=%s window=%s: could not be read: %v",
 			req.LoaderID, req.PayloadCode, node, err)
+		res.Unread = fmt.Errorf("read window %s: %w", node, err)
 	}
 	for _, t := range w.Chosen {
-		order, err := d.admitReplenishOrder(req, t, intent)
+		order, err := d.admitReplenishOrder(req, t, intent, len(res.Created)+1)
 		if errors.Is(err, ErrWindowTaken) {
 			// A WINDOW LOST SINCE THE CHOICE READ IT FREE is no order (the ask
 			// holds its window from its issue, and the issue was refused with
@@ -563,7 +583,7 @@ func (d *Dispatcher) replenishLocked(req ReplenishRequest, cfg LoaderReplenishCo
 		}
 		res.Created = append(res.Created, order)
 	}
-	if req.byWindow() && len(res.Created) == 0 {
+	if req.Origin == ReplenishByOperator && len(res.Created) == 0 {
 		res.Skipped = heldWords(res.HeldBy)
 	}
 
@@ -577,7 +597,7 @@ func (d *Dispatcher) replenishLocked(req ReplenishRequest, cfg LoaderReplenishCo
 	return nil
 }
 
-// heldWords says why no window could take the full a person asked for: what
+// heldWords says why no window could take the bin a person asked for: what
 // stands at or is coming to each.
 func heldWords(held map[string]string) string {
 	words := make([]string, 0, len(held))
@@ -597,14 +617,16 @@ func heldWords(held map[string]string) string {
 // admitReplenishOrder builds and admits one carrier pull through
 // AdmitCoreAsk, the admission body wire-originated orders go through, so a
 // Core-originated order gets the same reference checks, synthetic-destination
-// resolution and insert rather than a second writer.
-func (d *Dispatcher) admitReplenishOrder(req ReplenishRequest, t loaders.Target, intent string) (*orders.Order, error) {
-	prefix := "core-l1-"
-	if intent == SourceIntentFull {
-		prefix = "core-u1-"
+// resolution and insert rather than a second writer. n is which of the ask's
+// orders it is, from 1.
+func (d *Dispatcher) admitReplenishOrder(req ReplenishRequest, t loaders.Target, intent string, n int) (*orders.Order, error) {
+	prefix, name := coreAskPrefix(intent), ""
+	if req.Act != "" {
+		name = orders.ActOrderUUID(prefix, req.Act, n)
 	}
 	order, err := d.AdmitCoreAsk(CoreAskSpec{
 		UUIDPrefix:      prefix,
+		UUID:            name,
 		OrderType:       req.OrderType,
 		StationID:       req.StationID,
 		SourceNode:      req.SourceNode,
@@ -620,6 +642,29 @@ func (d *Dispatcher) admitReplenishOrder(req ReplenishRequest, t loaders.Target,
 	return order, nil
 }
 
+// coreAskPrefix marks a loader ask's orders (CoreAskSpec.UUIDPrefix), an empty's
+// or a full's.
+func coreAskPrefix(intent string) string {
+	if intent == SourceIntentFull {
+		return "core-u1-"
+	}
+	return "core-l1-"
+}
+
+// CloseRequest commits what closes a person's request for carriers. Each of its
+// orders had a transaction of its own, so there is none of theirs to close it in.
+func (d *Dispatcher) CloseRequest(close func(*sql.Tx) error) error {
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
+	if err := close(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // CoreAskSpec is one Core-authored carrier pull: what differs between the two
 // things Core asks for on its own initiative, the loader replenishment loop (a
 // loader's empties, an unloader's fulls) and the kanban level keeper (empties).
@@ -629,8 +674,10 @@ type CoreAskSpec struct {
 	// UUIDPrefix marks where the order came from, readably, without a join.
 	// Edge-authored UUIDs are bare; Core's say so at a glance and in a log line.
 	// "core-l1-" is the loader loop's empty, "core-u1-" its full (a release's
-	// full-in), "core-mnt-" the level keeper.
+	// full-in), "core-mnt-" the level keeper. A new uuid follows it.
 	UUIDPrefix string
+	// UUID, where set, is the order's whole uuid instead (orders.ActOrderUUID).
+	UUID string
 	// OrderType is the pull: OrderTypeRetrieveEmpty or OrderTypeRetrieve. The
 	// order's type, its sourcing intent, its received event and its projection
 	// derive from it. Stated: a spec without one is refused.
@@ -677,7 +724,7 @@ func (d *Dispatcher) AdmitCoreAsk(spec CoreAskSpec) (*orders.Order, error) {
 		return nil, fmt.Errorf("a Core ask is an empty or a full pull, not %q", spec.OrderType)
 	}
 	order := &orders.Order{
-		EdgeUUID:     spec.UUIDPrefix + uuid.New().String(),
+		EdgeUUID:     cmp.Or(spec.UUID, spec.UUIDPrefix+uuid.New().String()),
 		StationUID:   spec.StationID,
 		OrderType:    spec.OrderType,
 		Status:       StatusPending,
@@ -741,31 +788,18 @@ func (d *Dispatcher) AdmitCoreAsk(spec CoreAskSpec) (*orders.Order, error) {
 	// Core's own values, so a watched window shows the ask inbound while it
 	// queues. PIN: TestPinCoreAsk_TheAskIsReceivedAtBirth
 	d.emitter.EmitOrderReceived(order.ID, order.EdgeUUID, order.Requester(), spec.OrderType, spec.PayloadCode, order.DeliveryNode)
-	// Projected, because nobody on the Edge asked for this order. An empty is
-	// projected generic (the part is Core's bookkeeping until the loader fills
-	// it); a full carries its part, as the Edge's own full-in row does.
-	projected := *order
-	if SourcesEmpty(intent) {
-		projected.PayloadCode = ""
-	}
-	d.lifecycle.projectOrder(&projected)
+	d.projectCoreAsk(order)
 	return order, nil
 }
 
-// AcquireCoreAsk asks for an admitted Core ask's whole hand, once: it
-// dispatches, or parks with its cause and its station is told. It is apart
-// from AdmitCoreAsk so the loader loop, acquiring per window, can tell the
-// admit's failure from the acquire's.
-func (d *Dispatcher) AcquireCoreAsk(order *orders.Order) {
-	d.acquireCoreAsk(order)
-}
-
-// acquireCoreAsk is AcquireCoreAsk. The ask's row is whole at its issue (no apply
-// follows the INSERT), so it needs no door: the acquire takes the scan lock
-// itself (door.go). A dispatcher with no scanner leaves the ask pending.
-func (d *Dispatcher) acquireCoreAsk(order *orders.Order) {
-	if d.acquirer == nil {
-		return
+// projectCoreAsk sends a Core ask's row to its station, because nobody on the
+// Edge asked for this order. An empty is projected generic (the part is Core's
+// bookkeeping until the loader fills it); a full carries its part, as the Edge's
+// own full-in row does.
+func (d *Dispatcher) projectCoreAsk(order *orders.Order) {
+	projected := *order
+	if SourcesEmpty(order.SourceIntent) {
+		projected.PayloadCode = ""
 	}
-	d.acquirer.AcquireOne(order.ID)
+	d.lifecycle.projectOrder(&projected)
 }

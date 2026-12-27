@@ -9,8 +9,8 @@ import (
 )
 
 // panicEmitter wraps mockEmitter to panic on EmitCounterReadError, the
-// path pollReportingPoint takes when ReadTag fails. Used to verify
-// pollReportingPointSafe recovers a panic in the per-RP poll body.
+// path pollCounter takes when ReadTag fails. Used to verify pollCounterSafe
+// recovers a panic in one counter's poll body.
 type panicEmitter struct {
 	mockEmitter
 	tripped atomic.Bool
@@ -21,10 +21,10 @@ func (p *panicEmitter) EmitCounterReadError(rpID int64, plcName, tagName, errMsg
 	panic("simulated downstream emit panic")
 }
 
-// TestPollReportingPointSafe_RecoversFromPanic: a panic in one reporting
-// point's poll body does not kill the polling goroutine (pollReportingPointSafe
-// recovers it), so one bad point cannot stop counting for the whole edge.
-func TestPollReportingPointSafe_RecoversFromPanic(t *testing.T) {
+// TestPollCounterSafe_RecoversFromPanic: a panic in one counter's poll body
+// does not kill the polling goroutine (pollCounterSafe recovers it), so one bad
+// counter cannot stop counting for the whole edge.
+func TestPollCounterSafe_RecoversFromPanic(t *testing.T) {
 	t.Parallel()
 	cfg := config.Defaults()
 	emitter := &panicEmitter{}
@@ -39,17 +39,18 @@ func TestPollReportingPointSafe_RecoversFromPanic(t *testing.T) {
 		Values: map[string]TagValue{},
 	}
 
-	rp := counters.ReportingPoint{
+	made := counters.LineCounter{
 		ID:      1,
+		Point:   1,
 		PLCName: "logix_test",
 		TagName: "Missing_Tag",
 	}
 
 	// Without the recover this call would propagate the panic out of the
 	// polling goroutine and silently kill the loop.
-	mgr.pollReportingPointSafe(rp)
+	mgr.pollCounterSafe(made)
 
 	if !emitter.tripped.Load() {
-		t.Fatal("expected panicEmitter to trip; pollReportingPoint did not reach EmitCounterReadError")
+		t.Fatal("expected panicEmitter to trip; pollCounter did not reach EmitCounterReadError")
 	}
 }

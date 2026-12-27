@@ -7,16 +7,16 @@ import (
 	"shingoedge/store/counters"
 )
 
-// BuildCellCatalog groups an edge's reporting points by PLCName into the cell
-// catalog the edge sends on registration. Each distinct PLC becomes one
-// cell; the reporting points on that PLC become its process bindings. The
-// catalog describes the plant's wiring, so disabled points are included too —
+// BuildCellCatalog groups an edge's production counters by PLCName into the
+// cell catalog the edge sends on registration. Each distinct PLC becomes one
+// cell; the counters on that PLC become its process bindings. The catalog
+// describes the plant's wiring, so a counter switched off is included too —
 // liveness is a separate signal. Order is deterministic (cell label, then
-// process id) so re-registration with an unchanged point set produces a
+// process id) so re-registration with the same counters produces a
 // byte-identical payload (no spurious upserts on the core side).
-func BuildCellCatalog(points []counters.ReportingPoint) []protocol.CellCatalogEntry {
+func BuildCellCatalog(made []counters.LineCounter) []protocol.CellCatalogEntry {
 	byPLC := map[string][]protocol.CellProcessBinding{}
-	for _, p := range points {
+	for _, p := range made {
 		if p.PLCName == "" {
 			continue
 		}

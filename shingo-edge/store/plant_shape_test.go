@@ -143,13 +143,25 @@ func keptColumns(t *testing.T, path, born string) map[string][]string {
 }
 
 // keptRows is every row of every table in cols, over its columns there, and
-// those tables' AUTOINCREMENT sequences: what v60 keeps of a plant's file.
+// those tables' AUTOINCREMENT sequences: what v60 keeps of a plant's file. The
+// production counters, which v85 puts in the stations' table, are a row of
+// their own under the number the file gives them, before the start and after.
 func keptRows(t *testing.T, path string, cols map[string][]string) map[string]string {
 	t.Helper()
 	db := rawDB(t, path)
 	out := map[string]string{}
+	production := `SELECT id, plc_name, tag_name FROM reporting_points`
+	merged := len(queryLines(t, db, `SELECT name FROM pragma_table_info('line_counters') WHERE name = 'point'`)) > 0
+	if merged {
+		production = `SELECT point, plc_name, tag_name FROM line_counters WHERE point IS NOT NULL`
+	}
+	out["the production counters"] = strings.Join(queryLines(t, db, production+` ORDER BY 1`), "\n")
 	for table, columns := range cols {
-		lines := queryLines(t, db, `SELECT "`+strings.Join(columns, `", "`)+`" FROM "`+table+`"`)
+		q := `SELECT "` + strings.Join(columns, `", "`) + `" FROM "` + table + `"`
+		if table == "line_counters" && merged {
+			q += ` WHERE point IS NULL`
+		}
+		lines := queryLines(t, db, q)
 		slices.Sort(lines)
 		out[table] = strings.Join(lines, "\n")
 		if seq := queryLines(t, db, `SELECT seq FROM sqlite_sequence WHERE name = ?`, table); len(seq) > 0 {
@@ -161,8 +173,8 @@ func keptRows(t *testing.T, path string, cols map[string][]string) map[string]st
 }
 
 // TestPlantShapes_WhatAStartLeaves starts an Edge on each plant's shape: every
-// kept column's rows and every sequence are kept, and the shape is a born
-// database's, by the pragmas (shapeOf).
+// kept column's rows and every sequence are kept, and each production counter's
+// number, and the shape is a born database's, by the pragmas (shapeOf).
 func TestPlantShapes_WhatAStartLeaves(t *testing.T) {
 	t.Parallel()
 	for _, file := range []string{"plant_a_v59.sql", "plant_b_v59.sql"} {
@@ -178,6 +190,11 @@ func TestPlantShapes_WhatAStartLeaves(t *testing.T) {
 			}
 			testutil.MustNoErr(t, db.Close(), "close")
 			after := keptRows(t, path, cols)
+			// v85's rows for the two production counters took the next two ids.
+			if got := after["sequence of line_counters"]; got != "9" {
+				t.Errorf("the counters' sequence after a start is %s, want 9: the file's 7 and the two production counters", got)
+			}
+			after["sequence of line_counters"] = before["sequence of line_counters"]
 			if len(after) != len(before) || len(before) < 60 {
 				t.Errorf("%d tables and sequences after a start, %d before", len(after), len(before))
 			}

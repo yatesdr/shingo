@@ -692,11 +692,11 @@ func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, 
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	for _, tb := range []string{"process_node_runtime_states", "style_node_claims", "process_nodes", "styles", "processes"} {
+	for _, tb := range []string{"process_node_runtime_states", "style_node_claims", "process_nodes", "styles", "line_counters", "processes"} {
 		mustExec(`DELETE FROM ` + tb)
 	}
-	mustExec(`INSERT INTO processes (id, name, active_style_id, counter_plc_name, counter_tag_name, counter_enabled)
-		VALUES (1, 'TABLE', 1, 'PLC', 'CNT', 1)`)
+	mustExec(`INSERT INTO processes (id, name, active_style_id, counter_enabled) VALUES (1, 'TABLE', 1, 1)`)
+	mustExec(`INSERT INTO line_counters (process_id, point, plc_name, tag_name) VALUES (1, 1, 'PLC', 'CNT')`)
 	mustExec(`INSERT INTO styles (id, process_id, name) VALUES (1, 1, 'LEAVE'), (2, 1, 'ENTER')`)
 	nodes := map[string]bool{}
 	for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {

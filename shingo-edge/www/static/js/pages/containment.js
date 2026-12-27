@@ -2,7 +2,7 @@ import { onSSE } from '/static/shared/bus.js';
 import { delegateActions } from '/static/shared/dom.js';
 import { confirm, layerDepth } from '/static/shared/layer.js';
 import { toast } from '/static/shared/notice.js';
-import { postAct } from '/static/js/ask-act.js';
+import { postAct, binSeen } from '/static/js/ask-act.js';
 
 // Quality Containment page: Verify Good releases one verified bin from its
 // containment node to the claim's outbound; Recall walks a contained
@@ -17,7 +17,8 @@ async function verifyContainmentBin(el) {
     if (!node || !binID) return;
     if (!await confirmHolding('Release bin #' + binID + ' from ' + node + ' to the FG drop zone? Only confirm a bin you have verified good.')) return;
     try {
-        var answer = await postAct('/api/containment/release', { node_name: node, bin_id: binID, actor: 'containment-screen' });
+        var answer = await postAct('/api/containment/release',
+            Object.assign(binSeen(el), { node_name: node, actor: 'containment-screen' }));
         // One is out for the bin already: the answer says what it waits on.
         if (answer && answer.pending) {
             toast(answer.notice, 'info');
@@ -65,7 +66,7 @@ async function unholdHeldBin(el) {
     if (!binID) return;
     if (!await confirmHolding('Clear the hold on bin #' + binID + '? It returns to the ordinary flow — use only when the hold is stale or was a mistake.')) return;
     try {
-        var answer = await postAct('/api/containment/unhold', { bin_id: binID });
+        var answer = await postAct('/api/containment/unhold', binSeen(el));
         // A pending answer: sent to Core, not known to be done (ask-act.js). The
         // containment event reloads the page, whose row says so until Core
         // answers.

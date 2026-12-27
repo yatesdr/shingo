@@ -13,7 +13,6 @@ package scenarios
 import (
 	"database/sql"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +25,7 @@ import (
 	corestationlog "shingocore/store/stationlog"
 
 	"shingoedge/store/stationlog"
+	edgeharness "shingoedge/testharness"
 	edgeuop "shingoedge/uop"
 )
 
@@ -44,10 +44,13 @@ type lastCountCell struct {
 // Core, in the cases that are cut off.
 const cutBefore = 10 * time.Minute
 
-func newLastCountCell(t *testing.T) *lastCountCell {
+func newLastCountCell(t *testing.T, edit ...func(*ksrOpts)) *lastCountCell {
 	t.Helper()
-	c := &lastCountCell{ksrCell: newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume,
-		mode: protocol.SwapModeTwoRobot, plain: true, counted: true, mirror: true})}
+	o := ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true, counted: true, mirror: true}
+	for _, f := range edit {
+		f(&o)
+	}
+	c := &lastCountCell{ksrCell: newKsrCell(t, o)}
 	coreDB := c.core.eng.DB()
 	c.edge.Engine.SetInventoryDeltaSink(edgeuop.New(c.edge.DB, "edge.test", c.edge.DB, c.edge.DB))
 	c.side.Data.SetLogCorrectionSender(coremessaging.NewLogCorrectionSender(coreDB,
@@ -99,14 +102,11 @@ func (c *ksrCell) hearsCounts() {
 }
 
 // stampedStrokes is n strokes of the line at at (a time on the station's
-// clock): each its counter's reading, as a poll writes it, and its draw.
+// clock), a second apart.
 func (c *lastCountCell) stampedStrokes(n int, at time.Time) {
 	c.t.Helper()
-	for i := 0; i < n; i++ {
-		_, err := stationlog.Append(c.edge.DB.DB, stationlog.KindReading, stationlog.Reading{Process: c.processID, Point: 1,
-			Style: c.styleA, Delta: 1, At: stationlog.Stamp(at.Add(time.Duration(i) * time.Second))})
-		mustNil(c.t, err, "a reading")
-		tickN(c.ksrCell, c.processID, c.styleA, 1)
+	for i := range n {
+		edgeharness.CountStroke(c.edge.Engine, c.processID, c.styleA, at.Add(time.Duration(i)*time.Second))
 	}
 }
 
@@ -133,7 +133,7 @@ func (c *lastCountCell) countAtCore(n int, at time.Time) {
 }
 
 // countAtTheLine is the operator's count at the station while it cannot reach
-// Core: the press goes out and waits.
+// Core: the press is a row of the station's log, and waits.
 func (c *lastCountCell) countAtTheLine(n int) {
 	c.t.Helper()
 	c.giveUp(fmt.Sprintf("the count of %d with Core out of reach", n), func() error {
@@ -143,42 +143,65 @@ func (c *lastCountCell) countAtTheLine(n int) {
 
 // What waits for the link when it comes back, each held until its turn (arrive).
 const (
-	theLog   = "the log" // the station's pages
-	thePress = "the line's count"
-	theWord  = "Core's word" // of each count made at Core
+	theLog  = "the log"     // the station's pages, a count made at the line among their rows
+	theWord = "Core's word" // of each count made at Core
 )
 
 // arrive brings the link back with what waits for it landing in order, each with
 // all it causes before the next goes: the station's answers, Core's corrections.
 func (c *lastCountCell) arrive(order []string) {
 	c.t.Helper()
-	outboxes := map[string]*sql.DB{thePress: c.edge.DB.DB, theWord: c.core.eng.DB().DB}
-	held := map[string][]int64{}
-	for what, db := range outboxes {
-		rows, err := db.Query(`UPDATE outbox SET sent_at = CURRENT_TIMESTAMP WHERE sent_at IS NULL RETURNING id`)
-		mustNil(c.t, err, "hold "+what)
-		for rows.Next() {
-			var id int64
-			mustNil(c.t, rows.Scan(&id), "hold "+what)
-			held[what] = append(held[what], id)
-		}
-		mustNil(c.t, rows.Close(), "hold "+what)
-		if (held[what] != nil) != slices.Contains(order, what) {
-			c.t.Fatalf("fixture: %d messages held for %s, which lands in %v", len(held[what]), what, order)
-		}
+	if apart := holdBack(c.t, c.edge.DB.DB); apart.ids != nil {
+		c.t.Fatalf("fixture: %d messages wait on the station apart from its log", len(apart.ids))
+	}
+	word := holdBack(c.t, c.core.eng.DB().DB)
+	if word.ids == nil {
+		c.t.Fatal("fixture: Core has no word of its count for the station")
 	}
 	for _, what := range order {
 		if what == theLog {
 			c.settle()
 			continue
 		}
-		for _, id := range held[what] {
-			_, err := outboxes[what].Exec(`UPDATE outbox SET sent_at = NULL WHERE id = $1`, id)
-			mustNil(c.t, err, "let go "+what)
-		}
+		word.letGo(c.t)
 		c.bus.PumpAll()
 	}
 	c.settle()
+}
+
+// heldBack is what holdBack keeps from the bus: rows of one side's outbox.
+type heldBack struct {
+	db  *sql.DB
+	ids []int64
+}
+
+// holdBack keeps what waits unsent on db's outbox from the bus until letGo: the
+// messages of the types named (outbox.msg_type), or every one when none is.
+func holdBack(t *testing.T, db *sql.DB, types ...string) heldBack {
+	t.Helper()
+	h := heldBack{db: db}
+	which := ""
+	if len(types) > 0 {
+		which = ` AND msg_type IN ('` + strings.Join(types, `', '`) + `')`
+	}
+	rows, err := db.Query(`UPDATE outbox SET sent_at = CURRENT_TIMESTAMP WHERE sent_at IS NULL` + which + ` RETURNING id`)
+	mustNil(t, err, "hold messages back")
+	for rows.Next() {
+		var id int64
+		mustNil(t, rows.Scan(&id), "hold messages back")
+		h.ids = append(h.ids, id)
+	}
+	mustNil(t, rows.Err(), "hold messages back")
+	mustNil(t, rows.Close(), "hold messages back")
+	return h
+}
+
+func (h heldBack) letGo(t *testing.T) {
+	t.Helper()
+	for _, id := range h.ids {
+		_, err := h.db.Exec(`UPDATE outbox SET sent_at = NULL WHERE id = $1`, id)
+		mustNil(t, err, "let a message go")
+	}
 }
 
 // wantCount fails unless Core holds the bin at n and the seat shows n.
@@ -198,39 +221,38 @@ func (c *lastCountCell) wantCount(when string, n int, why string) {
 // with strokes going on. A count made at Core stands where its time puts it
 // among the station's strokes: the strokes before it are inside it, and the
 // ones after it come off it. A count pressed at the line before it does not
-// replace it; one pressed after it does. The two agree whatever order the
-// station's log, its count and Core's word land in once the link is back.
-// cost: about 20 s: 16 leaves, each its own Core, Edge and databases: the two counts are made on two sides, and the
+// replace it; one pressed after it does. The two agree whichever of the station's
+// log, the line's count in it, and Core's word lands first once the link is back.
+// cost: about 20 s: 8 leaves, each its own Core, Edge and databases: the two counts are made on two sides, and the
 // number is read on both.
 func TestScenario_LastCount_WinsByWhenItWasMade(t *testing.T) {
 	t.Parallel()
 	const minute = time.Minute
 	for _, tc := range []struct {
-		name    string
-		pressed bool // the line counts too
-		cut     func(c *lastCountCell)
-		want    int
-		why     string
+		name string
+		cut  func(c *lastCountCell)
+		want int
+		why  string
 	}{
-		{"both counts", true, func(c *lastCountCell) {
+		{"both counts", func(c *lastCountCell) {
 			c.stampedStrokes(3, c.base.Add(-5*minute))
 			c.countAtTheLine(35)
 			c.stampedStrokes(2, c.base.Add(minute))
 			c.countAtCore(30, c.base.Add(2*minute))
 			c.stampedStrokes(4, c.base.Add(3*minute))
 		}, 26, "Core's 30 is the last count, and the line used 4 after it"},
-		{"Core's count alone", false, func(c *lastCountCell) {
+		{"Core's count alone", func(c *lastCountCell) {
 			c.stampedStrokes(5, c.base.Add(-5*minute))
 			c.countAtCore(30, c.base)
 			c.stampedStrokes(4, c.base.Add(minute))
 		}, 26, "the 5 used before Core's 30 are inside it, and the line used 4 after it"},
-		{"two counts at Core", false, func(c *lastCountCell) {
+		{"two counts at Core", func(c *lastCountCell) {
 			c.stampedStrokes(5, c.base.Add(-5*minute))
 			c.countAtCore(20, c.base.Add(-2*minute))
 			c.countAtCore(30, c.base)
 			c.stampedStrokes(4, c.base.Add(minute))
 		}, 26, "Core's 30 is the last count, and the line used 4 after it"},
-		{"the other order", true, func(c *lastCountCell) {
+		{"the other order", func(c *lastCountCell) {
 			c.stampedStrokes(3, c.base.Add(-5*minute))
 			c.countAtCore(30, c.base.Add(-3*minute))
 			c.stampedStrokes(2, c.base.Add(-2*minute))
@@ -238,12 +260,7 @@ func TestScenario_LastCount_WinsByWhenItWasMade(t *testing.T) {
 			c.stampedStrokes(4, c.base.Add(minute))
 		}, 31, "the line's 35 is the last count, and the line used 4 after it"},
 	} {
-		orders := [][]string{{theLog, theWord}, {theWord, theLog}}
-		if tc.pressed {
-			orders = [][]string{{theLog, thePress, theWord}, {theLog, theWord, thePress}, {thePress, theLog, theWord},
-				{thePress, theWord, theLog}, {theWord, theLog, thePress}, {theWord, thePress, theLog}}
-		}
-		for _, order := range orders {
+		for _, order := range [][]string{{theLog, theWord}, {theWord, theLog}} {
 			t.Run(tc.name+"/"+strings.Join(order, ", "), func(t *testing.T) {
 				t.Parallel()
 				c := newLastCountCell(t)
@@ -284,17 +301,21 @@ func TestScenario_LastCount_WithTheLinkUpCoresCountStandsAtTheRowItHeld(t *testi
 	}
 }
 
-// TestScenario_LastCount_CoresCountIsLaterThanTheLinesItHolds: with the link up
-// a line's count reaches Core ahead of the station's rows before it. A person's
-// count at Core then is the later of the two, on the bin and on the seat, once
-// the rows have come.
+// TestScenario_LastCount_CoresCountIsLaterThanTheLinesItHolds: a station at
+// v0.24.2 sends the line's count as an ask, which reaches Core ahead of the
+// station's rows before it. A person's count at Core then is the later of the two,
+// on the bin and on the seat, once the rows have come.
 func TestScenario_LastCount_CoresCountIsLaterThanTheLinesItHolds(t *testing.T) {
 	t.Parallel()
 	c := newLastCountCell(t)
+	c.withAnOlderPeer()
 	c.stampedStrokes(3, time.Now()) // still on their way
-	mustNil(t, c.bus.Asking(func() error {
+	c.giveUp("the line's count", func() error {
 		return c.edge.Engine.RecordBinCount(c.nodeID, drawnAt(c.edge.Engine, c.nodeID), 35, "line-counter")
-	}), "the line's count")
+	}, func() bool {
+		c.bus.PumpEdgeOutbox()
+		return c.answersHeld() == 1
+	})
 	c.countAtCore(30, time.Now())
 	c.stampedStrokes(4, time.Now())
 	c.settle()

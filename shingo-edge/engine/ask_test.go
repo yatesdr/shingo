@@ -11,7 +11,6 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/corelink"
-	"shingoedge/internal/askbridge"
 	"shingoedge/service"
 )
 
@@ -21,7 +20,7 @@ func askSent(t *testing.T, e *Engine) (*protocol.Envelope, *protocol.EdgeAsk) {
 	msgs, err := e.db.ListPendingOutbox(100)
 	testutil.MustNoErr(t, err, "list outbox")
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if !askbridge.IsAsk(msgs[i].MsgType) {
+		if msgs[i].MsgType != protocol.SubjectEdgeAsk {
 			continue
 		}
 		var env protocol.Envelope
@@ -240,7 +239,7 @@ func TestAskOrRefuse_ACoreWithoutTheKindIsRefused(t *testing.T) {
 	if got != nil || !errors.Is(err, corelink.ErrCoreOlder) {
 		t.Errorf("a kind Core does not answer: %+v, %v, want ErrCoreOlder", got, err)
 	}
-	if _, _, err := e.askPress(1, protocol.AskBinClear, protocol.BinClearRequest{}); !errors.Is(err, corelink.ErrCoreOlder) {
+	if _, _, err := askPress(e, 1, protocol.AskBinClear, protocol.BinClearRequest{}, nil); !errors.Is(err, corelink.ErrCoreOlder) {
 		t.Errorf("a press: %v, want ErrCoreOlder", err)
 	}
 	msgs, lerr := e.db.ListPendingOutbox(10)

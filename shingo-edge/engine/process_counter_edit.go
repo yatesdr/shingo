@@ -1,6 +1,6 @@
 // process_counter_edit.go — the process's counter and part-identity edit.
 //
-// A process counts on one PLC tag (its reporting point) and reads its part
+// A process counts on one PLC tag (its production counter) and reads its part
 // identity from another (the CATID monitor). The Settings save edits both
 // through EditProcessCounter, which:
 //
@@ -10,10 +10,10 @@
 //   - refuses a counter tag that does not read as an integer (the poll
 //     truncates a REAL's JSON float), asking WarLink before the door's lock;
 //   - under the door's lock, refuses again and writes the process and its
-//     reporting point's rows (syncPointRows), the point seeded at the new
+//     production counter in one transaction, the counter seeded at the new
 //     slot's count when the PLC moved when the slot watch has the slot
 //     leading (beginCatchUp, repoint_catch_up.go);
-//   - after the unlock, moves the point's WarLink publishing, reads the cell
+//   - after the unlock, moves the tag's WarLink publishing, reads the cell
 //     catalog again (CellsChanged: a Core that answers the owned map is sent
 //     it when it moved) and, when the identity tag changed, moves the
 //     identity's publishing and re-primes the monitor's state for the process.
@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"shingoedge/domain"
+	"shingoedge/store/counters"
 	"shingoedge/store/processes"
 )
 
@@ -54,7 +55,7 @@ var integerTagTypes = map[string]bool{
 }
 
 // EditProcessCounter writes a process's counter and part-identity
-// configuration, re-points its reporting point, and re-primes the CATID monitor
+// configuration, moves its WarLink publishing, and re-primes the CATID monitor
 // when the identity tag changed (the file comment has the rules). An edit that
 // changes neither tag nor identity only writes the enabled flag.
 func (e *Engine) EditProcessCounter(processID int64, edit domain.ProcessCounterEdit) error {
@@ -85,23 +86,26 @@ func (e *Engine) EditProcessCounter(processID int64, edit domain.ProcessCounterE
 	if err == nil {
 		err = e.counterEditAllowed(old, edit)
 	}
+	var was *counters.LineCounter
 	if err == nil {
-		err = e.db.SetProcessCounter(processID, edit.PLCName, edit.TagName, edit.Enabled, edit.IdentityTagName, edit.IdentityNone)
+		was, err = e.db.ProductionCounter(processID)
 	}
 	if err != nil {
 		e.cutoverMu.Unlock()
 		return err
 	}
+	// The catch-up holds the new tag from the poll before the counter moves to
+	// it, so no pass seeds it in between.
 	seed := e.beginCatchUp(old, edit)
-	publish, syncErr := e.syncPointRows(processID, old.CounterPLCName, old.CounterTagName)
-	seed(syncErr == nil)
+	err = e.db.SetProcessCounter(processID, edit.PLCName, edit.TagName, edit.Enabled, edit.IdentityTagName, edit.IdentityNone)
+	seed(err == nil)
 	e.cutoverMu.Unlock()
-	publish()
-	if syncErr != nil {
-		return fmt.Errorf("re-point the reporting point: %w", syncErr)
+	if err != nil {
+		return err
 	}
-	// The cell catalog reads the counter and its reporting point: read it
-	// again and send it to a Core that answers the owned map (owned.go).
+	e.moveCounterPublishing(processID, was, edit.PLCName, edit.TagName)
+	// The cell catalog reads the counter: read it again and send it to a Core
+	// that answers the owned map (owned.go).
 	e.CellsChanged()
 
 	cur, err := e.db.GetProcess(processID)
@@ -130,30 +134,37 @@ func (e *Engine) counterEditAllowed(old *processes.Process, edit domain.ProcessC
 	if co, err := e.db.GetActiveProcessChangeover(old.ID); err == nil && co != nil {
 		return fmt.Errorf("%w: a changeover to %s is open", ErrChangeoverActive, co.ToStyleName)
 	}
-	// A station counter reads the counter PLC it was made on and keeps it;
-	// moving the production counter off that PLC would leave them apart.
-	if edit.PLCName != old.CounterPLCName {
-		if lcs, err := e.db.ListLineCounters(old.ID); err != nil {
-			return err
-		} else if len(lcs) > 0 {
-			return fmt.Errorf("%s has %d station counter(s) on PLC %s; delete them before moving the production counter to another PLC",
-				old.Name, len(lcs), old.CounterPLCName)
-		}
-	}
 	if edit.PLCName == "" || edit.TagName == "" {
 		return nil
 	}
-	if owner, err := e.db.ProcessCounterOwner(edit.PLCName, edit.TagName, old.ID); err != nil {
-		return err
-	} else if owner != 0 {
-		return fmt.Errorf("%s/%s is already the counter of another process (%s)", edit.PLCName, edit.TagName, e.processName(owner))
+	// The station counters keep their own PLCs when the production counter
+	// moves to another, unless it moves to an MES struct one of them reads:
+	// the two would count the same strokes (stationTagFree's rule, met from
+	// the other side).
+	// PIN: TestProcessCounter_MovesPLCBesideItsStationCounters
+	if edit.PLCName != old.CounterPLCName {
+		lcs, err := e.db.ListLineCounters(old.ID)
+		if err != nil {
+			return err
+		}
+		for _, lc := range lcs {
+			for _, tag := range lc.Tags() {
+				if mes := inMESStruct(edit.PLCName, edit.TagName, lc.PLCName, tag); mes != "" {
+					return fmt.Errorf("%w: station counter %s reads %s, a member of %s on PLC %s", errStationTagRead, lc.Name(), tag, mes, lc.PLCName)
+				}
+			}
+		}
 	}
-	if lc, err := e.db.LineCounterByTag(edit.PLCName, edit.TagName); err != nil {
+	lc, err := e.db.LineCounterByTag(edit.PLCName, edit.TagName)
+	switch {
+	case err != nil:
 		return err
-	} else if lc != nil {
-		return fmt.Errorf("%w: %s/%s is station counter %d", errStationTagRead, edit.PLCName, edit.TagName, lc.ID)
+	case lc == nil, lc.Point != 0 && lc.ProcessID == old.ID:
+		return nil
+	case lc.Point != 0:
+		return fmt.Errorf("%s/%s is already the counter of another process (%s)", edit.PLCName, edit.TagName, e.processName(lc.ProcessID))
 	}
-	return nil
+	return fmt.Errorf("%w: %s/%s is station counter %d", errStationTagRead, edit.PLCName, edit.TagName, lc.ID)
 }
 
 // checkCounterTagType checks a counter tag is an integer. A tag WarLink lists
@@ -249,112 +260,40 @@ func (e *Engine) republishIdentity(old, cur *processes.Process) {
 	}
 }
 
-// syncPrimaryPoint brings the reporting point in line with the process's
-// counter after a counter edit (oldPLC/oldTag are the names before it) or a
-// style flip (the same names):
-//
-//   - blank counter names disable the point that read the old tag and
-//     unpublish it if shingo published it — the process counts nothing;
-//   - with no active style there is nothing to count under yet;
-//   - a point already reading the counter tag is the process's: it is pointed
-//     at the active style (adopting a deleted process's point on the same tag),
-//     and the old tag's point, if another, is disabled;
-//   - else the point that read the old tag moves to the new one (its first read
-//     seeds); else a point is created.
-//
-// Found by tag, never by style: two points on one style (a ghost left by an
-// older re-point) made a LIMIT 1 by style move the ghost
-// (TestSync_TagEditNeverRepointsTheOrphan). A tag another process counts on is
-// refused.
-func (e *Engine) syncPrimaryPoint(processID int64, oldPLC, oldTag string) error {
-	publish, err := e.syncPointRows(processID, oldPLC, oldTag)
-	publish()
-	return err
+// moveCounterPublishing moves WarLink's publishing to the tag the process's
+// production counter now reads from the one it read (was, nil for a counter
+// just made), which is unpublished only when shingo enabled it. Outside every
+// lock: each call is an HTTP round trip.
+func (e *Engine) moveCounterPublishing(processID int64, was *counters.LineCounter, plcName, tagName string) {
+	if was != nil && was.PLCName == plcName && was.TagName == tagName {
+		return
+	}
+	if was != nil && was.TagName != "" {
+		e.unpublishTag(was.WarlinkManaged, was.PLCName, was.TagName)
+	}
+	e.publishCounter(processID)
 }
 
-// noPublish is the WarLink step of a sync that moves no publishing.
-func noPublish() {}
-
-// syncPointRows is syncPrimaryPoint's database half: it writes the reporting
-// point's rows and returns the WarLink publishing they need (each call an HTTP
-// round trip), for the counter save to run after it releases the door's lock.
-// The step is never nil.
-func (e *Engine) syncPointRows(processID int64, oldPLC, oldTag string) (publish func(), err error) {
-	p, err := e.db.GetProcess(processID)
+// publishCounter enables WarLink's publishing of the tag the process's
+// production counter reads, and records it as shingo's, when WarLink is not
+// already publishing it. A counter that names no tag has none.
+func (e *Engine) publishCounter(processID int64) {
+	c, err := e.db.ProductionCounter(processID)
 	if err != nil {
-		return noPublish, err
+		log.Printf("warlink: read process %d's counter: %v", processID, err)
+		return
 	}
-	moved := oldPLC != p.CounterPLCName || oldTag != p.CounterTagName
-	if p.CounterPLCName == "" || p.CounterTagName == "" {
-		if oldPLC != "" && oldTag != "" {
-			return e.disablePoint(oldPLC, oldTag), nil
-		}
-		return noPublish, nil
+	if e.plcMgr == nil || c == nil || c.PLCName == "" || c.TagName == "" || e.plcMgr.IsTagPublished(c.PLCName, c.TagName) {
+		return
 	}
-	if p.ActiveStyleID == nil {
-		return noPublish, nil
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := e.plcMgr.EnableTagPublishing(ctx, c.PLCName, c.TagName); err != nil {
+		log.Printf("warlink: publish %s/%s for process %d's counter: %v", c.PLCName, c.TagName, processID, err)
+		return
 	}
-	style := *p.ActiveStyleID
-	if owner, err := e.db.ProcessCounterOwner(p.CounterPLCName, p.CounterTagName, processID); err != nil {
-		return noPublish, err
-	} else if owner != 0 {
-		return noPublish, fmt.Errorf("%s/%s is the counter of another process", p.CounterPLCName, p.CounterTagName)
-	}
-	if cur, err := e.db.GetReportingPointByTag(p.CounterPLCName, p.CounterTagName); err == nil && cur != nil {
-		if cur.StyleID != style || cur.Enabled != p.CounterEnabled {
-			if err := e.db.UpdateReportingPoint(cur.ID, cur.PLCName, cur.TagName, style, p.CounterEnabled); err != nil {
-				return noPublish, err
-			}
-		}
-		if moved && oldPLC != "" && oldTag != "" {
-			return e.disablePoint(oldPLC, oldTag), nil
-		}
-		return noPublish, nil
-	}
-	if moved && oldPLC != "" && oldTag != "" {
-		if prev, err := e.db.GetReportingPointByTag(oldPLC, oldTag); err == nil && prev != nil {
-			if err := e.db.UpdateReportingPoint(prev.ID, p.CounterPLCName, p.CounterTagName, style, p.CounterEnabled); err != nil {
-				return noPublish, err
-			}
-			return func() {
-				e.ManageReportingPointTag(prev.ID, oldPLC, oldTag, prev.WarlinkManaged, p.CounterPLCName, p.CounterTagName)
-			}, nil
-		}
-	}
-	rpID, err := e.db.CreateReportingPoint(p.CounterPLCName, p.CounterTagName, style)
-	if err != nil {
-		return noPublish, err
-	}
-	if !p.CounterEnabled {
-		if err := e.db.UpdateReportingPoint(rpID, p.CounterPLCName, p.CounterTagName, style, false); err != nil {
-			e.logFn("warlink: update reporting point for process %d: %v", p.ID, err)
-		}
-	}
-	return func() { e.EnsureTagPublished(rpID, p.CounterPLCName, p.CounterTagName) }, nil
-}
-
-// disablePoint switches off the reporting point reading (plcName, tagName),
-// if there is one, and returns the step that unpublishes its tag when shingo
-// published it.
-func (e *Engine) disablePoint(plcName, tagName string) (unpublish func()) {
-	rp, err := e.db.GetReportingPointByTag(plcName, tagName)
-	if err != nil || rp == nil {
-		return noPublish
-	}
-	if rp.Enabled {
-		if err := e.db.UpdateReportingPoint(rp.ID, rp.PLCName, rp.TagName, rp.StyleID, false); err != nil {
-			log.Printf("warlink: disable reporting point %d: %v", rp.ID, err)
-			return noPublish
-		}
-	}
-	if !rp.WarlinkManaged || e.plcMgr == nil {
-		return noPublish
-	}
-	return func() {
-		e.EnsureTagUnpublished(rp.ID, rp.PLCName, rp.TagName)
-		if err := e.db.SetReportingPointManaged(rp.ID, false); err != nil {
-			log.Printf("warlink: clear RP %d managed: %v", rp.ID, err)
-		}
+	if err := e.db.SetLineCounterManaged(c.ID, false, true); err != nil {
+		log.Printf("warlink: record %s/%s's publishing for process %d: %v", c.PLCName, c.TagName, processID, err)
 	}
 }
 
@@ -364,10 +303,8 @@ func (e *Engine) unpublishProcessTags(p *processes.Process) {
 	if e.plcMgr == nil || p == nil {
 		return
 	}
-	if p.CounterPLCName != "" && p.CounterTagName != "" {
-		if rp, err := e.db.GetReportingPointByTag(p.CounterPLCName, p.CounterTagName); err == nil && rp != nil && rp.WarlinkManaged {
-			e.EnsureTagUnpublished(rp.ID, rp.PLCName, rp.TagName)
-		}
+	if c, err := e.db.ProductionCounter(p.ID); err == nil && c != nil && c.TagName != "" {
+		e.unpublishTag(c.WarlinkManaged, c.PLCName, c.TagName)
 	}
 	if tag := identityTagOf(p); tag != "" && p.IdentityWarlinkManaged {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

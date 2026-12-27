@@ -320,11 +320,8 @@ func countedSinceTheConfirm(t *testing.T, r *clockRig) {
 // strokes on it, one was counted before the monitor confirmed it. The strip
 // counts two.
 func partsSinceTheConfirm(t *testing.T, r *clockRig) {
-	testutil.MustNoErr(t, r.eng.syncPrimaryPoint(r.pid, "", ""), "the point")
-	rp, err := r.eng.db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
-	testutil.MustNoErr(t, err, "the point")
 	stroke := func(n int64) {
-		recordRead(t, r.eng.db, rp.ID, n, 1, readStamp{RecordedAt: clock.Now().UTC(),
+		recordRead(t, r.eng.db, n, 1, readStamp{RecordedAt: clock.Now().UTC(),
 			ProcessID: r.pid, StyleID: r.a, CATID: "1003"})
 	}
 	r.set(1003)
@@ -383,7 +380,7 @@ var wallClock = regexp.MustCompile(`\btime\.(Now|NewTicker|Since)\(|datetime\('n
 
 // noWallClock: the monitor's files take their times and tickers from the
 // process clock, and the counters' store and the parts the PLC was seen on
-// stamp their rows with it (a reporting point's last poll is differenced
+// stamp their rows with it (a production counter's last poll is differenced
 // against a station counter's, a part's last confirm against a landing):
 // neither Go's wall nor SQLite's datetime('now').
 func noWallClock(t *testing.T) {

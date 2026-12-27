@@ -10,6 +10,9 @@ const (
 	ButtonVerifyGood  = "VERIFY GOOD"
 	ButtonRecall      = "RECALL"
 	ButtonSendBack    = "SEND BACK"
+	// ButtonRequest is a line's request, by whichever of its buttons or by its
+	// automatic ask. The tile says "Request sent" of one (AwaitsCore).
+	ButtonRequest = "Request"
 )
 
 // QualityButton is the button of quality containment that made o, "" for none,
@@ -36,8 +39,9 @@ func QualityButton(o *Order, claims []NodeClaim, holds func(dest, node string) b
 }
 
 // ButtonWaits is what tile n says of one of these buttons pressed there whose
-// order Core has not taken, from the orders the tile already holds; nil for none.
-// claims and holds are QualityButton's.
+// order Core has not taken, or of a CANCEL SEND BACK Core has not answered or has
+// refused, from the orders the tile already holds; nil for none. claims and holds
+// are QualityButton's.
 // PIN: TestButtonWaits_TheTileSaysItsOwn
 func (n *StationNodeView) ButtonWaits(claims []NodeClaim, holds func(dest, node string) bool) *TilePress {
 	for i := range n.Orders {
@@ -50,12 +54,18 @@ func (n *StationNodeView) ButtonWaits(claims []NodeClaim, holds func(dest, node 
 	if n.SendBackFacts == nil {
 		return nil
 	}
+	var says *TilePress
 	for i := range n.SendBackFacts.Own {
-		if o := &n.SendBackFacts.Own[i]; o.OrderType == protocol.OrderTypeMove && o.AwaitsCore() {
-			return &TilePress{Text: PressWaits(ButtonSendBack, o.CreatedAt)}
+		switch o := &n.SendBackFacts.Own[i]; {
+		case o.CancelRefused != "":
+			return &TilePress{Text: PressRefused("CANCEL "+ButtonSendBack, o.CancelRefused), Refused: true}
+		case o.CancelSentAt != nil:
+			says = &TilePress{Text: PressWaits("CANCEL "+ButtonSendBack, *o.CancelSentAt)}
+		case says == nil && o.OrderType == protocol.OrderTypeMove && o.AwaitsCore():
+			says = &TilePress{Text: PressWaits(ButtonSendBack, o.CreatedAt)}
 		}
 	}
-	return nil
+	return says
 }
 
 // RefusedButton is one of these buttons, on bin BinID at Node, that Core refused.

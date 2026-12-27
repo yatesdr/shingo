@@ -2,8 +2,10 @@ package dispatch
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"shingo/protocol"
+	"shingocore/dispatch/plan"
 	"shingocore/store/orders"
 )
 
@@ -12,12 +14,16 @@ import (
 // robot do next, read fresh for each act. The Edge cannot see these facts (a
 // drop can be re-pointed after staging, and the lift that empties a drop node
 // is another leg's), so it asks rather than infers. An order Core does not
-// hold for that station comes back Found=false.
-func (d *Dispatcher) ReleasePoints(stationID string, orderUUIDs []string) []protocol.ReleasePoint {
+// hold for that station comes back Found=false. An error is a read that failed,
+// and no answer: the Edge holds the release.
+func (d *Dispatcher) ReleasePoints(stationID string, orderUUIDs []string) ([]protocol.ReleasePoint, error) {
 	out := make([]protocol.ReleasePoint, 0, len(orderUUIDs))
 	for _, uuid := range orderUUIDs {
 		pt := protocol.ReleasePoint{OrderUUID: uuid, Enters: []string{}, AwaitsLift: []protocol.LiftDependency{}}
 		o, err := d.db.GetOrderByUUID(uuid)
+		if plan.ReadFailed(err) {
+			return nil, fmt.Errorf("read order %s: %w", uuid, err)
+		}
 		if err != nil || o == nil || o.Requester() != stationID {
 			out = append(out, pt)
 			continue
@@ -33,14 +39,18 @@ func (d *Dispatcher) ReleasePoints(stationID string, orderUUIDs []string) []prot
 				pt.Enters = append(pt.Enters, s.Node)
 			}
 		}
-		for _, dep := range d.liftDependencies(o, seg) {
+		deps, err := d.liftDependencies(o, seg)
+		if err != nil {
+			return nil, err
+		}
+		for _, dep := range deps {
 			pt.AwaitsLift = append(pt.AwaitsLift, protocol.LiftDependency{
 				LifterUUID: dep.lifter.EdgeUUID, Node: dep.node, CoRelease: dep.coRelease,
 			})
 		}
 		out = append(out, pt)
 	}
-	return out
+	return out, nil
 }
 
 // liftDep is one lift dependency: this order's next segment sets a bin down on
@@ -60,17 +70,20 @@ type liftDep struct {
 // lifter. This is what the Edge is told; Core's own backstop is the vacate hold
 // (vacateHoldsAtRelease), which reads the same segment and sibling link.
 // PIN: TestReleasePoints
-func (d *Dispatcher) liftDependencies(p *orders.Order, seg []resolvedStep) []liftDep {
+func (d *Dispatcher) liftDependencies(p *orders.Order, seg []resolvedStep) ([]liftDep, error) {
 	if p.SiblingOrderUUID == "" {
-		return nil
+		return nil, nil
 	}
 	lifter, err := d.db.GetOrderByUUID(p.SiblingOrderUUID)
+	if plan.ReadFailed(err) {
+		return nil, fmt.Errorf("read order %s, the partner of %s: %w", p.SiblingOrderUUID, p.EdgeUUID, err)
+	}
 	if err != nil || lifter == nil || lifter.ID == p.ID {
-		return nil
+		return nil, nil
 	}
 	var lifterSteps []resolvedStep
 	if json.Unmarshal([]byte(lifter.StepsJSON), &lifterSteps) != nil {
-		return nil
+		return nil, nil
 	}
 	remaining := stepsAfterWait(lifterSteps, lifter.WaitIndex-1)
 	var lifterSeg []resolvedStep
@@ -84,7 +97,12 @@ func (d *Dispatcher) liftDependencies(p *orders.Order, seg []resolvedStep) []lif
 			continue
 		}
 		seen[s.Node] = true
-		if !liftsBeforeDropping(remaining, s.Node) || !d.nodeHoldsABin(s.Node) {
+		if !liftsBeforeDropping(remaining, s.Node) {
+			continue
+		}
+		if held, err := d.nodeHoldsABin(s.Node); err != nil {
+			return nil, err
+		} else if !held {
 			continue
 		}
 		deps = append(deps, liftDep{
@@ -97,7 +115,7 @@ func (d *Dispatcher) liftDependencies(p *orders.Order, seg []resolvedStep) []lif
 				picksUpBefore(seg, i) && !d.turnStillOwed(lifter, lifterSteps),
 		})
 	}
-	return deps
+	return deps, nil
 }
 
 // stepsAfterWait is the steps after the waitIdx-th wait (0-based), or all of
@@ -156,17 +174,20 @@ func picksUpBefore(seg []resolvedStep, i int) bool {
 	return false
 }
 
-// nodeHoldsABin reports whether a bin stands on the named node. An unreadable
-// answer counts as holding one: a dependency reported that turns out absent
-// costs a held release, and one missed costs two bins on a node.
-func (d *Dispatcher) nodeHoldsABin(name string) bool {
+// nodeHoldsABin reports whether a bin stands on the named node. A name no node
+// has counts as holding one: a dependency reported that turns out absent costs a
+// held release, and one missed costs two bins on a node.
+func (d *Dispatcher) nodeHoldsABin(name string) (bool, error) {
 	n, err := d.db.GetNodeByDotName(name)
+	if plan.ReadFailed(err) {
+		return false, fmt.Errorf("read %s: %w", name, err)
+	}
 	if err != nil || n == nil {
-		return true
+		return true, nil
 	}
 	onNode, err := d.db.ListBinsByNode(n.ID)
 	if err != nil {
-		return true
+		return false, fmt.Errorf("read what stands at %s: %w", name, err)
 	}
-	return len(onNode) > 0
+	return len(onNode) > 0, nil
 }

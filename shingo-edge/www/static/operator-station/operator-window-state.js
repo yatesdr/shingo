@@ -121,6 +121,16 @@ export function leavesAsDemand(entry, o) {
     return !!o.payload_code && short(o.source_node) === short(coreNode) && short(o.delivery_node) !== short(coreNode);
 }
 
+// forAnotherWindow reports whether a row on a window's tile has neither end
+// here: a request's order is on the tile that asked, and Core sent its bin to
+// another window of the loader.
+// PIN: TestJSUnits/operator-loader-station.test.js, section 2
+export function forAnotherWindow(entry, o) {
+    const coreNode = (entry.node && entry.node.core_node_name) || '';
+    const short = function (n) { return String(n || '').replace(/^.*\./, ''); };
+    return !!o.delivery_node && short(o.delivery_node) !== short(coreNode) && short(o.source_node) !== short(coreNode);
+}
+
 // CLEAR_RUNNING is a loader home's words while its clear runs and the emptied
 // carrier still stands on it: the job, in place of a LOAD the carrier's order
 // would have refused. The board's card and the home's panel both say it.

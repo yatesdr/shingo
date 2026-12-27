@@ -75,8 +75,7 @@ func Enqueue(db *sql.DB, payload []byte, msgType string) (int64, error) {
 // Everything else stays off it: a lineside_bucket_level is one pile's level
 // among many, production.tick and demand.origin are discrete events, and an
 // order.* is one word about one order, which no later message repeats. Only its
-// own CANCEL takes back a REQUEST (TakeBackRequestIn), and only the next press
-// at its window a press (TakeBackIn).
+// own CANCEL takes back a REQUEST (TakeBackRequestIn).
 // PIN: TestEnqueueSnapshot_RefusesNonSnapshotSubjects
 var coalescableSubjects = map[string]bool{
 	protocol.SubjectLinesideLevelReport: true,
@@ -143,40 +142,6 @@ func TakeBackRequestIn(tx *sql.Tx, orderUUID string) error {
 	return err
 }
 
-// TakeBackIn deletes row id in tx, the transaction that queues the press taking
-// its place, unless the broker has taken it; with sent, all the same. It
-// reports whether it did. A drainer that has already read the row may still
-// send it.
-// PIN: TestPress_TheLastOneWinsUntilItHasLeft
-func TakeBackIn(tx *sql.Tx, id int64, sent bool) (bool, error) {
-	res, err := tx.Exec(`DELETE FROM outbox WHERE id = ? AND (sent_at IS NULL OR ?)`, id, sent)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n == 1, err
-}
-
-// Delete removes row id: a press whose answer has been applied.
-func Delete(db *sql.DB, id int64) error {
-	_, err := db.Exec(`DELETE FROM outbox WHERE id = ?`, id)
-	return err
-}
-
-// OfferAgain has the drainer send again every row of msgType sent over
-// unanswered ago and written less than madeWithin ago, and returns how many.
-// The receiver tells a second copy by its envelope id.
-// PIN: TestPress_ASecondCopyGoesOnlyWhileCoreKeepsItsAnswer
-func OfferAgain(db *sql.DB, msgType string, unanswered, madeWithin time.Duration) (int64, error) {
-	now := time.Now().UTC() // as PurgeOld: the columns hold UTC in this layout
-	res, err := db.Exec(`UPDATE outbox SET sent_at = NULL WHERE msg_type = ? AND sent_at <= ? AND created_at > ?`,
-		msgType, now.Add(-unanswered).Format(helpers.TimeLayout), now.Add(-madeWithin).Format(helpers.TimeLayout))
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
 // enqueueNotifier is the drainer's doorbell, set once at wiring time. It lives
 // here, beside the three outbox INSERTs (EnqueueIn, Enqueue, EnqueueSnapshot),
 // rather than on DB. Enqueue and EnqueueSnapshot ring it; EnqueueIn does not:
@@ -219,12 +184,6 @@ func ListUnsentByType(db *sql.DB, msgTypes []string) ([]Message, error) {
 	}
 	q := `SELECT id, payload, msg_type, retries, created_at FROM outbox WHERE sent_at IS NULL AND msg_type IN (` + placeholders + `) ORDER BY id`
 	return listRows(db, q, args...)
-}
-
-// ListByType returns every outbox message of msgType, sent or not, oldest
-// first.
-func ListByType(db *sql.DB, msgType string) ([]Message, error) {
-	return listRows(db, `SELECT id, payload, msg_type, retries, created_at FROM outbox WHERE msg_type = ? ORDER BY id`, msgType)
 }
 
 // listRows reads the messages of a query of id, payload, msg_type, retries and
@@ -310,15 +269,14 @@ func Requeue(db *sql.DB, id int64) error {
 }
 
 // PurgeOld deletes delivered rows past the delivered cutoff and dead-lettered
-// rows past their own, longer one. A delivered press still here has had no
-// answer, and boot reads it back, so it stays for the longer one too. See Core's
-// PurgeOldOutbox for why the statement splits.
+// rows past their own, longer one. See Core's PurgeOldOutbox for why the
+// statement splits.
 //
 // An undelivered row of the count subject (lineside_bucket_level) is not
 // deleted, at any age. The drainer does not dead-letter it, so one is exhausted
 // by the panic boundary or by a budget spent before that rule existed, and
 // either way it is the one record of a level Core has not received.
-// PIN: TestPurgeKeepsAnUndeliveredCountRow, TestPurge_APressWithNoAnswerOutlastsADeliveredRow
+// PIN: TestPurgeKeepsAnUndeliveredCountRow
 func PurgeOld(db *sql.DB, delivered, deadLetter time.Duration) (int64, error) {
 	// .UTC() is load-bearing: created_at and sent_at are SQLite's
 	// datetime('now'), UTC, and the comparison is a string compare against that
@@ -334,8 +292,7 @@ func PurgeOld(db *sql.DB, delivered, deadLetter time.Duration) (int64, error) {
 	}
 	defer tx.Rollback()
 
-	sentRes, err := tx.Exec(`DELETE FROM outbox WHERE sent_at IS NOT NULL AND sent_at < ? AND (msg_type <> ? OR sent_at < ?)`,
-		sentCutoff, protocol.OutboxPress, deadCutoff)
+	sentRes, err := tx.Exec(`DELETE FROM outbox WHERE sent_at IS NOT NULL AND sent_at < ?`, sentCutoff)
 	if err != nil {
 		return 0, err
 	}

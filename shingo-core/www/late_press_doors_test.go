@@ -169,11 +169,11 @@ func (w *pressWindow) brought(t *testing.T, uuid string) {
 // loader can reach Core long after it was pressed. A second copy is answered
 // with the first answer and orders nothing. One Core never had orders its bin
 // unless one was ordered or brought there for the station since, which it is
-// told from what the station saw: the orders it knew of, the bin at each window
-// and what its own earlier requests still ask for. Another station's bins and
-// another part's are not the answer to it. An older station says nothing of what
-// it saw, and its request is judged on what stands there now.
-// cost: 14 leaves, a request and a moment each, each its own database: what a late request orders shows only in the orders its door leaves.
+// told from what the station saw: the orders it knew of and the bin at each
+// window. Another station's bins and another part's are not the answer to it. An
+// older station says nothing of what it saw, and its request is judged on what
+// stands there now.
+// cost: 12 leaves, a request and a moment each, each its own database: what a late request orders shows only in the orders its door leaves.
 func TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate(t *testing.T) {
 	t.Parallel()
 	const (
@@ -204,8 +204,6 @@ func TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate(t *testing.T) {
 		{name: "an empty", pull: empty, seen: saw(nil), since: brought, want: none},
 		{name: "an empty", pull: empty, seen: saw(map[string]any{"orders": []string{"known"}}), since: known, want: one},
 		{name: "an empty", pull: empty, seen: saw(nil), since: theirs, want: one},
-		{name: "an empty behind another request of the station", pull: empty, seen: saw(map[string]any{"ahead": 1}), since: ordered, want: one},
-		{name: "an empty behind another request of the station", pull: empty, seen: saw(map[string]any{"ahead": 1}), since: brought, want: one},
 		{name: "a full", pull: full, seen: saw(nil), since: ordered, want: none},
 		{name: "a full", pull: full, seen: saw(nil), since: otherPart, want: one},
 		{name: "an older station's empty", pull: empty, since: nothing, want: one},

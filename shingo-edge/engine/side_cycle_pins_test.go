@@ -434,7 +434,7 @@ func TestPinD3a_LoadAfterEcho_ConfirmsTheL1AndFilesOneL2(t *testing.T) {
 	eng, db, core, logs, nodeID := scLoaderEngine(t, window)
 	core.set(window, false, "")
 
-	l1, err := eng.RequestEmptyBin(nodeID, "")
+	l1, err := eng.RequestEmptyBin(nodeID, "", nil)
 	testutil.MustNoErr(t, err, "RequestEmptyBin")
 	if l1.OrderType != orders.TypeRetrieve || !l1.RetrieveEmpty {
 		t.Fatalf("fixture: Edge L1 = %s retrieve_empty=%v, want retrieve + flag", l1.OrderType, l1.RetrieveEmpty)
@@ -507,7 +507,7 @@ func TestPinD3b_ConfirmedL1AtACoreOwnedLoader_FilesOneL2(t *testing.T) {
 	eng, db, core, _, nodeID := scLoaderEngine(t, window)
 	core.set(window, false, "")
 
-	l1, err := eng.RequestEmptyBin(nodeID, "")
+	l1, err := eng.RequestEmptyBin(nodeID, "", nil)
 	testutil.MustNoErr(t, err, "RequestEmptyBin")
 	core.set(window, true, "")
 	scDeliver(t, eng, db, l1)

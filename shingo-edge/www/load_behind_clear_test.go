@@ -2,9 +2,13 @@ package www
 
 import (
 	"encoding/json"
+	"fmt"
+	"html"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,9 +19,13 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/engine"
+	"shingoedge/internal/askbridge"
 	"shingoedge/internal/testdb"
+	"shingoedge/logship"
 	"shingoedge/store"
+	storemsg "shingoedge/store/messaging"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 const (
@@ -35,6 +43,10 @@ var (
 		Payloads: []protocol.LoaderPayloadInfo{{PayloadCode: lbcPart}, {PayloadCode: "SYN-B"}}}
 )
 
+// lbcActs are the kinds of press a Core of this build takes from a station's log.
+var lbcActs = []string{protocol.AskBinLoad, protocol.AskBinClear, protocol.AskBinPush, protocol.AskBinCount,
+	protocol.AskClearHome, protocol.AskQualityHold, protocol.AskLoaderRetrieve}
+
 // noWait is an ask clock on which every tap's wait for Core has run out.
 type noWait struct{ clock.Clock }
 
@@ -45,7 +57,7 @@ func (noWait) After(time.Duration) <-chan time.Time {
 }
 
 // lbcRig is a station with one loader's window, posted to as its page posts,
-// at a Core that keeps presses and answers when the test does.
+// at a Core that takes presses from its log and answers when the test does.
 type lbcRig struct {
 	t      *testing.T
 	db     *store.DB
@@ -79,13 +91,14 @@ func (r *lbcRig) starts() {
 	cfg.StationUID = "lbc.edge"
 	cfg.WarLink.Enabled = false
 	r.eng = engine.New(engine.Config{AppConfig: cfg, DB: r.db, LogFunc: r.t.Logf, AskClock: noWait{clock.Real()}})
+	r.eng.SetStationLogShipper(logship.New(r.db.DB, func([]byte) error { return nil }, "lbc.edge"))
 	r.eng.Start()
 	r.t.Cleanup(r.eng.Stop)
 	testutil.MustNoErr(r.t, r.eng.SetCoreLoaders([]protocol.LoaderInfo{r.loader}), "Core's loaders")
 	testutil.MustNoErr(r.t, r.eng.HandlePayloadCatalog([]protocol.CatalogPayloadInfo{{ID: 1, Name: lbcPart, Code: lbcPart, UOPCapacity: 40,
 		Manifest: []protocol.ManifestItem{{PartNumber: "SYN-P", PartsPerCycle: 1}}}}), "Core's catalog")
 	r.hearsBins()
-	r.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: protocol.AskKinds(), KeepPresses: true})
+	r.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: protocol.AskKinds(), Acts: lbcActs, KeepPresses: true})
 	dbg, err := debuglog.New(64, nil)
 	testutil.MustNoErr(r.t, err, "debug log")
 	_, page, stop := NewRouter(r.eng, dbg, nil)
@@ -103,43 +116,45 @@ func (r *lbcRig) hearsBins() {
 	testutil.MustNoErr(r.t, r.eng.ApplyNodeBinsSnapshot(snap), "Core's bins copy")
 }
 
-// posts sends the page's POST to one of the window's doors.
+// posts sends the page's POST to one of the window's doors, or to a whole path.
 func (r *lbcRig) posts(door string, body map[string]any) (int, map[string]any) {
 	r.t.Helper()
 	raw, err := json.Marshal(body)
 	testutil.MustNoErr(r.t, err, "the body")
 	rec := httptest.NewRecorder()
-	r.page.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/process-nodes/"+itoa(r.node)+"/"+door,
-		strings.NewReader(string(raw))))
+	if !strings.HasPrefix(door, "/api/") {
+		door = "/api/process-nodes/" + itoa(r.node) + "/" + door
+	}
+	r.page.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, door, strings.NewReader(string(raw))))
 	var said map[string]any
 	testutil.MustNoErr(r.t, json.Unmarshal(rec.Body.Bytes(), &said), "the page's answer")
 	return rec.Code, said
 }
 
-// out is the one press on the station's outbox.
-func (r *lbcRig) out() (row int64, env protocol.Envelope, ask protocol.EdgeAsk) {
+// waiting is the presses of the station's log that Core has not answered, in order.
+func (r *lbcRig) waiting() []stationlog.Act {
 	r.t.Helper()
-	rows, err := r.db.ListOutboxByType(protocol.OutboxPress)
-	testutil.MustNoErr(r.t, err, "the outbox")
-	if len(rows) != 1 {
-		r.t.Fatalf("%d presses on the outbox, want one", len(rows))
+	acts, err := stationlog.ReadActs(r.db.DB)
+	testutil.MustNoErr(r.t, err, "the presses")
+	return slices.DeleteFunc(acts, func(a stationlog.Act) bool { return a.Answer != nil })
+}
+
+// out is the one press that waits.
+func (r *lbcRig) out() stationlog.Act {
+	r.t.Helper()
+	acts := r.waiting()
+	if len(acts) != 1 {
+		r.t.Fatalf("%d presses wait, want one", len(acts))
 	}
-	var data protocol.Data
-	testutil.MustNoErr(r.t, json.Unmarshal(rows[0].Payload, &env), "the press's envelope")
-	testutil.MustNoErr(r.t, json.Unmarshal(env.Payload, &data), "the press's data")
-	testutil.MustNoErr(r.t, json.Unmarshal(data.Body, &ask), "the press")
-	return rows[0].ID, env, ask
+	return acts[0]
 }
 
 // TestLoadBin_BehindAClearThatWaits: a person empties the bin and presses CLEAR,
-// or the button that empties a held partial; Core has not answered, so the
-// station still holds the bin as loaded, and the page posts a LOAD. The refusal
-// says that press waits and that LOAD comes after it, whether it has left the
-// station or not and after a restart, and never asks for the CLEAR again or for
-// a PUSH, which would take an unsent CLEAR's place and send the empty bin out as
-// loaded. Before the press, once Core has answered it, and at another bin that
-// stands there since, the refusal is the window's own; the windows share those
-// three endings out. No LOAD goes to Core.
+// or the button that empties a held partial; Core has not answered, so the station's
+// copy still has the bin loaded. The page posts a LOAD, which is taken and waits behind
+// that press, also after a restart. Before the press, once Core has answered it with
+// the bin still loaded, and at another bin that stands there since, the LOAD is refused
+// in the window's own words; the windows share those three endings out.
 func TestLoadBin_BehindAClearThatWaits(t *testing.T) {
 	t.Parallel()
 	window, full := lbcLoader, lbcBin
@@ -157,14 +172,14 @@ func TestLoadBin_BehindAClearThatWaits(t *testing.T) {
 	})
 	refused := &protocol.EdgeAnswer{Status: protocol.AnswerRefused, Sentence: "the bin changed"}
 	done := &protocol.EdgeAnswer{Status: protocol.AnswerOK, Body: json.RawMessage(`{"bin_id":77,"delta_epoch":6}`)}
-	var another *protocol.EdgeAnswer // no answer, and another bin at the window
+	another := new(protocol.EdgeAnswer) // no answer, and another bin at the window
 	for _, tc := range []struct {
 		name   string
 		loader protocol.LoaderInfo
 		bin    protocol.NodeBinsRow
 		unload bool
 		button string
-		load   string // the part of the LOAD
+		load   string // the part of the LOAD that is refused
 		then   *protocol.EdgeAnswer
 		today  string
 	}{
@@ -184,66 +199,47 @@ func TestLoadBin_BehindAClearThatWaits(t *testing.T) {
 		{"a home's full bin", home, full, false, "CLEAR", lbcPart, done, "SYN-WIN-1 already holds a full bin of SYN-A"},
 		{"a home's held partial, and another part", home, partial, true, "UNLOAD", "SYN-B", another, "SYN-WIN-1 holds SYN-A, not SYN-B"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			r := newLbcRig(t, tc.loader, tc.bin)
-			refuses := func(when, want string) {
-				t.Helper()
-				code, said := r.posts("load-bin", map[string]any{"payload_code": tc.load, "uop_count": 40, "bin_id": r.bin.BinID, "epoch": r.bin.Epoch})
-				// A notice where there is only Core to wait for, else a refusal.
-				notice, _ := said["notice"].(bool)
-				if code != http.StatusBadRequest || said["error"] != want || notice != (want != tc.today) {
-					t.Errorf("%s, the LOAD is answered %d %q (notice %v)\nwant 400 %q", when, code, said["error"], notice, want)
+		for name, then := range map[string]*protocol.EdgeAnswer{"behind it": nil, "after it": tc.then} {
+			t.Run(tc.name+", "+name, func(t *testing.T) {
+				t.Parallel()
+				r := newLbcRig(t, tc.loader, tc.bin)
+				loads := func(part string) (int, map[string]any) {
+					return r.posts("load-bin", map[string]any{"payload_code": part, "uop_count": 40, "bin_id": r.bin.BinID, "epoch": r.bin.Epoch})
 				}
-			}
-			refuses("before any press", tc.today)
+				refuses := func(when string) {
+					t.Helper()
+					if code, said := loads(tc.load); code != http.StatusBadRequest || said["error"] != tc.today {
+						t.Errorf("%s, the LOAD is answered %d %q\nwant 400 %q", when, code, said["error"], tc.today)
+					}
+				}
+				refuses("before any press")
 
-			code, said := r.posts("clear-bin", map[string]any{"unload": tc.unload, "bin_id": r.bin.BinID, "epoch": r.bin.Epoch})
-			waits, _ := said["notice"].(string)
-			if code != http.StatusAccepted || !strings.HasPrefix(waits, tc.button+" sent, waiting for Core since ") {
-				t.Fatalf("the %s is answered %d %v, want it waiting for Core", tc.button, code, said)
-			}
-			want := waits + ": LOAD once Core has it"
-			refuses("behind the "+tc.button, want)
-			row, env, press := r.out()
-			r.starts()
-			refuses("after a restart", want)
-			testutil.MustNoErr(t, r.db.AckOutbox(row), "the press leaves the station")
-			refuses("the "+tc.button+" sent", want)
-
-			if tc.then == another {
-				r.bin.BinID = 78
-				r.hearsBins()
-				refuses("at another bin", tc.today)
-				r.out()
-				return
-			}
-			answer := *tc.then
-			answer.Kind = press.Kind
-			r.eng.HandleEdgeAnswer(&protocol.Envelope{Type: protocol.TypeData, CorID: env.ID}, &answer)
-			refuses("once Core has answered it", tc.today)
-			if left, err := r.db.ListOutboxByType(protocol.OutboxPress); err != nil || len(left) != 0 {
-				t.Errorf("%d presses on the outbox (%v), want none: no LOAD goes to Core", len(left), err)
-			}
-		})
-	}
-}
-
-// TestLoadBin_AReplaceBehindAClearIsTaken: the bin is a partial and the LOAD is
-// of its part, so it replaces the partial whether the CLEAR reached Core or not:
-// it takes the place of one that has not left the station.
-func TestLoadBin_AReplaceBehindAClearIsTaken(t *testing.T) {
-	t.Parallel()
-	partial := lbcBin
-	partial.Partial = true
-	r := newLbcRig(t, lbcLoader, partial)
-	r.posts("clear-bin", map[string]any{"bin_id": r.bin.BinID, "epoch": r.bin.Epoch})
-	code, said := r.posts("load-bin", map[string]any{"payload_code": lbcPart, "uop_count": 40, "bin_id": r.bin.BinID, "epoch": r.bin.Epoch})
-	if waits, _ := said["notice"].(string); code != http.StatusAccepted || !strings.HasPrefix(waits, "LOAD sent, waiting for Core since ") {
-		t.Errorf("the LOAD is answered %d %v, want it sent and waiting", code, said)
-	}
-	if _, _, press := r.out(); press.Kind != protocol.AskBinLoad {
-		t.Errorf("the outbox holds a %s, want the LOAD alone", press.Kind)
+				code, said := r.posts("clear-bin", map[string]any{"unload": tc.unload, "bin_id": r.bin.BinID, "epoch": r.bin.Epoch})
+				if waits, _ := said["notice"].(string); code != http.StatusAccepted || !strings.HasPrefix(waits, tc.button+" sent, waiting for Core since ") {
+					t.Fatalf("the %s is answered %d %v, want it waiting for Core", tc.button, code, said)
+				}
+				press := r.out()
+				switch then {
+				case nil:
+					r.starts()
+					code, said = loads(lbcPart)
+					acts := r.waiting()
+					if waits, _ := said["notice"].(string); code != http.StatusAccepted || !strings.HasPrefix(waits, "LOAD sent, waiting for Core since ") ||
+						len(acts) != 2 || acts[1].Kind != protocol.AskBinLoad || acts[1].Behind != press.Act {
+						t.Errorf("the LOAD behind it is answered %d %v with %d waiting, want it waiting behind the %s", code, said, len(acts), tc.button)
+					}
+					return
+				case another:
+					r.bin.BinID = 78
+					r.hearsBins()
+				default:
+					answer := *then
+					answer.Kind = press.Kind
+					r.eng.HandleEdgeAnswer(&protocol.Envelope{Type: protocol.TypeData, CorID: press.Act}, askbridge.OfAct(&answer, press.Act, press.Ref.Era, press.Ref.ID))
+				}
+				refuses("after it")
+			})
+		}
 	}
 }
 
@@ -275,12 +271,12 @@ func TestBinPress_NamesTheBinThePageDrew(t *testing.T) {
 			if code, said := r.posts(door, post); code != http.StatusAccepted {
 				t.Errorf("the press is answered %d %v, want it sent and waiting", code, said)
 			}
-			_, _, press := r.out()
+			press := r.out()
 			var on struct {
 				BinID int64 `json:"bin_id"`
 				Epoch int64 `json:"epoch"`
 			}
-			testutil.MustNoErr(t, json.Unmarshal(press.Body, &on), "the press's body")
+			testutil.MustNoErr(t, json.Unmarshal(press.Ask, &on), "the press's body")
 			if on.BinID != 77 || on.Epoch != 5 {
 				t.Errorf("%s goes to Core on bin %d, load %d; want bin 77, load 5, which the page drew", press.Kind, on.BinID, on.Epoch)
 			}
@@ -289,13 +285,20 @@ func TestBinPress_NamesTheBinThePageDrew(t *testing.T) {
 }
 
 // TestBinPress_FromAPageBeforeTheUpgrade: a page loaded before the station was
-// upgraded names no load, and all but its PUSH no bin. It is told to refresh:
-// the station never fills in the bin at the window, and sends nothing.
+// upgraded names no load, most of its buttons no bin, and a request nothing its
+// screen drew. It is told to refresh: the station never fills in the bin at the
+// window, and sends nothing.
 func TestBinPress_FromAPageBeforeTheUpgrade(t *testing.T) {
 	t.Parallel()
 	doors := maps.Clone(lbcDoors)
 	doors["push-bin"] = map[string]any{"bin_id": lbcBin.BinID}
 	doors["clear-loader-home"] = map[string]any{}
+	doors["quality-hold"] = map[string]any{}
+	doors["send-back"] = map[string]any{}
+	doors["request-empty"] = map[string]any{"payload_code": lbcPart}
+	doors["request-full"] = map[string]any{"payload_code": lbcPart}
+	doors["/api/containment/release"] = map[string]any{"node_name": lbcWindow, "bin_id": lbcBin.BinID, "actor": "op"}
+	doors["/api/containment/unhold"] = map[string]any{"bin_id": lbcBin.BinID}
 	for door, body := range doors {
 		t.Run(door, func(t *testing.T) {
 			t.Parallel()
@@ -304,9 +307,108 @@ func TestBinPress_FromAPageBeforeTheUpgrade(t *testing.T) {
 			if code != http.StatusBadRequest || said["error"] != errOldPage.Error() {
 				t.Errorf("answered %d %v, want 400 %q", code, said, errOldPage)
 			}
-			if rows, err := r.db.ListOutboxByType(protocol.OutboxPress); err != nil || len(rows) != 0 {
-				t.Errorf("%d presses on the outbox (%v), want none", len(rows), err)
+			if rows, err := r.db.ListPendingOutbox(10); err != nil || slices.ContainsFunc(rows, func(m storemsg.Message) bool {
+				return m.MsgType == protocol.SubjectEdgeAsk
+			}) || len(r.waiting()) != 0 {
+				t.Errorf("a press waits, or is among the %d messages on the outbox (%v), want none", len(rows), err)
 			}
 		})
+	}
+}
+
+// TestBinPress_AnOldProductionPagesClearBin: the Production page has its rows
+// drawn again and keeps its script, so after an upgrade the old script stands
+// behind buttons the new station drew. Its Clear Bin posts as the old one did,
+// and is told to refresh; a page of this station's names the bin its row drew.
+func TestBinPress_AnOldProductionPagesClearBin(t *testing.T) {
+	t.Parallel()
+	bin := bsBin(bsUnload, 74, "SYN-M")
+	r := newButtonRig(t, &buttonRow{at: bsUnload, bins: []protocol.NodeBinsRow{bin}, counts: map[string]int{bsUnload: 12}})
+	r.hears(true)
+	answer := func(method, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.page.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+		return rec
+	}
+	button := func(path string) (page, clear string) {
+		rec := answer(http.MethodGet, path)
+		page = rec.Body.String()
+		clear, _, ok := strings.Cut(page, ">Clear Bin</button>")
+		if rec.Code != http.StatusOK || !ok {
+			t.Fatalf("GET %s = %d, and it draws a Clear Bin: %t", path, rec.Code, ok)
+		}
+		return page, clear[strings.LastIndex(clear, "<button"):]
+	}
+	door := "/api/process-nodes/" + itoa(r.nodes[bsUnload]) + "/clear-bin"
+	posts := `hx-post="` + door + `"`
+	names := fmt.Sprintf(`data-action="clearBin" data-node-id="%d" data-bin-id="%d" data-bin-epoch="%d"`, r.nodes[bsUnload], bin.BinID, bin.Epoch)
+
+	page, drawn := button("/production?process=all")
+	_, again, _ := strings.Cut(page, `hx-get="`)
+	again, _, _ = strings.Cut(again, `"`)
+	_, redrawn := button(html.UnescapeString(again))
+	for when, b := range map[string]string{"with its page": drawn, "again, from " + again: redrawn} {
+		if !strings.Contains(b, names) || strings.Contains(b, "hx-post") {
+			t.Errorf("Clear Bin drawn %s is %s>, want it to carry %s and no hx-post", when, b, names)
+		}
+	}
+
+	if _, old := button("/production/partial?process=all"); !strings.Contains(old, posts) || strings.Contains(old, "data-action") {
+		t.Errorf("Clear Bin drawn again for an old page is %s>, want %s and no data-action, which its script does not know", old, posts)
+	}
+	if rec := answer(http.MethodPost, door); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), errOldPage.Error()) {
+		t.Errorf("an old page's Clear Bin is answered %d %s, want 400 %q", rec.Code, rec.Body, errOldPage)
+	}
+}
+
+// TestLoaderRequest_NamesWhatTheScreenDrew: an order to the window, and then its
+// bin, come between the draw and the tap. The request goes to Core as one made
+// where the screen drew neither, or drew the order alone, so that Core can find
+// what the person did not see.
+func TestLoaderRequest_NamesWhatTheScreenDrew(t *testing.T) {
+	t.Parallel()
+	bare := protocol.NodeBinsRow{Node: lbcWindow, State: protocol.BinsStateEmpty}
+	for door, c := range map[string]struct {
+		role  string
+		order protocol.OrderType
+	}{
+		"request-empty": {"produce", protocol.OrderTypeRetrieveEmpty},
+		"request-full":  {"consume", protocol.OrderTypeRetrieve},
+	} {
+		for name, drewOrder := range map[string]bool{"drew nothing coming": false, "drew the order": true} {
+			t.Run(door+", "+name, func(t *testing.T) {
+				t.Parallel()
+				loader := lbcLoader
+				loader.Role = c.role
+				r := newLbcRig(t, loader, bare)
+				comes := protocol.OrderProjection{OrderUUID: "syn-order-1", OrderType: c.order, DeliveryNode: lbcWindow,
+					PayloadCode: lbcPart, Status: string(protocol.StatusInTransit), Version: 1}
+				_, err := r.eng.ApplyOrderProjection(comes)
+				testutil.MustNoErr(t, err, "the order Core made")
+				order, err := r.db.GetOrderByUUID(comes.OrderUUID)
+				testutil.MustNoErr(t, err, "the order")
+				tile := map[string]any{"node_id": r.node, "node": lbcWindow, "bin_id": 0, "orders": []int64{}}
+				want := protocol.LoaderSeen{Bins: map[string]int64{lbcWindow: 0}}
+				if drewOrder {
+					tile["orders"], want.Orders = []int64{order.ID}, []string{comes.OrderUUID}
+					comes.Status, comes.Version = string(protocol.StatusConfirmed), 2
+					_, err = r.eng.ApplyOrderProjection(comes)
+					testutil.MustNoErr(t, err, "its bin is set down")
+					r.bin = lbcBin
+					r.hearsBins()
+				}
+
+				code, said := r.posts(door, map[string]any{"payload_code": lbcPart, "seen": []any{tile}})
+				if code != http.StatusAccepted {
+					t.Errorf("the request is answered %d %v, want it sent and waiting", code, said)
+				}
+				press := r.out()
+				var req protocol.LoaderRetrieveRequest
+				testutil.MustNoErr(t, json.Unmarshal(press.Ask, &req), "the request")
+				if req.Seen == nil || !reflect.DeepEqual(*req.Seen, want) {
+					t.Errorf("it tells Core the screen drew %+v, want %+v", req.Seen, want)
+				}
+			})
+		}
 	}
 }

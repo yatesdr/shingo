@@ -254,7 +254,7 @@ func TestClearOnLoad_FeedsPin(t *testing.T) {
 			eng, db, core, _, nodeID := scLoaderEngine(t, window)
 			if tc.l1 {
 				core.set(window, false, "")
-				l1, err := eng.RequestEmptyBin(nodeID, "")
+				l1, err := eng.RequestEmptyBin(nodeID, "", nil)
 				testutil.MustNoErr(t, err, "RequestEmptyBin")
 				scEcho(t, eng, l1)
 				core.set(window, true, "")

@@ -326,8 +326,8 @@ func (e *Engine) insertStartedChangeover(plan *changeoverPlan, toStyleID int64, 
 }
 
 // counterWired reports whether anything polls the process's counter: both
-// names set and the counter enabled (syncPrimaryPoint creates no reporting
-// point otherwise), so a 0 is for want of a tick, not of parts. A process whose
+// names set and the counter enabled (counters.ListPolledLineCounters), so a 0
+// is for want of a tick, not of parts. A process whose
 // tag is wrong still reads as wired.
 // PIN: TestBinDrainState_CounterEnabledButNoTagIsUnknown
 func counterWired(process *processes.Process) bool {

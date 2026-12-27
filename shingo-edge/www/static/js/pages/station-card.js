@@ -4,7 +4,7 @@
 // process counts on: the slot, its CATID, the style expecting it and the last
 // stroke (titleHTML). The MES slots row folds the unused slots into one line
 // (slotsField; GET /api/processes/{id}/counting-slots). The station counters
-// row is one row per counter (tags, the positions it counts, a one-line
+// row is one row per counter (PLC and tags, the positions it counts, a one-line
 // status, amber when stopped while the line produces, its verbs), then + Add.
 // Which positions a counter counts is picked under Settings › Counted
 // somewhere else (shared/exceptions.js). A classic script, for its Node test.
@@ -13,7 +13,7 @@
 
     // The applicability rule, said where a station counter is made and bound.
     const RULE = 'A station counter clicks where the part leaves the bin, once per assembly, under every ' +
-        'style that uses the positions counted at it. It reads the cell’s own PLC; there is no ratio.';
+        'style that uses the positions counted at it. It can be on another PLC than the production counter; there is no ratio.';
 
     // The second tag, said where it is typed.
     const SECOND_TAG = 'A second tag is for a station with one fixture per hand, one hand running at a ' +
@@ -58,14 +58,14 @@
     // status(c): a station counter's one line, { text, warn }: a tag not read
     // yet, the clicks per part, and the strokes since its last click. warn
     // (amber) only when the list says it stopped: no click for more strokes
-    // than the deepest run-out seen (the strip's measure, stationStopped).
+    // than its deepest recent run-out (the strip's measure, stationHealthTracker.stopped).
     function status(c) {
         const parts = [];
         if (!c.last_poll_at) parts.push('not read yet');
         else if (c.tag_name_2 && !c.last_poll_at_2) parts.push('second tag not read yet');
         parts.push(c.ratio == null ? 'clicks per part not measured yet' : '≈' + Number(c.ratio).toFixed(1) + ' per part');
         const n = c.strokes_since_click || 0;
-        if (c.stopped) parts.push('no click for ' + count(n, 'stroke', 'strokes') + ', more than the deepest run-out seen');
+        if (c.stopped) parts.push('no click for ' + count(n, 'stroke', 'strokes') + ', more than its deepest recent run-out');
         else if (n === 0) parts.push('clicked since the last stroke');
         else parts.push('last click ' + count(n, 'stroke', 'strokes') + ' ago');
         return { text: parts.join(' · '), warn: !!c.stopped };
@@ -176,16 +176,17 @@
             first + used.join('') + folded(unused, 'unused') + folded(unread, 'not read at the last pass'));
     }
 
-    // counterRow(c, v): one station counter: its label and tags, its verbs,
-    // the positions it counts and its status.
+    // counterRow(c, v): one station counter: its label and verbs, its PLC and
+    // tags, the positions it counts and its status.
     function counterRow(c, v) {
         const here = (v.positions || []).filter(n => n.line_counter_id === c.id).map(n => n.name);
         const st = status(c);
         return '<div class="pd-scl-row" data-sc-row="' + c.id + '">' +
             '<div class="pd-scl-head"><b>' + esc(c.label || 'station counter ' + c.id) + '</b>' +
-            '<span class="pd-dim">' + esc(tagsOf(c)) + '</span><span class="pd-spacer"></span>' +
+            '<span class="pd-spacer"></span>' +
             '<button class="pd-dimlink" data-act="sc-edit" data-sc="' + c.id + '">Edit</button>' +
             '<button class="pd-dimlink" data-act="sc-delete" data-sc="' + c.id + '">Remove</button></div>' +
+            line(c.plc_name + ' · ' + tagsOf(c), '', 'pd-dim') +
             line(here.length ? 'counts ' + here.join(', ') : 'counts no position yet', '', 'pd-dim') +
             line(st.text, '', st.warn ? 'pd-warn' : 'pd-dim') + '</div>';
     }

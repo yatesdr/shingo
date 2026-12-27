@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -92,7 +93,8 @@ func (e *Engine) refused(err error) error {
 
 // NodeBinsState is the node-bins copy as this Edge holds it.
 type NodeBinsState struct {
-	// Rows are the held rows by node name; Groups the held group lines.
+	// Rows are the held rows by node name, a bin whose CLEAR waits in the log as
+	// that leaves it (askBook.emptied); Groups the held group lines.
 	Rows   map[string]protocol.NodeBinsRow
 	Groups []protocol.NodeBinsGroup
 	// ReceivedAt is when the held copy arrived; ConfirmedAt when a heartbeat
@@ -129,12 +131,20 @@ func (s NodeBinsState) Reading() (known, waiting bool) {
 // PIN: TestLocalNodeBins_TheSignReadsTheDoorsRule
 func (e *Engine) LocalNodeBins() NodeBinsState {
 	_, why := e.actableCopy()
-	st := NodeBinsState{Why: why, Presses: e.tilePresses(), ManualRequests: e.manualRequests()}
+	st := NodeBinsState{Why: why, Presses: e.asks.tilePresses(), ManualRequests: e.manualRequests()}
 	c := e.copies.Bins()
 	if c == nil {
 		return st
 	}
 	st.Rows, st.Groups, st.Held = c.Rows, c.Snap.Groups, true
+	if len(st.Presses) > 0 {
+		st.Rows = maps.Clone(c.Rows)
+	}
+	for node := range st.Presses {
+		if row, ok := c.Rows[node]; ok {
+			st.Rows[node] = e.asks.emptied(row)
+		}
+	}
 	st.ReceivedAt, st.ConfirmedAt, st.Restored = e.FeedTimes(protocol.FeedBins)
 	return st
 }

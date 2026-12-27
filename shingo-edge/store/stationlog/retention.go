@@ -22,17 +22,17 @@ const purgeChunk = 2048
 // kind is dated by the timed row after it.
 var timedKinds = fmt.Sprintf("'%s', '%s', '%s', '%s'", KindReading, protocol.LogKindStart, KindCoreHeard, KindCoreNotHeard)
 
-// Purge deletes, oldest first, the live eras' rows written before cutoff
-// whose key (era, then id) is at or below upto, but the row a closed seat
-// reads its cart from (keptForClosed), and returns how many it deleted and
-// the newest key it passed (zero for none). A row counts as written before
-// cutoff when a timed row (timedKinds) at or after it was: the rows up to the
-// newest timed row before cutoff go, and the rows after it wait for a later
-// timed row. It never deletes the log's newest live row (Head), so the era
-// Append writes in and its next id hold. The history eras are PurgeHistory's.
-// Its statements read or delete at most purgeChunk rows each, each in
-// its own transaction (db is the store's connection, not a transaction).
+// Purge deletes, oldest first, the log's rows written before cutoff whose key
+// (era, then id) is at or below upto, but the row a closed seat reads its cart
+// from (keptForClosed) and an act that waits (waits). It returns how many it
+// deleted and the newest key it passed (zero for none). A row counts as written
+// before cutoff when a timed row (timedKinds) at or after it was: the rows after
+// the newest such row wait for a later one. It never deletes the log's newest
+// row (Head), so the era Append writes in and its next id hold. A statement
+// reads or deletes at most purgeChunk rows, in its own transaction (db is the
+// store's connection, not a transaction).
 // PIN: TestStationLog_PurgeKeepsTheFloorTheHeadAndTheLastDays, TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom
+// PIN: TestStationLog_PurgeKeepsAnActThatWaits
 func Purge(db *sql.DB, upto Ref, cutoff time.Time) (int64, Ref, error) {
 	head, err := Head(db)
 	if err != nil || head.Era == 0 {
@@ -135,13 +135,13 @@ func nextEra(db DBTX, era int64) (int64, error) {
 }
 
 // deleteThrough deletes era's rows with an id at most upper but the ones a
-// closed seat reads its cart from (keptForClosed), at most purgeChunk a
-// statement, and returns how many it deleted.
+// closed seat reads its cart from (keptForClosed) and the acts that wait
+// (waits), at most purgeChunk a statement, and returns how many it deleted.
 func deleteThrough(db DBTX, era, upper int64) (int64, error) {
 	var deleted int64
 	for {
 		res, err := db.Exec(`DELETE FROM station_log WHERE era = ? AND id IN (
-			SELECT d.id FROM station_log d WHERE d.era = ? AND d.id <= ? AND NOT `+keptForClosed("d")+`
+			SELECT d.id FROM station_log d WHERE d.era = ? AND d.id <= ? AND NOT `+keptForClosed("d")+` AND NOT `+waits("d")+`
 			ORDER BY d.id LIMIT ?)`, era, era, upper, purgeChunk)
 		if err != nil {
 			return deleted, fmt.Errorf("station log: purge era %d through %d: %w", era, upper, err)

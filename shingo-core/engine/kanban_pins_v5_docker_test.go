@@ -132,7 +132,8 @@ func TestKanbanPin_ACancelReturnToAKanbanNotInUseSaysSo(t *testing.T) {
 	t.Parallel()
 	r := wholeK(t)
 	switchGroup(t, r.db, r.k.ID, false)
-	slot, why := cancelledPushReturn(t, r)
+	slot, why, err := cancelledPushReturn(t, r)
+	testutil.MustNoErr(t, err, "StoreInto K")
 	want := "KC-K is not in use, and no source short of it has a slot for it"
 	if slot != nil || why != want {
 		t.Errorf("the return took %+v, saying %q; want no slot, saying %q", slot, why, want)
@@ -164,11 +165,12 @@ func TestKanbanPin_APushWhoseDoorCannotBeReadSaysSo(t *testing.T) {
 		var (
 			slot *nodes.Node
 			why  string
+			err  error
 		)
-		withTableHidden(t, r.db, "kanban_sources", func() { slot, why = cancelledPushReturn(t, r) })
+		withTableHidden(t, r.db, "kanban_sources", func() { slot, why, err = cancelledPushReturn(t, r) })
 		want := "could not read whether KC-K or a source of it has a slot for it"
-		if slot != nil || why != want {
-			t.Errorf("the return took %+v, saying %q; want no slot, saying %q", slot, why, want)
+		if slot != nil || why != want || err == nil {
+			t.Errorf("the return took %+v, saying %q (%v); want no slot and the read's error, saying %q", slot, why, err, want)
 		}
 	})
 }
@@ -207,7 +209,9 @@ func TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole(t *testing.T) {
 		}
 	}
 	held := func(t *testing.T, r *kanbanCostRig, want string) {
-		if slot, why := cancelledPushReturn(t, r); slot != nil || why != want {
+		slot, why, err := cancelledPushReturn(t, r)
+		testutil.MustNoErr(t, err, "StoreInto K")
+		if slot != nil || why != want {
 			t.Errorf("the return took %+v, saying %q; want no slot, saying %q", slot, why, want)
 		}
 	}
@@ -232,7 +236,7 @@ func TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole(t *testing.T) {
 
 // cancelledPushReturn is the cancel-return's store into K of the rig's push, cancelled
 // off its window.
-func cancelledPushReturn(t *testing.T, r *kanbanCostRig) (*nodes.Node, string) {
+func cancelledPushReturn(t *testing.T, r *kanbanCostRig) (*nodes.Node, string, error) {
 	t.Helper()
 	bin, err := r.db.GetBin(r.push)
 	testutil.MustNoErr(t, err, "the cart")

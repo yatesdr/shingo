@@ -374,7 +374,7 @@ func TestFit_AnOldBinGoesWhereTheNewOneComesFrom(t *testing.T) {
 // TestFit_ACarriedOverBinComesBack: a tool change's out-and-back brings back the
 // bin it took off the line, its claim's source named or not and whatever its
 // kept spot holds; with none on the line it brings the spare, or one from the
-// source.
+// source, but where a person set that bin down on its own spot, that one.
 func TestFit_ACarriedOverBinComesBack(t *testing.T) {
 	t.Parallel()
 	trip := func(source string) []Step {
@@ -410,6 +410,14 @@ func TestFit_ACarriedOverBinComesBack(t *testing.T) {
 				if w != want {
 					t.Errorf("%s, source %q, line bare %v:\n got  %s\n want %s", c.name, source, bare, w, want)
 				}
+			}
+			moved, at := Fit(trip(source), nil, Floor{Line: "LINE", LineBare: true, Part: "PART",
+				Spares: map[string]Spare{"SPOT": c.spare}, Aside: AsideBin{Node: "OUT-STG", Bin: 7}})
+			if w := fitWords(moved, "PART"); at != "" || w != "wait OUT-STG (tooling_done), lift OUT-STG (PART), set LINE" || moved[1].BinID != 7 {
+				t.Errorf("%s, source %q, the bin set down on its spot: waits for %q, %s; want it lifted there by name", c.name, source, at, w)
+			}
+			if got := AsSent(moved); !reflect.DeepEqual(got, trip(source)) {
+				t.Errorf("as sent, after the bin was named: %+v, want %+v", got, trip(source))
 			}
 		}
 	}
@@ -567,5 +575,20 @@ func TestAsSent_KeepsWhatWasChosenSince(t *testing.T) {
 	}
 	if same, _ := Fit(sent, nil, Floor{Line: "LINE"}); !reflect.DeepEqual(same, sent) {
 		t.Errorf("a floor that has done nothing changed the plan: %+v", same)
+	}
+}
+
+// TestFirstLift_IsWhereTheBinStoodBeforeThePlan: a lift of the plan's own bin is
+// followed back over each of its set-downs to the lift that took it first.
+func TestFirstLift_IsWhereTheBinStoodBeforeThePlan(t *testing.T) {
+	t.Parallel()
+	set := func(node string) Step { return Step{Action: protocol.ActionDropoff, Node: node} }
+	sent := []Step{lift(protocol.TakesNew, "IN"), set("STG"), lift(protocol.TakesOld, "LINE"), set("PARK"),
+		lift(protocol.TakesOwn, "STG"), set("LINE"), lift(protocol.TakesOwn, "PARK"), set("STG"), lift(protocol.TakesOwn, "STG"), set("OUT"),
+		lift(protocol.TakesOwn, "ELSEWHERE")}
+	for from, want := range map[int]int{0: 0, 2: 2, 4: 0, 6: 2, 8: 2, 10: 10, -1: -1} {
+		if got := FirstLift(sent, from); got != want {
+			t.Errorf("lift %d is first taken at step %d, want %d", from, got, want)
+		}
 	}
 }

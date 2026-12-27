@@ -163,6 +163,9 @@ type StationService struct {
 	// binsRow is the bins copy's row for a Core node, for the part of the cart
 	// at a seat that records none (cartPart).
 	binsRow func(coreNode string) (protocol.NodeBinsRow, bool)
+	// pressed is a seat as the presses that wait there leave it, from memory: what
+	// its tile counts and what its RELEASE offers. Optional: unset reads the seat.
+	pressed func(*processes.RuntimeState) *processes.RuntimeState
 	// carrierCatalog is Core's payload-to-bin-type catalog, for an unloader
 	// tile's carriers. Optional: unset leaves carriers empty.
 	carrierCatalog func() []protocol.PayloadBinTypeInfo
@@ -299,6 +302,20 @@ func (s *StationService) SetPartCarriers(r func(part string) ([]string, bool)) {
 // memory. Optional; unset reads none.
 func (s *StationService) SetBinsRowResolver(r func(coreNode string) (protocol.NodeBinsRow, bool)) {
 	s.binsRow = r
+}
+
+// SetPressedResolver injects the read of a seat as the presses that wait there
+// leave it. Optional; unset reads the seat as it is.
+func (s *StationService) SetPressedResolver(r func(*processes.RuntimeState) *processes.RuntimeState) {
+	s.pressed = r
+}
+
+// asPressed is rt as the presses that wait at its seat leave it (SetPressedResolver).
+func (s *StationService) asPressed(rt *processes.RuntimeState) *processes.RuntimeState {
+	if s.pressed == nil {
+		return rt
+	}
+	return s.pressed(rt)
 }
 
 // SetCarrierCatalog injects Core's payload-to-bin-type catalog, which an
@@ -2035,6 +2052,7 @@ func (s *StationService) buildNodeTile(
 		// makes it.
 		runtime, _ = s.db.EnsureProcessNodeRuntime(node.ID)
 	}
+	runtime = s.asPressed(runtime)
 	nodeView.Runtime = runtime
 	// Core's loader first: a Core loader's window or position reads as the
 	// loader's synthesized claim whatever stored claim sits there, through
@@ -2086,7 +2104,7 @@ func (s *StationService) buildNodeTile(
 	nodeView.LinesideStranded = b.strandedBuckets[node.ID]
 	// The chip and the buttons: from the node's live orders, which the
 	// board's prefetch already holds (release_render.go).
-	nodeView.LastReleaseError = releaseHeld(nodeView.Orders)
+	nodeView.ReleasePress = releasePress(nodeView.Orders)
 	// What each button offers is decided against the claims the door reads,
 	// from the rows in hand (OfferClaimsAt).
 	if b.changeover != nil {

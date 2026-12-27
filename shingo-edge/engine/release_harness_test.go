@@ -32,6 +32,7 @@ import (
 	"shingoedge/store"
 	storemsg "shingoedge/store/messaging"
 	storeorders "shingoedge/store/orders"
+	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 	"shingoedge/uop"
 )
@@ -234,6 +235,14 @@ type relLeg struct {
 	id   int64
 }
 
+// boardReads has eng's board resolve a Core loader's node, a cart's part from the
+// bins copy and a seat's presses that wait, as engine.New wires them.
+func boardReads(eng *Engine) {
+	eng.stationService.SetLoaderResolver(stationLoaderResolver{eng})
+	eng.stationService.SetBinsRowResolver(eng.copies.BinsRow)
+	eng.stationService.SetPressedResolver(func(rt *processes.RuntimeState) *processes.RuntimeState { return asPressed(eng, rt) })
+}
+
 // newRelHarness builds an engine wired the way production wires the release
 // path: the order manager emits onto the engine's bus (so a Core reply that
 // rolls a leg back to staged fires the same handlers it fires on a plant), the
@@ -245,10 +254,7 @@ func newRelHarness(t *testing.T) *relHarness {
 	eng := testEngine(t, db)
 	eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
 	eng.wireEventHandlers()
-	// The board resolves a Core loader's node, and a cart's part from the bins
-	// copy, as engine.New wires them.
-	eng.stationService.SetLoaderResolver(stationLoaderResolver{eng})
-	eng.stationService.SetBinsRowResolver(eng.copies.BinsRow)
+	boardReads(eng)
 
 	mut := uop.New(db, "test.station", db, db)
 	eng.SetInventoryDeltaSink(mut)

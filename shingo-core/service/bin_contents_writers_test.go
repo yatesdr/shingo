@@ -371,7 +371,7 @@ var (
 var binCountWriters = map[string]countWriter{
 	"service/bin_manifest.go:writeProductionTx":      {calls: declares},
 	"service/bin_manifest.go:stampDeclaredFullTx":    {calls: []string{"AppendBinUOP"}},
-	"service/bin_manifest.go:ClearForReuseAtTx":      {calls: declares},
+	"service/bin_manifest.go:clearTx":                {calls: declares},
 	"service/bin_manifest.go:clearAndClaimTx":        {calls: declaresAtARow},
 	"service/bin_manifest.go:syncUOPAndClaimTx":      {calls: declaresAtARow},
 	"service/bin_manifest.go:syncOrClearForReleased": {calls: declaresAtARow},
@@ -446,6 +446,8 @@ func TestBinCountWriters_EveryStoredCountIsTheFoldsOwn(t *testing.T) {
 				"row of a station's log write it folded from there (foldAtLogRowTx); then list it here", key)
 		}
 	}
+	settle := funcs["service/declare.go:settleTx"]
+	settles := settle != nil && callsByName(settle, "foldAtLogRowTx")
 	for key, w := range binCountWriters {
 		if found[key] == 0 {
 			t.Errorf("binCountWriters lists %s, which no longer writes a bin's stored count: delete the entry", key)
@@ -460,7 +462,8 @@ func TestBinCountWriters_EveryStoredCountIsTheFoldsOwn(t *testing.T) {
 				continue
 			}
 			for _, call := range w.calls {
-				if !callsByName(funcs[f], call) {
+				// settleTx is the fold's own caller, for a door that tells its count too.
+				if !callsByName(funcs[f], call) && !(call == "foldAtLogRowTx" && settles && callsByName(funcs[f], "settleTx")) {
 					t.Errorf("%s no longer calls %s, which is what keeps the count %s writes the bin's fold: the two "+
 						"numbers can differ from here on", f, call, key)
 				}

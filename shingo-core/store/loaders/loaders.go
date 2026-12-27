@@ -525,6 +525,12 @@ type WindowRules struct {
 	Trip  protocol.LoaderWindow // what the cart's trip out is decided by
 }
 
+// Unloads reports whether the window is worked as an unloader's: its fulls are
+// cleared there (protocol.LoaderWindow.TripOut asks the same of it).
+func (w *WindowRules) Unloads() bool {
+	return w.Trip.TakesBare || w.Trip.Role == protocol.ClaimRoleConsume
+}
+
 // WindowRulesAt is the rules of the loader window at a node, in one read, nil
 // where no live loader has the node for a window.
 func WindowRulesAt(db *sql.DB, positionNodeID int64) (*WindowRules, error) {

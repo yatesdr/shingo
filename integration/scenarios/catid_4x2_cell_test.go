@@ -637,7 +637,7 @@ func (c *w6Cell) configureEdge() {
 	if !c.anyStation() && !c.unbound {
 		return
 	}
-	lc, err := eng.CreateStationCounter(c.processID, "load station", w6Station, "")
+	lc, err := eng.CreateStationCounter(c.processID, "load station", "", w6Station, "")
 	mustNil(t, err, "the load station's counter")
 	c.counter = lc.ID
 	for i := range w6Pos {
@@ -696,10 +696,7 @@ func (c *w6Cell) wireBus() {
 	}
 	coreSide := c.side
 	c.ship = shipLog(t, c.edge.Engine, c.edge.DB, w6Edge)
-	c.bus = harness.NewBus(t,
-		harness.EdgeSide{EdgeStore: c.edge.DB, EdgeIngestor: c.edge.Ingestor},
-		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
-	)
+	c.bus = harness.NewBus(t, c.edgeSide(), harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor})
 	harness.StartBinsFeed(t, c.bus, coreSide.Data, c.edge)
 	c.registerEdge()
 	c.settle()
@@ -1238,10 +1235,9 @@ func (c *w6Cell) cartDraws(i int) string {
 }
 
 // w6CountedRows is the record's counted rows of a process (?1): the Edge's
-// log's reporting point readings that moved the count (delta > 0), as
-// stationlog.CountedSince reads them, in the live eras (above 0), not the
-// readings history; a row's id is its id in its era.
-const w6CountedRows = `FROM station_log WHERE era > 0 AND kind = 'reading'
+// log's production counter readings that moved the count (delta > 0), as
+// stationlog.CountedSince reads them; a row's id is its id in its era.
+const w6CountedRows = `FROM station_log WHERE kind = 'reading'
 	AND COALESCE(json_extract(body, '$.point'), 0) <> 0 AND json_extract(body, '$.process') = ?1
 	AND json_extract(body, '$.delta') > 0`
 

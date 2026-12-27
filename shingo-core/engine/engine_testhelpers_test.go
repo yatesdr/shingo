@@ -12,6 +12,7 @@ import (
 	"shingocore/config"
 	"shingocore/fleet"
 	"shingocore/internal/testdb"
+	"shingocore/messaging"
 	"shingocore/store"
 	"shingocore/store/bins"
 )
@@ -110,7 +111,7 @@ func newUnstartedEngineWith(t *testing.T, db *store.DB, flt fleet.Backend, tune 
 		AppConfig: cfg,
 		DB:        db,
 		Fleet:     flt,
-		MsgClient: nil, // safe: checkConnectionStatus nil-guards msgClient
+		MsgClient: messaging.NewClient(&cfg.Messaging), // never connected: a test calls its CaughtUp as the reader does
 		LogFunc:   t.Logf,
 	})
 }

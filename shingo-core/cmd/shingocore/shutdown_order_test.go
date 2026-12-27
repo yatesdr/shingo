@@ -14,7 +14,8 @@ import (
 // last-registered first, and in that order the inbound consumer's Close comes
 // before the engine's Stop, and both before the database's Close. The Close
 // waits for the message in hand (messaging.Client.Close), so that message is
-// handled with the engine and the database still up.
+// handled with the engine and the database still up. The runner of the
+// stations' acts stops before the engine too, for the same reason.
 // PIN: TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery
 //
 // Scar: closed after the engine and the database, the consumer's stop cut the
@@ -63,6 +64,9 @@ func TestShutdown_TheConsumerClosesBeforeTheEngineStops(t *testing.T) {
 	if consumer > engine || engine > database {
 		t.Errorf("main's shutdown runs %v: msgClient.Close must run before eng.Stop, and eng.Stop before db.Close. "+
 			"Close the consumer inside the defer that stops the engine, before eng.Stop()", run)
+	}
+	if at("actRunner.Stop") > engine {
+		t.Errorf("main's shutdown runs %v: actRunner.Stop must run before eng.Stop, for an act's door runs on the engine", run)
 	}
 }
 

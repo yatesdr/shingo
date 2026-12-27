@@ -70,9 +70,9 @@ func StampCarrierForLoadTx(tx *sql.Tx, binID int64) error {
 // RealTypeCode is the code of the bin's cart type as an operator knows it: the
 // carrier's code when the bin is bare, its own code otherwise, so a screen
 // that shows it should show no marker code.
-func RealTypeCode(db *sql.DB, binID int64) (string, error) {
+func RealTypeCode(tx *sql.Tx, binID int64) (string, error) {
 	var code string
-	err := db.QueryRow(`SELECT COALESCE(c.code, bt.code) FROM bins b
+	err := tx.QueryRow(`SELECT COALESCE(c.code, bt.code) FROM bins b
 		JOIN bin_types bt ON bt.id = b.bin_type_id
 		LEFT JOIN bin_types c ON c.id = bt.bare_of
 		WHERE b.id=$1`, binID).Scan(&code)

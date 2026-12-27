@@ -60,10 +60,12 @@ func (err *NotTaken) Error() string {
 
 func (err *NotTaken) Unwrap() error { return err.why }
 
-// word is what Core says of itself: the ask kinds it answers, whether it checks
-// a late press, and the station's name for people.
+// word is what Core says of itself: the ask kinds it answers, the kinds of act it
+// takes from a station's log, whether it checks a late press, and the station's
+// name for people.
 type word struct {
 	Asks        []string `json:"asks"`
+	Acts        []string `json:"acts,omitempty"`
 	KeepPresses bool     `json:"keep_presses"`
 	StationName string   `json:"station_name"`
 }
@@ -96,7 +98,7 @@ type Link struct {
 
 // New is a link on which Core has said nothing. now is the clock acks are
 // stamped with, save writes the word's row, and namesLoad reports whether the
-// held list names a bin's load (ChecksLate).
+// held list names a bin's load (TakesAct, ChecksLate).
 func New(now func() time.Time, save func(store.FeedCopy) error, namesLoad func() bool) *Link {
 	return &Link{now: now, save: save, namesLoad: namesLoad}
 }
@@ -131,7 +133,7 @@ func (l *Link) Ack(ack *protocol.EdgeHeartbeatAck, now, asked time.Time) (turn T
 	if ack.DisplayName != nil { // none is no answer: the name held stands
 		name = *ack.DisplayName
 	}
-	l.said = &word{Asks: ack.Asks, KeepPresses: ack.KeepPresses, StationName: name}
+	l.said = &word{Asks: ack.Asks, Acts: ack.Acts, KeepPresses: ack.KeepPresses, StationName: name}
 	l.speaksFeeds = ack.Feeds != nil
 	l.lastAck, l.lastServerTS = now, ack.ServerTS
 	l.readClockLocked(now, asked, ack.ServerTS)
@@ -207,12 +209,10 @@ func (l *Link) Restore(body string) error {
 // Takes is the one rule for whether Core answers asks of kind: nil when its last
 // ack named it, this run's or the one before's; ErrCoreOlder when this run's did
 // not; else ErrCoreNotHeard, as a Core that did not answer it in the run before
-// may have been updated since. An ask is sent only on nil, but for a press Core
-// can check, which waits for it to be heard. A Core put back to an older version
-// meanwhile refuses a kind it has not got (protocol.AnswerUnknownKind), which
-// ends the press.
-// PIN: TestCoreAnswers_AnOlderCoreGetsNoPress, TestCoreAnswers_NotHeardYetWaits, TestKeepSpot_ACoreThatDoesNotAnswerIt
-// PIN: TestCoreSays_AnOlderCoresAnswerEndsThePress
+// may have been updated since. An ask is sent only on nil. A Core put back to
+// an older version meanwhile refuses a kind it has not got
+// (protocol.AnswerUnknownKind).
+// PIN: TestCoreAnswers_AnOlderCoreGetsNoPress, TestKeepSpot_ACoreThatDoesNotAnswerIt
 func (l *Link) Takes(kind string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -223,6 +223,25 @@ func (l *Link) Takes(kind string) error {
 		return ErrCoreOlder
 	}
 	return ErrCoreNotHeard
+}
+
+// TakesAct reports whether a press of kind goes to Core as a row of the station's log
+// (EdgeHeartbeatAck.Acts): this run's last ack named it. Until this run has one, a Core
+// that took any in the run before counts, and one with no word at all whose held list
+// names a load. The first ack that names no such kind ends the press
+// (shingoedge/engine answerUntaken).
+// PIN: TestActs_WhichCoreGetsThePressAsARow, TestActs_ACoreThatTakesNoneIsAnsweredForHere
+func (l *Link) TakesAct(kind string) bool {
+	l.mu.Lock()
+	said, heard := l.said, !l.lastAck.IsZero()
+	l.mu.Unlock()
+	switch {
+	case said == nil:
+		return l.namesLoad()
+	case !heard:
+		return len(said.Acts) > 0
+	}
+	return slices.Contains(said.Acts, kind)
 }
 
 // ChecksLate reports whether Core is known to check a press against what it

@@ -71,6 +71,9 @@ type CapacityVerdict struct {
 	// (dropoff-occupied, dropoff-inflight): the scanner's back-to-group asks its
 	// parent before reading anything (dispatch.Dispatcher.BackToGroupOnSlotBlock).
 	Node *nodes.Node
+	// Err is the read that failed, on capacity-check-failed alone: a person's
+	// request that made nothing for want of it is answered "could not".
+	Err error
 }
 
 // DropoffCapacity returns (false, zero) when the named delivery node can accept
@@ -126,7 +129,7 @@ func dropoffCapacityForTypeOver(db CapacityDB, byName NodeByName, deliveryNode s
 		// No such node — let dispatch produce the real error.
 		return false, CapacityVerdict{}
 	case err != nil:
-		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params}
+		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params, Err: err}
 	}
 	return DropoffCapacityAt(db, node, deliveryNode, excludeOrderID, stated)
 }
@@ -151,7 +154,7 @@ func DropoffCapacityAt(db CapacityDB, node *nodes.Node, deliveryNode string, exc
 	case err != nil:
 		// Fail closed: if occupancy can't be read, don't risk dropping onto a
 		// possibly-full node — gate the order so it queues until the check works.
-		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params}
+		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params, Err: err}
 	case count > 0:
 		// Carry the count into the sentence: "a bin is sitting there" (go
 		// clear it) and "an order is on its way" (wait) want different
@@ -196,7 +199,7 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 	if atLevel, err := ngrpAtLevel(db, ngrp, stated); err != nil {
 		// Unknown is not permission, and it is not a claim of fullness either —
 		// it is the check failing, which has its own cause.
-		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params}
+		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params, Err: err}
 	} else if atLevel {
 		// AtLevel, so the sentence says the group is holding what it was told to
 		// hold rather than "waiting for a slot" — there are free positions, and
@@ -208,7 +211,7 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 	children, err := db.ListChildNodes(ngrp.ID)
 	if err != nil {
 		// The child list itself is unreadable, so nothing below can be judged.
-		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params}
+		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params, Err: err}
 	}
 	if len(children) == 0 {
 		// A genuinely empty group passes through, so the resolver's own
@@ -222,7 +225,7 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 	enabledCount := 0
 	admissible := 0
 	freeCount := 0
-	unreadable := 0
+	var unread error
 	for _, child := range children {
 		if !child.Enabled || child.IsSynthetic {
 			continue
@@ -233,7 +236,7 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 		allowed, aErr := BinTypeAllowedAt(db, child.ID, binTypeID)
 		if aErr != nil {
 			admissible++
-			unreadable++
+			unread = aErr
 			continue
 		}
 		if !allowed {
@@ -243,7 +246,7 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 		c, inflight, oErr := nodes.DropOccupancy(db, child, child.Name, excludeOrderID)
 		switch {
 		case oErr != nil:
-			unreadable++ // not counted free: we did not learn that it is
+			unread = oErr // not counted free: we did not learn that it is
 		case c == 0 && inflight == 0:
 			freeCount++
 		}
@@ -262,10 +265,10 @@ func checkNGRPCapacity(db CapacityDB, ngrp *nodes.Node, ngrpName string, exclude
 		// this order's side, and blocked here before the resolver refuses it.
 		return true, CapacityVerdict{Cause: CauseNGRPFull, Params: params}
 	}
-	if unreadable > 0 {
+	if unread != nil {
 		// No free child was FOUND, but at least one could not be looked at, so
 		// "full" is not something this run is entitled to say.
-		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params}
+		return true, CapacityVerdict{Cause: CauseCapacityCheckFailed, Params: params, Err: unread}
 	}
 	return true, CapacityVerdict{Cause: CauseNGRPFull, Params: params}
 }

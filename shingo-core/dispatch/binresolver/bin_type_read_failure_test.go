@@ -4,7 +4,9 @@ import (
 	"errors"
 	"testing"
 
+	"shingocore/domain"
 	"shingocore/store/bins"
+	"shingocore/store/nodes"
 )
 
 // bin_type_read_failure_test.go: binTypeAllowed's dispositions, each asserted
@@ -85,5 +87,89 @@ func TestBinTypeAllowed_DeclaredSetIsRespected(t *testing.T) {
 	}
 	if r.binTypeAllowed(42, ptrTo(int64(9))) {
 		t.Error("an undeclared bin type was allowed at a node that declares a set")
+	}
+}
+
+// unreadStore fails one kind of read, whatever node it is of.
+type unreadStore struct {
+	*fakeStore
+	fails string
+}
+
+var errDown = errors.New("connection reset by peer")
+
+func (s unreadStore) down(read string) error {
+	if s.fails == read {
+		return errDown
+	}
+	return nil
+}
+
+func (s unreadStore) FindStoreSlotInLaneExcluding(laneID, order int64) (*nodes.Node, error) {
+	if err := s.down("slot"); err != nil {
+		return nil, err
+	}
+	return s.fakeStore.FindStoreSlotInLaneExcluding(laneID, order)
+}
+
+func (s unreadStore) CountBinsByNode(nodeID int64) (int, error) {
+	n, err := s.fakeStore.CountBinsByNode(nodeID)
+	return n, errors.Join(err, s.down("count"))
+}
+
+func (s unreadStore) SlotSpokenForByStranger(int64, int64) (bool, error) {
+	return false, s.down("reservation")
+}
+
+func (s unreadStore) GetEffectiveBinTypes(nodeID int64) ([]*bins.BinType, error) {
+	bts, err := s.fakeStore.GetEffectiveBinTypes(nodeID)
+	return bts, errors.Join(err, s.down("bin types"))
+}
+
+func (s unreadStore) LoadBinTypeRule(part string) (domain.BinTypeRule, error) {
+	rule, err := s.fakeStore.LoadBinTypeRule(part)
+	return rule, errors.Join(err, s.down("carrier rule"))
+}
+
+// TestStore_AChildThatDoesNotReadIsNotAFullOne: a store passes over a child it
+// could not read, and refuses in the no-room words when no other child takes the
+// cart; the refusal then carries the read (Unread), in both algorithms and in the
+// ranking. Of a group whose every child answered it carries none.
+func TestStore_AChildThatDoesNotReadIsNotAFullOne(t *testing.T) {
+	t.Parallel()
+	lane, flat, home := laneChild(2, "G-L1"), directChild(3, "G-S1"), directChild(4, "G-H1")
+	home.Pin = "ANOTHER-PART"
+	for _, c := range []struct {
+		fails string
+		child *nodes.Node
+	}{
+		{"", lane}, {"slot", lane}, {"bin types", lane},
+		{"", flat}, {"count", flat}, {"reservation", flat}, {"bin types", flat},
+		{"", home}, {"carrier rule", home},
+	} {
+		for _, algo := range []string{StoreLKND, StoreDPTH} {
+			f := newFakeStore()
+			group := ngrpNode(1, "G")
+			f.children[group.ID] = []*nodes.Node{c.child}
+			f.setProp(group.ID, PropStoreAlgorithm, algo)
+			if c.fails == "" { // full
+				f.binCounts[c.child.ID] = 1
+			} else {
+				f.storeSlot[lane.ID] = slotInLane(9, "G-L1-S1")
+			}
+			var want error
+			if c.fails != "" {
+				want = errDown
+			}
+			r := &GroupResolver{DB: unreadStore{f, c.fails}}
+			_, err := r.ResolveStore(group, "", KnownBinType(7), domain.Anyone)
+			_, ranked := r.RankStore(group, "", KnownBinType(7), domain.Anyone)
+			for from, err := range map[string]error{"ResolveStore": err, "RankStore": ranked} {
+				if err == nil || err.Error() != "no available slot in node group G" || !errors.Is(Unread(err), want) || (Unread(err) == nil) != (want == nil) {
+					t.Errorf("%s, %s of %s, %q failing: %v, unread %v; want the no-room refusal carrying %v",
+						algo, from, c.child.Name, c.fails, err, Unread(err), want)
+				}
+			}
+		}
 	}
 }

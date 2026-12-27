@@ -370,10 +370,11 @@ func (c *Client) readLoop(topic string, reader kafkaReader, handler MessageHandl
 	waited := backlog{}
 
 	for {
-		// Fetch, handle, then commit: the offset moves only after the handler
-		// has run, so a crash delivers the message again, and the inbox dedup
-		// handles that redelivery and drops a repeat of a message handled to
-		// the end (middleware.NewInboxDedup).
+		// Fetch, handle, then commit: the offset moves only after the handler has
+		// run, so a crash delivers the message again. An order's message handled to
+		// the end is dropped then (middleware.NewInboxDedup), an ask of a replay
+		// kind is answered as before (asks.Server.replayed), and the rest is handled
+		// again.
 		msg, err := reader.FetchMessage(context.Background())
 		if err != nil {
 			select {

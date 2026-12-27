@@ -43,6 +43,9 @@ type Manager struct {
 	// take (engine.onReleaseLost), in the intent it went out with; nil until the
 	// engine wires it.
 	OnReleaseLost func(order *orders.Order, in *release.Intent)
+	// OnReleaseRefused puts back the count a release Core did not take wrote over
+	// at its seat (engine releaseRefused); nil until the engine wires it.
+	OnReleaseRefused func(took release.Took)
 	// OnDeliveredMessage is the follow-on that hangs on Core's order.delivered
 	// for an order whose status is Core's versioned word (the engine's held
 	// pulling leg), on the message that carries its cause rather than on a
@@ -64,14 +67,6 @@ type Manager struct {
 	// (keeper_hold.go). nil until the engine wires it, and every order is
 	// auto-reorder's.
 	KeeperOf func(order *orders.Order) domain.Keeper
-
-	// deliveredFacts and deliveredAwaiting are the two halves of a versioned
-	// delivery, keyed by order id: order.delivered's carrier facts waiting for
-	// Core's delivered, and Core's delivered waiting for the facts. Whichever
-	// lands second runs the follow-ons (core_word.go, coreDelivered). Facts are
-	// not held for an ended order, which Core's delivered can no longer reach.
-	deliveredFacts    sync.Map
-	deliveredAwaiting sync.Map
 
 	// cancelWaits is the taps waiting on Core's answer to a cancel they asked
 	// (cancel_wait.go), keyed by order id: memory only.

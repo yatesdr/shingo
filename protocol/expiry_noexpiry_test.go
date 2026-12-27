@@ -297,7 +297,7 @@ func TestMustArrive_EveryRowIsAMessageAndSaysWhy(t *testing.T) {
 		switch {
 		case m.Type && !in(AllTypes(), m.Name):
 			t.Errorf("%s is marked a type but is not in AllTypes", m.Name)
-		case !m.Type && !in(AllSubjects(), m.Name) && m.Name != OutboxPress:
+		case !m.Type && !in(AllSubjects(), m.Name):
 			t.Errorf("%s is marked a data subject but is not in AllSubjects", m.Name)
 		case !m.Type && in(CoreInboundSubjects(), m.Name) && m.Sender != SentByEdge:
 			t.Errorf("%s is a subject Core handles, so the Edge sends it; its row says sender %d", m.Name, m.Sender)

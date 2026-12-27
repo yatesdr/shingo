@@ -32,10 +32,11 @@ const (
 	// copy to be decided from: one heartbeat (messaging.Heartbeater's 60 s) plus
 	// slack.
 	ActableAckWithin = 75 * time.Second
-	// confirmPersistEvery bounds how often a confirmation alone is written to
-	// feed_copy. The time only matters after a restart with Core unreachable,
-	// where an "as of" a few minutes early is honest and a write per row per
-	// heartbeat would be 1,440 a day each.
+	// confirmPersistEvery bounds how often confirmations alone are written to
+	// feed_copy: a run's first ack, then one in five, every feed's in one
+	// write. The times only matter after a restart with Core unreachable, where
+	// an "as of" a few minutes early is honest and a write per heartbeat would
+	// be 1,440 a day.
 	confirmPersistEvery = 5 * time.Minute
 )
 
@@ -64,9 +65,6 @@ type hold struct {
 	body        string
 	receivedAt  time.Time
 	confirmedAt time.Time
-	// persistedAt is when this row was last written to feed_copy, its time alone
-	// included.
-	persistedAt time.Time
 	// restored: a restart read this hold back and Core has said nothing of it
 	// yet. Such a copy is shown with its time (CurrentAt) and not decided from
 	// (actable), and the seats have not been compared with it. Core's
@@ -88,6 +86,9 @@ type Copies struct {
 	// set with their confirmations: a copy was confirmed by the last ack exactly
 	// when the two are equal (Actable).
 	ackAt time.Time
+	// confirmsKeptAt is when confirmations alone were last written to feed_copy
+	// (Confirm), zero before a run's first.
+	confirmsKeptAt time.Time
 	// stale is, per aged feed, whether the copy was old when last looked at
 	// (crossingsLocked).
 	stale map[string]bool
@@ -318,7 +319,7 @@ func (c *Copies) Load() {
 		return
 	}
 	for _, r := range rows {
-		h := &hold{receivedAt: r.ReceivedAt, confirmedAt: r.ConfirmedAt, persistedAt: r.ConfirmedAt, restored: true}
+		h := &hold{receivedAt: r.ReceivedAt, confirmedAt: r.ConfirmedAt, restored: true}
 		if feedRowOf(r.Feed).persistDigest {
 			h.digest, h.body = c.quotable(r.Digest), r.Body
 		}
@@ -409,7 +410,6 @@ func (c *Copies) Hold(key, digest, body string) (wasRestored bool) {
 	h.digest, h.body, h.receivedAt, h.restored = digest, body, at, false
 	var row store.FeedCopy
 	if changed {
-		h.persistedAt = at
 		row = c.persistedRowLocked(key, h)
 	}
 	board, containment := c.crossingsLocked(now)
@@ -442,7 +442,9 @@ type Confirmed struct {
 	Bins, BinsRestored, BinsMovedOn bool
 
 	board, containment bool
-	rows               []store.FeedCopy
+	// rows is the copies whose confirmation, at at, is due to be kept.
+	at   time.Time
+	rows []store.FeedCopy
 }
 
 // Confirm takes the digests an ack quotes, at now: each feed whose digest equals
@@ -452,7 +454,8 @@ type Confirmed struct {
 func (c *Copies) Confirm(now time.Time, quoted map[string]string) (got Confirmed) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.ackAt = now
+	c.ackAt, got.at = now, now
+	due := now.Sub(c.confirmsKeptAt) >= confirmPersistEvery
 	for key, d := range quoted {
 		h := c.held[key]
 		if h == nil || h.digest != d {
@@ -464,10 +467,12 @@ func (c *Copies) Confirm(now time.Time, quoted map[string]string) (got Confirmed
 			got.Bins, got.BinsRestored = true, h.restored
 		}
 		h.restored = false
-		if now.Sub(h.persistedAt) >= confirmPersistEvery {
-			h.persistedAt = now
+		if due {
 			got.rows = append(got.rows, c.persistedRowLocked(key, h))
 		}
+	}
+	if len(got.rows) > 0 {
+		c.confirmsKeptAt = now
 	}
 	got.board, got.containment = c.crossingsLocked(now)
 	return got
@@ -478,9 +483,7 @@ func (c *Copies) Confirm(now time.Time, quoted map[string]string) (got Confirmed
 // PIN: TestOnCoreAck_ConfirmationWritesAreBounded, TestOnCoreAck_AConfirmationWritesItsTimeAlone
 func (c *Copies) Settle(got Confirmed) {
 	c.w.Aged(got.board, got.containment)
-	for _, row := range got.rows {
-		if err := c.w.DB.ConfirmFeedCopy(row); err != nil {
-			c.w.Logf("feeds: save %s confirmation: %v", row.Feed, err)
-		}
+	if err := c.w.DB.ConfirmFeedCopies(got.at, got.rows); err != nil {
+		c.w.Logf("feeds: save confirmations: %v", err)
 	}
 }

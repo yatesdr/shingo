@@ -252,7 +252,7 @@ func fullOrder() domain.Order {
 	wait := 1
 	return domain.Order{ID: 1, UUID: "u-1", OrderType: "retrieve", Status: "submitted", ProcessNodeID: &n,
 		RetrieveEmpty: true, Quantity: 1, DeliveryNode: "D", StagingNode: "S", SourceNode: "O",
-		WaybillID: &s, ExternalRef: &s, FinalCount: &n, CountConfirmed: true, ETA: &s, AutoConfirm: true,
+		WaybillID: &s, FinalCount: &n, CountConfirmed: true, ETA: &s, AutoConfirm: true,
 		StagedExpireAt: &at, BinID: &n, PayloadCode: "PART-A", PayloadDesc: "d", SiblingOrderID: &n,
 		QueueReason: "r", QueueCode: "c", FaultSince: &at, FaultDeadline: &at, FaultNoticeAfterS: 1,
 		AuthoredBy: "a", OriginID: "o", OriginClass: "c", LaneHeld: true, StationWait: &wait, WaitKind: "k",

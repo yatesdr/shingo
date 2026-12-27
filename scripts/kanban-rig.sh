@@ -1240,7 +1240,7 @@ lane_watch() {
 # request_empty <process node id> <tag>: the position's REQUEST, its reply kept in .req-<tag>;
 # prints the HTTP code.
 request_empty() {
-  curl -s -m 30 -o "$OUT/.req-$2" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' \
+  curl -s -m 30 -o "$OUT/.req-$2" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"seen":[]}' \
     "$EDGE/api/process-nodes/$1/request-empty"
 }
 CALLS=0

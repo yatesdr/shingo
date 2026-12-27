@@ -31,9 +31,9 @@ func TestStationCard_PreTicksOnlyCountableUnboundPositionsWhenItIsTheOnlyStation
 }
 
 // TestStationCard_ListsEachCounterWithItsStatus runs the station list's
-// checks: one row per counter with its tags, its positions as words and a
-// one-line status (amber only when stopped), the checklist only when opened,
-// + Add after the last row.
+// checks: one row per counter with its PLC and tags, its positions as words
+// and a one-line status (amber only when stopped), no checklist, + Add after
+// the last row.
 func TestStationCard_ListsEachCounterWithItsStatus(t *testing.T) {
 	t.Parallel()
 	runStationCardJS(t, "the station list")

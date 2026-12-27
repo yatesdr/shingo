@@ -195,11 +195,10 @@ type StationNodeView struct {
 	// run out what they pull), so it never drains or counts. Rendered as chips
 	// labelled "count anomaly at cutover".
 	LinesideStranded []LinesideBucket `json:"lineside_stranded,omitempty"`
-	// LastReleaseError is the release sentence of every live leg at the node
-	// (orders.release_held, joined by service.releaseHeld): a hold's, Core's
-	// rejection's or Core's hand-back's. The position's panel shows it as its
-	// "Release" line. Empty when no leg has one.
-	LastReleaseError string `json:"last_release_error,omitempty"`
+	// ReleasePress is the same of the RELEASE of every live leg at the node
+	// (service.releasePress): held, with what it waits for, or refused or handed
+	// back by Core. nil when no leg has one.
+	ReleasePress *TilePress `json:"release_press,omitempty"`
 	// KeepStagedNote is the keep-staged keeper's reason at this line: who held
 	// it, or what it waits for, a line in the tile's panel, verbatim. Empty when
 	// there is nothing to say, and when SpotBlocked says it. KeepStagedChip is
@@ -253,6 +252,10 @@ type StationNodeView struct {
 	// outbound (two producers, two FG drops) leave the field empty — a tile
 	// with no action is the safe rendering of a config problem.
 	ContainmentReleaseTarget string `json:"containment_release_target,omitempty"`
+	// ContainmentHoldAt is when the hold on the bin of such a position was put on
+	// (protocol.ContainmentBin.HoldAt), absent for none: the page's Verify Good
+	// sends it with the bin, so Core ends that hold and no later one.
+	ContainmentHoldAt *time.Time `json:"containment_hold_at,omitempty"`
 	// ContainmentFlagged is the FLAG's presence on the floor: the bin on this
 	// tile carries a payload whose containment flag is ACTIVE on Core, so its
 	// next FG-bound delivery diverts automatically. Rendered as a chip — an
@@ -766,8 +769,8 @@ type stationOrder struct {
 }
 
 // TilePress is what a tile says of the last press there
-// (StationNodeView.Press): that it waits for Core, or, Refused, Core's refusal
-// of it.
+// (StationNodeView.Press): that it waits for Core, or, Refused, that it was not
+// done and why.
 type TilePress struct {
 	Text    string `json:"text"`
 	Refused bool   `json:"refused,omitempty"`
@@ -776,6 +779,23 @@ type TilePress struct {
 // PressWaits is the sentence of a press sent at and not answered by Core.
 func PressWaits(press string, at time.Time) string {
 	return press + " sent, waiting for Core since " + clockTime(at)
+}
+
+// PressRefused is the sentence of a press Core refused, with Core's reason.
+func PressRefused(press, why string) string { return press + " refused: " + why }
+
+// PressEnded is the sentence of a press of the station's log that was not done: the
+// press, when it was made, the bin it was on ("" for none) and why, as Core's refusal
+// or, not refused, as what became of it.
+func PressEnded(press string, at time.Time, bin string, refused bool, why string) string {
+	said := press + " at " + clockTime(at)
+	if bin != "" {
+		said += " on bin " + bin
+	}
+	if refused {
+		return PressRefused(said, why)
+	}
+	return said + ": " + why
 }
 
 // CoreWait is what a line's card says while an order of the line's waits for
@@ -865,7 +885,37 @@ func (v StationNodeView) MarshalJSON() ([]byte, error) {
 		plain
 		Orders   []stationOrder   `json:"orders"`
 		BinState *stationBinState `json:"bin_state,omitempty"`
-	}{p, orders, bin})
+		Seen     *TileSeen        `json:"seen,omitempty"`
+	}{p, orders, bin, v.Seen()})
+}
+
+// TileSeen is a loader's tile as a page draws it, which the page sends back with
+// a request at the loader (engine requestSaw): the bin on it, 0 for none and nil
+// where the station cannot say, and its orders, by their ids here.
+type TileSeen struct {
+	NodeID int64   `json:"node_id"`
+	Node   string  `json:"node"`
+	BinID  *int64  `json:"bin_id"`
+	Orders []int64 `json:"orders"`
+}
+
+// Seen is the tile as TileSeen, nil for a tile of no loader. The station's JSON
+// and the Production page's rows both carry it.
+func (v StationNodeView) Seen() *TileSeen {
+	if v.Loader == nil {
+		return nil
+	}
+	seen := &TileSeen{NodeID: v.Node.ID, Node: v.Node.CoreNodeName, Orders: make([]int64, len(v.Orders))}
+	for i, o := range v.Orders {
+		seen.Orders[i] = o.ID
+	}
+	if b := v.BinState; b != nil {
+		seen.BinID = new(int64)
+		if b.Occupied {
+			*seen.BinID = b.BinID
+		}
+	}
+	return seen
 }
 
 // ReleasePurpose is one decision a node owes: "ready", "tooling_done" or

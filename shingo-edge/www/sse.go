@@ -592,14 +592,13 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 		case engine.EventCounterDelta:
 			if p, ok := evt.Payload.(engine.CounterDeltaEvent); ok {
 				sseEvt = SSEEvent{Type: "counter-update", Data: p}
-			}
-		case engine.EventLineCounterDelta:
-			// A station counter's strokes changed the bound positions' counts:
-			// the same refresh the production tick sends, from its own arm,
-			// not a re-emitted EventCounterDelta, which would run hourly and
-			// the production walk again.
-			if p, ok := evt.Payload.(engine.LineCounterDeltaEvent); ok {
-				sseEvt = SSEEvent{Type: "counter-update", Data: map[string]any{"process_id": p.ProcessID, "counter_id": p.CounterID}}
+				// A station counter's strokes moved the counts at its positions,
+				// so the boards read again. They are not the line's parts: the
+				// production page adds a counter-update's delta to its shift chart.
+				// PIN: TestCounterRecord (shingo-edge engine)
+				if p.CounterID != 0 {
+					sseEvt.Data = map[string]any{"process_id": p.ProcessID, "counter_id": p.CounterID}
+				}
 			}
 		case engine.EventUOPAdjusted:
 			if p, ok := evt.Payload.(engine.UOPAdjustedEvent); ok {

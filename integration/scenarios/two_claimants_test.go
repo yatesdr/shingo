@@ -218,7 +218,8 @@ func (c *twoClaimants) claimant(uid, process string) *claimantEdge {
 	mustNil(t, edb.SetActiveStyle(e.process, &e.style), "active style")
 	empty, err := edb.GetProcessNodeRuntime(e.node)
 	mustNil(t, err, "read the empty seat")
-	seated, err := edb.SetProcessNodeRuntimeClaimCountAndEpoch(processes.CarrierOf(empty), &claim, 0, 0, empty.ActiveBinEpoch, "")
+	seated, err := edb.SetProcessNodeCountFromCoreIn(edb.DB, processes.CoreCount{Seat: processes.CarrierOf(empty), Claim: &claim,
+		Epoch: empty.ActiveBinEpoch, Onto: processes.OntoRead})
 	mustNil(t, err, "an empty seat")
 	if !seated {
 		t.Fatal("fixture: Core's count at the empty seat did not land")
@@ -403,9 +404,8 @@ func (c *twoClaimants) deliveredToA() int64 {
 // strokes is n consume strokes counted by e and flushed to Core.
 func (c *twoClaimants) strokes(e *claimantEdge, n int) {
 	c.t.Helper()
-	for i := 0; i < n; i++ {
-		e.edge.Engine.Events.Emit(edgeengine.Event{Type: edgeengine.EventCounterDelta,
-			Payload: edgeengine.CounterDeltaEvent{ProcessID: e.process, StyleID: e.style, Delta: 1}})
+	for range n {
+		edgeharness.CountStroke(e.edge.Engine, e.process, e.style, time.Now())
 	}
 	e.acc.Flush()
 	c.settle()
@@ -431,7 +431,7 @@ func (c *twoClaimants) whilePumping(what string, act func() error) {
 
 // TestScenario_TwoClaimants_DoubleCountPath: A holds the delivered bin, and a
 // person's count of it on the bins page binds nobody. Neither door binds B to
-// it, so only A draws it: B's count at the line (setSeatCountLocked leaves the
+// it, so only A draws it: B's count at the line (processes.OntoRead leaves the
 // pointer), and the seat repair a cancelled changeover asks, answered not
 // yours (BinService.Reseat). Both corrections reach A, as lifecycle.
 //

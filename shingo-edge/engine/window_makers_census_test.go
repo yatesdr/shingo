@@ -30,8 +30,8 @@ var windowPresses = map[string]func(e *Engine, node, process int64) error{
 	"PushBin":                     func(e *Engine, n, _ int64) error { return e.PushBin(n, drawn(e, n)) },
 	"RecordBinCount":              func(e *Engine, n, _ int64) error { return e.RecordBinCount(n, drawn(e, n), 3, "op") },
 	"ClearLoaderHome":             func(e *Engine, n, _ int64) error { _, err := e.ClearLoaderHome(n, drawn(e, n)); return err },
-	"RequestEmptyBin":             func(e *Engine, n, _ int64) error { _, err := e.RequestEmptyBin(n, "PART-W"); return err },
-	"RequestFullBin":              func(e *Engine, n, _ int64) error { _, err := e.RequestFullBin(n, "PART-W"); return err },
+	"RequestEmptyBin":             func(e *Engine, n, _ int64) error { _, err := e.RequestEmptyBin(n, "PART-W", nil); return err },
+	"RequestFullBin":              func(e *Engine, n, _ int64) error { _, err := e.RequestFullBin(n, "PART-W", nil); return err },
 	"RequestNodeMaterial":         func(e *Engine, n, _ int64) error { _, err := e.RequestNodeMaterial(n, 1); return err },
 	"RequestProduceSwap":          func(e *Engine, n, _ int64) error { _, err := e.RequestProduceSwap(n, 0); return err },
 	"CancelRequest":               func(e *Engine, n, _ int64) error { _, err := e.CancelRequest(n); return err },
@@ -41,9 +41,9 @@ var windowPresses = map[string]func(e *Engine, node, process int64) error{
 		_, err := e.ReleaseChangeoverWaitFor(p, n, release.PurposeReady, dispNone)
 		return err
 	},
-	"SendBack":             func(e *Engine, n, _ int64) error { _, err := e.SendBack(n); return err },
+	"SendBack":             func(e *Engine, n, _ int64) error { _, err := e.SendBack(n, drawn(e, n)); return err },
 	"CancelSendBack":       func(e *Engine, n, _ int64) error { _, err := e.CancelSendBack(n); return err },
-	"SendBinToQualityHold": func(e *Engine, n, _ int64) error { _, err := e.SendBinToQualityHold(n, "op"); return err },
+	"SendBinToQualityHold": func(e *Engine, n, _ int64) error { _, err := e.SendBinToQualityHold(n, drawn(e, n), "op"); return err },
 	"RestartKeeper":        func(e *Engine, n, _ int64) error { return e.RestartKeeper(n, domain.KeeperKeepStaged) },
 	"SwitchNodeToTarget":   func(e *Engine, n, p int64) error { return e.SwitchNodeToTarget(p, n) },
 	"ReplanChangeoverNode": func(e *Engine, n, p int64) error { return e.ReplanChangeoverNode(p, n) },

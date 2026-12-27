@@ -11,7 +11,6 @@ package scenarios
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -59,7 +58,7 @@ type lsoDoor struct {
 var (
 	lsoLoad = lsoDoor{name: "LOAD", role: protocol.ClaimRoleProduce, in: ksrDest, out: ksrMktA, left: 40,
 		bring: func(e *edgeengine.Engine, window int64) (*edgeorders.Order, error) {
-			return e.RequestEmptyBin(window, ksrPartA)
+			return e.RequestEmptyBin(window, ksrPartA, nil)
 		},
 		tap: func(e *edgeengine.Engine, window int64) error {
 			pack := int64(40)
@@ -71,7 +70,7 @@ var (
 		}}
 	lsoClear = lsoDoor{name: "CLEAR", role: protocol.ClaimRoleConsume, in: ksrMktA, out: ksrDest, left: 0,
 		bring: func(e *edgeengine.Engine, window int64) (*edgeorders.Order, error) {
-			return e.RequestFullBin(window, ksrPartA)
+			return e.RequestFullBin(window, ksrPartA, nil)
 		},
 		tap: func(e *edgeengine.Engine, window int64) error {
 			return e.ClearBin(window, drawnAt(e, window), "", false, nil)
@@ -198,6 +197,14 @@ func (r *lsoRig) giveUpOnce(how string, answered func() bool) {
 // must not have heard Core.
 func (c *ksrCell) giveUp(what string, press func() error, carried func() bool) {
 	c.t.Helper()
+	if err := c.unheard(what, press, carried); !errors.Is(err, edgeengine.ErrAskPending) {
+		c.t.Fatalf("%s returned %v, want %v", what, err, edgeengine.ErrAskPending)
+	}
+}
+
+// unheard is what giveUp's tap says when its wait ends.
+func (c *ksrCell) unheard(what string, press func() error, carried func() bool) error {
+	c.t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- harness.Tap(press) }()
 	for start := time.Now(); carried != nil && !carried(); time.Sleep(10 * time.Millisecond) {
@@ -211,20 +218,17 @@ func (c *ksrCell) giveUp(what string, press func() error, carried func() bool) {
 		c.taps.runOut()
 		select {
 		case err := <-done:
-			if !errors.Is(err, edgeengine.ErrAskPending) {
-				c.t.Fatalf("%s returned %v, want %v", what, err, edgeengine.ErrAskPending)
-			}
-			return
+			return err
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
 }
 
 // answersHeld counts the answers Core has given that the station has not heard.
-func (r *lsoRig) answersHeld() int {
-	r.t.Helper()
+func (c *ksrCell) answersHeld() int {
+	c.t.Helper()
 	var n int
-	mustNil(r.t, r.core.eng.DB().QueryRow(`SELECT count(*) FROM outbox WHERE sent_at IS NULL AND msg_type = $1`,
+	mustNil(c.t, c.core.eng.DB().QueryRow(`SELECT count(*) FROM outbox WHERE sent_at IS NULL AND msg_type = $1`,
 		"data.reply."+protocol.SubjectEdgeAnswer).Scan(&n), "the answers in Core's outbox")
 	return n
 }
@@ -822,9 +826,6 @@ func TestScenario_LoaderWindow_TheAnswerIsLost(t *testing.T) {
 	}
 }
 
-// lsoSeen is what a request says its station saw.
-var lsoSeen = regexp.MustCompile(`,"seen":\{(?:"orders":\[[^\]]*\])?,?(?:"bins":\{[^}]*\})?,?(?:"ahead":\d+)?\}`)
-
 // secondWindow gives the loader another window and returns it on the station.
 func (r *lsoRig) secondWindow() int64 {
 	r.t.Helper()
@@ -863,30 +864,23 @@ func (r *lsoRig) ordered() (n int) {
 }
 
 // TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw: the orders and the
-// bins a REQUEST EMPTY names are the ones Core holds. The empty of an earlier
-// request standing at one window keeps a request at the other from bringing one
-// until it is received (a full's does not:
-// TestScenario_LoaderWindow_AFullForEachWindow), and not after. A request that
-// lands after another empty came brings none, though a window is free for it,
-// and the station says why.
+// bins a REQUEST EMPTY names are the ones Core holds. With the empty of an
+// earlier request standing at one window, a request at the other brings one. A
+// request that waits on the station while another empty comes brings none, though a
+// window is free for it, and the station says why.
 // cost: the station and Core both real: that they name one order and one bin alike shows only between them.
 func TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw(t *testing.T) {
 	t.Parallel()
-	r := newLsoRig(t, lsoLoad, nil)
+	r := newActsWindow(t, lsoLoad)
 	r.window = r.secondWindow()
 	r.standAt(ksrDest + "-2")
 	r.standAt(ksrDest + "-3")
 	r.door.tap = func(e *edgeengine.Engine, window int64) error {
-		_, err := e.RequestEmptyBin(window, ksrPartA)
+		_, err := e.RequestEmptyBin(window, ksrPartA, nil)
 		return err
 	}
-	request := func() error { return r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) }) }
-	if err := request(); err == nil || !strings.Contains(err.Error(), "this demand already has 1 carrier(s) outstanding") {
-		t.Errorf("a request beside an empty not yet received says %v, want the demand's one empty", err)
-	}
-	r.coreReceives()
 
-	mustNil(t, request(), "a request beside a bin the station knows of")
+	r.tap("a request beside a bin the station knows of", r.presses)
 	r.driveUntil("its empty at the second window", func() bool {
 		r.fleetStep()
 		return len(r.binsAt(lsoWindow+"B")) == 1
@@ -905,21 +899,21 @@ func TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw(t *testing.T) {
 		t.Fatalf("fixture: %d orders made for the windows, want 2", n)
 	}
 
-	var ask []byte
 	r.bus.RewriteEdgeToCore(func(raw []byte) []byte {
-		if !lsoSeen.Match(raw) {
-			return raw
+		if bytes.Contains(raw, []byte(`"kind":"act"`)) {
+			return []byte("lost on the way")
 		}
-		ask = raw
-		return []byte("held on the way")
+		return raw
 	})
-	r.giveUpOnce("not out", func() bool {
-		r.bus.PumpEdgeOutbox()
-		return ask != nil
-	})
-	var env protocol.Envelope
-	mustNil(t, json.Unmarshal(ask, &env), "the request")
-	r.side.Ingestor.HandleRaw(lsoSeen.ReplaceAll(bytes.ReplaceAll(ask, []byte(env.ID), []byte("an-older-stations")), nil))
+	r.giveUp("the REQUEST EMPTY", r.presses, nil)
+	var body []byte
+	mustNil(t, r.edge.DB.QueryRow(`SELECT json_remove(json_extract(body, '$.ask'), '$.seen') FROM station_log
+		WHERE kind = 'act' ORDER BY era DESC, id DESC LIMIT 1`).Scan(&body), "the request in the station's log")
+	older, err := protocol.NewDataEnvelope(protocol.SubjectEdgeAsk,
+		protocol.Address{Role: protocol.RoleEdge, Station: "edge.test"}, protocol.Address{Role: protocol.RoleCore},
+		&protocol.EdgeAsk{Kind: protocol.AskLoaderRetrieve, Body: body})
+	mustNil(t, err, "the same of an older station, which says nothing of what it saw")
+	mustNil(t, r.edge.Engine.SendEnvelope(older), "the older station's request")
 	at := func(node string) int { return len(r.binsAt(node)) }
 	r.driveUntil("the empty an older station's request brings", func() bool {
 		r.fleetStep()
@@ -928,8 +922,8 @@ func TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw(t *testing.T) {
 	r.settle()
 	r.coreReceives()
 
-	r.side.Ingestor.HandleRaw(ask)
-
+	r.bus.RewriteEdgeToCore(nil)
+	mustNil(t, r.edge.Heartbeat(), "the heartbeat, whose answer has the station send its rows again")
 	r.settle()
 	if n := r.ordered(); n != 3 {
 		t.Errorf("the request that landed late left %d orders made for the windows, want the 3 there were", n)
@@ -943,68 +937,73 @@ func TestScenario_LoaderWindow_ARequestNamesWhatItsStationSaw(t *testing.T) {
 	}
 }
 
-// TestScenario_LoaderWindow_AFullForEachWindow: an unloader's windows do not
-// wait for each other. With the first window's full delivered and not cleared,
-// REQUEST FULL orders one to the second. Pressed again it orders nothing and
-// says what the window waits on: while the market has no full to send, so that
-// the order holds no bin, and again once the full stands there. A CLEAR at each
-// window receives its own full. A board of shared windows presses at its first
-// window (boardBar), and the full goes to the free one.
-// cost: 2 leaves, each its own Core, Edge and databases: the station opens the demand its presses join, and Core counts it.
-func TestScenario_LoaderWindow_AFullForEachWindow(t *testing.T) {
+// TestScenario_LoaderWindow_ABinForEachWindow: a loader's windows do not wait
+// for each other, nor an unloader's. With the first window's bin delivered and
+// not worked, REQUEST EMPTY and REQUEST FULL order one to the second. Pressed
+// again they order nothing and say what the window waits on: while there is no
+// bin to send, so that the order holds none, and again once it stands there. The
+// LOAD or CLEAR at each window receives its own. A board of shared windows
+// presses at its first window (boardBar), and the bin goes to the free one.
+// cost: 4 leaves, each its own Core, Edge and databases: the station opens the demand its presses join, and Core counts it.
+func TestScenario_LoaderWindow_ABinForEachWindow(t *testing.T) {
 	t.Parallel()
-	for _, layout := range []string{coreloaders.LayoutDedicatedPositions, coreloaders.LayoutSharedWindow} {
-		t.Run(layout, func(t *testing.T) {
-			t.Parallel()
-			r := newLsoRig(t, lsoClear, func(in *service.LoaderCreate) { in.Layout = layout })
-			db, other := r.core.eng.DB(), lsoWindow+"B"
-			second := r.secondWindow()
-			from := second
-			if layout == coreloaders.LayoutSharedWindow {
-				from = r.window
-			}
-			request := func(when, says string) {
-				t.Helper()
-				err := r.bus.Asking(func() error { _, err := r.edge.Engine.RequestFullBin(from, ksrPartA); return err })
-				r.settle()
-				said := ""
-				if err != nil {
-					said = err.Error()
+	for _, door := range []lsoDoor{lsoLoad, lsoClear} {
+		for _, layout := range []string{coreloaders.LayoutDedicatedPositions, coreloaders.LayoutSharedWindow} {
+			t.Run(door.name+"/"+layout, func(t *testing.T) {
+				t.Parallel()
+				r := newLsoRig(t, door, func(in *service.LoaderCreate) { in.Layout = layout })
+				db, other := r.core.eng.DB(), lsoWindow+"B"
+				second := r.secondWindow()
+				from := second
+				if layout == coreloaders.LayoutSharedWindow {
+					from = r.window
 				}
-				if n := r.ordered(); n != 2 || (says == "") != (err == nil) || !strings.Contains(said, says) {
-					t.Fatalf("REQUEST FULL %s: %d orders made for the windows and the station says %q, want 2 and %q", when, n, said, says)
+				if door.name == lsoLoad.name {
+					r.standAt(ksrDest + "-2")
 				}
-			}
-			hold := func(on bool) {
-				for _, slot := range []string{"-2", "-3", "-4"} {
-					for _, b := range r.binsAt(ksrMktA + slot) {
-						mustNil(t, db.SetBinQualityHold(b.ID, on, "line-1"), "a full of the market")
+				request := func(when, says string) {
+					t.Helper()
+					err := r.bus.Asking(func() error { _, err := door.bring(r.edge.Engine, from); return err })
+					r.settle()
+					said := ""
+					if err != nil {
+						said = err.Error()
+					}
+					if n := r.ordered(); n != 2 || (says == "") != (err == nil) || !strings.Contains(said, says) {
+						t.Fatalf("a request %s: %d orders made for the windows and the station says %q, want 2 and %q", when, n, said, says)
 					}
 				}
-			}
+				hold := func(on bool) {
+					for _, slot := range []string{"-1", "-2", "-3", "-4"} {
+						for _, b := range r.binsAt(door.in + slot) {
+							mustNil(t, db.SetBinQualityHold(b.ID, on, "line-1"), "a bin the window could get")
+						}
+					}
+				}
 
-			hold(true)
-			request("beside the first window's full", "")
-			request("again, its order holding no bin", "a bin is coming to "+other)
-			hold(false)
-			r.driveUntil("the full at the second window", func() bool {
-				r.fleetStep()
-				return len(r.binsAt(other)) == 1
-			})
-			r.settle()
-			request("again, the full standing there", "a bin stands at "+other)
-
-			for _, window := range []int64{r.window, second} {
-				mustNil(t, r.bus.Asking(func() error { return r.edge.Engine.ClearBin(window, drawnAt(r.edge.Engine, window), "", false, nil) }), "CLEAR")
+				hold(true)
+				request("beside the first window's bin", "")
+				request("again, its order holding no bin", "a bin is coming to "+other)
+				hold(false)
+				r.driveUntil("the bin at the second window", func() bool {
+					r.fleetStep()
+					return len(r.binsAt(other)) == 1
+				})
 				r.settle()
-			}
-			var open int
-			mustNil(t, db.QueryRow(`SELECT count(*) FROM orders WHERE delivery_node LIKE $1 AND status <> 'confirmed'`,
-				lsoWindow+"%").Scan(&open), "the fulls not received")
-			if open != 0 {
-				t.Errorf("after a CLEAR at each window %d of the fulls' orders are not received, want none", open)
-			}
-		})
+				request("again, the bin standing there", "a bin stands at "+other)
+
+				for _, window := range []int64{r.window, second} {
+					mustNil(t, r.bus.Asking(func() error { return door.tap(r.edge.Engine, window) }), door.name)
+					r.settle()
+				}
+				var open int
+				mustNil(t, db.QueryRow(`SELECT count(*) FROM orders WHERE delivery_node LIKE $1 AND status <> 'confirmed'`,
+					lsoWindow+"%").Scan(&open), "the bins not received")
+				if open != 0 {
+					t.Errorf("after a %s at each window %d of the orders that brought their bins are not received, want none", door.name, open)
+				}
+			})
+		}
 	}
 }
 

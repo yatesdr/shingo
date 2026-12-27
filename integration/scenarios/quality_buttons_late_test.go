@@ -18,6 +18,7 @@ import (
 	corebins "shingocore/store/bins"
 	"shingoedge/domain"
 	edgemessaging "shingoedge/messaging"
+	edgeorder "shingoedge/orders"
 	"shingoedge/store/processes"
 )
 
@@ -64,7 +65,7 @@ func TestScenario_AQualityButtonCoreReadsAnHourLate(t *testing.T) {
 		press      func(c *ksrCell, bin int64) error
 	}{
 		{domain.ButtonQualityHold, ksrLine, false, func(_ *ksrCell, bin *corebins.Bin) *corebins.Bin { return bin }, func(c *ksrCell, _ int64) error {
-			_, err := c.edge.Engine.SendBinToQualityHold(c.nodeID, "SYN-OPERATOR")
+			_, err := c.edge.Engine.SendBinToQualityHold(c.nodeID, drawnAt(c.edge.Engine, c.nodeID), "SYN-OPERATOR")
 			return err
 		}},
 		{domain.ButtonVerifyGood, hold, true, func(c *ksrCell, bin *corebins.Bin) *corebins.Bin {
@@ -73,7 +74,7 @@ func TestScenario_AQualityButtonCoreReadsAnHourLate(t *testing.T) {
 			mustNil(c.t, c.core.eng.DB().SetBinQualityHold(bin.ID, true, "SYN-OPERATOR"), "held")
 			return bin
 		}, func(c *ksrCell, bin int64) error {
-			_, err := c.edge.Engine.ReleaseFromContainment(hold, bin, "SYN-OPERATOR")
+			_, err := c.edge.Engine.ReleaseFromContainment(hold, drawnHeldAt(c.edge.Engine, bin), "SYN-OPERATOR")
 			return err
 		}},
 		{domain.ButtonRecall, fg, false, func(c *ksrCell, bin *corebins.Bin) *corebins.Bin {
@@ -101,7 +102,8 @@ func TestScenario_AQualityButtonCoreReadsAnHourLate(t *testing.T) {
 			mustNil(c.t, err, "the cart")
 			return cart
 		}, func(c *ksrCell, _ int64) error {
-			_, err := c.edge.Engine.SendBack(c.nodeID)
+			row := c.edge.Engine.LocalNodeBins().Rows[ksrDeck] // the cart its line draws outside
+			_, err := c.edge.Engine.SendBack(c.nodeID, edgeorder.SeenBin{ID: row.BinID, Epoch: row.Epoch})
 			return err
 		}},
 	} {

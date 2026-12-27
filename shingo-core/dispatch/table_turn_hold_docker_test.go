@@ -338,7 +338,7 @@ func TestTableTurn_PartnerWaitsForTheLift(t *testing.T) {
 		voWait(stage.Name, WaitKindStation), vsPick(stage.Name), voDrop("TT4-LINE", nil)})
 
 	coRelease := func() bool {
-		pts := r.d.ReleasePoints("line-1", []string{supply.EdgeUUID})
+		pts := askPoints(t, r.d, "line-1", supply.EdgeUUID)
 		if len(pts) != 1 || len(pts[0].AwaitsLift) != 1 {
 			t.Fatalf("release points %+v, want the supply to await the evac's lift", pts)
 		}
@@ -523,7 +523,7 @@ func TestTableTurn_NoAngleNodeIsUntouched(t *testing.T) {
 	stage := prNode(t, r.db, "TT10-STAGE")
 	supply := vsStagedLeg(t, r.db, "TT10-supply", o.EdgeUUID, "TT10-LINE", StatusStaged, []resolvedStep{
 		voWait(stage.Name, WaitKindStation), vsPick(stage.Name), voDrop("TT10-LINE", nil)})
-	pts := r.d.ReleasePoints("line-1", []string{supply.EdgeUUID})
+	pts := askPoints(t, r.d, "line-1", supply.EdgeUUID)
 	r.d.RedriveTableTurns(o.ID)
 	if got := r.press(t, o, 4); got != "appends=1 wait_index=1 status=in_transit errors=[]" {
 		t.Fatalf("a press at a node with no angle: %s", got)

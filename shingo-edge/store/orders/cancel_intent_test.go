@@ -56,12 +56,12 @@ func TestCancelIntent_TheTerminalClearsIt(t *testing.T) {
 		ids[uuid], err = res.LastInsertId()
 		testutil.MustNoErr(t, err, "id of "+uuid)
 	}
-	wrote, err := ApplyCoreWord(db, ids["live"], CoreWordRow{Status: "staged", Version: 2})
+	_, wrote, err := ApplyCoreWord(db, ids["live"], CoreWordRow{Status: "staged", Version: 2})
 	testutil.MustNoErr(t, err, "a live word")
 	if !wrote {
 		t.Fatal("the live word wrote nothing")
 	}
-	wrote, err = ApplyCoreWord(db, ids["ended"], CoreWordRow{Status: "cancelled", Version: 2})
+	_, wrote, err = ApplyCoreWord(db, ids["ended"], CoreWordRow{Status: "cancelled", Version: 2})
 	testutil.MustNoErr(t, err, "an ending word")
 	if !wrote {
 		t.Fatal("the ending word wrote nothing")

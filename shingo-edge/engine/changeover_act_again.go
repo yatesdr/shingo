@@ -55,25 +55,25 @@ func (e *Engine) sweepChangeovers() {
 		}
 		if ask != nil && !e.actOutFor(co) {
 			e.asks.mu.Lock()
-			e.oweActLocked(co.ID)
+			e.asks.oweActLocked(co.ID)
 			e.asks.mu.Unlock()
 		}
 	}
 }
 
 // oweActLocked owes changeover coID's act to the next ack (asksOnAck).
-// Caller holds e.asks.mu.
-func (e *Engine) oweActLocked(coID int64) {
-	if e.asks.actsOwed == nil {
-		e.asks.actsOwed = map[int64]bool{}
+// Caller holds b.mu.
+func (b *askBook) oweActLocked(coID int64) {
+	if b.actsOwed == nil {
+		b.actsOwed = map[int64]bool{}
 	}
-	e.asks.actsOwed[coID] = true
+	b.actsOwed[coID] = true
 }
 
 // actOutFor reports whether the act co needs in the state it reads, CANCEL's
 // or START's, is out and not past its expiry.
 func (e *Engine) actOutFor(co *processes.Changeover) bool {
-	return e.actOut(func(p *pendingAsk) bool {
+	return e.asks.actOut(func(p *pendingAsk) bool {
 		if co.State == domain.ChangeoverCancelling {
 			return p.cancels == co.ID
 		}
@@ -110,7 +110,7 @@ func (e *Engine) actAskedAgain(coID int64) {
 	}
 	if err == nil {
 		var act *outAsk
-		if act, err = e.openAsk(protocol.AskChangeoverAct, *ask, nil, nil); err == nil {
+		if act, err = openAsk(e, protocol.AskChangeoverAct, *ask, nil, nil); err == nil {
 			if _, err = e.db.EnqueueOutbox(act.data, protocol.SubjectEdgeAsk); err != nil {
 				act.forget()
 			} else {
@@ -145,7 +145,7 @@ func (e *Engine) adoptActOnOutbox(co *processes.Changeover) bool {
 			body.OnlyOrigin != (co.State == domain.ChangeoverCancelling) {
 			continue
 		}
-		if e.adoptAsk(env.ID, ask.Kind, body, env.ExpiresAt) {
+		if e.asks.adoptAsk(env.ID, ask.Kind, body, env.ExpiresAt) {
 			return true
 		}
 	}

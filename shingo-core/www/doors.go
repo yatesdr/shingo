@@ -2,21 +2,24 @@ package www
 
 // doors.go holds the bodies of the doors an Edge asks, wire-free. Each takes
 // the asking station and its decoded request and returns an asks.Result in the
-// door's own terms (status, refusal sentence, response body, refusal rows). The
-// ask (protocol/ask.go) decodes the request, calls the body, and the ask server
-// sends the Result; AskDoors lists every kind, and the composition root
-// registers them (cmd/shingocore/routers.go, buildAskServer). The bodies live in
-// www because they reach the engine's services and Core's pages' event hub,
-// which a body broadcasts to after a write so a Core screen redraws; asks
-// imports only protocol, so www importing asks makes no cycle.
+// door's own terms. The ask server sends it; AskDoors lists every kind, and the
+// composition root registers them (cmd/shingocore/routers.go, buildAskServer).
+// The bodies live in www because they reach the engine's services and Core's
+// pages' event hub, which a body broadcasts to after a write.
+//
+// A body answers taken, refused or could not (asks.CouldNot): a lookup that finds
+// nothing (sql.ErrNoRows) is a refusal, and any other error a "could not".
+// PIN: TestDoors_AFaultIsNeverARefusal
 
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -51,8 +54,8 @@ func (h *Handlers) doors() *Doors {
 	return &Doors{engine: h.engine, orchestration: h.orchestration, hub: h.eventHub}
 }
 
-// decodeDoor is the one decode both adapters use, so a body that does not
-// decode is refused with the same sentence whichever way it came.
+// decodeDoor is the doors' one decode (askDoor's), so a body that does not
+// decode is refused with the same sentence at each.
 func decodeDoor(r io.Reader, v any) error { return json.NewDecoder(r).Decode(v) }
 
 // badRequest is a refusal of a request the door cannot read or that lacks a
@@ -71,14 +74,25 @@ func accepted(body any) asks.Result { return asks.Result{Status: http.StatusOK, 
 
 // refuseAt is a write door's refusal of a request that named node: the
 // sentence with Core's current rows for the node (NodeService.BinsRows; one
-// read snapshot). An unknown name answers its unknown row.
+// read snapshot). An unknown name answers its unknown row; a request that named
+// none, no row.
 func (d *Doors) refuseAt(node string, status int, msg string) asks.Result {
+	if node == "" {
+		return refused(status, msg)
+	}
 	return asks.Result{Status: status, Sentence: msg, Rows: d.engine.NodeService().BinsRows(node)}
 }
 
-// askDoor is a door's ask adapter: the same decode over the ask's body (a
-// body that does not decode is AnswerBad with the same sentence), the same
-// body.
+// couldNotAt is asks.CouldNot for a request that named node, with Core's rows
+// for it as a refusal's: none where Core cannot read them.
+func (d *Doors) couldNotAt(node, what string, err error) asks.Result {
+	res := asks.CouldNot(what, err)
+	res.Rows = d.engine.NodeService().BinsRows(node)
+	return res
+}
+
+// askDoor is a door's ask adapter: decodeDoor over the ask's body (one that does
+// not decode is AnswerBad with bad's sentence), then the door's body.
 func askDoor[T any](raw json.RawMessage, bad func(error) string, body func(T) asks.Result) asks.Result {
 	var req T
 	if err := decodeDoor(bytes.NewReader(raw), &req); err != nil {
@@ -101,10 +115,10 @@ type AskDoor struct {
 // the CLEAR and the PUSH order the bin's trip, which that answer names. The count
 // is a second declaration if it runs again, and the hold may have been put on
 // again since. The home clear refuses a second clear of a live one
-// (engine/clear_home.go). The loader retrieve authors orders, and an unattributed
-// ask subtracts nothing (episodeOutstanding), so a repeat would order again. The
-// part create writes a part, and the changeover act cancels and redirects orders.
-// Every other kind's repeat should be harmless (a read, a kept spot decided again).
+// (engine/clear_home.go). The loader retrieve authors orders, and a person's that
+// does not say what was seen subtracts nothing (dispatch orderedSince), so a
+// repeat would order again. The part create writes a part, and the changeover act
+// cancels and redirects orders. Every other kind's repeat should be harmless.
 // PIN: TestCensus_AskKinds
 func (d *Doors) AskDoors() []AskDoor {
 	return []AskDoor{
@@ -134,10 +148,10 @@ func errText(err error) string { return err.Error() }
 // Edge's, from the ask's envelope.
 
 // AskBinLoad answers protocol.AskBinLoad: the LOAD's body (binLoad), for the
-// asking station.
+// asking station; an act's is ActDoors'.
 func (d *Doors) AskBinLoad(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.BinLoadRequest) asks.Result {
-		return d.binLoad(station, req, false)
+		return d.binLoad(press{station: station}, req, false)
 	})
 }
 
@@ -145,7 +159,7 @@ func (d *Doors) AskBinLoad(station string, raw json.RawMessage) asks.Result {
 // station.
 func (d *Doors) AskBinPush(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.BinPushRequest) asks.Result {
-		return d.countStands(station, req.Count, d.binPush(station, req, false))
+		return d.binPush(press{station: station}, req, false)
 	})
 }
 
@@ -153,7 +167,7 @@ func (d *Doors) AskBinPush(station string, raw json.RawMessage) asks.Result {
 // the asking station.
 func (d *Doors) AskBinCount(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.BinCountRequest) asks.Result {
-		return d.binCount(station, req)
+		return d.binCount(press{station: station}, req)
 	})
 }
 
@@ -161,21 +175,23 @@ func (d *Doors) AskBinCount(station string, raw json.RawMessage) asks.Result {
 // the asking station.
 func (d *Doors) AskBinClear(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.BinClearRequest) asks.Result {
-		return d.countStands(station, req.Count, d.binClear(station, req, false))
+		return d.binClear(press{station: station}, req, false)
 	})
 }
 
 // AskQualityHold answers protocol.AskQualityHold: the hold marker's body
 // (binQualityHold).
-func (d *Doors) AskQualityHold(_ string, raw json.RawMessage) asks.Result {
-	return askDoor(raw, errText, d.binQualityHold)
+func (d *Doors) AskQualityHold(station string, raw json.RawMessage) asks.Result {
+	return askDoor(raw, errText, func(req protocol.QualityHoldRequest) asks.Result {
+		return d.binQualityHold(press{station: station}, req)
+	})
 }
 
 // AskClearHome answers protocol.AskClearHome: the home clear's body
 // (clearHome), for the asking station.
 func (d *Doors) AskClearHome(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.ClearHomeRequest) asks.Result {
-		return d.clearHome(station, req)
+		return d.clearHome(press{station: station}, req)
 	})
 }
 
@@ -228,7 +244,7 @@ func (d *Doors) reseat(station string, req protocol.ReseatRequest) asks.Result {
 	case errors.Is(err, service.ErrReseatUnknownNode):
 		return refused(http.StatusNotFound, fmt.Sprintf("Core has no node %s", req.Node))
 	case err != nil:
-		return refused(http.StatusInternalServerError, err.Error())
+		return asks.CouldNot("read what stands at "+req.Node, err)
 	case r.NotYours:
 		return refused(http.StatusConflict, fmt.Sprintf("the bin at %s is not this station's to bind", req.Node))
 	}
@@ -253,7 +269,7 @@ func (d *Doors) AskSeatRepair(station string, raw json.RawMessage) asks.Result {
 		case errors.Is(err, service.ErrReseatUnknownNode):
 			return refused(http.StatusNotFound, fmt.Sprintf("Core has no node %s", req.Node))
 		case err != nil:
-			return refused(http.StatusInternalServerError, err.Error())
+			return asks.CouldNot("read what stands at "+req.Node, err)
 		}
 		return accepted(protocol.SeatRepairAnswer{Node: req.Node, Saw: req.Saw, BinID: r.BinID, NotYours: r.NotYours,
 			PlacedSeq: r.PlacedSeq})
@@ -270,7 +286,7 @@ func (d *Doors) AskSeatRepair(station string, raw json.RawMessage) asks.Result {
 // why. Born on the ask: there is no HTTP door.
 func (d *Doors) AskLoaderRetrieve(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.LoaderRetrieveRequest) asks.Result {
-		return d.loaderRetrieve(station, req)
+		return d.loaderRetrieve(press{station: station}, req)
 	})
 }
 
@@ -309,7 +325,7 @@ func (d *Doors) AskSpareKeep(station string, raw json.RawMessage) asks.Result {
 		}
 		kept, err := d.engine.Dispatcher().KeepSpare(station, req)
 		if err != nil {
-			return refused(http.StatusInternalServerError, "Core could not read what stands at "+req.Spot+": "+err.Error())
+			return asks.CouldNot("look at "+req.Spot, err)
 		}
 		return accepted(kept)
 	})
@@ -321,7 +337,11 @@ func (d *Doors) AskSpareKeep(station string, raw json.RawMessage) asks.Result {
 func (d *Doors) changeoverOrders(station string, req protocol.ChangeoverAsk, act bool) asks.Result {
 	picked, err := d.engine.Dispatcher().ChangeoverOrders(station, req, act)
 	if err != nil {
-		return refused(http.StatusInternalServerError, "Core could not read the process's orders: "+err.Error())
+		what := "read the process's orders"
+		if act {
+			what = "act on the process's orders"
+		}
+		return asks.CouldNot(what, err)
 	}
 	return accepted(protocol.ChangeoverOrders{Process: req.Process, Changeover: req.Changeover,
 		OnlyOrigin: req.OnlyOrigin, Orders: picked})
@@ -340,7 +360,7 @@ var (
 	}
 )
 
-func (d *Doors) loaderRetrieve(station string, req protocol.LoaderRetrieveRequest) asks.Result {
+func (d *Doors) loaderRetrieve(p press, req protocol.LoaderRetrieveRequest) asks.Result {
 	idText, isKey := strings.CutPrefix(req.LoaderKey, "loader:")
 	id, err := strconv.ParseInt(idText, 10, 64)
 	if !isKey || err != nil || id <= 0 {
@@ -365,7 +385,7 @@ func (d *Doors) loaderRetrieve(station string, req protocol.LoaderRetrieveReques
 	disp := d.engine.Dispatcher()
 	cfg, ok, err := disp.LoadReplenishConfig(id)
 	if err != nil {
-		return refused(http.StatusInternalServerError, err.Error())
+		return asks.CouldNot("read the loader's setup", err)
 	}
 	if !ok {
 		return refused(http.StatusNotFound, fmt.Sprintf("loader %s is not configured on Core", req.LoaderKey))
@@ -376,12 +396,25 @@ func (d *Doors) loaderRetrieve(station string, req protocol.LoaderRetrieveReques
 	if origin == "" && req.OriginID != "" {
 		origin = string(protocol.OriginClassAttached)
 	}
+	act := ""
+	if p.act != nil {
+		act = p.act.Act
+	}
 	res, err := disp.ReplenishLoader(dispatch.ReplenishRequest{
 		Origin: asker, OrderType: pull, SourceNode: req.SourceNode, AnySource: req.AnySource,
 		SkipAutoConfirm: req.SkipAutoConfirm,
-		StationID:       station, LoaderID: id, PayloadCode: req.PayloadCode, Payloads: req.Payloads, MemberNode: req.MemberNode,
-		Want: req.Count, OriginID: req.OriginID, OriginClass: origin, Seen: req.Seen,
+		StationID:       p.station, LoaderID: id, PayloadCode: req.PayloadCode, Payloads: req.Payloads, MemberNode: req.MemberNode,
+		Want: req.Count, OriginID: req.OriginID, OriginClass: origin, Seen: req.Seen, Act: act,
 	}, cfg)
+	// An act that is short is tried again, and orders the rest then.
+	if len(res.Created) == 0 || p.act != nil && len(res.Created) < res.Want {
+		if err != nil {
+			return asks.CouldNot("order to the loader", err)
+		}
+		if res.Unread != nil {
+			return asks.CouldNot("read what stands at the loader and what is coming to it", res.Unread)
+		}
+	}
 	out := protocol.LoaderRetrieveResponse{Want: res.Want, Created: []string{}, Skipped: res.Skipped}
 	for _, o := range res.Created {
 		out.Created = append(out.Created, o.EdgeUUID)
@@ -400,8 +433,15 @@ func (d *Doors) loaderRetrieve(station string, req protocol.LoaderRetrieveReques
 		out.Parts = append(out.Parts, part)
 	}
 	if err != nil {
-		// What was made before the failure stands, and is said.
-		return asks.Result{Status: http.StatusInternalServerError, Sentence: err.Error(), Body: out}
+		// What was made before the failure stands, so the ask is taken, and what
+		// was not made is said: a "could not" would be asked again whole.
+		log.Printf("telemetry: loader-retrieve loader=%d: %d ordered, then: %v", id, len(res.Created), err)
+		out.Skipped = "Core could not order the rest"
+	}
+	if p.act != nil {
+		if err := disp.CloseRequest(func(tx *sql.Tx) error { return p.taken(tx, out, nil, nil) }); err != nil {
+			return asks.CouldNot("close the request", err)
+		}
 	}
 	return accepted(out)
 }

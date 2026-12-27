@@ -28,8 +28,27 @@ func attributeRig(t *testing.T, live string, observed ...string) (eng *Engine, p
 		obs[v] = struct{}{}
 	}
 	cm.snapshots.Store(pid, &catidSnapshot{value: live, lastOK: time.Now(), observed: obs})
+	goodForTheTest(cm, pid)
 	eng.tickMonitor.Store(cm)
 	return eng, pid, a, b, cm
+}
+
+// goodForTheTest keeps the monitor's last good read of the part good however
+// slow the machine is: a read is fresh for 5 s of the wall's clock
+// (tickIdentityFresh), and no loop runs in a rig to read it again. Both of the
+// monitor's records say when it was: the state (liveCATID) and the snapshot.
+func goodForTheTest(cm *catidMonitor, pid int64) {
+	later := time.Now().Add(time.Hour)
+	cm.mu.Lock()
+	if st := cm.states[pid]; st != nil && !st.lastOKAt.IsZero() {
+		st.lastOKAt = later
+	}
+	cm.mu.Unlock()
+	if s, ok := cm.snapshot(pid); ok && !s.lastOK.IsZero() {
+		good := *s
+		good.lastOK = later
+		cm.snapshots.Store(pid, &good)
+	}
 }
 
 // onPart puts the monitor on v, confirmed as a change at confirmedAt, and
@@ -123,11 +142,7 @@ func newStartedRig(t *testing.T) *startedRig {
 	}
 	r := &startedRig{t: t, db: db, pid: pid, node: node, a: a, b: b, on: "1001", counter: 100}
 	r.start()
-	testutil.MustNoErr(t, r.eng.syncPrimaryPoint(pid, "", ""), "the counter's point")
-	r.pass(func() bool {
-		rp, err := db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
-		return err == nil && rp.LastPollAt != nil
-	})
+	r.pass(func() bool { return production(t, db, pid).LastPollAt != nil })
 	return r
 }
 
@@ -467,7 +482,7 @@ func TestTick_TargetCATIDChargesAnIncomingOnlyNode(t *testing.T) {
 	if id.Kind != plc.TickTarget || id.StyleID != b {
 		t.Fatalf("attribution = %+v, want target B", id)
 	}
-	em.EmitCounterDelta(0, pid, 1, 1, "", id)
+	countStrokes(eng, CounterDeltaEvent{ProcessID: pid, StyleID: id.StyleID, CATID: id.CATID, Kind: id.Kind, Delta: 1})
 	if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; got != 39 {
 		t.Errorf("incoming-only cart = %d, want 39", got)
 	}
@@ -505,7 +520,8 @@ func TestHourly_CountsUnderTheAttributedStyle(t *testing.T) {
 	_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover to B")
 	em := &plcEmitter{bus: eng.Events, eng: eng}
-	em.EmitCounterDelta(0, pid, 3, 3, "", em.AttributeTick(pid, a))
+	id := em.AttributeTick(pid, a)
+	countStrokes(eng, CounterDeltaEvent{ProcessID: pid, StyleID: id.StyleID, CATID: id.CATID, Kind: id.Kind, Delta: 3})
 	bucket := counters.HourBucket(time.Now())
 	rows, err := eng.db.ListHourlyCounts(pid, b, bucket-3600, bucket+3600)
 	testutil.MustNoErr(t, err, "hourly")

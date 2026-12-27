@@ -2,13 +2,13 @@ package engine
 
 import (
 	"shingo/protocol/eventbus"
+	"shingoedge/release"
 	"shingoedge/store/processes"
 )
 
 // wireEventHandlers subscribes the engine's own reactions to its bus, each a
 // thin closure over a handler in a sibling file, and sets the order manager's
-// message callbacks (onStagedMessage, onReleaseLost, onDeliveredMessage,
-// onCoreDeparted) and its reading of a new plan Core sends (planRowOf).
+// message callbacks and its reading of a new plan Core sends (planRowOf).
 // Registration order is delivery order. In a plant build these are every
 // subscription the engine package makes (a sim build adds the sim operator's
 // two, StartSimOperator), not every one on the bus: www subscribes its own
@@ -19,25 +19,12 @@ func (e *Engine) wireEventHandlers() {
 	if e.orderMgr != nil {
 		e.orderMgr.OnStagedMessage = e.onStagedMessage
 		e.orderMgr.OnReleaseLost = e.onReleaseLost
+		e.orderMgr.OnReleaseRefused = func(took release.Took) { releaseRefused(e, took) }
 		e.orderMgr.OnDeliveredMessage = e.onDeliveredMessage
 		e.orderMgr.PlanRowOf = e.planRowOf
 		e.orderMgr.OnDeparted = e.onCoreDeparted
 		e.orderMgr.KeeperOf = e.keeperOf
 	}
-	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, CounterDeltaEvent]) {
-		if !evt.Payload.Counted {
-			e.countTickEvent(evt.Payload)
-		}
-		e.stationHealth.onProductionStroke(evt.Payload.ProcessID, evt.Payload.Delta)
-	}, EventCounterDelta)
-
-	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, LineCounterDeltaEvent]) {
-		if !evt.Payload.Counted {
-			e.handleLineCounterDelta(evt.Payload)
-		}
-		e.stationHealth.onStationClick(evt.Payload.CounterID, evt.Payload.ProcessID, evt.Payload.Delta)
-	}, EventLineCounterDelta)
-
 	// A counter tag's reads, for the health strip's "unreadable": the first
 	// subscriber of the read error.
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, CounterReadEvent]) {

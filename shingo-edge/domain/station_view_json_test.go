@@ -51,7 +51,23 @@ func TestStationNodeView_JSONShape(t *testing.T) {
 		t.Errorf("bin_state.partial = %s, want true: the row's Partial", part["partial"])
 	}
 
+	// What a request names of the tile: its bin, 0 for none and null where the
+	// station cannot say, and its orders. A tile of no loader says none.
+	tile := StationNodeView{Node: Node{ID: 3, CoreNodeName: "W1"}, Loader: &TileLoader{}, BinState: bin, Orders: []Order{{ID: 9}, {ID: 8}}}
+	seen := string(keys(tile)["seen"])
+	tile.BinState = &NodeBinState{BinID: 4}
+	seen += string(keys(tile)["seen"])
+	tile.BinState, tile.Orders = nil, nil
+	seen += string(keys(tile)["seen"])
+	if want := `{"node_id":3,"node":"W1","bin_id":4,"orders":[9,8]}{"node_id":3,"node":"W1","bin_id":0,"orders":[9,8]}` +
+		`{"node_id":3,"node":"W1","bin_id":null,"orders":[]}`; seen != want {
+		t.Errorf("a loader's tile says it drew %s, want %s", seen, want)
+	}
+
 	cell := keys(StationNodeView{ActiveClaim: claim, BinState: &NodeBinState{UOPRemaining: 3, Occupied: true}})
+	if _, ok := cell["seen"]; ok {
+		t.Error("a line's tile carries seen")
+	}
 	if _, ok := cell["active_claim"]; !ok {
 		t.Error("a cell's tile carries no active_claim")
 	}

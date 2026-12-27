@@ -12,7 +12,7 @@ import (
 	"shingo/protocol"
 )
 
-// CellCatalogFunc returns the edge's cell catalog (PLC-grouped reporting points)
+// CellCatalogFunc returns the edge's cell catalog (PLC-grouped production counters)
 // to attach to the registration payload. Nil or a nil return means "no
 // catalog": an old or absent catalog is not an error.
 type CellCatalogFunc func() []protocol.CellCatalogEntry

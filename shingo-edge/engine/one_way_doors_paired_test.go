@@ -101,7 +101,7 @@ func TestRequestEmptyBin_BothLegsGoOutPaired(t *testing.T) {
 			nodeID, _, _ := seedSwapClaim(t, db, mode)
 			eng := testEngine(t, db)
 
-			if _, err := eng.RequestEmptyBin(nodeID, "WIDGET-A"); err != nil {
+			if _, err := eng.RequestEmptyBin(nodeID, "WIDGET-A", nil); err != nil {
 				t.Fatalf("REQUEST EMPTY BIN: %v", err)
 			}
 			reqs := complexRequestsOnTheWire(t, db)

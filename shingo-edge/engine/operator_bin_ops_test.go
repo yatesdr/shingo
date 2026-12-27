@@ -179,7 +179,7 @@ func TestClearBin_NoEmptyOut_WhenWindowEmpty(t *testing.T) {
 	bridgeCore(t, eng, srv.URL)
 	holdProcessNodes(t, eng, false, "")
 
-	if err := eng.ClearBin(unloaderNodeID, BinSeen{91, 1}, "", false, nil); err == nil || !strings.Contains(err.Error(), "no bin at node") {
+	if err := eng.ClearBin(unloaderNodeID, orders.SeenBin{ID: 91, Epoch: 1}, "", false, nil); err == nil || !strings.Contains(err.Error(), "no bin at node") {
 		t.Errorf("ClearBin on an empty window = %v, want Core's no-bin refusal", err)
 	}
 }

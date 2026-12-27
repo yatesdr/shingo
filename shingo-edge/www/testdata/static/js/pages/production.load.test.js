@@ -21,6 +21,8 @@ const vm = require('vm');
 // embedded static tree, so no binary carries or serves it
 // (TestStaticTree_HoldsNoTestJS); the code it reads stays in www/static.
 const SRC_DIR = path.join(__dirname, '..', '..', '..', '..', 'static', 'js', 'pages');
+// The bin a row's button names (ask-act.js), as the page imports it.
+const ASK_ACT = fs.readFileSync(path.join(SRC_DIR, '..', 'ask-act.js'), 'utf8');
 
 let failures = 0;
 let passed = 0;
@@ -141,7 +143,7 @@ async function submit(typed, refusal) {
         redrawRows: () => {},
         console, Promise,
     });
-    vm.runInContext(['binSeen', 'openLoadBinModal', 'submitLoadBin'].map(f => extractFn(src, f)).join('\n') +
+    vm.runInContext(extractFn(ASK_ACT, 'binSeen') + ['openLoadBinModal', 'submitLoadBin'].map(f => extractFn(src, f)).join('\n') +
         '\n;var rbSeen; globalThis.__open = openLoadBinModal; globalThis.__fn = submitLoadBin;', ctx);
     const row = { dataset: Object.assign({}, DREW) };
     await ctx.__open.call(row);
@@ -149,6 +151,29 @@ async function submit(typed, refusal) {
     els['rb-payload-code'].value = 'SYN-PL-A';
     await ctx.__fn();
     return { posts: JSON.parse(JSON.stringify(posts)), toasts };
+}
+
+// requestEmpty opens Request Empty where the page's loader rows drew tiles and
+// submits it after an order came to one of them, and returns what it posted.
+async function requestEmpty(tiles) {
+    const src = fs.readFileSync(path.join(SRC_DIR, 'production.js'), 'utf8');
+    const posts = [];
+    const rows = tiles.map(t => ({ dataset: { loaderTile: JSON.stringify(t) } }));
+    const els = { 're-node-id': { value: '2' } };
+    const ctx = vm.createContext({
+        document: { getElementById: (id) => els[id] || null, querySelectorAll: (sel) => (sel === '[data-loader-tile]' ? rows : []) },
+        toast: () => {}, showModal: () => {}, hideModal: () => {},
+        postAct: async (url, body) => { posts.push([url, body]); return {}; },
+        allowedOf: (btn) => JSON.parse(btn.dataset.allowedPayloads),
+        reField: {}, rePicker: { set() {}, refresh() {}, value: () => 'SYN-PL-A' }, catalog: { load: async () => {} },
+        parseInt, JSON, Array, console, Promise,
+    });
+    vm.runInContext('var reSeen;' + ['openRequestEmptyModal', 'submitRequestEmpty'].map(f => extractFn(src, f)).join('\n') +
+        '\n;globalThis.__open = openRequestEmptyModal; globalThis.__fn = submitRequestEmpty;', ctx);
+    await ctx.__open.call({ dataset: DREW });
+    rows.forEach(r => { r.dataset.loaderTile = JSON.stringify(Object.assign(JSON.parse(r.dataset.loaderTile), { orders: [901] })); });
+    await ctx.__fn();
+    return JSON.parse(JSON.stringify(posts));
 }
 
 // clear runs Clear Bin on a row that drew DREW, and returns what it posted, the
@@ -167,7 +192,7 @@ async function clear(refusal) {
         redrawRows: () => { redrawn++; },
         console, Promise,
     });
-    vm.runInContext(extractFn(src, 'binSeen') + '\n' + extractFn(src, 'clearBin') + '\n;globalThis.__fn = clearBin;', ctx);
+    vm.runInContext(extractFn(ASK_ACT, 'binSeen') + '\n' + extractFn(src, 'clearBin') + '\n;globalThis.__fn = clearBin;', ctx);
     await ctx.__fn.call({ dataset: DREW });
     return { posts: JSON.parse(JSON.stringify(posts)), toasts, redrawn };
 }
@@ -205,6 +230,10 @@ async function main() {
     eq('a blank count for a part with no pack: Core refuses, and the page shows its sentence as sent',
         await submit('', 'load bin: ' + REFUSALS.no_standard_pack),
         { posts: [{ payload_code: 'SYN-PL-A', manifest: line, bin_id: 9, epoch: 4 }], toasts: ['Error: load bin: ' + REFUSALS.no_standard_pack] });
+
+    const tiles = [{ node_id: 2, node: 'SYN-W1', bin_id: 0, orders: [] }, { node_id: 3, node: 'SYN-W2', bin_id: null, orders: [7] }];
+    eq('Request Empty names every loader tile as the page drew it when the form was opened', await requestEmpty(tiles),
+        [['/api/process-nodes/2/request-empty', { payload_code: 'SYN-PL-A', seen: tiles }]]);
 
     const names = [['/api/process-nodes/2/clear-bin', { bin_id: 9, epoch: 4 }]];
     eq('Clear Bin names the bin and the load its row drew, and has the rows read again', await clear(),

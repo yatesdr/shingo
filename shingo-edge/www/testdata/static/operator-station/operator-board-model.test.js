@@ -454,7 +454,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
         const c = B({ station: {}, nodes, serves: [] }).all[0];
         return [c.tone, c.reason, c.note || ''];
     };
-    const WAITS = 'BIN OFF HOME sent, waiting for Core since 10:42', REFUSED = 'BIN OFF HOME refused: the bin changed';
+    const WAITS = 'BRING PARTIAL HOME sent, waiting for Core since 10:42', REFUSED = 'BRING PARTIAL HOME refused: the bin changed';
     eq([pressed({ text: WAITS }), pressed({ text: REFUSED, refused: true })],
         [['plain', WAITS, ''], ['amber', 'Take the full bin off · partial on SMN_B2 comes here', REFUSED]],
         'Show all: a home whose clear waits for Core carries no colour, one Core refused keeps its section\'s');
@@ -772,14 +772,14 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
 {
     const bar = nodes => B({ station: {}, nodes: nodes, serves: [] }).bar;
     eq(bar([bt(1, 'SMN_A1', { bin: NOBIN, outbound: 'FG' })]).buttons.map(x => [x.label, x.enabled, x.act]),
-        [['Request empty', true, { kind: 'request-empty', node: 1 }]],
+        [['Request empty', true, { kind: 'request-empty', node: 1, saw: [] }]],
         'board bar: Request empty alone, sentence case, whatever outbound the loader has');
     eq(bar([bt(1, 'SMN_A1', { bin: EMPTYBIN('') })]).buttons.map(x => [x.label, x.enabled]), [['Request empty — bin at node', false]],
         'board bar: greyed with a bin parked');
     eq(bar([bt(1, 'SMN_A1', { dedicated: true })]), null, 'board bar: not on a home board');
     eq(bar([bt(1, 'ULN_1', { role: 'consume' }), bt(2, 'ULN_2', { role: 'consume' })]), null, 'board bar: not on a shared unloader');
     eq(bar([bt(1, 'ULN_M1', { role: 'consume', parts: ['PART-B', 'PART-A'], bin: NOBIN, operator: true }),
-        bt(2, 'SMN_M2', { bin: NOBIN })]).buttons[0].act, { kind: 'request-full', node: 1, payload: 'PART-A' },
+        bt(2, 'SMN_M2', { bin: NOBIN })]).buttons[0].act, { kind: 'request-full', node: 1, payload: 'PART-A', saw: [] },
     'board bar: Request full with the first part the board lists');
 }
 

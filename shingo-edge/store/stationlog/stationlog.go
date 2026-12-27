@@ -13,14 +13,15 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"shingo/protocol"
 )
 
 // Kind is a row's kind, the name it ships under.
 type Kind string
 
-// The kinds. Every kind a writer of this build writes, and the one a later
-// writer takes: the cutover (the upgrade's start of the counted log) is
-// defined and not yet written. The start row's kind and body are the wire's
+// The kinds: those a writer of this build writes, and the cutover an upgrade's
+// migration wrote. The start row's kind and body are the wire's
 // (protocol.LogKindStart and LogStartBody), which Core reads.
 const (
 	// KindReading is one counted read of a counter (Reading).
@@ -65,6 +66,11 @@ const (
 	KindCutover Kind = "cutover"
 	// KindWriteOff is a pile or a seat written off.
 	KindWriteOff Kind = "write_off"
+	// KindAct is a person's act, the wire's kind and body (protocol.LogAct), and
+	// KindAnswer what Core answered it with. store/migration_v84.go's index on the
+	// two carries them, frozen there.
+	KindAct    Kind = protocol.LogKindAct
+	KindAnswer Kind = "answer"
 )
 
 // DBTX is the database or a transaction; Append should run on the
@@ -89,21 +95,20 @@ func (r Ref) OrNil() *Ref {
 	return &r
 }
 
-// after reports whether r is a later row than o: a later era, or in o's era a
+// After reports whether r is a later row than o: a later era, or in o's era a
 // higher id.
-func (r Ref) after(o Ref) bool { return r.Era > o.Era || (r.Era == o.Era && r.ID > o.ID) }
+func (r Ref) After(o Ref) bool { return r.Era > o.Era || (r.Era == o.Era && r.ID > o.ID) }
 
-// FirstEra is the era of a log with no live row. The live eras count up from
-// it; the history eras (protocol.LogEraReadingsHistory) are below zero, hold
-// the rows from before the log, and are never the era a row is appended in
-// nor the head (liveEra).
-// PIN: TestStationLog_AHistoryEraIsNeverTheEraAppendWritesIn
+// FirstEra is the era of a log with no row. The eras count up from it, and the
+// log holds no row below it: store migration v83 deletes those from before the
+// log, and runs again at a start that finds one (its Verify).
+// PIN: TestV83_ARunAfterTheHistoryCameBackDeletesItAgain
 const FirstEra = 1
 
-// liveEra is the newest live era as a one-row table h(era): FirstEra for a
-// log with no live row. Its one parameter is FirstEra. appendSeatSQL, whose
+// liveEra is the log's newest era as a one-row table h(era): FirstEra for a
+// log with no row. Its one parameter is FirstEra. appendSeatSQL, whose
 // parameters are numbered, writes it out with ?3.
-const liveEra = `(SELECT COALESCE(MAX(era), ?) AS era FROM station_log WHERE era > 0) h`
+const liveEra = `(SELECT COALESCE(MAX(era), ?) AS era FROM station_log) h`
 
 // TimeLayout is a row's time for display: UTC, nanoseconds always written, so
 // a row's size does not move with the clock's trailing zeros.
@@ -112,15 +117,15 @@ const TimeLayout = "2006-01-02T15:04:05.000000000Z"
 // Stamp is t in TimeLayout.
 func Stamp(t time.Time) string { return t.UTC().Format(TimeLayout) }
 
-// appendSQL writes a row in the newest live era (liveEra), at the id after
+// appendSQL writes a row in the log's newest era (liveEra), at the id after
 // that era's highest: one statement, so the id is decided inside the write.
 const appendSQL = `INSERT INTO station_log (era, id, kind, body)
 	SELECT h.era, COALESCE((SELECT MAX(id) FROM station_log WHERE era = h.era), 0) + 1, ?, ?
 	  FROM ` + liveEra + `
 	RETURNING era, id`
 
-// Append writes one row of kind with body encoded as JSON, in the newest live
-// era (FirstEra for a log with no live row) at the id after its highest, and
+// Append writes one row of kind with body encoded as JSON, in the log's newest
+// era (FirstEra for a log with no row) at the id after its highest, and
 // returns the row's key. One statement. A body that does not encode as a JSON
 // object is refused: Core sets such a row aside.
 // PIN: TestStationLog_ABodyIsAJSONObject
@@ -251,7 +256,7 @@ var appendSeatSQL = `INSERT INTO station_log (era, id, kind, body)
 		'held_part', s.pending_uop_payload,
 		'stopped', json(CASE WHEN s.hold_stopped THEN 'true' ELSE 'false' END),
 		'told', s.told_seq) END)
-	  FROM (SELECT COALESCE(MAX(era), ?3) AS era FROM station_log WHERE era > 0) h
+	  FROM (SELECT COALESCE(MAX(era), ?3) AS era FROM station_log) h
 	  LEFT JOIN process_node_runtime_states s ON s.process_node_id = ?4
 	RETURNING era, id`
 
@@ -274,11 +279,11 @@ func AppendSeat(ex DBTX, kind Kind, seat int64, body any) (Ref, error) {
 	return r, nil
 }
 
-// Head is the log's newest live row (the newest live era's highest id); zero
-// for a log with no live row. One statement, on the primary key.
+// Head is the log's newest row (its newest era's highest id); zero for a log
+// with no row. One statement, on the primary key.
 func Head(ex DBTX) (Ref, error) {
 	var r Ref
-	err := ex.QueryRow(`SELECT era, id FROM station_log WHERE era > 0 ORDER BY era DESC, id DESC LIMIT 1`).Scan(&r.Era, &r.ID)
+	err := ex.QueryRow(`SELECT era, id FROM station_log ORDER BY era DESC, id DESC LIMIT 1`).Scan(&r.Era, &r.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Ref{}, nil
 	}

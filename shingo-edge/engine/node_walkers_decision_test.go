@@ -541,7 +541,7 @@ func TestCounterDelta_DecisionLadder(t *testing.T) {
 	})
 	eng := testEngine(t, db)
 
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 5})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 5})
 
 	got := tickOutcomes(t, db, f)
 	want := map[string]tickOutcome{
@@ -583,7 +583,7 @@ func TestCounterDelta_StyleMismatchTakesNothing(t *testing.T) {
 	})
 	eng := testEngine(t, db)
 
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID + 999, Delta: 5})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID + 999, Delta: 5})
 
 	if got := tickOutcomes(t, db, f)["A"]; got.Remaining != 100 || got.Pending != 0 {
 		t.Errorf("node A after a mis-styled tick = %+v, want the seeded 100/0 — a tick for a style "+
@@ -613,7 +613,7 @@ func TestCounterDelta_ABFallthroughPicksTheFirstParkedSide(t *testing.T) {
 	})
 	eng := testEngine(t, db)
 
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 4})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 4})
 
 	got := tickOutcomes(t, db, f)
 	if got["A"].Remaining != 96 {
@@ -653,7 +653,7 @@ func TestCounterDelta_MultiPartDrainsEachBucketOnce(t *testing.T) {
 	testutil.MustNoErr(t, err, "capture B")
 
 	eng := testEngine(t, db)
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 3})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 3})
 
 	// A drained its whole 2 and the row went with it; the remaining 1 unit is
 	// what reaches the bin.

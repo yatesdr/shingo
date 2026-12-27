@@ -140,7 +140,7 @@ func TestLogCorrection_ACopyWritesNothing(t *testing.T) {
 // TestLogCorrection_NeverLiftsAStop: a stopped seat with a hold of 4 takes a
 // count correction: its count is set, and it is still stopped with its hold of
 // 4, and no stop's or hold's row is written. (A person's count lifts a stop:
-// writeCountClearingHold.)
+// writeEndingHold.)
 func TestLogCorrection_NeverLiftsAStop(t *testing.T) {
 	t.Parallel()
 	const node = "COR-STOP"
@@ -210,7 +210,8 @@ func TestLogCorrection_AnOlderCountThanTheSeatTookSinceSetsNothing(t *testing.T)
 	const node = "COR-OLDER"
 	eng, seat, b := correctedSeat(t, node, 30)
 	r1 := ownDraw(t, eng, seat, node, 1)
-	_, err := processes.SetCountFromCore(eng.db.DB, seat, nil, b, 3, 20, protocol.ActorCoreLifecycle, stationlog.Ref{})
+	_, err := processes.SetCountFromCore(eng.db.DB, processes.CoreCount{Seat: processes.CarrierOf(runtimeOf(t, eng, seat)),
+		Bin: b, Epoch: 3, Count: 20, By: protocol.ActorCoreLifecycle})
 	testutil.MustNoErr(t, err, "Core's count after row 1")
 	eng.HandleLogCorrection(wire, countAsOf(1, node, b, 15, r1))
 	if got := runtimeCount(t, eng, seat); got != 20 {

@@ -26,7 +26,7 @@ func TestLoaderEmpties_RequestEmptyAsksCore(t *testing.T) {
 	nodeID := seedCapManualSwap(t, db, "LEA-PROC", "LEA-W1", protocol.ClaimRoleProduce, []string{"PART-LE"}, 0, false)
 	seedCoreLoader(t, eng, sharedLoaderInfo("LEA-W1", "produce", "operator", "PART-LE", 0, 0))
 
-	o, err := eng.RequestEmptyBin(nodeID, "PART-LE")
+	o, err := eng.RequestEmptyBin(nodeID, "PART-LE", nil)
 	testutil.MustNoErr(t, err, "RequestEmptyBin")
 	ask := core.lastAsk()
 	if ask.LoaderKey != "loader:LEA-W1" || ask.MemberNode != "LEA-W1" || ask.Count != 1 || ask.PayloadCode != "PART-LE" {
@@ -65,7 +65,7 @@ func TestLoaderEmpties_NoneMadeSaysWhy(t *testing.T) {
 			HeldBy: map[string]string{"LEN-W2": "window-order-open", "LEN-W1": "occupied"}}
 	}
 	core.mu.Unlock()
-	_, err := eng.RequestEmptyBin(nodeID, "")
+	_, err := eng.RequestEmptyBin(nodeID, "", nil)
 	if err == nil || err.Error() != "node LEN-W1: no empty ordered — every window is spoken for (LEN-W1 occupied, LEN-W2 window-order-open)" {
 		t.Errorf("all held: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestLoaderEmpties_NoneMadeSaysWhy(t *testing.T) {
 		return protocol.LoaderRetrieveResponse{Created: []string{}, Skipped: "loader has no inbound source"}
 	}
 	core.mu.Unlock()
-	_, err = eng.RequestEmptyBin(nodeID, "")
+	_, err = eng.RequestEmptyBin(nodeID, "", nil)
 	if err == nil || err.Error() != "node LEN-W1: no empty ordered — loader has no inbound source" {
 		t.Errorf("skipped: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestLoaderEmpties_ACoreWithoutTheKindIsRefused(t *testing.T) {
 	seedCoreLoader(t, eng, sharedLoaderInfo("LEK-W1", "produce", "operator", "PART-LE", 0, 0))
 	eng.setAskKinds(kindsBut(protocol.AskLoaderRetrieve))
 
-	_, err := eng.RequestEmptyBin(nodeID, "")
+	_, err := eng.RequestEmptyBin(nodeID, "", nil)
 	if !errors.Is(err, corelink.ErrCoreOlder) {
 		t.Errorf("REQUEST EMPTY at a Core without the kind: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestLoaderEmpties_APendingAnswerIsSent(t *testing.T) {
 	seedCoreLoader(t, eng, sharedLoaderInfo("LEW-W1", "produce", "operator", "PART-LE", 0, 0))
 
 	setAskClock(eng, waitRunOut{clock.Real()}) // no answer comes, and the wait runs out
-	_, err := eng.RequestEmptyBin(nodeID, "")
+	_, err := eng.RequestEmptyBin(nodeID, "", nil)
 	if !errors.Is(err, ErrAskPending) {
 		t.Errorf("unanswered REQUEST EMPTY: %v, want ErrAskPending", err)
 	}

@@ -33,7 +33,7 @@ func TestScenario_AQualityHoldRidesItsOrder(t *testing.T) {
 		{"QUALITY HOLD at a curtained line", true, func(c *ksrCell, _ *corebins.Bin) error {
 			safe := true
 			mustNil(c.t, c.edge.DB.SetProcessNodeCurtain(c.nodeID, true, "SYN-PLC", "SYN-CURTAIN", &safe), "the curtain")
-			_, err := c.edge.Engine.SendBinToQualityHold(c.nodeID, "SYN-OPERATOR")
+			_, err := c.edge.Engine.SendBinToQualityHold(c.nodeID, drawnAt(c.edge.Engine, c.nodeID), "SYN-OPERATOR")
 			return err
 		}},
 		{"VERIFY GOOD at containment", false, func(c *ksrCell, bin *corebins.Bin) error {
@@ -53,7 +53,7 @@ func TestScenario_AQualityHoldRidesItsOrder(t *testing.T) {
 			mustNil(c.t, c.edge.Engine.ApplyContainmentSnapshot(snap), "the station's copy of containment")
 			c.edge.Engine.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds(),
 				Feeds: map[string]string{protocol.FeedContainment: snap.Digest}})
-			_, err = c.edge.Engine.ReleaseFromContainment(spot, bin.ID, "SYN-OPERATOR")
+			_, err = c.edge.Engine.ReleaseFromContainment(spot, drawnHeldAt(c.edge.Engine, bin.ID), "SYN-OPERATOR")
 			return err
 		}},
 	} {

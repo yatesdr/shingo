@@ -51,7 +51,7 @@ const SetAsideListed = 50
 
 // SetAsideRow is a row of a station's log Core set aside
 // (station_log_exceptions): its era, its place in the log, the kind it named
-// ("" when it could not be read) and why Core could not store it.
+// ("" when it could not be read) and what Core could not do with it, and why.
 type SetAsideRow struct {
 	Era    int64
 	ID     int64
@@ -67,8 +67,8 @@ type SetAsideRows struct {
 }
 
 // SetAside is the rows each registered station's log has set aside in its
-// live eras, every one Core holds: a row set aside never applies, so what it
-// carried counts on no cart whatever its era. A history era's rows are not
+// live eras, every one Core holds: a row set aside is never counted, so what it
+// carried is on no cart whatever its era. A history era's rows are not
 // read: they record counts that reached Core before the log. A station with
 // none is absent. One statement, bounded: per station, its newest
 // SetAsideListed+1 rows, read backwards on the table's key.
@@ -107,6 +107,34 @@ func SetAside(q querier) (map[string]SetAsideRows, error) {
 		}
 	}
 	return out, nil
+}
+
+// CountSetAside is how many rows of each station's log Core set aside in the
+// last d, by Postgres's clock, which stamped them, whatever their era. One
+// statement, on idx_station_log_exceptions_set_aside_at.
+// PIN: TestCoreHealth_TheStripCountsTheRowsSetAside
+func CountSetAside(q querier, d time.Duration) (map[string]int, error) {
+	return countByStation(q, "count the rows set aside", `SELECT station_uid, count(*) FROM station_log_exceptions
+		WHERE set_aside_at > now() - make_interval(secs => $1) GROUP BY station_uid`, d.Seconds())
+}
+
+// countByStation reads a count for each station; what names the read.
+func countByStation(q querier, what, query string, args ...any) (map[string]int, error) {
+	rows, err := q.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var station string
+		var n int
+		if err := rows.Scan(&station, &n); err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		out[station] = n
+	}
+	return out, rows.Err()
 }
 
 // KindCoreHeard is the Edge's row for hearing Core's heartbeat answers again

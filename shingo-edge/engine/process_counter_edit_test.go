@@ -1,5 +1,5 @@
-// process_counter_edit_test.go — the counter and identity edit: the reporting
-// point found by tag, the refusals, the identity tag's three states, the
+// process_counter_edit_test.go — the counter and identity edit: the counter's
+// publishing, the refusals, the identity tag's three states, the
 // monitor's re-prime and its published snapshot.
 package engine
 
@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +51,7 @@ func (w *recordingWarlink) toggles() []string {
 }
 
 // counterRig is a process counting on plc/MES_Cell.Prod_Counter_01 under one
-// active style, its point created, with a recording WarLink that declares the
+// active style, with a recording WarLink that declares the
 // two cells' counters as DINT and one REAL.
 func counterRig(t *testing.T) (eng *Engine, db *store.DB, pid, style int64, wl *recordingWarlink) {
 	t.Helper()
@@ -71,81 +72,55 @@ func counterRig(t *testing.T) (eng *Engine, db *store.DB, pid, style int64, wl *
 	style, err = db.CreateStyle("RUN", "", pid)
 	testutil.MustNoErr(t, err, "create style")
 	testutil.MustNoErr(t, db.SetActiveStyle(pid, &style), "active style")
-	testutil.MustNoErr(t, eng.syncPrimaryPoint(pid, "", ""), "first sync")
-	wl.published = nil // the counter tag's own publish is the rig's, not the case's
 	return eng, db, pid, style, wl
 }
 
-// TestSync_TagEditNeverRepointsTheOrphan: a point left on the same style by an
-// older re-point, at the LOWER id (a LIMIT 1 by style scans rowid order and
-// finds it first), stays where it is; the process's own point follows the tag.
-func TestSync_TagEditNeverRepointsTheOrphan(t *testing.T) {
+// TestCounterEdit_PublishingFollowsTheTag: the save publishes the tag the
+// process counts on from now and takes back the one it left, when the Edge
+// published it; a save that moves nothing tells WarLink nothing.
+func TestCounterEdit_PublishingFollowsTheTag(t *testing.T) {
 	t.Parallel()
-	db := testEngineDB(t)
-	eng := testEngine(t, db)
-	eng.plcMgr = seedRigManager()
-	pid, err := db.CreateProcess("CELL", "", "plc", "TAG_A", true)
-	testutil.MustNoErr(t, err, "create process")
-	style, err := db.CreateStyle("RUN", "", pid)
-	testutil.MustNoErr(t, err, "create style")
-	testutil.MustNoErr(t, db.SetActiveStyle(pid, &style), "active style")
-	orphan, err := db.CreateReportingPoint("plc", "TAG_GHOST", style)
-	testutil.MustNoErr(t, err, "seed orphan")
-	testutil.MustNoErr(t, eng.syncPrimaryPoint(pid, "", ""), "first sync")
-	own, err := db.GetReportingPointByTag("plc", "TAG_A")
-	testutil.MustNoErr(t, err, "own point")
-	if own.ID < orphan {
-		t.Fatalf("fixture: own point %d must sit above the orphan %d", own.ID, orphan)
+	eng, db, pid, _, wl := counterRig(t)
+	// NoIdentity keeps the identity tag's own publishing out of it.
+	save := func(plcName, tag string, want ...string) {
+		t.Helper()
+		was := len(wl.toggles())
+		testutil.MustNoErr(t, eng.EditProcessCounter(pid, domain.ProcessCounterEdit{PLCName: plcName, TagName: tag, Enabled: true, IdentityNone: true}),
+			"count on "+tag)
+		if got := wl.toggles()[was:]; !slices.Equal(got, want) {
+			t.Errorf("the save on %q told WarLink %q, want %q", tag, got, want)
+		}
+		if managed := production(t, db, pid).WarlinkManaged; managed != (tag != "") {
+			t.Errorf("after the save on %q the publishing is the Edge's: %t", tag, managed)
+		}
 	}
-
-	testutil.MustNoErr(t, db.SetProcessCounter(pid, "plc", "TAG_B", true, "", false), "edit tag")
-	testutil.MustNoErr(t, eng.syncPrimaryPoint(pid, "plc", "TAG_A"), "sync")
-	got, err := db.GetReportingPoint(own.ID)
-	testutil.MustNoErr(t, err, "own point after")
-	if got.TagName != "TAG_B" {
-		t.Errorf("the process's point reads %q, want TAG_B", got.TagName)
-	}
-	ghost, err := db.GetReportingPoint(orphan)
-	testutil.MustNoErr(t, err, "orphan after")
-	if ghost.TagName != "TAG_GHOST" {
-		t.Errorf("the orphan was re-pointed to %q", ghost.TagName)
-	}
+	// The rig's first tag is not the Edge's to take back.
+	save("plc", "MES_Other.Prod_Counter_01", "on plc.MES_Other.Prod_Counter_01")
+	save("plc", "MES_Other.Prod_Counter_01")
+	save("plc", "MES_Cell.Prod_Counter_01", "off plc.MES_Other.Prod_Counter_01", "on plc.MES_Cell.Prod_Counter_01")
+	save("", "", "off plc.MES_Cell.Prod_Counter_01")
 }
 
-// TestSync_BlankCounterDisablesThePoint: clearing the counter fields stops the
-// counting — the page says "not wired", and the point must agree.
-func TestSync_BlankCounterDisablesThePoint(t *testing.T) {
+// TestCounterEdit_BlankNamesStopTheCount: clearing the counter's names stops
+// the count, the process's stations with it; the page says "not wired". The
+// same tag given again is read from there on, under the counter's old number:
+// the strokes made while it was cleared are not counted.
+func TestCounterEdit_BlankNamesStopTheCount(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, _, _ := counterRig(t)
-	testutil.MustNoErr(t, db.SetProcessCounter(pid, "", "", true, "", false), "blank the counter")
-	testutil.MustNoErr(t, eng.syncPrimaryPoint(pid, "plc", "MES_Cell.Prod_Counter_01"), "sync")
-	rp, err := db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
-	testutil.MustNoErr(t, err, "point")
-	if rp.Enabled {
-		t.Error("the point still counts after the counter was blanked")
+	recordRead(t, db, 50, 1, readStamp{RecordedAt: time.Now(), ProcessID: pid})
+	before := production(t, db, pid)
+	testutil.MustNoErr(t, eng.EditProcessCounter(pid, domain.ProcessCounterEdit{Enabled: true}), "blank the counter")
+	if list, err := db.ListPolledLineCounters(); err != nil || len(list) != 0 {
+		t.Errorf("with the counter blanked the poll reads %+v (%v), want nothing", list, err)
 	}
-}
-
-// TestSync_RecreatedProcessAdoptsTheDeletedProcessesPoint: a process made again
-// on a deleted process's tag counts on the point that tag already has.
-// Characterization: green before and after.
-func TestSync_RecreatedProcessAdoptsTheDeletedProcessesPoint(t *testing.T) {
-	t.Parallel()
-	eng, db, pid, _, _ := counterRig(t)
-	before, err := db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
-	testutil.MustNoErr(t, err, "point")
-	testutil.MustNoErr(t, eng.DeleteProcess(pid), "delete process")
-
-	again, err := db.CreateProcess("CELL-2", "", "plc", "MES_Cell.Prod_Counter_01", true)
-	testutil.MustNoErr(t, err, "create process again")
-	style, err := db.CreateStyle("RUN-2", "", again)
-	testutil.MustNoErr(t, err, "create style")
-	testutil.MustNoErr(t, db.SetActiveStyle(again, &style), "active style")
-	testutil.MustNoErr(t, eng.syncPrimaryPoint(again, "", ""), "sync")
-	after, err := db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
-	testutil.MustNoErr(t, err, "point after")
-	if after.ID != before.ID || after.StyleID != style {
-		t.Errorf("point = id %d style %d, want the deleted process's point %d on style %d", after.ID, after.StyleID, before.ID, style)
+	if p := mustProcess(t, db, pid); p.CounterPLCName != "" || p.CounterTagName != "" {
+		t.Errorf("the process still counts on %s/%s", p.CounterPLCName, p.CounterTagName)
+	}
+	testutil.MustNoErr(t, eng.EditProcessCounter(pid, domain.ProcessCounterEdit{
+		PLCName: "plc", TagName: "MES_Cell.Prod_Counter_01", Enabled: true}), "the same tag again")
+	if c := production(t, db, pid); c.Point != before.Point || c.LastPollAt != nil {
+		t.Errorf("given its tag again the counter is number %d, last polled %v; want number %d, unread", c.Point, c.LastPollAt, before.Point)
 	}
 }
 

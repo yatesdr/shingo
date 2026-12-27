@@ -333,7 +333,7 @@ func (s SimConfig) Scaled(d time.Duration) time.Duration {
 }
 
 // SimProcessConfig describes one fake PLC counter the fake WarLink advances.
-// PLCName/TagName must exactly match a reporting_points row.
+// PLCName/TagName must exactly match a process's production counter.
 //
 // The line (simwarlink.Line): each tick is one load, which clicks StationTag
 // (a counter on the same PLC, published beside TagName for the Edge's station

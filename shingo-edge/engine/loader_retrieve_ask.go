@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"shingo/protocol"
@@ -22,17 +23,22 @@ import (
 // each a press (requestAt); and, as questions with no wait, a freed window's
 // empty (maybeStageLoaderEmpty) and a release's full-in (offerUnloaderFulls).
 
-// loaderEmptiesAsk is the ask for one empty at dl for payload, routed to member
-// on a dedicated loader, attributed to origin (RequestEmptyBin and
-// maybeStageLoaderEmpty send it). A loader with no inbound source has Core search
-// the plant for any compatible empty (AnySource); the push asks nothing there.
-func loaderEmptiesAsk(dl *domain.Loader, payload domain.PayloadCode, member domain.NodeID, origin orders.Origin) protocol.LoaderRetrieveRequest {
-	return protocol.LoaderRetrieveRequest{
+// loaderAsk is the ask for one bin at dl for payload, an empty at a loader and a
+// full at an unloader, routed to member on a dedicated one, attributed to origin
+// (requestAtLoader and maybeStageLoaderEmpty send it). One with no inbound source
+// has Core search the plant (AnySource); the push asks nothing there. A person
+// confirms a full after working it, so Core's sweep leaves it.
+func loaderAsk(dl *domain.Loader, payload domain.PayloadCode, member domain.NodeID, origin orders.Origin) protocol.LoaderRetrieveRequest {
+	req := protocol.LoaderRetrieveRequest{
 		LoaderKey: string(dl.ID()), Direction: protocol.LoaderRetrieveEmpty, Origin: protocol.LoaderAskOperator,
 		PayloadCode: string(payload), MemberNode: string(member),
 		Count: 1, OriginID: origin.ID, OriginClass: origin.Class,
 		AnySource: dl.InboundSource() == "",
 	}
+	if dl.Role() == domain.RoleConsume {
+		req.Direction, req.SkipAutoConfirm = protocol.LoaderRetrieveFull, true
+	}
+	return req
 }
 
 // requestPlace is the place of a request: what it asks for, and the window it
@@ -56,11 +62,11 @@ func (s NodeBinsState) RequestsAt(window string) *domain.TilePress {
 func (e *Engine) manualRequests() (out []domain.TilePress) {
 	e.asks.mu.Lock()
 	defer e.asks.mu.Unlock()
-	for _, held := range e.lastPressesLocked() {
+	for _, held := range e.asks.madeLocked() {
 		if r := held.press.req; r == nil || r.OriginClass != protocol.OriginClassNoDemand {
 			continue
 		}
-		if said, ok := e.pressSays(held); ok {
+		if said, ok := held.says(); ok {
 			said.Text = held.press.NodeName + ": " + said.Text
 			out = append(out, said)
 		}
@@ -77,18 +83,18 @@ func requestWords(r *protocol.LoaderRetrieveRequest) string {
 	return strings.TrimSpace(words + " " + r.PayloadCode)
 }
 
-// requestAt sends a person's request at loader dl (askPress), saying what this
-// station sees there now, and returns the orders Core made as adopt took them:
+// requestAt sends a person's request at loader dl (askPress), saying what its
+// screen drew there (tiles), and returns the orders Core made as adopt took them:
 // the same whenever the answer comes (applyRequest). None made is a
 // *LoaderRetrieveRefused.
 // PIN: TestRequest_IsKeptUntilCoreAnswers
-func (e *Engine) requestAt(nodeID int64, dl *domain.Loader, req protocol.LoaderRetrieveRequest, adopt func(uuid string) *storeorders.Order) ([]*storeorders.Order, error) {
-	seen, err := e.requestSaw(dl, &req)
+func (e *Engine) requestAt(nodeID int64, dl *domain.Loader, req protocol.LoaderRetrieveRequest, tiles []domain.TileSeen, adopt func(uuid string) *storeorders.Order) ([]*storeorders.Order, error) {
+	seen, err := e.requestSaw(dl, tiles)
 	if err != nil {
 		return nil, err
 	}
 	req.Seen = seen
-	a, p, err := e.askPress(nodeID, protocol.AskLoaderRetrieve, req, adopt)
+	a, p, err := askPress(e, nodeID, protocol.AskLoaderRetrieve, req, nil, adopt)
 	switch {
 	case err != nil:
 		return nil, err
@@ -98,34 +104,44 @@ func (e *Engine) requestAt(nodeID int64, dl *domain.Loader, req protocol.LoaderR
 	return p.made, p.said
 }
 
-// requestSaw is dl as this station sees it, for the request req (one statement):
-// the orders coming to its windows, the bin at each window the copy has a row
-// for, and the carriers its other requests of the kind still wait for. A full's
-// are the ones of its part.
-func (e *Engine) requestSaw(dl *domain.Loader, req *protocol.LoaderRetrieveRequest) (*protocol.LoaderSeen, error) {
+// requestSaw is dl as the screen of a request drew it: the orders coming to
+// its windows and the bin at each. An order or a window that no tile of the screen
+// shows is told as this station has it, since its person could not have seen it.
+// One statement, and one for each order the screen drew that has ended since.
+// PIN: TestLoaderRequest_NamesWhatTheScreenDrew, TestRequest_WhatNoTileShowsIsTheStations
+func (e *Engine) requestSaw(dl *domain.Loader, tiles []domain.TileSeen) (*protocol.LoaderSeen, error) {
 	windows := nodeIDStrings(dl.DeliveryNodes())
 	coming, err := e.db.ListActiveOrdersByDeliveryNodeSet(windows)
 	if err != nil {
 		return nil, fmt.Errorf("read what is coming to %s: %w", dl.ID(), err)
 	}
 	seen := &protocol.LoaderSeen{Bins: map[string]int64{}}
+	var drew []int64
+	for _, t := range tiles {
+		drew = append(drew, t.Orders...)
+	}
+	slices.Sort(drew)
+	drew = slices.Compact(drew)
 	for _, o := range coming {
-		seen.Orders = append(seen.Orders, o.UUID)
-	}
-	for _, w := range windows {
-		if row, ok := e.copies.BinsRow(w); ok && row.State != protocol.BinsStateUnknown {
-			seen.Bins[w] = row.BinID
-		}
-	}
-	e.asks.mu.Lock()
-	defer e.asks.mu.Unlock()
-	for place, held := range e.asks.presses {
-		r := held.press.req
-		if r == nil || held.press.answered || place == requestPlace(req) || r.LoaderKey != req.LoaderKey || r.Direction != req.Direction ||
-			(r.Direction == protocol.LoaderRetrieveFull && r.PayloadCode != req.PayloadCode) {
+		shown := o.ProcessNodeID != nil && slices.ContainsFunc(tiles, func(t domain.TileSeen) bool { return t.NodeID == *o.ProcessNodeID })
+		if i := slices.Index(drew, o.ID); i >= 0 {
+			drew = slices.Delete(drew, i, i+1)
+		} else if shown {
 			continue
 		}
-		seen.Ahead += r.Count
+		seen.Orders = append(seen.Orders, o.UUID)
+	}
+	for _, id := range drew {
+		if o, err := e.db.GetOrder(id); err == nil {
+			seen.Orders = append(seen.Orders, o.UUID)
+		}
+	}
+	for _, w := range windows {
+		if i := slices.IndexFunc(tiles, func(t domain.TileSeen) bool { return t.Node == w && t.BinID != nil }); i >= 0 {
+			seen.Bins[w] = *tiles[i].BinID
+		} else if row, ok := e.copies.BinsRow(w); ok && row.State != protocol.BinsStateUnknown {
+			seen.Bins[w] = row.BinID
+		}
 	}
 	return seen, nil
 }
@@ -158,7 +174,7 @@ func applyRequest(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk, p *press) {
 		if p.req.OriginClass == protocol.OriginClassNoDemand {
 			return
 		}
-		at, err := e.whereTapped(p)
+		at, err := whereTapped(e, p)
 		if err != nil {
 			p.said = fmt.Errorf("Core ordered it, and the station has no node for %s: %w", p.NodeName, err)
 			return

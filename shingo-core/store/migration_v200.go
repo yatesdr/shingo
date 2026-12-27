@@ -27,10 +27,7 @@ func v200Up(tx *sql.Tx) error {
 			set_aside_at timestamptz NOT NULL DEFAULT now(),
 			CONSTRAINT station_log_exceptions_pkey PRIMARY KEY (station_uid, era, id))`,
 		`CREATE INDEX IF NOT EXISTS idx_station_log_exceptions_set_aside_at ON station_log_exceptions (set_aside_at)`,
-		`COMMENT ON TABLE station_log_exceptions IS 'The rows of a station''s log page that Core could not store in ` +
-			`station_log (v200): one per row, keyed by its station, era and place in the page, with the kind it named ` +
-			`('''' when unreadable), the bytes received (raw) and the reason. The page''s other rows apply, and its ` +
-			`applied row counts these.'`,
+		`COMMENT ON TABLE station_log_exceptions IS ` + v200ExceptionsComment,
 		`CREATE TABLE IF NOT EXISTS station_log_eras (
 			station_uid text NOT NULL,
 			era bigint NOT NULL,

@@ -549,7 +549,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     const req = barButtons()[0];
     eq(req.textContent, 'Request empty', 'REQUEST EMPTY: offered with no bin and no live order');
     await tap(req);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: {} }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { seen: [] } }],
         'REQUEST EMPTY: posts request-empty with no payload code');
 
     // A bin parked: Request empty greyed for that reason.
@@ -601,7 +601,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     render();
     eq(barButtons()[0].textContent, 'Request empty', 'two windows: Request empty offered while a window of the loader is free');
     await tap(barButtons()[0]);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: {} }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { seen: [] } }],
         'two windows: REQUEST EMPTY posts for the first window (the server stages at a free one)');
     setView([loaderTile(1, 'SMN_B1', { parts: ['PART-A'], bin: EMPTY, operator: true }), two[1]], serves);
     render();
@@ -610,6 +610,24 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
         orders: [order(202, 'in_transit', { delivery_node: 'SMN_B1' })] }), two[1]], serves);
     render();
     eq(barButtons()[0].textContent, 'Request empty — bin already inbound', 'two windows: greyed with an empty on its way to the free one');
+
+    // The first window asks for the board, so its tile holds the order Core sent
+    // to the second. That order is the second's: it does not keep the first,
+    // free, from being asked at, and it does keep the second.
+    const theirs = status => ({ parts: ['PART-A'], operator: true, orders: [order(203, status, { delivery_node: 'SMN_B2' })] });
+    setView([loaderTile(1, 'SMN_B1', Object.assign(theirs('delivered'), { bin: NONE })),
+        loaderTile(2, 'SMN_B2', { parts: ['PART-A'], bin: EMPTY, operator: true })], serves);
+    render();
+    eq([barButtons()[0].textContent, barButtons()[0].disabled], ['Request empty', false],
+        'two windows: offered at the free one while the bin it asked for stands at the other');
+    resetDOM();
+    ctx.openModal(1);
+    eq(modalActions().map(a => a.dataset.action).filter(a => /request-empty|demand-card/.test(a)), ['/api/process-nodes/1/request-empty|PART-A'],
+        'two windows: and the free one\'s panel offers it');
+    setView([loaderTile(1, 'SMN_B1', Object.assign(theirs('in_transit'), { bin: EMPTY })),
+        loaderTile(2, 'SMN_B2', { parts: ['PART-A'], bin: NONE, operator: true })], serves);
+    render();
+    eq(barButtons()[0].textContent, 'Request empty — bin already inbound', 'two windows: greyed with the bin the other asked for on its way');
 }
 
 // ── 3. Dedicated homes (produce) ───────────────────────────────────────────
@@ -671,7 +689,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     overlay().remove();
     // Core is silent: the station keeps the press, and one more while it waits is
     // not taken. Either way the confirm closes on what the tile says.
-    const WAITS = 'BIN OFF HOME sent, waiting for Core since 10:42';
+    const WAITS = 'BRING PARTIAL HOME sent, waiting for Core since 10:42';
     for (const [name, answer] of [['kept', { status: 202, body: { status: 'pending', pending: true, kept: true, notice: WAITS } }],
         ['not taken', { status: 400, body: { error: WAITS, notice: true, kept: true } }]]) {
         await tap(h1);
@@ -890,7 +908,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     eq(headerButtons(), [], 'mixed roles: no header buttons');
     eq(barButtons().map(b => b.textContent), ['Request full'], 'mixed roles: the first window\'s bar, an unloader: Request full');
     await tap(barButtons()[0]);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A', seen: [] } }],
         'REQUEST FULL posts request-full with the first part the board lists (sorted on an operator-driven board)');
     // A delivered full on that board: the card's tap is the CLEAR panel.
     setView([
@@ -1099,7 +1117,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     ], 'modal, idle loader: a request card per part, CLOSE, and the refusal controls');
     eq(modalButtons(), ['CLOSE', 'NO PARTS AVAILABLE — PART-A', 'UNDO — I CAN SUPPLY — PART-B'], 'modal: the refusal labels');
     await tapModal('/api/process-nodes/1/request-empty|PART-A');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A', seen: [] } }],
         'modal request card: posts request-empty WITH the part (the board bar posts none)');
 
     resetDOM();
@@ -1172,7 +1190,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     resetDOM();
     ctx.openModal(2);
     await tapModal('/api/process-nodes/2/request-full|PART-A');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/request-full', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/request-full', body: { payload_code: 'PART-A', seen: [] } }],
         'modal request card (unloader): posts request-full with the part');
 }
 
@@ -1681,7 +1699,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     eq([reqActs(), cardWords(modalHTML())], [['/api/process-nodes/1/request-empty|PART-A'], ['TAP TO REQUEST EMPTY']],
         'loader tile, one part: one TAP TO REQUEST EMPTY card');
     await tapModal('/api/process-nodes/1/request-empty|PART-A');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A', seen: [] } }],
         'loader tile, one part: the card posts its part');
 
     // Several: a card per part in the loader's order, and the SECOND card posts
@@ -1692,7 +1710,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     eq(reqActs(), ['/api/process-nodes/1/request-empty|PART-B', '/api/process-nodes/1/request-empty|PART-A',
         '/api/process-nodes/1/request-empty|PART-C'], 'loader tile, three parts: a card per part, in the loader\'s order');
     await tapModal('/api/process-nodes/1/request-empty|PART-A');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A', seen: [] } }],
         'loader tile, three parts: the second card posts the second part');
 
     // None: no card, the sentence, and the board bar still asks with no part.
@@ -1704,7 +1722,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     render();
     eq(barButtons().map(b => b.textContent), ['Request empty'], 'loader tile, no parts: the bar still offers Request empty');
     await tap(barButtons()[0]);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: {} }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { seen: [] } }],
         'loader tile, no parts: the bar posts no part');
 
     // An unloader's card asks for a full of its part.
@@ -1714,7 +1732,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     eq([reqActs(), cardWords(modalHTML())], [['/api/process-nodes/1/request-full|PART-A'], ['TAP TO REQUEST FULL']],
         'unloader tile: the card asks for a full of its part');
     await tapModal('/api/process-nodes/1/request-full|PART-A');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A', seen: [] } }],
         'unloader tile: the card posts request-full with its part');
 
     // A claim tile at 0 left, nothing live: cellCardAction's REQUEST EMPTY.
@@ -1751,7 +1769,7 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
         if (!acts.length) continue;
         eq(modalButtons().includes('REQUEST EMPTY'), true, 'claim tile, ' + what + ': labelled REQUEST EMPTY');
         await tapModal(acts[0]);
-        eq(posts(), [{ method: 'POST', url: '/api/process-nodes/5/request-empty', body: body }], 'claim tile, ' + what + ': the body');
+        eq(posts(), [{ method: 'POST', url: '/api/process-nodes/5/request-empty', body: Object.assign({}, body, { seen: [] }) }], 'claim tile, ' + what + ': the body');
     }
 
     // The answers, on the loader tile's PART-A card.
@@ -1900,12 +1918,12 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     const busy = lineTile(24, 'WLN_24', {
         supply_refused_for_me: { loader_node: 'SMN_A1', payload_code: 'PART-A', refused_by: 'Loader one', answered: true },
         keep_staged_note: 'Core must be updated.', keep_staged_chip: 'waiting', count_waits: 'The line is on WLN_25 and no bin has landed.',
-        containment_flagged: true, last_release_error: 'Core rejected release: no.',
+        containment_flagged: true, release_press: { text: 'RELEASE refused: no', refused: true },
         send_back: { state: 'disabled', outside: 'OUT-1', outbound: 'DOCK' } });
     setView([busy]);
     render();
-    eq(tileSays('WLN_24'), ['*No parts at loader'], 'many reasons: the most important on the tile (changed: four chips)');
-    eq(panel(24), [['Release', 'Core rejected release: no.'], ['Keep-staged is waiting', 'Core must be updated.'],
+    eq(tileSays('WLN_24'), ['*No parts at loader', '*RELEASE refused: no'], 'many reasons: the most important on the tile (changed: four chips), and what became of a press');
+    eq(panel(24), [['RELEASE refused: no'], ['Keep-staged is waiting', 'Core must be updated.'],
         ['No parts at loader', 'PART-A at SMN_A1, said by Loader one'], ['Parts are logged', 'The line is on WLN_25 and no bin has landed.'],
         ['Goes to quality hold', 'This part goes to the hold spot until it is released.']], 'and every one in the panel');
     eq([modalHTML().includes(' title='),
@@ -2176,6 +2194,10 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     await tap(slotTile('ULN_A1'));
     await tapOverlay('PUSH EMPTY');
     eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/push-bin', body: SAW_EMPTY }], 'an unloader beside a press, an empty: PUSH EMPTY');
+    resetDOM();
+    beside(NONE, false);
+    await tap(slotTile('ULN_A1'));
+    eq(document.getElementById('node-modal-content').innerHTML.includes('TAP TO REQUEST FULL'), true, 'an unloader beside a press, no bin: its panel, where a full is asked for');
 }
 
 // ── 28. A press names the bin its tile drew, whatever the tile draws by then ──
@@ -2228,6 +2250,29 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
             await press();
             eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/' + door, body: Object.assign({}, body, sawOf(bin)) }],
                 name + ', ' + since + ' since it was opened: it names the bin it was opened on');
+        }
+    }
+
+    // A request at a loader names every tile of the loader as the screen drew it
+    // when the button was drawn: another window's order counts as much as its own.
+    const windows = (role, orders) => [11, 12].map(id => Object.assign(
+        loaderTile(id, 'WIN_' + id, { role: id === 11 ? role : 'produce', parts: ['PART-A'], bin: NONE, operator: true }),
+        { seen: { node_id: id, node: 'WIN_' + id, bin_id: 0, orders: orders } }));
+    for (const [role, door] of [['produce', 'request-empty'], ['consume', 'request-full']]) {
+        const url = '/api/process-nodes/11/' + door;
+        for (const [name, open, press, extra] of [
+            ['on the board\'s bar', async () => {}, btn => btn.click(), role === 'produce' ? {} : { payload_code: 'PART-A' }],
+            ['on the panel\'s card', async () => ctx.openModal(11), () => tapModal(url + '|PART-A'), { payload_code: 'PART-A' }],
+        ]) {
+            setView(windows(role, []), { serves: [row('CELL-1', 'PART-A', 4)] });
+            render();
+            await open();
+            const drew = barButtons()[0];
+            setView(windows(role, [901]), { serves: [row('CELL-1', 'PART-A', 4)] });
+            await press(drew);
+            await flush();
+            eq(posts(), [{ method: 'POST', url: url, body: Object.assign({}, extra, { seen: windows(role, []).map(t => t.seen) }) }],
+                door + ' ' + name + ', an order came since it was drawn: it names the tiles as drawn');
         }
     }
 

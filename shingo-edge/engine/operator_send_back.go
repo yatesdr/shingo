@@ -88,7 +88,7 @@ func (e *Engine) sendBackFacts(c sendBackCell, runtime *processes.RuntimeState) 
 		slots = []*int64{runtime.ActiveOrderID, runtime.StagedOrderID}
 	}
 	f.OrderFacts(press, outside, slots...)
-	rows, err := e.pressedRows(c.claim.PairedCoreNode, c.claim.CoreNodeName)
+	rows, err := pressedRows(e, c.claim.PairedCoreNode, c.claim.CoreNodeName)
 	if err != nil {
 		return f, err
 	}
@@ -107,12 +107,12 @@ func (e *Engine) sendBackFacts(c sendBackCell, runtime *processes.RuntimeState) 
 }
 
 // SendBack is the route's door: the press at nodeID (its core position's
-// process node) sends the cart on its outside back and pulls tops & bottoms
-// in its place. Under the line's lock it decides the line again from its
-// own reads (SendBackLine) and acts only on enabled; then the named-bin move
-// of the cart to the outbound (it keeps the drop Core chooses for it), and
-// the pull, in that order, both on the outside's process node.
-func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
+// process node) sends the cart its line drew on the outside (seen) back and
+// pulls tops & bottoms in its place. Under the line's lock it decides the line
+// again from its own reads (SendBackLine) and acts only on enabled; then the
+// named-bin move of the cart to the outbound (it keeps the drop Core chooses for
+// it), and the pull, in that order, both on the outside's process node.
+func (e *Engine) SendBack(nodeID int64, seen ordermgr.SeenBin) (*SendBackResult, error) {
 	node, runtime, claim, err := e.loadActiveNode(nodeID)
 	if err != nil {
 		return nil, err
@@ -136,8 +136,8 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 	if line.State != domain.SendBackEnabled {
 		return nil, e.sendBackRefusal(node, c, f, line)
 	}
-	if f.Outside == nil || f.Outside.BinID == 0 {
-		return nil, fmt.Errorf("%s: the bin on %s is not known to Core", node.Name, f.Paired)
+	if err := e.drewNoBin(c.outside, seen); err != nil {
+		return nil, err
 	}
 	if err := requireInboundSource(node, claim); err != nil {
 		return nil, err // before the move: a cart sent back with nothing to come
@@ -147,7 +147,7 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 	// press it serves itself.
 	origin := ordermgr.NoDemand()
 	move, err := e.orderMgr.CreateMoveOrderForBinServing(claim.CoreNodeName, &c.outside.ID, f.Paired,
-		claim.OutboundDestination, f.Outside.PayloadCode, seenBin(*f.Outside), origin)
+		claim.OutboundDestination, f.Outside.PayloadCode, seen, origin)
 	if err != nil {
 		return nil, fmt.Errorf("send back %s: %w", f.Paired, err)
 	}
@@ -162,7 +162,7 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 		return &SendBackResult{Move: move}, fmt.Errorf("tops & bottoms to %s: %w", f.Paired, err)
 	}
 	e.logFn("send back: %s sent %s (bin %d) to %s, pull %d for tops & bottoms from %s",
-		node.Name, f.Paired, f.Outside.BinID, claim.OutboundDestination, pull.ID, claim.InboundSource)
+		node.Name, f.Paired, seen.ID, claim.OutboundDestination, pull.ID, claim.InboundSource)
 	return &SendBackResult{Move: move, Pull: pull}, nil
 }
 

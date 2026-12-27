@@ -95,7 +95,7 @@ func TestABlankSource_HoldsEveryOrderTheLineMakes(t *testing.T) {
 		t.Parallel()
 		c := seedSendBackPress(t, testEngineDB(t))
 		blankSources(t, c.db)
-		_, err := c.eng.SendBack(c.press)
+		_, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 		if want := sbPress + ": Index Swap requires an inbound source"; err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("SEND BACK = %v, want refused naming %q", err, want)
 		}

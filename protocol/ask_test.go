@@ -50,38 +50,11 @@ func TestAskKinds_NamesEveryAskConst(t *testing.T) {
 	}
 }
 
-// TestAskKinds_EveryKindIsAPressOrAQuestion: askIsPress says of every kind
-// which it is, and of nothing else, so a new kind cannot take an expiry, or go
-// without one, by falling through. The presses are what the stations' buttons
-// send about a bin, as literals.
-func TestAskKinds_EveryKindIsAPressOrAQuestion(t *testing.T) {
-	t.Parallel()
-	presses := map[string]bool{"bin.load": true, "bin.clear": true, "bin.push": true, "bin.count": true,
-		"bin.quality_hold": true, "loader.retrieve": true, "clear_home": true}
-	kinds := AskKinds()
-	for _, k := range kinds {
-		is, said := askIsPress[k]
-		if !said {
-			t.Errorf("askIsPress says nothing of %s: say whether the station keeps it until Core answers (a press) or gives it up after %v (a question)", k, AskTTL)
-		}
-		if is != presses[k] {
-			t.Errorf("askIsPress says %s is a press: %v, want %v; a press's door must be safe against a copy an hour late (must_arrive.go)", k, is, presses[k])
-		}
-	}
-	if len(askIsPress) != len(kinds) {
-		t.Errorf("askIsPress has %d kinds, AskKinds %d: remove the one that is gone", len(askIsPress), len(kinds))
-	}
-}
-
-// TestAskSubjects_TTLs: a question expires after AskTTL; a press and an answer
-// never do.
+// TestAskSubjects_TTLs: an ask expires after AskTTL, and an answer never does.
 func TestAskSubjects_TTLs(t *testing.T) {
 	t.Parallel()
 	if got := DataTTLFor(SubjectEdgeAsk); got != AskTTL {
 		t.Errorf("edge.ask TTL = %v, want %v", got, AskTTL)
-	}
-	if got := DataTTLFor(OutboxPress); got != NoExpiry {
-		t.Errorf("a press's TTL = %v, want NoExpiry", got)
 	}
 	if got := DataTTLFor(SubjectEdgeAnswer); got != NoExpiry {
 		t.Errorf("edge.answer TTL = %v, want NoExpiry", got)

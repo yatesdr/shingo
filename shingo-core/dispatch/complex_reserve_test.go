@@ -558,6 +558,7 @@ func TestReservePresentButTakenHoldsNotMoot(t *testing.T) {
 // reserve: a plan that re-picks a bin at staging (a later pickup at a node it
 // dropped to earlier) reserves only the DISTINCT source; the empty staging node is
 // a re-grab, not a missing need, so the order completes with just its real bin.
+// One that names its bin (plan.Floor.Aside) is a need: gone from there, it holds.
 func TestStagingRegrabsNotTreatedAsMissing(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -586,6 +587,13 @@ func TestStagingRegrabsNotTreatedAsMissing(t *testing.T) {
 	}
 	if len(assigned) != 1 || assigned[0].binID != binSrc.ID {
 		t.Fatalf("assigned = %+v, want exactly the source bin %d", assigned, binSrc.ID)
+	}
+
+	aside := []resolvedStep{{Action: protocol.ActionPickup, Takes: protocol.TakesOwn, Node: staging.Name, BinID: binSrc.ID},
+		{Action: protocol.ActionDropoff, Node: lineNode.Name}}
+	moved := mkComplexOrder(t, db, "aside-gone", staging.Name, staging.Name, lineNode.Name, bp.Code, aside)
+	if got, outcome, err := d.allocator.reserveComplexPlan(moved, BuildComplexPlan(aside), d.db); err != nil || outcome == reserveComplete {
+		t.Errorf("a lift whose named bin is gone from %s: %+v, outcome %v, err %v; want it held", staging.Name, got, outcome, err)
 	}
 }
 

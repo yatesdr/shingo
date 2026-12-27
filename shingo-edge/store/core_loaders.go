@@ -136,8 +136,8 @@ func (db *DB) ReplaceCoreLoaders(loaders []protocol.LoaderInfo) error {
 
 	for _, l := range loaders {
 		if _, err := tx.Exec(
-			`INSERT INTO core_loaders (loader_key, role, name, layout, replenishment, outbound_dest, inbound_source, funnel_windows, leaves_bare, takes_bare, auto_push, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, hold_loaded, dwell_minutes, edge_station_uid, edge_display_name, synced_at)
-			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))`,
+			`INSERT INTO core_loaders (loader_key, role, name, layout, replenishment, outbound_dest, inbound_source, funnel_windows, leaves_bare, takes_bare, auto_push, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, hold_loaded, dwell_minutes, edge_station_uid, edge_display_name)
+			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			l.LoaderKey, l.Role, l.Name, l.Layout, l.Replenishment, l.OutboundDest, l.InboundSource, l.FunnelWindows,
 			l.LeavesBare, l.TakesBare, l.AutoPush, l.PulledDirectly, l.BoardHidesIdle, l.BoardShowsAllParts, l.NoClearPartials,
 			l.HoldLoaded, l.DwellMinutes, l.EdgeStationUID, l.EdgeDisplayName,

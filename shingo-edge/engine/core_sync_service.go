@@ -140,20 +140,20 @@ func (s *CoreSyncService) requestsSent(uuids []string) (map[string]bool, error) 
 	return sent, nil
 }
 
-// askAboutLiveOrders is the minute pass's repeat of the order ask: while this
-// Edge has a live order and Core has answered lately, once every orderAskEvery,
-// and between those at each pass that finds a release that may be lost
-// (orders.UnansweredRelease): its robot stands at the line until the answer
-// sends the release again. With Core or the broker away it sends nothing, so
-// the send's own retries never hold up the pass.
+// askAboutLiveOrders is the repeat of the order ask by the minute pass at now:
+// while this Edge has a live order and Core has answered lately, once every
+// orderAskEvery, and between those at each pass that finds a release that may
+// be lost (orders.UnansweredRelease): its robot stands at the line until the
+// answer sends the release again. With Core or the broker away it sends
+// nothing, so the send's own retries never hold up the pass.
 // PIN: TestOrderNotHeld_ThePassAsksOnlyWithALiveOrderAndCoreHeard, TestLostRelease_ThePassAsksAtOnce
-func (s *CoreSyncService) askAboutLiveOrders() {
+func (s *CoreSyncService) askAboutLiveOrders(now time.Time) {
 	e := s.engine
 	if !e.link.HeardWithin(corecopy.ActableAckWithin) {
 		return
 	}
 	s.mu.Lock()
-	due := s.ask.at.IsZero() || clock.Now().Sub(s.ask.at) >= orderAskEvery
+	due := s.ask.at.IsZero() || now.Sub(s.ask.at) >= orderAskEvery
 	s.mu.Unlock()
 	live, err := e.db.ListActiveOrdersStrict()
 	if err != nil {

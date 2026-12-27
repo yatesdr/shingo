@@ -532,20 +532,31 @@ func (p *Plant) Validate() error {
 			add("reporting point %s/%s references unknown style %q", rp.PLCName, rp.TagName, rp.Style)
 		}
 	}
-	stationTags := map[string]bool{}
+	type plcTag struct{ plc, tag string }
+	read, stylePLC, counterPLC := map[plcTag]bool{}, map[string]string{}, map[string]string{}
 	for _, rp := range p.ReportingPoints {
-		stationTags[rp.TagName] = true
+		read[plcTag{rp.PLCName, rp.TagName}] = true
+		stylePLC[rp.Style] = rp.PLCName
+	}
+	for _, s := range p.Styles {
+		if plc := stylePLC[s.Name]; plc != "" {
+			counterPLC[s.Process] = plc
+		}
 	}
 	for _, sc := range p.StationCounters {
+		on := plcTag{sc.PLCName, sc.TagName}
+		if on.plc == "" {
+			on.plc = counterPLC[sc.Process]
+		}
 		if !processes[sc.Process] {
 			add("station counter %q references unknown process %q", sc.TagName, sc.Process)
 		}
 		if sc.TagName == "" {
 			add("station counter on process %q needs tag_name", sc.Process)
-		} else if stationTags[sc.TagName] {
+		} else if read[on] {
 			add("station counter tag %q is already read by a reporting point or another station counter", sc.TagName)
 		}
-		stationTags[sc.TagName] = true
+		read[on] = true
 		if len(sc.Nodes) == 0 {
 			add("station counter %q counts no node", sc.TagName)
 		}

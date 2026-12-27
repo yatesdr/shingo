@@ -54,7 +54,7 @@ func (e *Engine) LocalContainment() (*ContainmentState, bool) {
 		return nil, false
 	}
 	received, confirmed, restored := e.FeedTimes(protocol.FeedContainment)
-	presses, said := map[int64]*domain.TilePress{}, e.tilePresses()
+	presses, said := map[int64]*domain.TilePress{}, e.asks.tilePresses()
 	for _, r := range snap.HeldBins {
 		if p := said[binPlace(r.BinID)]; p != nil {
 			presses[r.BinID] = p
@@ -77,13 +77,13 @@ func (e *Engine) LocalContainment() (*ContainmentState, bool) {
 func (e *Engine) dropEndedHoldRefusals() {
 	e.asks.mu.Lock()
 	defer e.asks.mu.Unlock()
-	for place, held := range e.asks.presses {
-		if p := held.press; p.kind == protocol.AskQualityHold && p.answered {
-			if _, still, _ := e.copies.HeldBin(p.BinID); !still {
-				delete(e.asks.presses, place)
-			}
+	e.asks.dropLocked(func(p *press) bool {
+		if p.kind != protocol.AskQualityHold || !p.answered {
+			return false
 		}
-	}
+		_, still, _ := e.copies.HeldBin(p.BinID)
+		return !still
+	})
 }
 
 // containmentForDecision is the containment copy for a decision about node, when

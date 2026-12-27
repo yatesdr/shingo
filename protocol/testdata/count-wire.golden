@@ -64,7 +64,7 @@ full:  {"part_number":"PartNumber","quantity":803,"description":"Description"}
 
 ## BinLoadRequest
 empty: {"node_name":"","payload_code":"","manifest":null}
-full:  {"node_name":"NodeName","bin_id":803,"epoch":803,"expect":"Expect","payload_code":"PayloadCode","uop_count":803,"manifest":[{"part_number":"PartNumber","quantity":803,"description":"Description"}],"core_sends":true,"log_era":803,"log_id":803}
+full:  {"node_name":"NodeName","bin_id":803,"epoch":803,"expect":"Expect","payload_code":"PayloadCode","uop_count":803,"manifest":[{"part_number":"PartNumber","quantity":803,"description":"Description"}],"core_sends":true}
 
 ## BinLoadResponse
 empty: {"bin_id":0,"bin_label":"","delta_epoch":0,"payload_code":"","status":"","uop_remaining":0}
@@ -72,7 +72,7 @@ full:  {"bin_id":803,"bin_label":"BinLabel","delta_epoch":803,"detail":"Detail",
 
 ## BinCountRequest
 empty: {"node_name":"","actual_uop":0,"actor":""}
-full:  {"node_name":"NodeName","bin_id":803,"epoch":803,"actual_uop":803,"actor":"Actor","log_era":803,"log_id":803,"gen":803,"pressed_at":"2026-11-19T12:00:00Z","again":true}
+full:  {"node_name":"NodeName","bin_id":803,"epoch":803,"actual_uop":803,"actor":"Actor","log_era":803,"log_id":803,"gen":803}
 
 ## BinCountResponse
 empty: {"as_of_net":null,"as_of_seq":null,"as_of_station":"","bin_id":0,"bin_label":"","delta_epoch":0,"discrepancy":false,"expected":0,"status":"","uop_remaining":0,"warning":""}
@@ -80,11 +80,11 @@ full:  {"as_of_net":803,"as_of_seq":803,"as_of_station":"AsOfStation","bin_id":8
 
 ## BinClearRequest
 empty: {"node_name":""}
-full:  {"node_name":"NodeName","bin_id":803,"epoch":803,"bin_type_code":"BinTypeCode","unload":true,"layers":803,"core_sends":true,"log_era":803,"log_id":803,"count":{"node_name":"NodeName","bin_id":803,"epoch":803,"actual_uop":803,"actor":"Actor","log_era":803,"log_id":803,"gen":803,"pressed_at":"0001-01-01T00:00:00Z","again":true,"since":803}}
+full:  {"node_name":"NodeName","bin_id":803,"epoch":803,"bin_type_code":"BinTypeCode","unload":true,"layers":803,"core_sends":true}
 
 ## BinPushRequest
 empty: {"bin_id":0}
-full:  {"bin_id":803,"node_name":"NodeName","epoch":803,"count":{"node_name":"NodeName","bin_id":803,"epoch":803,"actual_uop":803,"actor":"Actor","log_era":803,"log_id":803,"gen":803,"pressed_at":"0001-01-01T00:00:00Z","again":true,"since":803}}
+full:  {"bin_id":803,"node_name":"NodeName","epoch":803}
 
 ## BinClearResponse
 empty: {"bin_id":0,"bin_label":"","cleared_bin_type_code":"","cleared_payload_code":"","cleared_uop":0,"delta_epoch":0,"status":""}

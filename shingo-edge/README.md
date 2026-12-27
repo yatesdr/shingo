@@ -237,9 +237,9 @@ See [UI Guide](docs/ui-guide.md) for what each page shows and the operator workf
 
 Shingo Edge reads PLC tags through the WarLink service (`warlink.*`), which either pushes each tag change or is
 polled on a timer (`warlink.mode`). Each process names one production counter, a PLC and a counter tag, in its
-Settings on `/processes`; the Edge keeps the reporting point that binds that tag to the process's active style.
+Settings on `/processes`; it counts under whichever style runs, and not while none does.
 A counter tick draws down the remaining UOP of a consume node's bin of the running part and fills a produce
-node's bin (`(*Engine).handleCounterDelta`). A tick decides nothing about replenishment.
+node's bin (`(*Engine).countDelta`). A tick decides nothing about replenishment.
 
 ### Orders
 

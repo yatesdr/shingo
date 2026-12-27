@@ -455,7 +455,8 @@ func TestKanbanCost_CancelReturn(t *testing.T) {
 	testutil.MustNoErr(t, err, "the cart")
 	carrier := &orders.Order{SourceIntent: dispatch.SourceIntentLocal, SourceNode: r.windows[1].Name, NamedBinID: &r.push}
 	r.counter.Reset()
-	slot, why := r.eng.dispatcher.StoreInto(r.k, bin, carrier)
+	slot, why, err := r.eng.dispatcher.StoreInto(r.k, bin, carrier)
+	testutil.MustNoErr(t, err, "StoreInto K")
 	if slot == nil || !r.inGroup(t, slot.Name, r.k) {
 		t.Fatalf("fixture drift: the return took %+v (%s)", slot, why)
 	}

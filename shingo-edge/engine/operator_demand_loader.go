@@ -13,7 +13,7 @@ import (
 // operator_demand_loader.go — a produce loader's window-free push
 // (rePushOwnLoader, SweepPushLoaders). Its automatic replenishment is Core's.
 // The push, like the operator's REQUEST EMPTY (RequestEmptyBin), asks Core
-// (loaderEmptiesAsk), which counts what is in flight and orders the rest;
+// (loaderAsk), which counts what is in flight and orders the rest;
 // every carrier a loader or unloader asks for is Core's to count
 // (loader_retrieve_ask.go). An order a claim sends straight to a window (a
 // changeover's retrieve, a cell's move) is the Edge's, and Core holds the
@@ -55,7 +55,7 @@ func (e *Engine) maybeStageLoaderEmpty(loader *domain.Loader) {
 		e.logFn("loader_push: loader=%s: no %s asked: %v", loader.ID(), protocol.AskLoaderRetrieve, why)
 		return
 	}
-	req := loaderEmptiesAsk(loader, "", "", orders.NoDemand())
+	req := loaderAsk(loader, "", "", orders.NoDemand())
 	a, err := e.AskLate(protocol.AskLoaderRetrieve, req, 0, func(a *protocol.EdgeAnswer) { e.loaderEmptyAnswered(loader, a) })
 	switch {
 	case err == nil:

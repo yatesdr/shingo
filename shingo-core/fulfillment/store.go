@@ -1,6 +1,8 @@
 package fulfillment
 
 import (
+	"time"
+
 	"shingo/protocol"
 	"shingocore/dispatch/plan"
 	"shingocore/domain"
@@ -9,6 +11,7 @@ import (
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
+	"shingocore/store/stationlog"
 )
 
 // Store is the DB surface the scanner depends on, declared consumer-side:
@@ -30,6 +33,9 @@ type Store interface {
 	// GetBin reads an order's own cart, for the lock that keeps it where it
 	// stands (waitsForItsLock).
 	GetBin(id int64) (*bins.Bin, error)
+	// HoldsTrip is the press in a station's log that a cart's trip out of a
+	// loader's window waits for (waitsForItsPress).
+	HoldsTrip(bin int64, up time.Duration) (*stationlog.TripHold, error)
 	// PlannedPickStands is how acquiring reads a birth pick (orders.plan): the
 	// planned bin's node while the pick stands for this asker, nil when it is
 	// stale and the scanner picks again.

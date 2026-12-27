@@ -24,7 +24,7 @@ When a production line switches styles, Shingo orchestrates the material changeo
 
 ### Plant Integration
 
-Edge integrates with plant-floor PLCs through **WarLink**, its PLC client. Reads drive consumption tracking — reporting-point counters tick whenever the line produces a unit. Writes drive plant-side signaling from the same tag surface.
+Edge integrates with plant-floor PLCs through **WarLink**, its PLC client. Reads drive consumption tracking — production counters tick whenever the line produces a unit. Writes drive plant-side signaling from the same tag surface.
 
 ### Decoupled Architecture
 

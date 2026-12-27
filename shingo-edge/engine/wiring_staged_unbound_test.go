@@ -42,9 +42,9 @@ func TestStagedUnbound_TicksWithNoBinEverBoundAreLogged(t *testing.T) {
 	eng.SetInventoryDeltaSink(sink)
 
 	tick := func(d int) {
-		eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: int64(d),
-		}})
+		})
 	}
 
 	// The line runs: consume ticks keep arriving at the node (46 units drawn,

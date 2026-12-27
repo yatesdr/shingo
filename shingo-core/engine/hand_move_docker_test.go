@@ -484,7 +484,6 @@ func TestHandMove_NoRobotIsSentForABinInTheAir(t *testing.T) {
 			r.putsDown("END-STG")
 		}, "END-STG", "END-STG>END-SRC"},
 		{"set down on the staging spot by hand, then cancelled", false, func(r *endingRig) {
-			r.eng.fulfillment.Stop() // a pass here plans the queued order from the spot, and the cancel then leaves the bin
 			r.lifts("END-SRC")
 			r.putsDown("END-STG")
 			r.cancel(r.order)
@@ -502,6 +501,103 @@ func TestHandMove_NoRobotIsSentForABinInTheAir(t *testing.T) {
 				t.Errorf("the bin is at %q and a robot was sent %q, want %q and %q", b.NodeName, to, tc.at, tc.sent)
 			}
 		})
+	}
+}
+
+// TestHandMove_ABinSetDownOnItsOrdersSpotGoesHomeWhenTheOrderEnds: a person takes
+// the line's bin off the line and sets it down where its waiting order was to.
+// Core plans the rest of the trip for that bin, whatever the source holds, and
+// when the order ends short the bin goes home as one its robot had set down
+// there: at once, after passes the fleet refused, and with a robot sent.
+// cost: 12 leaves, each its own cloned database: the plan, the bin rows and the way home are read off what intake, the pass and the end write between them.
+func TestHandMove_ABinSetDownOnItsOrdersSpotGoesHomeWhenTheOrderEnds(t *testing.T) {
+	t.Parallel()
+	back := func(from string) []protocol.ComplexOrderStep {
+		lift := holdStep(protocol.ActionPickup, "STG", protocol.TakesOwn)
+		lift.PayloadCode, lift.ElseFrom = "PART-A", from
+		return []protocol.ComplexOrderStep{holdStep(protocol.ActionPickup, "LINE", protocol.TakesOld), pinDrop("STG"),
+			pinStationWait("STG"), lift, pinDrop("LINE")}
+	}
+	aside := func(node string) protocol.ComplexOrderStep {
+		return protocol.ComplexOrderStep{Action: protocol.ActionDropoff, Node: node, ExclusiveSlot: true}
+	}
+	trips := []struct {
+		name  string
+		steps []protocol.ComplexOrderStep
+		stock []string
+		rest  string // what is left to do for the moved bin, as it lifts and sets down
+		home  string
+	}{
+		{"out and back, no source", back(""), []string{"LINE"}, "STG>LINE", "LINE"},
+		{"out and back, a source with stock", back("MKT"), []string{"LINE", "MKT"}, "STG>LINE", "LINE"},
+		{"a swap's old bin", []protocol.ComplexOrderStep{holdStep(protocol.ActionPickup, "MKT", protocol.TakesNew), aside("OUT-2"), pinStationWait("OUT-2"),
+			holdStep(protocol.ActionPickup, "LINE", protocol.TakesOld), aside("STG"), holdStep(protocol.ActionPickup, "OUT-2", protocol.TakesOwn), pinDrop("LINE"),
+			holdStep(protocol.ActionPickup, "STG", protocol.TakesOwn), pinDrop("OUT")}, []string{"LINE", "MKT"}, "STG>OUT", "HOME-S1"},
+	}
+	ends := []struct {
+		name           string
+		passes, answer bool
+		end            func(r *endingRig)
+	}{
+		{"cancelled at once", false, false, func(r *endingRig) { r.cancel(r.order) }},
+		{"cancelled, the fleet refusing", true, false, func(r *endingRig) { r.cancel(r.order) }},
+		{"cancelled with a robot sent", true, true, func(r *endingRig) { r.cancel(r.order) }},
+		{"failed with a robot sent, which reads idle later", true, true, func(r *endingRig) {
+			_, err := r.db.Exec(`UPDATE orders SET robot_id=$1 WHERE id=$2`, endingRobot, r.order.ID)
+			testutil.MustNoErr(r.t, err, "its robot")
+			r.reread()
+			busy := dispatchableRobot(endingRobot)
+			busy.Busy = true
+			cacheRobot(r.eng, busy)
+			r.fail()
+			cacheRobot(r.eng, dispatchableRobot(endingRobot))
+		}},
+	}
+	for _, trip := range trips {
+		for _, end := range ends {
+			t.Run(trip.name+"/"+end.name, func(t *testing.T) {
+				t.Parallel()
+				h := newHoldRig(t)
+				h.eng.fulfillment.Stop() // the passes are this test's
+				grp, _ := storeGroupWithSlot(t, h.db, "HOME")
+				seedClaim(t, h.db, "PROC", "STY", "LINE", h.part, grp.Name, true)
+				h.stand(trip.stock...)
+				h.fleet.SetFail(true)
+				h.trip("trip", "LINE", trip.steps)
+				bin, err := h.db.GetBinByLabel("AT-LINE")
+				testutil.MustNoErr(t, err, "the line's bin")
+				if !bin.HasPendingReservation {
+					t.Fatalf("fixture: the order waits under %q without holding the line's bin", h.order("trip").QueueCause)
+				}
+				r := &endingRig{t: t, db: h.db, eng: h.eng, bin: bin.ID, order: h.order("trip"), hand: endingRobot}
+				r.lifts("LINE")
+				r.putsDown("STG")
+				h.fleet.SetFail(!end.answer)
+				if end.passes {
+					h.eng.RunFulfillmentScan()
+					h.eng.RunFulfillmentScan()
+				}
+				if end.answer {
+					h.went("trip", "the bin on its spot")
+					rest := ""
+					for _, l := range testdb.CartLifts(t, h.db, r.order.ID) {
+						if l.BinID == bin.ID {
+							rest += l.From + ">" + l.To
+						}
+					}
+					if rest != trip.rest {
+						t.Errorf("the robot is sent to take the moved bin %q, want %q (it lifts at %v)", rest, trip.rest, h.lifts("trip"))
+					}
+				}
+				h.fleet.SetFail(false)
+				r.reread()
+				end.end(r)
+				h.eng.sweepStrandedBins()
+				if at, to := binNodeName(t, h.db, bin.ID), r.sentHome(); at != "STG" || to != "STG>"+trip.home {
+					t.Errorf("the order ended with the bin at %q and a robot was sent %q, want STG>%s", at, to, trip.home)
+				}
+			})
+		}
 	}
 }
 

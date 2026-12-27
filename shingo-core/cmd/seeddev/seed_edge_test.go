@@ -21,7 +21,6 @@ const edgeDDL = `
 CREATE TABLE processes (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
   description TEXT NOT NULL DEFAULT '', active_style_id INTEGER, target_style_id INTEGER,
-  counter_plc_name TEXT NOT NULL DEFAULT '', counter_tag_name TEXT NOT NULL DEFAULT '',
   counter_enabled INTEGER NOT NULL DEFAULT 0, identity_tag_name TEXT NOT NULL DEFAULT '',
   identity_none INTEGER NOT NULL DEFAULT 0, identity_warlink_managed INTEGER NOT NULL DEFAULT 0,
   changeover_auto_arm TEXT NOT NULL DEFAULT 'auto', group_id INTEGER,
@@ -50,7 +49,10 @@ CREATE TABLE process_nodes (
 CREATE TABLE line_counters (
   id INTEGER PRIMARY KEY AUTOINCREMENT, process_id INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '',
   plc_name TEXT NOT NULL, tag_name TEXT NOT NULL, last_count INTEGER NOT NULL DEFAULT 0, last_poll_at TEXT,
-  warlink_managed INTEGER NOT NULL DEFAULT 0, UNIQUE (plc_name, tag_name));
+  warlink_managed INTEGER NOT NULL DEFAULT 0, point INTEGER);
+CREATE UNIQUE INDEX idx_line_counters_tag ON line_counters(plc_name, tag_name, point IS NULL) WHERE tag_name <> '';
+CREATE UNIQUE INDEX idx_line_counters_point ON line_counters(point);
+CREATE UNIQUE INDEX idx_line_counters_production ON line_counters(process_id) WHERE point IS NOT NULL;
 -- HAND-COPIED FROM THE EDGE SCHEMA, and it drifts. seeddev cannot import the
 -- edge module, so this DDL is maintained by hand against
 -- shingo-edge/store/schema/baseline.sql; a column the seeder learns to
@@ -79,11 +81,6 @@ CREATE TABLE style_node_claims (
   source TEXT NOT NULL DEFAULT 'admin', called_by TEXT NOT NULL DEFAULT '',
   updated_at TEXT, retired_at TEXT, source_preset_id INTEGER, source_preset_version INTEGER,
   UNIQUE(style_id, core_node_name));
-CREATE TABLE reporting_points (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, style_id INTEGER NOT NULL REFERENCES styles(id) ON DELETE CASCADE,
-  plc_name TEXT NOT NULL, tag_name TEXT NOT NULL, last_count INTEGER NOT NULL DEFAULT 0,
-  last_poll_at TEXT, enabled INTEGER NOT NULL DEFAULT 1, warlink_managed INTEGER NOT NULL DEFAULT 0,
-  UNIQUE(plc_name, tag_name));
 CREATE TABLE payload_catalog (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '', uop_capacity INTEGER NOT NULL DEFAULT 0,
@@ -404,34 +401,41 @@ func TestSeedEdge_WritesRoutingAndPartSets(t *testing.T) {
 }
 
 // TestSeedEdge_StationCounterBindsItsNodes: a station counter is written on
-// its process's counter PLC, unread, with its positions bound to it.
+// the PLC the spec names, its process's counter PLC when it names none, unread,
+// with its positions bound to it.
 func TestSeedEdge_StationCounterBindsItsNodes(t *testing.T) {
 	t.Parallel()
 	db, _, _ := openSeededEdge(t)
-	var plcName string
-	var polled sql.NullString
-	testutil.MustNoErr(t, db.QueryRow(`SELECT plc_name, last_poll_at FROM line_counters WHERE tag_name = 'WELD-2_STATION_01'`).Scan(&plcName, &polled), "station counter row")
-	if plcName != "WELD-2" || polled.Valid {
-		t.Errorf("station counter = plc %q, polled %v; want WELD-2, unread", plcName, polled)
-	}
-	rows, err := db.Query(`SELECT n.core_node_name FROM process_nodes n JOIN line_counters lc ON lc.id = n.line_counter_id
-		WHERE lc.tag_name = 'WELD-2_STATION_01' ORDER BY n.core_node_name`)
-	testutil.MustNoErr(t, err, "bound nodes")
-	defer rows.Close()
-	var bound []string
-	for rows.Next() {
-		var n string
-		testutil.MustNoErr(t, rows.Scan(&n), "scan")
-		bound = append(bound, n)
-	}
-	if strings.Join(bound, ",") != "ALN_004" {
-		t.Errorf("bound = %v, want [ALN_004]", bound)
+	for _, c := range []struct{ tag, plc, node string }{
+		{"WELD-2_STATION_01", "WELD-2", "ALN_004"},
+		{"WELD-2_STATION_02", "WELD-2-END", "ALN_003"},
+	} {
+		var plcName string
+		var polled sql.NullString
+		testutil.MustNoErr(t, db.QueryRow(`SELECT plc_name, last_poll_at FROM line_counters WHERE tag_name = ?`, c.tag).Scan(&plcName, &polled), "station counter row")
+		if plcName != c.plc || polled.Valid {
+			t.Errorf("station counter %s = plc %q, polled %v; want %s, unread", c.tag, plcName, polled, c.plc)
+		}
+		rows, err := db.Query(`SELECT n.core_node_name FROM process_nodes n JOIN line_counters lc ON lc.id = n.line_counter_id
+			WHERE lc.tag_name = ? ORDER BY n.core_node_name`, c.tag)
+		testutil.MustNoErr(t, err, "bound nodes")
+		var bound []string
+		for rows.Next() {
+			var n string
+			testutil.MustNoErr(t, rows.Scan(&n), "scan")
+			bound = append(bound, n)
+		}
+		testutil.MustNoErr(t, rows.Close(), "rows")
+		if strings.Join(bound, ",") != c.node {
+			t.Errorf("%s: bound = %v, want [%s]", c.tag, bound, c.node)
+		}
 	}
 }
 
 // TestStationCounterSpec_RefusesAnUnknownNodeAndASharedTag: the spec names a
-// station counter's positions and its tag; a node the plant does not have, or
-// a tag a reporting point already reads, is refused by validation.
+// station counter's positions, its PLC and its tag; a node the plant does not
+// have, or a tag a reporting point already reads on that PLC, is refused by
+// validation. The same tag name on another PLC is another tag.
 func TestStationCounterSpec_RefusesAnUnknownNodeAndASharedTag(t *testing.T) {
 	t.Parallel()
 	plant, err := plantspec.Load("testdata/seed-fixture.yaml")
@@ -439,10 +443,11 @@ func TestStationCounterSpec_RefusesAnUnknownNodeAndASharedTag(t *testing.T) {
 	plant.StationCounters = []plantspec.StationCounter{
 		{Process: "WELD-2", TagName: "WELD-2_STATION_02", Nodes: []string{"NO_SUCH_NODE"}},
 		{Process: "WELD-2", TagName: "WELD-2_COUNTER", Nodes: []string{"ALN_004"}},
+		{Process: "WELD-2", PLCName: "WELD-2-END", TagName: "WELD-2_COUNTER", Nodes: []string{"ALN_003"}},
 	}
 	err = plant.Validate()
 	if err == nil || !strings.Contains(err.Error(), `unknown node "NO_SUCH_NODE"`) ||
-		!strings.Contains(err.Error(), `"WELD-2_COUNTER" is already read`) {
+		strings.Count(err.Error(), `"WELD-2_COUNTER" is already read`) != 1 {
 		t.Errorf("validate = %v, want both refusals", err)
 	}
 }

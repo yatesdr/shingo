@@ -87,7 +87,7 @@ func (r *sendOutRig) tap(t *testing.T) (dispatch.Trip, error) {
 func (r *sendOutRig) load(t *testing.T, part string, n int64) (dispatch.Trip, error) {
 	t.Helper()
 	return onceMore(func() (dispatch.Trip, error) {
-		_, _, trip, err := r.eng.LoadAtWindow(r.tapped(t), `{"items":[]}`, part, &n, false)
+		trip, err := r.eng.LoadAtWindow(r.tapped(t), `{"items":[]}`, part, &n, false)
 		return trip, err
 	})
 }
@@ -95,7 +95,7 @@ func (r *sendOutRig) load(t *testing.T, part string, n int64) (dispatch.Trip, er
 func (r *sendOutRig) clearCart(t *testing.T) (dispatch.Trip, error) {
 	t.Helper()
 	return onceMore(func() (dispatch.Trip, error) {
-		_, trip, err := r.eng.ClearAtWindow(r.tapped(t), nil, bins.StampNone, nil)
+		trip, err := r.eng.ClearAtWindow(r.tapped(t), nil, bins.StampNone, nil)
 		return trip, err
 	})
 }
@@ -376,11 +376,11 @@ func TestWindowTap_TheMoveIsPlannedOnTheBinAsWritten(t *testing.T) {
 	cart, marker := s2CartType(t, db, "WT-CART")
 	ten := int64(10)
 	load := func(tap WindowTap, replace bool) error {
-		_, _, _, err := eng.LoadAtWindow(tap, `{"items":[]}`, part.Code, &ten, replace)
+		_, err := eng.LoadAtWindow(tap, `{"items":[]}`, part.Code, &ten, replace)
 		return err
 	}
 	clear := func(tap WindowTap, typ *int64, stamp bins.BareStamp, layers *int) error {
-		_, _, err := eng.ClearAtWindow(tap, typ, stamp, layers)
+		_, err := eng.ClearAtWindow(tap, typ, stamp, layers)
 		return err
 	}
 	for _, tc := range []struct {

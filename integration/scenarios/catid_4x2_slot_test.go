@@ -230,7 +230,7 @@ func (c *w6Cell) countedRows() (n, last int64) {
 	return n, last
 }
 
-// w6Row is one counted row of the record: the reporting point, the counter's
+// w6Row is one counted row of the record: the counter's number (the log's point), its
 // value read, the parts, the style and the CATID.
 type w6Row struct {
 	rp, count, delta, style int64

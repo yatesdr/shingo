@@ -204,24 +204,26 @@ func (e *Engine) drawRow(node *processes.Node, in protocol.StrokeInput, out prot
 	}
 }
 
-// countRead is a counted poll's count (plc.EventEmitter.CountRead), one
-// transaction: the reading's row, the point's rows (r.Write, whose UPDATE
-// carries the reading's key) and, for strokes of a style (a style and a delta
-// above 0), the hourly row and the walk (countDelta). After the commit the
-// strokes go on the bus as counted (CounterDeltaEvent.Counted: station health
-// and the pages; the engine's subscriber counts nothing again) and the CATID
-// monitor hears of them (noteCountedTick). Reports whether the count committed.
-// A kill or a panic inside the count rolls it back with the point's last count,
-// and the next pass counts the strokes once. The sim's mid-poll kill rig hears
-// of the transaction (pollBegun, pollEnded; empty in a production build).
+// countRead is a counted poll's count (plc.EventEmitter.CountRead), a
+// production counter's or a station's, one transaction: the reading's row, the
+// counter's rows (r.Write, given the reading's key), for strokes of a style the
+// hour's row and the walk (countDelta), and the run-out a station's click ends
+// (endRunOut). After the commit the strokes go on the bus, for the pages, and a
+// production counter's tell the CATID monitor (noteCountedTick). Reports
+// whether the count committed. A kill or a panic inside it rolls it back with
+// the counter's last count, and the next pass counts the strokes once. The
+// sim's mid-poll kill rig hears of it (pollBegun).
 // PIN: TestCountedPoll_AKillBetweenAnyTwoStatementsLosesNothing
 // PIN: TestCountedPoll_APanicInTheCountRollsThePollBack
 func (e *Engine) countRead(r plc.CountedRead) bool {
-	delta := CounterDeltaEvent{ReportingPointID: r.PointID, ProcessID: r.ProcessID, StyleID: r.ID.StyleID,
-		Delta: r.Delta, NewCount: r.NewCount, Anomaly: r.Anomaly, CATID: r.ID.CATID, Kind: r.ID.Kind}
+	delta := CounterDeltaEvent{ReportingPointID: r.PointID, CounterID: r.CounterID, ProcessID: r.ProcessID,
+		StyleID: r.ID.StyleID, Delta: r.Delta, Anomaly: r.Anomaly, CATID: r.ID.CATID, Kind: r.ID.Kind}
+	if len(r.Tags) > 0 {
+		delta.NewCount = r.Tags[0].Value
+	}
 	strokes := r.ID.StyleID != 0 && r.Delta > 0
 	err := e.inCountTx(func() error {
-		pollBegun("point", r.PointID, r.NewCount, r.Delta)
+		pollBegun(r)
 		reading, err := e.readingRow(r)
 		if err != nil {
 			return err
@@ -233,143 +235,84 @@ func (e *Engine) countRead(r plc.CountedRead) bool {
 		if !ok {
 			return errCountRefused
 		}
-		if r.CatchUp != "" {
-			e.countTx.catchUp, e.countTx.toldBefore = r.CatchUp, e.catchUpTolds(r.CatchUp, r.PLCName, r.TagName)
-		}
-		if !strokes {
-			return nil
-		}
-		if e.hourlyTracker != nil {
-			if err := e.hourlyTracker.HandleDelta(e.countDB(), delta); err != nil {
-				return err
-			}
-		}
-		e.countDelta(delta)
-		return nil
-	})
-	pollEnded()
-	if err != nil {
-		if !errors.Is(err, errCountRefused) {
-			log.Printf("ERROR: counted read of point %d rolled back, read again next pass: %v", r.PointID, err)
-		}
-		return false
-	}
-	e.endCountStop(r.PLCName, r.TagName)
-	if strokes {
-		delta.Counted = true
-		e.Events.Emit(Event{Type: EventCounterDelta, Payload: delta})
-		e.noteCountedTick(r.ProcessID, r.ID)
-	}
-	return true
-}
-
-// countLineRead is a station counter's counted read (plc.CountedLineRead),
-// one transaction: the moved tags' readings (r.Write), the reading's row and,
-// for strokes, the walk of the positions counted at it (countLineDelta) and the
-// run-out the click ends when it is the deepest (deepenRunOut). A reading at a
-// process with no position counted there has no draws. After the commit the
-// strokes go on the bus as counted, for station health and the pages. Reports
-// whether the count committed. The mid-poll kill rig hears of it as of
-// countRead's.
-func (e *Engine) countLineRead(r plc.CountedLineRead) bool {
-	ev := LineCounterDeltaEvent{CounterID: r.CounterID, ProcessID: r.ProcessID, StyleID: r.ID.StyleID,
-		CATID: r.ID.CATID, Kind: r.ID.Kind, Delta: r.Delta, Anomaly: r.Anomaly}
-	err := e.inCountTx(func() error {
-		pollBegun("counter", r.CounterID, 0, r.Delta)
-		ok, err := r.Write(e.countDB())
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return errCountRefused
-		}
-		reading := stationlog.Reading{Process: r.ProcessID, Counter: r.CounterID, Style: r.ID.StyleID,
-			CATID: r.ID.CATID, Delta: r.Delta, Anomaly: r.Anomaly, CatchUp: r.CatchUp, At: stationlog.Stamp(r.At)}
+		e.countTx.catchUp = r.CatchUp
 		for _, t := range r.Tags {
 			if r.CatchUp != "" && e.countTx.toldBefore == nil {
-				e.countTx.catchUp, e.countTx.toldBefore = r.CatchUp, e.catchUpTolds(r.CatchUp, r.PLCName, t.Name)
-			}
-			if t.Second {
-				v := t.Value
-				reading.Value2 = &v
-			} else {
-				reading.Value = t.Value
+				e.countTx.toldBefore = e.catchUpTolds(r.CatchUp, r.PLCName, t.Name)
 			}
 		}
-		if _, err := e.appendReading(reading); err != nil {
-			return err
+		if strokes {
+			// A station counter's strokes are not the line's parts.
+			// PIN: TestStationStroke_WritesNoHourlyRowAndNoLastPart
+			if r.CounterID == 0 && e.hourlyTracker != nil {
+				if err := e.hourlyTracker.HandleDelta(e.countDB(), delta); err != nil {
+					return err
+				}
+			}
+			e.countDelta(delta)
 		}
-		if r.Delta > 0 {
-			e.countLineDelta(ev)
-			return e.deepenRunOut(r)
-		}
-		return nil
+		return e.endRunOut(r)
 	})
 	pollEnded()
 	if err != nil {
 		if !errors.Is(err, errCountRefused) {
-			log.Printf("ERROR: station counter %d read rolled back, read again next pass: %v", r.CounterID, err)
+			log.Printf("ERROR: counted read of %s rolled back, read again next pass: %v", delta.source(), err)
 		}
 		return false
 	}
 	for _, t := range r.Tags {
 		e.endCountStop(r.PLCName, t.Name)
 	}
-	if r.Delta > 0 {
-		ev.Counted = true
-		e.Events.Emit(Event{Type: EventLineCounterDelta, Payload: ev})
+	if strokes {
+		e.Events.Emit(Event{Type: EventCounterDelta, Payload: delta})
+		// A station's strokes decide no changeover: the part it reads leaves the
+		// bin, not the line. PIN: TestStationStroke_NeverPokesTheCutover
+		if r.CounterID == 0 {
+			e.noteCountedTick(r.ProcessID, r.ID)
+		}
 	}
 	return true
 }
 
-// deepenRunOut stores the production strokes since the counter's last click as
-// its deepest run-out, on the open count, when they are more than it has had. A
-// catch-up says nothing of them: its clicks came while nobody was reading.
-// PIN: TestHealth_ACatchUpEndsNoRunOut
-func (e *Engine) deepenRunOut(r plc.CountedLineRead) error {
-	strokes := e.stationHealth.snapshot(r.CounterID, r.ProcessID).prodSinceClick
-	if r.CatchUp != "" || strokes <= r.DeepestRunOut {
+// endRunOut ends the run-out a station counter's read ends, on the open count:
+// the judged strokes since its last click join its recent run-outs, whose
+// deepest is stored when it moved. A catch-up, with clicks or without, ends
+// them and teaches nothing: they were made while nobody read the station.
+// PIN: TestHealth_ACatchUpEndsNoRunOut, TestHealth_AStopIsForgottenWithItsDays
+func (e *Engine) endRunOut(r plc.CountedRead) error {
+	if r.CounterID == 0 || (r.Delta <= 0 && r.CatchUp == "") {
 		return nil
 	}
-	return counters.SetDeepestRunOut(e.countDB(), r.CounterID, strokes)
-}
-
-// countTickEvent counts a tick that reached the bus uncounted (no counted
-// poll's transaction behind it): the hourly row and the walk, one count.
-func (e *Engine) countTickEvent(delta CounterDeltaEvent) {
-	if err := e.inCountTx(func() error {
-		if e.hourlyTracker != nil {
-			if err := e.hourlyTracker.HandleDelta(e.countDB(), delta); err != nil {
-				return err
-			}
-		}
-		e.countDelta(delta)
-		return nil
-	}); err != nil {
-		log.Printf("ERROR: counter delta rolled back: process=%d style=%d delta=%d: %v",
-			delta.ProcessID, delta.StyleID, delta.Delta, err)
+	s := e.stationHealth.snapshot(r.CounterID, r.ProcessID)
+	recent := s.runOuts
+	if r.CatchUp == "" {
+		recent = recent.ended(s.judged, r.At, r.DeepestRunOut)
 	}
+	e.afterCount(func() { e.stationHealth.endRunOut(r.CounterID, r.ProcessID, recent) })
+	if r.CatchUp != "" || recent.deepest() == r.DeepestRunOut {
+		return nil
+	}
+	return counters.SetDeepestRunOut(e.countDB(), r.CounterID, recent.deepest())
 }
 
 // readingRow writes the open count's reading row (stationlog.KindReading),
 // keeps its id for the count's draws and returns its key. Caller holds
 // countMu.
 func (e *Engine) readingRow(r plc.CountedRead) (stationlog.Ref, error) {
-	return e.appendReading(stationlog.Reading{
-		Process: r.ProcessID, Point: r.PointID, Style: r.ID.StyleID, CATID: r.ID.CATID,
-		Value: r.NewCount, Delta: r.Delta, Anomaly: r.Anomaly, CatchUp: r.CatchUp, At: stationlog.Stamp(r.At),
-	})
-}
-
-// appendReading writes a reading row in the open count, keeps its id for the
-// count's draws and returns its key. Caller holds countMu.
-func (e *Engine) appendReading(rd stationlog.Reading) (stationlog.Ref, error) {
+	rd := stationlog.Reading{Process: r.ProcessID, Point: r.PointID, Counter: r.CounterID, Style: r.ID.StyleID,
+		CATID: r.ID.CATID, Delta: r.Delta, Anomaly: r.Anomaly, CatchUp: r.CatchUp, At: stationlog.Stamp(r.At)}
+	for _, t := range r.Tags {
+		if t.Second {
+			v := t.Value
+			rd.Value2 = &v
+		} else {
+			rd.Value = t.Value
+		}
+	}
 	ref, err := stationlog.Append(e.countDB(), stationlog.KindReading, rd)
 	if err != nil {
 		return stationlog.Ref{}, err
 	}
-	if ct := e.countTx; ct != nil {
-		ct.reading = ref.ID
-	}
+	e.countTx.reading = ref.ID
 	return ref, nil
 }

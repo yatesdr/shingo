@@ -108,3 +108,26 @@ func HolderTx(tx *sql.Tx, binID int64) (orderID int64, robot bool, err error) {
 	}
 	return orderID, robot, nil
 }
+
+// LockDeliveredTx locks and returns the order that brought bin binID to node
+// nodeID for station and stands there delivered, the oldest, sourced by intent
+// (orders.source_intent); nil for none. One Core made for the station is its as
+// its own is, since the station has a row of each.
+// PIN: TestWindowActs_ThePressIsTheReceipt (www)
+func LockDeliveredTx(tx *sql.Tx, station string, nodeID, binID int64, intent string) (*Order, error) {
+	o, err := ScanOrder(tx.QueryRow(fmt.Sprintf(`SELECT %s FROM orders
+		WHERE status = $5 AND completed_at IS NULL AND order_type IN ($6, $7) AND source_intent = $4
+		  AND CASE WHEN station_unaware THEN projects_to_station_uid ELSE station_uid END = $1
+		  AND EXISTS (SELECT 1 FROM nodes n LEFT JOIN nodes p ON p.id = n.parent_id
+			WHERE n.id = $2 AND orders.delivery_node IN (n.name, COALESCE(p.name || '.', '') || n.name))
+		  AND EXISTS (SELECT 1 FROM order_bins ob WHERE ob.order_id = orders.id AND ob.bin_id = $3)
+		ORDER BY created_at, id LIMIT 1 FOR UPDATE OF orders`, SelectCols),
+		station, nodeID, binID, intent, protocol.StatusDelivered, protocol.OrderTypeRetrieve, protocol.OrderTypeRetrieveEmpty))
+	if err == sql.ErrNoRows { //nolint:errorlint // QueryRow.Scan returns it bare
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock the delivery of bin %d at node %d: %w", binID, nodeID, err)
+	}
+	return o, nil
+}

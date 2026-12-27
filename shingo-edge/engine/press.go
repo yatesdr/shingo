@@ -2,47 +2,44 @@ package engine
 
 import (
 	"cmp"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"slices"
-	"sync/atomic"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
-	"shingo/protocol/outbox"
 	"shingoedge/corelink"
 	"shingoedge/domain"
-	"shingoedge/store"
-	storemsg "shingoedge/store/messaging"
 	"shingoedge/store/orders"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // press.go — a LOAD, a CLEAR, a PUSH, a count, a home's clear, an UNHOLD or a
 // request at a loader, from the tap to Core's answer.
-// A press is kept until Core takes it or refuses it. Its outbox row is the only
-// record of it: deleted when Core's answer has been applied (pressAnswered),
-// read back at boot (adoptPresses). What Core's yes does here runs from the
-// answer, by its kind (applyPress), whether or not the tap still waits.
-//
-// A lost answer is asked for again while Core still holds it (pressesOnAck).
-// The screen stops waiting when this Edge's copy shows what was pressed on has
-// gone (pressLanded).
+// For a Core that takes it so, a press is a row of the station's log (acts.go), and
+// waits until Core takes it or refuses it. Any other Core gets it as an ask like any
+// other, which expires, and the tile says nothing of it. What Core's yes does here
+// runs from the answer, by its kind (applyPress), whether or not the tap still waits.
 
 // press is one of them. The JSON keys are the ones the requests share, so a row
 // read back at boot says what was pressed as the tap did.
 type press struct {
-	NodeName    string     `json:"node_name"`
-	BinID       int64      `json:"bin_id"`
-	Epoch       int64      `json:"epoch"`
-	PayloadCode string     `json:"payload_code"` // a LOAD's part
-	HoldAt      *time.Time `json:"hold_at"`      // the hold an UNHOLD takes off
-	Unload      bool       `json:"unload"`       // a CLEAR that takes a held partial off
+	NodeName    string `json:"node_name"`
+	BinID       int64  `json:"bin_id"`
+	Epoch       int64  `json:"epoch"`
+	PayloadCode string `json:"payload_code"` // a LOAD's part
+	Unload      bool   `json:"unload"`       // a CLEAR that takes a held partial off
+	Expect      string `json:"expect"`       // what a LOAD reads the bin to be
+	UOPCount    *int64 `json:"uop_count"`    // the count a LOAD declares
+
+	// row is where it was made, for the number its answer sets at the seat
+	// (countAtRow): an act's own row, or the row the log had come to; zero for an ask
+	// whose answer sets none.
+	row stationlog.Ref
 
 	// req is a request at a loader, nil for every other press; NodeName is then
 	// the window it was made at. made is the orders Core's yes named, as adopt
@@ -51,27 +48,33 @@ type press struct {
 	adopt func(uuid string) *orders.Order
 	made  []*orders.Order
 
-	// count is the count of the bin Core has not answered: a COUNT's own, or the
-	// one a CLEAR or a PUSH took the place of and brings to Core.
-	count *protocol.CarriedCount
+	// count is a COUNT's request, nil for any other press.
+	count *protocol.BinCountRequest
 
-	// place is where it was made, and a place takes one press at a time: the
-	// window, the held bin, or what a request asks for (requestPlace).
+	// place is where it was made, and the presses of one place wait one behind
+	// another: the window, the held bin, or what a request asks for (requestPlace).
 	place    string
 	kind     string
 	button   string    // the button of one that is an order (order_buttons.go), "" for an ask
 	stageTwo bool      // Unload at a stage 2, whose button says more (readStageTwo)
 	at       time.Time // when it was pressed
-	nodeID   int64     // the process node tapped; 0 for one read back at boot
-	// kept: it goes with no expiry, and the tile says it waits. Core checks what
-	// it names (corelink.Link.ChecksLate), and it names what it saw
-	// (namesWhatItSaw).
-	kept bool
-	row  atomic.Int64 // its outbox row; 0 until that is written
-	// answered, and refused with Core's sentence when that was no: a refusal is
-	// shown at the window until the next press there.
+	nodeID   int64     // the process node tapped
+	// act is the row of the station's log it is, whose key is then row; nil
+	// for one that is an ask. bin is the name of the bin it was made on (nameBin).
+	act *protocol.LogAct
+	bin string
+	// seen is its seat's count at the act. counted: the seat has had a later count of
+	// the bin since; corrected: a correction of Core's may have set its count since.
+	seen               int
+	counted, corrected bool
+	// answer is Core's to an act while it is applied.
+	answer *actAnswer
+	// answered, and refused with the sentence its place shows until the next press
+	// there: Core's, when that was no, or the reason a yes left (reason). fault: it is
+	// no refusal: Core could not do an act (couldNot), or did it.
 	answered bool
 	refused  string
+	fault    bool
 	// said is what the follow-up says to a tap that still waits (TripError).
 	said error
 }
@@ -88,17 +91,6 @@ func pressOf(kind string, raw json.RawMessage, at time.Time) (*press, error) {
 		if err := json.Unmarshal(raw, &p.count); err != nil {
 			return nil, fmt.Errorf("read the %s press: %w", kind, err)
 		}
-		if made := p.count.PressedAt; made != nil { // its message may be a later one (countAgain)
-			p.at = *made
-		}
-	case protocol.AskBinClear, protocol.AskBinPush:
-		var req struct {
-			Count *protocol.CarriedCount `json:"count"`
-		}
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return nil, fmt.Errorf("read the count the %s press brings: %w", kind, err)
-		}
-		p.count = req.Count
 	case protocol.AskQualityHold:
 		p.place = binPlace(p.BinID)
 	case protocol.AskClearHome:
@@ -119,7 +111,7 @@ func pressOf(kind string, raw json.RawMessage, at time.Time) (*press, error) {
 
 // readStageTwo reads whether p was made at a stage 2 off the loaders held, for an
 // Unload alone. The caller holds no lock.
-func (e *Engine) readStageTwo(p *press) {
+func readStageTwo(e *Engine, p *press) {
 	if p.Unload {
 		claim := e.synthLoaderClaim(p.NodeName)
 		p.stageTwo = claim != nil && claim.TakesBare
@@ -128,7 +120,7 @@ func (e *Engine) readStageTwo(p *press) {
 
 // namesWhatItSaw reports whether Core can tell from p that what it was pressed
 // on has changed since: a request says what was coming, every other the bin and
-// its load. One that does not is not kept.
+// its load. One that does not is no act (asAct).
 func (p *press) namesWhatItSaw() bool {
 	if p.req != nil {
 		return p.req.Seen != nil
@@ -150,7 +142,9 @@ func (p *press) shownAt() string {
 }
 
 // what is the press as the screen names it. A held partial's CLEAR is the
-// button of its own panel (operator-render.js confirmUnloadHeld).
+// button of its own panel (operator-render.js confirmUnloadHeld), and a LOAD in
+// place of a partial is REPLACE PARTIAL. A home's clear brings a partial home:
+// both its buttons are offered while one waits at a buffer spot.
 // PIN: TestPress_AHeldPartialsClearIsSaidByItsButton
 func (p *press) what() string {
 	if p.button != "" {
@@ -158,6 +152,9 @@ func (p *press) what() string {
 	}
 	switch p.kind {
 	case protocol.AskBinLoad:
+		if p.Expect == protocol.LoadExpectReplace {
+			return "REPLACE PARTIAL"
+		}
 		return "LOAD"
 	case protocol.AskBinClear:
 		switch {
@@ -172,7 +169,7 @@ func (p *press) what() string {
 	case protocol.AskQualityHold:
 		return "UNHOLD"
 	case protocol.AskClearHome:
-		return "BIN OFF HOME"
+		return "BRING PARTIAL HOME"
 	case protocol.AskLoaderRetrieve:
 		return requestWords(p.req)
 	default:
@@ -201,42 +198,46 @@ func (p *PressOut) Advisory() bool { return true }
 func (p *PressOut) Is(target error) bool { return p.Sent && target == ErrAskPending }
 
 // askPress sends one press at process node nodeID and waits AskWait for Core's
-// answer, which was applied before it comes back. The last press at a window
-// wins while the one before has not left the station, and takes it off the
-// outbox; once that one has left, a new press is not taken (PressOut) until
-// Core answers it. A count stops none: a CLEAR or a PUSH brings it to Core
-// (countWaiting), and any other follows it there (queuePress). To a Core that
-// does not check a late press it goes as a question does, for AskTTL.
-// adopt is a request's (press.adopt), none for any other.
-// PIN: TestPress_TheLastOneWinsUntilItHasLeft, TestPress_AnOlderCoreGetsAQuestion
-// PIN: TestPress_ACountDoesNotStopTheNextPress
-func (e *Engine) askPress(nodeID int64, kind string, req any, adopt ...func(uuid string) *orders.Order) (*protocol.EdgeAnswer, *press, error) {
-	out, before, err := e.openPress(nodeID, kind, req, adopt...)
+// answer, which was applied before it comes back. For a Core that takes it so it is
+// a row of the station's log and nothing else (asAct, writeAct); for any other an
+// ask (sendPress), which needs what asked puts on req and in the station's own rows
+// and the row it is made at (press.row), nil for none of it. adopt is a request's
+// (press.adopt), none for any other.
+// PIN: TestActs_APressIsOneRowOfTheLog, TestActs_WhichCoreGetsThePressAsARow
+func askPress(e *Engine, nodeID int64, kind string, req any, asked func() (stationlog.Ref, error), adopt ...func(uuid string) *orders.Order) (*protocol.EdgeAnswer, *press, error) {
+	p, raw, err := newPress(e, nodeID, kind, req, adopt...)
+	send := sendPress
+	switch {
+	case err != nil:
+	case asAct(e, p):
+		send = writeAct
+	case asked != nil:
+		var at stationlog.Ref
+		if at, err = asked(); err != nil {
+			break
+		}
+		if p, raw, err = newPress(e, nodeID, kind, req, adopt...); err == nil {
+			p.row = at
+		}
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	p := out.p.press
-	if err := e.queuePress(out, before); err != nil {
-		e.asks.mu.Lock()
-		delete(e.asks.pending, out.id)
-		e.setPressLocked(p.place, before)
-		e.asks.mu.Unlock()
+	out, err := send(e, p, raw)
+	if err != nil {
 		return nil, nil, err
 	}
 	a, err := out.await(AskWait)
-	if errors.Is(err, ErrAskPending) && p.kept {
-		e.redraw(p)
+	if errors.Is(err, ErrAskPending) && p.act != nil {
+		redraw(e, p)
 		return nil, nil, &PressOut{Says: p.waits(), Sent: true}
 	}
 	return a, p, err
 }
 
-// openPress builds a press and holds it in the ask book as the window's, before
-// its row is written, so an answer cannot beat it. It returns the press still
-// out that it took the window from, nil for none. A Core not heard yet is no
-// refusal of a press it can check: that one waits (corelink.Link.Takes).
-// PIN: TestCoreAnswers_NotHeardYetWaits, TestCoreAnswers_WithNoWordOfCore
-func (e *Engine) openPress(nodeID int64, kind string, req any, adopt ...func(uuid string) *orders.Order) (out *outAsk, before *pendingAsk, err error) {
+// newPress is req, tapped at process node nodeID, as the press it is and as the
+// body it goes with.
+func newPress(e *Engine, nodeID int64, kind string, req any, adopt ...func(uuid string) *orders.Order) (*press, json.RawMessage, error) {
 	raw, err := json.Marshal(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode %s ask: %w", kind, err)
@@ -246,165 +247,92 @@ func (e *Engine) openPress(nodeID int64, kind string, req any, adopt ...func(uui
 		return nil, nil, err
 	}
 	p.nodeID = nodeID
-	e.readStageTwo(p)
+	readStageTwo(e, p)
 	if len(adopt) > 0 {
 		p.adopt = adopt[0]
 	}
-	p.kept = protocol.AskIsPress(kind) && p.namesWhatItSaw() && e.link.ChecksLate()
-	if why := e.link.Takes(kind); errors.Is(why, corelink.ErrCoreOlder) || (why != nil && !p.kept) {
-		return nil, nil, corelink.Cannot(p.what(), why)
+	return p, raw, nil
+}
+
+// sendPress is p as an ask on the outbox, a question's life long (AskTTL): a Core that
+// takes no press from the log acts on a late one whatever stands there by then.
+// PIN: TestPress_AnOlderCoreGetsAQuestion, TestCoreAnswers_AnOlderCoreGetsNoPress
+func sendPress(e *Engine, p *press, raw json.RawMessage) (*outAsk, error) {
+	if why := e.link.Takes(p.kind); why != nil {
+		return nil, corelink.Cannot(p.what(), why)
 	}
-	env, data, err := e.buildAsk(kind, raw, p.key())
+	out, err := openAsk(e, p.kind, raw, nil, nil)
 	if err != nil {
-		return nil, nil, err
-	}
-	p.at = env.Timestamp
-	held := &pendingAsk{kind: kind, press: p, done: make(chan *protocol.EdgeAnswer, 1)}
-	if !p.kept {
-		held.expires = env.ExpiresAt.Add(askForgetSlack)
+		return nil, err
 	}
 	e.asks.mu.Lock()
-	defer e.asks.mu.Unlock()
-	before = e.asks.presses[p.place]
-	if before != nil && !before.press.answered && before.press.row.Load() == 0 {
-		return nil, nil, &PressOut{Says: before.press.waits()}
-	}
-	if e.asks.pending == nil {
-		e.asks.pending = map[string]*pendingAsk{}
-	}
-	e.forgetExpiredLocked(clock.Now())
-	e.asks.pending[env.ID] = held
-	for place, old := range e.asks.presses { // a refusal is said until the next press there
-		if old.press.answered && old.press.shownAt() == p.shownAt() {
-			delete(e.asks.presses, place)
-		}
-	}
-	e.setPressLocked(p.place, held)
-	if before != nil && before.press.answered {
-		before = nil
-	}
-	return &outAsk{e: e, kind: kind, id: env.ID, data: data, p: held, waitOn: e.asks.waitsOn()}, before, nil
+	p.at, out.p.press = clock.Now(), p
+	e.asks.forgetRefusedLocked(p.shownAt())
+	e.asks.mu.Unlock()
+	return out, out.enqueue()
 }
 
-// key is the press's key on the outbox, which says whether it expires and
-// whether a failed publish spends a retry (protocol.MustArriveTable).
-func (p *press) key() string {
-	if p.kept {
-		return protocol.OutboxPress
-	}
-	return protocol.SubjectEdgeAsk
-}
-
-// setPressLocked makes p the press of place; nil, one that is not kept and one
-// Core took leave it none. Caller holds e.asks.mu.
-func (e *Engine) setPressLocked(place string, p *pendingAsk) {
-	if p == nil || !p.press.kept || (p.press.answered && p.press.refused == "") {
-		delete(e.asks.presses, place)
-		return
-	}
-	if e.asks.presses == nil {
-		e.asks.presses = map[string]*pendingAsk{}
-	}
-	e.asks.presses[place] = p
-}
-
-// queuePress writes the press's outbox row, taking the row of the press before
-// it at the window off in the same transaction. That one stays, and this is not
-// taken (PressOut), when it has left the station and may still be answered. A
-// count's row goes with a press that brings the count or is one itself, sent or
-// not. A count this one does not bring has a row ahead of it, its own or, where
-// the press before was to bring it and has not landed, a new one (countAgain).
-// PIN: TestPress_ACountAPressDoesNotBringGoesFirst
-// PIN: TestPress_ACountGoesByItselfWhenThePressBringingItIsTakenBack
-func (e *Engine) queuePress(out *outAsk, before *pendingAsk) error {
-	p := out.p.press
-	count := before != nil && before.press.kind == protocol.AskBinCount
-	landed := before != nil && e.pressLanded(before.press)
-	over := count || before == nil || landed || clock.Now().Sub(before.press.at) >= answerHeldFor
-	rows := []*outAsk{out}
-	if before != nil && !count && !landed && before.press.count != nil && p.count == nil {
-		again, err := e.countAgain(before.press)
-		if err != nil {
-			return err
+// waitsLocked is the newest press at place that Core has not answered, nil for
+// none. Caller holds b.mu.
+func (b *askBook) waitsLocked(place string) *pendingAsk {
+	for _, p := range slices.Backward(b.presses[place]) {
+		if !p.press.answered {
+			return p
 		}
-		rows = []*outAsk{again, out}
 	}
-	err := e.db.InTx(func(tx *sql.Tx) error {
-		if before != nil && (!count || p.count != nil) {
-			taken, err := storemsg.TakeBackIn(tx, before.press.row.Load(), over)
-			if err != nil {
-				return err
-			}
-			if !taken && !over {
-				return &PressOut{Says: before.press.waits()}
-			}
-		}
-		for _, r := range rows {
-			row, err := store.EnqueueOutboxIn(tx, r.data, r.p.press.key())
-			if err != nil {
-				return err
-			}
-			r.p.press.row.Store(row)
-		}
-		return nil
-	})
-	if err != nil && len(rows) > 1 {
-		rows[0].forget()
-	}
-	var still *PressOut
-	if errors.As(err, &still) {
-		return still
-	}
-	if err != nil {
-		return fmt.Errorf("enqueue %s ask: %w", p.kind, err)
-	}
-	storemsg.NotifyEnqueued()
 	return nil
 }
 
-// countAgain is the count was, a CLEAR or a PUSH, does not bring to Core after
-// all, as a press of its own again: as it was asked, and held in the ask book
-// before its row is written, so an answer cannot beat it. No tap waits for it.
-func (e *Engine) countAgain(was *press) (*outAsk, error) {
-	raw, err := json.Marshal(was.count.BinCountRequest)
-	if err != nil {
-		return nil, fmt.Errorf("encode the count %s was to bring: %w", was.what(), err)
+// lastLocked is the newest press place shows, nil for none. Caller holds b.mu.
+func (b *askBook) lastLocked(place string) *pendingAsk {
+	if there := b.presses[place]; len(there) > 0 {
+		return there[len(there)-1]
 	}
-	p, err := pressOf(protocol.AskBinCount, raw, was.at)
-	if err != nil {
-		return nil, err
-	}
-	p.kept = true
-	env, data, err := e.buildAsk(protocol.AskBinCount, raw, p.key())
-	if err != nil {
-		return nil, err
-	}
-	held := &pendingAsk{kind: protocol.AskBinCount, press: p}
-	e.asks.mu.Lock()
-	defer e.asks.mu.Unlock()
-	e.asks.pending[env.ID] = held
-	return &outAsk{e: e, id: env.ID, data: data, p: held}, nil
+	return nil
 }
 
-// pressLanded reports whether this Edge's copy shows that what p was pressed on
-// has gone: another bin or none at its window, or a later load of the bin; for
-// an UNHOLD, that hold off the held list. Either p did that, or Core will
-// refuse p. A request was pressed on no bin, and only Core's answer ends it.
-func (e *Engine) pressLanded(p *press) bool {
-	if p.req != nil {
-		return false
+// joinLocked puts p behind what place shows. Caller holds b.mu.
+func (b *askBook) joinLocked(place string, p *pendingAsk) {
+	if b.presses == nil {
+		b.presses = map[string][]*pendingAsk{}
 	}
-	if p.kind == protocol.AskQualityHold {
-		row, held, known := e.copies.HeldBin(p.BinID)
-		return known && (!held || row.Epoch > p.Epoch || row.HoldAt == nil || p.HoldAt == nil || !row.HoldAt.Equal(*p.HoldAt))
+	b.presses[place] = append(b.presses[place], p)
+}
+
+// dropLocked takes the presses that gone reports off the places they are at.
+// Caller holds b.mu.
+func (b *askBook) dropLocked(gone func(*press) bool) {
+	for place, there := range b.presses {
+		if left := slices.DeleteFunc(there, func(p *pendingAsk) bool { return gone(p.press) }); len(left) > 0 {
+			b.presses[place] = left
+		} else {
+			delete(b.presses, place)
+		}
 	}
-	row, ok := e.copies.BinsRow(p.NodeName)
-	return ok && row.State != protocol.BinsStateUnknown && (!row.Occupied || row.BinID != p.BinID || row.Epoch > p.Epoch)
+}
+
+// forgetRefusedLocked drops what Core refused of the presses shown at at
+// (press.shownAt): a refusal is said until the next press there. Caller holds
+// b.mu.
+func (b *askBook) forgetRefusedLocked(at string) {
+	b.dropLocked(func(p *press) bool { return p.answered && p.shownAt() == at })
+}
+
+// madeLocked is every press the book shows, in the order they were made. Caller
+// holds b.mu.
+func (b *askBook) madeLocked() (out []*pendingAsk) {
+	for _, there := range b.presses {
+		out = append(out, there...)
+	}
+	slices.SortFunc(out, func(a, b *pendingAsk) int {
+		return cmp.Or(a.press.at.Compare(b.press.at), cmp.Compare(a.press.row.Era, b.press.row.Era), cmp.Compare(a.press.row.ID, b.press.row.ID))
+	})
+	return out
 }
 
 // redraw has the page that says what became of p read again: the boards, or
 // the containment page for a held bin's.
-func (e *Engine) redraw(p *press) {
+func redraw(e *Engine, p *press) {
 	onPage := p.kind == protocol.AskQualityHold
 	e.announceCrossings(!onPage, onPage)
 }
@@ -414,12 +342,12 @@ func (e *Engine) redraw(p *press) {
 // A place with neither has none, and a press whose tap is still being answered
 // is not said yet. Two requests at one window are said together, in the order
 // they were made. Memory only.
-func (e *Engine) tilePresses() map[string]*domain.TilePress {
-	e.asks.mu.Lock()
-	defer e.asks.mu.Unlock()
+func (b *askBook) tilePresses() map[string]*domain.TilePress {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	out := map[string]*domain.TilePress{}
-	for _, held := range e.lastPressesLocked() {
-		said, ok := e.pressSays(held)
+	for _, held := range b.madeLocked() {
+		said, ok := held.says()
 		if !ok {
 			continue
 		}
@@ -432,61 +360,52 @@ func (e *Engine) tilePresses() map[string]*domain.TilePress {
 	return out
 }
 
-// lastPressesLocked is the last press at each place, in the order they were
-// made. Caller holds e.asks.mu.
-func (e *Engine) lastPressesLocked() []*pendingAsk {
-	return slices.SortedFunc(maps.Values(e.asks.presses), func(a, b *pendingAsk) int { return a.press.at.Compare(b.press.at) })
-}
-
-// pressSays is what the screens say of a press: Core's refusal, or that it
-// waits; false for neither.
-func (e *Engine) pressSays(held *pendingAsk) (domain.TilePress, bool) {
+// says is what the screens say of a press: Core's refusal, or that it
+// waits; false for neither. One of the log is said with its time and its bin.
+// PIN: TestActs_TheTileSaysWhatBecameOfEach
+func (held *pendingAsk) says() (domain.TilePress, bool) {
 	switch p := held.press; {
 	case p.refused != "":
-		return domain.TilePress{Text: p.what() + " refused: " + p.refused, Refused: true}, true
-	case held.done == nil && !e.pressLanded(p):
+		says := domain.PressRefused(p.what(), p.refused) // a button's that is an order
+		if p.act != nil {
+			says = domain.PressEnded(p.what(), p.at, p.bin, !p.fault, p.refused)
+		}
+		return domain.TilePress{Text: says, Refused: true}, true
+	case held.done == nil:
 		return domain.TilePress{Text: p.waits()}, true
 	}
 	return domain.TilePress{}, false
 }
 
-// clearWaits is the sentence of the CLEAR at coreNode, by whichever of its
-// buttons (press.what), that Core has not answered and whose bin still stands
-// there as this Edge holds it; "" for none.
-func (e *Engine) clearWaits(coreNode string) string {
-	e.asks.mu.Lock()
-	defer e.asks.mu.Unlock()
-	last := e.asks.presses[coreNode]
-	if last == nil || last.press.kind != protocol.AskBinClear || last.press.answered || e.pressLanded(last.press) {
-		return ""
+// reason is what Core's yes to p leaves for a person to read at its place, "" for
+// nothing, and whether Core did the press: why a request at a loader got no order,
+// and why the bin of a tap that no longer waits (late) stays in the window, which a
+// tap that waits hears itself.
+// PIN: TestActs_ALateYesSaysWhyTheBinStays, TestActs_TheTapHearsItsAnswer
+func (p *press) reason(late bool) (why string, done bool) {
+	var none *LoaderRetrieveRefused
+	var stays *TripError
+	switch {
+	case errors.As(p.said, &none):
+		return none.Why, false
+	case late && errors.As(p.said, &stays):
+		return stays.Error(), true
 	}
-	return last.press.waits()
+	return "", false
 }
 
-// pressAnswered ends a press once Core's answer has been applied: its row goes,
-// and its window shows Core's refusal or nothing. A press the window had before
-// it goes with it, its row too: Core took the two in the order they were made.
-func (e *Engine) pressAnswered(held *pendingAsk, a *protocol.EdgeAnswer) {
+// pressAnswered ends a press once Core's answer has been applied: the place of an
+// act shows Core's refusal, the reason a yes left, or nothing.
+func pressAnswered(e *Engine, held *pendingAsk, a *protocol.EdgeAnswer) {
 	p := held.press
 	e.asks.mu.Lock()
 	late := held.done == nil
-	p.answered = true
-	var none *LoaderRetrieveRefused
-	switch {
-	case !a.OK():
-		p.refused = a.Sentence
-	case errors.As(p.said, &none):
-		p.refused = none.Why
+	p.answered, p.refused, p.fault = true, a.Sentence, couldNot(a.Status)
+	if a.OK() {
+		p.refused, p.fault = p.reason(late)
 	}
-	if p.kept && e.asks.presses[p.place] == held {
-		e.setPressLocked(p.place, held)
-	}
-	over := []int64{p.row.Load()}
-	for id, q := range e.asks.pending {
-		if q.press != nil && q.done == nil && q.press.place == p.place && q.press.at.Before(p.at) {
-			delete(e.asks.pending, id)
-			over = append(over, q.press.row.Load())
-		}
+	if p.refused == "" {
+		e.asks.dropLocked(func(q *press) bool { return q == p })
 	}
 	e.asks.mu.Unlock()
 	if late {
@@ -497,16 +416,8 @@ func (e *Engine) pressAnswered(held *pendingAsk, a *protocol.EdgeAnswer) {
 		log.Printf("%s at %s, pressed %s, answered late (%d): %s", p.what(), p.shownAt(),
 			p.at.Local().Format(time.DateTime), a.Status, said)
 	}
-	if !p.kept {
-		return
-	}
-	for _, row := range over {
-		if err := e.db.DeleteOutbox(row); err != nil {
-			log.Printf("%s at %s: answered, and outbox row %d stays until Core is asked again: %v", p.what(), p.shownAt(), row, err)
-		}
-	}
-	if late || p.refused != "" {
-		e.redraw(p)
+	if p.act != nil && (late || p.refused != "") {
+		redraw(e, p)
 	}
 }
 
@@ -525,7 +436,7 @@ func applyPress[T any](after func(e *Engine, at pressedAt, p *press, answer *T) 
 			p.said = err
 			return
 		}
-		at, err := e.whereTapped(p)
+		at, err := whereTapped(e, p)
 		if err != nil {
 			p.said = fmt.Errorf("Core did it, and the station has no node for %s: %w", p.NodeName, err)
 			return
@@ -542,36 +453,10 @@ type pressedAt struct {
 	claim *processes.NodeClaim // nil when the node has none any more
 }
 
-// whereTapped is the process node p was tapped at. One read back at boot does
-// not say which, and a window worked by several lines has a node and a seat for
-// each: it is the one whose seat holds the bin pressed on, else the one every
-// message from Core that names no order goes to (GetProcessNodeByCoreNodeName).
-// PIN: TestPress_AfterARestartTheSeatThatHoldsTheBinTakesTheAnswer
-func (e *Engine) whereTapped(p *press) (at pressedAt, err error) {
-	id := p.nodeID
-	if id == 0 {
-		nodes, err := e.db.ListProcessNodes()
-		if err != nil {
-			return at, err
-		}
-		for _, n := range nodes {
-			if n.CoreNodeName != p.NodeName {
-				continue
-			}
-			if rt, err := e.db.GetProcessNodeRuntime(n.ID); err == nil && rt != nil && rt.ActiveBinID != nil && *rt.ActiveBinID == p.BinID {
-				id = n.ID
-				break
-			}
-		}
-	}
-	if id == 0 {
-		n, err := e.db.GetProcessNodeByCoreNodeName(p.NodeName)
-		if err != nil {
-			return at, err
-		}
-		id = n.ID
-	}
-	at.node, at.seat, at.claim, err = e.loadActiveNode(id)
+// whereTapped is the process node p was tapped at.
+func whereTapped(e *Engine, p *press) (at pressedAt, err error) {
+	at.node, at.seat, at.claim, err = e.loadActiveNode(p.nodeID)
+	p.answer.missed(err)
 	return at, err
 }
 
@@ -580,7 +465,7 @@ func (e *Engine) whereTapped(p *press) (at pressedAt, err error) {
 // the window; with no row for the window, a seat that holds nothing. The answer
 // may be an hour old, and its bin gone.
 // PIN: TestLoadBin_ItsAnswerLeavesALaterBinsSeatAlone
-func (e *Engine) takesAnswer(at pressedAt, binID, epoch int64) bool {
+func takesAnswer(e *Engine, at pressedAt, binID, epoch int64) bool {
 	if at.seat.ActiveBinID != nil && *at.seat.ActiveBinID == binID {
 		return epoch == 0 || at.seat.ActiveBinEpoch <= epoch
 	}
@@ -590,82 +475,12 @@ func (e *Engine) takesAnswer(at pressedAt, binID, epoch int64) bool {
 	return at.seat.ActiveBinID == nil
 }
 
-// adoptPresses holds every press on the outbox in the ask book again, sent or
-// not, so its window waits on across a restart and Core's answer is applied as
-// it would have been. Boot runs it before the station takes Core's messages.
-// PIN: TestPress_IsReadBackAtBoot
-func (e *Engine) adoptPresses() {
-	rows, err := e.db.ListOutboxByType(protocol.OutboxPress)
-	if err != nil {
-		log.Printf("presses: read the ones out: %v", err)
-		return
-	}
-	for _, m := range rows {
-		env, ask, err := askOnRow(m.Payload)
-		if err != nil {
-			log.Printf("presses: outbox row %d: %v", m.ID, err)
-			continue
-		}
-		p, err := pressOf(ask.Kind, ask.Body, env.Timestamp)
-		if err != nil {
-			log.Printf("presses: outbox row %d: %v", m.ID, err)
-			continue
-		}
-		p.kept = true
-		p.row.Store(m.ID)
-		e.readStageTwo(p)
-		held := &pendingAsk{kind: ask.Kind, press: p}
-		e.asks.mu.Lock()
-		if e.asks.pending == nil {
-			e.asks.pending = map[string]*pendingAsk{}
-		}
-		e.asks.pending[env.ID] = held
-		e.setPressLocked(p.place, held)
-		e.asks.mu.Unlock()
-	}
-}
-
-// answerHeldFor is how long after a press Core is sure to hold its answer: Core
-// answers after the press, and keeps an answer row this long after sending it.
-const answerHeldFor = outbox.MessageRetentionPeriod
-
-// pressesOnAck sends again, where the ack said that Core checks a late press,
-// each press that was sent over AskTTL ago and has no answer: Core is answering
-// heartbeats, so the answer was lost, and Core repeats its first one. Not one
-// made answerHeldFor ago: Core may have dropped its answer and would act on the
-// copy as on a new press, which for a count puts back the old number. No press
-// out, no statement.
-// PIN: TestPress_ASecondCopyGoesOnlyWhileCoreKeepsItsAnswer
-func (e *Engine) pressesOnAck() {
-	if !e.link.ChecksLate() {
-		return
-	}
-	now, lost := clock.Now(), false
-	e.asks.mu.Lock()
-	for _, held := range e.asks.pending {
-		lost = lost || (held.press != nil && held.press.kept && held.done == nil && now.Sub(held.press.at) > protocol.AskTTL)
-	}
-	e.asks.mu.Unlock()
-	if !lost {
-		return
-	}
-	n, err := e.db.OfferOutboxAgain(protocol.OutboxPress, protocol.AskTTL, answerHeldFor)
-	if err != nil {
-		log.Printf("presses: ask Core again: %v", err)
-		return
-	}
-	if n > 0 {
-		log.Printf("presses: %d sent and not answered, asked again", n)
-		storemsg.NotifyEnqueued()
-	}
-}
-
 // pressedRow is the bins row a LOAD, or an order for a bin, is made on: the
 // copy's while the doors may decide from it (binsRowAt), else, at a Core that
 // checks what a press names, the last one the station saw, and Core decides.
 // Refused as binsRowAt refuses when the station holds no row of a bin there.
 // PIN: TestLoadBin_AnOldCopyIsSentAndCoreDecides, TestOrderButton_WhileCoreIsSilent
-func (e *Engine) pressedRow(node string) (protocol.NodeBinsRow, error) {
+func pressedRow(e *Engine, node string) (protocol.NodeBinsRow, error) {
 	row, err := e.binsRowAt(node)
 	if err == nil || !e.link.ChecksLate() {
 		return row, err
@@ -678,7 +493,7 @@ func (e *Engine) pressedRow(node string) (protocol.NodeBinsRow, error) {
 
 // pressedRows is pressedRow for a press decided on more than one place: the rows
 // the station last saw go when the first of them has one.
-func (e *Engine) pressedRows(names ...string) (map[string]protocol.NodeBinsRow, error) {
+func pressedRows(e *Engine, names ...string) (map[string]protocol.NodeBinsRow, error) {
 	rows, err := e.binsForDecision(names...)
 	if err == nil || !e.link.ChecksLate() {
 		return rows, err

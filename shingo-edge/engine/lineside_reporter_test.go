@@ -363,7 +363,7 @@ func TestReportLinesideLevels_TicksRacingReportsNeverMoveTheStatedCount(t *testi
 	go func() {
 		defer close(done)
 		for i := 0; i < ticks; i++ {
-			eng.handleCounterDelta(CounterDeltaEvent{ProcessID: processID, StyleID: claim.StyleID, Delta: 1})
+			countStrokes(eng, CounterDeltaEvent{ProcessID: processID, StyleID: claim.StyleID, Delta: 1})
 		}
 	}()
 	reports := 0

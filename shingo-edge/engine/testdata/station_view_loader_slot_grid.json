@@ -122,7 +122,15 @@
           "created_at": "<ts>",
           "fault_line": ""
         }
-      ]
+      ],
+      "seen": {
+        "node_id": 1,
+        "node": "ULN_A1",
+        "bin_id": null,
+        "orders": [
+          1
+        ]
+      }
     },
     {
       "node": {
@@ -171,7 +179,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 2,
+        "node": "ULN_A2",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -220,7 +234,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 3,
+        "node": "ULN_A3",
+        "bin_id": null,
+        "orders": []
+      }
     }
   ],
   "cell_version": "<version>",

@@ -25,6 +25,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -190,6 +191,16 @@ func (e *Engine) tryReturnCarriedBin(bin *bins.Bin, robotID string, robot fleet.
 		recovers: &recovers,
 		choose:   e.chooseReturn(carrier),
 	})
+	if errors.Is(err, dispatch.ErrHomeUnread) {
+		// Not a refusal: the bin may well have a home. The episode's one attempt is
+		// given back, and the watch asks again.
+		// PIN: TestCancelReturn_AHomeThatDoesNotReadIsAskedAgain
+		e.dropObsMu.Lock()
+		delete(e.returnAttempted, bin.ID)
+		e.dropObsMu.Unlock()
+		e.logFn("engine: cancel return: where bin %d of ended order %d goes: %v (asked again)", bin.ID, carrier.ID, err)
+		return
+	}
 	if err != nil {
 		// EVERY REFUSAL IS A HOLD ROW: the policy found nowhere, the door's own
 		// gates said no, or the fleet refused the dispatch (the order is already

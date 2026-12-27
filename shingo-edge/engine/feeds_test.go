@@ -183,25 +183,54 @@ func keptCopy(t *testing.T, db *store.DB, feed string) store.FeedCopy {
 	return rows[i]
 }
 
-// A confirmation alone is written at most every five minutes, not on every ack:
-// the row's confirmed time moves only once the last write is that old.
+// TestOnCoreAck_ConfirmationWritesAreBounded: Core's confirmations alone are
+// written on a run's first ack and then at most every five minutes, every
+// feed's time in one write, so the held copies of a station that stops there
+// are all as of one ack. Where a row is lost, the copies are written whole.
 func TestOnCoreAck_ConfirmationWritesAreBounded(t *testing.T) {
 	t.Parallel()
-	db := testEngineDB(t)
+	db, counter := testEngineDBCounting(t)
 	e := testEngine(t, db)
-	e.copies.Hold(protocol.FeedCatalog, "c1", "")
-	ack := &protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedCatalog: "c1"}}
-
-	persisted := func() time.Time { return keptCopy(t, db, protocol.FeedCatalog).ConfirmedAt }
-
-	e.OnCoreAck(ack)
-	if got := persisted(); !got.IsZero() {
-		t.Errorf("first confirmation, right after the receive's write: persisted %v, want none yet", got)
+	ack := &protocol.EdgeHeartbeatAck{Feeds: map[string]string{}}
+	for _, key := range corecopy.FeedKeys() {
+		ack.Feeds[key] = key + "-1"
+		e.copies.Hold(key, key+"-1", "")
 	}
-	e.feeds.now = func() time.Time { return time.Now().Add(5 * time.Minute) }
-	e.OnCoreAck(ack)
-	if got := persisted(); got.IsZero() {
-		t.Error("confirmation after the bound: not persisted")
+	start, minute := time.Now(), 0
+	e.feeds.now = func() time.Time { return start.Add(time.Duration(minute) * time.Minute) }
+
+	kept := time.Time{}
+	for minute = 0; minute <= 11; minute++ {
+		if minute == 10 {
+			_, err := db.Exec(`DELETE FROM feed_copy WHERE feed = ?`, protocol.FeedCatalog)
+			testutil.MustNoErr(t, err, "lose a row")
+		}
+		counter.Reset()
+		e.OnCoreAck(ack)
+		writes := 0
+		for _, stmt := range counter.Drain() {
+			s := strings.TrimSpace(stmt)
+			if strings.HasPrefix(s, "UPDATE feed_copy") || strings.HasPrefix(s, "INSERT INTO feed_copy") {
+				writes++
+			}
+		}
+		want := 0
+		switch minute {
+		case 0:
+			want, kept = 2, e.feeds.now() // the first ack also keeps Core's word on itself (corelink)
+		case 5:
+			want, kept = 1, e.feeds.now()
+		case 10:
+			want, kept = 1+len(corecopy.FeedKeys()), e.feeds.now() // each written whole, for the lost row
+		}
+		if writes != want {
+			t.Errorf("minute %d: the ack wrote feed_copy %d times, want %d", minute, writes, want)
+		}
+		for _, key := range corecopy.FeedKeys() {
+			if got := keptCopy(t, db, key).ConfirmedAt; !got.Equal(kept) {
+				t.Errorf("minute %d: %s is kept as confirmed at %v, want %v", minute, key, got, kept)
+			}
+		}
 	}
 }
 

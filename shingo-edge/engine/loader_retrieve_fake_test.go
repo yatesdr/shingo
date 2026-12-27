@@ -63,13 +63,17 @@ func answerLoaderAsks(t *testing.T, eng *Engine) *coreRetrieve {
 }
 
 // awaitAsks waits until eng has no ask out: a trigger that asks without
-// waiting (a release's full-in) has had Core's answer applied.
+// waiting (a release's full-in) has had Core's answer applied. The ceiling is
+// how long it waits before it calls an answer missing, and nothing a test
+// holds: an answer takes milliseconds, and seconds on a laptop with every core
+// taken.
 func awaitAsks(t *testing.T, eng *Engine) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	const ceiling = 30 * time.Second
+	deadline := time.Now().Add(ceiling)
 	for eng.PendingAsks() > 0 {
 		if time.Now().After(deadline) {
-			t.Fatalf("%d ask(s) still out after 3s", eng.PendingAsks())
+			t.Fatalf("%d ask(s) still out after %s", eng.PendingAsks(), ceiling)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -152,11 +156,10 @@ func fakeTargets(dl *domain.Loader, member, payload string) []string {
 // window with a carrier of the ask's direction already delivering there held
 // as "window-order-open", one the bins table shows occupied held as
 // "occupied"; the rest ordered to until the ask's count is met, each order
-// projected here first. A person's ask for empties subtracts what is already
-// coming for the part at the targets, one for fulls nothing; a release's full
-// (the side cycle) subtracts the part's live fulls across every window and
-// stops for a full of the part standing on a target window. A loader with no
-// inbound source is given nothing unless the ask names a source or any source.
+// projected here first. A person's ask subtracts nothing; a release's full (the
+// side cycle) subtracts the part's live fulls across every window and stops for
+// a full of the part standing on a target window. A loader with no inbound
+// source is given nothing unless the ask names a source or any source.
 func (c *coreRetrieve) model(t *testing.T, eng *Engine, req protocol.LoaderRetrieveRequest) protocol.LoaderRetrieveResponse {
 	if req.Origin == protocol.LoaderAskSideCycle {
 		// A release's full-in: each part in order, each seeing the orders the
@@ -235,7 +238,7 @@ func (c *coreRetrieve) modelPart(t *testing.T, eng *Engine, req protocol.LoaderR
 			continue
 		}
 		open[o.DeliveryNode] = true
-		if o.PayloadCode == req.PayloadCode && (empty || req.Origin == protocol.LoaderAskSideCycle) {
+		if o.PayloadCode == req.PayloadCode && req.Origin == protocol.LoaderAskSideCycle {
 			want--
 		}
 	}

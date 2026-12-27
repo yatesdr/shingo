@@ -129,8 +129,8 @@ func TestSingleRobotCancel_LeavesTheStagedBinToCore(t *testing.T) {
 
 // THE CANCEL MEETING A DELIVERED LEG. A changeover leg is minted
 // auto-confirmed, so the Edge confirms it as Core's delivered lands; it reads
-// delivered longer only when Core's delivered facts land late or an Edge
-// restart drops them (orders coreDelivered), until Core's sweep confirms it. A
+// delivered longer only while order.delivered's facts have not landed
+// (orders.Manager.HandleDeliveredNotice), until Core's sweep confirms it. A
 // cancel then leaves the leg as it is (the abort refuses a delivered order,
 // orders.ErrDelivered) and moves no bin on outbound staging for it. The leg is
 // the changeover's own and works the cell until confirmed, so the cancel waits

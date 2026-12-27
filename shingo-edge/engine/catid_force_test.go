@@ -54,7 +54,7 @@ func changedTo(cm *catidMonitor, pid int64, v string, confirmedAt time.Time) *ca
 func countedStroke(eng *Engine, pid, pointStyle int64) plc.TickIdentity {
 	em := &plcEmitter{bus: eng.Events, eng: eng}
 	id := em.AttributeTick(pid, pointStyle)
-	em.EmitCounterDelta(0, pid, 1, 1, "", id)
+	countStrokes(eng, CounterDeltaEvent{ProcessID: pid, StyleID: id.StyleID, CATID: id.CATID, Kind: id.Kind, Delta: 1})
 	return id
 }
 

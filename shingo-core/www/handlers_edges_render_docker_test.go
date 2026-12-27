@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"html"
 	"html/template"
 	"io/fs"
 	"net/http"
@@ -411,6 +412,42 @@ func TestEdgesPage_TheStatusSaysAStationNotHearingCore(t *testing.T) {
 	}
 }
 
+// TestEdgesPage_TheStatusSaysWhichPressesHoldNoRobot: a station Core has not
+// heard for four minutes left a CLEAR, a PUSH and a LOAD: its status says that
+// two presses hold their bins' robots no more, for a LOAD does. A station heard
+// a minute ago says nothing of its presses; nor does the page of a Core that
+// started a minute ago of any. A read that fails is said above the table.
+// serial: it sets when this Core started, which every page reads.
+func TestEdgesPage_TheStatusSaysWhichPressesHoldNoRobot(t *testing.T) {
+	version, commit, was := runningBuild()
+	t.Cleanup(func() { SetBuildInfo(version, commit, was) })
+	h, db := testHandlersForRendering(t)
+	for uid, heard := range map[string]string{"stn-quiet": "4 minutes", "stn-heard": "1 minute"} {
+		testutil.MustNoErr(t, enrollAndRegister(db, uid, "host-"+uid, sql.NullInt64{}), "seed "+uid)
+		_, err := db.DB.Exec(`UPDATE edge_registry SET last_heartbeat = now() - $2::interval WHERE station_uid = $1`, uid, heard)
+		testutil.MustNoErr(t, err, "its last heartbeat")
+		_, err = db.DB.Exec(`INSERT INTO station_acts (station_uid, act, kind, era, row_id, bin_id, stored_at) VALUES
+			($1, 'a-1', 'bin.clear', 1, 1, 7, now()), ($1, 'a-2', 'bin.push', 1, 2, 8, now()), ($1, 'a-3', 'bin.load', 1, 3, 9, now())`, uid)
+		testutil.MustNoErr(t, err, "its presses")
+	}
+	const says = "2 waiting presses no longer hold their bins' robots"
+	for up, want := range map[time.Duration]int{time.Hour: 1, time.Minute: 0} {
+		SetBuildInfo(version, commit, time.Now().Add(-up))
+		body := html.UnescapeString(renderEdgesPage(t, h))
+		quiet := regexp.MustCompile(`(?s)<tr data-uid="stn-quiet".*?</tr>`).FindString(body)
+		if strings.Count(body, "edge-silent-presses") != want || strings.Contains(quiet, says) != (want == 1) {
+			t.Errorf("Core up for %s: the page says it of %d stations, want %d, and stn-quiet's row is\n%s",
+				up, strings.Count(body, "edge-silent-presses"), want, quiet)
+		}
+	}
+	_, err := db.DB.Exec(`ALTER TABLE station_acts RENAME TO station_acts_gone`)
+	testutil.MustNoErr(t, err, "the read of the presses fails")
+	SetBuildInfo(version, commit, time.Now().Add(-time.Hour))
+	if body := renderEdgesPage(t, h); !strings.Contains(body, `<div class="alert alert-error mb-2">Could not read the presses that silent stations left: `) {
+		t.Errorf("with the read failing the page does not say so:\n%s", body)
+	}
+}
+
 // TestEdgesPage_AFailedReadOfWhoHearsCoreIsSaid: with Core's read of which
 // stations hear Core failing (station_log gone from this test's database), the
 // page says so above the table, never a table of stations that all seem to.
@@ -509,7 +546,7 @@ func TestEdgesPage_MarksAReleaseBelowTheFloor(t *testing.T) {
 		"station stn-main runs v0.23.1, older than " + protocol.FloorEdge + ", the oldest Edge this Core supports",
 		"station stn-old runs v0.16.0, older than " + protocol.FloorEdge + ", the oldest Edge this Core supports",
 	}
-	if got := h.edgesBelowFloor(); strings.Join(got, "|") != strings.Join(want, "|") {
+	if got := h.coreHealth(true, nil).EdgesBelowFloor; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("health's below-floor sentences = %q, want %q", got, want)
 	}
 }

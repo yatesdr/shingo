@@ -487,7 +487,7 @@ fires: every row a delete must reach, it reaches with a statement of its own. A 
 retired, not deleted, and `processes.Delete` retires each child of a process the way deleting that child alone
 would:
 
-- **Styles** are soft-deleted and their reporting points disabled, as `processes.DeleteStyle` does: `hourly_counts`
+- **Styles** are soft-deleted, as `processes.DeleteStyle` does: `hourly_counts`
   keys on the style id, so a hard delete would strand the production record the style counted.
 - **Claims** are retired, not deleted: changeover history names them by id (`processes.GetClaim` reads a retired
   row), and a retired claim reads as absent to every live reader. A deleted process has no restore, so a live claim
@@ -505,8 +505,9 @@ would:
   should find nothing.
 - **Not touched:** `hourly_counts` (the permanent production record, and its only copy), the changeovers and the
   orders (history that stays readable).
-- **The process row** is tombstoned, its name, counter and identity tags, group and style pointers freed for a live
-  row.
+- **Counters**, the production counter and the station counters, are deleted (`line_counters`): the log names a
+  counter's readings by number, and a number is never given twice (`AUTOINCREMENT`).
+- **The process row** is tombstoned, its name, identity tag, group and style pointers freed for a live row.
 
 Pinned by `TestDeleteProcess_RetiresItsChildren`, `TestDeleteProcess_LeavesTheProductionRecord`,
 `TestDeleteProcess_RetiresItsClaims`, `TestDeleteProcess_ClosesEveryOpenEpisode` (the close),

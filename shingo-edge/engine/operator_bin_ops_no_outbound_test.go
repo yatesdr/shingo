@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"shingo/protocol"
+	ordermgr "shingoedge/orders"
 )
 
 // operator_bin_ops_no_outbound_test.go — what the operator is told when a CLEAR
@@ -100,7 +101,7 @@ func TestClearBin_CoreRefusalReachesTheOperator(t *testing.T) {
 	info.OutboundDest = "EMPTY-TOTES"
 	nodeID := coreUnloaderWindow(t, eng, "NOB-R1", info)
 
-	err := eng.ClearBin(nodeID, BinSeen{91, 1}, "", false, nil)
+	err := eng.ClearBin(nodeID, ordermgr.SeenBin{ID: 91, Epoch: 1}, "", false, nil)
 	if err == nil || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("ClearBin error = %v, want Core's refusal %q", err, refusal)
 	}

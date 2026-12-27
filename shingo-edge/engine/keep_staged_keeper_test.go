@@ -263,10 +263,11 @@ func TestKeepSpot_WhatEachSwitchAsks(t *testing.T) {
 
 // TestKeepSpot_CoresSentenceIsTheTiles: what Core did not do for the spot, it
 // says, and the tile carries that sentence until Core has nothing to say. An ask
-// Core does not answer changes nothing on the tile.
+// Core does not answer, or answers that it could not decide, changes nothing on the
+// tile and holds nothing, and the next pass asks again.
 func TestKeepSpot_CoresSentenceIsTheTiles(t *testing.T) {
 	t.Parallel()
-	eng, _, _ := keeperCell(t)
+	eng, db, nodeID := keeperCell(t)
 	const say = "An order is still bringing a bin to KS-SPOT."
 	eng.sweepCellLevels()
 	takeSpareAsks(t, eng, protocol.SpareKeepResponse{Say: say})
@@ -276,6 +277,16 @@ func TestKeepSpot_CoresSentenceIsTheTiles(t *testing.T) {
 	eng.sweepCellLevels()
 	if w := eng.KeepStagedNote(ksLine); w.Note != say {
 		t.Errorf("board word = %+v with the next ask unanswered, want it as it was", w)
+	}
+	for range 2 {
+		asks := answerSpareAsks(t, eng, protocol.EdgeAnswer{Status: protocol.AnswerFailed, Sentence: "Core could not look at KS-SPOT. Press again."})
+		st, _, err := processes.KeepStagedState(db.DB, nodeID)
+		testutil.MustNoErr(t, err, "the keeper's row")
+		held := domain.KeepStagedHeld(st, nil, eng.reconcilerClock().Now()).Hold
+		if w := eng.KeepStagedNote(ksLine); len(asks) != 1 || w.Note != say || w.Hold != domain.HoldNone || held != domain.HoldNone {
+			t.Errorf("%d asks answered that Core could not: board word = %+v, the keeper held %q; want one, it as it was and no hold", len(asks), w, held)
+		}
+		eng.sweepCellLevels()
 	}
 	takeSpareAsks(t, eng, protocol.SpareKeepResponse{Made: []string{"core-refill"}})
 	if w := eng.KeepStagedNote(ksLine); w.Note != "" {

@@ -6,6 +6,7 @@ package testharness
 
 import (
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/router"
@@ -15,8 +16,11 @@ import (
 	"shingoedge/engine/releasefake"
 	"shingoedge/internal/testdb"
 	"shingoedge/messaging"
+	"shingoedge/plc"
 	"shingoedge/service"
 	"shingoedge/store"
+	"shingoedge/store/counters"
+	"shingoedge/store/stationlog"
 )
 
 // OpenDB is testdb.Open across the module boundary: a fresh copy of the
@@ -24,6 +28,15 @@ import (
 func OpenDB(t *testing.T) *store.DB {
 	t.Helper()
 	return testdb.Open(t)
+}
+
+// CountStroke counts one stroke on a process's production counter under style,
+// read at at, as the poll counts it: its reading and all it draws, with no row
+// of the counter's own to write.
+func CountStroke(e *engine.Engine, process, style int64, at time.Time) {
+	engine.NewPLCEmitter(e).CountRead(plc.CountedRead{ProcessID: process, Delta: 1, At: at,
+		ID:    plc.TickIdentity{StyleID: style, Kind: plc.TickToday},
+		Write: func(counters.DBTX, stationlog.Ref) (bool, error) { return true, nil }})
 }
 
 // Edge bundles a running Edge engine with the message-handler and ingestor

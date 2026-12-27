@@ -437,7 +437,7 @@ func (s *StationService) nodeOfferRows(nodeID int64) (ReleaseOfferRows, error) {
 	if err != nil {
 		return ReleaseOfferRows{}, err
 	}
-	rows.Seat = s.SeatOfferFacts(node.CoreNodeName, claims, runtime)
+	rows.Seat = s.SeatOfferFacts(node.CoreNodeName, claims, s.asPressed(runtime))
 	return rows, nil
 }
 
@@ -503,18 +503,28 @@ func (rows *ReleaseOfferRows) refusedNow(o *orders.Order) error {
 	return nil
 }
 
-// releaseHeld is the panel's Release line: the hold or rejection sentence of every live leg at
-// the node (L9), not only the runtime's active order's.
-func releaseHeld(legs []orders.Order) string {
+// releasePress is what the tile says of a RELEASE, from every live leg at the node (L9), not
+// only the runtime's active order: what holds one that is remembered and goes by itself (its
+// intent stands), or Core's refusal of one, which a person makes again. nil for neither.
+func releasePress(legs []orders.Order) *domain.TilePress {
 	var out []string
-	seen := map[string]bool{}
+	refused := false
 	for i := range legs {
 		s := legs[i].ReleaseHeld
-		if s == "" || protocol.IsTerminal(legs[i].Status) || seen[s] {
+		if s == "" || protocol.IsTerminal(legs[i].Status) {
 			continue
 		}
-		seen[s] = true
-		out = append(out, s)
+		if legs[i].ReleaseIntent == "" {
+			refused = true
+		} else {
+			s = "RELEASE held: " + s
+		}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
 	}
-	return strings.Join(out, "; ")
+	if len(out) == 0 {
+		return nil
+	}
+	return &domain.TilePress{Text: strings.Join(out, "; "), Refused: refused}
 }

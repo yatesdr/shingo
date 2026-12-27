@@ -75,13 +75,14 @@ func TestApiBinLoad_BinIDLoadsTheNamedBin(t *testing.T) {
 	}
 
 	// A bin that is not at the node is a 409, not a silent fall-back.
+	elsewhere := testdb.CreateBinAtNode(t, db, "", sd.LineNode.ID, "LD-ELSEWHERE")
 	rec = postJSON(t, h.apiBinLoad, "/api/telemetry/bin-load", map[string]any{
-		"node_name": sd.StorageNode.Name, "bin_id": 987654321, "payload_code": sd.Payload.Code,
+		"node_name": sd.StorageNode.Name, "bin_id": elsewhere.ID, "payload_code": sd.Payload.Code,
 	})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("foreign bin_id: status %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
-	assertJSONError(t, rec.Body.Bytes(), "is not at node")
+	assertJSONError(t, rec.Body.Bytes(), "LD-ELSEWHERE is not at ")
 }
 
 // TestApiBinLoad_UnknownPayloadIsRefused: a code Core has no template for is
@@ -584,14 +585,12 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 			answer: func(t *testing.T, f *doorFix) (int, string) {
 				return refusalAt(t, f, f.sd.LineNode.Name, http.StatusBadRequest, "no bin at node "+f.sd.LineNode.Name)
 			}},
-		{name: "a bin_id not at the node is refused",
+		{name: "a bin_id Core has no bin by is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-FOREIGNID")
 				return loadBody(f, map[string]any{"bin_id": 987654321}), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusConflict, "bin 987654321 is not at node "+storage(f))
-			}},
+			answer: refusedAt(storage, http.StatusNotFound, "the bin is not known to Core — nothing was done")},
 		{name: "two bins and no bin_id is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				a, b := onStorage(t, f, "LD-A-AMB-1"), onStorage(t, f, "LD-A-AMB-2")
@@ -667,16 +666,13 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 			},
 			answer: loaded("LD-A-NOPACK-OK", "LD-NOPACK", 40),
 			wrote:  wroteLoad("LD-A-NOPACK-OK")},
-		{name: "a write the database refuses is a server failure",
+		{name: "a write the database refuses is a could not",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-FAULT")
 				failBinWrites(t, f.db, b.ID, "payload_code")
 				return loadBody(f, map[string]any{"uop_count": 5}), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusInternalServerError, fmt.Sprintf("set manifest bin %d: ERROR: door fault (SQLSTATE P0001)",
-					binIDOf(f, "LD-A-FAULT")))
-			}},
+			answer: refusedAt(storage, http.StatusInternalServerError, "Core could not load LD-A-FAULT. Press again.")},
 		{name: "a declared count loads the one bin",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-OK")

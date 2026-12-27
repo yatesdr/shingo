@@ -29,13 +29,15 @@ function check(what, cond, expected, actual) {
 }
 
 const SRC = fs.readFileSync(path.join(SRC_DIR, 'containment.js'), 'utf8');
+// The bin a row's button names (ask-act.js), as the page imports it.
+const BIN_SEEN = (/export (function binSeen[^]*?\n\}\n)/.exec(fs.readFileSync(path.join(SRC_DIR, '..', 'ask-act.js'), 'utf8')) || ['', ''])[1];
 
 // waits: a line of the page says a press waits for Core (data-waits).
 function makeContext(waits) {
     const intervals = [];
     const state = {
         modalOpen: false, fetches: 0, reloads: 0, sse: [], actions: null,
-        confirmResolve: null, posts: 0, postFails: false, answer: {}, toasts: [],
+        confirmResolve: null, posts: 0, body: null, postFails: false, answer: {}, toasts: [],
     };
     const document = {
         hidden: false,
@@ -48,8 +50,9 @@ function makeContext(waits) {
         document,
         window: { location: { reload() { state.reloads++; } }, addEventListener() {} },
         // Every verb posts through postAct (ask-act.js), which throws a sentence.
-        postAct: () => {
+        postAct: (_url, body) => {
             state.posts++;
+            state.body = body;
             return state.postFails ? Promise.reject('refused') : Promise.resolve(state.answer);
         },
         // A dialog the test opens and closes: modalOpen is true while the
@@ -72,7 +75,7 @@ function makeContext(waits) {
         console, parseInt, JSON, Math, Array, Object, String, Number, Boolean, Promise, Error,
     });
     const src = SRC.replace(/^import \{[^}]+\} from [^\n]+\n+/gm, '');
-    vm.runInContext(src, context);
+    vm.runInContext(BIN_SEEN + src, context);
     const fire = () => {
         state.sse.filter((s) => s.type === 'containment').forEach((s) => s.fn({ digest: 'd2' }));
     };
@@ -173,6 +176,20 @@ function makeContext(waits) {
     ]) {
         const got = await said(verb, dataset, answer);
         check(what, got === want, want, got);
+    }
+
+    // --- each names the bin, its load and its hold as its row drew them --------
+    for (const [verb, want] of [
+        ['verifyContainmentBin', '{"bin_id":11,"epoch":5,"hold_at":"2026-05-01T09:00:00.123456Z","node_name":"A","actor":"containment-screen"}'],
+        ['unholdHeldBin', '{"bin_id":11,"epoch":5,"hold_at":"2026-05-01T09:00:00.123456Z"}'],
+    ]) {
+        const t = makeContext();
+        const row = { node: 'A', binId: '11', binEpoch: '5', holdAt: '2026-05-01T09:00:00.123456Z' };
+        const pending = t.state.actions[verb]({ dataset: row });
+        t.state.confirmResolve(true);
+        await pending;
+        const got = JSON.stringify(t.state.body);
+        check(verb + ' names what its row drew', got === want, want, got);
     }
 
     // --- a line that waits: the order's change reloads too --------------------

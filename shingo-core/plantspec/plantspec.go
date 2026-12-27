@@ -494,7 +494,8 @@ type Demand struct {
 	ReplenishUOPThreshold *int   `yaml:"replenish_uop_threshold,omitempty"`
 }
 
-// ReportingPoint ties a PLC counter tag to a core node. The plc_name/tag_name
+// ReportingPoint names a process's production counter, through one of its
+// styles: a PLC counter tag, tied to a core node. The plc_name/tag_name
 // MUST match the edge sim process entries in shingoedge.dev.yaml.
 type ReportingPoint struct {
 	PLCName string `yaml:"plc_name"`
@@ -503,13 +504,14 @@ type ReportingPoint struct {
 	Style   string `yaml:"style,omitempty"`
 }
 
-// StationCounter is an edge station counter (line_counters): a tag on the
-// process's own counter PLC that clicks once per assembly where the part
-// leaves the cart, counting the listed positions (the process's nodes) in
-// place of the production counter.
+// StationCounter is an edge station counter (line_counters): a tag on PLCName
+// (the process's production counter's PLC when it is left out) that clicks
+// once per assembly where the part leaves the cart, counting the listed
+// positions (the process's nodes) in place of the production counter.
 type StationCounter struct {
 	Process string   `yaml:"process"`
 	Label   string   `yaml:"label,omitempty"`
+	PLCName string   `yaml:"plc_name,omitempty"`
 	TagName string   `yaml:"tag_name"`
 	Nodes   []string `yaml:"nodes"`
 }

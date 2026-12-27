@@ -23,6 +23,7 @@ import (
 	"shingo/protocol/clock"
 	"shingo/protocol/liveness"
 	"shingo/protocol/lockcheck"
+	"shingocore/domain"
 	"shingocore/internal/lockorder"
 )
 
@@ -232,6 +233,10 @@ type CoreHealth struct {
 	// version names no release (a dev build) is not judged. It refuses nothing.
 	EdgesBelowFloor []string `json:"edges_below_floor,omitempty"`
 
+	// StationLogs is a line for each station whose log Core could not take
+	// whole (stationLogLines).
+	StationLogs []StationLogLine `json:"station_logs,omitempty"`
+
 	// Already computed by the reconciliation loop; surfaced rather than
 	// recomputed.
 	DeadLetters int `json:"dead_letters"`
@@ -278,11 +283,8 @@ const (
 	verdictDegraded = "degraded"
 )
 
-// coreHealth assembles the strip.
-//
-// The verdict is worst-of: any dependency down, DB pool waits > 0, load above
-// core count, dead letters present, completion anomalies present. Each has a
-// reason string, because a red dot with no sentence is a puzzle, not a signal.
+// coreHealth assembles the strip: the figures, the verdict and its reasons
+// (deriveReasons).
 func (h *Handlers) coreHealth(depsOK bool, depReasons []string) CoreHealth {
 	version, commit, bootAt := runningBuild()
 
@@ -331,7 +333,9 @@ func (h *Handlers) coreHealth(depsOK bool, depReasons []string) CoreHealth {
 
 	c.FaultedNow, c.FaultedNotice, c.FaultedHalfGrace, c.FaultNoticeAfterSeconds, c.FaultHalfGraceSeconds = h.faultedGauge()
 	c.SchemaDrift = h.engine.HealthService().SchemaDrift()
-	c.EdgesBelowFloor = h.edgesBelowFloor()
+	edges, err := h.engine.NodeService().ListEdges()
+	c.EdgesBelowFloor = edgesBelowFloor(edges)
+	c.StationLogs = h.stationLogLines(edges, err)
 
 	if !depsOK {
 		c.DepsDown = depReasons
@@ -348,13 +352,9 @@ func (h *Handlers) coreHealth(depsOK bool, depReasons []string) CoreHealth {
 	return c
 }
 
-// edgesBelowFloor is the EdgesBelowFloor sentences, from one registry read. A
-// failed read says nothing: the registry's own surfaces report it.
-func (h *Handlers) edgesBelowFloor() []string {
-	edges, err := h.engine.NodeService().ListEdges()
-	if err != nil {
-		return nil
-	}
+// edgesBelowFloor is the EdgesBelowFloor sentences of the registry's edges:
+// none when it could not be read, which stationLogLines says.
+func edgesBelowFloor(edges []domain.RegistryEdge) []string {
 	var out []string
 	for _, e := range edges {
 		if e.Status != "active" || protocol.CompareToFloor(e.Version, protocol.FloorEdge) != protocol.FloorBelow {
@@ -366,15 +366,13 @@ func (h *Handlers) edgesBelowFloor() []string {
 	return out
 }
 
-// deriveReasons is the verdict rule: worst-of across dependencies, DB pool
-// waits, load, dead letters and completion anomalies.
-//
-// Every condition produces a SENTENCE, not a flag. A red dot with no
-// explanation is a puzzle rather than a signal, and the strip shows the first
-// of these under the verdict.
-//
-// Split out from coreHealth so the rule is testable without standing up an
-// engine — the plumbing that gathers the numbers is not what can be wrong here.
+// deriveReasons is the verdict rule: any one of its conditions degrades it, in
+// this order: a frozen loop, a dependency down, schema drift, a station below
+// the floor, a station's log not taken whole, DB pool waits, load, dead
+// letters, expired drops, completion anomalies, faults past half the grace.
+// Each is a sentence: a red dot alone is a puzzle, and the strip shows the
+// first of them under the verdict. Apart from coreHealth, which gathers the
+// numbers, so a test needs no engine.
 func deriveReasons(c CoreHealth, depsDown []string) []string {
 	var reasons []string
 	reasons = append(reasons, c.Frozen...)
@@ -389,6 +387,11 @@ func deriveReasons(c CoreHealth, depsDown []string) []string {
 		reasons = append(reasons, d)
 	}
 	reasons = append(reasons, c.EdgesBelowFloor...)
+	for _, l := range c.StationLogs {
+		if l.Reason != "" {
+			reasons = append(reasons, l.Reason)
+		}
+	}
 
 	// A wait means a request QUEUED for a connection: the pool is the
 	// bottleneck, not the database. RECENT waits — the lifetime total this is

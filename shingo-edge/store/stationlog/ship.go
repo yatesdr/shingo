@@ -50,16 +50,16 @@ func RowsAfter(ex DBTX, era, after int64, limit int) ([]Row, error) {
 	return out, rows.Err()
 }
 
-// Unsent counts era's point readings above after and below below that the old
-// tick shipper would have sent (HistoryShippable, a reporting point's), and
-// returns the oldest one's time ("" when none). One statement over that key
-// range.
+// Unsent counts era's point readings above after and below below that counted
+// parts of a style (a delta above zero and a style), and returns the oldest
+// one's time ("" when none). One statement over that key range.
 // PIN: TestLogShip_TheLagIsTheLiveReadsNotSent
 func Unsent(ex DBTX, era, after, below int64) (n int64, oldest string, err error) {
 	var at sql.NullString
 	err = ex.QueryRow(`SELECT COUNT(*), MIN(json_extract(body, '$.at')) FROM station_log
-		WHERE era = ? AND id > ? AND id < ? AND kind = ? AND json_extract(body, '$.point') IS NOT NULL AND `+
-		HistoryShippable, era, after, below, KindReading).Scan(&n, &at)
+		WHERE era = ? AND id > ? AND id < ? AND kind = ? AND json_extract(body, '$.point') IS NOT NULL
+		  AND json_extract(body, '$.delta') > 0 AND json_extract(body, '$.style') <> 0`,
+		era, after, below, KindReading).Scan(&n, &at)
 	if err != nil {
 		return 0, "", fmt.Errorf("station log: the readings of era %d in (%d, %d) not sent: %w", era, after, below, err)
 	}
@@ -88,7 +88,8 @@ func StartsIn(ex DBTX, era, after, upto int64) ([]protocol.LogStart, error) {
 }
 
 // Oldest is the lowest id held in era above after, 0 when it holds none. Not
-// the era's lowest: Purge keeps a closed seat's cart row below rows it takes.
+// the era's lowest: Purge keeps a closed seat's cart row and an act that waits
+// below rows it takes.
 // One statement, on the primary key.
 // PIN: TestLogShip_ARowThePurgeKeepsHidesNoGap
 func Oldest(ex DBTX, era, after int64) (int64, error) {
@@ -106,8 +107,8 @@ func Oldest(ex DBTX, era, after int64) (int64, error) {
 // Rekey moves era's rows from id from on into era to, as ids 1, 2, ... in id
 // order (a row's new id is its old one less from, plus one), in one
 // transaction of four statements, and returns how many it moved. The rows
-// below from stay in era. A reporting point's newest counted reading
-// (reporting_points.last_counted_era, last_counted_id) among the moved rows
+// below from stay in era. A production counter's newest counted reading
+// (line_counters.last_counted_era, last_counted_id) among the moved rows
 // moves with it, so the readers that start from it (LastCounted,
 // LatestWrongPartRun) find it. It refuses a from below 1, and a target era
 // that is not above era or already holds a row, moving nothing. Once a row is
@@ -142,9 +143,9 @@ func Rekey(db *sql.DB, era, from, to int64) (int64, error) {
 	if _, err := tx.Exec(`DELETE FROM station_log WHERE era = ? AND id >= ?`, era, from); err != nil {
 		return 0, fmt.Errorf("station log: re-key era %d: take the moved rows out: %w", era, err)
 	}
-	if _, err := tx.Exec(`UPDATE reporting_points SET last_counted_era = ?1, last_counted_id = last_counted_id - ?2 + 1
+	if _, err := tx.Exec(`UPDATE line_counters SET last_counted_era = ?1, last_counted_id = last_counted_id - ?2 + 1
 		WHERE last_counted_era = ?3 AND last_counted_id >= ?2`, to, from, era); err != nil {
-		return 0, fmt.Errorf("station log: re-key era %d: move the points' newest counted readings: %w", era, err)
+		return 0, fmt.Errorf("station log: re-key era %d: move the counters' newest counted readings: %w", era, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("station log: re-key era %d: %w", era, err)

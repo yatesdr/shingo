@@ -238,19 +238,23 @@ func TestReleaseOffers_EachButtonGetsItsReleasesOffer(t *testing.T) {
 	}
 }
 
-// L9: the chip reads every live leg's sentence at the node, not only the
-// runtime's active order's.
-func TestReleaseHeld(t *testing.T) {
+// L9: the tile reads every live leg's sentence at the node, not only the
+// runtime's active order's: a remembered release is held, amber only when Core
+// refused one.
+func TestReleasePress(t *testing.T) {
 	t.Parallel()
-	got := releaseHeld([]orders.Order{
-		{Status: protocol.StatusStaged, ReleaseHeld: "waiting for the bin on SYN-PRESS to be lifted"},
-		{Status: protocol.StatusStaged, ReleaseHeld: "Core rejected the release: invalid_state"},
-		{Status: protocol.StatusStaged, ReleaseHeld: "waiting for the bin on SYN-PRESS to be lifted"},
-		{Status: protocol.StatusCancelled, ReleaseHeld: "an ended leg says nothing"},
-		{Status: protocol.StatusInTransit},
-	})
-	want := "waiting for the bin on SYN-PRESS to be lifted; Core rejected the release: invalid_state"
-	if got != want {
-		t.Errorf("chip = %q, want %q", got, want)
+	held := orders.Order{Status: protocol.StatusStaged, ReleaseHeld: "waiting for the bin on SYN-PRESS to be lifted", ReleaseIntent: "{}"}
+	refused := orders.Order{Status: protocol.StatusStaged, ReleaseHeld: "RELEASE refused: the robot is elsewhere"}
+	quiet := []orders.Order{{Status: protocol.StatusCancelled, ReleaseHeld: "an ended leg says nothing"}, {Status: protocol.StatusInTransit}}
+	if got := releasePress(quiet); got != nil {
+		t.Errorf("no leg has one: %+v, want nothing", got)
+	}
+	const says = "RELEASE held: waiting for the bin on SYN-PRESS to be lifted"
+	if got := releasePress(append(quiet, held, held)); got == nil || *got != (domain.TilePress{Text: says}) {
+		t.Errorf("held = %+v, want %q", got, says)
+	}
+	want := domain.TilePress{Text: says + "; RELEASE refused: the robot is elsewhere", Refused: true}
+	if got := releasePress([]orders.Order{held, refused, held}); got == nil || *got != want {
+		t.Errorf("one held, one refused = %+v, want %+v", got, want)
 	}
 }

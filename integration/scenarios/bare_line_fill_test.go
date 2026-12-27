@@ -47,7 +47,7 @@ func TestScenario_BareLine_EveryButtonFillsIt(t *testing.T) {
 			return err
 		}},
 		{"empty-bin request", protocol.ClaimRoleProduce, func(c *ksrCell) error {
-			_, err := c.edge.Engine.RequestEmptyBin(c.nodeID, ksrPartA)
+			_, err := c.edge.Engine.RequestEmptyBin(c.nodeID, ksrPartA, nil)
 			return err
 		}},
 	}
@@ -215,14 +215,14 @@ func (c *ksrCell) restartEdge(press func()) {
 	c.t.Cleanup(eng.Stop)
 	c.kick = <-kicks.took
 	c.edge = edgeharness.WireEdge(c.t, eng, db, "edge.test")
+	if c.ship != nil {
+		c.ship = shipLog(c.t, eng, db, "edge.test")
+	}
 	if ok, _ := eng.BinsActable(); ok {
 		c.t.Fatal("fixture: the restarted Edge can read its bins copy before it has heard Core")
 	}
 	press()
-	c.bus = harness.NewBus(c.t,
-		harness.EdgeSide{EdgeStore: db, EdgeIngestor: c.edge.Ingestor},
-		harness.CoreSide{CoreStore: c.core.eng.DB(), CoreIngestor: c.side.Ingestor},
-	)
+	c.bus = harness.NewBus(c.t, c.edgeSide(), harness.CoreSide{CoreStore: c.core.eng.DB(), CoreIngestor: c.side.Ingestor})
 	harness.StartBinsFeed(c.t, c.bus, c.side.Data, c.edge)
 	c.registerEdge()
 	c.settle()

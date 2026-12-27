@@ -117,11 +117,15 @@ type rowVerdict struct {
 // with no placements read for it. It returns the keys of the waiting draws it
 // settled standing, for the count (countDraws).
 func judgeRows(tx *sql.Tx, a helpers.StationApplied, era, last int64, rows []Row, marked map[int64]bool,
-	record AbsorptionRecorder) ([]verdictKey, error) {
+	record AbsorptionRecorder, s *rowSteps) ([]verdictKey, error) {
 	var draws []pendingDraw
 	states := &pageStates{tx: tx, station: a.Station}
 	for _, r := range rows {
-		if d, ok := decodeCartRow(era, r); ok {
+		d, ok, err := decodeCartRow(era, r)
+		if err != nil {
+			s.unread(era, r, err)
+		}
+		if ok {
 			draws = append(draws, d)
 			if d.node != "" && d.kind != KindCapture {
 				states.nodes = append(states.nodes, d.node)
@@ -129,11 +133,11 @@ func judgeRows(tx *sql.Tx, a helpers.StationApplied, era, last int64, rows []Row
 		}
 	}
 	if len(draws) > 0 {
-		if err := judgeDraws(tx, a.Station, era, last, draws, marked, states, record); err != nil {
+		if err := judgeDraws(tx, a.Station, era, last, draws, marked, states, record, s); err != nil {
 			return nil, err
 		}
 	}
-	return settleWaits(tx, a.Station, era, last, states)
+	return settleWaits(tx, a.Station, era, last, states, s)
 }
 
 // pageStates is the hold-or-list state of the nodes a page's corrections
@@ -172,31 +176,33 @@ func (s *pageStates) of(node string) (string, error) {
 // parts it takes off its cart, unjudged: the bin the row names, as the RELEASE
 // worked it out, else the seat's after it, for a RELEASE that knew no bin and
 // for a station that writes none). unheard is a capture whose named bin that
-// seat did not hold, so the row's told stamp is not of that bin's stay.
+// seat did not hold, so the row's told stamp is not of that bin's stay. err:
+// such a row whose body does not read.
 // PIN: TestCountFromLog_ACaptureTakesItsPartsOffTheBinItNames
-func decodeCartRow(era int64, r Row) (pendingDraw, bool) {
+func decodeCartRow(era int64, r Row) (d pendingDraw, ok bool, err error) {
 	switch r.Kind {
 	case KindDraw:
 		var b drawBody
-		if json.Unmarshal(r.Body, &b) != nil {
-			return pendingDraw{}, false
+		if err := json.Unmarshal(r.Body, &b); err != nil {
+			return pendingDraw{}, false, err
 		}
 		return pendingDraw{id: r.ID, kind: r.Kind, seat: b.Seat, node: b.Node, facts: drawFacts(era, r.ID, b),
 			role: b.In.Role, rule: b.Rule, in: b.In, out: b.Out, cartBefore: b.CartBefore,
-			countBefore: b.CountBefore}, true
+			countBefore: b.CountBefore}, true, nil
 	case KindHoldCarried:
 		var b changeBody
-		if json.Unmarshal(r.Body, &b) != nil || b.Count == nil || *b.Count == 0 || b.After == nil || b.After.Cart == 0 {
-			return pendingDraw{}, false
+		if err := json.Unmarshal(r.Body, &b); err != nil || b.Count == nil || *b.Count == 0 || b.After == nil ||
+			b.After.Cart == 0 {
+			return pendingDraw{}, false, err
 		}
 		f := DrawFacts{Era: era, ID: r.ID, Told: b.After.Told, Effect: EffectCart, Cart: b.After.Cart,
 			Parts: []string{b.Part}}
 		return pendingDraw{id: r.ID, kind: r.Kind, seat: b.Seat, node: b.Node, facts: f,
-			role: protocol.ClaimRoleProduce, charge: *b.Count}, true
+			role: protocol.ClaimRoleProduce, charge: *b.Count}, true, nil
 	case KindCapture:
 		var b changeBody
-		if json.Unmarshal(r.Body, &b) != nil || b.Parts == 0 {
-			return pendingDraw{}, false
+		if err := json.Unmarshal(r.Body, &b); err != nil || b.Parts == 0 {
+			return pendingDraw{}, false, err
 		}
 		f := DrawFacts{Era: era, ID: r.ID, Cart: b.Cart}
 		if b.After != nil {
@@ -206,9 +212,9 @@ func decodeCartRow(era int64, r Row) (pendingDraw, bool) {
 			}
 		}
 		return pendingDraw{id: r.ID, kind: r.Kind, seat: b.Seat, node: b.Node, capture: -b.Parts, facts: f,
-			unheard: b.Cart != 0 && (b.After == nil || b.After.Cart != b.Cart)}, f.Cart != 0
+			unheard: b.Cart != 0 && (b.After == nil || b.After.Cart != b.Cart)}, f.Cart != 0, nil
 	}
-	return pendingDraw{}, false
+	return pendingDraw{}, false, nil
 }
 
 // pendingDraw is a row the judging places: its facts, what it charged, and
@@ -254,7 +260,7 @@ func drawFacts(era, id int64, b drawBody) DrawFacts {
 // PIN: TestCatchUp_AStretchWithOneArrivalChargesItAndAnyOtherIsFlagged (two swaps)
 // PIN: TestCatchUp_TheNewBinIsChargedTheLumpLessWhatTheOldBinLost
 func judgeDraws(tx *sql.Tx, station string, era, last int64, draws []pendingDraw, marked map[int64]bool,
-	states *pageStates, record AbsorptionRecorder) error {
+	states *pageStates, record AbsorptionRecorder, s *rowSteps) error {
 	var floor, highest int64
 	if err := tx.QueryRow(`SELECT COALESCE(min(seq), 0), COALESCE(max(seq), 0) FROM bin_placements`).Scan(&floor,
 		&highest); err != nil {
@@ -286,25 +292,26 @@ func judgeDraws(tx *sql.Tx, station string, era, last int64, draws []pendingDraw
 	}
 	recount := map[int64]string{}
 	for _, d := range draws {
-		j := rowVerdict{id: d.id, kind: d.kind, seat: d.seat, node: d.node, v: Verdict{Row: -1, Stands: true},
-			verdict: VerdictStands, cart: d.facts.Cart, parts: d.capture, told: d.facts.Told}
-		switch {
-		case d.kind == KindDraw && marked[d.id]:
-			j = place(d, Verdict{Row: RowFirstSinceClose, Flagged: true, CatchUp: true})
-		case d.unheard:
-			if j.v.StaySeq, err = placedAt(tx, d.node, d.facts.Cart); err != nil {
-				return err
-			}
-		case d.kind != KindCapture:
+		if _, err := s.run(verdictKey{era, d.id}, d.kind, atJudge, func() error {
+			j := rowVerdict{id: d.id, kind: d.kind, seat: d.seat, node: d.node, v: Verdict{Row: -1, Stands: true},
+				verdict: VerdictStands, cart: d.facts.Cart, parts: d.capture, told: d.facts.Told}
 			var err error
-			if j, err = judgeOne(tx, station, era, d, floor, at[d.node], recount, record); err != nil {
+			switch {
+			case d.kind == KindDraw && marked[d.id]:
+				j = place(d, Verdict{Row: RowFirstSinceClose, Flagged: true, CatchUp: true})
+			case d.unheard:
+				j.v.StaySeq, err = placedAt(tx, d.node, d.facts.Cart)
+			case d.kind != KindCapture:
+				j, err = judgeOne(tx, station, era, d, floor, at[d.node], recount, record)
+			}
+			if err != nil {
 				return err
 			}
-		}
-		if err := insertVerdict(tx, station, era, acks, j); err != nil {
-			return err
-		}
-		if err := seatCorrection(tx, station, era, d, j, recount, states); err != nil {
+			if err := insertVerdict(tx, station, era, acks, j); err != nil {
+				return err
+			}
+			return seatCorrection(tx, station, era, d, j, recount, states)
+		}); err != nil {
 			return err
 		}
 	}
@@ -691,10 +698,11 @@ const waitsSQL = `verdict = '` + VerdictWaits + `'`
 
 // settleWaits settles each of the station's waiting draws whose seat's next
 // cart row, or seat deletion, Core now holds (settleWait): stands on its cart,
-// or flagged; it returns the keys of those that settled standing. One
+// or flagged, as one the apply left out is, its count at fault (rowSteps); it
+// returns the keys of those that settled standing. One
 // statement for the waits, one per wait and one more where it settles
 // (settleOne), then recountCarts's for the carts settled flagged.
-func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates) ([]verdictKey, error) {
+func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates, s *rowSteps) ([]verdictKey, error) {
 	rows, err := tx.Query(`SELECT era, id, COALESCE(seat, 0), COALESCE(node, ''), COALESCE(cart, 0), lift_seq,
 		       COALESCE(lift_applied, 0)
 		FROM station_log_verdicts WHERE station_uid = $1 AND `+waitsSQL+` ORDER BY era, id`, station)
@@ -717,7 +725,7 @@ func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates
 	recount := map[int64]string{}
 	var stood []verdictKey
 	for _, w := range ws {
-		verdict, err := settleOne(tx, station, w)
+		verdict, err := settleOne(tx, station, w, s.out[verdictKey{w.era, w.id}])
 		if err != nil {
 			return nil, err
 		}
@@ -736,8 +744,10 @@ func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates
 
 // settleOne settles one waiting draw on the rows Core holds that bear on it
 // (tailRows), and returns the verdict it settled on; "" for one still waiting,
-// which is left. Two statements where it settles.
-func settleOne(tx *sql.Tx, station string, w waiting) (string, error) {
+// which is left. One left out of the count settles flagged, so no count and no
+// fold reads its parts. Two statements where it settles.
+// PIN: TestApplyPage_AnEarlierPagesWaitWhoseCountFaultsIsFlagged
+func settleOne(tx *sql.Tx, station string, w waiting, left leftOut) (string, error) {
 	tail, err := tailRows(tx, station, w.era, w.liftApplied, w.id)
 	if err != nil {
 		return "", err
@@ -747,8 +757,11 @@ func settleOne(tx *sql.Tx, station string, w waiting) (string, error) {
 		return "", nil
 	}
 	verdict, reason := VerdictStands, "its cart's own lift word followed"
-	if !stands {
+	switch {
+	case !stands:
 		verdict, reason = VerdictFlagged, "its seat's next cart row was not its cart's lift"
+	case left.at != "":
+		verdict, reason = VerdictFlagged, "its count failed at Core, so Core set the row aside"
 	}
 	if _, err := tx.Exec(`UPDATE station_log_verdicts SET verdict = $4, reason = $5, settled_at = now()
 		WHERE station_uid = $1 AND era = $2 AND id = $3 AND verdict = $6`,

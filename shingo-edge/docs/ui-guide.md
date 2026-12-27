@@ -259,8 +259,8 @@ Opening a process gives two tabs, Styles and Settings, with Setup before them un
   position no loader holds is never written by the Edge. A dedicated loader's buffer spots are drawn from the loader
   itself and never need a line.
 
-A process's production counter is its reporting point: the Edge keeps the reporting point that binds that tag
-to the active style in step whenever the process is saved or changes over, and PLC polling reads it from there.
+A process's production counter counts under whichever style runs, and stands still while none does: the strokes made
+meanwhile come in as one count under the style set next.
 
 ### Manual Order
 

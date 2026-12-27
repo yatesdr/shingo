@@ -32,11 +32,11 @@ import (
 // Door (no pull, no spot: the trade). Nothing is sent.
 func (r *clearRig) bornTrade(t *testing.T) (parent, l1, l2 *orders.Order) {
 	t.Helper()
-	job, refusal := r.eng.resolveClearJob(r.home, clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name})
+	job, refusal := r.eng.resolveClearJob(r.home, clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name}, nil)
 	if refusal != nil {
 		t.Fatalf("resolve: %+v", refusal.Body)
 	}
-	birth, _, err := r.eng.issueClear(job)
+	birth, _, err := r.eng.issueClear(job, ClearPress{})
 	testutil.MustNoErr(t, err, "birth")
 	e, err := r.db.GetBin(r.e.ID)
 	testutil.MustNoErr(t, err, "E after the zero")

@@ -1,7 +1,10 @@
 package stationlog_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -222,81 +225,93 @@ func TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom(t *testing.T) {
 	}
 }
 
-// TestStationLog_TheHistoryShipsWhatTheTickShipperWouldHaveInRuns pins the
-// stream of the readings history: with no stream's start there is none; the
-// rows below the start that the old tick shipper would have sent (a delta
-// above zero and a style) come newest first, a run of consecutive ids at a
-// time, in id order within it, cut below the first that does not follow its
-// successor; the start only moves down (decision D24).
-func TestStationLog_TheHistoryShipsWhatTheTickShipperWouldHaveInRuns(t *testing.T) {
+// TestStationLog_PurgeKeepsAnActThatWaits pins the purge's other keep: a
+// person's act no answer row names stays with its row's key, however old and in
+// a closed era too, and goes as any other row once it has one.
+func TestStationLog_PurgeKeepsAnActThatWaits(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	h := protocol.LogEraReadingsHistory
-	put(t, db, h, 3, "reading", `{"process":1,"point":1,"style":1,"value":1,"delta":1,"at":"x"}`)
-	put(t, db, h, 5, "reading", `{"process":1,"point":1,"style":1,"value":2,"delta":1,"at":"x"}`)
-	put(t, db, h, 6, "reading", `{"process":1,"point":1,"style":1,"value":3,"delta":1,"at":"x"}`)
-	put(t, db, h, 7, "reading", `{"process":1,"point":1,"style":0,"value":4,"delta":1,"at":"x"}`)
-	put(t, db, h, 8, "reading", `{"process":1,"point":1,"style":1,"value":0,"delta":0,"anomaly":"reset","at":"x"}`)
-	put(t, db, h, 9, "reading", `{"process":1,"point":1,"style":1,"value":5,"delta":5,"anomaly":"jump","at":"x"}`)
-	put(t, db, h, 10, "reading", `{"process":1,"point":1,"style":1,"value":6,"delta":1,"at":"x"}`)
-	put(t, db, 1, 11, "reading", `{"process":1,"point":1,"style":1,"value":7,"delta":1,"at":"x"}`)
-	if _, ok, err := stationlog.HistorySent(db.DB); err != nil || ok {
-		t.Errorf("with no stream's start: ok %t, err %v; want no stream", ok, err)
-	}
-	_, err := db.Exec(`INSERT INTO station_log_history_sent (id, through) VALUES (1, 11)`)
-	testutil.MustNoErr(t, err, "the stream's start")
-	ids := func(rows []stationlog.Row) (out []int64) {
-		for _, r := range rows {
-			out = append(out, r.ID)
-		}
-		return out
-	}
-	for _, c := range []struct {
-		below int64
-		limit int
-		want  []int64
-	}{
-		{11, 500, []int64{9, 10}},
-		{9, 500, []int64{5, 6}},
-		{11, 1, []int64{10}},
-		{5, 500, []int64{3}},
-		{3, 500, nil},
-	} {
-		got, err := stationlog.HistoryToShip(db.DB, c.below, c.limit)
-		testutil.MustNoErr(t, err, "the history to ship")
-		if fmt.Sprint(ids(got)) != fmt.Sprint(c.want) {
-			t.Errorf("below %d, limit %d: rows %v, want %v", c.below, c.limit, ids(got), c.want)
-		}
-	}
-	testutil.MustNoErr(t, stationlog.SetHistorySent(db.DB, 6), "move the stream")
-	testutil.MustNoErr(t, stationlog.SetHistorySent(db.DB, 9), "move the stream back")
-	if through, ok, err := stationlog.HistorySent(db.DB); err != nil || !ok || through != 6 {
-		t.Errorf("the stream is at %d (ok %t, %v), want 6: it never moves back up", through, ok, err)
-	}
-}
-
-// TestStationLog_TheHistoryAgesOutAfterKeep: PurgeHistory deletes the history
-// rows read before the cutoff, oldest first, and no live row; the live era's
-// purge never deletes a history row.
-func TestStationLog_TheHistoryAgesOutAfterKeep(t *testing.T) {
-	t.Parallel()
 	day := func(d int) string {
 		return stationlog.Stamp(time.Date(2026, 12, d, 12, 0, 0, 0, time.UTC))
 	}
-	db := testdb.Open(t)
-	for d := 1; d <= 6; d++ {
-		put(t, db, protocol.LogEraReadingsHistory, int64(10*d), "reading", `{"at":"`+day(d)+`"}`)
-		put(t, db, 1, int64(d), "reading", `{"at":"`+day(d)+`"}`)
+	put(t, db, 1, 1, "reading", `{"at":"`+day(1)+`"}`)
+	put(t, db, 1, 2, "act", `{"act":"waits-in-a-closed-era","seat":1}`)
+	put(t, db, 1, 3, "act", `{"act":"answered","seat":1}`)
+	put(t, db, 1, 4, "answer", `{"act":"answered","status":200}`)
+	put(t, db, 2, 1, "reading", `{"at":"`+day(2)+`"}`)
+	put(t, db, 2, 2, "act", `{"act":"waits","seat":2}`)
+	put(t, db, 2, 3, "reading", `{"at":"`+day(3)+`"}`)
+	put(t, db, 2, 4, "reading", `{"at":"`+day(9)+`"}`)
+	purge := func(when string, cutoff int, want string) {
+		t.Helper()
+		_, _, err := stationlog.Purge(db.DB, stationlog.Ref{Era: 9, ID: 99}, time.Date(2026, 12, cutoff, 0, 0, 0, 0, time.UTC))
+		testutil.MustNoErr(t, err, "purge")
+		if left := fmt.Sprint(keys(t, db)); left != want {
+			t.Errorf("%s the purge left %s, want %s", when, left, want)
+		}
 	}
-	n, err := stationlog.PurgeHistory(db.DB, time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC))
-	testutil.MustNoErr(t, err, "purge the history")
-	if left := keys(t, db); n != 3 || fmt.Sprint(left) != "[{-1 40} {-1 50} {-1 60} {1 1} {1 2} {1 3} {1 4} {1 5} {1 6}]" {
-		t.Errorf("purged %d, left %v; want the history's first 3 gone and every live row", n, left)
+	purge("while two acts wait", 5, "[{1 2} {2 2} {2 4}]")
+	put(t, db, 2, 5, "answer", `{"act":"waits-in-a-closed-era","status":409}`)
+	put(t, db, 2, 6, "answer", `{"act":"waits","status":200}`)
+	put(t, db, 2, 7, "reading", `{"at":"`+day(9)+`"}`)
+	purge("once both have an answer", 10, "[{2 5} {2 6} {2 7}]")
+}
+
+// TestReadActs_EveryActWithItsAnswer pins the read of the acts: each act with
+// its key, what was pressed and what it was answered, nil for one that waits, in
+// key order and with a re-keyed act at its new key. It is one statement, on the
+// acts' index: it scans no other row of the log.
+func TestReadActs_EveryActWithItsAnswer(t *testing.T) {
+	t.Parallel()
+	db, sent := testdb.OpenCounting(t)
+	act := func(uuid string, seat int64) {
+		t.Helper()
+		_, err := stationlog.AppendSeat(db.DB, stationlog.KindAct, seat, protocol.LogAct{Act: uuid,
+			Kind: protocol.AskBinCount, Node: "W-1", Seat: seat, Bin: 77, Placed: 4, At: "2026-12-01T10:00:00Z",
+			Ask: json.RawMessage(`{"bin_id":77}`)})
+		testutil.MustNoErr(t, err, "an act")
 	}
-	_, _, err = stationlog.Purge(db.DB, stationlog.Ref{Era: 9, ID: 99}, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
-	testutil.MustNoErr(t, err, "purge the live era")
-	if left := keys(t, db); fmt.Sprint(left) != "[{-1 40} {-1 50} {-1 60} {1 6}]" {
-		t.Errorf("after the live era's purge, left %v; want the history and the head", left)
+	act("refused", 1)
+	put(t, db, 1, 2, "answer", `{"act":"refused","status":409,"sentence":"the bin changed"}`)
+	act("waits", 0)
+	put(t, db, 1, 4, "reading", `{"at":"x"}`)
+	act("moved", 1)
+	_, err := stationlog.Rekey(db.DB, 1, 4, 2)
+	testutil.MustNoErr(t, err, "re-key")
+
+	sent.Reset()
+	acts, err := stationlog.ReadActs(db.DB)
+
+	testutil.MustNoErr(t, err, "read the acts")
+	stmts := sent.Statements()
+	var got []string
+	for _, a := range acts {
+		said := "waits"
+		if a.Answer != nil {
+			said = fmt.Sprintf("%d %s at %d/%d", a.Answer.Status, a.Answer.Sentence, a.Answer.Ref.Era, a.Answer.Ref.ID)
+		}
+		got = append(got, fmt.Sprintf("%d/%d %s %s %d %d %s: %s", a.Ref.Era, a.Ref.ID, a.Act, a.Node, a.Bin, a.Placed, a.Ask, said))
+	}
+	if want := []string{
+		`1/1 refused W-1 77 4 {"bin_id":77}: 409 the bin changed at 1/2`,
+		`1/3 waits W-1 77 4 {"bin_id":77}: waits`,
+		`2/2 moved W-1 77 4 {"bin_id":77}: waits`,
+	}; !slices.Equal(got, want) {
+		t.Errorf("the acts read\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(stmts) != 1 {
+		t.Fatalf("read in %d statements, want 1", len(stmts))
+	}
+	rows, err := db.Query(`EXPLAIN QUERY PLAN ` + stmts[0])
+	testutil.MustNoErr(t, err, "explain it")
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, unused int
+		var step string
+		testutil.MustNoErr(t, rows.Scan(&id, &parent, &unused, &step), "a step")
+		if strings.Contains(step, "SCAN") && !strings.Contains(step, "idx_station_log_act") {
+			t.Errorf("a step of it is %q: it reads the log's other rows", step)
+		}
 	}
 }
 
@@ -334,7 +349,8 @@ func TestStationLog_EveryAppendRingsTheBells(t *testing.T) {
 // bin the seat has taken since, between two strokes of 2. One as of an earlier
 // row came before both, and another number as of the same one before a count a
 // person made there, but not before a correction, which is no new count. Its own
-// copy, one as of a later row and one that names no row are later.
+// copy, one as of a later row and one that names no row are later. A bind by a
+// count or a hand load is held to its row the same; a landing's is no count.
 func TestSeatPartsAfter_OnlyALaterCountSupersedes(t *testing.T) {
 	t.Parallel()
 	const seat, cart = 7, 31
@@ -349,21 +365,28 @@ func TestSeatPartsAfter_OnlyALaterCountSupersedes(t *testing.T) {
 		{"as of a later row", `"count":18,"as_of":{"era":1,"id":1011}`, true, true},
 		{"naming no row", `"count":18`, true, true},
 	} {
-		db := testdb.Open(t)
-		stroke := `{"seat":7,"cart":31,"in":{"role":"consume"},"out":{"kind":"charged","charge":2}}`
-		put(t, db, stationlog.FirstEra, 1011, string(stationlog.KindDraw), stroke)
-		put(t, db, stationlog.FirstEra, 1012, string(stationlog.KindCount), `{"seat":7,"cart":31,`+tc.count+`}`)
-		put(t, db, stationlog.FirstEra, 1013, string(stationlog.KindDraw), stroke)
-		for _, of := range []struct {
-			what string
-			made *int
-			want bool
-		}{{"a count", &made, tc.overMade}, {"a correction", nil, tc.overCorrected}} {
-			parts, superseded, err := stationlog.SeatPartsAfter(db, seat, cart, stationlog.Ref{Era: stationlog.FirstEra, ID: 1010}, of.made)
-			testutil.MustNoErr(t, err, tc.name)
-			if superseded != of.want || (!superseded && parts != -4) {
-				t.Errorf("%s of Core's, where the seat took one %s: superseded %t with %d parts since, want superseded %t, else -4",
-					of.what, tc.name, superseded, parts, of.want)
+		for _, took := range []struct {
+			kind         stationlog.Kind
+			reason       string
+			countsAsMade bool
+		}{{stationlog.KindCount, "core", true}, {stationlog.KindBind, "count", true}, {stationlog.KindBind, "load", true},
+			{stationlog.KindBind, "landing", false}} {
+			db := testdb.Open(t)
+			stroke := `{"seat":7,"cart":31,"in":{"role":"consume"},"out":{"kind":"charged","charge":2}}`
+			put(t, db, stationlog.FirstEra, 1011, string(stationlog.KindDraw), stroke)
+			put(t, db, stationlog.FirstEra, 1012, string(took.kind), `{"seat":7,"cart":31,"reason":"`+took.reason+`",`+tc.count+`}`)
+			put(t, db, stationlog.FirstEra, 1013, string(stationlog.KindDraw), stroke)
+			for _, of := range []struct {
+				what string
+				made *int
+				want bool
+			}{{"a count", &made, tc.overMade}, {"a correction", nil, tc.overCorrected}} {
+				parts, superseded, err := stationlog.SeatPartsAfter(db, seat, cart, stationlog.Ref{Era: stationlog.FirstEra, ID: 1010}, of.made)
+				testutil.MustNoErr(t, err, tc.name)
+				if want := of.want && took.countsAsMade; superseded != want || (!superseded && parts != -4) {
+					t.Errorf("%s of Core's, where the seat took one %s (%s, %s): superseded %t with %d parts since, want superseded %t, else -4",
+						of.what, tc.name, took.kind, took.reason, superseded, parts, want)
+				}
 			}
 		}
 	}
@@ -389,26 +412,5 @@ func TestSeatPartsAfter_ACaptureIsTheBinItNames(t *testing.T) {
 		if superseded || parts != want {
 			t.Errorf("bin %d: %d parts since (superseded %t), want %d", cart, parts, superseded, want)
 		}
-	}
-}
-
-// TestCartPartsAfter_EverySeatsRowsOfTheBin: what the station's rows after a
-// count moved the bin by is every seat's, a consuming line's strokes off it and
-// a producing one's on, and neither the rows before nor another bin's.
-func TestCartPartsAfter_EverySeatsRowsOfTheBin(t *testing.T) {
-	t.Parallel()
-	db := testdb.Open(t)
-	for i, body := range []string{
-		`{"seat":7,"cart":31,"in":{"role":"consume"},"out":{"kind":"charged","charge":9}}`, // the count's own row
-		`{"seat":7,"cart":31,"in":{"role":"consume"},"out":{"kind":"charged","charge":4}}`,
-		`{"seat":8,"cart":31,"in":{"role":"produce"},"out":{"kind":"charged","charge":1}}`,
-		`{"seat":8,"cart":32,"in":{"role":"consume"},"out":{"kind":"charged","charge":5}}`,
-	} {
-		put(t, db, stationlog.FirstEra, int64(1000+i), string(stationlog.KindDraw), body)
-	}
-	parts, err := stationlog.CartPartsAfter(db, 31, stationlog.Ref{Era: stationlog.FirstEra, ID: 1000})
-	testutil.MustNoErr(t, err, "the bin's rows")
-	if parts != -3 {
-		t.Errorf("%d parts since, want -3: 4 used at one seat and 1 made at another", parts)
 	}
 }

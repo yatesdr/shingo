@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -25,10 +26,13 @@ import (
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/engine"
+	"shingoedge/internal/askbridge"
 	"shingoedge/internal/testdb"
+	"shingoedge/logship"
 	"shingoedge/messaging"
 	"shingoedge/store"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 	"shingoedge/store/stations"
 	"shingoedge/uop"
 )
@@ -58,6 +62,8 @@ type buttonRow struct {
 	answering, silent, restarted, refused, refusedLate buttonCell
 	// changed is left out by a button that names no bin.
 	changed buttonCell
+	// failed is left out by a button that asks Core nothing (inEachState).
+	failed buttonCell
 }
 
 // buttonCell is what a person sees of one button in one state.
@@ -76,6 +82,7 @@ type buttonState struct {
 	answers bool // Core answers the button's message while the tap waits
 	refuses bool // Core says no to it, in the tap's wait or after it
 	reload  bool // the bin's load ends between the draw and the tap
+	fails   bool // Core could not read what the button's ask is about, and says so
 	cell    func(*buttonRow) buttonCell
 }
 
@@ -86,10 +93,12 @@ var buttonStates = []buttonState{
 	{name: "refused", current: true, answers: true, refuses: true, cell: func(b *buttonRow) buttonCell { return b.refused }},
 	{name: "refused late", current: true, refuses: true, cell: func(b *buttonRow) buttonCell { return b.refusedLate }},
 	{name: "changed since it was drawn", current: true, answers: true, reload: true, cell: func(b *buttonRow) buttonCell { return b.changed }},
+	{name: "Core could not", current: true, answers: true, fails: true, cell: func(b *buttonRow) buttonCell { return b.failed }},
 }
 
 // coresNo is the sentence of every refusal Core sends in the table, but for a
-// press that names a load that has ended, which is refused with coresChanged.
+// press that names a load or a hold that has ended, which is refused with
+// coresChanged.
 const (
 	coresNo      = "Core's reason"
 	coresChanged = "the bin changed since you looked"
@@ -107,7 +116,7 @@ func (b buttonRow) inEachState(t *testing.T, run cellsRun) {
 	t.Helper()
 	screen := newButtonScreen(t)
 	for _, s := range buttonStates {
-		if s.reload && b.changed == (buttonCell{}) {
+		if s.reload && b.changed == (buttonCell{}) || s.fails && !slices.Contains(protocol.AskKinds(), b.core) {
 			continue
 		}
 		t.Run(s.name, func(t *testing.T) {
@@ -145,7 +154,7 @@ func (b buttonRow) pressedIn(t *testing.T, screen *buttonScreen, s buttonState) 
 	if s.reload {
 		r.reloads()
 	}
-	r.hearing, r.answers, r.refuses, r.heard = s.answers || s.refuses, s.answers, s.refuses, false
+	r.hearing, r.answers, r.refuses, r.fails, r.heard = s.answers || s.refuses, s.answers, s.refuses, s.fails, false
 	got.answer = r.presses()
 	if r.hearing {
 		r.answers = true
@@ -201,6 +210,7 @@ type buttonRig struct {
 	hearing  bool // Core takes what the station sends
 	answers  bool // and the button's own message with it, or leaves that one for later
 	refuses  bool // and says no to it
+	fails    bool // or that it could not
 	heard    bool // Core has had it
 	mu       sync.Mutex
 	versions map[string]int64 // Core's version of each order
@@ -253,6 +263,7 @@ func (r *buttonRig) starts() {
 	cfg.StationUID, cfg.WarLink.Enabled = "syn.edge", false
 	r.eng = engine.New(engine.Config{AppConfig: cfg, DB: r.db, LogFunc: r.t.Logf, AskClock: r})
 	r.eng.SetInventoryDeltaSink(uop.New(r.db, "syn.edge", r.db, r.db))
+	r.eng.SetStationLogShipper(logship.New(r.db.DB, func([]byte) error { return nil }, "syn.edge"))
 	r.eng.Start()
 	r.t.Cleanup(r.eng.Stop)
 	dbg, err := debuglog.New(64, nil)
@@ -297,31 +308,42 @@ func (r *buttonRig) hears(current bool) {
 }
 
 // reloads is the button's bin emptied and loaded again elsewhere, and the station
-// told: the bin that was drawn, on its next load.
+// told: the bin that was drawn, on its next load, and on a later hold where it is
+// held.
 func (r *buttonRig) reloads() {
 	r.t.Helper()
-	r.b.bins = slices.Clone(r.b.bins)
+	r.b.bins, r.b.held = slices.Clone(r.b.bins), slices.Clone(r.b.held)
+	pressed := func(bin int64) bool { return fmt.Sprint(bin) == fmt.Sprint(r.b.body["bin_id"]) }
 	for i := range r.b.bins {
-		if r.b.bins[i].Node == r.b.at {
+		if pressed(r.b.bins[i].BinID) {
 			r.b.bins[i].Epoch++
+		}
+	}
+	for i := range r.b.held {
+		if h := &r.b.held[i]; pressed(h.BinID) {
+			later := h.HoldAt.Add(time.Hour)
+			h.Epoch, h.HoldAt = h.Epoch+1, &later
 		}
 	}
 	r.hears(true)
 }
 
-// endedLoad is whether an ask names a load of the bin at the button's node that
-// has ended.
-func (r *buttonRig) endedLoad(ask *protocol.EdgeAsk) bool {
+// ended is whether a message names a load of the button's bin that has ended, or a
+// hold on it that has.
+func (r *buttonRig) ended(m coreMail) bool {
 	var named struct {
-		BinID int64 `json:"bin_id"`
-		Epoch int64 `json:"epoch"`
+		BinID  int64      `json:"bin_id"`
+		Epoch  int64      `json:"epoch"`
+		HoldAt *time.Time `json:"hold_at"`
 	}
-	if err := json.Unmarshal(ask.Body, &named); err != nil {
-		r.t.Errorf("the bin an ask names: %v", err)
+	if err := json.Unmarshal(m.body, &named); err != nil {
+		r.t.Errorf("the bin a message names: %v", err)
 	}
-	return named.Epoch != 0 && !slices.ContainsFunc(r.b.bins, func(b protocol.NodeBinsRow) bool {
-		return b.BinID == named.BinID && b.Epoch == named.Epoch
+	load := slices.ContainsFunc(r.b.bins, func(b protocol.NodeBinsRow) bool { return b.BinID == named.BinID && b.Epoch == named.Epoch })
+	hold := named.HoldAt == nil || slices.ContainsFunc(r.b.held, func(h protocol.ContainmentBin) bool {
+		return h.BinID == named.BinID && h.HoldAt.Equal(*named.HoldAt)
 	})
+	return named.Epoch != 0 && !(load && hold)
 }
 
 // hearsBins is the bins copy, for the list of nodes the station watches, and the
@@ -353,7 +375,7 @@ func (r *buttonRig) hearsBins(current bool) {
 		if current {
 			confirms = r.eng.FeedDigests()
 		}
-		r.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: confirms, Asks: protocol.AskKinds(), KeepPresses: true})
+		r.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: confirms, Asks: protocol.AskKinds(), Acts: lbcActs, KeepPresses: true})
 		var ok bool
 		if ok, why = r.eng.BinsActable(); ok == current {
 			return
@@ -374,14 +396,25 @@ func (r *buttonRig) After(time.Duration) <-chan time.Time {
 	return over
 }
 
-// coreSays takes what is on the outbox and says yes to all of it, and no to the
-// button's own message where the state is a refusal, until nothing is left that
-// it answers.
+// coreSays takes the presses that wait in the station's log and what is on its outbox,
+// and says yes to all of it, and no to the button's own message where the state is a
+// refusal, until nothing is left that it answers.
 func (r *buttonRig) coreSays() {
 	for {
 		var took []coreMail
 		r.mu.Lock()
-		rows, err := r.db.ListPendingOutbox(100)
+		acts, err := stationlog.ReadActs(r.db.DB)
+		for _, act := range acts {
+			mail := coreMail{reply: &protocol.Envelope{Type: protocol.TypeData, CorID: act.Act}, kind: act.Kind,
+				ask: &protocol.EdgeAsk{Kind: act.Kind, Body: act.Ask}, act: &act, body: act.Ask, own: act.Kind == r.b.core}
+			if act.Answer != nil || (mail.own && !r.answers) {
+				continue
+			}
+			r.heard = r.heard || mail.own
+			took = append(took, mail)
+		}
+		rows, unread := r.db.ListPendingOutbox(100)
+		err = cmp.Or(err, unread)
 		for _, row := range rows {
 			mail := r.reads(row.Payload)
 			if mail.own && !r.answers {
@@ -408,13 +441,16 @@ func (r *buttonRig) coreSays() {
 	}
 }
 
-// coreMail is one message as Core reads it: an ask, or an order's, and whether it
-// is the one the row's button sends.
+// coreMail is one message as Core reads it: an ask, a press of the station's log (act)
+// as the ask that says the same, or an order's, and whether it is the one the row's
+// button sends.
 type coreMail struct {
 	reply *protocol.Envelope
 	kind  string
 	ask   *protocol.EdgeAsk
+	act   *stationlog.Act
 	order string
+	body  json.RawMessage // the ask's or the order's
 	own   bool
 }
 
@@ -423,12 +459,12 @@ func (r *buttonRig) reads(raw []byte) coreMail {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		r.t.Errorf("an envelope Core cannot read: %v", err)
 	}
-	m := coreMail{reply: &protocol.Envelope{Type: protocol.TypeData, CorID: env.ID}, kind: env.Type}
+	m := coreMail{reply: &protocol.Envelope{Type: protocol.TypeData, CorID: env.ID}, kind: env.Type, body: env.Payload}
 	if env.Type == protocol.TypeData {
 		var data protocol.Data
 		var ask protocol.EdgeAsk
 		if json.Unmarshal(env.Payload, &data) == nil && data.Subject == protocol.SubjectEdgeAsk && json.Unmarshal(data.Body, &ask) == nil {
-			m.ask, m.kind = &ask, ask.Kind
+			m.ask, m.kind, m.body = &ask, ask.Kind, ask.Body
 		}
 	} else {
 		var order struct {
@@ -451,7 +487,9 @@ func (r *buttonRig) coreAnswers(m coreMail) {
 	switch {
 	case m.own && r.refuses:
 		a = &protocol.EdgeAnswer{Kind: m.kind, Status: protocol.AnswerRefused, Sentence: coresNo}
-	case m.own && r.b.changed != (buttonCell{}) && r.endedLoad(m.ask):
+	case m.own && r.fails:
+		a = &protocol.EdgeAnswer{Kind: m.kind, Status: protocol.AnswerFailed, Sentence: r.couldNot(m.kind)}
+	case m.own && r.b.changed != (buttonCell{}) && r.ended(m):
 		a = &protocol.EdgeAnswer{Kind: m.kind, Status: protocol.AnswerRefused, Sentence: coresChanged}
 	case m.own:
 		if r.b.does != nil {
@@ -475,7 +513,22 @@ func (r *buttonRig) coreAnswers(m coreMail) {
 		}
 		a.Body = r.body(points)
 	}
+	if m.act != nil {
+		askbridge.OfAct(a, m.act.Act, m.act.Ref.Era, m.act.Ref.ID)
+	}
 	r.eng.HandleEdgeAnswer(m.reply, a)
+}
+
+// couldNot is what Core's door for the ask kind says where its first read fails,
+// as shared/testdata/door-faults.json has it: Core's doors are held to the same.
+func (r *buttonRig) couldNot(kind string) string {
+	const file = "shared/testdata/door-faults.json"
+	raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(file)))
+	says := map[string]string{}
+	if err = cmp.Or(err, json.Unmarshal(raw, &says)); err != nil || says[kind] == "" {
+		r.t.Errorf("%s has no sentence for %s: %v", file, kind, err)
+	}
+	return strings.ReplaceAll(says[kind], "{node}", r.b.at)
 }
 
 // body is what Core puts in an answer, encoded.
@@ -496,6 +549,8 @@ func (r *buttonRig) coreAnswersOrder(m coreMail) {
 	case m.own && r.refuses:
 		code := map[string]string{protocol.TypeOrderRelease: "invalid_state", protocol.TypeOrderCancel: protocol.CancelRefusedSetDown}[m.kind]
 		core.HandleOrderError(m.reply, &protocol.OrderError{OrderUUID: m.order, ErrorCode: cmp.Or(code, "refused"), Detail: coresNo})
+	case m.own && r.b.changed != (buttonCell{}) && r.ended(m):
+		core.HandleOrderError(m.reply, &protocol.OrderError{OrderUUID: m.order, ErrorCode: "refused", Detail: coresChanged})
 	case m.kind == protocol.TypeOrderRequest || m.kind == protocol.TypeComplexOrderRequest:
 		core.HandleOrderAck(m.reply, &protocol.OrderAck{OrderUUID: m.order, ShingoOrderID: 1})
 		r.coreMoves(m.order, protocol.StatusQueued)

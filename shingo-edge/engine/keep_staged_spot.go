@@ -83,7 +83,12 @@ func isRetrieve(t protocol.OrderType) bool {
 // line the bin its REQUEST looks for (binComing).
 // PIN: TestWorksTheCell_ATakeHomeOffTheSpotDoesNot
 func worksTheCell(o *domain.Order, c *processes.NodeClaim) bool {
-	return orderWorksTheCell(o) && !comingToAnotherPosition(o, c) && !isSpotReturn(o, c)
+	return orderWorksTheCell(o) && isForTheLine(o, c)
+}
+
+// isForTheLine is worksTheCell for an order whatever its state, a refused one too.
+func isForTheLine(o *domain.Order, c *processes.NodeClaim) bool {
+	return !comingToAnotherPosition(o, c) && !isSpotReturn(o, c)
 }
 
 // comingToAnotherPosition reports whether o is a carrier coming to one of the

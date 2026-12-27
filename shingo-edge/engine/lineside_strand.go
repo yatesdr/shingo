@@ -76,17 +76,16 @@ func (e *Engine) strandLinesidePiles(proc *processes.Process, styleID *int64) er
 	return nil
 }
 
-// flipActiveStyle is the active-style flip: db.SetActiveStyle and the
-// reporting point's sync, then, when the style changed, strandLinesidePiles
-// (piles, departing holds and claim pointers in one transaction) and the
-// process's plant.claims publish, so Core's mirror marks the new running style
-// within one message. Re-setting the running style is no flip. The admin
-// switch (admin_style_switch.go) and the changeover's completeCutover route
-// here. The sync sits before the same-style return, so a new process's first
-// style gets its point and a retry still syncs; its error is returned (a point
-// left on the old style charges the ticks to nobody). Strand and publish
+// flipActiveStyle is the active-style flip: db.SetActiveStyle, the one write
+// that says what the line's strokes count under, then, when the style changed,
+// strandLinesidePiles (piles, departing holds and claim pointers in one
+// transaction) and the process's plant.claims publish, so Core's mirror marks
+// the new running style within one message. Re-setting the running style is no
+// flip. The admin switch (admin_style_switch.go) and the changeover's
+// completeCutover route here. A process given a style where it had none starts
+// to count, so its counter's tag is published. Publishing, strand and publish
 // failures are logged: the style is set, and the snapshot backs the publish.
-// PIN: TestFlip_AdminSwitchCreatesThePointInTheEngine, TestFlip_SyncsThePointInsideTheVerb
+// PIN: TestFlip_AStrokeAfterTheFlipIsTheIncomingStyles, TestFlip_AFirstStyleStartsTheCount
 func (e *Engine) flipActiveStyle(processID int64, styleID *int64) error {
 	proc, err := e.db.GetProcess(processID)
 	if err != nil {
@@ -95,11 +94,11 @@ func (e *Engine) flipActiveStyle(processID int64, styleID *int64) error {
 	if err := e.db.SetActiveStyle(processID, styleID); err != nil {
 		return err
 	}
-	if err := e.syncPrimaryPoint(processID, proc.CounterPLCName, proc.CounterTagName); err != nil {
-		return fmt.Errorf("sync reporting point for process %d: %w", processID, err)
-	}
 	if sameStyle(proc.ActiveStyleID, styleID) {
 		return nil
+	}
+	if proc.ActiveStyleID == nil {
+		e.publishCounter(processID)
 	}
 	if err := e.strandLinesidePiles(proc, styleID); err != nil {
 		log.Printf("lineside: style flip on process %d: %v", processID, err)

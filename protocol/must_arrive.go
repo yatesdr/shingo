@@ -31,8 +31,7 @@ const (
 
 // MustArrive is one message that must not be lost.
 type MustArrive struct {
-	// Name is the data subject, or the envelope type when Type is set, or the
-	// Edge's outbox key of a press (OutboxPress).
+	// Name is the data subject, or the envelope type when Type is set.
 	Name string
 	// Type marks an envelope type rather than a data subject. An envelope
 	// type's outbox row is keyed by the bare type on either side.
@@ -88,7 +87,7 @@ var mustArrive = []MustArrive{
 	// reports. A late copy cannot walk a carrier's epoch backward: the Edge
 	// store's epochAssignOnBind moves a bound carrier's stamp forward, and a
 	// bind into an empty slot refuses the carrier that last left it at an older
-	// stamp (BindEmptySlotUnlessDeparted). A late UOPAdjustment's count is safe
+	// stamp (processes.OntoEmpty). A late UOPAdjustment's count is safe
 	// when it names its row of the station's log, as this Core's copy to that
 	// station does (the Edge rebases it by its seat's rows since:
 	// Engine.countAtRow); one naming none is written as stated.
@@ -131,17 +130,7 @@ var mustArrive = []MustArrive{
 		Lost: "a seat left empty while a carrier stands on it, and every tick there held",
 		Late: "the bind refuses a landing not newer than the seat's placed_seq",
 	},
-	// The ask pair (ask.go): a question keeps AskTTL; a press and an answer never
-	// expire. A press has no subject of its own on the wire: the row is its key
-	// on the Edge's outbox, and it goes only to a Core whose ack says its doors
-	// check a late one (EdgeHeartbeatAck.KeepPresses).
-	// PIN: TestWindowPressDoors_ACopyThatLandsAnHourLate, TestQualityHoldDoor_ACopyThatLandsAnHourLate
-	// PIN: TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate, TestClearHomeDoor_ACopyThatLandsAnHourLate
-	{
-		Name: OutboxPress, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
-		Lost: "a person loaded, emptied, counted or sent a bin, took its hold off or asked for one, and Core never hears of it",
-		Late: "Core refuses one that names a load that has ended (its epoch) or a hold put on again since, orders nothing for a request a carrier ordered since answers, and answers a second copy with the first answer",
-	},
+	// The ask pair (ask.go): an ask expires after AskTTL, its answer never.
 	{
 		Name: SubjectEdgeAnswer, Sender: SentByCoreReply, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "the asking Edge's table and seat stay wrong until something else heals them",

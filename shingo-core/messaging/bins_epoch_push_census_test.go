@@ -37,7 +37,9 @@ import (
 // nothing (store/audit TestEveryBumpIsBumpEpochRaws).
 var bumpSites = map[string]int{
 	"service:BinManifestService.ClearForReuseAtTx":      1,
-	"service:BinManifestService.writeProductionTx":      1,
+	"service:BinManifestService.ClearForReuseResolved":  1,
+	"service:BinManifestService.recordProduced":         1,
+	"service:BinManifestService.setForProductionTx":     1,
 	"service:BinManifestService.clearAndClaimTx":        1,
 	"service:BinManifestService.syncUOPAndClaimTx":      1,
 	"service:BinManifestService.syncOrClearForReleased": 2, // released-empty and released-partial, unfenced only
@@ -56,10 +58,8 @@ type censusNode struct {
 var bumpPushCensus = map[string]censusNode{
 	// Clear for reuse.
 	"service:BinManifestService.ClearForReuseAtTx": {callers: []string{
-		"service:BinManifestService.ClearForReuseTx", "service:BinManifestService.ClearForReuseResolved",
-		"engine:Engine.issueClear", "uop:InventoryDeltaService.clearCaptured"}},
-	"service:BinManifestService.ClearForReuseTx": {callers: []string{"service:BinManifestService.ReplaceAtLine"}},
-	"uop:InventoryDeltaService.clearCaptured":    {callers: []string{"uop:InventoryDeltaService.CountedTx"}},
+		"service:BinManifestService.ReplaceAtLine", "uop:InventoryDeltaService.clearCaptured"}},
+	"uop:InventoryDeltaService.clearCaptured": {callers: []string{"uop:InventoryDeltaService.CountedTx"}},
 	// The count from a station's log clears a capture's cart in the page's
 	// transaction (the page's Effects, a carry's or a draw's); its push is the
 	// page caller's, after the commit, for each change marked
@@ -77,16 +77,12 @@ var bumpPushCensus = map[string]censusNode{
 	"store:DB.ApplyLogPage":                            {callers: []string{"messaging:CoreDataService.HandleLogPage"}},
 	"messaging:CoreDataService.HandleLogPage":          {push: pushBinsChanged, via: "messaging:CoreDataService.emitCounted"},
 	"engine:Engine.ClearForReuseStampAndBookDeparture": {push: pushBinsChanged},
-	"engine:Engine.issueClear":                         {callers: []string{"engine:Engine.clearLoaderHomeLocked"}},
-	"engine:Engine.clearLoaderHomeLocked":              {push: pushBinsChanged},
 	"service:BinManifestService.ClearForReuseResolved": {callers: []string{
 		"engine:Engine.ClearForReuseStampAndBookDeparture", "engine:Engine.ClearOnPage"}},
 	"engine:Engine.ClearOnPage": {callers: []string{"www:Handlers.binClear"}},
 	"www:Handlers.binClear":     {push: pushBinUpdated, via: "www:Handlers.emitBinUpdate"},
 
 	// Contents written: the Edge's LOAD, the admin Load Payload, an ingest.
-	"service:BinManifestService.writeProductionTx": {callers: []string{
-		"service:BinManifestService.recordProduced", "service:BinManifestService.setForProductionTx"}},
 	// The LOAD that replaces a tote: its clear and its load, one transaction.
 	"service:BinManifestService.ReplaceAtLine": {push: pushBinsChanged, via: "service:BinManifestService.recordAtLine"},
 	"service:BinManifestService.recordProduced": {callers: []string{

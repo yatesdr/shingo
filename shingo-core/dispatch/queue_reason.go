@@ -341,6 +341,18 @@ func LockedCartWait(cart *bins.Bin) QueueParams {
 	return QueueParams{Say: fmt.Sprintf("Bin %s is locked at %s: it goes when it is unlocked", cart.Label, cart.NodeName)}
 }
 
+// PressWait is the wait of a cart's trip out that a press on the cart holds
+// (CausePressWaits): a LOAD, given up by Core or still to be done, or another.
+func PressWait(cart string, load, gaveUp bool) QueueParams {
+	switch {
+	case gaveUp:
+		return QueueParams{Say: fmt.Sprintf("Core could not load bin %s: press LOAD again", cart)}
+	case load:
+		return QueueParams{Say: fmt.Sprintf("Bin %s goes once Core has done its LOAD", cart)}
+	}
+	return QueueParams{Say: fmt.Sprintf("Bin %s goes once Core has done the press on it", cart)}
+}
+
 // tableSentence is a lift (or set-down) held for the robot's jack table.
 func tableSentence(p QueueParams) string {
 	switch {

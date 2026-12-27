@@ -62,7 +62,7 @@ func (q *afterQueue) later(fn func()) {
 // run serves the queue until stop closes. The work in hand then finishes
 // (Engine.Stop joins it) and work still queued is dropped; the engine is going
 // down. Five kinds are handed here (every later call: wiring.go,
-// wiring_lane_gate.go, ThresholdMonitor.evaluateAfter and
+// wiring_lane_gate.go, Engine.caughtUp, ThresholdMonitor.evaluateAfter and
 // Engine.returnSetDownBins); what the next engine does about each:
 //   - a resumed parent's acquire (resumeAcquire): the parent is left
 //     `pending`, which the restart's own write has told its station; the boot

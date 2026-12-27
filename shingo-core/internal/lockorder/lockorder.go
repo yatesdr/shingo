@@ -39,6 +39,7 @@ type (
 	MessagingClient struct{}
 	MessagingFeeds  struct{}
 	MessagingBins   struct{}
+	Acts            struct{}
 	RDSClient       struct{}
 	RDSPoller       struct{}
 	SeerScene       struct{}
@@ -108,6 +109,7 @@ func (CarrierNodes) Rank() int { return 45 }
 func (MessagingClient) Rank() int { return 100 }
 func (MessagingFeeds) Rank() int  { return 101 }
 func (MessagingBins) Rank() int   { return 105 }
+func (Acts) Rank() int            { return 106 }
 func (RDSClient) Rank() int       { return 102 }
 func (RDSPoller) Rank() int       { return 103 }
 func (SeerScene) Rank() int       { return 104 }
@@ -176,6 +178,7 @@ func (CarrierNodes) Name() string { return "engine.carrierNodesMu" }
 func (MessagingClient) Name() string { return "messaging.Client.mu" }
 func (MessagingFeeds) Name() string  { return "messaging.feeds.mu" }
 func (MessagingBins) Name() string   { return "messaging.binsFeed.mu" }
+func (Acts) Name() string            { return "acts.Runner.mu" }
 func (RDSClient) Name() string       { return "rds.Client.mu" }
 func (RDSPoller) Name() string       { return "rds.Poller.mu" }
 func (SeerScene) Name() string       { return "seerrds.sceneMu" }

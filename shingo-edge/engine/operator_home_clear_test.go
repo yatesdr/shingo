@@ -170,12 +170,11 @@ func TestClearLoaderHome_ARefusalRedrawsTheHomeFromCoresRow(t *testing.T) {
 }
 
 // TestHomeClear_IsKeptUntilCoreAnswers: a home's clear pressed while Core is
-// silent goes with no expiry, naming the bin and the load the tile showed, and
-// the tile says it waits; pressed again once it has left, it is not taken.
-// Core's answer does here what it does for a tap that waits, before a restart
-// and after one: the seat takes the zero whenever Core made it, on a refusal
-// past it too, and the tile shows a refusal. A seat that has moved on to a later
-// load takes nothing.
+// silent is a row of the log, naming the bin and the load the tile showed, and the
+// tile says it waits; pressed again it is the same press. Core's answer does here what
+// it does for a tap that waits, before a restart and after one: the seat takes the
+// zero, and the tile shows a refusal. A seat that has moved on to a later load takes
+// nothing.
 func TestHomeClear_IsKeptUntilCoreAnswers(t *testing.T) {
 	t.Parallel()
 	zeroed := protocol.ClearHomeResponse{Status: "ok", Arm: protocol.ClearArmSpot, BinID: 41, DeltaEpoch: 7}
@@ -185,16 +184,13 @@ func TestHomeClear_IsKeptUntilCoreAnswers(t *testing.T) {
 		body     protocol.ClearHomeResponse
 		sentence string
 		later    bool // the home was loaded again before the answer came
-		says     string
 		uop      int
 		epoch    int64
 	}{
 		{name: "yes", status: http.StatusOK, body: zeroed, uop: 0, epoch: 7},
 		{name: "yes, and loaded since", status: http.StatusOK, body: zeroed, later: true, uop: 20, epoch: 9},
 		{name: "no", status: http.StatusConflict, body: protocol.ClearHomeResponse{Status: "error"}, sentence: "the bin changed",
-			says: "BIN OFF HOME refused: the bin changed", uop: 12, epoch: 3},
-		{name: "no, past the zero", status: http.StatusInternalServerError, body: protocol.ClearHomeResponse{Status: "error", BinID: 41, DeltaEpoch: 7},
-			sentence: "the clear could not choose", says: "BIN OFF HOME refused: the clear could not choose", uop: 0, epoch: 7},
+			uop: 12, epoch: 3},
 	} {
 		for _, restart := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, restarted %v", c.name, restart), func(t *testing.T) {
@@ -203,18 +199,16 @@ func TestHomeClear_IsKeptUntilCoreAnswers(t *testing.T) {
 
 				_, err := eng.ClearLoaderHome(home, drawn(eng, home))
 				s := onePressOut(t, eng)
-				waits := domain.PressWaits("BIN OFF HOME", s.env.Timestamp)
+				waits := domain.PressWaits("BRING PARTIAL HOME", s.env.Timestamp)
 				var out *PressOut
 				if !errors.Is(err, ErrAskPending) || !errors.As(err, &out) || err.Error() != waits || tileSays(eng, "HC-HOME") != waits {
 					t.Fatalf("pressed = %v and the tile says %q, want %q in both", err, tileSays(eng, "HC-HOME"), waits)
 				}
-				if s.key != protocol.OutboxPress || !s.env.ExpiresAt.IsZero() || s.BinID != 41 || s.Epoch != 3 {
-					t.Errorf("sent under %s, expiring %v, naming bin %d load %d; want %s, never, bin 41 load 3",
-						s.key, s.env.ExpiresAt, s.BinID, s.Epoch, protocol.OutboxPress)
+				if s.key != inLog || s.BinID != 41 || s.Epoch != 3 {
+					t.Errorf("it is an %s naming bin %d load %d; want a row of the log, bin 41 load 3", s.key, s.BinID, s.Epoch)
 				}
-				testutil.MustNoErr(t, eng.db.AckOutbox(s.id), "it left the station")
-				if _, err := eng.ClearLoaderHome(home, drawn(eng, home)); !errors.As(err, &out) || out.Sent || err.Error() != waits {
-					t.Errorf("pressed again = %v, want it not taken: %q", err, waits)
+				if _, err := eng.ClearLoaderHome(home, drawn(eng, home)); !errors.As(err, &out) || err.Error() != waits || len(pressesOut(t, eng)) != 1 {
+					t.Errorf("pressed again = %v with %d waiting, want it to be the first: %q", err, len(pressesOut(t, eng)), waits)
 				}
 				if c.later {
 					bin := int64(41)
@@ -224,7 +218,7 @@ func TestHomeClear_IsKeptUntilCoreAnswers(t *testing.T) {
 					db := eng.db
 					eng = testEngine(t, db)
 					eng.SetInventoryDeltaSink(uop.New(db, "test.station", db, db))
-					eng.adoptPresses()
+					adoptActs(eng)
 					if got := tileSays(eng, "HC-HOME"); got != waits {
 						t.Errorf("after the restart the tile says %q, want %q", got, waits)
 					}
@@ -234,9 +228,13 @@ func TestHomeClear_IsKeptUntilCoreAnswers(t *testing.T) {
 
 				rt, err := eng.db.GetProcessNodeRuntime(home)
 				testutil.MustNoErr(t, err, "the seat")
-				if got := tileSays(eng, "HC-HOME"); got != c.says || rt.RemainingUOPCached != c.uop || rt.ActiveBinEpoch != c.epoch || len(pressesOut(t, eng)) != 0 {
+				says := ""
+				if c.sentence != "" {
+					says = refusedSays(s, "BRING PARTIAL HOME", "41", c.sentence)
+				}
+				if got := tileSays(eng, "HC-HOME"); got != says || rt.RemainingUOPCached != c.uop || rt.ActiveBinEpoch != c.epoch || len(pressesOut(t, eng)) != 0 {
 					t.Errorf("answered, the tile says %q, the seat holds %d of load %d and %d presses are out; want %q, %d, %d and none",
-						got, rt.RemainingUOPCached, rt.ActiveBinEpoch, len(pressesOut(t, eng)), c.says, c.uop, c.epoch)
+						got, rt.RemainingUOPCached, rt.ActiveBinEpoch, len(pressesOut(t, eng)), says, c.uop, c.epoch)
 				}
 			})
 		}
@@ -244,7 +242,7 @@ func TestHomeClear_IsKeptUntilCoreAnswers(t *testing.T) {
 }
 
 // homeAtASilentCore is a home whose tile shows bin 41 under its third load, 12
-// parts on it, at a Core that keeps presses (or not) and answers none.
+// parts on it, at a Core that takes presses from the log (or not) and answers none.
 func homeAtASilentCore(t *testing.T, keeps bool) (*Engine, int64) {
 	t.Helper()
 	db := testEngineDB(t)
@@ -258,12 +256,13 @@ func homeAtASilentCore(t *testing.T, keeps bool) (*Engine, int64) {
 	eng.asks.mu.Lock()
 	eng.asks.waitClock = waitRunOut{clock.Real()}
 	eng.asks.mu.Unlock()
-	coreKeepsPresses(eng, keeps)
+	coreTakesPresses(eng, keeps)
 	return eng, home
 }
 
-// TestHomeClear_AnOlderCoreGetsAQuestion: a Core that says nothing of keeping a
-// press is asked for AskTTL, as before, and the tile says nothing of it.
+// TestHomeClear_AnOlderCoreGetsAQuestion: a Core that takes no press from the log is
+// asked for AskTTL, as before, and the tile says nothing of it. Its refusal past the
+// zero it made has the seat take the zero.
 func TestHomeClear_AnOlderCoreGetsAQuestion(t *testing.T) {
 	t.Parallel()
 	eng, home := homeAtASilentCore(t, false)
@@ -273,5 +272,11 @@ func TestHomeClear_AnOlderCoreGetsAQuestion(t *testing.T) {
 	if !errors.Is(err, ErrAskPending) || errors.As(err, &out) || s.key != protocol.SubjectEdgeAsk ||
 		s.env.ExpiresAt.Sub(s.env.Timestamp) != protocol.AskTTL || tileSays(eng, "HC-HOME") != "" {
 		t.Errorf("asked = %v, under %s until %v, and the tile says %q; want a question", err, s.key, s.env.ExpiresAt, tileSays(eng, "HC-HOME"))
+	}
+	answerPress(t, eng, s, http.StatusInternalServerError, protocol.ClearHomeResponse{Status: "error", BinID: 41, DeltaEpoch: 7}, "the clear could not choose")
+	rt, err := eng.db.GetProcessNodeRuntime(home)
+	testutil.MustNoErr(t, err, "the seat")
+	if rt.RemainingUOPCached != 0 || rt.ActiveBinEpoch != 7 {
+		t.Errorf("after a refusal past the zero the seat holds %d of load %d, want 0 of load 7", rt.RemainingUOPCached, rt.ActiveBinEpoch)
 	}
 }

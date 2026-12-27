@@ -2,9 +2,12 @@ package www
 
 import (
 	"testing"
+	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/engine"
 	"shingoedge/store/processes"
 )
 
@@ -86,7 +89,15 @@ func TestEnrichViewContainmentTargets(t *testing.T) {
 			{Node: domain.Node{CoreNodeName: "CONT-1"}, BinState: &domain.NodeBinState{Occupied: true, PayloadCode: "PART-OTHER"}},
 		},
 	}}
+	heldAt := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+	views2[0].Nodes[0].BinState.BinID = 41
+	h.engine.(*stubEngine).containment = &engine.ContainmentState{Destinations: []protocol.ContainmentDestination{
+		{Node: "CONT-1", Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 41, HoldAt: &heldAt}}}}}
 	enrichViewContainmentTargets(h.engine, views2)
+	// The tile names the hold of the bin on it, which its Verify Good ends.
+	if got := views2[0].Nodes[0].ContainmentHoldAt; got == nil || !got.Equal(heldAt) || views2[0].Nodes[1].ContainmentHoldAt != nil {
+		t.Errorf("the tiles say their bins were held at %v and %v, want %v and none", got, views2[0].Nodes[1].ContainmentHoldAt, heldAt)
+	}
 	if got := views2[0].Nodes[0].ContainmentReleaseTarget; got != "ULN-1" {
 		t.Errorf("PART-S bin stamped %q, want ULN-1 (the payload's own producer's outbound)", got)
 	}

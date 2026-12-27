@@ -123,7 +123,7 @@ func TestPinNoCart_AStrokePastZeroAndTheReleaseRecordsIt(t *testing.T) {
 		t.Errorf("charged to the bin %d, want -1", got)
 	}
 	wire := &protocol.UOPDisposition{Kind: protocol.DispositionReleasePartial}
-	sent := eng.declareReleaseCount(node, runtimeOf(t, eng, nodeID), binID, 0, ReleaseDisposition{Mode: DispositionSendPartialBack}, wire)
+	sent := eng.declareReleaseCount(0, node, runtimeOf(t, eng, nodeID), binID, 0, ReleaseDisposition{Mode: DispositionSendPartialBack}, wire)
 	rt := runtimeOf(t, eng, nodeID)
 	if rt.RemainingUOPCached != -1 {
 		t.Errorf("after the release: seat %d, want -1 (the release records what the cart reads)", rt.RemainingUOPCached)
@@ -228,7 +228,7 @@ func TestConsumeStroke_AnotherPartsCartKeepsItsRecord(t *testing.T) {
 	t.Parallel()
 	for _, count := range []int{0, 10} {
 		e, db, f := otherPartsPosition(t, protocol.ClaimRoleConsume, "PART-OLD", count)
-		e.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
+		countStrokes(e, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
 		rt, _ := seatAndClaim(t, db, f)
 		if rt.RemainingUOPCached != count || string(rt.LinesidePayloadCode) != "PART-OLD" || !rt.LinesidePayloadKnown ||
 			rt.LinesideSource != string(domain.CarrierFromLanding) {

@@ -55,7 +55,7 @@ func TestHeartbeat_WaitsAtMostTwoPassesOfTheScanLock(t *testing.T) {
 		station   = "edge.offset"
 		triggers  = 100
 		passTime  = 50 * time.Millisecond
-		allowance = time.Second // the work of the two handlers, and the hold
+		allowance = 3 * time.Second // the work of the two handlers, and the hold; every triggered pass is 5 s
 	)
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)

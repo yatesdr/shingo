@@ -140,9 +140,7 @@ var neverDeadLetterWant = map[string]string{
 	"data.transit.bin_picked_up":      "Core (bin service, the lift)",
 	"data.transit.bin_landed":         "Core (bin service, the landing)",
 	"data.reply.edge.answer":          "Core (core handler, the ask's answer)",
-	// A lost press is a bin a person loaded or emptied that Core never hears of.
-	"edge.ask.press": "Edge (the ask book, a press kept until Core answers)",
-	"order.update":   "Core (the status tell, queueTellTx)",
+	"order.update":                    "Core (the status tell, queueTellTx)",
 	// A lost refresh leaves the station counting under an ended generation.
 	"data.inventory.bin_epoch_refresh": "Core (uop applier, the epoch repair)",
 	// A lost episode state is missing at Core until the episode next changes.
@@ -163,14 +161,12 @@ var neverDeadLetterWant = map[string]string{
 }
 
 // msgTypeUniverse is every spelling a row's msg_type can take for a protocol
-// name, on either side: every subject, envelope type and the Edge's key of a
-// press bare, as "data."+name and as "data.reply."+name. The drainer is asked
-// about each.
+// name, on either side: every subject and envelope type bare, as "data."+name and as
+// "data.reply."+name. The drainer is asked about each.
 func msgTypeUniverse() []string {
 	seen := map[string]bool{}
 	var out []string
 	names := append(append(append([]string{}, protocol.AllSubjects()...), protocol.AllTypes()...), protocol.EphemeralTypes()...)
-	names = append(names, protocol.OutboxPress)
 	for _, n := range names {
 		for _, k := range []string{n, "data." + n, "data.reply." + n} {
 			if !seen[k] {

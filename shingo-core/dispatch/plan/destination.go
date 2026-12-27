@@ -73,7 +73,7 @@ func (p *Planner) StoreDrop(group *nodes.Node, payloadCode string, stated binres
 func (p *Planner) OverflowDestination(group *nodes.Node, payloadCode string, stated binresolver.BinTypeStatement,
 	asker domain.DigAsker) (string, bool) {
 	defer observe(p.db, "overflow-destination")()
-	dest, why := nodes.OverflowGroupOf(p.db, group)
+	dest, why, _ := nodes.OverflowGroupOf(p.db, group)
 	if dest == nil {
 		if why != "" {
 			p.debug("intake: %s — parking instead", why)

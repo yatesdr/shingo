@@ -9,7 +9,10 @@ package scenarios
 // the bin. By hand: when the messages are carried, and which are lost.
 
 import (
+	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,7 +70,7 @@ var ccPresses = []ccPress{
 		wrote: func(n int) string { return fmt.Sprintf("cycle_count %d>%d", ccHeld, n) },
 		left:  func(n int) int { return n }},
 	// It brings no count: the count goes to Core ahead of it.
-	{name: "LOAD", door: lsoLoad, tap: func(e *edgeengine.Engine, window int64) error {
+	{name: "REPLACE PARTIAL", door: lsoLoad, tap: func(e *edgeengine.Engine, window int64) error {
 		n := int64(ccLoaded)
 		return e.LoadBin(window, drawnAt(e, window), ksrPartA, &n, nil)
 	},
@@ -113,7 +116,7 @@ func newCcRig(t *testing.T, press ccPress, line bool) *ccRig {
 	}
 
 	switch press.name {
-	case "PUSH", "LOAD":
+	case "PUSH", "REPLACE PARTIAL":
 		r.holdLoaded()
 		r.load(ccHeld)
 		// The station holds no copy of the template's lines, so its LOAD names none.
@@ -171,10 +174,8 @@ func (r *ccRig) countedAtCore() {
 // countLeaves presses COUNT and carries it to Core, whose answer waits.
 func (r *ccRig) countLeaves() {
 	r.t.Helper()
-	r.giveUp("the COUNT, its answer held back", r.count, func() bool {
-		r.bus.PumpEdgeOutbox()
-		return r.answersHeld() == 1
-	})
+	r.giveUp("the COUNT, its answer held back", r.count, nil)
+	r.coreDoesIt()
 }
 
 // countIsLost presses COUNT, which leaves the station and never reaches Core.
@@ -189,28 +190,47 @@ func (r *ccRig) countIsLost() {
 		return raw
 	})
 	r.giveUp("the COUNT, lost", r.count, func() bool {
+		mustNil(r.t, r.ship.ShipPending(), "ship the station log")
 		r.bus.PumpEdgeOutbox()
 		return lost
 	})
 	r.bus.RewriteEdgeToCore(nil)
 }
 
-// answersAreLost drops every answer Core holds for the station.
+// answersAreLost drops every answer Core holds for the station, a minute ago: Core
+// sends one again on the first heartbeat from then.
 func (r *ccRig) answersAreLost() {
 	r.t.Helper()
-	_, err := r.core.eng.DB().Exec(`UPDATE outbox SET sent_at = now() WHERE sent_at IS NULL AND msg_type = $1`,
+	db := r.core.eng.DB()
+	_, err := db.Exec(`UPDATE outbox SET sent_at = now() WHERE sent_at IS NULL AND msg_type = $1`,
 		"data.reply."+protocol.SubjectEdgeAnswer)
 	mustNil(r.t, err, "Core's answers lost")
+	_, err = db.Exec(`UPDATE station_acts SET closed_at = closed_at - interval '1 minute' WHERE closed_at IS NOT NULL`)
+	mustNil(r.t, err, "the minute since")
 }
 
-// presses is the press with nothing carried: it goes out and waits, and the
-// tile says it alone.
-func (r *ccRig) presses() {
+// presses is the press with nothing carried: it goes out and waits, and the tile
+// says every press that waits there in the order they were made, each with its
+// time: those ahead, then it. Behind a CLEAR that waits a CLEAR is that one, and
+// a LOAD has no partial left to replace.
+func (r *ccRig) presses(ahead ...string) {
 	r.t.Helper()
 	r.giveUp("the "+r.press.name+" after it", r.tap, nil)
+	waits := append(ahead, r.press.name)
+	if slices.Contains(ahead, "CLEAR") {
+		switch r.press.name {
+		case "CLEAR":
+			waits = ahead
+		case "REPLACE PARTIAL":
+			waits[len(ahead)] = "LOAD"
+		}
+	}
+	const since = ` sent, waiting for Core since \d\d:\d\d`
+	want := regexp.MustCompile("^" + strings.Join(waits, since+"; ") + since + "$")
 	said := r.edge.Engine.LocalNodeBins().Presses
-	if p := said[lsoWindow]; len(said) != 1 || p == nil || !strings.HasPrefix(p.Text, r.press.name+" sent") || p.Refused {
-		r.t.Errorf("the window's tile says %+v, want the %s waiting and nothing else", p, r.press.name)
+	if p := said[lsoWindow]; len(said) != 1 || p == nil || !want.MatchString(p.Text) || p.Refused {
+		r.t.Errorf("the window's tile says %+v, want %s waiting, each with its time, and nothing else", p,
+			strings.Join(waits, ", then "))
 	}
 }
 
@@ -224,6 +244,15 @@ type ccFate struct {
 	of string
 }
 
+// after is press as it goes in f: a PUSH behind a CLEAR finds the bin emptied,
+// which stays on the window, with the link up or down.
+func (f ccFate) after(press ccPress) ccPress {
+	if press.name == "PUSH" && strings.Contains(f.name, "a CLEAR") {
+		press.wrote, press.left, press.stays = ccPresses[0].wrote, ccPresses[0].left, true
+	}
+	return press
+}
+
 var ccFates = []ccFate{
 	{"the count is answered", func(r *ccRig) {
 		mustNil(r.t, r.bus.Asking(r.count), "the COUNT")
@@ -231,16 +260,16 @@ var ccFates = []ccFate{
 	}, ccCounted, "CLEAR"},
 	{"the count had not left", func(r *ccRig) {
 		r.giveUp("the COUNT", r.count, nil)
-		r.presses()
+		r.presses("COUNT")
 	}, ccCounted, ""},
 	{"the count had not left, and the station restarts", func(r *ccRig) {
 		r.giveUp("the COUNT", r.count, nil)
-		r.presses()
+		r.presses("COUNT")
 		r.restarts()
 	}, ccCounted, ""},
 	{"the count is answered late", func(r *ccRig) {
 		r.countLeaves()
-		r.presses()
+		r.presses("COUNT")
 	}, ccCounted, ""},
 	{"the count's answer is lost, and the station restarts", func(r *ccRig) {
 		r.countLeaves()
@@ -250,7 +279,7 @@ var ccFates = []ccFate{
 	}, ccCounted, ""},
 	{"the count is lost on the way", func(r *ccRig) {
 		r.countIsLost()
-		r.presses()
+		r.presses("COUNT")
 	}, ccCounted, "CLEAR"},
 	{"the count is lost on the way, and the station restarts", func(r *ccRig) {
 		r.countIsLost()
@@ -260,41 +289,48 @@ var ccFates = []ccFate{
 	{"the bin was counted at Core since, and the count had not left", func(r *ccRig) {
 		r.giveUp("the COUNT", r.count, nil)
 		r.countedAtCore()
-		r.presses()
+		r.presses("COUNT")
 	}, ccAtCore, "CLEAR"},
 	{"the count is refused, late", func(r *ccRig) {
 		r.giveUp("the COUNT", r.count, nil)
 		r.countedAtCore()
-		for r.answersHeld() == 0 {
-			r.bus.PumpEdgeOutbox()
-		}
-		r.presses()
+		r.coreDoesIt()
+		r.presses("COUNT")
 	}, ccAtCore, "CLEAR"},
 	{"the count had not left, and a CLEAR was pressed between", func(r *ccRig) {
 		r.giveUp("the COUNT", r.count, nil)
 		r.clearsFirst()
-		r.presses()
+		r.presses("COUNT", "CLEAR")
 	}, ccCounted, ""},
+	{"the count and a CLEAR pressed between are answered", func(r *ccRig) {
+		mustNil(r.t, r.bus.Asking(r.count), "the COUNT")
+		mustNil(r.t, r.bus.Asking(r.clear), "a CLEAR before it")
+		var stays *edgeengine.TripError
+		if err := r.bus.Asking(r.tap); !errors.As(err, &stays) {
+			r.t.Errorf("the PUSH of the bin the CLEAR emptied says %v, want why it does not go", err)
+		}
+	}, ccCounted, "PUSH"},
 	{"the count had not left, a CLEAR was pressed between, and the station restarts", func(r *ccRig) {
 		r.giveUp("the COUNT", r.count, nil)
 		r.clearsFirst()
-		r.presses()
+		r.presses("COUNT", "CLEAR")
 		r.restarts()
-	}, ccCounted, "LOAD"},
+	}, ccCounted, "REPLACE PARTIAL"},
 	{"the count is at Core, and a CLEAR that did not leave was pressed between", func(r *ccRig) {
 		r.countLeaves()
 		r.clearsFirst()
-		r.presses()
-	}, ccCounted, "LOAD"},
+		r.presses("COUNT", "CLEAR")
+	}, ccCounted, "REPLACE PARTIAL"},
 }
 
-// clearsFirst is a CLEAR at the window that waits there, for the press to take
-// its place.
+// clearsFirst is a CLEAR at the window that waits there, ahead of the press.
 func (r *ccRig) clearsFirst() {
 	r.t.Helper()
-	r.giveUp("a CLEAR before it", func() error {
-		return r.edge.Engine.ClearBin(r.window, drawnAt(r.edge.Engine, r.window), "", false, nil)
-	}, nil)
+	r.giveUp("a CLEAR before it", r.clear, nil)
+}
+
+func (r *ccRig) clear() error {
+	return r.edge.Engine.ClearBin(r.window, drawnAt(r.edge.Engine, r.window), "", false, nil)
 }
 
 func (r *ccRig) restarts() {
@@ -307,30 +343,36 @@ func (r *ccRig) restarts() {
 // and the count before and after it.
 func (r *ccRig) wrote() string {
 	r.t.Helper()
-	rows, err := r.core.eng.DB().Query(`SELECT op, before_uop, after_uop FROM bin_uop_ledger
-		WHERE bin_id = $1 AND id > $2 AND op <> 'lifted' ORDER BY id`, r.bin.ID, r.mark.ledger)
-	mustNil(r.t, err, "the bin's ledger")
+	return r.wroteSince(r.bin.ID, r.mark)
+}
+
+// wroteSince is wrote of any bin.
+func (c *ksrCell) wroteSince(bin int64, mark ppMark) string {
+	c.t.Helper()
+	rows, err := c.core.eng.DB().Query(`SELECT op, before_uop, after_uop FROM bin_uop_ledger
+		WHERE bin_id = $1 AND id > $2 AND op <> 'lifted' ORDER BY id`, bin, mark.ledger)
+	mustNil(c.t, err, "the bin's ledger")
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var op string
 		var before, after *int
-		mustNil(r.t, rows.Scan(&op, &before, &after), "a row of the bin's ledger")
+		mustNil(c.t, rows.Scan(&op, &before, &after), "a row of the bin's ledger")
 		out = append(out, fmt.Sprintf("%s %v>%v", op, pinIntOrNil(before), pinIntOrNil(after)))
 	}
-	mustNil(r.t, rows.Err(), "the bin's ledger")
+	mustNil(c.t, rows.Err(), "the bin's ledger")
 	return strings.Join(out, ", ")
 }
 
 // TestScenario_CarriedCount_ThePressAfterItTakesItsNumber: a person counts the
-// bin at a window at 25 where Core holds 30, and before Core has answered
-// presses CLEAR, UNLOAD or PUSH. The bin is cleared, or sent on, at 25, and CMS
-// is told 25 left the storeroom, whether the count had left the station or not,
-// was answered late, or lost, and across a restart of the station; so it is with
-// a LOAD that puts a full bin in its place, which the count goes ahead of. A
-// count Core refuses because a person counted the bin there since is refused all
-// the same, and the bin goes at that person's number.
-// cost: 27 leaves, each its own Core, Edge and databases, some with a station
+// bin at a window at 25 where Core holds 30, and before Core has answered presses
+// CLEAR, UNLOAD, PUSH or a LOAD that puts a full bin in its place. The bin goes at
+// 25, and CMS is told so, whether the count had left the station or not, was
+// answered late, or lost, and across a restart of the station. One Core refuses, for
+// a person counted the bin there since, is refused all the same, and the bin goes
+// at that person's number. Each press made is done, in the order made: behind a
+// CLEAR a PUSH leaves the emptied bin, as it does with the link up.
+// cost: 28 leaves, each its own Core, Edge and databases, some with a station
 // restart: the number is the station's and the booking Core's.
 func TestScenario_CarriedCount_ThePressAfterItTakesItsNumber(t *testing.T) {
 	t.Parallel()
@@ -342,7 +384,9 @@ func TestScenario_CarriedCount_ThePressAfterItTakesItsNumber(t *testing.T) {
 			t.Run(press.name+", "+fate.name, func(t *testing.T) {
 				t.Parallel()
 				r := newCcRig(t, press, false)
+				press := fate.after(press)
 				fate.run(r)
+				mustNil(t, r.edge.Heartbeat(), "the station's next heartbeat")
 				r.settle()
 				if got := r.edge.Engine.PendingAsks(); got != 0 {
 					t.Errorf("the station holds %d presses out, want none", got)
@@ -362,7 +406,8 @@ func TestScenario_CarriedCount_ThePressAfterItTakesItsNumber(t *testing.T) {
 					at = lsoWindow
 				}
 				if left := press.left(fate.n); b.UOPRemaining != left || !strings.HasPrefix(r.binAt(b.Label), at) {
-					t.Errorf("want the bin with %d at %s; %s", left, at, r.stands())
+					t.Errorf("want the bin with %d at %s; %s; the window's tile says %+v", left, at, r.stands(),
+						r.edge.Engine.LocalNodeBins().Presses[lsoWindow])
 				}
 				if f, err := corestationlog.Fold(r.core.eng.DB().DB, r.bin.ID); err != nil || f.Count != b.UOPRemaining {
 					t.Errorf("Core holds the bin at %d and folds it to %d (%v)", b.UOPRemaining, f.Count, err)
@@ -378,31 +423,26 @@ func TestScenario_CarriedCount_ThePressAfterItTakesItsNumber(t *testing.T) {
 }
 
 // TestScenario_CarriedCount_StrokesBeforeAPressMoveNothingAfterIt: a line draws
-// from the window's bin while the station is cut off, and CLEAR, LOAD or PUSH
-// reaches Core before the strokes do, with a count of 25 made 3 strokes before it
-// or with none. The strokes stay inside the load the press ended: the cleared bin
-// holds 0, the new load what the LOAD said. A bin sent on takes them along. A CLEAR
-// that brings a count books the bin out at 22, as it stood; one that brings none at
-// Core's number, without the strokes to come. On the ordinary day Core has them.
-// cost: 7 leaves, each its own Core, Edge and databases: the strokes are the
+// from the window's bin before a CLEAR, a LOAD or a PUSH, with a count of 25 made 3
+// strokes before it or with none, and the station's log brings Core all of it in the
+// order it was made. The strokes stay inside the load the press ended: the cleared
+// bin holds 0, the new load what the LOAD said. A bin sent on takes them along. The
+// press books the bin out as it stood: at 25, and behind the count at 22.
+// cost: 5 leaves, each its own Core, Edge and databases: the strokes are the
 // station's and the count Core's.
 func TestScenario_CarriedCount_StrokesBeforeAPressMoveNothingAfterIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		press   ccPress
-		counted bool
-		late    bool // the strokes reach Core after the press
-		booked  int  // what a CLEAR or a LOAD books out, 0 for a PUSH
+		counted bool // the station is cut off: the count and the press wait with the strokes
 		held    int  // what the bin held as it was pressed
 	}{
-		{"CLEAR, Core has the strokes", ccPresses[0], false, false, 25, 25},
-		{"LOAD, Core has the strokes", ccPresses[3], false, false, 25, 25},
-		{"CLEAR, the strokes come after", ccPresses[0], false, true, 30, 25},
-		{"PUSH, the strokes come after", ccPresses[2], false, true, 0, 25},
-		{"LOAD, the strokes come after", ccPresses[3], false, true, 30, 25},
-		{"COUNT and CLEAR, the strokes come after", ccPresses[0], true, true, 22, 22},
-		{"COUNT and PUSH, the strokes come after", ccPresses[2], true, true, 0, 22},
+		{"CLEAR", ccPresses[0], false, 25},
+		{"PUSH", ccPresses[2], false, 25},
+		{"REPLACE PARTIAL", ccPresses[3], false, 25},
+		{"COUNT and CLEAR", ccPresses[0], true, 22},
+		{"COUNT and PUSH", ccPresses[2], true, 22},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -417,23 +457,21 @@ func TestScenario_CarriedCount_StrokesBeforeAPressMoveNothingAfterIt(t *testing.
 				r.giveUp("the COUNT", r.count, nil)
 			}
 			r.uses(3)
-			if c.late {
-				r.presses()
-				r.bus.PumpEdgeOutbox()
+			if c.counted {
+				r.presses("COUNT")
+				if n := strokes(); n != 0 {
+					t.Fatalf("fixture: Core has %d strokes before the %s", n, c.press.name)
+				}
+				r.settle()
 			} else {
 				r.settle()
-			}
-			if n := strokes(); (n == 0) != c.late {
-				t.Fatalf("fixture: Core has %d strokes before the %s", n, c.press.name)
-			}
-			if !c.late {
 				mustNil(t, r.bus.Asking(r.tap), "the "+c.press.name)
 			}
 			if c.press.name != "PUSH" {
-				booked := fmt.Sprintf("%s-%d@%s", ccPart, c.booked, ccRoom)
-				wrote := fmt.Sprintf("clear_for_reuse %d>0", c.booked)
+				booked := fmt.Sprintf("%s-%d@%s", ccPart, c.held, ccRoom)
+				wrote := fmt.Sprintf("clear_for_reuse %d>0", c.held)
 				if c.counted {
-					wrote = "cycle_count 30>25, " + wrote
+					wrote = "cycle_count 28>25, " + wrote // the 2 strokes before the count are ahead of it
 				}
 				if c.press.stays {
 					wrote += ", set_for_production 0>35, manifest_confirmed 35>35"
@@ -453,13 +491,54 @@ func TestScenario_CarriedCount_StrokesBeforeAPressMoveNothingAfterIt(t *testing.
 				at = lsoWindow
 			}
 			if left := c.press.left(c.held); b.UOPRemaining != left || folded.Count != left || !strings.HasPrefix(r.binAt(b.Label), at) {
-				t.Errorf("the strokes come: Core holds the bin at %d and folds it to %d, want %d at %s; %s", b.UOPRemaining, folded.Count,
+				t.Errorf("Core holds the bin at %d and folds it to %d, want %d at %s; %s", b.UOPRemaining, folded.Count,
 					left, at, r.stands())
 			}
 			if n := strokes(); n != 5 {
 				t.Errorf("fixture: Core has %d strokes of the line, want 5", n)
 			}
 		})
+	}
+}
+
+// TestScenario_CarriedCount_StrokesAfterAPressAreInTheSeatsCount: a line makes
+// five strokes on the window's bin between a LOAD or a CLEAR and Core's word of
+// it. Core counts them on top of what the press set, and so does the line's seat,
+// whichever of Core's answer and its announcement comes first, and whether or not
+// Core had the strokes when it wrote the press.
+// cost: 6 leaves, each its own Core, Edge and databases: the strokes are the
+// station's and the count Core's.
+func TestScenario_CarriedCount_StrokesAfterAPressAreInTheSeatsCount(t *testing.T) {
+	t.Parallel()
+	for _, press := range []ccPress{ccPresses[0], ccPresses[3]} {
+		for first, heard := range map[string][]string{"the announcement": {theAnnouncement, theAnswer},
+			"the answer": {theAnswer, theAnnouncement}, "the strokes": {theAnnouncement, theAnswer}} {
+			t.Run(press.name+", "+first+" first", func(t *testing.T) {
+				t.Parallel()
+				r := newCcRig(t, press, true)
+				db := r.core.eng.DB()
+				r.giveUp("the "+press.name, func() error { return press.tap(r.edge.Engine, r.line.node) }, nil)
+				if first == "the strokes" {
+					r.uses(5)
+				}
+				r.coreDoesIt()
+				if first != "the strokes" {
+					r.uses(5)
+				}
+				r.hears(heard...)
+				r.quiet()
+
+				b, err := db.GetBin(r.bin.ID)
+				mustNil(t, err, "the bin")
+				rt, err := r.edge.DB.GetProcessNodeRuntime(r.line.node)
+				mustNil(t, err, "the line's seat")
+				if want := press.left(ccHeld) - 5; b.UOPRemaining != want || rt.ActiveBinID == nil || *rt.ActiveBinID != b.ID ||
+					rt.RemainingUOPCached != want || rt.ActiveBinEpoch != b.DeltaEpoch {
+					t.Errorf("Core holds the bin at %d of load %d and the line's seat at %d of load %d, want %d at both",
+						b.UOPRemaining, b.DeltaEpoch, rt.RemainingUOPCached, rt.ActiveBinEpoch, want)
+				}
+			})
+		}
 	}
 }
 

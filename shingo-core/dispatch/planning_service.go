@@ -323,6 +323,16 @@ type transportDecision struct {
 	groupErr error
 }
 
+// unread is the read that failed where the decision stopped at one and its order
+// could only be failed; nil for what it found, and for a wait, whose read the
+// scanner asks again.
+func (d transportDecision) unread() error {
+	if d.refused != nil {
+		return failedIn(d.refused.Err)
+	}
+	return failedIn(d.destErr)
+}
+
 // containedDrop is the plain move's containment divert (containmentDivert):
 // the containment node the gate then asks about, else gateNode as it was. A
 // containment destination inside a group parks the move (d.blocked).

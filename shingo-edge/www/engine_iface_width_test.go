@@ -116,7 +116,6 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"DeleteProcess",
 		"DismissPostCutoverFlag",
 		"EditProcessCounter",
-		"EnsureTagPublished",
 		"FlowFingerprint",
 		"HeldForPartner",
 		"LoadBin",

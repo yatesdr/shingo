@@ -9,6 +9,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	ordermgr "shingoedge/orders"
 )
 
 // fold_pins_test.go — what one single-window auto_push stage-1 cycle costs Core.
@@ -174,7 +175,7 @@ func TestPinFold_ClearAgainstTodaysCoreResponse(t *testing.T) {
 	c := newClearShapeCore(t, map[string]any{"status": "ok", "bin_id": 5, "bin_label": "B5", "delta_epoch": 2})
 	eng := testEngine(t, db)
 	bridgeCore(t, eng, c.srv.URL)
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, BinSeen{5, 1}, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, eng.ClearBin(nodeID, ordermgr.SeenBin{ID: 5, Epoch: 1}, "", false, nil), "ClearBin")
 	if got := c.reads(); got != 0 {
 		t.Errorf("node-bins reads = %d, want 0 (the pre-read is gone)", got)
 	}

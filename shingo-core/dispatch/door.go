@@ -10,8 +10,8 @@ import (
 // scanner's lock: a wire order's row exists before its door has written
 // remaining_uop, a group's resolved child, the payload code and the park's
 // cause, and a pass landing between would acquire a half-applied order. A door
-// whose row is whole at its INSERT holds no lock (the bin move and the Core ask
-// use AcquireOne; the carried-bin recovery dispatches through HandHeld). Inside:
+// whose row is whole at its INSERT takes it for the acquire alone (AcquireStanding;
+// the bin move by AcquireOne; the carried-bin recovery uses HandHeld). Inside:
 // issue, apply, then one acquire (acquireBorn), or a park (parkBorn) when the
 // decision was already a wait; a door asks for no scan pass. Nothing under the
 // lock may take it again: a subscriber that would acquire hands that work to
@@ -22,9 +22,6 @@ import (
 type Acquirer interface {
 	// Door runs fn under the scanner's lock, so no pass runs beside it.
 	Door(fn func())
-	// AcquireOne is one acquire of one order, under the scanner's lock, for a
-	// caller outside Door. Reports whether the order was dispatched.
-	AcquireOne(orderID int64) bool
 	// AcquireLocked is one acquire of one order, for a caller inside Door. pick,
 	// when not nil, is the source the door chose before its INSERT, so the
 	// acquire does not find it again (a buried one: the acquire plans its dig).
@@ -32,8 +29,9 @@ type Acquirer interface {
 	// Reports whether the order was dispatched.
 	AcquireLocked(orderID int64, pick *SourceResult) bool
 	// CatchingUp reports that Core is still reading what waited for it while it
-	// was away. A request read then may have its cancel behind it, so its order
-	// is left `pending` for the pass that ends the wait.
+	// was away. A request read then may have its cancel behind it, and so may an
+	// order whose dig ends then, so the order is left `pending` for the pass that
+	// ends the wait, and a home's clear without its arm for the clear's re-run.
 	CatchingUp() bool
 }
 
@@ -54,19 +52,29 @@ func (d *Dispatcher) door(fn func()) {
 	d.acquirer.Door(fn)
 }
 
-// catchingUp is Acquirer.CatchingUp, false with no acquirer wired.
-func (d *Dispatcher) catchingUp() bool { return d.acquirer != nil && d.acquirer.CatchingUp() }
+// CatchingUp is Acquirer.CatchingUp, false with no acquirer wired.
+func (d *Dispatcher) CatchingUp() bool { return d.acquirer != nil && d.acquirer.CatchingUp() }
 
 // acquireBorn asks for a just-born order's whole hand, once, from inside door.
 // pick is the door's pre-INSERT pick when the acquire should use it (nil
 // otherwise). The acquire parks what it cannot dispatch and tells the station.
 // While Core catches up it asks nothing (Acquirer.CatchingUp).
 // PIN: TestCatchingUp_ACancelBehindItsRequestSendsNoRobot (engine)
-func (d *Dispatcher) acquireBorn(order *orders.Order, pick *SourceResult) {
-	if d.acquirer == nil || d.catchingUp() {
+func (d *Dispatcher) acquireBorn(orderID int64, pick *SourceResult) {
+	if d.acquirer == nil || d.CatchingUp() {
 		return
 	}
-	d.acquirer.AcquireLocked(order.ID, pick)
+	d.acquirer.AcquireLocked(orderID, pick)
+}
+
+// AcquireStanding asks for the whole hand, once, of an order whose row is whole
+// already, so the door is held for the acquire alone: an admitted Core ask (apart
+// from AdmitCoreAsk, so the loader loop can tell the admit's failure from the
+// acquire's), a set-down bin's return, a compound's resumed parent. It dispatches,
+// or parks with its cause and its station is told; while Core catches up, neither.
+// PIN: TestCatchingUp_ADigThatEndsSendsNoRobotBeforeItsOrdersCancelIsRead (engine)
+func (d *Dispatcher) AcquireStanding(orderID int64) {
+	d.door(func() { d.acquireBorn(orderID, nil) })
 }
 
 // parkBorn parks a just-born order whose door already knows it waits (a

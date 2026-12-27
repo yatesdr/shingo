@@ -19,7 +19,7 @@ type Data struct {
 
 // --- Edge lifecycle data schemas ---
 
-// CellProcessBinding is one reporting point inside a cell-catalog entry: the
+// CellProcessBinding is one production counter inside a cell-catalog entry: the
 // (process, style, PLC tag) tuple an edge scores.
 type CellProcessBinding struct {
 	ProcessID int64  `json:"process_id"`
@@ -28,7 +28,7 @@ type CellProcessBinding struct {
 	TagName   string `json:"tag_name"`
 }
 
-// CellCatalogEntry groups an edge's reporting points by PLC into a "cell" Core
+// CellCatalogEntry groups an edge's production counters by PLC into a "cell" Core
 // can offer in the cell picker. CellLabel is the grouping PLCName.
 type CellCatalogEntry struct {
 	CellLabel string               `json:"cell_label"`
@@ -182,20 +182,22 @@ type EdgeHeartbeatAck struct {
 	Owned map[string]OwnedAnswer `json:"owned"`
 	// Asks is every ask kind this Core answers (protocol.AskKinds, as
 	// registered), sorted. The Edge sends an ask of a kind only while the last
-	// ack named it, and refuses the act otherwise, but for a press Core can check
-	// made before the Edge's first ack since it started, which waits
-	// (KeepPresses). nil (absent) is a Core without the ask pair.
-	// PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused, TestCoreAnswers_NotHeardYetWaits
+	// ack named it, and refuses the act otherwise. nil (absent) is a Core without
+	// the ask pair.
+	// PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused
 	Asks []string `json:"asks,omitempty"`
-	// KeepPresses says every press (AskIsPress), and every order that names the
-	// load it was pressed on (OrderRequest.Epoch), is safe at this Core however
-	// late it comes, so a station may keep it until Core answers: Core does not
-	// act on one when what it names has changed, and answers a second copy with
-	// the first answer. Absent from an older Core, which acts on a late one.
-	// Additive: an older Edge ignores it.
-	// PIN: TestHeartbeatAck_SaysPressesMayBeKept
-	// PIN: TestWindowPressDoors_ACopyThatLandsAnHourLate
+	// KeepPresses says every order that names the load it was pressed on
+	// (OrderRequest.Epoch) is safe at this Core however late it comes, so a station
+	// may send one off what Core last told it: Core does not act on one when that
+	// load has ended. Absent from an older Core, which acts on a late one. Additive:
+	// an older Edge ignores it.
+	// PIN: TestHeartbeatAck_SaysPressesMayBeKept, TestOrderButton_BeforeCoresFirstAck
 	KeepPresses bool `json:"keep_presses,omitempty"`
+	// Acts is every kind of act this Core takes from a station's log (acts.go),
+	// sorted, on every ack, also one that could not answer the log. Absent from a
+	// Core that takes none: the station sends its presses as asks, and answers
+	// itself those that wait in its log. Additive: an older Edge ignores it.
+	Acts []string `json:"acts,omitempty"`
 	// EphemeralTopic is the ephemeral topic (ephemeral.go) this Core created
 	// and whose retention it read back and verified; absent when it has none.
 	// An Edge touches the topic only while the last ack or registration named
@@ -420,10 +422,8 @@ const CancelReasonAcceptHalfSwap = "accept_half_swap"
 // CancelReasonAbandonedPrefix opens the reason of a cancel made because an
 // order waited too long, not because anyone asked. The Edge's idle rule
 // writes it (CancelReasonLineIdle); a Core before v0.9.0 also wrote it, from a
-// stuck-order sweep, and no current Core does. The Edge reads it on a cancel
-// Core sends and holds the position's auto-reorder idle rather than for a
-// retry (shingo-edge/orders.coreCancelHold); from a current Core that cancel
-// is the echo of the Edge's own idle cancel.
+// stuck-order sweep, whose rows Core's telemetry still reads
+// (shingo-core/domain.ClassifyTermination).
 const CancelReasonAbandonedPrefix = "abandoned:"
 
 // CancelReasonLineIdle is the reason of the Edge's own cancel of the robots

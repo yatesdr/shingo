@@ -18,7 +18,6 @@ type nopEmitter struct{}
 
 func (nopEmitter) EmitCounterRead(int64, string, string, int64) {}
 func (nopEmitter) CountRead(plc.CountedRead) bool               { return false }
-func (nopEmitter) CountLineRead(plc.CountedLineRead) bool       { return false }
 func (nopEmitter) AttributeTick(_, styleID int64) plc.TickIdentity {
 	return plc.TickIdentity{StyleID: styleID, Kind: plc.TickToday}
 }

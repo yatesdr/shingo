@@ -51,7 +51,7 @@ func (e *Engine) chargeOrLog(node *processes.Node, rt *processes.RuntimeState, c
 // and fails the open count.
 func (e *Engine) chargeOrLogOnce(node *processes.Node, rt *processes.RuntimeState, claim *processes.NodeClaim, tick tickScope,
 	input int) (charged int, written bool) {
-	in := consumeStroke(rt, claim, input)
+	in := consumeStroke(e.asks.loading(rt), claim, input)
 	out := protocol.Stroke(in)
 	charged, written = e.consumeArm(node, processes.SeatAsReadOf(rt), tick, in, out)
 	if written {

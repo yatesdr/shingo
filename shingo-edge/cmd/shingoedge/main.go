@@ -261,15 +261,15 @@ func startHTTPServer(addr string, handler http.Handler) *http.Server {
 // router alone reads nil.
 var plantClaimsPub atomic.Pointer[messaging.PlantClaimsPublisher]
 
-// cellCatalog is this Edge's cell catalog: the points that read a live
-// process's counter, disabled ones included, grouped by PLC. The register's
+// cellCatalog is this Edge's cell catalog: each live process's production
+// counter, the switched-off ones included, grouped by PLC. The register's
 // catalog and the engine's cells family (edge.cells) read it the same way.
 func cellCatalog(db *store.DB) ([]protocol.CellCatalogEntry, error) {
-	pts, err := db.ListCountedReportingPoints()
+	made, err := db.ListProductionCounters()
 	if err != nil {
 		return nil, err
 	}
-	return messaging.BuildCellCatalog(pts), nil
+	return messaging.BuildCellCatalog(made), nil
 }
 
 // setupKafkaSubscribers wires the protocol ingestor, the heartbeater and every
@@ -754,7 +754,7 @@ func main() {
 
 	// ── Retention ticker ───────────────────────────────────────────────
 	// The station log ages out (logship.Shipper.Purge), then
-	// VacuumIfFragmented reclaims the pages (store.VacuumFreeFraction);
+	// VacuumIfFragmented reclaims the pages, at a tick with no line running;
 	// each step logs and continues. Its own ticker, not the drainer's cycle,
 	// so a drain interval does not set it; it fires on the tick, not at boot.
 	retentionStop := make(chan struct{})
@@ -776,11 +776,8 @@ func main() {
 					log.Printf("retention: purged %d station log rows older than %s", n, logship.Keep)
 				}
 
-				vacuumed, err := db.VacuumIfFragmented(store.VacuumFreeFraction)
-				if err != nil {
+				if _, err := db.VacuumIfFragmented(store.VacuumFreeFraction, eng.LinesStopped); err != nil {
 					log.Printf("retention: vacuum: %v", err)
-				} else if vacuumed {
-					log.Printf("retention: vacuumed the database (free pages exceeded %.0f%% of the file)", store.VacuumFreeFraction*100)
 				}
 			}
 		}

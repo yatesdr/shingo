@@ -75,8 +75,7 @@ type ClearJob struct {
 	Empty     *bins.Bin // E, standing on Home
 	Partial   *bins.Bin // P
 	PartialAt *nodes.Node
-	// Pressed is the row of the station's log it was pressed at
-	// (service.PressAnchor), nil for none.
+	// Pressed is the row of the station's log it was pressed at, nil for none.
 	Pressed *audit.LogAnchor
 }
 
@@ -316,7 +315,8 @@ func (d *Dispatcher) clearFactsOf(parent, partial *orders.Order) (ClearFacts, er
 // empty's carrier type (the one carrier question, binresolver.CarrierAllowedAt,
 // of the spot's Allowed Bin Types): enabled, not excluded (the partial's node),
 // and free to the plain capacity gate (no bin, nothing inbound). nil when there
-// is none.
+// is none. A spot that could not be read is an error, not a spot passed over: the
+// caller would trade, or say none is open.
 func (d *Dispatcher) ClearSpot(loaderID int64, e *bins.Bin, exclude string) (*nodes.Node, error) {
 	members, err := d.db.ListLoaderHomes(loaderID)
 	if err != nil {
@@ -335,10 +335,15 @@ func (d *Dispatcher) ClearSpot(loaderID int64, e *bins.Bin, exclude string) (*no
 			continue
 		}
 		n, err := d.db.GetNode(m.PositionNodeID)
+		if plan.ReadFailed(err) {
+			return nil, err
+		}
 		if err != nil || n == nil || !n.Enabled || n.Name == exclude {
 			continue
 		}
-		if blocked, _ := CheckDropoffCapacityForType(d.db, n.Name, 0, binresolver.KnownCarrier(e)); blocked {
+		if blocked, block := CheckDropoffCapacityForType(d.db, n.Name, 0, binresolver.KnownCarrier(e)); block.Err != nil {
+			return nil, block.Err
+		} else if blocked {
 			continue
 		}
 		return n, nil
@@ -355,7 +360,11 @@ func (d *Dispatcher) ClearPulls(home *nodes.Node, loaderID int64) ([]int64, erro
 	}
 	names := make([]string, 0, len(members))
 	for _, m := range members {
-		if n, err := d.db.GetNode(m.PositionNodeID); err == nil && n != nil {
+		n, err := d.db.GetNode(m.PositionNodeID)
+		if plan.ReadFailed(err) {
+			return nil, err
+		}
+		if err == nil && n != nil {
 			names = append(names, n.Name)
 		}
 	}
@@ -664,13 +673,18 @@ func (d *Dispatcher) RerunClears() int {
 
 // RerunClearsFor is the clear's re-run, keyed on state: for each held partial
 // move (ids from the vacate re-drive's one read) whose clear's empty stands on
-// the home held by no live order (its pull cancelled, or demoted and reaped;
-// the spot move failed before its lift), it writes CauseVacateLifterGone on
-// that move and runs choose again under the scanner's Door: demand, spot, else
-// the job ends with the home keeping the zero. Must not run on an event-bus
-// goroutine. Statements: per id one order read and one BinStandsUnheld, asked
-// again inside the Door before anything is written.
+// the home held by no live order (its pull cancelled, or demoted and reaped; the
+// spot move failed before its lift; or no arm chosen yet, the clear read while
+// Core caught up or cut short), it writes CauseVacateLifterGone on that move and
+// chooses again under the scanner's Door (ChooseClearLocked): demand, spot,
+// trade. Where no trade can be born the job ends, the home keeping the zero.
+// Not for an event-bus goroutine. Per id: one order read and one BinStandsUnheld,
+// asked again inside the Door before a write; none while Core catches up.
+// PIN: TestCatchingUp_ACancelBehindItsRequestSendsNoRobot (engine)
 func (d *Dispatcher) RerunClearsFor(partials []int64) int {
+	if d.CatchingUp() {
+		return 0
+	}
 	ran := 0
 	for _, id := range partials {
 		o, err := d.db.GetOrder(id)
@@ -701,7 +715,9 @@ func (d *Dispatcher) clearStranded(partial *orders.Order) bool {
 // lock, then choose. True when it acted. A partial's move that is a trade leg
 // is never re-run: the trade's own death rule ends it when its partner ends
 // (HandleSwapPeerTerminal, clearLegFailed), and a re-run would choose again
-// for a move whose partner is already born.
+// for a move whose partner is already born. The clear's two rows go to the
+// station first, as AfterClearIssue sends them: Core may have stopped between
+// the issue and that.
 func (d *Dispatcher) rerunClearLocked(partialID int64) bool {
 	partial, err := d.db.GetOrder(partialID)
 	if err != nil || partial == nil || partial.ParentOrderID == nil || protocol.IsTerminal(partial.Status) ||
@@ -726,6 +742,8 @@ func (d *Dispatcher) rerunClearLocked(partialID int64) bool {
 		log.Printf("dispatch: clear re-run: %v", err)
 		return false
 	}
+	d.projectClear(parent)
+	d.projectClear(partial)
 	d.setQueueReason(partial, protocol.QueueWaitingForSlot, CauseVacateLifterGone,
 		QueueParams{Destination: f.Home.Name, VacateBin: f.EmptyBin.Label, VacateLifterGone: true})
 	arm, err := d.ChooseClearLocked(f)

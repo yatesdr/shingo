@@ -39,7 +39,7 @@ func TestScenario_ALateMoveLiftsTheBinItWasPressedForOrNone(t *testing.T) {
 			mustNil(c.t, c.edge.DB.SetProcessNodeCurtain(c.nodeID, true, "SYN-PLC", "SYN-CURTAIN", &safe), "the curtain")
 			_, err := c.edge.DB.Exec(`UPDATE style_node_claims SET containment_destination = ? WHERE core_node_name = ?`, ksrDest, ksrLine)
 			mustNil(c.t, err, "the claim's containment")
-			_, err = c.edge.Engine.SendBinToQualityHold(c.nodeID, "SYN-OPERATOR")
+			_, err = c.edge.Engine.SendBinToQualityHold(c.nodeID, drawnAt(c.edge.Engine, c.nodeID), "SYN-OPERATOR")
 			return err
 		}},
 	} {

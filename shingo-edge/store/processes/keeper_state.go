@@ -14,7 +14,7 @@ import (
 // one per position and keeper. Read with the runtime row (runtimeSelect) and
 // by the keep-staged keeper (KeepStagedState). Written by a hold (HoldKeeper,
 // SettleCancelHold), a restart (RestartKeepers, RestartAutoReorderAtCoreNode,
-// RestartChangedPositions) and the idle rule (TakeIdleHolds, EndIdleHolds). A
+// RestartChangedPositions) and the idle rule (EndIdleHolds). A
 // position with no row is running. A keep-staged row also names the spots its
 // line left (LeaveSpot), which no hold or restart touches.
 
@@ -214,35 +214,18 @@ func RestartChangedPositions(db DBTX, changeoverID int64, at time.Time) error {
 	return nil
 }
 
-// EndIdleHolds ends the idle rule's holds (domain.KeeperByIdleRule) set before
-// before at any position of the process, both keepers, in one statement, and
-// reports how many ended: the line has counted a part after them
-// (engine/idle_cancel.go). Core's give-up, a retry and a person's hold are left
-// as they are.
+// EndIdleHolds ends the idle holds set before before at any position of the process,
+// both keepers, in one statement, and reports how many ended: the line has counted a
+// part after them (engine/idle_cancel.go). A retry and a person's hold are left as
+// they are.
 // PIN: TestIdleCancel_APartAfterTheStopEndsTheOff
 func EndIdleHolds(db DBTX, processID int64, before time.Time) (int64, error) {
 	res, err := db.Exec(`UPDATE keeper_states SET `+keeperRunning+`
-		WHERE held = ? AND held_at < ? AND held_by = ?
+		WHERE held = ? AND held_at < ?
 		  AND process_node_id IN (SELECT id FROM process_nodes WHERE process_id = ?)`,
-		string(domain.HoldIdle), before.UTC().Format(helpers.TimeLayout), domain.KeeperByIdleRule, processID)
+		string(domain.HoldIdle), before.UTC().Format(helpers.TimeLayout), processID)
 	if err != nil {
 		return 0, fmt.Errorf("end the idle holds on process %d: %w", processID, err)
-	}
-	return res.RowsAffected()
-}
-
-// TakeIdleHolds makes every other idle hold of the process, Core's give-up, the
-// idle rule's, and reports how many: the line has stopped, its last part
-// lastPart, so the next one ends them (EndIdleHolds). held_at moves up to
-// lastPart where the line ran on after the hold was set; the why, which the
-// board shows, stays Core's.
-// PIN: TestIdleCancel_CoresGiveUpAcrossARestart
-func TakeIdleHolds(db DBTX, processID int64, lastPart time.Time) (int64, error) {
-	res, err := db.Exec(`UPDATE keeper_states SET held_by = ?1, held_at = MAX(held_at, ?2)
-		WHERE held = ?3 AND held_by <> ?1 AND process_node_id IN (SELECT id FROM process_nodes WHERE process_id = ?4)`,
-		domain.KeeperByIdleRule, lastPart.UTC().Format(helpers.TimeLayout), string(domain.HoldIdle), processID)
-	if err != nil {
-		return 0, fmt.Errorf("take the idle holds on process %d: %w", processID, err)
 	}
 	return res.RowsAffected()
 }

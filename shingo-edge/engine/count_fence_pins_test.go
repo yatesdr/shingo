@@ -13,6 +13,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 	"shingoedge/uop"
@@ -310,6 +311,262 @@ func TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt(t *testing.
 	})
 }
 
+// seatPresses are the presses whose answer writes the seat's number: how each is
+// made, Core's yes (epoch the load it leaves the bin at), and the numbers Core
+// announces for it, one a load.
+var seatPresses = []seatPress{
+	{"LOAD", "PART-W", false, seatLoad, loadedSixty, []int{60}},
+	{"LOAD over a partial", "PART-W", false, seatLoad, loadedSixty, []int{0, 60}},
+	{"CLEAR", "", false, pressDoors[1].press, func(bin, epoch int64) any {
+		return protocol.BinClearResponse{Status: "ok", BinID: bin, DeltaEpoch: epoch, SentOrder: "u"}
+	}, []int{0}},
+	{"BIN OFF HOME", "", true, func(e *Engine, id int64) error {
+		_, err := e.ClearLoaderHome(id, drawn(e, id))
+		return err
+	}, func(bin, epoch int64) any {
+		return protocol.ClearHomeResponse{Status: "ok", Arm: protocol.ClearArmSpot, BinID: bin, DeltaEpoch: epoch}
+	}, []int{0}},
+}
+
+// seatPress is one of seatPresses.
+type seatPress struct {
+	name, part string // part: what the bin holds after it
+	home       bool
+	press      func(e *Engine, id int64) error
+	yes        func(bin, epoch int64) any
+	says       []int
+}
+
+func seatLoad(e *Engine, id int64) error {
+	return e.LoadBin(id, drawn(e, id), "PART-W", declaredUOP(60), scManifest)
+}
+
+func loadedSixty(bin, epoch int64) any {
+	return protocol.BinLoadResponse{Status: "ok", BinID: bin, DeltaEpoch: epoch, UOPRemaining: 60, SentOrder: "u"}
+}
+
+// TestPressCount_TheSeatTakesItAtThePressesRow: a LOAD of 60, a CLEAR and a
+// home's clear are pressed at a line's seat that holds the bin, at a Core that takes
+// none from the log, and five parts are drawn from it before Core is heard. The seat
+// reads the press's number less the five, which is Core's count, whichever of Core's
+// announcements and the answer comes first. The same answer to a station started since
+// changes nothing. Where
+// Core already had two of the five as it wrote the number, the seat reads it less
+// the other three. The bin's load, its part and the seat's claim are the press's in
+// every order, and the row each press leaves names the row it was pressed at.
+func TestPressCount_TheSeatTakesItAtThePressesRow(t *testing.T) {
+	t.Parallel()
+	for i := range seatPresses {
+		for _, had := range []int{0, 2} {
+			for at := range len(seatPresses[i].says) + 1 {
+				t.Run(fmt.Sprintf("%s, Core had %d, %d announced before the answer", seatPresses[i].name, had, at), func(t *testing.T) {
+					t.Parallel()
+					pressCountAtItsRow(t, i, had, at)
+				})
+			}
+		}
+	}
+}
+
+// pressCountAtItsRow is one case of TestPressCount_TheSeatTakesItAtThePressesRow.
+func pressCountAtItsRow(t *testing.T, i, had, at int) {
+	t.Helper()
+	c := seatPresses[i]
+	eng, id := seatHolding(t, fmt.Sprintf("PRESS-ROW-%d", i), c.home)
+	coreTakesPresses(eng, false)
+	node, err := eng.db.GetProcessNode(id)
+	testutil.MustNoErr(t, err, "the node")
+	part := runtimeOf(t, eng, id).LinesidePayloadCode
+	_, claimID := seedManualSwapClaim(t, eng.db, "EARLIER", protocol.ClaimRoleConsume, "PART-W", "")
+	testutil.MustNoErr(t, eng.db.SetProcessNodeActiveClaim(id, &claimID), "an earlier claim on the seat")
+	stroke := func(n int) {
+		claim := &processes.NodeClaim{Role: protocol.ClaimRoleConsume, PayloadCode: string(part)}
+		for range n {
+			eng.handleConsumeTick(node, runtimeOf(t, eng, id), claim, windowTick(node, 1))
+		}
+	}
+	if err := c.press(eng, id); !errors.Is(err, ErrAskPending) {
+		t.Fatalf("pressed = %v, want it waiting", err)
+	}
+	s := onePressOut(t, eng)
+	since := startedSince(t, eng)
+	stroke(had)
+	row, err := stationlog.Head(eng.db.DB)
+	testutil.MustNoErr(t, err, "the row Core had")
+	stroke(5 - had)
+
+	epoch := s.Epoch + int64(len(c.says))
+	answer := func(e *Engine) { answerPress(t, e, s, protocol.AnswerOK, c.yes(s.BinID, epoch), "") }
+	for n, says := range c.says {
+		if n == at {
+			answer(eng)
+		}
+		eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: s.BinID, CoreNodeName: node.CoreNodeName, NewRemaining: says,
+			Epoch: s.Epoch + int64(n) + 1, Actor: protocol.ActorCoreLifecycle, LogEra: row.Era, LogID: row.ID})
+	}
+	if at == len(c.says) {
+		answer(eng)
+	}
+	rt, left := runtimeOf(t, eng, id), c.says[len(c.says)-1]-(5-had)
+	if rt.RemainingUOPCached != left || rt.ActiveBinEpoch != epoch {
+		t.Errorf("the seat reads %d of load %d, want Core's %d of load %d", rt.RemainingUOPCached, rt.ActiveBinEpoch, left, epoch)
+	}
+	if string(rt.LinesidePayloadCode) != c.part || !rt.LinesidePayloadKnown || rt.LinesideSource != string(domain.CarrierFromOperator) {
+		t.Errorf("the seat's bin holds %q (known %t, from %s), want %q, known, from the press", rt.LinesidePayloadCode,
+			rt.LinesidePayloadKnown, rt.LinesideSource, c.part)
+	}
+	if rt.ActiveClaimID != nil {
+		t.Errorf("the seat is under claim %d, want none: the press was made under the window's own", *rt.ActiveClaimID)
+	}
+	stroke(1)
+	left = runtimeCount(t, eng, id)
+	answer(since)
+	if got := runtimeCount(t, eng, id); got != left {
+		t.Errorf("the same answer again, after a stroke: the seat reads %d, want %d left alone", got, left)
+	}
+	for _, named := range rowsPressed(t, eng) {
+		if named != fmt.Sprintf("%d/%d", s.row.Era, s.row.ID) {
+			t.Errorf("a row the press left names row %s, want %d/%d, where it was pressed", named, s.row.Era, s.row.ID)
+		}
+	}
+}
+
+// seatHolding is a line's seat holding 12 of the bin its tile draws, at a Core
+// that takes presses from the log and answers none: a stage 2's window, or a home.
+func seatHolding(t *testing.T, window string, home bool) (*Engine, int64) {
+	t.Helper()
+	if home {
+		eng, id := homeAtASilentCore(t, true)
+		eng.recordLinesideCarrier(id, "HC-HOME", domain.KnownCarrier("PART-W"), domain.CarrierFromLanding)
+		return eng, id
+	}
+	eng, _, id := pressWindow(t, window, true)
+	eng.SetInventoryDeltaSink(uop.New(eng.db, "test.station", eng.db, eng.db))
+	bin := int64(77)
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(id, nil, &bin, 5, 12), "the seat's bin")
+	eng.recordLinesideCarrier(id, window, domain.KnownCarrier("PART-W"), domain.CarrierFromLanding)
+	return eng, id
+}
+
+// startedSince is eng's station started again with the presses that wait in its log.
+func startedSince(t *testing.T, eng *Engine) *Engine {
+	t.Helper()
+	again := testEngine(t, eng.db)
+	again.SetInventoryDeltaSink(uop.New(eng.db, "test.station", eng.db, eng.db))
+	adoptActs(again)
+	return again
+}
+
+// rowsPressed is the row each of a press's rows names, "era/id", in order.
+func rowsPressed(t *testing.T, eng *Engine) (named []string) {
+	t.Helper()
+	rows, err := eng.db.Query(`SELECT COALESCE(json_extract(body, '$.as_of.era') || '/' || json_extract(body, '$.as_of.id'), 'none')
+		FROM station_log WHERE json_extract(body, '$.by') IN (?, ?, ?) ORDER BY era, id`, holdDropByManualLoad, byClear, byHomeClear)
+	testutil.MustNoErr(t, err, "the presses' rows")
+	defer rows.Close()
+	for rows.Next() {
+		var r string
+		testutil.MustNoErr(t, rows.Scan(&r), "a press's row")
+		named = append(named, r)
+	}
+	testutil.MustNoErr(t, rows.Err(), "the presses' rows")
+	return named
+}
+
+// TestHandleUOPAdjustment_ACountThatBindsIsAtItsRowToo: a person's count binds the
+// bin at an empty seat at the row it names, less what the seat drew from that bin
+// since, and its bind row says that row. A LOAD of 60 pressed before the bin was
+// bound is then the later count: five parts drawn since the tap leave 55, Core's
+// announcement or its answer first.
+func TestHandleUOPAdjustment_ACountThatBindsIsAtItsRowToo(t *testing.T) {
+	t.Parallel()
+	t.Run("the seat drew from the bin since", func(t *testing.T) {
+		t.Parallel()
+		eng, nodeID, stroke := rowFixture(t, "ROW-BIND")
+		at, err := stationlog.Head(eng.db.DB)
+		testutil.MustNoErr(t, err, "the row Core had")
+		stroke(5)
+		left, err := eng.carrierLeftIfBound(nodeID, "ROW-BIND", 4401, 0)
+		if err != nil || !left {
+			t.Fatalf("fixture: the bin left = %t, %v", left, err)
+		}
+		eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: 4401, CoreNodeName: "ROW-BIND", NewRemaining: 60, Epoch: 4,
+			Actor: protocol.AuditActorUI, LogEra: at.Era, LogID: at.ID})
+		if rt := runtimeOf(t, eng, nodeID); rt.ActiveBinID == nil || rt.RemainingUOPCached != 55 || rt.ActiveBinEpoch != 4 {
+			t.Errorf("the seat holds %d of load %d (bin %s), want 55 of load 4: 60 less the 5 drawn since its row",
+				rt.RemainingUOPCached, rt.ActiveBinEpoch, orderRef(rt.ActiveBinID))
+		}
+	})
+	for _, answerFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("a LOAD waits, answered first %t", answerFirst), func(t *testing.T) {
+			t.Parallel()
+			eng, _, id := pressWindow(t, "PRESS-BOUND", true) // the bin stands there, and the seat holds none
+			eng.SetInventoryDeltaSink(uop.New(eng.db, "test.station", eng.db, eng.db))
+			node, err := eng.db.GetProcessNode(id)
+			testutil.MustNoErr(t, err, "the node")
+			if err := seatLoad(eng, id); !errors.Is(err, ErrAskPending) {
+				t.Fatalf("LOAD = %v, want it waiting", err)
+			}
+			s := onePressOut(t, eng)
+			says := func(n int, epoch int64, actor string) {
+				eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: s.BinID, CoreNodeName: node.CoreNodeName, NewRemaining: n,
+					Epoch: epoch, Actor: actor, LogEra: s.row.Era, LogID: s.row.ID})
+			}
+			says(28, s.Epoch, "cycle-counter")
+			eng.recordLinesideCarrier(id, node.CoreNodeName, domain.KnownCarrier("PART-W"), domain.CarrierFromLanding)
+			eng.handleConsumeTick(node, runtimeOf(t, eng, id), &processes.NodeClaim{Role: protocol.ClaimRoleConsume,
+				PayloadCode: "PART-W"}, windowTick(node, 5))
+			if got := runtimeCount(t, eng, id); got != 23 {
+				t.Fatalf("fixture: the bin bound at 28 reads %d after 5 parts, want 23", got)
+			}
+
+			if answerFirst {
+				answerPress(t, eng, s, protocol.AnswerOK, loadedSixty(s.BinID, s.Epoch+1), "")
+			}
+			says(60, s.Epoch+1, protocol.ActorCoreLifecycle)
+			if !answerFirst {
+				if got := runtimeCount(t, eng, id); got != 55 {
+					t.Errorf("announced, the seat reads %d, want 55: the LOAD's 60 less the 5 since", got)
+				}
+				answerPress(t, eng, s, protocol.AnswerOK, loadedSixty(s.BinID, s.Epoch+1), "")
+			}
+			if rt := runtimeOf(t, eng, id); rt.RemainingUOPCached != 55 || rt.ActiveBinEpoch != s.Epoch+1 {
+				t.Errorf("the seat reads %d of load %d, want 55 of load %d", rt.RemainingUOPCached, rt.ActiveBinEpoch, s.Epoch+1)
+			}
+		})
+	}
+}
+
+// TestPressCount_ALaterCorrectionStands: Core counted a waiting LOAD's bin again
+// from the station's log, five parts after the tap, and its correction came before
+// the LOAD's answer. The seat keeps the correction's 55 and takes the load and the
+// part from the answer: a correction says neither.
+func TestPressCount_ALaterCorrectionStands(t *testing.T) {
+	t.Parallel()
+	eng, id := seatHolding(t, "PRESS-CORRECTED", false)
+	node, err := eng.db.GetProcessNode(id)
+	testutil.MustNoErr(t, err, "the node")
+	if err := seatLoad(eng, id); !errors.Is(err, ErrAskPending) {
+		t.Fatalf("LOAD = %v, want it waiting", err)
+	}
+	s := onePressOut(t, eng)
+	eng.handleConsumeTick(node, runtimeOf(t, eng, id), &processes.NodeClaim{Role: protocol.ClaimRoleConsume,
+		PayloadCode: "PART-W"}, windowTick(node, 5))
+	row, err := stationlog.Head(eng.db.DB)
+	testutil.MustNoErr(t, err, "the row Core counted it at")
+	eng.HandleLogCorrection(&protocol.Envelope{}, countAsOf(1, node.CoreNodeName, s.BinID, 55, row))
+	if got := runtimeCount(t, eng, id); got != 55 {
+		t.Fatalf("fixture: corrected, the seat reads %d, want 55", got)
+	}
+	eng.recordLinesideCarrier(id, node.CoreNodeName, domain.KnownCarrier(""), domain.CarrierFromLanding)
+
+	answerPress(t, eng, s, protocol.AnswerOK, loadedSixty(s.BinID, s.Epoch+1), "")
+	if rt := runtimeOf(t, eng, id); rt.RemainingUOPCached != 55 || rt.ActiveBinEpoch != s.Epoch+1 || rt.LinesidePayloadCode != "PART-W" {
+		t.Errorf("answered, the seat reads %d of load %d of %q, want 55 of load %d of PART-W",
+			rt.RemainingUOPCached, rt.ActiveBinEpoch, rt.LinesidePayloadCode, s.Epoch+1)
+	}
+}
+
 // rowFixture is fenceFixture's seat (bin 4401 at epoch 3) with a stroke of
 // parts, as a PLC tick charges it.
 func rowFixture(t *testing.T, coreNode string) (*Engine, int64, func(parts int)) {
@@ -320,6 +577,23 @@ func rowFixture(t *testing.T, coreNode string) (*Engine, int64, func(parts int))
 	return eng, nodeID, func(parts int) {
 		eng.handleConsumeTick(node, runtimeOf(t, eng, nodeID), windowClaim, windowTick(node, parts))
 	}
+}
+
+// atSeat is c on its way to nodeID's seat as it stands, under the claim it has.
+func atSeat(eng *Engine, nodeID int64, c coreCount) coreCount {
+	c.node, c.Seat = &processes.Node{ID: nodeID}, processes.CarrierOf(&processes.RuntimeState{ProcessNodeID: nodeID})
+	if node, err := eng.db.GetProcessNode(nodeID); err == nil {
+		c.node = node
+	}
+	if rt, err := eng.db.GetProcessNodeRuntime(nodeID); err == nil {
+		c.Seat, c.Claim = processes.CarrierOf(rt), rt.ActiveClaimID
+	}
+	return c
+}
+
+// answered is Core's answer of n for bin at epoch, as a COUNT's lands.
+func answered(bin, epoch int64, n int) coreCount {
+	return coreCount{CoreCount: processes.CoreCount{Bin: bin, Epoch: epoch, Count: n, Onto: processes.OntoRead}}
 }
 
 // TestSeatWriters_TakeTheCountLock: the seat writers wait for countMu. Each is
@@ -339,11 +613,8 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 			}
 			_ = err // a failed write reads back as the fixture's 25
 		}},
-		{"setSeatCountLocked", func(eng *Engine, nodeID, binID int64) {
-			rt, err := eng.db.GetProcessNodeRuntime(nodeID)
-			if err == nil {
-				_, err = eng.setSeatCountLocked(processes.CarrierOf(rt), nil, 7, binID, 4, "")
-			}
+		{"the COUNT's answer", func(eng *Engine, nodeID, binID int64) {
+			_, _, err := eng.countAtRow(atSeat(eng, nodeID, answered(binID, 4, 7)))
 			_ = err // as carrierLeftAsSeen's: a failed write reads back as the fixture's 25
 		}},
 		{"the release count", func(eng *Engine, nodeID, binID int64) {
@@ -352,7 +623,7 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 			if err != nil || rerr != nil {
 				return
 			}
-			eng.writeReleaseCount(node, rt, binID, 7, false, false)
+			eng.writeReleaseCount(0, node, rt, binID, 7, false, false)
 		}},
 		{"the release count with no accumulator", func(eng *Engine, nodeID, binID int64) {
 			eng.SetInventoryDeltaSink(nil)
@@ -361,14 +632,10 @@ func TestSeatWriters_TakeTheCountLock(t *testing.T) {
 			if err != nil || rerr != nil {
 				return
 			}
-			eng.writeReleaseCount(node, rt, binID, 7, false, false)
+			eng.writeReleaseCount(0, node, rt, binID, 7, false, false)
 		}},
 		{"the LOAD's seat", func(eng *Engine, nodeID, binID int64) {
-			node, err := eng.db.GetProcessNode(nodeID)
-			if err != nil {
-				return
-			}
-			eng.seatManuallyLoadedBin(node, nil, binID+1, 9, 7, "PART-LOADED")
+			eng.seatPressed(atSeat(eng, nodeID, loadCount(binID+1, 9, 7)), "PART-LOADED")
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -439,7 +706,9 @@ func TestSetSeatCount_LandsOnTheNamedCartOrTheEmptySeatRead(t *testing.T) {
 			if c.change != nil {
 				c.change(t, eng, nodeID)
 			}
-			landed, err := eng.setSeatCountLocked(processes.CarrierOf(read), nil, 7, a, 4, "")
+			count := atSeat(eng, nodeID, answered(a, 4, 7))
+			count.Seat = processes.CarrierOf(read)
+			landed, _, err := eng.countAtRow(count)
 			testutil.MustNoErr(t, err, "Core's count")
 			rt := runtimeOf(t, eng, nodeID)
 			var bin int64
@@ -534,7 +803,7 @@ func TestReleaseCount_GoesOnlyToTheCartThePressRead(t *testing.T) {
 				c.afterRead(t, eng, nodeID)
 			}
 
-			sent, ref := eng.writeReleaseCount(node, read, c.released, c.count, c.fromSeat, false)
+			sent, ref := eng.writeReleaseCount(0, node, read, c.released, c.count, c.fromSeat, false)
 
 			if sent != c.wantSent {
 				t.Errorf("the envelope carries %d, want %d", sent, c.wantSent)
@@ -551,8 +820,9 @@ func TestReleaseCount_GoesOnlyToTheCartThePressRead(t *testing.T) {
 }
 
 // TestReleaseCount_ARefusedWriteSaysWhichCarts: a release count the seat
-// refuses is said in one line naming the writer, the node, the cart the press
-// read and the cart the seat holds (Engine.logRefusedCartWrite), the line the
+// refuses, and a number Core set for another bin, are each said in one line naming
+// the writer, the node, the cart the press read (or Core named) and the cart the
+// seat holds (Engine.logRefusedCartWrite), the line the
 // sim's ledger counts by writer (scripts/sim-4x2.sh refused_cart_writes). Not
 // parallel: it captures the stdlib logger.
 func TestReleaseCount_ARefusedWriteSaysWhichCarts(t *testing.T) {
@@ -563,10 +833,19 @@ func TestReleaseCount_ARefusedWriteSaysWhichCarts(t *testing.T) {
 	landed := binID + 1
 	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, &landed, 1, 40), "B lands")
 	buf := captureLog(t)
-	eng.writeReleaseCount(node, read, binID, 5, false, false)
+	eng.writeReleaseCount(0, node, read, binID, 5, false, false)
 	want := "cart write refused: release count at node REL-SAYS was for bin 4401 epoch 3; the seat holds bin 4402 epoch 1"
 	if got := buf.String(); !strings.Contains(got, want) {
 		t.Errorf("the refused release logged %q, want a line containing %q", got, want)
+	}
+	count := atSeat(eng, nodeID, answered(binID, 4, 7))
+	count.writer = "Record Count"
+	if _, _, err := eng.countAtRow(count); err != nil {
+		t.Fatalf("Core's count: %v", err)
+	}
+	want = "cart write refused: Record Count at node REL-SAYS was for bin 4401; the seat holds bin 4402 epoch 1"
+	if got := buf.String(); !strings.Contains(got, want) {
+		t.Errorf("the refused count logged %q, want a line containing %q", got, want)
 	}
 }
 

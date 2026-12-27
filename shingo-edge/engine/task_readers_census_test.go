@@ -73,6 +73,7 @@ var nodeTaskReaders = map[string]string{
 	"engine/release_load.go:loadPairLegs":                    "the legs are the runtime's: the task links neither",
 	"engine/release_load.go:loadReleaseSwapNodeTask":         "gives it to loadPairLegs",
 	"engine/release_load.go:positionTask":                    "gives it to loadEnding",
+	"engine/order_buttons.go:isLineRequest":                  "a refused order the task does not link is the line's own request",
 	"service/release_render.go:nodeOfferRows":                "offers nothing",
 	"service/station_service.go:NodeSwapReady":               "not ready",
 	"service/station_service.go:adoptChangeoverParticipants": "the tile takes it, and says what the position waits for",

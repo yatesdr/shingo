@@ -15,7 +15,7 @@ import (
 // package but the tests. They go down only.
 const (
 	engineFields  = 95
-	engineMethods = 862
+	engineMethods = 809
 )
 
 // TestEngine_FieldsAndMethodsGoDownOnly: new state and new behaviour go in a

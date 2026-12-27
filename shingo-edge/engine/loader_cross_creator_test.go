@@ -43,7 +43,7 @@ func TestCrossCreator_UnloaderBudget_OperatorAndAutomatic(t *testing.T) {
 
 			fire := map[string]func(){
 				"automatic": func() { eng.offerUnloaderFulls(uld, []domain.PayloadCode{"PART-A"}) },
-				"operator":  func() { _, _ = eng.RequestFullBin(nodeID, "PART-A") },
+				"operator":  func() { _, _ = eng.RequestFullBin(nodeID, "PART-A", nil) },
 			}
 
 			fire[tc.first]()

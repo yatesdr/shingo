@@ -1377,7 +1377,7 @@ func TestOperatorStations_RequestEmptyBin_Success(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
 
-	body := map[string]string{"payload_code": "BIN-E"}
+	body := map[string]any{"payload_code": "BIN-E", "seen": []any{}}
 	resp := doRequest(t, router, "POST", "/api/process-nodes/1/request-empty", body, nil)
 	assertStatus(t, resp, http.StatusOK)
 }
@@ -1386,7 +1386,7 @@ func TestOperatorStations_RequestFullBin_Success(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
 
-	body := map[string]string{"payload_code": "BIN-F"}
+	body := map[string]any{"payload_code": "BIN-F", "seen": []any{}}
 	resp := doRequest(t, router, "POST", "/api/process-nodes/1/request-full", body, nil)
 	assertStatus(t, resp, http.StatusOK)
 }
@@ -1811,7 +1811,7 @@ func TestOperatorStations_AlreadySentIsANoticeFromEveryButton(t *testing.T) {
 	} {
 		h, router := newOperatorStationsRouter(t)
 		set(h.orchestration.(*stubEngine))
-		resp := doRequest(t, router, "POST", path, map[string]any{}, nil)
+		resp := doRequest(t, router, "POST", path, map[string]any{"seen": []any{}}, nil)
 		assertStatus(t, resp, http.StatusBadRequest)
 		var body struct {
 			Error  string `json:"error"`

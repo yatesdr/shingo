@@ -13,6 +13,7 @@ package engine
 // PIN: TestReleaseSurfacesStateTheirOrdering
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
 	"log"
@@ -199,7 +200,7 @@ func (e *Engine) releaseOrderDropFastPath(orderID int64, node *processes.Node, r
 	}
 	wireDisposition := buildProtocolDisposition(disp, runtime)
 	if manifestUOP != nil {
-		manifestUOP = e.declareReleaseCount(node, runtime, 0, *manifestUOP, disp, wireDisposition)
+		manifestUOP = e.declareReleaseCount(orderID, node, runtime, 0, *manifestUOP, disp, wireDisposition)
 	}
 	e.logRelease("order=%d node=%s disposition=%q — drop release: passing manifest sync through, skipping toClaim-dependent bookkeeping",
 		orderID, node.Name, string(disp.Mode))
@@ -311,7 +312,7 @@ func (e *Engine) releaseOrderWithFullLineside(order *storeorders.Order, node *pr
 	// the bin from the release's capture row), so that bin is charged until
 	// the lift too.
 	if manifestUOP != nil {
-		manifestUOP = e.declareReleaseCount(node, runtime, resolvedBinID, *manifestUOP, disp, wireDisposition)
+		manifestUOP = e.declareReleaseCount(orderID, node, runtime, resolvedBinID, *manifestUOP, disp, wireDisposition)
 	}
 	if nodeTask != nil {
 		if err := e.db.UpdateChangeoverNodeTaskState(nodeTask.ID, domain.NodeTaskReleased); err != nil {
@@ -453,10 +454,10 @@ func (e *Engine) logCapture(orderID int64, requested, applied ReleaseDisposition
 //     the count was read at; a short strict bin may also declare its pack
 //     (declaredFull), but the count itself is not clamped.
 //
-// The count is read from the seat under the lock that clears it, not from the
-// act's earlier read, so a tick ships or is held for the next bin. Lock order:
-// countMu, then the flush lock; the caller holds neither. Once per departing
-// order, through the ledger (release_paperwork, kind ingest).
+// The count is read from the seat, and the presses that wait there (pressedCount),
+// under the lock that clears it, not from the act's earlier read, so a tick ships or
+// is held for the next bin. Lock order: countMu, then the flush lock; the caller holds
+// neither. Once per departing order, through the ledger (release_paperwork, ingest).
 // PIN: TestFinalize_ATickRacingTheReleaseIsCountedOnce, TestReleaseStagedOrders_RetrySkipsSecondIngest
 // PIN: TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves
 // PIN: TestFinalize_TheIngestIsAnchoredAtTheRowThatClosedTheSeat
@@ -466,6 +467,13 @@ func (e *Engine) finalizeDepartingProduce(node *processes.Node, departing *store
 	runtime, err := e.db.GetProcessNodeRuntime(node.ID)
 	if err != nil {
 		return fmt.Errorf("node %s: read the seat to finalize its bin: %w", node.Name, err)
+	}
+	pressed, err := pressedCount(e, e.db.DB, node, runtime)
+	if err != nil {
+		return err
+	}
+	if pressed != nil {
+		runtime.RemainingUOPCached = *pressed
 	}
 	if runtime == nil || runtime.RemainingUOPCached <= 0 {
 		e.logFn("produce release: node %s remaining=%d — no release-time manifest to stamp",
@@ -666,6 +674,7 @@ func (e *Engine) commitMaterial(p release.MaterialPlan, ml *materialLoad, qty in
 	if err != nil {
 		return nil, err
 	}
+	e.buttonSent(requestsAt(node.CoreNodeName))
 	if err := e.db.SetProcessNodeRuntimeActiveOrder(nodeID, &order.ID); err != nil {
 		e.logFn("station: update runtime orders for node %d: %v", nodeID, err)
 	}
@@ -686,12 +695,13 @@ func (e *Engine) commitMaterial(p release.MaterialPlan, ml *materialLoad, qty in
 //     a cart it sets the seat's count at the cart's generation, with no new
 //     one, before the row, so the row's after carries it
 //     (processes.SetCountAtRow), then drops the seat's hold and lifts its stop
-//     by edge:recount (writeCountClearingHold), all under the count lock, taken
+//     by edge:recount (writeEndingHold), all under the count lock, taken
 //     before the create's transaction; after the commit the screens hear of it
 //     (EventUOPAdjusted). At a seat holding no cart it sets nothing and names
 //     no one: the move lifts the cart away, so it binds nothing.
-//   - else the seat's own count as it stands in that transaction, so it holds
-//     every stroke at or below the row, naming no one and setting nothing;
+//   - else the seat's own count as it stands in that transaction, or what a
+//     press that waits left in the bin (pressedCount), so it holds every
+//     stroke at or below the row, naming no one and setting nothing;
 //     none, and no row, for a seat counted at no number (below 0).
 //
 // Pre-flip the claim at Core still sets the cart's count with a new
@@ -727,11 +737,12 @@ func (e *Engine) materialCount(node *processes.Node, typed *int, actor string) *
 			}
 			count := person
 			if count == nil {
-				if rt.RemainingUOPCached < 0 {
+				if count, err = pressedCount(e, tx, node, rt); err != nil {
+					return 0, nil, stationlog.Ref{}, err
+				}
+				if count = cmp.Or(count, &rt.RemainingUOPCached); *count < 0 {
 					return cart, nil, stationlog.Ref{}, nil
 				}
-				v := rt.RemainingUOPCached
-				count = &v
 			}
 			at, err := stationlog.AppendSeat(tx, stationlog.KindCount, node.ID, stationlog.Change{Seat: node.ID, Cart: cart,
 				Gen: rt.ActiveBinEpoch, Count: count, Reason: "material_page"})
@@ -763,7 +774,7 @@ func (e *Engine) materialCount(node *processes.Node, typed *int, actor string) *
 // personsMaterialCount is materialCount's person's count at a seat holding a
 // cart (rt, as read in tx), a count inside tx (countInTx): the seat's count
 // set at the cart's generation with its row by actor (processes.SetCountAtRow),
-// then its hold dropped and its stop lifted (writeCountClearingHold). It
+// then its hold dropped and its stop lifted (writeEndingHold). It
 // answers the row, the memory changes to run after tx commits, and what the
 // screens should hear then. A seat that no longer holds the cart in tx is an
 // error, which rolls the create back. Caller holds countMu (CountRow.Under).
@@ -771,7 +782,7 @@ func (e *Engine) personsMaterialCount(tx *sql.Tx, node *processes.Node, rt *proc
 	cart, gen := *rt.ActiveBinID, rt.ActiveBinEpoch
 	var at stationlog.Ref
 	after, err := e.countInTx(tx, func() error {
-		landed, err := e.writeCountClearingHold(node, true, func(ex processes.DBTX) (bool, error) {
+		landed, err := e.writeEndingHold(node, nil, cart, byRecount, func(ex processes.DBTX) (bool, error) {
 			var landed bool
 			var err error
 			at, landed, err = processes.SetCountAtRow(ex, node.ID, cart, gen, count, "material_page", actor)

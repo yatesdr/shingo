@@ -11,7 +11,8 @@ import (
 // TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt exercises both
 // arms of the threshold on a real file, and pins the one property that
 // makes the whole purge worth running on a Pi: with auto_vacuum NONE, a
-// DELETE alone does not give the disk back.
+// DELETE alone does not give the disk back. With a line running the file is left
+// as it is.
 //
 // MUTATION: VacuumIfFragmented returning (false, nil) fails "vacuum did not
 // run"; vacuuming whatever the threshold fails "vacuum ran on an unfragmented
@@ -30,8 +31,10 @@ func TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt(t *testing.T) {
 		t.Fatalf("auto_vacuum = %d, want 0 (NONE) — the purge would not need a VACUUM at all", autoVacuum)
 	}
 
+	lines := func(stopped bool) func() (bool, error) { return func() (bool, error) { return stopped, nil } }
+
 	// A freshly migrated database is not fragmented.
-	if ran, err := db.VacuumIfFragmented(VacuumFreeFraction); err != nil || ran {
+	if ran, err := db.VacuumIfFragmented(VacuumFreeFraction, lines(true)); err != nil || ran {
 		t.Fatalf("vacuum ran on an unfragmented file: ran=%v err=%v", ran, err)
 	}
 
@@ -60,7 +63,12 @@ func TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt(t *testing.T) {
 		t.Errorf("file shrank from %d to %d on DELETE alone — auto_vacuum is not NONE after all", grown, afterDelete)
 	}
 
-	ran, err := db.VacuumIfFragmented(VacuumFreeFraction)
+	// Nor does the rebuild run while a line does: it holds the one connection.
+	if ran, err := db.VacuumIfFragmented(VacuumFreeFraction, lines(false)); err != nil || ran {
+		t.Errorf("the database was rebuilt with a line running: ran=%v err=%v", ran, err)
+	}
+
+	ran, err := db.VacuumIfFragmented(VacuumFreeFraction, lines(true))
 	testutil.MustNoErr(t, err, "vacuum")
 	if !ran {
 		t.Fatalf("vacuum did not run after purging %d rows", 20000)
@@ -70,7 +78,7 @@ func TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt(t *testing.T) {
 	}
 
 	// And it stops firing: the rebuilt file has no freelist to reclaim.
-	if ran, err := db.VacuumIfFragmented(VacuumFreeFraction); err != nil || ran {
+	if ran, err := db.VacuumIfFragmented(VacuumFreeFraction, lines(true)); err != nil || ran {
 		t.Errorf("vacuum ran a second time: ran=%v err=%v — the threshold is meant to be self-limiting", ran, err)
 	}
 }

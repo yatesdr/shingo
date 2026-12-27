@@ -555,7 +555,7 @@ func (r *corePin) count(o *readerspin.Out) {
 	if actor == "" {
 		actor = "edge-operator"
 	}
-	res, err := r.eng.BinService().RecordCountAtLogRow(b, asked.ActualUOP, actor, at)
+	res, err := r.eng.BinService().RecordCountAtLogRow(b, asked.ActualUOP, actor, at, nil)
 	mustNil(t, err, "the count")
 	net, seq, station := res.FenceFor(r.s.Station)
 	got := fmt.Sprintf("bin %d generation %d count %d fence %s/%s/%q", b.ID, res.Epoch, res.Actual,

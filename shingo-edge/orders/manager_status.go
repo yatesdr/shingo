@@ -12,13 +12,16 @@ import (
 	"shingoedge/store/processes"
 )
 
-// HandleDeliveredNotice is the wire's order.delivered. It closes the order,
-// keeps Core's bin id on it (none for a cart Core could not name), and binds
-// nothing: the carrier Core placed is bound by its landing (transit.bin_landed).
-// It is the one place that knows an order.delivered is behind the delivered
-// event, and says so (fromNotice). An order not found by UUID (a Core-admin
+// HandleDeliveredNotice is the wire's order.delivered: the facts of the bin.
+// They go on the row once (orders.WriteDelivery), and a repeat writes and runs
+// nothing. They bind nothing: the carrier Core placed is bound by its landing
+// (transit.bin_landed). A versioned order's status is Core's word: with its
+// delivered already on the row the follow-ons run now, else when that word or
+// Core's confirm lands (coreMoved), and an ended order runs none. A version-0
+// order is delivered by this message. An order not found by UUID (a Core-admin
 // order has no Edge row) raises the fallback event with the delivery node's
 // dot-name, so the engine checks the node by name.
+// PIN: TestDelivery_TheFollowOnsRunOnceAcrossARestart
 func (m *Manager) HandleDeliveredNotice(p *protocol.OrderDelivered) error {
 	order, err := m.db.GetOrderByUUID(p.OrderUUID)
 	if err != nil {
@@ -27,23 +30,30 @@ func (m *Manager) HandleDeliveredNotice(p *protocol.OrderDelivered) error {
 		}
 		return fmt.Errorf("order %s not found: %w", p.OrderUUID, err)
 	}
-	return m.handleDelivered(order, p.DeliveredAt.Format(time.RFC3339), p.BinID,
-		deliveredSeed{binDestNode: p.BinDestNode, fromNotice: true})
+	status, wrote, err := m.db.WriteDelivery(order.ID, p.BinID, p.BinDestNode)
+	if err != nil {
+		log.Printf("orders: write the delivery of order %d: %v", order.ID, err)
+	}
+	if !versioned(order) {
+		return m.deliverUnversioned(order, p.DeliveredAt.Format(time.RFC3339))
+	}
+	if wrote && status == StatusDelivered {
+		if fresh, err := m.db.GetOrder(order.ID); err != nil {
+			log.Printf("orders: delivered follow-ons for order %d: %v", order.ID, err)
+		} else {
+			m.deliveredFollowOns(fresh, false)
+		}
+	}
+	if m.OnDeliveredMessage != nil {
+		m.OnDeliveredMessage(order.ID, order.ProcessNodeID)
+	}
+	return nil
 }
 
-func (m *Manager) handleDelivered(order *orders.Order, statusDetail string, binID *int64, seed deliveredSeed) error {
-	if versioned(order) {
-		// The status is Core's versioned word, applied from its own tell; this
-		// message is the carrier's facts. They are written, then meet Core's
-		// delivered (core_word.go, deliveredFactsIn).
-		m.lifecycle.writeDeliveredFacts(order, binID)
-		m.deliveredFactsIn(order, seed)
-		if m.OnDeliveredMessage != nil {
-			m.OnDeliveredMessage(order.ID, order.ProcessNodeID)
-		}
-		return nil
-	}
-	if err := m.lifecycle.HandleDelivered(order, statusDetail, binID, seed); err != nil {
+// deliverUnversioned moves a version-0 order to delivered, and confirms one
+// that confirms itself.
+func (m *Manager) deliverUnversioned(order *orders.Order, statusDetail string) error {
+	if err := m.lifecycle.Transition(order.ID, StatusDelivered, statusDetail); err != nil {
 		return err
 	}
 	if order.AutoConfirm {
@@ -62,11 +72,10 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 	}
 
 	// With a version a reply writes no status (CoreWord): the toast and the
-	// reorder holds are the applier's. The waybill and the delivered keep
-	// their facts below.
+	// reorder holds are the applier's. The waybill keeps its facts below.
 	if versioned(order) {
 		switch replyType {
-		case ReplyAck, ReplyQueued, ReplyError, ReplySkipped, ReplyStaged, ReplyCancelled:
+		case ReplyAck, ReplyQueued, ReplyDelivered, ReplyError, ReplySkipped, ReplyStaged, ReplyCancelled:
 			m.DebugLog.Log("dispatch reply: uuid=%s type=%s writes no status (version %d)", orderUUID, replyType, order.CoreVersion)
 			return nil
 		}
@@ -91,7 +100,7 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 	case ReplyDelivered:
 		// A dispatch reply is not an order.delivered: no bin id and no notice
 		// (those ride the OrderDelivered envelope).
-		return m.handleDelivered(order, statusDetail, nil, deliveredSeed{})
+		return m.deliverUnversioned(order, statusDetail)
 	case ReplyError:
 		// Each end's hold is written before the end, whose completion runs
 		// the keeper (engine kickKeepSpot), so the keeper reads it.
@@ -115,13 +124,10 @@ func (m *Manager) HandleDispatchReply(orderUUID, replyType, waybillID, eta, stat
 		// ends the station's own here before Core echoes it. One toast per
 		// dead swap (swapEndTold).
 		// PIN: TestHandleDispatchReply_Cancelled, TestHandleDispatchReply_CancelledEchoOfOwnAbort, TestHandleDispatchReply_OneToastPerDeadSwap
-		// The hold is per cancel, the toast per swap; the rank keeps the
-		// partner's retry from undoing the dead leg's idle hold
-		// (coreCancelHold).
+		// The hold is per cancel, the toast per swap.
 		wasLive := !IsTerminal(order.Status)
 		if wasLive {
-			held, why := coreCancelHold(statusDetail)
-			m.holdKeeperAt(order, held, domain.KeeperByCore, why, statusDetail)
+			m.holdCancelledAt(order, statusDetail)
 		}
 		if err := m.mirrorTransition(order.ID, StatusCancelled, statusDetail); err != nil {
 			return err

@@ -151,7 +151,7 @@ func runCensusPress(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMod
 	case doorProduce:
 		_, err = eng.RequestProduceSwap(nodeID, 0)
 	case doorEmptyBin:
-		_, err = eng.RequestEmptyBin(nodeID, ksPart)
+		_, err = eng.RequestEmptyBin(nodeID, ksPart, nil)
 	}
 	got := censusResult{trips: int(calls.Load())}
 	if err != nil {

@@ -17,6 +17,7 @@ import (
 	coreconfig "shingocore/config"
 	coreengine "shingocore/engine"
 	"shingocore/fleet/simulator"
+	corestore "shingocore/store"
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
 	coreorders "shingocore/store/orders"
@@ -49,8 +50,13 @@ type kscCore struct {
 // database, stopped at the test's end.
 func startKeepStagedCore(t *testing.T) kscCore {
 	t.Helper()
-	db := coreharness.OpenDB(t)
-	sim := simulator.New()
+	return startCoreOn(t, coreharness.OpenDB(t), simulator.New())
+}
+
+// startCoreOn starts Core's engine on db and the fleet sim, which a Core started
+// again on them finds as the last one left them.
+func startCoreOn(t *testing.T, db *corestore.DB, sim *simulator.SimulatorBackend) kscCore {
+	t.Helper()
 	cfg := coreconfig.Defaults()
 	cfg.Messaging.StationID = "core"
 	eng := coreengine.New(coreengine.Config{

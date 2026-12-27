@@ -30,7 +30,7 @@ type NodeBinInfo struct {
 	UOPRemaining int    `json:"uop_remaining"`
 	// DeltaEpoch is Core's bins.delta_epoch, the carrier's generation: it
 	// moves at each load-lifecycle boundary (BinManifestService's
-	// SetForProduction and ClearForReuseTx). The live feed's field is
+	// SetForProduction and ClearForReuseAtTx). The live feed's field is
 	// NodeBinsRow.Epoch.
 	DeltaEpoch        int64   `json:"delta_epoch"`
 	Manifest          *string `json:"manifest,omitempty"`
@@ -80,16 +80,6 @@ type BinLoadItem struct {
 	Description string `json:"description"`
 }
 
-// PressRow is the head of the station's log as a press was made, read under its
-// count lock: the strokes up to that row were on the load the press ends or
-// replaces, and Core counts none of them after it, whichever comes first.
-// Absent from an older station, whose press Core takes as made when it comes.
-// Additive: an older Core ignores it.
-type PressRow struct {
-	LogEra int64 `json:"log_era,omitempty"`
-	LogID  int64 `json:"log_id,omitempty"`
-}
-
 // BinLoadRequest is a LOAD's body (the bin.load ask).
 type BinLoadRequest struct {
 	NodeName string `json:"node_name"`
@@ -122,7 +112,6 @@ type BinLoadRequest struct {
 	// is none (NoTrip). A tap that does not say it, an older station's, files
 	// its own move: Core ends none and writes none.
 	CoreSends bool `json:"core_sends,omitempty"`
-	PressRow
 }
 
 // The values of BinLoadRequest.Expect.
@@ -189,29 +178,6 @@ type BinCountRequest struct {
 	LogEra int64 `json:"log_era,omitempty"`
 	LogID  int64 `json:"log_id,omitempty"`
 	Gen    int64 `json:"gen,omitempty"`
-	// PressedAt is when the count was pressed, on the Edge's clock. Core
-	// refuses one pressed before a person counted the bin at Core
-	// (service.CountedSinceError); absent, which is every older Edge's, it
-	// takes the count as the last. Additive: an older Core ignores it.
-	PressedAt *time.Time `json:"pressed_at,omitempty"`
-	// Again says Core may have this count: it was asked before, and a CLEAR or a
-	// PUSH took its place. Core does not write one it has a second time while
-	// that is the bin's latest. Additive: an older Core ignores it.
-	Again bool `json:"again,omitempty"`
-}
-
-// CarriedCount is a count Core had not answered when a CLEAR or a PUSH of the
-// same bin was pressed at its window, which takes its place and brings it: the
-// count as it was asked. Core writes it first in that press's transaction,
-// where it would have taken the count by itself, so the bin is cleared, or sent
-// on, at what it held.
-type CarriedCount struct {
-	BinCountRequest
-	// Since is what the station's own log after the count's row (LogEra, LogID)
-	// had moved the bin's count by as the CLEAR or PUSH was pressed (a CLEAR's
-	// PressRow): below 0 for parts used, absent at 0. The rows may reach Core
-	// after the press does.
-	Since int `json:"since,omitempty"`
 }
 
 // BinCountResponse is Core's reply to a count declared from the line.
@@ -266,10 +232,6 @@ type BinClearRequest struct {
 	Layers *int `json:"layers,omitempty"`
 	// CoreSends leaves the empty's trip out to Core, as BinLoadRequest.CoreSends.
 	CoreSends bool `json:"core_sends,omitempty"`
-	PressRow
-	// Count is the count this CLEAR took the place of; absent for none.
-	// Additive: an older Core ignores it and clears the bin at its own number.
-	Count *CarriedCount `json:"count,omitempty"`
 }
 
 // BinClearResponse is Core's reply to a bin clear. DeltaEpoch is the
@@ -284,9 +246,9 @@ type BinClearResponse struct {
 	BinID    int64  `json:"bin_id"`
 	BinLabel string `json:"bin_label"`
 	// ClearedBinTypeCode is the carrier's cart type as an operator knows it —
-	// the carrier, never a marker. Core reads it post-commit for the board's
-	// CLEAR line; ClearBin logs it and nothing decides on it. Blank from a
-	// Core that predates the field or could not read it.
+	// the carrier, never a marker. Core reads it in the clear, as it was
+	// stamped, for the station's log line of the CLEAR (afterClear), and nothing
+	// decides on it. Blank from an older Core.
 	ClearedBinTypeCode string `json:"cleared_bin_type_code"`
 	ClearedPayloadCode string `json:"cleared_payload_code"`
 	// ClearedUOP is the count the carrier held, which the clear zeroed: the
@@ -337,14 +299,14 @@ type ClearHomeRequest struct {
 	// whatever stands there.
 	BinID int64 `json:"bin_id,omitempty"`
 	Epoch int64 `json:"epoch,omitempty"`
-	PressRow
 }
 
 // ClearHomeResponse is Core's answer to a home clear. Status "ok" carries the
-// arm Core chose, and a refusal (the one-live-clear fence, or a request naming
+// arm Core chose, none while Core is still reading what waited for it (it
+// chooses after), and a refusal (the one-live-clear fence, or a request naming
 // no clearable home, or a trade that cannot be born) carries the sentence in
 // Error. BinID and DeltaEpoch name the home's carrier and its new generation
-// stamp whenever Core zeroed it — the Edge's carrierClearedInPlace takes them,
+// stamp whenever Core zeroed it — the Edge's applyHomeClear takes them,
 // on a refusal too — and are 0 when nothing was zeroed.
 type ClearHomeResponse struct {
 	// Fields in key order (the file header's byte shape).
@@ -475,8 +437,6 @@ type BinPushRequest struct {
 	// Epoch is BinClearRequest.Epoch: Core refuses a PUSH of a load that has
 	// ended.
 	Epoch int64 `json:"epoch,omitempty"`
-	// Count is the count this PUSH took the place of, as BinClearRequest.Count.
-	Count *CarriedCount `json:"count,omitempty"`
 }
 
 // BinPushResponse is the push's answer: the bin's trip out, or why it has none,

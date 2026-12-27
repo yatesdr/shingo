@@ -64,6 +64,12 @@ func NodesPlacedSeq(q helpers.RowsQuerier, nodes []int64) (map[int64]int64, erro
 	return helpers.NodesPlacedSeq(q, nodes)
 }
 
+// AnotherBroughtSince reports whether a robot has landed another bin at a node
+// since a placement stamp (helpers.AnotherBroughtSince).
+func (db *DB) AnotherBroughtSince(nodeID, binID, seq int64) (bool, error) {
+	return helpers.AnotherBroughtSince(db.DB, nodeID, binID, seq)
+}
+
 // PurgeOldPlacements is the placements' retention (helpers.PurgeOldPlacements).
 func (db *DB) PurgeOldPlacements(keepDays int, now time.Time) (int64, error) {
 	return helpers.PurgeOldPlacements(db.DB, keepDays, now)

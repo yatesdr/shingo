@@ -874,6 +874,14 @@ export function binSeen(tile) {
     return bin.occupied ? { bin_id: bin.bin_id || 0, epoch: bin.epoch || 0 } : { bin_id: 0, epoch: 0 };
 }
 
+// loaderSeen is what a request at a loader names: each loader's tile of tiles as
+// the station sent it (seen, domain.TileSeen), so that Core refuses one made
+// before the person saw what is coming.
+// PIN: TestJSUnits/operator-loader-station.test.js (section 28)
+export function loaderSeen(tiles) {
+    return (tiles || []).map(function (t) { return t.seen; }).filter(Boolean);
+}
+
 function unloadAct(tile, lit) {
     const bin = tile.bin_state || {};
     // A held partial in its partial home is not cleared on the plain CLEAR:
@@ -944,13 +952,15 @@ function tripCause(trips) {
     return waits ? waits.queue_reason : '';
 }
 
-// windowAct is what a tap on a cart at an unloader window opens: PUSH where
-// that is what the bin waits for (pushOf); else, where every window is a shared
-// unloader's (the node grid too), a full the CLEAR and an empty the empty-cart
-// panel, and on a payload or home board the card's act (cardModel), the CLEAR
-// for either.
+// windowAct is what a tap on an unloader window opens: PUSH where that is what
+// the bin waits for (pushOf); else, where every window is a shared unloader's
+// (the node grid too), a full the CLEAR and an empty the empty-cart panel, and
+// on a payload or home board the card's act (cardModel), the CLEAR for either.
+// On the node grid, which has no part cards, an open window opens its panel,
+// where REQUEST FULL is; a stage-2 window requests nothing, so nothing (null).
 export function windowAct(tile, kind, lit) {
     const bin = tile.bin_state || {};
+    if (kind === 'grid' && !bin.occupied) return takesBare(tile) ? null : { kind: 'modal', node: tile.node.id };
     const push = pushOf(tile, lit);
     if (push) return push;
     if (kind === 'grid') return bin.payload_code ? unloadAct(tile, lit) : pushEmptyAct(tile, lit);
@@ -1501,6 +1511,16 @@ export function boardModel(view, ui) {
     };
 }
 
+// comingTo reports whether an order brings a bin to a window, whichever of the
+// loader's tiles holds it: a request's order is on the tile that asked, and Core
+// sends its bin to a free window.
+function comingTo(tile, windows) {
+    const here = shortNode(tile.node.core_node_name);
+    return windows.some(function (w) {
+        return liveOrders(w).some(function (o) { return shortNode(o.delivery_node) === here; });
+    });
+}
+
 // boardBar is the board's bar on a board of shared windows: REQUEST EMPTY on a
 // loader, REQUEST FULL with the first part the board lists on an unloader,
 // offered while a window of the loader's role holds no bin and nothing is
@@ -1519,7 +1539,7 @@ function boardBar(tiles, kind, view) {
     const windows = tiles.filter(function (t) { return tileRole(t) === role; });
     const holdsBin = function (t) { return !!(t.bin_state && t.bin_state.occupied); };
     const known = binsKnown(view);
-    const canRequest = known && windows.some(function (t) { return !holdsBin(t) && liveOrders(t).length === 0; });
+    const canRequest = known && windows.some(function (t) { return !holdsBin(t) && !comingTo(t, windows); });
     const payload = isProduce ? '' : (cardParts(entry, view.serves)[0] || '');
     if (!isProduce && !payload) return null;
     const label = isProduce ? 'Request empty' : 'Request full';
@@ -1528,7 +1548,8 @@ function boardBar(tiles, kind, view) {
     return { says: entry.request_press || null, buttons: [{
         key: 'request', enabled: canRequest,
         label: canRequest ? label : label + ' — ' + why,
-        act: isProduce ? { kind: 'request-empty', node: entry.node.id } : { kind: 'request-full', node: entry.node.id, payload: payload },
+        act: Object.assign(isProduce ? { kind: 'request-empty', node: entry.node.id } : { kind: 'request-full', node: entry.node.id, payload: payload },
+            { saw: loaderSeen(tiles) }),
     }] };
 }
 

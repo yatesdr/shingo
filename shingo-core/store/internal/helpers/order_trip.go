@@ -28,7 +28,8 @@ const LostByHandSQL = `COALESCE(b.anomaly_at = b.last_lift_at, false)`
 //     releases the claim (store.ApplyMultiBinArrival).
 //   - short: the bin stands on the node of one of its drops before its final
 //     one, and not on where its first lift was: a relay's park on staging,
-//     claimed (live) or not (ended).
+//     claimed (live) or not (ended). Where its first lift is of a bin set down
+//     already (LiftsOwnSQL), standing there is short too: a person put it there.
 //
 // A bin whose row is gone answers none. One statement whatever the size of
 // the set; the plan is parsed once per step asked (StepNodeSQL's COST). A
@@ -39,11 +40,12 @@ SELECT o.id, c.bin_id,
 		AND NOT ` + LostByHandSQL + `, false),
 	c.final_drop IS NOT NULL AND b.claimed_by IS DISTINCT FROM o.id
 	AND EXISTS (SELECT 1 FROM nodes n WHERE n.id = b.node_id AND ` + AtDotNameSQL("n", "w.last_at") + `),
-	EXISTS (SELECT 1 FROM order_bins d
+	CASE WHEN EXISTS (SELECT 1 FROM nodes n WHERE n.id = b.node_id AND ` + AtDotNameSQL("n", "w.lift_at") + `)
+	THEN ` + LiftsOwnSQL("o", "c.first_pick") + `
+	ELSE EXISTS (SELECT 1 FROM order_bins d
 	         CROSS JOIN LATERAL (SELECT ` + StepNodeSQL("o", "d.drop_step") + ` AS name) dn
 	         JOIN nodes n ON n.id = b.node_id AND ` + AtDotNameSQL("n", "dn.name") + `
-	         WHERE d.order_id = o.id AND d.bin_id = c.bin_id AND d.drop_step < c.final_drop)
-	AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.id = b.node_id AND ` + AtDotNameSQL("n", "w.lift_at") + `)
+	         WHERE d.order_id = o.id AND d.bin_id = c.bin_id AND d.drop_step < c.final_drop) END
 FROM orders o
 CROSS JOIN LATERAL (SELECT ob.bin_id, min(ob.pick_step) AS first_pick, max(ob.drop_step) AS final_drop
                       FROM order_bins ob WHERE ob.order_id = o.id GROUP BY ob.bin_id) c

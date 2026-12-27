@@ -126,7 +126,7 @@ func (e *Engine) holdStartAsk(processID int64, what string) (func(), error) {
 func (e *Engine) askChangeoverActIn(tx *sql.Tx, ask protocol.ChangeoverAsk, coID int64) (*outAsk, error) {
 	ask.Changeover = coID
 	e.logFn("changeover %d: asking Core to act on the orders still coming to %s", coID, strings.Join(ask.Nodes, ", "))
-	act, err := e.openAsk(protocol.AskChangeoverAct, ask, nil, nil)
+	act, err := openAsk(e, protocol.AskChangeoverAct, ask, nil, nil)
 	if err != nil {
 		return nil, err
 	}

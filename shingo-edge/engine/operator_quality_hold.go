@@ -5,7 +5,7 @@ package engine
 // Three verbs, all riding machinery that already exists:
 //
 //	SendBinToQualityHold   — the station's "Send to Quality Hold": the bin
-//	                       standing at a produce node goes to the claim's
+//	                       its tile drew at a produce node goes to the claim's
 //	                       containment destination, NOW, as an explicit move
 //	                       order naming the bin. The move IS the containment;
 //	                       the hold marker (the audit and the re-release
@@ -49,9 +49,9 @@ import (
 	"shingoedge/store/processes"
 )
 
-// SendBinToQualityHold parks the bin standing at a produce node into its
-// claim's containment destination. See the file header for the shape.
-func (e *Engine) SendBinToQualityHold(nodeID int64, actor string) (*orders.Order, error) {
+// SendBinToQualityHold parks the bin the page drew at a produce node (seen) into
+// its claim's containment destination. See the file header for the shape.
+func (e *Engine) SendBinToQualityHold(nodeID int64, seen ordermgr.SeenBin, actor string) (*orders.Order, error) {
 	node, _, claim, err := e.loadActiveNode(nodeID)
 	if err != nil {
 		return nil, err
@@ -79,15 +79,17 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, actor string) (*orders.Order
 		actor = "operator"
 	}
 
-	// The bin standing at the node, from the bins table the station screen
-	// draws: Core decides on one the table only last showed (pressedRow). No
-	// bin, nothing to hold.
-	bin, err := e.pressedRow(node.CoreNodeName)
+	// A node the bins table shows bare has nothing to hold: Core decides on one
+	// the table only last showed (pressedRow). The bin is the one the page drew.
+	bin, err := pressedRow(e, node.CoreNodeName)
 	if err != nil {
 		return nil, err
 	}
 	if !bin.Occupied {
 		return nil, fmt.Errorf("no bin at node %s to hold", node.Name)
+	}
+	if err := e.drewNoBin(node, seen); err != nil {
+		return nil, err
 	}
 
 	if err := e.oneMoveAtATime(node, domain.ButtonQualityHold, containment); err != nil {
@@ -112,24 +114,24 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, actor string) (*orders.Order
 	if curtained := e.curtainedCoreNodes(); curtained[node.CoreNodeName] {
 		// A bin lifted off a curtained node gets a station wait before the pickup
 		// (withCurtainWaits), so the order is complex; the press is remembered at
-		// the wait until the curtain clears. The pickup names the bin read above:
-		// Core holds that one and sends the robot for no other, and refuses the
-		// order when a person moved it off this node first.
+		// the wait until the curtain clears. The pickup names the bin the page
+		// drew: Core holds that one and sends the robot for no other, and refuses
+		// the order when a person moved it off this node first.
 		steps, firstWait := withCurtainWaits([]protocol.ComplexOrderStep{
-			{Action: protocol.ActionPickup, Node: node.CoreNodeName, BinID: bin.BinID, Takes: protocol.TakesOld},
+			{Action: protocol.ActionPickup, Node: node.CoreNodeName, BinID: seen.ID, Takes: protocol.TakesOld},
 			{Action: protocol.ActionDropoff, Node: containment},
 		}, curtained, func(n string) protocol.ComplexOrderStep { return stationWait(n, release.PurposeSwap) })
-		order, err = e.orderMgr.CreateHoldComplexOrder(&nodeIDCopy, containment, node.CoreNodeName, steps, bin.PayloadCode, seenBin(bin), actor,
+		order, err = e.orderMgr.CreateHoldComplexOrder(&nodeIDCopy, containment, node.CoreNodeName, steps, bin.PayloadCode, seen, actor,
 			ordermgr.NoDemand())
 		if err != nil {
 			return nil, fmt.Errorf("create containment move: %w", err)
 		}
 		e.writeCreationIntent(order.ID, firstWait, release.PurposeSwap, actor, release.Choices{})
 	} else {
-		// THE HOLD IS ONE CORE ACT: the move names the bin and the load read
-		// above and asks for its hold, and Core refuses the move unless that bin
+		// THE HOLD IS ONE CORE ACT: the move names the bin and the load the page
+		// drew and asks for its hold, and Core refuses the move unless that bin
 		// stands on the node with that load, setting the marker in its birth.
-		order, err = e.orderMgr.CreateHoldMoveOrder(&nodeIDCopy, node.CoreNodeName, containment, bin.PayloadCode, seenBin(bin), actor,
+		order, err = e.orderMgr.CreateHoldMoveOrder(&nodeIDCopy, node.CoreNodeName, containment, bin.PayloadCode, seen, actor,
 			ordermgr.NoDemand())
 		if err != nil {
 			return nil, fmt.Errorf("create containment move: %w", err)
@@ -142,7 +144,7 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, actor string) (*orders.Order
 		log.Printf("quality-hold: update runtime orders for node %d: %v", node.ID, err)
 	}
 	log.Printf("quality-hold: order %d carries bin %d (%s) from %s to containment %s (held by %s)",
-		order.ID, bin.BinID, bin.PayloadCode, node.Name, containment, actor)
+		order.ID, seen.ID, bin.PayloadCode, node.Name, containment, actor)
 	return order, nil
 }
 
@@ -184,8 +186,9 @@ func (e *Engine) containmentNodeMatches(dest, nodeName string) bool {
 // the claim's ordinary outbound — the FG drop. The claim lookup keys on the
 // containment node's OWN claims: the node the bin sits at is the destination
 // some claim's Quality Containment section named, and that same claim's
-// outbound is where a verified bin goes.
-func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64, actor string) (*orders.Order, error) {
+// outbound is where a verified bin goes. seen is the bin the person verified, as
+// the page drew it: the bin, its load and its hold.
+func (e *Engine) ReleaseFromContainment(containmentNodeName string, seen ordermgr.SeenBin, actor string) (*orders.Order, error) {
 	if actor == "" {
 		actor = "operator"
 	}
@@ -207,13 +210,13 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64,
 
 	// The bin, before the claims narrow: producers may share a hold spot with
 	// different FG drops, and its payload picks whose outbound it goes to.
-	bin, err := e.containedBin(containmentNodeName, binID)
+	bin, err := e.containedBin(containmentNodeName, seen.ID)
 	if err != nil {
 		return nil, err
 	}
 	payloadCode := bin.PayloadCode
 	if payloadCode == "" {
-		return nil, fmt.Errorf("bin %d carries no payload — a release needs the bin's payload to resolve whose outbound it goes to", binID)
+		return nil, fmt.Errorf("bin %d carries no payload — a release needs the bin's payload to resolve whose outbound it goes to", seen.ID)
 	}
 	var routed []processes.NodeClaim
 	for _, c := range claims {
@@ -253,8 +256,7 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64,
 	// THE RELEASE IS ONE CORE ACT: the move names the verified bin, its load and
 	// its hold, and asks for the hold's end, and Core refuses the move, the hold
 	// left on, unless that bin stands on the node with both.
-	order, err := e.orderMgr.CreateHoldReleaseMoveOrder(&nodeID, cont.CoreNodeName, outbound, payloadCode,
-		ordermgr.SeenBin{ID: binID, Epoch: bin.Epoch, HoldAt: bin.HoldAt}, ordermgr.NoDemand())
+	order, err := e.orderMgr.CreateHoldReleaseMoveOrder(&nodeID, cont.CoreNodeName, outbound, payloadCode, seen, ordermgr.NoDemand())
 	if err != nil {
 		return nil, fmt.Errorf("create release move: %w", err)
 	}
@@ -263,7 +265,7 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64,
 		log.Printf("quality-hold: update runtime orders for containment node %d: %v", nodeID, err)
 	}
 	log.Printf("quality-hold: release order %d carries bin %d (%s) from containment %s to %s (verified by %s)",
-		order.ID, binID, payloadCode, containmentNodeName, outbound, actor)
+		order.ID, seen.ID, payloadCode, containmentNodeName, outbound, actor)
 	return order, nil
 }
 
@@ -344,7 +346,7 @@ func (e *Engine) RecallContainedPayload(payloadCode, actor string) (int, []strin
 		// produce claims' outbound destinations are on the watch list). A table
 		// that cannot answer for it is that claim's refusal, with its sentence;
 		// the other claims still recall.
-		b, err := e.pressedRow(claim.OutboundDestination)
+		b, err := pressedRow(e, claim.OutboundDestination)
 		if err != nil {
 			refusals = append(refusals, err.Error())
 			continue
@@ -365,7 +367,7 @@ func (e *Engine) RecallContainedPayload(payloadCode, actor string) (int, []strin
 		// One Core act, as the station's hold: the move names the bin read
 		// above and asks for its hold (CreateHoldMoveOrder).
 		order, merr := e.orderMgr.CreateHoldMoveOrder(&nodeID, claim.OutboundDestination, claim.ContainmentDestination,
-			payloadCode, seenBin(b), actor, ordermgr.NoDemand())
+			payloadCode, ordermgr.SeenBin{ID: b.BinID, Epoch: b.Epoch}, actor, ordermgr.NoDemand())
 		if merr != nil {
 			refusals = append(refusals, fmt.Sprintf("bin %d at %s: %v", b.BinID, claim.OutboundDestination, merr))
 			continue
@@ -383,16 +385,12 @@ func (e *Engine) RecallContainedPayload(payloadCode, actor string) (int, []strin
 
 // ClearBinQualityHold takes a bin's quality hold off on Core with no move, for a
 // bin no VERIFY GOOD reaches: UNHOLD on the containment page, a press made on
-// that bin (askPress). It names the hold and the load the page's row showed, so
-// Core refuses it for another of either. A bin the held list no longer has goes
-// with neither, as a question.
+// that bin (askPress). seen is the bin, its load and its hold as the page's row
+// drew them, so Core refuses it for another of either. A row that says no load,
+// an older Core's, goes as a question.
 // PIN: TestUnhold_SaysWhatBecameOfItOnItsRow
-func (e *Engine) ClearBinQualityHold(binID int64, by string) error {
-	req := protocol.QualityHoldRequest{BinID: binID, By: by}
-	if row, held, _ := e.copies.HeldBin(binID); held {
-		req.Epoch, req.HoldAt = row.Epoch, row.HoldAt
-	}
-	a, _, err := e.askPress(0, protocol.AskQualityHold, req)
+func (e *Engine) ClearBinQualityHold(seen ordermgr.SeenBin, by string) error {
+	a, _, err := askPress(e, 0, protocol.AskQualityHold, protocol.QualityHoldRequest{BinID: seen.ID, Epoch: seen.Epoch, HoldAt: seen.HoldAt, By: by}, nil)
 	if err == nil && !a.OK() {
 		err = refusalOf(a)
 	}

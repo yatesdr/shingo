@@ -20,6 +20,7 @@ import (
 	"shingoedge/internal/askbridge"
 	"shingoedge/orders"
 	storemsg "shingoedge/store/messaging"
+	"shingoedge/store/stationlog"
 )
 
 // core_bridge_test.go: a test's stub Core, reached the way the Edge reaches
@@ -39,7 +40,7 @@ var bridgedKinds = askbridge.Paths
 // the last ack names the bridged kinds, and each such ask is answered by the
 // stub. An empty url is no Core: nothing is bridged and those kinds are
 // refused. The answer comes in the asking goroutine, not from a poll:
-// Engine.ask enqueues the ask's row and takes its wait from the ask book's
+// enqueue writes the ask's row and await takes its wait from the ask book's
 // clock (ask.go), and the bridge is that clock (askBridge), whose After
 // carries the bridged asks to the stub before handing back the wrapped
 // clock's wait. A clock a test sets with setAskClock goes under the bridge.
@@ -255,15 +256,15 @@ func kindsNow(eng *Engine) []string {
 	return slices.DeleteFunc(protocol.AskKinds(), func(k string) bool { return !eng.CoreAnswers(k) })
 }
 
-// ackSays is what eng's link takes from an ack: the kinds Core answers and
-// whether it checks late presses. It comes when the last one did, or now, and
-// goes no further than the link.
+// ackSays is what eng's link takes from an ack: the kinds Core answers, and
+// whether it checks late presses and takes them from the log. It comes when the
+// last one did, or now, and goes no further than the link.
 func ackSays(eng *Engine, kinds []string, keeps bool) {
 	at, stamp := eng.link.LastAck()
 	if at.IsZero() {
 		at = eng.feeds.clock()
 	}
-	ack := &protocol.EdgeHeartbeatAck{ServerTS: stamp, Asks: kinds, KeepPresses: keeps}
+	ack := &protocol.EdgeHeartbeatAck{ServerTS: stamp, Asks: kinds, Acts: actsOf(kinds, keeps), KeepPresses: keeps}
 	if eng.CoreSpeaksFeeds() {
 		ack.Feeds = map[string]string{}
 	}
@@ -271,17 +272,26 @@ func ackSays(eng *Engine, kinds []string, keeps bool) {
 }
 
 // setAskKinds is an ack naming kinds, as far as the asks go, from a Core that
-// keeps presses if it did.
+// takes presses from the log if it checked a late one.
 func (e *Engine) setAskKinds(kinds []string) {
 	ackSays(e, kinds, e.link.ChecksLate())
-	e.asksOnAck()
+	asksOnAck(e)
 }
 
-// coreKeepsPresses is an ack saying whether Core checks a late press, as far as
-// the presses go, from a Core that answers the kinds it did.
-func coreKeepsPresses(eng *Engine, keeps bool) {
+// actsOf is the kinds of act a Core that answers kinds takes from a station's log:
+// each it has of them, or none at one that takes no press so.
+func actsOf(kinds []string, keeps bool) []string {
+	return slices.DeleteFunc(slices.Clone(actKinds), func(k string) bool { return !keeps || !slices.Contains(kinds, k) })
+}
+
+// coreTakesPresses is an ack saying whether Core takes a press from the station's
+// log, as far as the presses go, from a Core that answers the kinds it did, at a
+// station that ships its log.
+func coreTakesPresses(eng *Engine, keeps bool) {
 	ackSays(eng, kindsNow(eng), keeps)
-	eng.pressesOnAck()
+	if eng.logShipper.Load() == nil {
+		shipsItsLog(eng)
+	}
 }
 
 // coreAnswersToo has eng's Core known to answer kinds beside those it is known
@@ -296,10 +306,10 @@ func coreAnswersToo(eng *Engine, kinds ...string) {
 }
 
 // restoreWord is the run before's word of Core read back at eng's start: the
-// kinds it answered and whether it checked late presses. It has no station name,
+// kinds it answered and whether it took presses from the log. It has no station name,
 // so the word the next ack brings is not the same one and gets its row.
 func restoreWord(eng *Engine, kinds []string, keeps bool) {
-	body, err := json.Marshal(map[string]any{"asks": kinds, "keep_presses": keeps})
+	body, err := json.Marshal(map[string]any{"asks": kinds, "acts": actsOf(kinds, keeps), "keep_presses": keeps})
 	if err == nil {
 		err = eng.link.Restore(string(body))
 	}
@@ -320,7 +330,7 @@ func answerChangeovers(eng *Engine) {
 func beforeAnyAck(eng *Engine) { eng.link = newCoreLink(eng) }
 
 // lastRunsWord puts eng as a restart before Core's first ack: Core answered
-// kinds and kept presses in the run before.
+// kinds in the run before, and took each that is a press from the log.
 func lastRunsWord(t *testing.T, eng *Engine, kinds ...string) {
 	t.Helper()
 	beforeAnyAck(eng)
@@ -457,7 +467,7 @@ func asksOnOutbox[T any](t *testing.T, eng *Engine, kind string) []outboxAsk[T] 
 		var data protocol.Data
 		var ask protocol.EdgeAsk
 		var body T
-		if !askbridge.IsAsk(m.MsgType) || json.Unmarshal(m.Payload, &env) != nil ||
+		if m.MsgType != protocol.SubjectEdgeAsk || json.Unmarshal(m.Payload, &env) != nil ||
 			json.Unmarshal(env.Payload, &data) != nil || json.Unmarshal(data.Body, &ask) != nil ||
 			ask.Kind != kind || json.Unmarshal(ask.Body, &body) != nil {
 			continue
@@ -495,24 +505,32 @@ func takeSpareAsks(t *testing.T, eng *Engine, did protocol.SpareKeepResponse) []
 	t.Helper()
 	raw, err := json.Marshal(did)
 	testutil.MustNoErr(t, err, "encode Core's answer")
+	return answerSpareAsks(t, eng, protocol.EdgeAnswer{Status: protocol.AnswerOK, Body: raw})
+}
+
+// answerSpareAsks is takeSpareAsks with the whole of Core's answer.
+func answerSpareAsks(t *testing.T, eng *Engine, a protocol.EdgeAnswer) []protocol.SpareKeepRequest {
+	t.Helper()
+	a.Kind = protocol.AskSpareKeep
 	var out []protocol.SpareKeepRequest
-	for _, a := range asksOnOutbox[protocol.SpareKeepRequest](t, eng, protocol.AskSpareKeep) {
-		testutil.MustNoErr(t, eng.db.AckOutbox(a.id), "take the ask off the outbox")
-		out = append(out, a.ask)
-		eng.HandleEdgeAnswer(answerTo(&a.env), &protocol.EdgeAnswer{Kind: protocol.AskSpareKeep,
-			Status: protocol.AnswerOK, Body: raw})
+	for _, ask := range asksOnOutbox[protocol.SpareKeepRequest](t, eng, protocol.AskSpareKeep) {
+		testutil.MustNoErr(t, eng.db.AckOutbox(ask.id), "take the ask off the outbox")
+		out = append(out, ask.ask)
+		eng.HandleEdgeAnswer(answerTo(&ask.env), &a)
 	}
 	return out
 }
 
-// bridgeAsks carries every bridged ask on eng's outbox to the stub once.
+// bridgeAsks carries every bridged ask on eng's outbox to the stub once, and every
+// press of a bridged kind that waits in its log.
 func bridgeAsks(t *testing.T, eng *Engine, client *http.Client, url string) {
+	bridgeActs(eng, client, url)
 	msgs, err := eng.db.ListPendingOutbox(100)
 	if err != nil {
 		return // the test's db is closing
 	}
 	for _, m := range msgs {
-		if !askbridge.IsAsk(m.MsgType) {
+		if m.MsgType != protocol.SubjectEdgeAsk {
 			continue
 		}
 		var env protocol.Envelope
@@ -533,17 +551,47 @@ func bridgeAsks(t *testing.T, eng *Engine, client *http.Client, url string) {
 		if url == "" {
 			continue // no Core answers (coreNeverAnswers)
 		}
-		resp, err := client.Post(url+path, "application/json", bytes.NewReader(ask.Body))
-		if err != nil {
-			continue // the stub is not there: Core never answers
+		if a := stubSays(client, url+path, ask.Kind, ask.Body); a != nil {
+			eng.HandleEdgeAnswer(answerTo(&env), a)
 		}
-		raw, rerr := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if rerr != nil {
-			continue
-		}
-		eng.HandleEdgeAnswer(answerTo(&env), bridgedAnswer(ask.Kind, resp.StatusCode, askbridge.WithTrip(ask.Kind, raw)))
 	}
+}
+
+// bridgedActs is each press the stub has had: what its answer does may ask Core too,
+// before the answer's own row is written.
+var bridgedActs sync.Map
+
+// bridgeActs has the stub answer each press that waits in eng's log, once, in order.
+func bridgeActs(eng *Engine, client *http.Client, url string) {
+	acts, err := stationlog.ReadActs(eng.db.DB)
+	if err != nil || url == "" {
+		return // the test's db is closing, or no Core answers
+	}
+	for _, act := range acts {
+		if path, ok := bridgedKinds[act.Kind]; ok && act.Answer == nil {
+			if _, had := bridgedActs.LoadOrStore(act.Act, true); had {
+				continue
+			}
+			if a := stubSays(client, url+path, act.Kind, act.Ask); a != nil {
+				eng.HandleEdgeAnswer(&protocol.Envelope{CorID: act.Act}, askbridge.OfAct(a, act.Act, act.Ref.Era, act.Ref.ID))
+			}
+		}
+	}
+}
+
+// stubSays is the stub's answer to an ask of kind, nil where it is not there: Core
+// never answers.
+func stubSays(client *http.Client, url, kind string, ask []byte) *protocol.EdgeAnswer {
+	resp, err := client.Post(url, "application/json", bytes.NewReader(ask))
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil
+	}
+	return bridgedAnswer(kind, resp.StatusCode, askbridge.WithTrip(kind, raw))
 }
 
 // bridgedAnswer is the stub's reply as Core's answer: its status, its body,

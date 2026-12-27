@@ -7,7 +7,7 @@ import (
 )
 
 // consumption_fixture_test.go: a production-rate counter-delta fixture. It
-// drives handleCounterDelta, the path the EventCounterDelta subscription takes,
+// drives the poll's count (countStrokes, countRead),
 // so a test simulating "the line consumed 25 parts in 15 minutes" uses
 // processFixture.RunFor rather than writing runtime.RemainingUOPCached, which
 // would make every "did the value change?" test reduce to itself. The clock is
@@ -66,8 +66,7 @@ func newProcessFixture(t *testing.T, eng *Engine, processID, styleID int64, rate
 }
 
 // RunFor advances the virtual clock by d and emits the equivalent number
-// of Delta=1 counter events through eng.handleCounterDelta — the same
-// path EventCounterDelta dispatches to. The integer-truncating math
+// of strokes of 1 through the poll's count. The integer-truncating math
 // (d * parts / period) under-reports rather than over-reports when d
 // lands mid-tick, which matches what a real cell counter does.
 //
@@ -82,7 +81,7 @@ func (f *processFixture) RunFor(d time.Duration) int {
 	// Integer math: avoid float drift across long sim windows.
 	parts := int(int64(d) * int64(f.rate.parts) / int64(f.rate.period))
 	for i := 0; i < parts; i++ {
-		f.eng.handleCounterDelta(CounterDeltaEvent{
+		countStrokes(f.eng, CounterDeltaEvent{
 			ProcessID: f.processID,
 			StyleID:   f.styleID,
 			Delta:     1,
@@ -102,7 +101,7 @@ func (f *processFixture) EmitTicks(n int) {
 		return
 	}
 	for i := 0; i < n; i++ {
-		f.eng.handleCounterDelta(CounterDeltaEvent{
+		countStrokes(f.eng, CounterDeltaEvent{
 			ProcessID: f.processID,
 			StyleID:   f.styleID,
 			Delta:     1,
@@ -143,12 +142,12 @@ func (f *processFixture) Elapsed() time.Duration { return f.elapsed }
 
 // =============================================================================
 // Self-tests — exercise the fixture itself against a real seeded node so a
-// future change to handleCounterDelta or the rate math doesn't silently
+// future change to the count or the rate math doesn't silently
 // break every test that depends on the fixture.
 // =============================================================================
 
 // TestProcessFixture_RunFor_DrivesRealCounterDeltaPath verifies that the
-// fixture decrements runtime.RemainingUOPCached through handleCounterDelta —
+// fixture decrements runtime.RemainingUOPCached through the poll's count,
 // not via direct mutation. Asserts the fixture is correctly wired into
 // the production code path; if a future refactor moves UOP arithmetic
 // elsewhere, this test goes red and the fixture follows the production

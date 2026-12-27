@@ -13,8 +13,8 @@ import {
 import { openLoadBin } from './operator-load-bin.js';
 import { openReleasePrompt, closeReleasePrompt, releasePostsAtPress } from './operator-release.js';
 import { isActive, isPreDispatch } from './order-status.js';
-import { emptyCarrierHeld, isOwnEmptyOut, clearRunning, CLEAR_RUNNING } from './operator-window-state.js';
-import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, binSeen, clearHighlight, replacePartialPart, bringHomeOf, pushOf, ratioFor, tileCount, tilePart } from './operator-board-model.js';
+import { emptyCarrierHeld, forAnotherWindow, isOwnEmptyOut, clearRunning, CLEAR_RUNNING } from './operator-window-state.js';
+import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, binSeen, loaderSeen, clearHighlight, replacePartialPart, bringHomeOf, pushOf, ratioFor, tileCount, tilePart } from './operator-board-model.js';
 import { CORE_NOT_ANSWERED } from './operator-board-model.js';
 import { robotWords } from './operator-tile.js';
 import { boardActs, confirmUnloadSwap, confirmClearLoaderHome } from './operator-render.js';
@@ -42,9 +42,23 @@ let pendingEntry = null;
 
 // drawnEntry is the tile the modal last drew, so the one a press on it means: the
 // station's view can be newer while a repaint waits (pendingEntry), and a button
-// that acts on the bin names the bin drawn (binSeen).
+// that acts on the bin names the bin drawn (binSeen). drawnLoader is the
+// screen's loader tiles as they stood then, which a request names (loaderSeen).
 // PIN: TestJSUnits/operator-loader-station.test.js (section 28)
 let drawnEntry = null;
+let drawnLoader = [];
+
+// NAMES is what a button that posts its url at the tap says of what the panel
+// drew, by the last word of the url; one not listed names nothing.
+// PIN: TestJSUnits/operator-safe-taps.test.js, operator-loader-station.test.js (section 28)
+const NAMES = {
+    'clear-bin': () => binSeen(drawnEntry),
+    'quality-hold': () => binSeen(drawnEntry),
+    // The cart on the outside, which stands at another node than the tile's.
+    'send-back': () => ({ bin_id: drawnEntry.send_back.bin_id || 0, epoch: drawnEntry.send_back.epoch || 0 }),
+    'request-empty': () => ({ seen: drawnLoader }),
+    'request-full': () => ({ seen: drawnLoader }),
+};
 
 function pressIsStale() {
     return pressInFlight && (Date.now() - pressStartedAt) > PRESS_MAX_MS;
@@ -130,6 +144,7 @@ export function renderModal(entry) {
         return;
     }
     drawnEntry = entry;
+    drawnLoader = loaderSeen((getView() || {}).nodes);
     // A loader tile carries its loader and no claim; every other tile its claim.
     const claim = entry.active_claim;
     const loader = loaderOf(entry);
@@ -236,7 +251,7 @@ export function renderModal(entry) {
             const hasBin = binState && binState.occupied;
             const allowed = partCodes(entry);
 
-            const activeOrders = (entry.orders || []).filter(o => isActive(o.status));
+            const activeOrders = (entry.orders || []).filter(o => isActive(o.status) && !forAnotherWindow(entry, o));
             const hasDemand = activeOrders.length > 0;
             const delivered = activeOrders.find(o => o.status === 'delivered');
             // acknowledged apart from in_transit: a robot en route (in_transit,
@@ -463,7 +478,7 @@ export function renderModal(entry) {
                 html += tileRole(entry) === 'consume'
                     ? actionBtn('CLEAR BIN', 'empty-tools', true, 'unload-panel:' + entry.node.id)
                     : actionBtn('CLEAR BIN', 'empty-tools', true,
-                        'clear-bin:/api/process-nodes/' + entry.node.id + '/clear-bin');
+                        '/api/process-nodes/' + entry.node.id + '/clear-bin');
             }
         } else {
             if (btn) {
@@ -928,7 +943,7 @@ function panelRows(entry) {
     const add = function (r) {
         if (r.restart || !rows.some(function (x) { return x.why === r.why && x.then === r.then; })) rows.push(r);
     };
-    [entry.press, entry.request_press].forEach(function (p) { if (p) rows.push({ bold: p.text, why: '' }); });
+    [entry.press, entry.release_press, entry.request_press].forEach(function (p) { if (p) rows.push({ bold: p.text, why: '' }); });
     const stuck = entry.spot_blocked;
     if (stuck) {
         // Moving it by hand is half of it: Core has the spot empty when the move is
@@ -942,9 +957,6 @@ function panelRows(entry) {
         }
         if (o.cancel_refused) add({ bold: 'Not cancelled', why: o.cancel_refused });
     });
-    // Every live leg's release sentence (service.releaseHeld): what holds it, or
-    // Core's rejection. It clears when the leg's release goes.
-    if (entry.last_release_error) add({ bold: 'Release', why: entry.last_release_error });
     // The line's switch puts no word on the tile where the header has it, and its
     // reason is here all the same. It stops both keepers, and is said once.
     const both = !!entry.keep_staged_note && !entry.keep_staged_restart && !entry.auto_reorder_restart &&
@@ -1018,11 +1030,11 @@ function actionBtn(label, cls, enabled, action, why) {
 }
 
 // sendsAtTap reports whether a tap on the action posts with nothing asked
-// first: a url, a loader's CLEAR BIN, Verify Good, a RELEASE with one outcome,
-// and the swap that fetches the held partials before it posts or asks which.
-// Every other verb opens a panel, whose own buttons are marked.
+// first: a url, Verify Good, a RELEASE with one outcome, and the swap that
+// fetches the held partials before it posts or asks which. Every other verb opens
+// a panel, whose own buttons are marked.
 function sendsAtTap(action) {
-    if (action.startsWith('/api/') || /^(clear-bin|release-containment|pick-partial):/.test(action)) return true;
+    if (action.startsWith('/api/') || /^(release-containment|pick-partial):/.test(action)) return true;
     if (!action.startsWith('release-prompt:')) return false;
     const sid = getSelectedNodeID();
     return releasePostsAtPress(sid !== null ? findNodeByID(sid) : null, action.slice(action.lastIndexOf('|') + 1));
@@ -1061,21 +1073,16 @@ const ACTION_HANDLERS = {
     // stays, and its line goes with the next view.
     'restart': async (url) => { await postAction(url, {}, loadViewRef); },
 
-    // Quality containment: Verify Good on a containment tile. Posts the
-    // release body the endpoint wants (node_name + bin_id) — the default
-    // POST branch only knows how to send a payload_code, so this verb is
-    // its own door. The station id is the actor; the engine stamps it.
-    'release-containment': async (arg) => {
-        const parts = arg.split('|');
-        const nodeName = parts[0];
-        const binID = parseInt(parts[1], 10);
-        if (!nodeName || !binID) return;
+    // Quality containment: Verify Good on a containment tile, for the bin and
+    // the hold the panel drew. The station id is the actor.
+    'release-containment': async () => {
+        const entry = drawnEntry;
         const from = opening;
-        const ok = await postAction('/api/containment/release', {
-            node_name: nodeName,
-            bin_id: binID,
+        const ok = await postAction('/api/containment/release', Object.assign(binSeen(entry), {
+            hold_at: entry.containment_hold_at || null,
+            node_name: entry.node.core_node_name,
             actor: 'station-' + stationID,
-        }, loadViewRef);
+        }), loadViewRef);
         if (ok) closeModalFrom(from);
     },
 
@@ -1127,9 +1134,6 @@ const ACTION_HANDLERS = {
             loader.leaves_bare ? null : clearHighlight(entry, view.serves),
             entry.bin_state && entry.bin_state.bin_type_code);
     },
-
-    // A loader's CLEAR BIN, of the bin the modal drew.
-    'clear-bin': (url, evt) => postAtTap(evt.currentTarget, url, binSeen(drawnEntry || {})),
 
     // Returned, so the action stays in flight (posting) while a release with
     // one outcome posts at once. The arg is the release's url, then after the
@@ -1192,16 +1196,11 @@ async function runModalAction(evt, action) {
         return;
     }
 
-    // Default branch: POST to action URL. url|body_json format encodes a
-    // payload in the data-action string.
-    let url = action;
-    let body = undefined;
-    if (action.includes('|')) {
-        const parts = action.split('|');
-        url = parts[0];
-        body = { payload_code: parts[1] };
-    }
-    await postAtTap(evt.currentTarget, url, body);
+    // Default branch: POST to the action's url, with the part after a '|' and
+    // what the panel drew (NAMES).
+    const [url, part] = action.split('|');
+    const names = NAMES[url.slice(url.lastIndexOf('/') + 1)];
+    await postAtTap(evt.currentTarget, url, Object.assign(part ? { payload_code: part } : {}, names && names()));
 }
 
 // postAtTap posts the button's request and closes the modal it was tapped in.

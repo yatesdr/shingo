@@ -436,20 +436,31 @@ func (s *CoreDataService) answerFeeds(station string, held map[string]string) ma
 	return answer
 }
 
-// answerBinsLast answers the bins key with what Core holds as the ack goes: the
-// bins the heartbeat sent, which go from a fresh read, or a push sent beside it.
-// The Edge takes those before the ack, and an ack naming the build they replaced
-// would have it hold Core's newest bins as not confirmed, and decide nothing
-// from them, until its next heartbeat. The memo's build, so no statement but
-// where the bins moved meanwhile.
-// PIN: TestBinsFeed_TheAckNamesTheBinsItsHeartbeatSent
-func (s *CoreDataService) answerBinsLast(station string, answer map[string]string) {
+// ackBinsInTurn sends a heartbeat's ack with the bins key answered by what Core
+// holds as the ack goes: the bins the heartbeat sent, which go from a fresh
+// read, or a push sent beside it. The Edge takes those before the ack, and an
+// ack naming the build they replaced would have it hold Core's newest bins as
+// not confirmed, and decide nothing from them, until its next heartbeat. The
+// memo's build, so no statement but where the bins moved meanwhile.
+//
+// The answer and the ack take the Edge's one bins send at a time (sendBins), so
+// a push goes before both or after both. Where a send is on its way already the
+// ack does not wait for it: the bins go again after the ack.
+// PIN: TestBinsFeed_TheAckNamesTheBinsItsHeartbeatSent, TestBinsFeed_NoPushGoesBetweenWhatTheAckNamesAndTheAck
+func (s *CoreDataService) ackBinsInTurn(station string, answer map[string]string, ack func()) {
 	if _, answered := answer[protocol.FeedBins]; !answered {
+		ack()
 		return
+	}
+	if s.bins.holdSends(station) {
+		defer s.bins.pushDone(station, s.pushBins)
+	} else {
+		defer s.sendBinsNow(station)
 	}
 	if e, ok := s.feedCurrent(station, protocol.FeedBins, clock.Now()); ok {
 		answer[protocol.FeedBins] = e.digest
 	}
+	ack()
 }
 
 // sendDue sends a heartbeat's due feeds. The change doors' feeds among them

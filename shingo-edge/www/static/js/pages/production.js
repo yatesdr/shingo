@@ -7,7 +7,7 @@ import { countBoxLabel, countSaid, typedNote } from '/static/shared/count-words.
 import { linePieces, uopRatio } from '/static/shared/count.js';
 import { partPicker, partSource } from '/static/shared/part-picker.js';
 import { toast } from '/static/shared/notice.js';
-import { postAct, readManualRequests } from '/static/js/ask-act.js';
+import { postAct, readManualRequests, binSeen } from '/static/js/ask-act.js';
 
 // production.js: the Production page's operator actions for the per-process
 // node grid, an ES module whose verbs reach the template's data-action
@@ -118,6 +118,11 @@ function allowedOf(btn) {
     try { return JSON.parse(btn.dataset.allowedPayloads || '[]') || []; } catch (e) { return []; }
 }
 
+// reSeen is the page's loader rows as they were drawn when Request Empty was
+// opened (data-loader-tile, domain.TileSeen): the request names them, though the
+// rows redraw under the open modal.
+var reSeen = [];
+
 function openRequestEmptyModal() {
     // Invoked via data-action="openRequestEmptyModal" — args come off
     // the clicked element's dataset. `this` is the clicked button.
@@ -128,6 +133,7 @@ function openRequestEmptyModal() {
     reField.allowed = allowedCodes;
     rePicker.set(allowedCodes[0] || '', { clean: true });
     rePicker.refresh();
+    reSeen = Array.from(document.querySelectorAll('[data-loader-tile]'), function(row) { return JSON.parse(row.dataset.loaderTile); });
     showModal('request-empty-modal');
 }
 
@@ -136,7 +142,7 @@ async function submitRequestEmpty() {
     var payloadCode = rePicker.value();
     if (!payloadCode) { toast('Select a payload', 'warning'); return; }
     try {
-        var answer = await postAct('/api/process-nodes/' + nodeID + '/request-empty', {payload_code: payloadCode});
+        var answer = await postAct('/api/process-nodes/' + nodeID + '/request-empty', {payload_code: payloadCode, seen: reSeen});
         hideModal('request-empty-modal');
         // A 202 pending answer: sent to Core, not known to be done (ask-act.js).
         if (answer && answer.pending) { toast(answer.notice, 'info'); return; }
@@ -149,12 +155,6 @@ async function submitRequestEmpty() {
 // rbSeen is the bin the row drew when Load Bin was clicked: the LOAD names it,
 // though the rows redraw under the open modal.
 var rbSeen = {};
-
-// binSeen is the bin a row's button acts on, as the row drew it: which bin, and
-// which load of it.
-function binSeen(btn) {
-    return { bin_id: parseInt(btn.dataset.binId, 10) || 0, epoch: parseInt(btn.dataset.binEpoch, 10) || 0 };
-}
 
 // redrawRows has the rows read again, as an htmx button's answer does. A refusal
 // redraws them too: the bin the next press names is the one Core has.

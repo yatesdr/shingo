@@ -30,6 +30,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
 	"shingo/protocol/liveness"
+	"shingocore/acts"
 	"shingocore/config"
 	"shingocore/dispatch"
 	"shingocore/engine"
@@ -566,6 +567,19 @@ func main() {
 		log.Fatalf("shingocore: %v — composition root is incomplete", err)
 	}
 	coreDataService.SetAskKinds(askServer.Kinds)
+
+	// The acts of the stations' logs (protocol/acts.go): a press that came as a
+	// row of its station's log is run off the message reader, at its row, and
+	// answered on the outbox. While Core reads what waited for it, none runs.
+	actRunner := acts.NewRunner(db, coreHandler.ReplyAct, coreDataService.NodeBinsRows)
+	actRunner.Register(doors.ActDoors())
+	actRunner.HoldWhile(msgClient.CatchingUp)
+	coreDataService.SetActs(actRunner)
+	eng.SetActsCaughtUpFunc(actRunner.CaughtUp)
+	// Deferred here, it runs while the engine and the database are up; a list
+	// the consumer still reads after it is kept, and starts nothing.
+	// PIN: TestShutdown_TheConsumerClosesBeforeTheEngineStops
+	defer func() { done := stopStage("acts stop"); actRunner.Stop(); done() }()
 
 	subjectRouter, err := buildSubjectRouter(coreDataService, askServer)
 	if err != nil {

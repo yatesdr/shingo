@@ -645,7 +645,7 @@ func TestProduceStroke_AnEmptyBinOfAnotherPartTakesTheClaimsPart(t *testing.T) {
 			if tc.held != 0 {
 				testutil.MustNoErr(t, seatHold(db, nodeID, tc.held, "PART-NEW"), "the seat's hold")
 			}
-			e.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: int64(tc.strokes)})
+			countStrokes(e, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: int64(tc.strokes)})
 
 			rt, claim := seatAndClaim(t, db, f)
 			if rt.RemainingUOPCached != tc.want || string(rt.LinesidePayloadCode) != "PART-NEW" ||
@@ -668,7 +668,7 @@ func TestProduceStroke_AnEmptyBinOfAnotherPartTakesTheClaimsPart(t *testing.T) {
 					tc.want, len(live))
 			}
 			if tc.want < 40 {
-				e.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID,
+				countStrokes(e, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID,
 					Delta: int64(40 - tc.want)})
 				e.sweepCellLevels()
 			}
@@ -709,7 +709,7 @@ func TestProduceStroke_ABinItDoesNotRenameKeepsItsRecord(t *testing.T) {
 			_, err := db.DB.Exec(`UPDATE style_node_claims SET allowed_payload_codes = '["PART-NEW","PART-ALT"]'
 				WHERE id = ?`, f.ClaimIDs["PROD"])
 			testutil.MustNoErr(t, err, "the claim's alternate")
-			e.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
+			countStrokes(e, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
 
 			rt, _ := seatAndClaim(t, db, f)
 			if rt.RemainingUOPCached != tc.count+1 || string(rt.LinesidePayloadCode) != tc.part ||

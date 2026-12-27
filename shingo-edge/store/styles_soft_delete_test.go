@@ -13,23 +13,20 @@ import (
 	"shingoedge/store/stationlog"
 )
 
-// seedStyleWithHistory stands up one process and one style with a reporting
-// point and three readings of it in the station log, an
-// hourly count and a changeover that used the style as its TO style: the
-// shape a style acquires by being run. It seeds no claim.
+// seedStyleWithHistory stands up one process on a counter and one style it
+// runs, with three readings under the style in the station log, an hourly count
+// and a changeover that used the style as its TO style: the shape a style
+// acquires by being run. It seeds no claim.
 func seedStyleWithHistory(t *testing.T, db *DB, processName, styleName string) (processID, styleID int64) {
 	t.Helper()
-	res, err := db.Exec(`INSERT INTO processes (name) VALUES (?)`, processName)
-	testutil.MustNoErr(t, err, "insert process")
-	processID, _ = res.LastInsertId()
-
+	processID, err := db.CreateProcess(processName, "", "PLC-"+styleName, "TAG-"+styleName, true)
+	testutil.MustNoErr(t, err, "CreateProcess")
 	styleID, err = db.CreateStyle(styleName, "", processID)
 	testutil.MustNoErr(t, err, "CreateStyle")
 
-	rpID, err := db.CreateReportingPoint("PLC-"+styleName, "TAG-"+styleName, styleID)
-	testutil.MustNoErr(t, err, "CreateReportingPoint")
+	point := production(t, db, processID).Point
 	for i := 0; i < 3; i++ {
-		_, err := stationlog.Append(db.DB, stationlog.KindReading, stationlog.Reading{Process: processID, Point: rpID,
+		_, err := stationlog.Append(db.DB, stationlog.KindReading, stationlog.Reading{Process: processID, Point: point,
 			Style: styleID, Value: int64(i), At: stationlog.Stamp(time.Now())})
 		testutil.MustNoErr(t, err, "a reading")
 	}
@@ -47,7 +44,7 @@ func seedStyleWithHistory(t *testing.T, db *DB, processName, styleName string) (
 // TestDeleteStyle_RetiresWithoutRemoving: a retired style is absent from the
 // pickers (ListStyles, ListStylesByProcess) and still resolves where something
 // renders what already happened (GetStyle, changeover history); its rows
-// survive, its reporting point stops counting, its name is free again, and a
+// survive, its process's counter stays, its name is free again, and a
 // restore onto a taken name does not make two live styles. A second, live
 // style keeps the picker assertions from passing on an empty list.
 //
@@ -116,9 +113,7 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 			want  int
 		}{
 			{"style_node_claims survive", `SELECT count(*) FROM style_node_claims WHERE style_id = ?`, 0},
-			{"reporting_points survive", `SELECT count(*) FROM reporting_points WHERE style_id = ?`, 1},
-			{"the readings survive", `SELECT count(*) FROM station_log WHERE kind = 'reading'
-				AND json_extract(body, '$.point') IN (SELECT id FROM reporting_points WHERE style_id = ?)`, 3},
+			{"the readings survive", `SELECT count(*) FROM station_log WHERE kind = 'reading' AND json_extract(body, '$.style') = ?`, 3},
 			{"hourly_counts survive", `SELECT count(*) FROM hourly_counts WHERE style_id = ?`, 1},
 			{"changeovers survive", `SELECT count(*) FROM process_changeovers WHERE to_style_id = ?`, 1},
 		} {
@@ -132,13 +127,11 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 		}
 	})
 
-	t.Run("counting stops", func(t *testing.T) {
-		// A retired style should not go on polling its PLC; rp.enabled is the
-		// poll gate.
-		var enabled int
-		testutil.MustNoErr(t, db.QueryRow(`SELECT enabled FROM reporting_points WHERE style_id = ?`, styleID).Scan(&enabled), "read rp.enabled")
-		if enabled != 0 {
-			t.Error("retired style's reporting point is still enabled — it will keep counting")
+	t.Run("the counter stays", func(t *testing.T) {
+		// The counter is the process's, not the style's, which no door retires
+		// while it runs (TestApiDeleteStyle_RefusesActiveAndChangeoverTarget).
+		if c := production(t, db, processID); c.TagName != "TAG-RETIRE-ME" {
+			t.Errorf("after the delete the process counts on %q, want its tag", c.TagName)
 		}
 	})
 
@@ -165,23 +158,16 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 	})
 }
 
-// TestStyleDeleteImpact_CountsTheWholeCascade: the impact count reaches
-// through both hops, styles to reporting_points to the station log's readings
-// of them, where the volume is.
+// TestStyleDeleteImpact_CountsTheWholeCascade: the impact counts the station
+// log's readings under the style, where the volume is, with its other rows.
 func TestStyleDeleteImpact_CountsTheWholeCascade(t *testing.T) {
 	db := testDB(t)
 	_, styleID := seedStyleWithHistory(t, db, "ImpactLine", "IMPACT-ME")
 
 	imp, err := db.StyleDeleteImpact(styleID)
 	testutil.MustNoErr(t, err, "StyleDeleteImpact")
-	if imp.ReportingPoints != 1 {
-		t.Errorf("reporting_points = %d, want 1", imp.ReportingPoints)
-	}
 	if imp.Snapshots != 3 {
-		t.Errorf("readings = %d, want 3 — this is the SECOND hop, "+
-			"styles -> reporting_points -> the log's readings of the points, "+
-			"and it is where the volume is",
-			imp.Snapshots)
+		t.Errorf("readings = %d, want 3: the log's readings under the style are where the volume is", imp.Snapshots)
 	}
 	if imp.HourlyCounts != 1 || imp.PartsCounted != 17 {
 		t.Errorf("hourly = %d rows / %d parts, want 1 / 17", imp.HourlyCounts, imp.PartsCounted)
@@ -189,9 +175,9 @@ func TestStyleDeleteImpact_CountsTheWholeCascade(t *testing.T) {
 	if imp.ChangeoversTo != 1 {
 		t.Errorf("changeovers_to = %d, want 1", imp.ChangeoversTo)
 	}
-	// 1 style + 1 rp + 3 readings + 1 hourly + 1 changeover
-	if imp.TotalDeleted != 7 {
-		t.Errorf("total_deleted = %d, want 7", imp.TotalDeleted)
+	// 1 style + 3 readings + 1 hourly + 1 changeover
+	if imp.TotalDeleted != 6 {
+		t.Errorf("total_deleted = %d, want 6", imp.TotalDeleted)
 	}
 	if imp.Retired {
 		t.Error("style reported as retired before it was")
@@ -218,7 +204,7 @@ func TestStyleDeleteImpact_Keys(t *testing.T) {
 	want := []string{
 		"changeover_node_tasks", "changeover_participants",
 		"changeovers_from_detached", "changeovers_to", "claims", "counter_snapshots", "hourly_counts",
-		"name", "parts_counted", "reporting_points", "retired", "style_id", "total_deleted",
+		"name", "parts_counted", "retired", "style_id", "total_deleted",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("keys:\n got  %v\n want %v", got, want)

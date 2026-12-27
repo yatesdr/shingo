@@ -32,9 +32,9 @@ import (
 	corestationlog "shingocore/store/stationlog"
 
 	"shingoedge/domain"
-	edgeengine "shingoedge/engine"
 	"shingoedge/store/catalog"
 	"shingoedge/store/processes"
+	edgeharness "shingoedge/testharness"
 	edgeuop "shingoedge/uop"
 )
 
@@ -158,7 +158,7 @@ func TestUOP_OwnersExample_StoresPartsReadsUOP(t *testing.T) {
 	w.flush()
 	u.hop("4 one cycle draws 8", assyNode, first, ksrPartA, 396, 49, 4, m, "-")
 
-	// 5. The operator counts 803 at the Edge's record-count door, an ask Core
+	// 5. The operator counts 803 at the Edge's record-count door, a press Core
 	// answers: Core takes it above the pack of 800 and notes so in the bin's
 	// ledger; 803 in both books, read 100 UOP + 3.
 	m = c.ppMark()
@@ -555,11 +555,9 @@ func routeFirst(in *protocol.Ingestor, subjects *router.SubjectRouter) {
 	}
 }
 
-// tickN is n strokes of 1 on a process's counter under its style, as the
-// counter's delta reaches the engine.
+// tickN is n strokes of 1 on a process's counter under its style, now.
 func tickN(c *ksrCell, process, style int64, n int) {
-	for i := 0; i < n; i++ {
-		c.edge.Engine.Events.Emit(edgeengine.Event{Type: edgeengine.EventCounterDelta,
-			Payload: edgeengine.CounterDeltaEvent{ProcessID: process, StyleID: style, Delta: 1}})
+	for range n {
+		edgeharness.CountStroke(c.edge.Engine, process, style, time.Now())
 	}
 }

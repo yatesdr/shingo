@@ -176,10 +176,10 @@ func (r *robotRig) panel(station int64) (<-chan sseFrame, string, context.Cancel
 	ctx, cancel := context.WithCancel(context.Background())
 	r.t.Cleanup(cancel)
 	ch := sseFrames(r.t, ctx, r.url+"?topics="+robotPosTopic(station))
-	if _, ok := nextFrame(r.t, ch, "connected", 2*time.Second); !ok {
+	if _, ok := nextFrame(r.t, ch, "connected", frameWait); !ok {
 		r.t.Fatalf("station %d's panel: no connected frame", station)
 	}
-	first, ok := nextFrame(r.t, ch, robotPosTopic(station), 2*time.Second)
+	first, ok := nextFrame(r.t, ch, robotPosTopic(station), frameWait)
 	if !ok {
 		r.t.Fatalf("station %d's panel: no first frame", station)
 	}
@@ -209,12 +209,12 @@ func (r *robotRig) position(at time.Time, names ...string) *protocol.RobotPositi
 	return p
 }
 
-// waitTrue waits up to 3 s for cond.
+// waitTrue waits for cond, up to frameWait.
 func waitTrue(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); !cond(); {
+	for deadline := time.Now().Add(frameWait); !cond(); {
 		if time.Now().After(deadline) {
-			t.Fatalf("after 3 s: %s", what)
+			t.Fatalf("after %s: %s", frameWait, what)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -304,7 +304,7 @@ func TestRobotStream_FramesJoinTheEdgeOrderAndNoClientNoFrame(t *testing.T) {
 	// One order: n-1 and two others the watch does not hold.
 	one := r.position(at, "n-1", "m-1", "n-queued")
 	r.eng.HandleRobotPositions(nil, one)
-	f, ok := nextFrame(t, ch, robotPosTopic(r.n), 2*time.Second)
+	f, ok := nextFrame(t, ch, robotPosTopic(r.n), frameWait)
 	if !ok {
 		t.Fatal("N's panel got no frame for a message carrying n-1")
 	}
@@ -322,7 +322,7 @@ func TestRobotStream_FramesJoinTheEdgeOrderAndNoClientNoFrame(t *testing.T) {
 
 	// A swap: both of N's legs on one frame.
 	r.eng.HandleRobotPositions(nil, r.position(at.Add(2*time.Second), "n-1", "n-2"))
-	swap, ok := nextFrame(t, ch, robotPosTopic(r.n), 2*time.Second)
+	swap, ok := nextFrame(t, ch, robotPosTopic(r.n), frameWait)
 	if !ok {
 		t.Fatal("N's panel got no frame for the swap")
 	}
@@ -334,7 +334,7 @@ func TestRobotStream_FramesJoinTheEdgeOrderAndNoClientNoFrame(t *testing.T) {
 	// The order on both boards: N's panel takes it; M has no panel, so the
 	// stream builds nothing for M though the watch holds the order.
 	r.eng.HandleRobotPositions(nil, r.position(at.Add(4*time.Second), "both"))
-	if f, ok := nextFrame(t, ch, robotPosTopic(r.n), 2*time.Second); !ok || !json.Valid([]byte(f.data)) {
+	if f, ok := nextFrame(t, ch, robotPosTopic(r.n), frameWait); !ok || !json.Valid([]byte(f.data)) {
 		t.Fatal("N's panel lost the order its board shares with M's")
 	}
 	// A message with none of N's orders is no frame.
@@ -351,7 +351,7 @@ func TestRobotStream_FramesJoinTheEdgeOrderAndNoClientNoFrame(t *testing.T) {
 	testutil.MustNoErr(t, r.eng.OrderManager().TransitionOrder(r.id["n-queued"], protocol.StatusDispatched, "test"), "dispatch n-queued")
 	r.watching("the dispatched order joined N's watch", r.uuids("both", "n-1", "n-2", "n-queued"))
 	r.eng.HandleRobotPositions(nil, r.position(at.Add(8*time.Second), "n-queued"))
-	f, ok = nextFrame(t, ch, robotPosTopic(r.n), 2*time.Second)
+	f, ok = nextFrame(t, ch, robotPosTopic(r.n), frameWait)
 	if !ok || json.Unmarshal([]byte(f.data), &got) != nil || len(got.Orders) != 1 || got.Orders[0].OrderID != r.id["n-queued"] {
 		t.Fatalf("after its dispatch, n-queued's position made %+v (%v), want its frame joined to %d", f, ok, r.id["n-queued"])
 	}
@@ -389,7 +389,7 @@ func TestRobotStream_AvailableOnConnectAndOnEveryChange(t *testing.T) {
 	}
 	next := func(what string, want bool) {
 		t.Helper()
-		f, ok := nextFrame(t, ch, robotPosTopic(r.n), 5*time.Second)
+		f, ok := nextFrame(t, ch, robotPosTopic(r.n), frameWait)
 		if !ok || f.data != availableFrame(want) {
 			t.Fatalf("%s: frame %+v (%v), want %s", what, f, ok, availableFrame(want))
 		}

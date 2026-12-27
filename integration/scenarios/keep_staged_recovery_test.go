@@ -151,10 +151,11 @@ type ksrCell struct {
 	t    *testing.T
 	core kscCore
 	// side is Core's composition around core's engine (testharness.NewCore),
-	// made once: a plant's Core runs on while its Edge restarts.
-	side *coreharness.Core
-	edge *edgeharness.Edge
-	bus  *harness.Bus
+	// from sideOpts: a plant's Core runs on while its Edge restarts.
+	side     *coreharness.Core
+	sideOpts []coreharness.CoreOption
+	edge     *edgeharness.Edge
+	bus      *harness.Bus
 	// ship is the Edge's station log shipper on a counted cell (shipLog), nil
 	// on the others: each settle ships what the log holds past Core's row.
 	ship      *logship.Shipper
@@ -622,12 +623,10 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 	if o.nodeList {
 		routes = append(routes, protocol.SubjectNodeListRequest)
 	}
-	coreSide := coreharness.NewCore(t, c.core.eng, coreharness.RoutesOnly(routes...), coreharness.HooksOnly(coreharness.FeedHooks...))
+	c.sideOpts = []coreharness.CoreOption{coreharness.RoutesOnly(routes...), coreharness.HooksOnly(coreharness.FeedHooks...)}
+	coreSide := coreharness.NewCore(t, c.core.eng, c.sideOpts...)
 	c.side = coreSide
-	c.bus = harness.NewBus(t,
-		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
-		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
-	)
+	c.bus = harness.NewBus(t, c.edgeSide(), harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor})
 	harness.StartBinsFeed(t, c.bus, coreSide.Data, edge)
 	c.registerEdge()
 	if o.nodeList {
@@ -692,12 +691,27 @@ func (c *ksrCell) breached() int {
 func (c *ksrCell) settle() {
 	for i := 0; i < 40; i++ {
 		if c.pump() == 0 {
+			// Core runs a press of the station's log on a goroutine of its own.
+			select {
+			case <-c.side.Acts.Idle():
+			case <-time.After(30 * time.Second):
+				c.t.Fatal("Core has run one press of the station's log for 30 s")
+			}
 			time.Sleep(10 * time.Millisecond)
 			if c.pump() == 0 {
 				return
 			}
 		}
 	}
+}
+
+// edgeSide is the cell's station as a bus takes it.
+func (c *ksrCell) edgeSide() harness.EdgeSide {
+	side := harness.EdgeSide{EdgeStore: c.edge.DB, EdgeIngestor: c.edge.Ingestor}
+	if c.ship != nil {
+		side.Ship = c.ship.ShipPending
+	}
+	return side
 }
 
 // pump is one pass of a counted cell's log shipper (ship), as a row written

@@ -187,6 +187,13 @@ eq(both(win('consume', { occupied: true, bare: true, payload_code: '' }, { takes
     eq(says(line({ entry: waits })), 'LOAD sent, waiting for Core since 10:42', 'a press out at a line');
     eq(says(line({ entry: Object.assign({ swap_ready: true }, waits) })), 'act: Tap to release + LOAD sent, waiting for Core since 10:42',
         'a press out at a line whose robots wait for RELEASE: the RELEASE is still the person\'s');
+    // A RELEASE, a line's request and a changeover's START are no press on the
+    // bin that stands there: the tile's own status stands beside them.
+    const held = { release_press: { text: 'RELEASE held: waiting for Core' } };
+    eq(says(line({ entry: Object.assign({ swap_ready: true }, held) })), 'act: Tap to release + RELEASE held: waiting for Core', 'a RELEASE that waits');
+    eq(says(line({ entry: { release_press: { text: 'RELEASE refused: no', refused: true }, request_press: { text: 'Request refused: no', refused: true },
+        start_refused: 'cannot start changeover' } })), '*RELEASE refused: no + *Request refused: no + *Changeover not started',
+        'a RELEASE, a request and a START that Core refused');
 }
 {
     // A home whose clear runs with its empty still on it, and with it lifted.

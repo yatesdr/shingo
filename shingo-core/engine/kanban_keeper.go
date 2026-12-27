@@ -669,7 +669,7 @@ func (m *KanbanKeeper) createAsks(ask *kanbanAsks, lv store.KanbanLevel, originI
 			return created, "admit refused"
 		}
 		ask.reads.NoteAsked(res.Node.ID, order.ID)
-		m.eng.dispatcher.AcquireCoreAsk(order)
+		m.eng.dispatcher.AcquireStanding(order.ID)
 		created++
 		m.eng.logFn("keeper: ASK order=%d uuid=%s group=%s type=%s slot=%s origin=%s",
 			order.ID, order.EdgeUUID, g.Name, lv.BinTypeCode, res.Node.Name, originID)

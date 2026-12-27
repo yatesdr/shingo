@@ -346,7 +346,7 @@ func TestCancelDoorPin_CancelSendBack(t *testing.T) {
 	t.Parallel()
 	c := seedSendBackPress(t, testEngineDB(t))
 	p := newDoorPin(t, c.db, c.eng)
-	res, err := c.eng.SendBack(c.press)
+	res, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 	testutil.MustNoErr(t, err, "SEND BACK")
 	ids := []int64{res.Move.ID, res.Pull.ID}
 	p.version(ids...)

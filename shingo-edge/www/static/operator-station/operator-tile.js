@@ -46,7 +46,8 @@ export function tileView(entry, card) {
     const loader = loaderOf(entry);
     const runtime = entry.runtime || {};
     const left = runtime.remaining_uop_cached != null ? runtime.remaining_uop_cached : 0;
-    const status = withRequest(withPress(loader ? windowStatus(entry) : lineStatus(entry, card), entry.press, !loader), entry.request_press);
+    const status = withSaid(withPress(loader ? windowStatus(entry) : lineStatus(entry, card), entry.press, !loader),
+        [entry.release_press, entry.request_press, entry.start_refused && { text: 'Changeover not started', refused: true }]);
     const tile = { name: entry.node.name, kind: status.kind, says: status.says, of: '', parts: '', level: null };
     if (loader) {
         tile.count = windowWord(entry, left);
@@ -81,11 +82,12 @@ function withPress(status, press, onLine) {
     return { kind: '', says: [line] };
 }
 
-// withRequest adds what the tile says of the last request made at it: the bin
-// here can still be loaded or sent, so its own status stands.
-function withRequest(status, request) {
-    if (!request) return status;
-    return { kind: status.kind, says: status.says.concat([{ text: request.text, warn: !!request.refused }]) };
+// withSaid adds what the tile says of the last RELEASE, request and changeover's
+// START at it. None is a press on the bin that stands here, which can still be
+// loaded, sent or asked for, so the tile's own status stands.
+function withSaid(status, said) {
+    const lines = said.filter(Boolean).map(function (p) { return { text: p.text, warn: !!p.refused }; });
+    return { kind: status.kind, says: status.says.concat(lines) };
 }
 
 // windowWord is what stands at a loader window: a home whose clear runs with its

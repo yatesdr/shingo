@@ -334,7 +334,7 @@ func TestListLinesideLevels_OneStatementForEverySeat(t *testing.T) {
 
 // TestListLinesideLevels_StatesTheLogHead pins that every row carries the
 // station log's head as the counts were read, by the head's own reader
-// (stationlog.Head): a live row, never a history era's, however high its id.
+// (stationlog.Head).
 func TestListLinesideLevels_StatesTheLogHead(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
@@ -344,13 +344,10 @@ func TestListLinesideLevels_StatesTheLogHead(t *testing.T) {
 	if _, err := db.CaptureLinesideBucket(nodeB, "PART-A", 5); err != nil {
 		t.Fatalf("capture bucket: %v", err)
 	}
-	_, err := db.DB.Exec(`INSERT INTO station_log (era, id, kind, body) VALUES (?, 999999, ?, '{}')`,
-		protocol.LogEraReadingsHistory, protocol.LogKindReading)
-	testutil.MustNoErr(t, err, "a history row above every live id")
 	head, err := stationlog.Head(db.DB)
 	testutil.MustNoErr(t, err, "the head")
 	if head.Era < 1 || head.ID < 1 {
-		t.Fatalf("the fixture wrote no live log row: head %+v", head)
+		t.Fatalf("the fixture wrote no log row: head %+v", head)
 	}
 	levels, err := db.ListLinesideLevels()
 	testutil.MustNoErr(t, err, "list")

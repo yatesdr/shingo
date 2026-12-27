@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -34,9 +35,9 @@ func rowSays(t *testing.T, eng *Engine, bin int64) string {
 
 // TestUnhold_SaysWhatBecameOfItOnItsRow: an UNHOLD pressed while Core is silent
 // is kept, naming the hold and the load its row showed, and each bin has its
-// own. The row says it waits, a second is not taken, Core's refusal stays until
-// the next one, and each of them redraws the page. The wait ends with the hold
-// off the list, and a bin held again later says nothing of the last time.
+// own. The row says it waits, a second is the same press, Core's refusal stays until
+// the next one, and each of them redraws the page. The row says it waits on when its
+// bin is held again, and a bin held again later says nothing of a refusal before.
 func TestUnhold_SaysWhatBecameOfItOnItsRow(t *testing.T) {
 	t.Parallel()
 	eng, _, _ := pressWindow(t, "UNHOLD-WINDOW", true)
@@ -45,7 +46,7 @@ func TestUnhold_SaysWhatBecameOfItOnItsRow(t *testing.T) {
 	ten := protocol.HeldBinRow{BinID: 10, Label: "SYN-10", HoldBy: "line-1", HoldAt: &at, Epoch: 2}
 	heldBins(t, eng, "d1", nine, ten)
 	redrawn := countContainmentEvents(eng)
-	unhold := func(bin int64) error { return eng.ClearBinQualityHold(bin, "containment-screen") }
+	unhold := func(bin int64) error { return eng.ClearBinQualityHold(drawnHeld(eng, bin), "containment-screen") }
 
 	err := unhold(9)
 	s := onePressOut(t, eng)
@@ -53,13 +54,14 @@ func TestUnhold_SaysWhatBecameOfItOnItsRow(t *testing.T) {
 	if !errors.Is(err, ErrAskPending) || err.Error() != waits || rowSays(t, eng, 9) != waits || *redrawn != 1 {
 		t.Fatalf("pressed = %v, the row says %q, redrawn %d times; want %q in both and once", err, rowSays(t, eng, 9), *redrawn, waits)
 	}
-	if s.key != protocol.OutboxPress || !s.env.ExpiresAt.IsZero() || s.Epoch != 4 || s.HoldAt == nil || !s.HoldAt.Equal(at) {
-		t.Errorf("sent under %s, expiring %v, naming load %d held at %v", s.key, s.env.ExpiresAt, s.Epoch, s.HoldAt)
+	var names protocol.QualityHoldRequest
+	testutil.MustNoErr(t, json.Unmarshal(s.body, &names), "what it names")
+	if s.key != inLog || names.Epoch != 4 || names.HoldAt == nil || !names.HoldAt.Equal(at) {
+		t.Errorf("it is an %s naming load %d held at %v", s.key, names.Epoch, names.HoldAt)
 	}
-	testutil.MustNoErr(t, eng.db.AckOutbox(s.id), "it left the station")
 	var out *PressOut
-	if err := unhold(9); !errors.As(err, &out) || out.Sent || err.Error() != waits {
-		t.Errorf("a second UNHOLD of the bin = %v, want it not taken: %q", err, waits)
+	if err := unhold(9); !errors.As(err, &out) || err.Error() != waits || len(pressesOut(t, eng)) != 1 {
+		t.Errorf("a second UNHOLD of the bin = %v with %d waiting, want it to be the first: %q", err, len(pressesOut(t, eng)), waits)
 	}
 	if err := unhold(10); !errors.Is(err, ErrAskPending) || rowSays(t, eng, 9) != waits || len(pressesOut(t, eng)) != 2 {
 		t.Errorf("an UNHOLD of another bin = %v with %d out, and the first row says %q; want both waiting", err, len(pressesOut(t, eng)), rowSays(t, eng, 9))
@@ -67,7 +69,7 @@ func TestUnhold_SaysWhatBecameOfItOnItsRow(t *testing.T) {
 
 	was := *redrawn
 	answerPress(t, eng, s, protocol.AnswerRefused, nil, "SYN-9 was put on hold again")
-	if got := rowSays(t, eng, 9); got != "UNHOLD refused: SYN-9 was put on hold again" || *redrawn != was+1 {
+	if got := rowSays(t, eng, 9); got != refusedSays(s, "UNHOLD", "SYN-9", "SYN-9 was put on hold again") || *redrawn != was+1 {
 		t.Errorf("refused, the row says %q, redrawn %d times", got, *redrawn-was)
 	}
 	if err := unhold(9); !errors.Is(err, ErrAskPending) {
@@ -75,10 +77,11 @@ func TestUnhold_SaysWhatBecameOfItOnItsRow(t *testing.T) {
 	}
 	nine.HoldAt = &later
 	heldBins(t, eng, "d2", nine, ten)
-	if got := rowSays(t, eng, 9); got != "" {
-		t.Errorf("the hold pressed on is off the list, and the row still says %q", got)
+	again := pressesOut(t, eng)[1]
+	if got, want := rowSays(t, eng, 9), domain.PressWaits("UNHOLD", again.env.Timestamp); got != want {
+		t.Errorf("with the bin held again since, the row says %q, want %q until Core answers", got, want)
 	}
-	answerPress(t, eng, pressesOut(t, eng)[1], protocol.AnswerRefused, nil, "no")
+	answerPress(t, eng, again, protocol.AnswerRefused, nil, "no")
 	heldBins(t, eng, "d3", ten)
 	heldBins(t, eng, "d4", nine, ten)
 	if got := rowSays(t, eng, 9); got != "" {
@@ -101,7 +104,7 @@ func TestUnhold_AnOlderCoreGetsAQuestion(t *testing.T) {
 			t.Parallel()
 			eng, _, _ := pressWindow(t, "UNHOLD-OLD", c.keeps)
 			heldBins(t, eng, "d1", protocol.HeldBinRow{BinID: 9, HoldAt: &at, Epoch: c.epoch})
-			err := eng.ClearBinQualityHold(9, "containment-screen")
+			err := eng.ClearBinQualityHold(drawnHeld(eng, 9), "containment-screen")
 			s := onePressOut(t, eng)
 			var out *PressOut
 			if !errors.Is(err, ErrAskPending) || errors.As(err, &out) || s.key != protocol.SubjectEdgeAsk ||
@@ -131,13 +134,14 @@ func TestUnhold_IsTakenBeforeCoresFirstAck(t *testing.T) {
 			before, _, _ := pressWindow(t, "UNHOLD-BOOT", true)
 			heldBins(t, before, "d1", protocol.HeldBinRow{BinID: 9, HoldAt: &at, Epoch: c.epoch})
 			eng := testEngine(t, before.db)
+			shipsItsLog(eng)
 			eng.copies.Load()
 			beforeAnyAck(eng)
 			eng.asks.mu.Lock()
 			eng.asks.waitClock = waitRunOut{clock.Real()}
 			eng.asks.mu.Unlock()
 
-			err := eng.ClearBinQualityHold(9, "containment-screen")
+			err := eng.ClearBinQualityHold(drawnHeld(eng, 9), "containment-screen")
 
 			sent := pressesOut(t, eng)
 			if !c.taken {
@@ -146,8 +150,8 @@ func TestUnhold_IsTakenBeforeCoresFirstAck(t *testing.T) {
 				}
 				return
 			}
-			if len(sent) != 1 || sent[0].key != protocol.OutboxPress || !sent[0].env.ExpiresAt.IsZero() || sent[0].Epoch != 4 {
-				t.Fatalf("pressed = %v with %+v sent, want one kept, naming load 4", err, sent)
+			if len(sent) != 1 || sent[0].key != inLog || sent[0].Epoch != 4 {
+				t.Fatalf("pressed = %v with %+v waiting, want one in the log, naming load 4", err, sent)
 			}
 			if waits := domain.PressWaits("UNHOLD", sent[0].env.Timestamp); !errors.Is(err, ErrAskPending) || err.Error() != waits || rowSays(t, eng, 9) != waits {
 				t.Errorf("pressed = %v and the row says %q, want %q in both", err, rowSays(t, eng, 9), waits)

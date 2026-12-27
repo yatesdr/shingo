@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"sync"
 
 	"shingo/protocol"
 	"shingoedge/store"
@@ -21,22 +20,6 @@ type LifecycleService struct {
 	db      *store.DB
 	emitter EventEmitter
 	debug   DebugLogFunc
-
-	// deliveredSeeds carries order.delivered's facts into applyTransition's
-	// emit, keyed by order id: HandleDelivered stores them just before the
-	// delivered transition, on the same goroutine, and applyTransition takes
-	// them. Another path to delivered (a forced reconcile snapshot) finds none,
-	// and its event says no notice is behind it.
-	deliveredSeeds sync.Map
-}
-
-// deliveredSeed is what an order.delivered leaves for the delivered emit.
-// binDestNode is the Core dot-name of the node the carried bin landed at
-// (protocol.OrderDelivered.BinDestNode). fromNotice says the notice itself is
-// behind the event (EventEmitter.EmitOrderDelivered).
-type deliveredSeed struct {
-	binDestNode string
-	fromNotice  bool
 }
 
 func newLifecycleService(db *store.DB, emitter EventEmitter, debug DebugLogFunc) *LifecycleService {
@@ -134,20 +117,14 @@ func (s *LifecycleService) applyTransition(order *orders.Order, newStatus protoc
 	}
 	s.emitter.EmitOrderStatusChanged(order.ID, order.UUID, order.OrderType, string(oldStatus), string(newStatus), eta, nil, order.ProcessNodeID)
 	// Delivered fires before the terminal branch, whenever the operator
-	// confirms. BinID is read from the row as written: HandleDelivered may
-	// have just stamped Core's bin id.
+	// confirms, from the row as written: order.delivered's facts land before
+	// this move (HandleDeliveredNotice).
 	if newStatus == StatusDelivered {
-		var binID *int64
-		if updated != nil {
-			binID = updated.BinID
+		if updated == nil {
+			updated = order
 		}
-		// The notice's facts, stashed by HandleDelivered; absent for a
-		// forced delivery.
-		var seed deliveredSeed
-		if v, ok := s.deliveredSeeds.LoadAndDelete(order.ID); ok {
-			seed = v.(deliveredSeed)
-		}
-		s.emitter.EmitOrderDelivered(order.ID, order.UUID, order.OrderType, order.ProcessNodeID, binID, seed.binDestNode, order.DeliveryNode, seed.fromNotice)
+		s.emitter.EmitOrderDelivered(updated.ID, updated.UUID, updated.OrderType, updated.ProcessNodeID, updated.BinID,
+			updated.DeliveredDest, updated.DeliveryNode)
 	}
 	if IsTerminal(newStatus) {
 		s.emitter.EmitOrderCompleted(order.ID, order.UUID, order.OrderType, nil, order.ProcessNodeID, "")
@@ -157,26 +134,6 @@ func (s *LifecycleService) applyTransition(order *orders.Order, newStatus protoc
 		}
 	}
 	return nil
-}
-
-func (s *LifecycleService) HandleDelivered(order *orders.Order, statusDetail string, binID *int64, seed deliveredSeed) error {
-	// Core's bin id at delivery onto the row (nil for a multi-bin order); the
-	// seed is stashed for applyTransition's delivered emit.
-	s.writeDeliveredFacts(order, binID)
-	s.deliveredSeeds.Store(order.ID, seed)
-	defer s.deliveredSeeds.Delete(order.ID)
-	return s.Transition(order.ID, StatusDelivered, statusDetail)
-}
-
-// writeDeliveredFacts writes what order.delivered says about the carrier onto
-// the order: Core's bin id at delivery (nil for a multi-bin order writes
-// nothing).
-func (s *LifecycleService) writeDeliveredFacts(order *orders.Order, binID *int64) {
-	if binID != nil {
-		if err := s.db.UpdateOrderBinID(order.ID, binID); err != nil {
-			log.Printf("update order bin_id: %v", err)
-		}
-	}
 }
 
 // encodeSnapshotFaultRef renders the fleet's reason as the JSON the Edge column

@@ -97,7 +97,7 @@ func (e *Engine) markCancelling(co *processes.Changeover, ask protocol.Changeove
 		return nil, err
 	}
 	defer e.lockCells(in.lockedLines())()
-	act, err := e.openAsk(protocol.AskChangeoverAct, ask, nil, nil)
+	act, err := openAsk(e, protocol.AskChangeoverAct, ask, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -287,9 +287,9 @@ func (e *Engine) reconcileActiveBinAfterCancel(processNodeID int64) {
 		if !e.cancelAsksSeatRepair(seat) {
 			return
 		}
-		_, err = e.ask(protocol.AskSeatRepair, protocol.SeatRepairRequest{Node: seat.node, Saw: seat.saw}, 0, nil, seat)
+		_, err = askCore(e, protocol.AskSeatRepair, protocol.SeatRepairRequest{Node: seat.node, Saw: seat.saw}, 0, nil, seat)
 	} else {
-		_, err = e.ask(protocol.AskReseat, protocol.ReseatRequest{Node: seat.node}, 0, nil, seat)
+		_, err = askCore(e, protocol.AskReseat, protocol.ReseatRequest{Node: seat.node}, 0, nil, seat)
 	}
 	if err != nil && !errors.Is(err, ErrAskPending) {
 		log.Printf("changeover cancel: active-bin reconcile skipped for node %s: %v", node.Name, err)

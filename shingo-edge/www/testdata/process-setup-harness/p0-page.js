@@ -327,7 +327,7 @@ const STYLE_ROUTES = route([
     ['GET', /^\/api\/processes\/1\/changeover\/gate-status$/, () => ({ blockers: [{ reason: 'POS_A3 is still being evacuated' }] })],
 ]);
 // One station counter on Press A, every position countable.
-const COUNTER = { id: 51, label: 'Station 1', tag_name: 'S1.Count', tag_name_2: '', last_poll_at: '', ratio: null, strokes_since_click: 0, stopped: false };
+const COUNTER = { id: 51, label: 'Station 1', plc_name: 'PLC_A', tag_name: 'S1.Count', tag_name_2: '', last_poll_at: '', ratio: null, strokes_since_click: 0, stopped: false };
 const COUNTER_ROUTES = route([
     ['GET', /^\/api\/processes\/1\/station-counters$/, () => [COUNTER]],
     // The dry run, one read for the whole process: every position countable.
@@ -442,6 +442,12 @@ const saveSettings = async page => {
 Object.assign(D, {
     scNew: { hash: '#tab=settings', extra: COUNTER_ROUTES, drive: async page => {
         page.click('root', rootButton(page, 'sc-new'));
+        await scSheet('Station 2', 'S2.Count')(page);
+    } },
+    // Another PLC typed over the production counter's.
+    scNewOnB: { hash: '#tab=settings', extra: COUNTER_ROUTES, drive: async page => {
+        page.click('root', rootButton(page, 'sc-new'));
+        page.byId('sc-plc').value = 'PLC_B';
         await scSheet('Station 2', 'S2.Count')(page);
     } },
     scEdit: { hash: '#tab=settings', extra: COUNTER_ROUTES, drive: async page => {
@@ -625,6 +631,7 @@ function requestPins() {
         ]],
         ['requests-station-counters.txt', [
             ['Settings › + Add station counter: Station 2 on S2.Count', D.scNew],
+            ['Settings › + Add station counter: PLC_B typed, Station 2 on S2.Count', D.scNewOnB],
             ['Settings › Station 1 › Edit: Station 1b', D.scEdit],
             ['Settings › Position settings › Counted at › + Add a position: POS_A1 (at Station 1, the only counter), then Save settings', D.scCountedAt],
             ['Settings › Position settings › Counted at › + Add a position: POS_A2, New station counter… (Station 3 on S3.Count), then Save settings', D.scCountedAtNew],

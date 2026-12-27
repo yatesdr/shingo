@@ -55,7 +55,7 @@ SELECT l.station_uid, l.era, l.id, l.payload_code, l.node_id, l.reason, l.parts,
 // read: the Edge's Rekey moves rows with their bodies, so a moved draw names
 // its reading's id from before the move. The Edge writes a reading's draws
 // after it in one count transaction, under its count lock, with no reading
-// between (shingo-edge engine/count_tx.go, appendReading and drawRow; its
+// between (shingo-edge engine/count_tx.go, readingRow and drawRow; its
 // wrongPartRunSQL pairs them the same way). On the primary key, backward.
 // PIN: TestDraws_AReKeyedStrokeIsMadeAtItsOwnReading
 func drawReadingSQL(draw string) string {

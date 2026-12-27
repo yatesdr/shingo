@@ -48,10 +48,21 @@ func WithTrip(kind string, raw []byte) []byte {
 	return out
 }
 
-// IsAsk reports whether an outbox row's msg_type is an ask's: a question's or
-// a kept press's.
-func IsAsk(msgType string) bool {
-	return msgType == protocol.SubjectEdgeAsk || msgType == protocol.OutboxPress
+// OfAct is a, a stub's answer, as Core's to the press act of the station's log, made at
+// row id of era: a yes tells the number its body says, and 0 for a CLEAR's or a
+// home's, as of that row.
+func OfAct(a *protocol.EdgeAnswer, act string, era, id int64) *protocol.EdgeAnswer {
+	var says struct {
+		Remaining *int `json:"uop_remaining"`
+	}
+	if a.OK() {
+		_ = json.Unmarshal(a.Body, &says) // a body that is no object tells none
+		if says.Remaining == nil && (a.Kind == protocol.AskBinClear || a.Kind == protocol.AskClearHome) {
+			says.Remaining = new(int)
+		}
+	}
+	a.Act = &protocol.ActAnswer{Act: act, Count: says.Remaining, AsOfEra: era, AsOf: id}
+	return a
 }
 
 // Label is an outbox row as a test's list of a press's messages names it: the
@@ -60,7 +71,7 @@ func Label(msgType string, payload []byte) string {
 	var env protocol.Envelope
 	var data protocol.Data
 	var ask protocol.EdgeAsk
-	if !IsAsk(msgType) || json.Unmarshal(payload, &env) != nil ||
+	if msgType != protocol.SubjectEdgeAsk || json.Unmarshal(payload, &env) != nil ||
 		json.Unmarshal(env.Payload, &data) != nil || json.Unmarshal(data.Body, &ask) != nil {
 		return msgType
 	}

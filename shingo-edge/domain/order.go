@@ -24,7 +24,6 @@ type Order struct {
 	StagingNode    string             `json:"staging_node"`
 	SourceNode     string             `json:"source_node"`
 	WaybillID      *string            `json:"waybill_id"`
-	ExternalRef    *string            `json:"external_ref"`
 	FinalCount     *int64             `json:"final_count"`
 	CountConfirmed bool               `json:"count_confirmed"`
 	ETA            *string            `json:"eta"`
@@ -45,8 +44,13 @@ type Order struct {
 	// a multi-bin order, and from an older Core that does not send it, when the
 	// Edge emits no bin delta. PLC tick attribution reads runtime.ActiveBinID
 	// (Engine.binAtNode), not this.
-	BinID       *int64 `json:"bin_id,omitempty"`
-	PayloadCode string `json:"payload_code"`
+	BinID *int64 `json:"bin_id,omitempty"`
+	// DeliveredDest is the Core node order.delivered says the order's bin rests
+	// at (protocol.OrderDelivered.BinDestNode; orders.delivered_dest), "" when
+	// it named none; nil until that message has come. Core's delivered and it
+	// run a delivery's follow-ons, whichever comes second.
+	DeliveredDest *string `json:"-"`
+	PayloadCode   string  `json:"payload_code"`
 	// PayloadDesc is the human sentence behind PayloadCode, what a robot is
 	// coming for, from Core's projection. Blank is ordinary (an Edge-authored
 	// order has none) and renders as nothing.

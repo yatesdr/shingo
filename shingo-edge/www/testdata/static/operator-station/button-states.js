@@ -43,13 +43,14 @@ function says(entry) {
 }
 
 // offers is what a tap on the tile opens (createNodeButton): at an unloader's
-// window one panel, by its act's name, or nothing with no bin there; at any other
-// tile the node's panel, the cards that can be tapped and its buttons, in order, a
+// window with a bin one panel, by its act's name; at any other tile the node's
+// panel, the cards that can be tapped and its buttons, in order, a
 // greyed one with why. CLOSE is left out: it stands on every panel.
 function offers(entry) {
     if (ctx.isUnloaderWindow(entry)) {
-        if (!entry.bin_state || !entry.bin_state.occupied) return [];
-        return ['the ' + ctx.windowAct(entry, 'grid', ctx.clearHighlight(entry, view.serves)).kind + ' panel'];
+        const tap = ctx.windowAct(entry, 'grid', ctx.clearHighlight(entry, view.serves));
+        if (!tap) return [];
+        if (tap.kind !== 'modal') return ['the ' + tap.kind + ' panel'];
     }
     ctx.renderModal(entry);
     const html = content.innerHTML, out = [];

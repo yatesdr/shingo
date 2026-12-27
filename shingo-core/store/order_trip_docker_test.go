@@ -209,7 +209,8 @@ func TestOrderTrips_EveryAnswer(t *testing.T) {
 
 // TestOrderCartTrips_EachBinsAnswer: where each bin of an order is, the four
 // answers, among them one order with one bin carried and one set down short,
-// and an ended order's (its claims released): one statement for them all.
+// an ended order's (its claims released), and a bin a person had set down for it,
+// which its plan lifts first as its own: one statement for them all.
 func TestOrderCartTrips_EachBinsAnswer(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
@@ -240,6 +241,24 @@ func TestOrderCartTrips_EachBinsAnswer(t *testing.T) {
 		protocol.StatusInTransit, r.src, r.line, true, true, domain.TripNotLifted, domain.TripNotLifted)
 	relayOrder("relay cancelled: A left at STG, B at _TRANSIT, the claims released", "cart-relay-ended",
 		protocol.StatusCancelled, r.stg, r.transit, false, false, domain.TripSetDownShort, domain.TripNotLifted)
+
+	for _, by := range []struct {
+		takes string
+		want  domain.Trip
+	}{{"own", domain.TripSetDownShort}, {"new", domain.TripNotLifted}} {
+		o := r.order(t, "cart-lifted-"+by.takes, protocol.StatusCancelled,
+			`[{"action":"pickup","node":"TRIP-STG","takes":"`+by.takes+`"},{"action":"dropoff","node":"LINE1-IN"}]`)
+		r.cart(t, o, "CART-LIFTED-"+by.takes, r.stg, 0, 1, false)
+		cases = append(cases, cartCase{"ended before the lift of its " + by.takes + " bin at STG", o, []binWant{{"CART-LIFTED-" + by.takes, by.want}}})
+	}
+
+	o := r.order(t, "cart-moved-on", protocol.StatusCancelled, `[{"action":"pickup","node":"TRIP-STG","takes":"own"},`+
+		`{"action":"dropoff","node":"TRIP-SLOT"},{"action":"pickup","node":"TRIP-SLOT","takes":"own"},{"action":"dropoff","node":"LINE1-IN"}]`)
+	r.cart(t, o, "CART-MOVED-ON", r.slot, 0, 1, false)
+	cases = append(cases, cartCase{"ended with its own bin set down again, short of its last", o, []binWant{{"CART-MOVED-ON", domain.TripSetDownShort}}})
+	moved, err := db.GetBinByLabel("CART-MOVED-ON")
+	testutil.MustNoErr(t, err, "the bin moved on")
+	testdb.SeedCartRow(t, db, o.ID, moved.ID, 2, 3)
 
 	var all []*orders.Order
 	for i, c := range cases {

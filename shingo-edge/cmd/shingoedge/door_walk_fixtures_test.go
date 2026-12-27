@@ -56,7 +56,7 @@ func routeFixtures() map[string]routeFixture {
 		// reads, and the walk has no current bins copy: refused, nothing
 		// changed. Its CANCEL finds no SEND BACK order to abort and answers so.
 		"POST /api/process-nodes/{id}/send-back": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/send-back", map[string]any{}
+			return pn(w) + "/send-back", map[string]any{"bin_id": 1, "epoch": 1}
 		})},
 		"POST /api/process-nodes/{id}/send-back/cancel": {want: 200, req: on(func(w *walk) (string, any) {
 			return pn(w) + "/send-back/cancel", map[string]any{}
@@ -81,7 +81,7 @@ func routeFixtures() map[string]routeFixture {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/push-bin", map[string]any{"bin_id": 1, "epoch": 1}
 		})},
 		"POST /api/process-nodes/{id}/request-empty": {want: 400, sends: []string{protocol.SubjectDemandOrigin}, req: on(func(w *walk) (string, any) {
-			return "/api/process-nodes/" + id(w.loaderNode) + "/request-empty", map[string]any{}
+			return "/api/process-nodes/" + id(w.loaderNode) + "/request-empty", map[string]any{"seen": []any{}}
 		})},
 		"POST /api/process-nodes/{id}/supply-refusal": {want: 200, moves: true, sends: []string{protocol.SubjectSupplyRefusal}, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/supply-refusal", map[string]any{"payload_code": "PART-W", "refused_by": "Walk"}
@@ -93,17 +93,17 @@ func routeFixtures() map[string]routeFixture {
 			return pn(w) + "/supply-refusal/ack", map[string]any{"loader_node": "SMN_W1", "payload_code": "PART-W", "choice": "wait"}
 		})},
 		"POST /api/process-nodes/{id}/request-full": {want: 400, req: on(func(w *walk) (string, any) {
-			return "/api/process-nodes/" + id(w.loaderNode) + "/request-full", map[string]any{}
+			return "/api/process-nodes/" + id(w.loaderNode) + "/request-full", map[string]any{"seen": []any{}}
 		})},
 		"POST /api/process-nodes/{id}/clear-orders": {want: 200, moves: true, req: on(func(w *walk) (string, any) { return pn(w) + "/clear-orders", map[string]any{} })},
 		"POST /api/process-nodes/{id}/quality-hold": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/quality-hold", map[string]any{"actor": "walk"}
+			return pn(w) + "/quality-hold", map[string]any{"bin_id": 1, "epoch": 1, "actor": "walk"}
 		})},
 
 		// ── containment ──
-		"POST /api/containment/release": {want: 400, req: at("/api/containment/release", map[string]any{"node_name": "PLN_01", "bin_id": 1, "actor": "walk"})},
+		"POST /api/containment/release": {want: 400, req: at("/api/containment/release", map[string]any{"node_name": "PLN_01", "bin_id": 1, "epoch": 1, "actor": "walk"})},
 		"POST /api/containment/recall":  {want: 400, req: at("/api/containment/recall", map[string]any{"node_name": "PLN_01", "bin_id": 1, "actor": "walk"})},
-		"POST /api/containment/unhold":  {want: 400, req: at("/api/containment/unhold", map[string]any{"node_name": "PLN_01", "bin_id": 1, "actor": "walk"})},
+		"POST /api/containment/unhold":  {want: 400, req: at("/api/containment/unhold", map[string]any{"bin_id": 1, "epoch": 1})},
 
 		// ── changeover and the flow ──
 		"POST /api/processes/{id}/changeover/preview": {want: 200, req: on(func(w *walk) (string, any) {

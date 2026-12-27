@@ -1,6 +1,7 @@
 package binresolver
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -99,6 +100,44 @@ type GroupResolver struct {
 	// this leg lifts from one (plan.Need.LiftFrom; LiftWhereTheReturnLands).
 	// nil narrows nothing. The group's pool arm reads it (scanLoaderGroup).
 	LiftFrom []int64
+	// unread is the first read that failed of a child this resolve then passed
+	// over (missed), told only with a refusal (Unread).
+	unread error
+}
+
+// missed keeps a read that failed of a child the resolve passes over for the
+// next: a full lane and one a claim closes did answer.
+func (r *GroupResolver) missed(err error) {
+	if r.unread == nil && err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, nodes.ErrLaneClosedByClaim) {
+		r.unread = err
+	}
+}
+
+// unreadError is a no-room refusal of a group one of whose children did not
+// read: the refusal, in its own words, to every reader but Unread.
+type unreadError struct{ refusal, read error }
+
+func (e *unreadError) Error() string { return e.refusal.Error() }
+func (e *unreadError) Unwrap() error { return e.refusal }
+
+// refused is the resolve's refusal, with the read it passed over if there was one.
+func refused(refusal, unread error) error {
+	if unread == nil {
+		return refusal
+	}
+	return &unreadError{refusal: refusal, read: unread}
+}
+
+// Unread is the read that failed on the way to a store's refusal: a child of the
+// group was passed over for it, so the group was not found full. Nil when every
+// child answered.
+// PIN: TestStore_AChildThatDoesNotReadIsNotAFullOne
+func Unread(err error) error {
+	var u *unreadError
+	if errors.As(err, &u) {
+		return u.read
+	}
+	return nil
 }
 
 // TradeFunc is GroupResolver.Trade's question.
@@ -649,6 +688,7 @@ func (r *GroupResolver) ResolveStore(group *nodes.Node, payloadCode string, stat
 	// caller that names a type before any carrier exists (a keeper's ask), so
 	// a new store path gets the Allowed Bin Types gate by existing.
 	// PIN: TestCensus_BinTypeStatements (dispatch)
+	r.unread = nil
 	stated = r.settleBinType(stated, asker, group)
 	binTypeID := stated.TypeID()
 	if err := r.groupAdmitsStore(group, payloadCode, stated); err != nil {
@@ -673,6 +713,7 @@ func (r *GroupResolver) ResolveStore(group *nodes.Node, payloadCode string, stat
 // no second read of the group.
 func (r *GroupResolver) RankStore(group *nodes.Node, payloadCode string, stated BinTypeStatement,
 	asker domain.DigAsker) ([]*nodes.Node, error) {
+	r.unread = nil
 	stated = r.settleBinType(stated, asker, group)
 	binTypeID := stated.TypeID()
 	if err := r.groupAdmitsStore(group, payloadCode, stated); err != nil {
@@ -721,6 +762,8 @@ func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node
 		}
 		if slot, sErr := r.DB.FindStoreSlotInLaneExcluding(child.ID, asker.OrderID); sErr == nil {
 			out = append(out, storageCandidate{node: slot})
+		} else {
+			r.missed(sErr)
 		}
 	}
 	for _, child := range children {
@@ -730,6 +773,7 @@ func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node
 		}
 		count, cErr := r.DB.CountBinsByNode(child.ID)
 		if cErr != nil {
+			r.missed(cErr)
 			continue
 		}
 		inflight, _ := r.DB.CountActiveOrdersByDeliveryNodeExcluding(child.Name, asker.OrderID)
@@ -740,6 +784,7 @@ func (r *GroupResolver) dpthCandidates(group *nodes.Node, children []*nodes.Node
 			}
 		}
 		if spoken, sErr := r.DB.SlotSpokenForByStranger(child.ID, asker.OrderID); sErr != nil || spoken {
+			r.missed(sErr)
 			continue
 		}
 		rung, ok := r.memberRung(child, part, binTypeID)
@@ -795,6 +840,7 @@ func (r *GroupResolver) memberRung(child *nodes.Node, cart cartPart, binTypeID *
 	}
 	rule, err := r.DB.LoadBinTypeRule(child.Pin)
 	if err != nil {
+		r.missed(err)
 		r.dbg("store: carrier rule of %s unreadable (%v) — an empty is not offered %s", child.Pin, err, child.Name)
 		return 0, false
 	}
@@ -1041,6 +1087,7 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 				if errors.Is(err, nodes.ErrLaneClosedByClaim) {
 					closedByClaim = append(closedByClaim, child.Name)
 				}
+				r.missed(err)
 				r.dbg("LKND: FindStoreSlotInLane lane=%s: %v", child.Name, err)
 				continue // lane is full, or closed to stores by a claim
 			}
@@ -1091,6 +1138,7 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 			}
 			count, err := r.DB.CountBinsByNode(child.ID)
 			if err != nil {
+				r.missed(err)
 				r.dbg("LKND: CountBinsByNode node=%s: %v", child.Name, err)
 				continue
 			}
@@ -1108,6 +1156,7 @@ func (r *GroupResolver) storeCandidatesLKND(group *nodes.Node, payloadCode strin
 			// Another order's slot reservation: the claim door refuses it, so
 			// offering it hands the caller the same refusal on every resolve.
 			if spoken, sErr := r.DB.SlotSpokenForByStranger(child.ID, asker.OrderID); sErr != nil || spoken {
+				r.missed(sErr)
 				continue
 			}
 
@@ -1180,8 +1229,9 @@ func (e *NoRoomError) Error() string {
 // take, on this path only.
 func (r *GroupResolver) noRoom(group *nodes.Node, children []*nodes.Node, payloadCode string, cart cartPart,
 	binTypeID *int64) error {
+	unread := r.unread // the candidates' own, before the takers are read
 	if !pinnedIn(children) {
-		return fmt.Errorf("no available slot in node group %s", group.Name)
+		return refused(fmt.Errorf("no available slot in node group %s", group.Name), unread)
 	}
 	e := &NoRoomError{Group: group.Name}
 	for _, c := range children {
@@ -1192,7 +1242,7 @@ func (r *GroupResolver) noRoom(group *nodes.Node, children []*nodes.Node, payloa
 			e.Takers = append(e.Takers, c)
 		}
 	}
-	return e
+	return refused(e, unread)
 }
 
 // resolveStoreDPTH packs back-to-front regardless of payload. Prefers lanes over direct children.
@@ -1234,6 +1284,7 @@ func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode string, 
 			if errors.Is(err, nodes.ErrLaneClosedByClaim) {
 				closedByClaim = append(closedByClaim, child.Name)
 			}
+			r.missed(err)
 			r.dbg("DPTH: FindStoreSlotInLane lane=%s: %v", child.Name, err)
 			continue // lane is full, or closed to stores by a claim
 		}
@@ -1263,6 +1314,7 @@ func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode string, 
 
 		count, err := r.DB.CountBinsByNode(child.ID)
 		if err != nil {
+			r.missed(err)
 			r.dbg("DPTH: CountBinsByNode node=%s: %v", child.Name, err)
 			continue
 		}
@@ -1275,13 +1327,14 @@ func (r *GroupResolver) resolveStoreDPTH(group *nodes.Node, payloadCode string, 
 		// Another order's slot reservation: see the same check in
 		// resolveStoreLKND's flat branch.
 		if spoken, sErr := r.DB.SlotSpokenForByStranger(child.ID, asker.OrderID); sErr != nil || spoken {
+			r.missed(sErr)
 			continue
 		}
 		return &ResolveResult{Node: child}, nil
 	}
 
 	r.noteClosedLanes(group, closedByClaim)
-	return nil, fmt.Errorf("no available slot in node group %s", group.Name)
+	return nil, refused(fmt.Errorf("no available slot in node group %s", group.Name), r.unread)
 }
 
 // noteClosedLanes logs a group that came up empty with at least one lane
@@ -1351,6 +1404,7 @@ func (r *GroupResolver) binTypeAllowed(nodeID int64, binTypeID *int64) bool {
 	// is one this places it in, a bare marker where its carrier fits included.
 	ok, err := CarrierAllowedAt(r.DB, nodeID, *binTypeID)
 	if err != nil {
+		r.missed(err)
 		log.Printf("store slot: node %d carrier fence unreadable (%v); refusing bin type %d "+
 			"— a list that could not be read is not an empty list", nodeID, err, *binTypeID)
 		return false

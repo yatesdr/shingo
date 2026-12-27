@@ -153,28 +153,11 @@ func CreateStyle(db DBTX, name, description string, processID int64) (int64, err
 	return res.LastInsertId()
 }
 
-// UpdateStyle modifies an existing style. A move to another process clears
-// the newest counted reading of the style's reporting points
-// (last_counted_era, last_counted_id), in the same transaction: their counts
-// no longer answer for any process (stationlog.LastCounted), as a point
-// re-pointed to another process's style does not (counters.UpdateReportingPoint).
-// PIN: TestCountedReads_ARepointedPointDoesNotAnswerForItsOldProcess
+// UpdateStyle modifies an existing style. Guarded on liveness: editing a
+// retired style should not silently succeed.
 func UpdateStyle(db *sql.DB, id int64, name, description string, processID int64) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE reporting_points SET last_counted_era = NULL, last_counted_id = NULL
-		WHERE style_id = ?1 AND EXISTS (SELECT 1 FROM styles WHERE id = ?1 AND process_id IS NOT ?2 AND`+liveStyles+`)`,
-		id, processID); err != nil {
-		return err
-	}
-	// Guarded on liveness: editing a retired style should not silently succeed.
-	if _, err := tx.Exec(`UPDATE styles SET name=?, description=?, process_id=? WHERE id=? AND`+liveStyles, name, description, processID, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := db.Exec(`UPDATE styles SET name=?, description=?, process_id=? WHERE id=? AND`+liveStyles, name, description, processID, id)
+	return err
 }
 
 // SetStyleExpectedCATID sets (or clears, when empty) the style's expected PLC
@@ -187,25 +170,14 @@ func SetStyleExpectedCATID(db *sql.DB, id int64, expectedCATID string) error {
 }
 
 // DeleteStyle retires a style: it sets deleted_at, so nothing that points at
-// the row dangles, changeover history keeps its name, and RestoreStyle undoes
-// it. Its reporting points are disabled in the same transaction (enabled is
-// the poll gate, counters.ListPolledReportingPoints): a retired style stops
-// counting, and its readings stay attributable. StyleDeleteImpact counts what
-// the confirmation says it carries; docs/data-model.md, "Deleting on the
-// Edge", says why a style is retired, not deleted.
+// the row dangles, changeover history keeps its name, its readings stay
+// attributable, and RestoreStyle undoes it. The process's counter is not the
+// style's, and goes on counting under the style that runs. StyleDeleteImpact
+// counts what the confirmation says it carries; docs/data-model.md, "Deleting
+// on the Edge", says why a style is retired, not deleted.
 func DeleteStyle(db *sql.DB, id int64) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE styles SET deleted_at = datetime('now') WHERE id=? AND`+liveStyles, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE reporting_points SET enabled = 0 WHERE style_id = ?`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := db.Exec(`UPDATE styles SET deleted_at = datetime('now') WHERE id=? AND`+liveStyles, id)
+	return err
 }
 
 // RestoreStyle un-retires a style, the undo that makes the delete reversible.
@@ -213,9 +185,7 @@ func DeleteStyle(db *sql.DB, id int64) error {
 // and each is asked what a claim write is asked, before the one write: its
 // swap type's routing (refuseBlankRouting), and Core's list, one naming a node
 // another station claims refusing the restore, with the same exemption
-// (refuseClaimedElsewhere). It does not re-enable the reporting points:
-// resuming a PLC poll is its own deliberate act, not a side effect of undoing
-// a delete.
+// (refuseClaimedElsewhere).
 // PIN: TestRestoreStyle_ANodeAnotherStationClaimsIsRefusedByName, TestABlankSource_NoDoorSpreadsIt.
 func RestoreStyle(db *sql.DB, kinds domain.CoreNodeKinds, id int64) error {
 	tx, err := db.Begin()
@@ -406,24 +376,22 @@ func refuseStoredLegs(kinds domain.CoreNodeKinds, claims []NodeClaimInput, style
 // Each field is a row count a hard delete would destroy under the schema's
 // declared foreign-key actions; DeleteStyle retires the row instead, so these
 // answer "what am I retiring" and what a purge would cost. The shape matters
-// more than the total: the counter readings of a long-running style's
-// reporting points can outnumber everything else by thousands. Snapshots is
-// the station log's readings of those points, one per counted read; its JSON
-// key keeps the counter_snapshots table's name, which Edge migration v73
-// dropped.
+// more than the total: a long-running style's counter readings can outnumber
+// everything else by thousands. Snapshots is the station log's production
+// readings counted under the style; its JSON key keeps the counter_snapshots
+// table's name, which Edge migration v73 dropped.
 type StyleImpact struct {
 	StyleID int64  `json:"style_id"`
 	Name    string `json:"name"`
 	Retired bool   `json:"retired"`
 
-	Claims          int `json:"claims"`
-	ReportingPoints int `json:"reporting_points"`
-	Snapshots       int `json:"counter_snapshots"`
-	HourlyCounts    int `json:"hourly_counts"`
-	PartsCounted    int `json:"parts_counted"`
-	ChangeoversTo   int `json:"changeovers_to"`
-	NodeTasks       int `json:"changeover_node_tasks"`
-	Participants    int `json:"changeover_participants"`
+	Claims        int `json:"claims"`
+	Snapshots     int `json:"counter_snapshots"`
+	HourlyCounts  int `json:"hourly_counts"`
+	PartsCounted  int `json:"parts_counted"`
+	ChangeoversTo int `json:"changeovers_to"`
+	NodeTasks     int `json:"changeover_node_tasks"`
+	Participants  int `json:"changeover_participants"`
 
 	// ChangeoversFrom is SET NULL, not CASCADE: those changeover rows survive a
 	// hard delete and merely lose the pointer that says what they came from.
@@ -438,12 +406,10 @@ type StyleImpact struct {
 // StyleDeleteImpact counts everything a hard delete of styleID would take.
 //
 // It walks the cascade explicitly rather than trusting the declared actions to
-// be what anybody expects. The readings are the second hop, styles ->
-// reporting_points -> the station log's readings of those points, and that
-// hop is where the volume lives; the log names a point by id in its body, with
-// no foreign key, so no declared action reaches it. The count includes the
-// readings history (Edge migration v71).
-// PIN: TestCountedReads_TheStyleImpactIsTheSnapshotsOnOneInput
+// be what anybody expects. The readings are where the volume lives; the log
+// names a reading's style in its body, with no foreign key, so no declared
+// action reaches it.
+// PIN: TestCountedReads_TheStyleImpactIsTheReadingsMadeUnderIt
 func StyleDeleteImpact(db *sql.DB, styleID int64) (*StyleImpact, error) {
 	imp := &StyleImpact{StyleID: styleID}
 	var deletedAt sql.NullString
@@ -458,9 +424,8 @@ func StyleDeleteImpact(db *sql.DB, styleID int64) (*StyleImpact, error) {
 		sql string
 	}{
 		{&imp.Claims, `SELECT count(*) FROM style_node_claims WHERE style_id = ? AND retired_at IS NULL`},
-		{&imp.ReportingPoints, `SELECT count(*) FROM reporting_points WHERE style_id = ?`},
 		{&imp.Snapshots, `SELECT count(*) FROM station_log WHERE kind = 'reading'
-			AND json_extract(body, '$.point') IN (SELECT id FROM reporting_points WHERE style_id = ?)`},
+			AND json_extract(body, '$.point') IS NOT NULL AND json_extract(body, '$.style') = ?`},
 		{&imp.HourlyCounts, `SELECT count(*) FROM hourly_counts WHERE style_id = ?`},
 		{&imp.PartsCounted, `SELECT COALESCE(SUM(delta), 0) FROM hourly_counts WHERE style_id = ?`},
 		{&imp.ChangeoversTo, `SELECT count(*) FROM process_changeovers WHERE to_style_id = ?`},
@@ -474,7 +439,7 @@ func StyleDeleteImpact(db *sql.DB, styleID int64) (*StyleImpact, error) {
 			return nil, fmt.Errorf("style %d impact: %w", styleID, err)
 		}
 	}
-	imp.TotalDeleted = 1 + imp.Claims + imp.ReportingPoints + imp.Snapshots + imp.HourlyCounts +
+	imp.TotalDeleted = 1 + imp.Claims + imp.Snapshots + imp.HourlyCounts +
 		imp.ChangeoversTo + imp.NodeTasks + imp.Participants
 	return imp, nil
 }

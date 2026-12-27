@@ -41,7 +41,7 @@ type PushDB interface {
 // PushRefusals is a pass's memo of the (group, type) resolves that took nothing,
 // shared by every push asked in it: a refusal for one type says nothing about
 // another's. The value is nil for a resolve that found no slot, and its error for
-// one that did not answer (unanswered), so a later push is told the same. Nil asks
+// one that did not answer (Unanswered), so a later push is told the same. Nil asks
 // every time.
 // PIN: TestChoosePush_ASlotReadThatFailsIsNotRoom
 type PushRefusals map[PushRefusal]error
@@ -83,7 +83,7 @@ type PushChoice struct {
 	// RoomOnly says the push parks because no slot admits it, as a full group
 	// does, not at a level: a loop cart is not refused at its level. A push with
 	// no slot and no RoomOnly is one whose door, or a slot at it, could not be
-	// resolved (slotInLine's unanswered), and the park (dispatch.PushParkBlock)
+	// resolved (slotInLine's Unanswered), and the park (dispatch.PushParkBlock)
 	// and the cancel-return's refusal (dispatch's cancelledPushRefusal) say so,
 	// not that it has no slot.
 	// PIN: TestKanbanPin_APushWhoseDoorCannotBeReadSaysSo (engine)
@@ -158,7 +158,7 @@ func (p *Planner) ChoosePush(ask PushAsk) PushChoice {
 // resolve over one read of its children, with the line in hand for its cap. A slot
 // that would take a stranger's paper is none here: intake has no order row to take
 // it with, and a parked push is asked again. With none, the error is the resolve's
-// when it did not answer (unanswered), nil when it found no room.
+// when it did not answer (Unanswered), nil when it found no room.
 func (p *Planner) slotInLine(l *nodes.DoorLine, ask PushAsk, typeID int64, loop bool) (*nodes.Node, error) {
 	key := PushRefusal{Target: l.Group.ID, Type: typeID}
 	if unread, refused := ask.Refused[key]; refused {
@@ -169,7 +169,7 @@ func (p *Planner) slotInLine(l *nodes.DoorLine, ask PushAsk, typeID int64, loop 
 	}
 	choice, err := p.overGroup(l.Group, l).ChooseDrop(l.Group, DropNeed{Stated: ask.Stated, Asker: ask.Asker, Loop: loop, direct: true})
 	if err != nil || choice.Take != nil || choice.Slot == nil {
-		unread := unanswered(err)
+		unread := Unanswered(err)
 		if ask.Refused != nil {
 			ask.Refused[key] = unread
 		}
@@ -179,12 +179,13 @@ func (p *Planner) slotInLine(l *nodes.DoorLine, ask PushAsk, typeID int64, loop 
 	return choice.Slot, nil
 }
 
-// unanswered is a resolve's error when it says nothing about room: a read that
-// failed, or any refusal that is neither the no-room shape (CapacityShape) nor the
-// level's (kanban.ErrAtLevel). Nil for those two and for no error.
-func unanswered(err error) error {
-	if err == nil || CapacityShape(err) != "" || errors.Is(err, kanban.ErrAtLevel) {
-		return nil
+// Unanswered is a resolve's error when it says nothing about room: a read that
+// failed, one of a child behind a no-room refusal included (binresolver.Unread), or
+// any refusal that is neither the no-room shape (CapacityShape), the level's
+// (kanban.ErrAtLevel) nor an empty node's. Nil for those three and for no error.
+func Unanswered(err error) error {
+	if err == nil || CapacityShape(err) != "" || errors.Is(err, kanban.ErrAtLevel) || errors.Is(err, binresolver.ErrNoChildren) {
+		return binresolver.Unread(err)
 	}
 	return err
 }

@@ -99,34 +99,47 @@ func RedirectedHome(o *orders.Order) bool {
 // re-driver while the new rest is not written (mark: the wait's, or the act's
 // new one). The rest the wait was gating is settled against the fleet first
 // (settleClaimed): held, the robot is on its way and the order is cancelled;
-// no answer, the wait is marked and the next ask decides, until five minutes.
-// Held none, the new rest is written with the mark (homeRest, repoint), the
-// holds of what it dropped are let go, a station release Core held at the wait
-// is handed back (supersededPress), and the rest is sent.
+// no answer, the wait is marked and the next ask decides, until five minutes, and
+// so when Core could not read where the bins go. Held none, the new rest is
+// written with the mark (homeRest, repoint), the holds of what it dropped are let
+// go, a station release Core held at the wait is handed back (supersededPress),
+// and the rest is sent.
 func (d *Dispatcher) redirectClaimed(claim *waitClaim, steps []resolvedStep, at int, mark plan.RedirectHold, cause CancelCause) (RedirectVerdict, string) {
 	o := claim.order
 	now := clock.Now().UTC()
 	if mark.Supersedes == nil {
 		mark.Supersedes = supersededPress(o, steps, at)
 	}
-	landed, err := d.settleClaimed(claim, "redirect", true)
-	var mismatch SegmentMismatchError
-	switch {
-	case landed || errors.As(err, &mismatch):
-		return d.cancelForRecovery(o, "the robot system already holds the rest of its job", cause)
-	case err != nil && now.Sub(mark.At) >= settleHandBackAfter:
-		return d.cancelForRecovery(o, "the robot system did not say within five minutes whether it holds the rest of its job", cause)
-	case err != nil:
+	// hold marks the wait, for the re-driver to ask again: held says why, and over
+	// is why the order is cancelled once it has been held five minutes.
+	// PIN: TestRedirectHome_AHomeThatDoesNotReadIsAskedAgainOrCancelled
+	hold := func(held, over string) (RedirectVerdict, string) {
+		if now.Sub(mark.At) >= settleHandBackAfter {
+			return d.cancelForRecovery(o, over, cause)
+		}
 		if steps[at].Redirect == nil {
 			steps[at].Redirect, steps[at].Settle, steps[at].TurnHeldAt = &mark, nil, nil
 			if sErr := d.storeHeldSteps(o, steps); sErr != nil {
 				return RedirectRefused, sErr.Error()
 			}
 		}
-		return RedirectHeld, "the robot system has not said whether it holds the rest of its job; Core asks again"
+		return RedirectHeld, held + "; Core asks again"
 	}
-	rest, homes, why := d.homeRest(o, steps, at, mark.ToLine)
-	if rest == nil {
+	landed, err := d.settleClaimed(claim, "redirect", true)
+	var mismatch SegmentMismatchError
+	switch {
+	case landed || errors.As(err, &mismatch):
+		return d.cancelForRecovery(o, "the robot system already holds the rest of its job", cause)
+	case err != nil:
+		return hold("the robot system has not said whether it holds the rest of its job",
+			"the robot system did not say within five minutes whether it holds the rest of its job")
+	}
+	rest, homes, why, err := d.homeRest(o, steps, at, mark.ToLine)
+	switch {
+	case err != nil:
+		log.Printf("dispatch: order %d: where its bins go: %v", o.ID, err)
+		return hold("Core could not read where its bins go", "Core could not read within five minutes where its bins go")
+	case rest == nil:
 		return d.cancelForRecovery(o, why, cause)
 	}
 	was := steps[at+1:]
@@ -183,42 +196,51 @@ func supersededPress(o *orders.Order, steps []resolvedStep, at int) *plan.Settle
 // drop stays. Home is the one chooser's (binHome, with toLine), held for the
 // order (holdDrop). nil and why when it cannot be redirected: no bin moved, or one
 // has no room at home (it then holds nothing). Otherwise the string names
-// each bin's home and why.
-func (d *Dispatcher) homeRest(o *orders.Order, steps []resolvedStep, at int, toLine bool) ([]resolvedStep, []*nodes.Node, string) {
+// each bin's home and why. An error is a read that failed (ErrHomeUnread for a
+// home), which is neither: it holds nothing, and is asked again.
+func (d *Dispatcher) homeRest(o *orders.Order, steps []resolvedStep, at int, toLine bool) ([]resolvedStep, []*nodes.Node, string, error) {
 	trips, err := d.db.OrderCartTrips([]*orders.Order{o})
 	if err != nil {
-		return nil, nil, "where its bins are did not read: " + err.Error()
+		return nil, nil, "", err
 	}
 	var carried, lifts []resolvedStep
 	var homes []*nodes.Node
 	var notes []string
-	refuse := func(why string) ([]resolvedStep, []*nodes.Node, string) {
+	refuse := func(why string, err error) ([]resolvedStep, []*nodes.Node, string, error) {
 		for _, n := range homes {
 			d.giveBackSlot(n, o.ID)
 		}
-		return nil, nil, why
+		return nil, nil, why, err
 	}
 	for _, c := range trips[o.ID] {
 		where := ""
 		lift, planned, _ := cartTrip(o, c.BinID)
 		switch c.Trip {
 		case domain.TripCarried:
-			if d.liftedOffLine(lift, o) && !d.liftedOffLine(planned, o) {
+			goingOut, err := d.liftedOffLine(lift, o)
+			if goingOut && err == nil {
+				goingOut, err = d.liftedOffLine(planned, o)
+				goingOut = !goingOut
+			}
+			if err != nil {
+				return refuse("", err)
+			}
+			if goingOut {
 				carried = append(carried, stepsOfBin(o, steps, at, c.BinID)...)
 				notes = append(notes, fmt.Sprintf("bin %d keeps its path to %s (going out)", c.BinID, planned))
 				continue
 			}
 		case domain.TripSetDownShort:
 			if where = setDownAt(o, steps, at, c.BinID); where == "" {
-				return refuse(fmt.Sprintf("bin %d is set down at no step of its plan", c.BinID))
+				return refuse(fmt.Sprintf("bin %d is set down at no step of its plan", c.BinID), nil)
 			}
 		default:
 			continue
 		}
-		home, note, why := d.holdHome(o, c.BinID, where, planned, toLine)
+		home, note, why, err := d.holdHome(o, c.BinID, where, planned, toLine)
 		switch {
-		case why != "":
-			return refuse(why)
+		case why != "" || err != nil:
+			return refuse(why, err)
 		case home == nil:
 			continue
 		}
@@ -234,33 +256,39 @@ func (d *Dispatcher) homeRest(o *orders.Order, steps []resolvedStep, at int, toL
 		}
 	}
 	if rest := append(carried, lifts...); len(rest) > 0 {
-		return rest, homes, strings.Join(notes, "; ")
+		return rest, homes, strings.Join(notes, "; "), nil
 	}
-	return refuse("no bin had moved: nothing to bring home")
+	return refuse("no bin had moved: nothing to bring home", nil)
 }
 
 // holdHome is the bin's home, held for the order: nil and no refusal when it
 // is already home, standing on where. One going on to its own planned drop is
 // held as the plan holds it: asked again, the order's own hold would refuse it.
+// An error is a read that failed.
 // PIN: TestChangeoverOrders_ASetAsideBinGoesBackOnTheLineOnlyAtACancel
-func (d *Dispatcher) holdHome(o *orders.Order, binID int64, where, planned string, toLine bool) (*nodes.Node, string, string) {
+func (d *Dispatcher) holdHome(o *orders.Order, binID int64, where, planned string, toLine bool) (*nodes.Node, string, string, error) {
 	b, err := d.db.GetBin(binID)
-	if err != nil || b == nil {
-		return nil, "", fmt.Sprintf("bin %d did not read: %v", binID, err)
+	switch {
+	case plan.ReadFailed(err):
+		return nil, "", "", err
+	case err != nil || b == nil:
+		return nil, "", fmt.Sprintf("Core has no bin %d", binID), nil
 	}
 	home, note, err := d.binHome(b, o, toLine)
 	switch {
+	case errors.Is(err, ErrHomeUnread):
+		return nil, "", "", err
 	case err != nil:
-		return nil, "", fmt.Sprintf("bin %d has no room at home: %v", binID, err)
+		return nil, "", fmt.Sprintf("bin %d has no room at home: %v", binID, err), nil
 	case home.Name == where:
-		return nil, "", ""
+		return nil, "", "", nil
 	case home.Name == planned:
-		return home, note, ""
+		return home, note, "", nil
 	}
 	if err := d.holdDrop(home, o.ID); err != nil {
-		return nil, "", fmt.Sprintf("bin %d has no room at home: %v", binID, err)
+		return nil, "", fmt.Sprintf("bin %d has no room at home: %v", binID, err), nil
 	}
-	return home, note, ""
+	return home, note, "", nil
 }
 
 // stepsOfBin is the steps of the rest after at that move the bin: a bin
@@ -282,18 +310,30 @@ func stepsOfBin(o *orders.Order, steps []resolvedStep, at int, binID int64) []re
 	return out
 }
 
-// setDownAt is the node of the bin's last set-down before at, "" for none.
+// setDownAt is the node of the bin's last set-down before at, "" for none. A bin
+// with none behind at whose first lift is of the plan's own bin was set down
+// before the robot was sent, by a person: it stands where that lift takes it.
+// PIN: TestSetDownAt_IsWhereTheBinHasBeen
 func setDownAt(o *orders.Order, steps []resolvedStep, at int, binID int64) string {
-	last := -1
+	set, lift := -1, len(steps)
 	for _, c := range o.Carts {
-		if c.BinID == binID && c.DropStep != nil && *c.DropStep < at && *c.DropStep > last {
-			last = *c.DropStep
+		if c.BinID != binID {
+			continue
+		}
+		if c.DropStep != nil && *c.DropStep < at && *c.DropStep > set {
+			set = *c.DropStep
+		}
+		if c.PickStep != nil && *c.PickStep < lift {
+			lift = *c.PickStep
 		}
 	}
-	if last < 0 || last >= len(steps) {
-		return ""
+	switch {
+	case set >= 0 && set < len(steps):
+		return steps[set].Node
+	case set < 0 && lift >= 0 && lift < len(steps) && steps[lift].Takes == protocol.TakesOwn:
+		return steps[lift].Node
 	}
-	return steps[last].Node
+	return ""
 }
 
 // letGoDropped lets go what the replaced rest (was) held that the new one
@@ -344,7 +384,9 @@ func (d *Dispatcher) sendRedirect(claim *waitClaim, steps []resolvedStep, now ti
 func (d *Dispatcher) cancelForRecovery(o *orders.Order, why string, cause CancelCause) (RedirectVerdict, string) {
 	reason := "not redirected: " + why
 	log.Printf("dispatch: order %d %s; cancelled, for the recovery to take its bins", o.ID, reason)
-	d.CancelOrderWithCascade(o, o.Requester(), reason, cause)
+	if err := d.CancelOrderWithCascade(o, o.Requester(), reason, cause); err != nil {
+		return RedirectRefused, reason
+	}
 	return RedirectCancelled, reason
 }
 

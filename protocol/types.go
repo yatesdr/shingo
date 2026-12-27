@@ -195,7 +195,7 @@ const (
 	// SubjectEdgeCells — Edge → Core: this Edge's whole cell catalog
 	// (CellCatalog). Core applies it as authoritative, so an empty catalog
 	// empties the station's cells, which EdgeRegister.Catalog cannot do. The
-	// Edge should send it on a reporting-point or process-counter save and
+	// Edge should send it on a save of a process or its counter and
 	// when the ack's OwnedCells answer differs from its quote, only to a Core
 	// whose ack answers OwnedCells (an older Core logs and drops it), and not
 	// through a register, whose handling re-runs the claims publish and loader

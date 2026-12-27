@@ -6,6 +6,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	ordermgr "shingoedge/orders"
 	"shingoedge/store/processes"
 )
 
@@ -116,22 +117,41 @@ func TestFindActiveClaim_PrefersActiveOverTarget(t *testing.T) {
 
 // drawn is the bin a tile of the node draws, as its page sends it with a press:
 // the one standing there, else, at a line, its seat's.
-func drawn(e *Engine, nodeID int64) BinSeen {
+func drawn(e *Engine, nodeID int64) ordermgr.SeenBin {
 	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil || node == nil {
-		return BinSeen{}
+		return ordermgr.SeenBin{}
 	}
 	if row, ok := e.copies.BinsRow(node.CoreNodeName); ok && row.Occupied {
-		return BinSeen{row.BinID, row.Epoch}
+		return ordermgr.SeenBin{ID: row.BinID, Epoch: row.Epoch}
 	}
 	if rt, err := e.db.GetProcessNodeRuntime(nodeID); err == nil && rt != nil && rt.ActiveBinID != nil {
-		return BinSeen{*rt.ActiveBinID, rt.ActiveBinEpoch}
+		return ordermgr.SeenBin{ID: *rt.ActiveBinID, Epoch: rt.ActiveBinEpoch}
 	}
-	return BinSeen{}
+	return ordermgr.SeenBin{}
 }
 
 // heldBin is the bin the station's copy holds at a node, 0 for none.
 func heldBin(e *Engine, coreNode string) int64 {
 	row, _ := e.copies.BinsRow(coreNode)
 	return row.BinID
+}
+
+// drawnHeld is bin as the containment page draws it, as the page sends it with a
+// press: its load and its hold from its spot's row, else the held list's.
+func drawnHeld(e *Engine, bin int64) ordermgr.SeenBin {
+	seen := ordermgr.SeenBin{ID: bin}
+	if row, held, _ := e.copies.HeldBin(bin); held {
+		seen.Epoch, seen.HoldAt = row.Epoch, row.HoldAt
+	}
+	if snap := e.copies.Containment(); snap != nil {
+		for _, d := range snap.Destinations {
+			for _, b := range d.Bins {
+				if b.BinID == bin {
+					seen.Epoch, seen.HoldAt = b.Epoch, b.HoldAt
+				}
+			}
+		}
+	}
+	return seen
 }

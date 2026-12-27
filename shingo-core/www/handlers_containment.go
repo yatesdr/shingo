@@ -14,7 +14,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -79,41 +78,47 @@ func (h *Handlers) handlePayloadContainment(w http.ResponseWriter, r *http.Reque
 	http.Redirect(w, r, "/payloads", http.StatusSeeOther)
 }
 
-// binQualityHold is the hold's body: the marker set or cleared, {"ok": true}. A
-// clear that names the hold and the load the person saw is refused when either
-// has changed since, with what the bin is now.
+// binQualityHold is the hold's body, for the press p: the marker set or cleared,
+// {"ok": true}. A clear that names the hold and the load the person saw is
+// refused when either has changed since, with what the bin is now.
 // No bin_id is a bad request. An id no bin has is refused with its sentence:
 // nothing was held or cleared, and an ok over a write that matched nothing is
 // an answer that is not one. The request names no node, so the refusal carries
-// no rows. A write the database refuses is a fault, 500, with its error.
-func (d *Doors) binQualityHold(req protocol.QualityHoldRequest) asks.Result {
+// no rows.
+func (d *Doors) binQualityHold(p press, req protocol.QualityHoldRequest) asks.Result {
 	if req.BinID == 0 {
 		return badRequest("bin_id is required")
 	}
 	if req.By == "" {
 		req.By = "unknown"
 	}
+	what := "take the hold off"
+	if req.Hold {
+		what = "hold the bin"
+	}
+	done := map[string]bool{"ok": true}
+	then := func(tx *sql.Tx) error { return p.taken(tx, done, nil, nil) }
 	var err error
 	if !req.Hold && req.Epoch != 0 && req.HoldAt != nil {
-		err = d.engine.PayloadService().ClearSeenHold(req.BinID, req.Epoch, *req.HoldAt)
+		err = d.engine.PayloadService().ClearSeenHold(req.BinID, req.Epoch, *req.HoldAt, then)
 	} else {
-		err = d.engine.PayloadService().SetBinHold(req.BinID, req.Hold, req.By)
+		err = d.engine.PayloadService().SetBinHold(req.BinID, req.Hold, req.By, then)
 	}
 	switch {
 	case err == nil:
-		return accepted(map[string]bool{"ok": true})
+		return accepted(done)
 	case errors.Is(err, service.ErrHoldChanged):
 		bin, err := d.engine.BinService().GetBin(req.BinID)
 		switch {
 		case err != nil:
-			return refused(http.StatusInternalServerError, err.Error())
+			return asks.CouldNot("read the bin again", err)
 		case bin.LoadEnded(req.Epoch):
 			return refused(http.StatusConflict, bin.ChangedSentence())
 		}
 		return refused(http.StatusConflict, bin.HeldAgainSentence())
 	case errors.Is(err, sql.ErrNoRows):
-		return refused(http.StatusNotFound, fmt.Sprintf("bin %d is not known to Core — nothing was done", req.BinID))
+		return refused(http.StatusNotFound, "the bin is not known to Core — nothing was done")
 	default:
-		return refused(http.StatusInternalServerError, err.Error())
+		return asks.CouldNot(what, err)
 	}
 }

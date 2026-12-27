@@ -146,7 +146,7 @@ func (d *Dispatcher) pullInto(free []*nodes.Node, carts []*bins.Bin, prefix, des
 
 // windowMove issues one move of cart c into window w, for the cart and holding
 // the window from its issue (Need.Cart, Need.Window), and acquires it once
-// (acquireCoreAsk, under the loader's lock its pull holds). The plan is the bin
+// (AcquireStanding, under the loader's lock its pull holds). The plan is the bin
 // move's (PlanMove). A window pull is Core's own errand, so it takes no hold
 // another order has: a stranger's hold on the cart, or another order's on the
 // window (ErrWindowTaken), refuses the issue. It asks no dig verdict (the
@@ -181,7 +181,7 @@ func (d *Dispatcher) windowMove(prefix, desc string, c *bins.Bin, w *nodes.Node,
 	if err != nil {
 		return err
 	}
-	d.acquireCoreAsk(order)
+	d.AcquireStanding(order.ID)
 	return nil
 }
 

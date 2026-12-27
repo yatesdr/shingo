@@ -293,9 +293,16 @@ func (db *DB) ListReleaseIntentOrders(nodeID int64) ([]int64, error) {
 }
 
 // ApplyCoreWord writes a word of Core's onto the order when its version is
-// newer than the last applied (orders.ApplyCoreWord). Reports whether it wrote.
-func (db *DB) ApplyCoreWord(id int64, w orders.CoreWordRow) (bool, error) {
+// newer than the last applied (orders.ApplyCoreWord). It returns the delivery
+// the row holds and reports whether it wrote.
+func (db *DB) ApplyCoreWord(id int64, w orders.CoreWordRow) (orders.Delivery, bool, error) {
 	return orders.ApplyCoreWord(db.DB, id, w)
+}
+
+// WriteDelivery writes what order.delivered says of the order's bin, once
+// (orders.WriteDelivery), and returns the order's status and whether it wrote.
+func (db *DB) WriteDelivery(id int64, binID *int64, dest string) (protocol.Status, bool, error) {
+	return orders.WriteDelivery(db.DB, id, binID, dest)
 }
 
 // NoteCoreVersion records a newer version read for an order whose status it

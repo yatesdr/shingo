@@ -7,8 +7,8 @@ import (
 	"shingo/protocol/migrate"
 )
 
-// Migration 82: line_counters.deepest_run_out, the most production strokes
-// between two clicks of a station counter, which "stopped" is judged against
+// Migration 82: line_counters.deepest_run_out, a station counter's deepest
+// recent run-out, which "stopped" is judged against
 // (counters.SetDeepestRunOut). Every counter starts at 0: the release before kept
 // it in memory. Its down step drops the column.
 // PIN: TestV82_EveryStationCounterStays

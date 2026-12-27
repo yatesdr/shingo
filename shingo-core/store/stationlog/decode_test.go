@@ -91,9 +91,9 @@ func TestPersonsCount_IsACountRowByAPersonNamingACartAndACount(t *testing.T) {
 		{"Core's adjustment by a person", "count", `{"seat":1,"cart":7,"count":12,"reason":"core","by":"operator"}`, false},
 		{"a bind by count", "bind", `{"seat":1,"cart":7,"count":12,"reason":"count","by":"operator"}`, false},
 	} {
-		got, ok := personsCount("edge-persons.line", 2, Row{ID: 9, Kind: c.kind, Body: []byte(c.body)})
-		if ok != c.want {
-			t.Errorf("%s: a person's count %t, want %t", c.name, ok, c.want)
+		got, ok, err := personsCount("edge-persons.line", 2, Row{ID: 9, Kind: c.kind, Body: []byte(c.body)})
+		if ok != c.want || err != nil {
+			t.Errorf("%s: a person's count %t (%v), want %t", c.name, ok, err, c.want)
 			continue
 		}
 		want := PersonsCount{Station: "edge-persons.line", Era: 2, ID: 9, Cart: 7, Count: 12, By: "operator"}

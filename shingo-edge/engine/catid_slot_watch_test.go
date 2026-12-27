@@ -114,16 +114,14 @@ func TestSlotItem_LockstepSiblingIsInfo(t *testing.T) {
 
 // TestRepointToSlot_DerivesTheIdentityAndReprimes: the item's click is the
 // counter edit to the sibling's tag. The identity follows by derivation
-// (CATID_02), the monitor re-primes on it, and the point re-seeds from the new
+// (CATID_02), the monitor re-primes on it, and the counter re-seeds from the new
 // slot's first read. Characterization: green before the watch existed.
 func TestRepointToSlot_DerivesTheIdentityAndReprimes(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, cm, wl := primedRig(t)
 	wl.tags = append(wl.tags, plc.WarlinkTagInfo{Name: "MES_Cell.Prod_Counter_02", Type: "DINT"})
-	before, err := db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
-	testutil.MustNoErr(t, err, "point")
-	_, err = db.UpdateReportingPointCounter(before.ID, "plc", "MES_Cell.Prod_Counter_01", 50)
-	testutil.MustNoErr(t, err, "seed the point")
+	recordRead(t, db, 50, 0, readStamp{RecordedAt: time.Now(), ProcessID: pid})
+	before := production(t, db, pid)
 
 	testutil.MustNoErr(t, eng.EditProcessCounter(pid, domain.ProcessCounterEdit{
 		PLCName: "plc", TagName: "MES_Cell.Prod_Counter_02", Enabled: true}), "re-point to _02")
@@ -137,10 +135,8 @@ func TestRepointToSlot_DerivesTheIdentityAndReprimes(t *testing.T) {
 	if st == nil || st.tagName != "MES_Cell.CATID_02" || st.seenValue {
 		t.Errorf("monitor state = %+v, want a fresh tracker on MES_Cell.CATID_02", st)
 	}
-	rp, err := db.GetReportingPoint(before.ID)
-	testutil.MustNoErr(t, err, "point after")
-	if rp.TagName != "MES_Cell.Prod_Counter_02" || rp.LastPollAt != nil {
-		t.Errorf("point = %s, last poll %v; want the same point on _02, unread (it seeds at its first read)", rp.TagName, rp.LastPollAt)
+	if c := production(t, db, pid); c.Point != before.Point || c.TagName != "MES_Cell.Prod_Counter_02" || c.LastPollAt != nil {
+		t.Errorf("counter %d on %s, last poll %v; want counter %d on _02, unread (it seeds at its first read)", c.Point, c.TagName, c.LastPollAt, before.Point)
 	}
 }
 

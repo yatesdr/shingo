@@ -278,8 +278,8 @@ func jsonOf(t *testing.T, v any) string {
 func asksSent(t *testing.T, eng *engine.Engine) int {
 	t.Helper()
 	var n int
-	testutil.MustNoErr(t, eng.DB().QueryRow(`SELECT COUNT(*) FROM outbox WHERE msg_type IN (?, ?)`,
-		protocol.SubjectEdgeAsk, protocol.OutboxPress).Scan(&n), "count asks")
+	testutil.MustNoErr(t, eng.DB().QueryRow(`SELECT COUNT(*) FROM outbox WHERE msg_type = ?`,
+		protocol.SubjectEdgeAsk).Scan(&n), "count asks")
 	return n
 }
 

@@ -12,6 +12,10 @@ type plcEmitter struct {
 	eng *Engine
 }
 
+// NewPLCEmitter is what e's PLC manager tells the engine through (Start). A
+// test of another package counts its strokes through it, as the poll does.
+func NewPLCEmitter(e *Engine) plc.EventEmitter { return &plcEmitter{bus: e.Events, eng: e} }
+
 func (e *plcEmitter) EmitCounterRead(rpID int64, plcName, tagName string, value int64) {
 	e.bus.Emit(Event{Type: EventCounterRead, Payload: CounterReadEvent{
 		ReportingPointID: rpID, PLCName: plcName, TagName: tagName, Value: value,
@@ -25,46 +29,13 @@ func (e *plcEmitter) AttributeTick(processID, pointStyleID int64) plc.TickIdenti
 	return e.eng.attributeTick(processID, pointStyleID)
 }
 
-// CountRead counts a counted read in one transaction (Engine.countRead). An
+// CountRead counts a counter's read in one transaction (Engine.countRead). An
 // emitter with no engine counts nothing.
 func (e *plcEmitter) CountRead(r plc.CountedRead) bool {
 	if e.eng == nil {
 		return false
 	}
 	return e.eng.countRead(r)
-}
-
-// EmitCounterDelta puts a tick on the bus uncounted, for the engine's
-// subscriber to count in a count of its own (countTickEvent): the poll counts
-// through CountRead; tests drive a tick here.
-func (e *plcEmitter) EmitCounterDelta(rpID, processID, delta, newCount int64, anomaly string, id plc.TickIdentity) {
-	e.bus.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
-		ReportingPointID: rpID, ProcessID: processID, StyleID: id.StyleID, Delta: delta, NewCount: newCount, Anomaly: anomaly,
-		CATID: id.CATID, Kind: id.Kind,
-	}})
-	if e.eng != nil {
-		e.eng.noteCountedTick(processID, id)
-	}
-}
-
-// EmitLineCounterDelta puts a station counter's strokes on the bus
-// uncounted, for the engine's subscriber to count in a count of its own
-// (handleLineCounterDelta): the poll counts through CountLineRead; tests
-// drive a station's strokes here.
-func (e *plcEmitter) EmitLineCounterDelta(counterID, processID, delta int64, anomaly string, id plc.TickIdentity) {
-	e.bus.Emit(Event{Type: EventLineCounterDelta, Payload: LineCounterDeltaEvent{
-		CounterID: counterID, ProcessID: processID, StyleID: id.StyleID, CATID: id.CATID, Kind: id.Kind,
-		Delta: delta, Anomaly: anomaly,
-	}})
-}
-
-// CountLineRead counts a station counter's read in one transaction
-// (Engine.countLineRead). An emitter with no engine counts nothing.
-func (e *plcEmitter) CountLineRead(r plc.CountedLineRead) bool {
-	if e.eng == nil {
-		return false
-	}
-	return e.eng.countLineRead(r)
 }
 
 func (e *plcEmitter) EmitPLCConnected(plcName string) {
@@ -139,11 +110,14 @@ func (e *orderEmitter) EmitOrderCompleted(orderID int64, orderUUID string, order
 	}})
 }
 
-func (e *orderEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, binDestNode, deliveryNode string, fromNotice bool) {
-	e.bus.Emit(Event{Type: EventOrderDelivered, Payload: OrderDeliveredEvent{
-		OrderID: orderID, OrderUUID: orderUUID, OrderType: orderType, ProcessNodeID: processNodeID, BinID: binID, BinDestNode: binDestNode, DeliveryNode: deliveryNode,
-		FromNotice: fromNotice,
-	}})
+func (e *orderEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, restsAt *string, deliveryNode string) {
+	ev := OrderDeliveredEvent{
+		OrderID: orderID, OrderUUID: orderUUID, OrderType: orderType, ProcessNodeID: processNodeID, BinID: binID, DeliveryNode: deliveryNode,
+	}
+	if restsAt != nil {
+		ev.BinDestNode, ev.FromNotice = *restsAt, true
+	}
+	e.bus.Emit(Event{Type: EventOrderDelivered, Payload: ev})
 }
 
 func (e *orderEmitter) EmitOrderDeliveredFallback(binID int64, deliveryNode string) {

@@ -394,16 +394,15 @@ func TestCoreWord_DeliveredFollowOnsRunOnceWhicheverHalfLandsFirst(t *testing.T)
 // TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge: Core ending
 // a live order is announced where it ends the row, the same for a live tell
 // and a reconcile: a cancel toasts the station with Core's reason and holds the
-// position's auto-reorder for a retry (idle when Core gave up waiting), a
-// failure holds it for a retry, both complete the order and take its release
-// intent. The dedicated envelope that follows adds nothing. A swap's partner,
+// position's auto-reorder for a retry, a failure holds it for a retry, both
+// complete the order and take its release intent. The dedicated envelope that
+// follows adds nothing. A swap's partner,
 // cancelled after its sibling, is not toasted again, and its unwind (Core's
 // word: peer_terminal) does not end the retry its dead sibling wrote. A leg
 // Core's changeover act sent home holds nothing when it later ends.
 func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T) {
 	t.Parallel()
 	const fleet = "fleet order stopped: RDS error 60009"
-	abandoned := protocol.CancelReasonAbandonedPrefix + " waited 40m for a bin"
 	for _, tc := range []struct {
 		name       string
 		end        func(r *wordRig)
@@ -442,20 +441,6 @@ func TestCoreWord_CoresEndToastsAndHoldsOnceAtTheLiveToTerminalEdge(t *testing.T
 			wantToasts: []string{fleet},
 			wantHold:   domain.HoldRetry,
 			wantDetail: fleet,
-		},
-		{
-			name: "order.update cancelled because Core gave up waiting",
-			end: func(r *wordRig) {
-				r.update(protocol.OrderUpdate{OrderUUID: "end-leg", Status: string(protocol.StatusCancelled), Version: 5, Detail: abandoned})
-			},
-			envelope: func(r *wordRig) {
-				r.h.HandleOrderCancelled(wire, &protocol.OrderCancelled{OrderUUID: "end-leg", Reason: abandoned})
-			},
-			wantStatus: protocol.StatusCancelled,
-			wantEvents: []string{"status in_transit->cancelled", "completed", "cancelled by Core"},
-			wantToasts: []string{abandoned},
-			wantHold:   domain.HoldIdle,
-			wantDetail: abandoned,
 		},
 		{
 			name: "order.update failed",

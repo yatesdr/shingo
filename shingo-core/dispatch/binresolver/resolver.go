@@ -8,6 +8,7 @@
 package binresolver
 
 import (
+	"errors"
 	"fmt"
 	"shingocore/domain"
 
@@ -65,6 +66,9 @@ type BinFilter func(*bins.Bin) bool
 // accepts is nil-safe: no filter means every bin is a candidate.
 func (f BinFilter) accepts(b *bins.Bin) bool { return f == nil || b == nil || f(b) }
 
+// ErrNoChildren is a synthetic node's refusal when nothing stands under it.
+var ErrNoChildren = errors.New("has no children")
+
 // DefaultResolver resolves synthetic nodes using the database, handing an
 // NGRP node, and a LANE retrieve, to the GroupResolver. DB is the narrow Store
 // interface (satisfied by *store.DB), so a unit test substitutes a fake.
@@ -98,7 +102,7 @@ func (r *DefaultResolver) Resolve(syntheticNode *nodes.Node, mode ResolveMode, p
 		return nil, fmt.Errorf("list children of %s: %w", syntheticNode.Name, err)
 	}
 	if len(children) == 0 {
-		return nil, fmt.Errorf("synthetic node %s has no children", syntheticNode.Name)
+		return nil, fmt.Errorf("synthetic node %s %w", syntheticNode.Name, ErrNoChildren)
 	}
 
 	// Delegate to group resolver for NGRP nodes

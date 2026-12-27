@@ -90,7 +90,13 @@ type RegistryEdge struct {
 	LogApplied *int64 `json:"log_applied"`
 	// LogStoodAcks is how many acks running the station's oldest unapplied row
 	// has stood (registry.UpdateHeartbeat); 0 with nothing unapplied, and on
-	// the old stream. Its reader should be the rows-not-arriving list, which
-	// lists a station at 3; until it is built nothing reads it.
+	// the old stream. The Core Health strip names a station at 3.
 	LogStoodAcks int `json:"log_stood_acks"`
+}
+
+// LogPageFault is why Core cannot apply the next page of a station's log, and
+// since when this Core has not (store.DB.ApplyLogPage).
+type LogPageFault struct {
+	Since  time.Time
+	Reason string
 }

@@ -128,8 +128,8 @@ type Style struct {
 	// (Engine.guardCatidMismatch) and the auto-arm read that set.
 	ExpectedCATID string `json:"expected_catid"`
 	// DeletedAt marks a RETIRED style. Non-nil means the operator removed it;
-	// the row survives so that changeover history, hourly counts and reporting
-	// points keep resolving a name instead of rendering blank, and so the
+	// the row survives so that changeover history, hourly counts and
+	// the log's rows keep resolving a name instead of rendering blank, and so the
 	// removal can be undone. Pickers exclude these (see liveStyles in
 	// store/processes/styles.go); display joins deliberately do not.
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
@@ -212,7 +212,7 @@ type NodeInput struct {
 // keeps the cart as ClosedBinID until it leaves. Engine.binAtNode reads it,
 // not the order pointer. RemainingUOPCached is the durable local count for
 // that bin, not a cache of a Core value: PLC ticks move it
-// (Engine.handleCounterDelta), and each stroke reaches Core as the station
+// (Engine.countDelta), and each stroke reaches Core as the station
 // log's draw row.
 type RuntimeState struct {
 	ID            int64  `json:"id"`
@@ -268,7 +268,7 @@ type RuntimeState struct {
 	// charged to it, and the seat reads as empty to every reader of
 	// ActiveBinID. Read from the log (stationlog.ClosedCartSQL): the RELEASE's
 	// row closes it; the seat's next bind, leave or seat row ends it, and so
-	// does a count Core made for it (processes.SetRuntimeClaimCountAndEpoch).
+	// does a count Core made for it (processes.SetCountFromCore).
 	// Read only in engine carrier_left.go: by the verbs that end it and by the
 	// seat repair's view of the seat (seatSawOf). Not on the wire: the board
 	// shows the seat as the release left it.

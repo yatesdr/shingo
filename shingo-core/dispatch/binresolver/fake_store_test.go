@@ -1,7 +1,9 @@
 package binresolver
 
 import (
+	"database/sql"
 	"errors"
+	"fmt"
 	"shingo/protocol"
 	"shingocore/domain"
 
@@ -239,7 +241,7 @@ func (f *fakeStore) FindStoreSlotInLane(laneID int64) (*nodes.Node, error) {
 func (f *fakeStore) FindStoreSlotInLaneExcluding(laneID, _ int64) (*nodes.Node, error) {
 	s := f.storeSlot[laneID]
 	if s == nil {
-		return nil, errors.New("lane full")
+		return nil, fmt.Errorf("lane full: %w", sql.ErrNoRows)
 	}
 	return s, nil
 }

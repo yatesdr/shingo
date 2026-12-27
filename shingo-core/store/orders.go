@@ -1913,6 +1913,12 @@ func (db *DB) ReadPartAtLoader(windows, targets []string, payloadCode, intent st
 	return orders.ReadPartAtLoader(db.DB, windows, targets, payloadCode, intent)
 }
 
+// OrdersMadeForAct is the orders made for a person's act so far. See
+// orders.MadeForAct.
+func (db *DB) OrdersMadeForAct(prefix, act string, most int) ([]*orders.Order, error) {
+	return orders.MadeForAct(db.DB, prefix, act, most)
+}
+
 // CarriersOrderedSince is the window of each carrier ordered to a loader since
 // its station saw it as seen. See orders.CarriersOrderedSince.
 func (db *DB) CarriersOrderedSince(windows []string, pull protocol.OrderType, payloadCode, station string, seen protocol.LoaderSeen) ([]string, error) {

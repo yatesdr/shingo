@@ -587,7 +587,7 @@ type cell struct {
 
 // cell seeds a process counting on its own tag, its style active, a node per
 // seat (claimed, unless the seat has no role) and unclaimed nodes beside
-// them, and its reporting point. Names are synthetic.
+// them. Names are synthetic.
 func (r *costRig) cell(prefix string, unclaimed int, seats ...seat) *cell {
 	r.t.Helper()
 	c := &cell{tag: prefix + "_COUNT", nodes: map[string]int64{}}
@@ -598,8 +598,6 @@ func (r *costRig) cell(prefix string, unclaimed int, seats ...seat) *cell {
 	c.style, err = r.db.CreateStyle(prefix+"-STYLE", "", c.pid)
 	testutil.MustNoErr(r.t, err, "style "+prefix)
 	testutil.MustNoErr(r.t, r.db.SetActiveStyle(c.pid, &c.style), "active "+prefix)
-	_, err = r.db.CreateReportingPoint(rigPLC, c.tag, c.style)
-	testutil.MustNoErr(r.t, err, "reporting point "+prefix)
 	for _, s := range seats {
 		if s.station && c.station == 0 {
 			c.stationTag = prefix + "_STATION"

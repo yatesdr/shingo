@@ -2,7 +2,6 @@ package store
 
 import (
 	"shingoedge/store/processes"
-	"shingoedge/store/stationlog"
 )
 
 // EnsureProcessNodeRuntime returns the runtime row for a process_node,
@@ -45,24 +44,6 @@ func (db *DB) SetProcessNodeRuntime(processNodeID int64, activeClaimID *int64, r
 // count, the pointers and the hold alone. See processes.SetRuntimeClaim.
 func (db *DB) SetProcessNodeActiveClaim(processNodeID int64, activeClaimID *int64) error {
 	return processes.SetRuntimeClaim(db.DB, processNodeID, activeClaimID)
-}
-
-// SetProcessNodeRuntimeClaimCountAndEpoch writes the claim and the count
-// and advances the stamp for binID while it is the carrier bound, or onto the
-// empty seat read, leaving the bin pointer alone; landed is false otherwise
-// (processes.SetRuntimeClaimCountAndEpoch). The uop Mutator's
-// SetClaimCountAndEpoch calls it for a clear, where Core starts the carrier's
-// next life and the carrier stays put.
-func (db *DB) SetProcessNodeRuntimeClaimCountAndEpoch(read processes.Carrier, activeClaimID *int64, remainingUOP int, binID, deltaEpoch int64, by string) (bool, error) {
-	return processes.SetRuntimeClaimCountAndEpoch(db.DB, read, activeClaimID, remainingUOP, binID, deltaEpoch, by,
-		stationlog.Ref{})
-}
-
-// SetProcessNodeCountFromCoreIn writes Core's count for binID while it is the
-// carrier bound, on ex, naming the row it was declared at
-// (processes.SetCountFromCore). The uop Mutator's CountFromCore calls it.
-func (db *DB) SetProcessNodeCountFromCoreIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string, at stationlog.Ref) (bool, error) {
-	return processes.SetCountFromCore(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOP, by, at)
 }
 
 // RefreshProcessNodeEpoch moves binID's stamp forward while it is the carrier
@@ -108,25 +89,10 @@ func (db *DB) SetProcessNodeRuntimeWithBinAndEpoch(processNodeID int64, activeCl
 	return processes.SetRuntimeWithBinAndEpoch(db.DB, processNodeID, activeClaimID, activeBinID, deltaEpoch, remainingUOP)
 }
 
-// SetProcessNodeRuntimeForLoadIn is a LOAD's seat write on ex, a transaction
-// when the load ends a hold and *sql.DB otherwise (processes.SetRuntimeForLoad).
-// The uop Mutator's ManualLoad uses it.
-func (db *DB) SetProcessNodeRuntimeForLoadIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int) (bool, error) {
-	return processes.SetRuntimeForLoad(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOP)
-}
-
-// BindEmptySlotUnlessDeparted binds binID at deltaEpoch into a slot read as
-// empty, unless binID is the bin that last left the slot and deltaEpoch is
-// not newer than the stamp it left with. Reports whether it bound. See
-// processes.BindEmptySlotUnlessDeparted.
-func (db *DB) BindEmptySlotUnlessDeparted(processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error) {
-	return processes.BindEmptySlotUnlessDeparted(db.DB, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOP, by)
-}
-
-// BindEmptySlotUnlessDepartedIn is the same statement on ex, a transaction
-// when the bind drops a seat's pile and *sql.DB otherwise.
-func (db *DB) BindEmptySlotUnlessDepartedIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error) {
-	return processes.BindEmptySlotUnlessDeparted(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOP, by)
+// SetProcessNodeCountFromCoreIn writes a number Core set for a bin to its seat, on
+// ex (processes.SetCountFromCore). The uop Mutator's CountFromCore calls it.
+func (db *DB) SetProcessNodeCountFromCoreIn(ex processes.DBTX, c processes.CoreCount) (bool, error) {
+	return processes.SetCountFromCore(ex, c)
 }
 
 // BindLandingAt binds the carrier a landing names at the slot, its refusals

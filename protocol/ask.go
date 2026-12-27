@@ -10,10 +10,9 @@ import (
 // order topics (Edge outbox to shingo.orders, Core outbox to shingo.dispatch):
 // a write a person waits on, or a read computed at the moment of a decision.
 // SubjectEdgeAsk carries an EdgeAsk; SubjectEdgeAnswer carries an EdgeAnswer,
-// a reply (NewDataReply) whose CorID is the ask's envelope ID. A question
+// a reply (NewDataReply) whose CorID is the ask's envelope ID. An ask
 // expires AskTTL after its birth, and Core answers a late one with
-// AnswerExpired, doing nothing; a press (AskIsPress) is kept until Core answers.
-// An answer never expires. An Edge asks a kind while Core's last heartbeat ack
+// AnswerExpired, doing nothing. An answer never expires. An Edge asks a kind while Core's last heartbeat ack
 // names it (EdgeHeartbeatAck.Asks), so Core deploys first.
 // docs/wire-protocol.md (EdgeAsk, EdgeAnswer) holds the contract.
 // PIN: TestAskSubjects_TTLs
@@ -98,43 +97,6 @@ func AskKinds() []string {
 		AskChangeoverLook, AskChangeoverAct, AskSpareKeep}
 }
 
-// askIsPress says of every ask kind whether it is a press or a question. A
-// press is what a person's button does to a bin: the station keeps it until
-// Core takes it or refuses it, so it never expires and never dead-letters
-// (OutboxPress). A question is what a screen, a decision or a person asks now.
-// A kind belongs among the presses only when its door is safe against a copy
-// that lands an hour late, which must_arrive.go asks of every row.
-// PIN: TestAskKinds_EveryKindIsAPressOrAQuestion
-// PIN: TestWindowPressDoors_ACopyThatLandsAnHourLate, TestQualityHoldDoor_ACopyThatLandsAnHourLate
-// PIN: TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate, TestClearHomeDoor_ACopyThatLandsAnHourLate
-var askIsPress = map[string]bool{
-	AskBinLoad:        true,
-	AskBinPush:        true,
-	AskBinCount:       true,
-	AskBinClear:       true,
-	AskQualityHold:    true,
-	AskClearHome:      true,
-	AskPreflight:      false,
-	AskReleasePoints:  false,
-	AskHeldPartials:   false,
-	AskReseat:         false,
-	AskSeatRepair:     false,
-	AskLoaderRetrieve: true, // a person's; the push's and the release's go as questions
-	AskPartCreate:     false,
-	AskChangeoverLook: false,
-	AskChangeoverAct:  false,
-	AskSpareKeep:      false,
-}
-
-// AskIsPress reports whether kind is a press (askIsPress).
-func AskIsPress(kind string) bool { return askIsPress[kind] }
-
-// OutboxPress is the Edge's outbox key of a press it keeps: a row of its own in
-// the must-arrive table, so its lack of an expiry (DataTTLFor) and of a dead
-// letter (NeverDeadLetterKeys) are read there. On the wire a press is an ask
-// like any other, on SubjectEdgeAsk.
-const OutboxPress = "edge.ask.press"
-
 // EdgeAsk is one question or one press. Body is the kind's request, encoded.
 type EdgeAsk struct {
 	Kind string          `json:"kind"`
@@ -142,13 +104,18 @@ type EdgeAsk struct {
 }
 
 // The answer's status, as the HTTP status code a door body (shingo-core
-// www.Doors) answers with.
+// www.Doors) answers with: taken (AnswerOK), refused (AnswerRefused, AnswerBad,
+// AnswerNotFound: what stands there or what was asked says no) or could not
+// (AnswerFailed).
 const (
 	AnswerOK       = 200
 	AnswerRefused  = 409
 	AnswerBad      = 400
 	AnswerNotFound = 404
-	AnswerFailed   = 500
+	// AnswerFailed: a read or a write of Core's failed. It says nothing of what
+	// was asked about, nothing is known to have been done, and the same press may
+	// be made again.
+	AnswerFailed = 500
 	// AnswerExpired: the ask reached Core after its ExpiresAt, and Core did
 	// nothing.
 	AnswerExpired = 408
@@ -167,6 +134,10 @@ type EdgeAnswer struct {
 	Sentence string          `json:"sentence,omitempty"`
 	Body     json.RawMessage `json:"body,omitempty"`
 	Rows     []NodeBinsRow   `json:"rows,omitempty"`
+	// Act is set on the answer to an act of the station's log (acts.go): the act
+	// it answers, which is the envelope's CorID too, and the count for its seat.
+	// Absent on the answer to an ask. Additive: an older Edge writes no act.
+	Act *ActAnswer `json:"act,omitempty"`
 }
 
 // OK reports whether the act was done.
@@ -283,22 +254,20 @@ type LoaderRetrieveRequest struct {
 	SourceNode      string   `json:"source_node,omitempty"`
 	AnySource       bool     `json:"any_source,omitempty"`
 	SkipAutoConfirm bool     `json:"skip_auto_confirm,omitempty"`
-	// Seen is what the station saw as a person pressed, and makes the ask safe an
-	// hour late: the carriers ordered to the loader for the station since are
-	// subtracted from Count. Nil from an older Edge, and on an ask no person
-	// pressed: judged on what is coming when it arrives. Additive.
+	// Seen is what the person's screen had drawn as they pressed, and makes the
+	// ask safe an hour late: the carriers ordered to the loader for the station
+	// since are subtracted from Count. Nil from an older Edge, and on an ask no
+	// person pressed: judged on what is coming when it arrives. Additive.
 	Seen *LoaderSeen `json:"seen,omitempty"`
 }
 
-// LoaderSeen is a loader as its station saw it when a person asked for a
-// carrier there: the orders it knew were coming to the windows, by UUID
-// (Orders); the bin at each window it had a row for, 0 for none (Bins); and how
-// many carriers its earlier requests of the same kind still ask of Core (Ahead),
-// whose orders are not the answer to this one.
+// LoaderSeen is a loader as the screen had drawn it when a person asked for a
+// carrier there: the orders coming to the windows, by UUID (Orders), and the bin at
+// each window, 0 for none (Bins). A window the screen does not show is as its
+// station had it.
 type LoaderSeen struct {
 	Orders []string         `json:"orders,omitempty"`
 	Bins   map[string]int64 `json:"bins,omitempty"`
-	Ahead  int              `json:"ahead,omitempty"`
 }
 
 // LoaderRetrieveResponse is what Core did with the ask: how many it was asked

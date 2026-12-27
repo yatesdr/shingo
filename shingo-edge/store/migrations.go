@@ -56,6 +56,9 @@ func edgeMigrations() []migrate.Migration {
 		{Version: 80, Name: "drop_pending_intent", Fn: v80Up, Verify: v80Verify, Down: v80Down},
 		{Version: 81, Name: "keeper_states_left_spots", Fn: v81Up, Verify: v81Verify, Down: v81Down},
 		{Version: 82, Name: "line_counters_deepest_run_out", Fn: v82Up, Verify: v82Verify, Down: v82Down},
+		{Version: 83, Name: "drop_the_history_and_unread_columns", Fn: v83Up, Verify: v83Verify, Down: v83Down},
+		{Version: 84, Name: "station_log_acts_index", Fn: v84Up, Verify: v84Verify, Down: v84Down},
+		{Version: 85, Name: "one_table_of_counters", Fn: v85Up, Verify: v85Verify, Down: v85Down},
 	}
 }
 

@@ -1,6 +1,10 @@
 package helpers
 
-import "fmt"
+import (
+	"fmt"
+
+	"shingo/protocol"
+)
 
 // SourceNodeSQL is where order o lifts from, in SQL: its source_node, but for a
 // plain order that picked its bin and has no robot yet, the node its bin stands
@@ -20,6 +24,18 @@ func SourceNodeSQL(o string) string {
 			JOIN bins sn_b ON sn_b.id = sn_ob.bin_id JOIN nodes sn_n ON sn_n.id = sn_b.node_id
 			WHERE sn_ob.order_id = %[1]s.id ORDER BY sn_ob.pick_step LIMIT 1), %[1]s.source_node)
 		ELSE %[1]s.source_node END)`, o, BeforeFleetYesSQL(o), AtDotNameSQL("sn_g", o+".source_node"))
+}
+
+// LiftsOwnSQL is true when plan step i of order o lifts a bin the plan set down
+// itself (protocol.TakesOwn). Where that is the order's first lift of the bin, the
+// set-down was done before its robot was sent, by a person: the fit left it out
+// (dispatch/plan.Floor.Aside). o and i are StepNodeSQL's, and the text holds no
+// '%' either.
+// PIN: TestOrderCartTrips_EachBinsAnswer (store)
+func LiftsOwnSQL(o, i string) string {
+	return fmt.Sprintf(`(CASE
+		WHEN (%[2]s) IS NULL OR (%[2]s) < 0 OR left(COALESCE(%[1]s.steps_json, ''), 1) <> '[' THEN false
+		ELSE COALESCE(%[1]s.steps_json::jsonb->(%[2]s)->>'takes', '') = '`+string(protocol.TakesOwn)+`' END)`, o, i)
 }
 
 // StepNodeSQL is where plan step i of order o happens, in SQL: the step's node,

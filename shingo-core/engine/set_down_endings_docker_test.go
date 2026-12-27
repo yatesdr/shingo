@@ -47,7 +47,7 @@ func newEndingRig(t *testing.T, lifted bool) *endingRig {
 	}
 	o := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID, o.StationUID, o.Status = "ending", "edge.end", protocol.StatusQueued
-		o.SourceNode, o.DeliveryNode, o.ProcessNode = "END-SRC", "END-LINE", "END-LINE"
+		o.SourceNode, o.DeliveryNode, o.ProcessNode, o.Coordinated = "END-SRC", "END-LINE", "END-LINE", true
 		o.StepsJSON = `[{"action":"pickup","node":"END-SRC"},{"action":"dropoff","node":"END-STG"},` +
 			`{"action":"wait","node":"END-STG"},{"action":"pickup","node":"END-STG"},{"action":"dropoff","node":"END-LINE"}]`
 	})

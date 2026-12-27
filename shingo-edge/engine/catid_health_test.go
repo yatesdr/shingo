@@ -42,6 +42,7 @@ func setLive(cm *catidMonitor, pid int64, v string) {
 		lastConfirmed: v, seenValue: v != "", confirmedAt: now, lastOKAt: now}
 	cm.mu.Unlock()
 	cm.snapshots.Store(pid, &catidSnapshot{value: v, lastOK: now})
+	goodForTheTest(cm, pid)
 }
 
 func healthKinds(t *testing.T, eng *Engine, pid int64) map[string]CatidHealthItem {

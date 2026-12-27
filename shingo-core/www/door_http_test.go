@@ -59,7 +59,7 @@ func (h *Handlers) apiTelemetryHeldPartials(w http.ResponseWriter, r *http.Reque
 // bin.load ask answers through too.
 func (h *Handlers) apiBinLoad(w http.ResponseWriter, r *http.Request) {
 	serveDoor(w, r, errText, func(req protocol.BinLoadRequest) asks.Result {
-		return h.doors().binLoad("", req, false)
+		return h.doors().binLoad(press{}, req, false)
 	})
 }
 
@@ -75,7 +75,7 @@ func (h *Handlers) apiBinLoad(w http.ResponseWriter, r *http.Request) {
 // PIN: TestLineCount_BroadcastsFencedAndRepliesWithTheFence
 func (h *Handlers) apiBinCount(w http.ResponseWriter, r *http.Request) {
 	serveDoor(w, r, errText, func(req protocol.BinCountRequest) asks.Result {
-		return h.doors().binCount("", req)
+		return h.doors().binCount(press{}, req)
 	})
 }
 
@@ -95,7 +95,7 @@ func (h *Handlers) apiBinCount(w http.ResponseWriter, r *http.Request) {
 // cleared_bin_type_code is the cart's type as an operator knows it, never a marker.
 func (h *Handlers) apiBinClear(w http.ResponseWriter, r *http.Request) {
 	serveDoor(w, r, errText, func(req protocol.BinClearRequest) asks.Result {
-		return h.doors().binClear("", req, false)
+		return h.doors().binClear(press{}, req, false)
 	})
 }
 
@@ -115,7 +115,7 @@ func (h *Handlers) apiClearHome(w http.ResponseWriter, r *http.Request) {
 		Station string `json:"station"`
 	}
 	serveDoor(w, r, errText, func(req stationed) asks.Result {
-		return h.doors().clearHome(req.Station, req.ClearHomeRequest)
+		return h.doors().clearHome(press{station: req.Station}, req.ClearHomeRequest)
 	})
 }
 
@@ -130,7 +130,7 @@ func (h *Handlers) apiBinQualityHold(w http.ResponseWriter, r *http.Request) {
 		writeResult(w, badRequest(errText(err)))
 		return
 	}
-	res := h.doors().binQualityHold(req)
+	res := h.doors().binQualityHold(press{}, req)
 	if res.Status == http.StatusOK {
 		// The accept is a bare encode with no Content-Type of its own, as it
 		// always was (TestBinQualityHoldDoor_AcceptHasNoContentType).

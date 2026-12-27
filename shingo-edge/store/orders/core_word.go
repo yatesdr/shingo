@@ -2,6 +2,7 @@ package orders
 
 import (
 	"database/sql"
+	"errors"
 	"time"
 
 	"shingo/protocol"
@@ -61,17 +62,25 @@ type PlanRow struct {
 	Departed bool
 }
 
+// Delivery is what order.delivered has said of an order's bin, as the row
+// keeps it (WriteDelivery): Dest is nil until that message has come.
+type Delivery struct {
+	BinID *int64
+	Dest  *string
+}
+
 // ApplyCoreWord writes a word of Core's onto the order in ONE statement, and
 // only if its version is newer than the last one applied: the compare is in the
 // UPDATE's WHERE (core_version < ?), so two words applied at once cannot both
-// land and an older one cannot overwrite a newer. Reports whether it wrote.
+// land and an older one cannot overwrite a newer. It returns the delivery the
+// row holds as the word lands, and reports whether it wrote.
 //
 // In the same statement: an ending status takes the release intent (the act's
 // promise has no leg left) and the cancel intent (domain.CancelIntent), a move
 // to staged stamps staged_at on the engine's clock (UpdateStatus's rule), and
 // a new plan writes the steps and what the row keeps from them (PlanRow).
 // PIN: TestCoreWord_NewStepsRedirectASupplyHome, TestCoreWord_AWordWithoutStepsLeavesThePlan
-func ApplyCoreWord(db *sql.DB, id int64, w CoreWordRow) (bool, error) {
+func ApplyCoreWord(db *sql.DB, id int64, w CoreWordRow) (got Delivery, wrote bool, err error) {
 	terminal := protocol.IsTerminal(protocol.Status(w.Status))
 	now := clock.Now().UTC().Format(helpers.TimeLayout)
 	var plan PlanRow
@@ -79,7 +88,7 @@ func ApplyCoreWord(db *sql.DB, id int64, w CoreWordRow) (bool, error) {
 	if hasPlan {
 		plan = *w.Plan
 	}
-	res, err := db.Exec(`UPDATE orders SET
+	err = db.QueryRow(`UPDATE orders SET
 		status = ?,
 		robot_id = CASE WHEN ? = '' THEN robot_id ELSE ? END,
 		eta = CASE WHEN ? = '' THEN eta ELSE ? END,
@@ -98,7 +107,8 @@ func ApplyCoreWord(db *sql.DB, id int64, w CoreWordRow) (bool, error) {
 		departed_at = CASE WHEN ? AND departed_at IS NULL THEN ? ELSE departed_at END,
 		core_version = ?,
 		updated_at = datetime('now')
-		WHERE id = ? AND core_version < ?`,
+		WHERE id = ? AND core_version < ?
+		RETURNING bin_id, delivered_dest`,
 		w.Status,
 		w.RobotID, w.RobotID,
 		w.ETA, w.ETA,
@@ -115,12 +125,27 @@ func ApplyCoreWord(db *sql.DB, id int64, w CoreWordRow) (bool, error) {
 		plan.NoReceipt,
 		plan.Departed, now,
 		w.Version,
-		id, w.Version)
-	if err != nil {
-		return false, err
+		id, w.Version).Scan(&got.BinID, &got.Dest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Delivery{}, false, nil
 	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	return got, err == nil, err
+}
+
+// WriteDelivery writes what order.delivered says of the order's bin, once: Core's
+// bin id (nil keeps the one the row has) and the node the bin rests at. A row
+// that has them is left as it is. It reports whether it wrote, and the order's
+// status as they land: this write and Core's delivered (ApplyCoreWord) are one
+// statement each, so the second of the two sees the first.
+// PIN: TestDelivery_TheFollowOnsRunOnceAcrossARestart
+func WriteDelivery(db *sql.DB, id int64, binID *int64, dest string) (status protocol.Status, wrote bool, err error) {
+	err = db.QueryRow(`UPDATE orders SET bin_id = COALESCE(?, bin_id), delivered_dest = ?, updated_at = datetime('now')
+		WHERE id = ? AND delivered_dest IS NULL
+		RETURNING status`, binID, dest, id).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return status, err == nil, err
 }
 
 // NoteCoreVersion records that a word of Core's at version was read for an

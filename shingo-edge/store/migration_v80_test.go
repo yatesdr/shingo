@@ -88,9 +88,9 @@ func TestV80_TheColumnGoesAndEveryOrderStays(t *testing.T) {
 			if got := queryLines(t, db.DB, `PRAGMA foreign_key_check`); len(got) != 0 {
 				t.Errorf("foreign_key_check after v80: %q", got)
 			}
-			if missing, differs := schema.Compare(v73Cut(schema.ParseShape(schema.Baseline), "orders"),
+			if missing, differs := schema.Compare(v73Shape(t, bornAt(t, 80), "orders"),
 				v73Shape(t, path, "orders")); len(missing)+len(differs) > 0 {
-				t.Errorf("v80 does not reach a born database's orders: missing %q, differs %q", missing, differs)
+				t.Errorf("v80 does not reach a born database's orders at v80: missing %q, differs %q", missing, differs)
 			}
 
 			tx, err := db.Begin()
@@ -111,8 +111,8 @@ func TestV80_TheColumnGoesAndEveryOrderStays(t *testing.T) {
 
 // TestV80_TheDownStepPutsTheColumnBack pins v80's down step: pending_intent is
 // back at its default on every order, which is what the release before writes
-// and reads, each order's other columns as they were; and this build's start
-// on it drops the column again.
+// and reads, each order's other columns as they were; and v80 on that drops
+// the column again.
 func TestV80_TheDownStepPutsTheColumnBack(t *testing.T) {
 	t.Parallel()
 	path := v80Fixture(t, true)
@@ -135,8 +135,8 @@ func TestV80_TheDownStepPutsTheColumnBack(t *testing.T) {
 	}
 	raw.Close()
 
-	up, err := Open(path)
-	testutil.MustNoErr(t, err, "this build after down 80")
+	up, err := openAt(path, 80)
+	testutil.MustNoErr(t, err, "v80 after down 80")
 	defer up.Close()
 	if !v80Verify(up) {
 		t.Error("pending_intent is still there after down and up")

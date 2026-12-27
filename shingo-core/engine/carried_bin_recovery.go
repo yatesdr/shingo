@@ -59,7 +59,8 @@ func (s *RecoveryService) RecoverCarriedBin(binID int64, actor string) (*orders.
 // an episode, the only bin on the deck. The return links to the bin's last
 // order when that order is over (recoversTerminalCarrier). The detail is
 // returned, naming the robot, the node and the declaration that chose it.
-// Every refusal is a *CarriedBinNotRecoverable, a "not now" the caller can retry.
+// Every refusal is a *CarriedBinNotRecoverable, a "not now" the caller can retry;
+// a home that did not read is none (dispatch.ErrHomeUnread).
 func (e *Engine) RecoverCarriedBin(binID int64, actor string) (*orders.Order, string, error) {
 	if actor == "" {
 		return nil, "", fmt.Errorf("actor is required for a recovery order")
@@ -182,7 +183,10 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 	}
 
 	dest, tier, err := req.choose(bin, carrier)
-	if err != nil {
+	switch {
+	case errors.Is(err, dispatch.ErrHomeUnread):
+		return nil, "", err
+	case err != nil:
 		return nil, "", &CarriedBinNotRecoverable{BinID: binID, Reason: err.Error()}
 	}
 

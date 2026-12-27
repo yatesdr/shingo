@@ -172,18 +172,19 @@ func TestButtonStates_Load(t *testing.T) {
 		refused: buttonCell{
 			offered: "SYN-A TAP TO LOAD",
 			answer:  "400 error: load bin: Core's reason",
-			shows:   "EMPTY · Tap to load (blue) · LOAD refused: Core's reason (amber) | offers SYN-A TAP TO LOAD, NO PARTS AVAILABLE",
+			shows:   "EMPTY · Tap to load (blue) · LOAD at HH:MM on bin BIN-71 refused: Core's reason (amber) | offers SYN-A TAP TO LOAD, NO PARTS AVAILABLE",
 		},
 		refusedLate: buttonCell{
 			offered: "SYN-A TAP TO LOAD",
 			answer:  "202 notice: LOAD sent, waiting for Core since HH:MM",
-			shows:   "EMPTY · Tap to load (blue) · LOAD refused: Core's reason (amber) | offers SYN-A TAP TO LOAD, NO PARTS AVAILABLE",
+			shows:   "EMPTY · Tap to load (blue) · LOAD at HH:MM on bin BIN-71 refused: Core's reason (amber) | offers SYN-A TAP TO LOAD, NO PARTS AVAILABLE",
 		},
 		changed: buttonCell{
 			offered: "SYN-A TAP TO LOAD",
 			answer:  "400 error: load bin: the bin changed since you looked",
-			shows:   "EMPTY · Tap to load (blue) · LOAD refused: the bin changed since you looked (amber) | offers SYN-A TAP TO LOAD, NO PARTS AVAILABLE",
+			shows:   "EMPTY · Tap to load (blue) · LOAD at HH:MM on bin BIN-71 refused: the bin changed since you looked (amber) | offers SYN-A TAP TO LOAD, NO PARTS AVAILABLE",
 		},
+		failed: buttonCell{offered: "SYN-A TAP TO LOAD", answer: "400 error: load bin: Core could not read SYN-LOAD. Press again.", shows: "EMPTY · Tap to load (blue) · LOAD at HH:MM on bin BIN-71: Core could not read SYN-LOAD. Press again. (amber) | offers SYN-A TAP TO LOAD, NO PARTS AVAILABLE"},
 	}.inEachState(t, together)
 }
 
@@ -204,29 +205,30 @@ func TestButtonStates_ReplacePartial(t *testing.T) {
 		},
 		silent: buttonCell{
 			offered: "REPLACE PARTIAL",
-			answer:  "202 notice: LOAD sent, waiting for Core since HH:MM",
-			shows:   "SYN-B · LOAD sent, waiting for Core since HH:MM | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
+			answer:  "202 notice: REPLACE PARTIAL sent, waiting for Core since HH:MM",
+			shows:   "SYN-B · REPLACE PARTIAL sent, waiting for Core since HH:MM | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		restarted: buttonCell{
 			offered: "REPLACE PARTIAL",
-			answer:  "202 notice: LOAD sent, waiting for Core since HH:MM",
-			shows:   "SYN-B · LOAD sent, waiting for Core since HH:MM | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
+			answer:  "202 notice: REPLACE PARTIAL sent, waiting for Core since HH:MM",
+			shows:   "SYN-B · REPLACE PARTIAL sent, waiting for Core since HH:MM | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		refused: buttonCell{
 			offered: "REPLACE PARTIAL",
 			answer:  "400 error: load bin: Core's reason",
-			shows:   "SYN-B · LOAD refused: Core's reason (amber) | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
+			shows:   "SYN-B · REPLACE PARTIAL at HH:MM on bin BIN-72 refused: Core's reason (amber) | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		refusedLate: buttonCell{
 			offered: "REPLACE PARTIAL",
-			answer:  "202 notice: LOAD sent, waiting for Core since HH:MM",
-			shows:   "SYN-B · LOAD refused: Core's reason (amber) | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
+			answer:  "202 notice: REPLACE PARTIAL sent, waiting for Core since HH:MM",
+			shows:   "SYN-B · REPLACE PARTIAL at HH:MM on bin BIN-72 refused: Core's reason (amber) | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		changed: buttonCell{
 			offered: "REPLACE PARTIAL",
 			answer:  "400 error: load bin: the bin changed since you looked",
-			shows:   "SYN-B · LOAD refused: the bin changed since you looked (amber) | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
+			shows:   "SYN-B · LOAD at HH:MM on bin BIN-72 refused: the bin changed since you looked (amber) | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
 		},
+		failed: buttonCell{offered: "REPLACE PARTIAL", answer: "400 error: load bin: Core could not read SYN-HOME. Press again.", shows: "SYN-B · REPLACE PARTIAL at HH:MM on bin BIN-72: Core could not read SYN-HOME. Press again. (amber) | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE"},
 	}.inEachState(t, together)
 }
 
@@ -249,29 +251,30 @@ func TestButtonStates_BringPartialHome(t *testing.T) {
 		},
 		silent: buttonCell{
 			offered: "BRING PARTIAL HOME",
-			answer:  "202 notice: BIN OFF HOME sent, waiting for Core since HH:MM",
-			shows:   "SYN-B · BIN OFF HOME sent, waiting for Core since HH:MM | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE",
+			answer:  "202 notice: BRING PARTIAL HOME sent, waiting for Core since HH:MM",
+			shows:   "SYN-B · BRING PARTIAL HOME sent, waiting for Core since HH:MM | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		restarted: buttonCell{
 			offered: "BRING PARTIAL HOME",
-			answer:  "202 notice: BIN OFF HOME sent, waiting for Core since HH:MM",
-			shows:   "SYN-B · BIN OFF HOME sent, waiting for Core since HH:MM | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE",
+			answer:  "202 notice: BRING PARTIAL HOME sent, waiting for Core since HH:MM",
+			shows:   "SYN-B · BRING PARTIAL HOME sent, waiting for Core since HH:MM | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		refused: buttonCell{
 			offered: "BRING PARTIAL HOME",
 			answer:  "409 error: Core's reason",
-			shows:   "SYN-B · BIN OFF HOME refused: Core's reason (amber) | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE",
+			shows:   "SYN-B · BRING PARTIAL HOME at HH:MM on bin BIN-72 refused: Core's reason (amber) | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		refusedLate: buttonCell{
 			offered: "BRING PARTIAL HOME",
-			answer:  "202 notice: BIN OFF HOME sent, waiting for Core since HH:MM",
-			shows:   "SYN-B · BIN OFF HOME refused: Core's reason (amber) | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE",
+			answer:  "202 notice: BRING PARTIAL HOME sent, waiting for Core since HH:MM",
+			shows:   "SYN-B · BRING PARTIAL HOME at HH:MM on bin BIN-72 refused: Core's reason (amber) | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		changed: buttonCell{
 			offered: "BRING PARTIAL HOME",
 			answer:  "409 error: the bin changed since you looked",
-			shows:   "SYN-B · BIN OFF HOME refused: the bin changed since you looked (amber) | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE",
+			shows:   "SYN-B · BRING PARTIAL HOME at HH:MM on bin BIN-72 refused: the bin changed since you looked (amber) | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE",
 		},
+		failed: buttonCell{offered: "BRING PARTIAL HOME", answer: "502 error: clear home SYN-HOME: Core could not read SYN-HOME. Press again.", shows: "SYN-B · BRING PARTIAL HOME at HH:MM on bin BIN-72: Core could not read SYN-HOME. Press again. (amber) | offers BRING PARTIAL HOME, CLEAR BIN, NO PARTS AVAILABLE"},
 	}.inEachState(t, together)
 }
 
@@ -294,28 +297,29 @@ func TestButtonStates_Clear(t *testing.T) {
 		silent: buttonCell{
 			offered: "the unload panel",
 			answer:  "202 notice: CLEAR sent, waiting for Core since HH:MM",
-			shows:   "SYN-M · CLEAR sent, waiting for Core since HH:MM | offers the unload panel",
+			shows:   "EMPTY · CLEAR sent, waiting for Core since HH:MM | offers the push-empty panel",
 		},
 		restarted: buttonCell{
 			offered: "the unload panel",
 			answer:  "202 notice: CLEAR sent, waiting for Core since HH:MM",
-			shows:   "SYN-M · CLEAR sent, waiting for Core since HH:MM | offers the unload panel",
+			shows:   "EMPTY · CLEAR sent, waiting for Core since HH:MM | offers the push-empty panel",
 		},
 		refused: buttonCell{
 			offered: "the unload panel",
 			answer:  "400 error: clear bin: Core's reason",
-			shows:   "SYN-M · Tap to clear (blue) · CLEAR refused: Core's reason (amber) | offers the unload panel",
+			shows:   "SYN-M · Tap to clear (blue) · CLEAR at HH:MM on bin BIN-74 refused: Core's reason (amber) | offers the unload panel",
 		},
 		refusedLate: buttonCell{
 			offered: "the unload panel",
 			answer:  "202 notice: CLEAR sent, waiting for Core since HH:MM",
-			shows:   "SYN-M · Tap to clear (blue) · CLEAR refused: Core's reason (amber) | offers the unload panel",
+			shows:   "SYN-M · Tap to clear (blue) · CLEAR at HH:MM on bin BIN-74 refused: Core's reason (amber) | offers the unload panel",
 		},
 		changed: buttonCell{
 			offered: "the unload panel",
 			answer:  "400 error: clear bin: the bin changed since you looked",
-			shows:   "SYN-M · Tap to clear (blue) · CLEAR refused: the bin changed since you looked (amber) | offers the unload panel",
+			shows:   "SYN-M · Tap to clear (blue) · CLEAR at HH:MM on bin BIN-74 refused: the bin changed since you looked (amber) | offers the unload panel",
 		},
+		failed: buttonCell{offered: "the unload panel", answer: "400 error: clear bin: Core could not read SYN-UNLOAD. Press again.", shows: "SYN-M · Tap to clear (blue) · CLEAR at HH:MM on bin BIN-74: Core could not read SYN-UNLOAD. Press again. (amber) | offers the unload panel"},
 	}.inEachState(t, together)
 }
 
@@ -338,28 +342,29 @@ func TestButtonStates_Unload(t *testing.T) {
 		silent: buttonCell{
 			offered: "the unload-held panel",
 			answer:  "202 notice: UNLOAD sent, waiting for Core since HH:MM",
-			shows:   "SYN-M · UNLOAD sent, waiting for Core since HH:MM | offers the unload-held panel",
+			shows:   "EMPTY · UNLOAD sent, waiting for Core since HH:MM | offers the push-empty panel",
 		},
 		restarted: buttonCell{
 			offered: "the unload-held panel",
 			answer:  "202 notice: UNLOAD sent, waiting for Core since HH:MM",
-			shows:   "SYN-M · UNLOAD sent, waiting for Core since HH:MM | offers the unload-held panel",
+			shows:   "EMPTY · UNLOAD sent, waiting for Core since HH:MM | offers the push-empty panel",
 		},
 		refused: buttonCell{
 			offered: "the unload-held panel",
 			answer:  "400 error: clear bin: Core's reason",
-			shows:   "SYN-M · Partial held · UNLOAD refused: Core's reason (amber) | offers the unload-held panel",
+			shows:   "SYN-M · Partial held · UNLOAD at HH:MM on bin BIN-74 refused: Core's reason (amber) | offers the unload-held panel",
 		},
 		refusedLate: buttonCell{
 			offered: "the unload-held panel",
 			answer:  "202 notice: UNLOAD sent, waiting for Core since HH:MM",
-			shows:   "SYN-M · Partial held · UNLOAD refused: Core's reason (amber) | offers the unload-held panel",
+			shows:   "SYN-M · Partial held · UNLOAD at HH:MM on bin BIN-74 refused: Core's reason (amber) | offers the unload-held panel",
 		},
 		changed: buttonCell{
 			offered: "the unload-held panel",
 			answer:  "400 error: clear bin: the bin changed since you looked",
-			shows:   "SYN-M · Partial held · UNLOAD refused: the bin changed since you looked (amber) | offers the unload-held panel",
+			shows:   "SYN-M · Partial held · UNLOAD at HH:MM on bin BIN-74 refused: the bin changed since you looked (amber) | offers the unload-held panel",
 		},
+		failed: buttonCell{offered: "the unload-held panel", answer: "400 error: clear bin: Core could not read SYN-UNLOAD. Press again.", shows: "SYN-M · Partial held · UNLOAD at HH:MM on bin BIN-74: Core could not read SYN-UNLOAD. Press again. (amber) | offers the unload-held panel"},
 	}.inEachState(t, together)
 }
 
@@ -390,18 +395,19 @@ func TestButtonStates_Count(t *testing.T) {
 		refused: buttonCell{
 			offered: "the unload-held panel",
 			answer:  "400 error: record count: Core's reason",
-			shows:   "SYN-M · Partial held · COUNT refused: Core's reason (amber) | offers the unload-held panel",
+			shows:   "SYN-M · Partial held · COUNT at HH:MM on bin BIN-74 refused: Core's reason (amber) | offers the unload-held panel",
 		},
 		refusedLate: buttonCell{
 			offered: "the unload-held panel",
 			answer:  "202 notice: COUNT sent, waiting for Core since HH:MM",
-			shows:   "SYN-M · Partial held · COUNT refused: Core's reason (amber) | offers the unload-held panel",
+			shows:   "SYN-M · Partial held · COUNT at HH:MM on bin BIN-74 refused: Core's reason (amber) | offers the unload-held panel",
 		},
 		changed: buttonCell{
 			offered: "the unload-held panel",
 			answer:  "400 error: record count: the bin changed since you looked",
-			shows:   "SYN-M · Partial held · COUNT refused: the bin changed since you looked (amber) | offers the unload-held panel",
+			shows:   "SYN-M · Partial held · COUNT at HH:MM on bin BIN-74 refused: the bin changed since you looked (amber) | offers the unload-held panel",
 		},
+		failed: buttonCell{offered: "the unload-held panel", answer: "400 error: record count: Core could not read SYN-UNLOAD. Press again.", shows: "SYN-M · Partial held · COUNT at HH:MM on bin BIN-74: Core could not read SYN-UNLOAD. Press again. (amber) | offers the unload-held panel"},
 	}.inEachState(t, together)
 }
 
@@ -433,18 +439,19 @@ func TestButtonStates_Push(t *testing.T) {
 		refused: buttonCell{
 			offered: "PUSH",
 			answer:  "400 error: push bin: Core's reason",
-			shows:   "SYN-A · PUSH refused: Core's reason (amber) | offers PUSH, CLEAR BIN, NO PARTS AVAILABLE",
+			shows:   "SYN-A · PUSH at HH:MM on bin BIN-71 refused: Core's reason (amber) | offers PUSH, CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		refusedLate: buttonCell{
 			offered: "PUSH",
 			answer:  "202 notice: PUSH sent, waiting for Core since HH:MM",
-			shows:   "SYN-A · PUSH refused: Core's reason (amber) | offers PUSH, CLEAR BIN, NO PARTS AVAILABLE",
+			shows:   "SYN-A · PUSH at HH:MM on bin BIN-71 refused: Core's reason (amber) | offers PUSH, CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		changed: buttonCell{
 			offered: "PUSH",
 			answer:  "400 error: push bin: the bin changed since you looked",
-			shows:   "SYN-A · PUSH refused: the bin changed since you looked (amber) | offers PUSH, CLEAR BIN, NO PARTS AVAILABLE",
+			shows:   "SYN-A · PUSH at HH:MM on bin BIN-71 refused: the bin changed since you looked (amber) | offers PUSH, CLEAR BIN, NO PARTS AVAILABLE",
 		},
+		failed: buttonCell{offered: "PUSH", answer: "400 error: push bin: Core could not read SYN-LOAD. Press again.", shows: "SYN-A · PUSH at HH:MM on bin BIN-71: Core could not read SYN-LOAD. Press again. (amber) | offers PUSH, CLEAR BIN, NO PARTS AVAILABLE"},
 	}.inEachState(t, together)
 }
 
@@ -475,18 +482,19 @@ func TestButtonStates_PushEmpty(t *testing.T) {
 		refused: buttonCell{
 			offered: "the push-empty panel",
 			answer:  "400 error: push bin: Core's reason",
-			shows:   "EMPTY · Tap to push empty (blue) · PUSH refused: Core's reason (amber) | offers the push-empty panel",
+			shows:   "EMPTY · Tap to push empty (blue) · PUSH at HH:MM on bin BIN-74 refused: Core's reason (amber) | offers the push-empty panel",
 		},
 		refusedLate: buttonCell{
 			offered: "the push-empty panel",
 			answer:  "202 notice: PUSH sent, waiting for Core since HH:MM",
-			shows:   "EMPTY · Tap to push empty (blue) · PUSH refused: Core's reason (amber) | offers the push-empty panel",
+			shows:   "EMPTY · Tap to push empty (blue) · PUSH at HH:MM on bin BIN-74 refused: Core's reason (amber) | offers the push-empty panel",
 		},
 		changed: buttonCell{
 			offered: "the push-empty panel",
 			answer:  "400 error: push bin: the bin changed since you looked",
-			shows:   "EMPTY · Tap to push empty (blue) · PUSH refused: the bin changed since you looked (amber) | offers the push-empty panel",
+			shows:   "EMPTY · Tap to push empty (blue) · PUSH at HH:MM on bin BIN-74 refused: the bin changed since you looked (amber) | offers the push-empty panel",
 		},
+		failed: buttonCell{offered: "the push-empty panel", answer: "400 error: push bin: Core could not read SYN-UNLOAD. Press again.", shows: "EMPTY · Tap to push empty (blue) · PUSH at HH:MM on bin BIN-74: Core could not read SYN-UNLOAD. Press again. (amber) | offers the push-empty panel"},
 	}.inEachState(t, together)
 }
 
@@ -494,7 +502,7 @@ func TestButtonStates_LoaderRequestEmpty(t *testing.T) {
 	t.Parallel()
 	buttonRow{
 		button: "REQUEST EMPTY at a loader", at: bsLoad, panel: "SYN-A TAP TO REQUEST EMPTY",
-		door: "request-empty", body: map[string]any{"payload_code": "SYN-A"},
+		door: "request-empty", body: map[string]any{"payload_code": "SYN-A", "seen": []any{}},
 		core: protocol.AskLoaderRetrieve,
 		yes:  protocol.LoaderRetrieveResponse{Want: 1, Created: []string{"SYN-ORDER-1"}},
 		does: bsMade(bsTrip(protocol.OrderTypeRetrieve, bsEmpties, bsLoad, "")),
@@ -516,49 +524,51 @@ func TestButtonStates_LoaderRequestEmpty(t *testing.T) {
 		refused: buttonCell{
 			offered: "SYN-A TAP TO REQUEST EMPTY",
 			answer:  "400 error: node SYN-LOAD: request empty: Core's reason",
-			shows:   "NO BIN · REQUEST EMPTY SYN-A refused: Core's reason (amber) | offers SYN-A TAP TO REQUEST EMPTY, NO PARTS AVAILABLE",
+			shows:   "NO BIN · REQUEST EMPTY SYN-A at HH:MM refused: Core's reason (amber) | offers SYN-A TAP TO REQUEST EMPTY, NO PARTS AVAILABLE",
 		},
 		refusedLate: buttonCell{
 			offered: "SYN-A TAP TO REQUEST EMPTY",
 			answer:  "202 notice: REQUEST EMPTY SYN-A sent, waiting for Core since HH:MM",
-			shows:   "NO BIN · REQUEST EMPTY SYN-A refused: Core's reason (amber) | offers SYN-A TAP TO REQUEST EMPTY, NO PARTS AVAILABLE",
+			shows:   "NO BIN · REQUEST EMPTY SYN-A at HH:MM refused: Core's reason (amber) | offers SYN-A TAP TO REQUEST EMPTY, NO PARTS AVAILABLE",
 		},
+		failed: buttonCell{offered: "SYN-A TAP TO REQUEST EMPTY", answer: "400 error: node SYN-LOAD: request empty: Core could not read the loader's setup. Press again.", shows: "NO BIN · REQUEST EMPTY SYN-A at HH:MM: Core could not read the loader's setup. Press again. (amber) | offers SYN-A TAP TO REQUEST EMPTY, NO PARTS AVAILABLE"},
 	}.inEachState(t, together)
 }
 
 func TestButtonStates_LoaderRequestFull(t *testing.T) {
 	t.Parallel()
 	buttonRow{
-		button: "REQUEST FULL", at: bsUnload,
-		door: "request-full", body: map[string]any{"payload_code": "SYN-M"},
+		button: "REQUEST FULL", at: bsUnload, panel: "SYN-M TAP TO REQUEST FULL",
+		door: "request-full", body: map[string]any{"payload_code": "SYN-M", "seen": []any{}},
 		core: protocol.AskLoaderRetrieve,
 		yes:  protocol.LoaderRetrieveResponse{Want: 1, Created: []string{"SYN-ORDER-1"}},
 		does: bsMade(bsTrip(protocol.OrderTypeRetrieve, bsGoods, bsUnload, "SYN-M")),
 		answering: buttonCell{
-			offered: "",
+			offered: "SYN-M TAP TO REQUEST FULL",
 			answer:  "200",
-			shows:   "NO BIN · In queue",
+			shows:   "NO BIN · In queue | offers NO PARTS AVAILABLE",
 		},
 		silent: buttonCell{
-			offered: "",
+			offered: "SYN-M TAP TO REQUEST FULL",
 			answer:  "202 notice: REQUEST FULL SYN-M sent, waiting for Core since HH:MM",
-			shows:   "NO BIN · REQUEST FULL SYN-M sent, waiting for Core since HH:MM",
+			shows:   "NO BIN · REQUEST FULL SYN-M sent, waiting for Core since HH:MM | offers SYN-M TAP TO REQUEST FULL, NO PARTS AVAILABLE",
 		},
 		restarted: buttonCell{
-			offered: "",
+			offered: "SYN-M TAP TO REQUEST FULL",
 			answer:  "202 notice: REQUEST FULL SYN-M sent, waiting for Core since HH:MM",
-			shows:   "NO BIN · REQUEST FULL SYN-M sent, waiting for Core since HH:MM",
+			shows:   "NO BIN · REQUEST FULL SYN-M sent, waiting for Core since HH:MM | offers SYN-M TAP TO REQUEST FULL, NO PARTS AVAILABLE",
 		},
 		refused: buttonCell{
-			offered: "",
+			offered: "SYN-M TAP TO REQUEST FULL",
 			answer:  "400 error: node SYN-UNLOAD: request full: Core's reason",
-			shows:   "NO BIN · REQUEST FULL SYN-M refused: Core's reason (amber)",
+			shows:   "NO BIN · REQUEST FULL SYN-M at HH:MM refused: Core's reason (amber) | offers SYN-M TAP TO REQUEST FULL, NO PARTS AVAILABLE",
 		},
 		refusedLate: buttonCell{
-			offered: "",
+			offered: "SYN-M TAP TO REQUEST FULL",
 			answer:  "202 notice: REQUEST FULL SYN-M sent, waiting for Core since HH:MM",
-			shows:   "NO BIN · REQUEST FULL SYN-M refused: Core's reason (amber)",
+			shows:   "NO BIN · REQUEST FULL SYN-M at HH:MM refused: Core's reason (amber) | offers SYN-M TAP TO REQUEST FULL, NO PARTS AVAILABLE",
 		},
+		failed: buttonCell{offered: "SYN-M TAP TO REQUEST FULL", answer: "400 error: node SYN-UNLOAD: request full: Core could not read the loader's setup. Press again.", shows: "NO BIN · REQUEST FULL SYN-M at HH:MM: Core could not read the loader's setup. Press again. (amber) | offers SYN-M TAP TO REQUEST FULL, NO PARTS AVAILABLE"},
 	}.inEachState(t, together)
 }
 
@@ -588,12 +598,12 @@ func TestButtonStates_RequestMaterial(t *testing.T) {
 		refused: buttonCell{
 			offered: "REQUEST MATERIAL",
 			answer:  "200",
-			shows:   "5 / 40 | offers REQUEST MATERIAL",
+			shows:   "5 / 40 · Request refused: Core's reason (amber) | offers REQUEST MATERIAL",
 		},
 		refusedLate: buttonCell{
 			offered: "REQUEST MATERIAL",
 			answer:  "200",
-			shows:   "5 / 40 | offers REQUEST MATERIAL",
+			shows:   "5 / 40 · Request refused: Core's reason (amber) | offers REQUEST MATERIAL",
 		},
 	}.inEachState(t, together)
 }
@@ -689,22 +699,22 @@ func TestButtonStates_ReleaseOne(t *testing.T) {
 		silent: buttonCell{
 			offered: "RELEASE",
 			answer:  "400 notice: waiting for Core",
-			shows:   "5 / 40 · Tap to release (blue) · panel: Release, waiting for Core | offers RELEASE",
+			shows:   "5 / 40 · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE",
 		},
 		restarted: buttonCell{
 			offered: "RELEASE",
 			answer:  "400 notice: waiting for Core",
-			shows:   "5 / 40 · Tap to release (blue) · panel: Release, waiting for Core | offers RELEASE",
+			shows:   "5 / 40 · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE",
 		},
 		refused: buttonCell{
 			offered: "RELEASE",
 			answer:  "200",
-			shows:   "0 / 40 · Tap to release (blue) · panel: Release, Core rejected the release: Core's reason. Click release to retry. | offers RELEASE",
+			shows:   "5 / 40 · Tap to release (blue) · RELEASE refused: Core's reason (amber) | offers RELEASE",
 		},
 		refusedLate: buttonCell{
 			offered: "RELEASE",
 			answer:  "200",
-			shows:   "0 / 40 · Tap to release (blue) · panel: Release, Core rejected the release: Core's reason. Click release to retry. | offers RELEASE",
+			shows:   "5 / 40 · Tap to release (blue) · RELEASE refused: Core's reason (amber) | offers RELEASE",
 		},
 	}.inEachState(t, together)
 }
@@ -735,12 +745,12 @@ func TestButtonStates_RequestSwap(t *testing.T) {
 		refused: buttonCell{
 			offered: "REQUEST SWAP",
 			answer:  "200",
-			shows:   "30 / 30 | offers REQUEST SWAP, SEND TO QUALITY HOLD",
+			shows:   "30 / 30 · Request refused: Core's reason (amber) | offers REQUEST SWAP, SEND TO QUALITY HOLD",
 		},
 		refusedLate: buttonCell{
 			offered: "REQUEST SWAP",
 			answer:  "200",
-			shows:   "30 / 30 | offers REQUEST SWAP, SEND TO QUALITY HOLD",
+			shows:   "30 / 30 · Request refused: Core's reason (amber) | offers REQUEST SWAP, SEND TO QUALITY HOLD",
 		},
 	}.inEachState(t, together)
 }
@@ -762,22 +772,22 @@ func TestButtonStates_ReleasePair(t *testing.T) {
 		silent: buttonCell{
 			offered: "RELEASE",
 			answer:  "400 notice: waiting for Core",
-			shows:   "NO BIN · Tap to release (blue) · panel: Release, waiting for Core | offers RELEASE, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE, SEND TO QUALITY HOLD",
 		},
 		restarted: buttonCell{
 			offered: "RELEASE",
 			answer:  "400 notice: waiting for Core",
-			shows:   "NO BIN · Tap to release (blue) · panel: Release, waiting for Core | offers RELEASE, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE, SEND TO QUALITY HOLD",
 		},
 		refused: buttonCell{
 			offered: "RELEASE",
 			answer:  "200",
-			shows:   "NO BIN · Tap to release (blue) · panel: Release, Core rejected the release: Core's reason. Click release to retry. | offers RELEASE, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Tap to release (blue) · RELEASE refused: Core's reason (amber) | offers RELEASE, SEND TO QUALITY HOLD",
 		},
 		refusedLate: buttonCell{
 			offered: "RELEASE",
 			answer:  "200",
-			shows:   "NO BIN · Tap to release (blue) · panel: Release, Core rejected the release: Core's reason. Click release to retry. | offers RELEASE, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Tap to release (blue) · RELEASE refused: Core's reason (amber) | offers RELEASE, SEND TO QUALITY HOLD",
 		},
 	}.inEachState(t, together)
 }
@@ -786,7 +796,7 @@ func TestButtonStates_LineRequestEmpty(t *testing.T) {
 	t.Parallel()
 	buttonRow{
 		button: "REQUEST EMPTY at a line", at: bsMakes, panel: "REQUEST EMPTY",
-		door: "request-empty", body: map[string]any{"payload_code": "SYN-M"},
+		door: "request-empty", body: map[string]any{"payload_code": "SYN-M", "seen": []any{}},
 		core: protocol.TypeComplexOrderRequest,
 		answering: buttonCell{
 			offered: "REQUEST EMPTY",
@@ -806,12 +816,12 @@ func TestButtonStates_LineRequestEmpty(t *testing.T) {
 		refused: buttonCell{
 			offered: "REQUEST EMPTY",
 			answer:  "200",
-			shows:   "NO BIN · Tap to request (blue) | offers REQUEST EMPTY",
+			shows:   "NO BIN · Tap to request (blue) · Request refused: Core's reason (amber) | offers REQUEST EMPTY",
 		},
 		refusedLate: buttonCell{
 			offered: "REQUEST EMPTY",
 			answer:  "200",
-			shows:   "NO BIN · Tap to request (blue) | offers REQUEST EMPTY",
+			shows:   "NO BIN · Tap to request (blue) · Request refused: Core's reason (amber) | offers REQUEST EMPTY",
 		},
 	}.inEachState(t, together)
 }
@@ -912,12 +922,12 @@ func TestButtonStates_ReleaseEmpty(t *testing.T) {
 		refused: buttonCell{
 			offered: "",
 			answer:  "200",
-			shows:   "5 / 40 | offers REQUEST MATERIAL",
+			shows:   "5 / 40 · Request refused: Core's reason (amber) | offers REQUEST MATERIAL",
 		},
 		refusedLate: buttonCell{
 			offered: "",
 			answer:  "200",
-			shows:   "5 / 40 | offers REQUEST MATERIAL",
+			shows:   "5 / 40 · Request refused: Core's reason (amber) | offers REQUEST MATERIAL",
 		},
 	}.inEachState(t, together)
 }
@@ -928,8 +938,8 @@ func TestButtonStates_SendBack(t *testing.T) {
 		button: "SEND BACK", at: bsMakes, panel: "SEND BACK",
 		bins:   []protocol.NodeBinsRow{bsCart(bsMakes, 76, 0), bsCart(bsOutside, 77, 24)},
 		counts: map[string]int{bsMakes: 0},
-		door:   "send-back",
-		core:   protocol.TypeOrderRequest,
+		door:   "send-back", body: map[string]any{"bin_id": 77, "epoch": 5},
+		core: protocol.TypeOrderRequest,
 		answering: buttonCell{
 			offered: "SEND BACK",
 			answer:  "200",
@@ -954,6 +964,11 @@ func TestButtonStates_SendBack(t *testing.T) {
 			offered: "SEND BACK",
 			answer:  "200",
 			shows:   "0 / 30 · SEND BACK refused: Core's reason (amber) | offers REQUEST EMPTY, SEND BACK, SEND TO QUALITY HOLD",
+		},
+		changed: buttonCell{
+			offered: "SEND BACK",
+			answer:  "200",
+			shows:   "0 / 30 · SEND BACK refused: the bin changed since you looked (amber) | offers REQUEST EMPTY, SEND BACK, SEND TO QUALITY HOLD",
 		},
 	}.inEachState(t, alone)
 }
@@ -964,7 +979,7 @@ func TestButtonStates_CancelSendBack(t *testing.T) {
 		button: "CANCEL SEND BACK", at: bsMakes, panel: "CANCEL SEND BACK",
 		bins:   []protocol.NodeBinsRow{bsCart(bsMakes, 76, 0), bsCart(bsOutside, 77, 24)},
 		counts: map[string]int{bsMakes: 0},
-		before: func(r *buttonRig) { r.tapped(bsMakes, "send-back", nil, true) },
+		before: func(r *buttonRig) { r.tapped(bsMakes, "send-back", map[string]any{"bin_id": 77, "epoch": 5}, true) },
 		door:   "send-back/cancel",
 		core:   protocol.TypeOrderCancel,
 		answering: buttonCell{
@@ -975,22 +990,22 @@ func TestButtonStates_CancelSendBack(t *testing.T) {
 		silent: buttonCell{
 			offered: "CANCEL SEND BACK",
 			answer:  "200",
-			shows:   "0 / 30 | offers REQUEST EMPTY, CANCEL SEND BACK, SEND TO QUALITY HOLD",
+			shows:   "0 / 30 · CANCEL SEND BACK sent, waiting for Core since HH:MM | offers REQUEST EMPTY, CANCEL SEND BACK, SEND TO QUALITY HOLD",
 		},
 		restarted: buttonCell{
 			offered: "CANCEL SEND BACK",
 			answer:  "200",
-			shows:   "0 / 30 | offers REQUEST EMPTY, CANCEL SEND BACK, SEND TO QUALITY HOLD",
+			shows:   "0 / 30 · CANCEL SEND BACK sent, waiting for Core since HH:MM | offers REQUEST EMPTY, CANCEL SEND BACK, SEND TO QUALITY HOLD",
 		},
 		refused: buttonCell{
 			offered: "CANCEL SEND BACK",
 			answer:  "200",
-			shows:   "0 / 30 | offers REQUEST EMPTY, CANCEL SEND BACK, SEND TO QUALITY HOLD",
+			shows:   "0 / 30 · CANCEL SEND BACK refused: Core's reason (amber) | offers REQUEST EMPTY, CANCEL SEND BACK, SEND TO QUALITY HOLD",
 		},
 		refusedLate: buttonCell{
 			offered: "CANCEL SEND BACK",
 			answer:  "200",
-			shows:   "0 / 30 | offers REQUEST EMPTY, CANCEL SEND BACK, SEND TO QUALITY HOLD",
+			shows:   "0 / 30 · CANCEL SEND BACK refused: Core's reason (amber) | offers REQUEST EMPTY, CANCEL SEND BACK, SEND TO QUALITY HOLD",
 		},
 	}.inEachState(t, alone)
 }
@@ -1001,7 +1016,7 @@ func TestButtonStates_QualityHold(t *testing.T) {
 		button: "SEND TO QUALITY HOLD", at: bsMakes, panel: "SEND TO QUALITY HOLD",
 		bins:   []protocol.NodeBinsRow{bsBin(bsMakes, 76, "SYN-M")},
 		counts: map[string]int{bsMakes: 30},
-		door:   "quality-hold", body: map[string]any{"called_by": "SYN-OPERATOR"},
+		door:   "quality-hold", body: map[string]any{"bin_id": 76, "epoch": 5},
 		core: protocol.TypeOrderRequest,
 		answering: buttonCell{
 			offered: "SEND TO QUALITY HOLD",
@@ -1028,6 +1043,11 @@ func TestButtonStates_QualityHold(t *testing.T) {
 			answer:  "200",
 			shows:   "30 / 30 · QUALITY HOLD refused: Core's reason (amber) | offers REQUEST SWAP, SEND TO QUALITY HOLD",
 		},
+		changed: buttonCell{
+			offered: "SEND TO QUALITY HOLD",
+			answer:  "200",
+			shows:   "30 / 30 · QUALITY HOLD refused: the bin changed since you looked (amber) | offers REQUEST SWAP, SEND TO QUALITY HOLD",
+		},
 	}.inEachState(t, together)
 }
 
@@ -1037,7 +1057,7 @@ func TestButtonStates_VerifyGood(t *testing.T) {
 		button: "VERIFY GOOD", at: bsSpot, panel: "VERIFY GOOD — RELEASE TO FG",
 		bins: []protocol.NodeBinsRow{bsBin(bsSpot, 78, "SYN-M")},
 		held: []protocol.ContainmentBin{{Node: bsHold + "." + bsSpot, BinID: 78, Label: "BIN-78", PayloadCode: "SYN-M", Epoch: 5, HoldAt: &bsHeldAt}},
-		door: "/api/containment/release", body: map[string]any{"node_name": bsSpot, "bin_id": 78, "actor": "SYN-OPERATOR"},
+		door: "/api/containment/release", body: map[string]any{"node_name": bsSpot, "bin_id": 78, "epoch": 5, "hold_at": bsHeldAt, "actor": "SYN-OPERATOR"},
 		core: protocol.TypeOrderRequest,
 		answering: buttonCell{
 			offered: "VERIFY GOOD — RELEASE TO FG",
@@ -1063,6 +1083,11 @@ func TestButtonStates_VerifyGood(t *testing.T) {
 			offered: "VERIFY GOOD — RELEASE TO FG",
 			answer:  "200",
 			shows:   "-- · VERIFY GOOD refused: Core's reason (amber) | offers VERIFY GOOD — RELEASE TO FG | containment page, the spot's BIN-78: VERIFY GOOD refused: Core's reason",
+		},
+		changed: buttonCell{
+			offered: "VERIFY GOOD — RELEASE TO FG",
+			answer:  "200",
+			shows:   "-- · VERIFY GOOD refused: the bin changed since you looked (amber) | offers VERIFY GOOD — RELEASE TO FG | containment page, the spot's BIN-78: VERIFY GOOD refused: the bin changed since you looked",
 		},
 	}.inEachState(t, together)
 }
@@ -1108,7 +1133,7 @@ func TestButtonStates_Unhold(t *testing.T) {
 		button: "UNHOLD", at: bsSpot,
 		bins: []protocol.NodeBinsRow{bsBin(bsSpot, 78, "SYN-M")},
 		held: []protocol.ContainmentBin{{Node: bsHold + "." + bsSpot, BinID: 78, Label: "BIN-78", PayloadCode: "SYN-M", Epoch: 5, HoldAt: &bsHeldAt}},
-		door: "/api/containment/unhold", body: map[string]any{"bin_id": 78},
+		door: "/api/containment/unhold", body: map[string]any{"bin_id": 78, "epoch": 5, "hold_at": bsHeldAt},
 		core: protocol.AskQualityHold,
 		answering: buttonCell{
 			offered: "",
@@ -1128,13 +1153,19 @@ func TestButtonStates_Unhold(t *testing.T) {
 		refused: buttonCell{
 			offered: "",
 			answer:  "400 error: Core's reason",
-			shows:   "-- | offers VERIFY GOOD — RELEASE TO FG | containment page, the held list's BIN-78: UNHOLD refused: Core's reason",
+			shows:   "-- | offers VERIFY GOOD — RELEASE TO FG | containment page, the held list's BIN-78: UNHOLD at HH:MM on bin BIN-78 refused: Core's reason",
 		},
 		refusedLate: buttonCell{
 			offered: "",
 			answer:  "202 notice: UNHOLD sent, waiting for Core since HH:MM",
-			shows:   "-- | offers VERIFY GOOD — RELEASE TO FG | containment page, the held list's BIN-78: UNHOLD refused: Core's reason",
+			shows:   "-- | offers VERIFY GOOD — RELEASE TO FG | containment page, the held list's BIN-78: UNHOLD at HH:MM on bin BIN-78 refused: Core's reason",
 		},
+		changed: buttonCell{
+			offered: "",
+			answer:  "400 error: the bin changed since you looked",
+			shows:   "-- | offers VERIFY GOOD — RELEASE TO FG | containment page, the held list's BIN-78: UNHOLD at HH:MM on bin BIN-78 refused: the bin changed since you looked",
+		},
+		failed: buttonCell{offered: "", answer: "400 error: Core could not take the hold off. Press again.", shows: "-- | offers VERIFY GOOD — RELEASE TO FG | containment page, the held list's BIN-78: UNHOLD at HH:MM on bin BIN-78: Core could not take the hold off. Press again."},
 	}.inEachState(t, together)
 }
 
@@ -1164,13 +1195,14 @@ func TestButtonStates_ChangeoverStart(t *testing.T) {
 		refused: buttonCell{
 			offered: "",
 			answer:  "400 error: cannot start changeover — Core refused it (Core's reason); nothing was changed",
-			shows:   "30 / 30 · panel: Changeover not started, cannot start changeover — Core refused it (Core's reason); nothing was changed | offers REQUEST SWAP, SEND TO QUALITY HOLD",
+			shows:   "30 / 30 · Changeover not started (amber) · panel: Changeover not started, cannot start changeover — Core refused it (Core's reason); nothing was changed | offers REQUEST SWAP, SEND TO QUALITY HOLD",
 		},
 		refusedLate: buttonCell{
 			offered: "",
 			answer:  "200",
-			shows:   "30 / 30 · panel: Changeover not started, cannot start changeover — Core refused it (Core's reason); nothing was changed | offers REQUEST SWAP, SEND TO QUALITY HOLD",
+			shows:   "30 / 30 · Changeover not started (amber) · panel: Changeover not started, cannot start changeover — Core refused it (Core's reason); nothing was changed | offers REQUEST SWAP, SEND TO QUALITY HOLD",
 		},
+		failed: buttonCell{offered: "", answer: "400 error: cannot start changeover — Core refused it (Core could not act on the process's orders. Press again.); nothing was changed", shows: "30 / 30 · Changeover not started (amber) · panel: Changeover not started, cannot start changeover — Core refused it (Core could not act on the process's orders. Press again.); nothing was changed | offers REQUEST SWAP, SEND TO QUALITY HOLD"},
 	}.inEachState(t, together)
 }
 
@@ -1191,22 +1223,22 @@ func TestButtonStates_ChangeoverRelease(t *testing.T) {
 		silent: buttonCell{
 			offered: "RELEASE: READY",
 			answer:  "200",
-			shows:   "NO BIN · Tap to release (blue) · panel: Release, waiting for Core | offers RELEASE: READY, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE: READY, SEND TO QUALITY HOLD",
 		},
 		restarted: buttonCell{
 			offered: "RELEASE: READY",
 			answer:  "200",
-			shows:   "NO BIN · Tap to release (blue) · panel: Release, waiting for Core | offers RELEASE: READY, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE: READY, SEND TO QUALITY HOLD",
 		},
 		refused: buttonCell{
 			offered: "RELEASE: READY",
 			answer:  "200",
-			shows:   "NO BIN · Tap to release (blue) · panel: Release, Core rejected the release: Core's reason. Click release to retry. | offers RELEASE: READY, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Tap to release (blue) · RELEASE refused: Core's reason (amber) | offers RELEASE: READY, SEND TO QUALITY HOLD",
 		},
 		refusedLate: buttonCell{
 			offered: "RELEASE: READY",
 			answer:  "200",
-			shows:   "NO BIN · Tap to release (blue) · panel: Release, Core rejected the release: Core's reason. Click release to retry. | offers RELEASE: READY, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Tap to release (blue) · RELEASE refused: Core's reason (amber) | offers RELEASE: READY, SEND TO QUALITY HOLD",
 		},
 	}.inEachState(t, together)
 }
@@ -1246,5 +1278,6 @@ func TestButtonStates_ChangeoverCancel(t *testing.T) {
 			answer:  "202 notice: Cancel sent — the changeover is cancelled once its robots in process are clear",
 			shows:   "30 / 30 · In queue | offers IN QUEUE (grey), SEND TO QUALITY HOLD",
 		},
+		failed: buttonCell{offered: "", answer: "400 error: cannot cancel changeover — Core refused it (Core could not act on the process's orders. Press again.); nothing was changed", shows: "30 / 30 · In queue | offers IN QUEUE (grey), SEND TO QUALITY HOLD"},
 	}.inEachState(t, together)
 }

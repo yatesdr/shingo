@@ -46,6 +46,7 @@ func TestButtonWaits_TheTileSaysItsOwn(t *testing.T) {
 	back := Order{OrderType: protocol.OrderTypeMove, SourceNode: "OUT", DeliveryNode: "FG", Status: protocol.StatusSubmitted, CreatedAt: at}
 	pull := Order{OrderType: protocol.OrderTypeRetrieve, DeliveryNode: "OUT", Status: protocol.StatusSubmitted, CreatedAt: at}
 	taken := func(o Order) Order { o.CoreVersion = 1; return o }
+	off := func(o Order, refused string) Order { o.CancelSentAt, o.CancelRefused = &at, refused; return o }
 	for _, c := range []struct {
 		name   string
 		orders []Order
@@ -56,6 +57,9 @@ func TestButtonWaits_TheTileSaysItsOwn(t *testing.T) {
 		{"one it has", []Order{taken(hold)}, nil, ""},
 		{"a SEND BACK whose cart's move Core has not taken", nil, []Order{back, pull}, PressWaits(ButtonSendBack, at)},
 		{"one whose pull alone waits", nil, []Order{taken(back), pull}, ""},
+		{"a CANCEL SEND BACK before Core has the move", nil, []Order{back, off(pull, "")}, PressWaits("CANCEL SEND BACK", at)},
+		{"one Core has not answered", nil, []Order{off(taken(back), ""), off(taken(pull), "")}, PressWaits("CANCEL SEND BACK", at)},
+		{"one it refused", nil, []Order{off(taken(back), ""), off(taken(pull), "the robot has it")}, "CANCEL SEND BACK refused: the robot has it"},
 	} {
 		n := StationNodeView{Orders: c.orders, SendBackFacts: &SendBackFacts{Own: c.own}}
 		got := ""

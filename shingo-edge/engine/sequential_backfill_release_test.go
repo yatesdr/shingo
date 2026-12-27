@@ -334,7 +334,7 @@ func TestSequentialOneNode_SteadyState(t *testing.T) {
 			want := fxCount
 			tick := func(label string, d int) {
 				t.Helper()
-				h.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *proc.ActiveStyleID, Delta: int64(d)})
+				countStrokes(h.eng, CounterDeltaEvent{ProcessID: h.processID, StyleID: *proc.ActiveStyleID, Delta: int64(d)})
 				want += sign * d
 				if got := runtimeOf(t, h.eng, h.nodeID).RemainingUOPCached; got != want {
 					t.Errorf("%s: the node's count is %d, want %d: a one-node line charges every tick to its one bin",
@@ -418,7 +418,7 @@ func TestSequentialOneNode_CountsInTheGap(t *testing.T) {
 			proc, err := h.db.GetProcess(h.processID)
 			testutil.MustNoErr(t, err, "process")
 			tick := func(d int) {
-				h.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *proc.ActiveStyleID, Delta: int64(d)})
+				countStrokes(h.eng, CounterDeltaEvent{ProcessID: h.processID, StyleID: *proc.ActiveStyleID, Delta: int64(d)})
 			}
 			tick(3)
 			// The operator takes a package of 6 off the bin and calls: nothing

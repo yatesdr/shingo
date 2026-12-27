@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -78,40 +77,6 @@ func TestAdminCount_BroadcastsCoresNumberFenced(t *testing.T) {
 	}
 	if a.Actor != "counter-1" {
 		t.Errorf("actor = %q, want the counter", a.Actor)
-	}
-}
-
-// TestLineCount_OnePressedBeforeACountAtCoreIsRefusedWithIt: the refusal of a
-// line's count that a count at Core has overtaken names both numbers and when
-// Core's was made, at the plant's time, and nothing is recorded. The rule is
-// service's (TestRecordCount_OnePressedBeforeACountAtCoreIsRefused).
-func TestLineCount_OnePressedBeforeACountAtCoreIsRefusedWithIt(t *testing.T) {
-	t.Parallel()
-	f := newDoorFix(t)
-	bin := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.LineNode.ID, "BIN-LINE-SINCE")
-	claimSeatFor(t, f.db, "stn-since", f.sd.LineNode.Name)
-	_, err := f.db.Exec(`INSERT INTO edge_registry (station_uid, clock_offset_ms) VALUES ('stn-since', 0)`)
-	testutil.MustNoErr(t, err, "the station and its clock")
-	pressed := time.Now().Add(-time.Minute)
-	_, err = f.h.engine.BinService().RecordCount(bin, 30, "core-counter")
-	testutil.MustNoErr(t, err, "the count at Core")
-	var at time.Time
-	testutil.MustNoErr(t, f.db.QueryRow(`SELECT declared_at FROM bin_declarations WHERE bin_id = $1`, bin.ID).Scan(&at),
-		"when it was made")
-
-	body, err := json.Marshal(protocol.BinCountRequest{NodeName: f.sd.LineNode.Name, ActualUOP: 35, Actor: "line-operator",
-		LogEra: 1, LogID: 1, PressedAt: &pressed})
-	testutil.MustNoErr(t, err, "the count's body")
-	ans := askThrough(t, f, doorAsks["/api/telemetry/bin-count"], "stn-since", body)
-	want := "bin BIN-LINE-SINCE was counted at 30 at Core at " + at.In(plantLocation).Format("15:04") +
-		", after your 35 — nothing was recorded"
-	if ans.Status != http.StatusConflict || ans.Sentence != want {
-		t.Errorf("answer %d %q, want 409 %q", ans.Status, ans.Sentence, want)
-	}
-	got, err := f.db.GetBin(bin.ID)
-	testutil.MustNoErr(t, err, "read the bin")
-	if got.UOPRemaining != 30 {
-		t.Errorf("the bin is at %d, want Core's 30", got.UOPRemaining)
 	}
 }
 

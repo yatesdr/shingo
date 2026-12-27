@@ -81,7 +81,7 @@ func TestLoaderOutbound_IsFiledAtTheLoad_EdgeBorn(t *testing.T) {
 	const window = "SC-ATLOAD-EB"
 	eng, db, core, _, nodeID := scLoaderEngine(t, window)
 	core.set(window, false, "")
-	l1, err := eng.RequestEmptyBin(nodeID, "")
+	l1, err := eng.RequestEmptyBin(nodeID, "", nil)
 	testutil.MustNoErr(t, err, "RequestEmptyBin")
 	scEcho(t, eng, l1)
 	core.set(window, true, "")

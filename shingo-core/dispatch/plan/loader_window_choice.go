@@ -28,8 +28,8 @@ type LoaderWindows struct {
 	// Targets and Budget are the loader's delivery targets and never-2N budget,
 	// for the decision record.
 	Targets, Budget int
-	// ReadErrs are the reservation and open-ask reads that failed, by window,
-	// for the caller's debug line. Each such window is held, not chosen.
+	// ReadErrs are the reads that failed, by window. Each such window is held,
+	// not chosen, and says nothing of what stands there.
 	ReadErrs map[string]error
 }
 
@@ -57,6 +57,9 @@ func (p *Planner) LoaderWindows(in loaders.DeliveryTargetsInput, want int, inten
 		// No order of ours exists yet to exclude: that is the whole difference
 		// between deciding and retrying.
 		if blocked, v := DropoffCapacity(p.db, t.NodeName, 0); blocked {
+			if v.Err != nil {
+				w.heldUnread(t.NodeName, v.Err)
+			}
 			w.HeldBy[t.NodeName] = string(v.Cause)
 			continue
 		}

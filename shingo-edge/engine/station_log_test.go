@@ -144,7 +144,6 @@ func newPollRigOn(t *testing.T, wl *pollWarLink) *pollRig {
 	eng := New(ec)
 	eng.Start()
 	t.Cleanup(eng.Stop)
-	testutil.MustNoErr(t, eng.syncPrimaryPoint(processID, "", ""), "the counter's point")
 	r := &pollRig{eng: eng, db: db, processID: processID, nodeID: nodeID}
 	r.set = func(tag string, v float64) { eng.PLCManager().SetTagValueForTest("plc", tag, v) }
 	if wl != nil {
@@ -173,10 +172,7 @@ func newPollRigOn(t *testing.T, wl *pollWarLink) *pollRig {
 			r.step()
 		}
 	}
-	r.pass("the first read", 100, func() bool {
-		rp, err := db.GetReportingPointByTag("plc", "COUNTER")
-		return err == nil && rp.LastPollAt != nil
-	})
+	r.pass("the first read", 100, func() bool { return production(t, db, processID).LastPollAt != nil })
 	return r
 }
 
@@ -504,7 +500,7 @@ func TestCountedPoll_EveryCountedReadDropsItsStopsToldStamps(t *testing.T) {
 	r.eng.stopTold.Store(countStopKey("plc", "COUNTER"), processes.SeatStamps{})
 	var counted atomic.Int64
 	r.eng.Events.SubscribeTypes(func(ev Event) {
-		if d, ok := ev.Payload.(CounterDeltaEvent); ok && d.Counted {
+		if d, ok := ev.Payload.(CounterDeltaEvent); ok {
 			counted.Add(d.Delta)
 		}
 	}, EventCounterDelta)
@@ -903,7 +899,7 @@ func TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames(t *testing.T) {
 					r.Seat, r.Cart, r.Gen, str(r.Count), r.By, nodeID, cart, gen, *c.want, by)
 			}
 			// The hold's drop and the stop's lift follow the count's row, as
-			// the count door's do (writeCountClearingHold).
+			// the count door's do (writeEndingHold).
 			if r.After == nil || r.After.Cart != cart || r.After.Count != seat || r.After.Held != c.held || r.After.Stopped != (c.held > 0) {
 				t.Errorf("the seat after the row: %+v, want cart %d at %d holding %d, stopped %t",
 					r.After, cart, seat, c.held, c.held > 0)
@@ -971,7 +967,7 @@ func TestSeatLog_TheReleaseRowRecordsReleaseFullAndTheSettingsItsRuleRead(t *tes
 	testutil.MustNoErr(t, err, "read the node")
 	want := protocol.CountSettings{Role: protocol.ClaimRoleProduce, Pack: 10, Strict: true}
 	for _, full := range []bool{false, true} {
-		eng.writeReleaseCount(node, runtimeOf(t, eng, nodeID), bin, 7, false, full)
+		eng.writeReleaseCount(0, node, runtimeOf(t, eng, nodeID), bin, 7, false, full)
 		var r stationlog.Release
 		lastOf(t, db, stationlog.KindRelease, &r)
 		declared := 0

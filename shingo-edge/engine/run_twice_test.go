@@ -275,9 +275,8 @@ type twiceRow struct {
 // waiting for material, 10 for a delivered order), moves by the copy's lag,
 // once.
 var twiceTouched = map[string][]string{
-	"":               {"updated_at"},
-	"feed_copy":      {"received_at", "confirmed_at"},
-	"sourcing_state": {"synced_at"},
+	"":          {"updated_at"},
+	"feed_copy": {"received_at", "confirmed_at"},
 }
 
 // twiceTouchedColumn reports whether table's column is a clock a copy may stamp again.

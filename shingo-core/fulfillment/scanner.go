@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"shingocore/store/reservations"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -117,7 +118,7 @@ func NewScanner(
 }
 
 // HoldWhile has passes send nothing while catchingUp reports true, and the
-// wire's doors with them (dispatch.Acquirer.CatchingUp). Whoever ends the wait
+// dispatcher's doors with them (dispatch.Acquirer.CatchingUp). Whoever ends the wait
 // calls Trigger. Set before the scanner starts, or under Door.
 func (s *Scanner) HoldWhile(catchingUp func() bool) { s.catchingUp = catchingUp }
 
@@ -497,19 +498,52 @@ func (s *Scanner) overflowsWhileParked(order *orders.Order, block dispatch.Capac
 	return took
 }
 
+// ownCart is the one cart an order names or holds; nil for several or none,
+// which the held-bin arm and the finder tell apart.
+func ownCart(order *orders.Order) *int64 {
+	if order.NamedBinID != nil {
+		return order.NamedBinID
+	}
+	held, err := order.OnlyBin()
+	if err != nil {
+		return nil
+	}
+	return held
+}
+
+// waitsForItsPress parks a cart's trip out of a loader's window while a press
+// that names the cart is not done (stationlog.HoldsTrip): the parts go with the
+// cart, and Core would not know them. A read that fails parks it too, for the
+// trip can wait and a cart that has gone cannot be called back. No other order
+// asks. PIN: TestWindowTrip_APressOnTheCartHoldsIt (engine)
+func (s *Scanner) waitsForItsPress(order *orders.Order) bool {
+	cart := ownCart(order)
+	if cart == nil || !strings.HasPrefix(order.EdgeUUID, dispatch.SendOutEdgeUUIDPrefix) {
+		return false
+	}
+	hold, err := s.db.HoldsTrip(*cart, time.Since(s.born))
+	switch {
+	case err != nil:
+		s.logFn("fulfillment: order %d: %v — waiting", order.ID, err)
+		s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseReadFailed, dispatch.QueueParams{})
+	case hold == nil:
+		return false
+	default:
+		s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CausePressWaits,
+			dispatch.PressWait(hold.Bin, hold.Kind == protocol.AskBinLoad, hold.GaveUp))
+	}
+	return true
+}
+
 // waitsForItsLock parks an order whose own cart, named or held, is locked where
 // the order lifts it: no lock lets a robot take it, so the order asks for no
-// drop and holds none until the lock comes off. A cart that has left the source
-// is the hold statement's to refuse (skipForNamedBin).
+// drop until the lock comes off. A cart that has left the source is the hold
+// statement's to refuse (skipForNamedBin).
 // PIN: TestWindowTrip_AHeldCartHoldsNoSlotUntilThePush (dispatch)
 func (s *Scanner) waitsForItsLock(order *orders.Order) bool {
-	cart := order.NamedBinID
+	cart := ownCart(order)
 	if cart == nil {
-		held, err := order.OnlyBin()
-		if err != nil || held == nil {
-			return false // several or none: the held-bin arm and the finder say which
-		}
-		cart = held
+		return false
 	}
 	bin, err := s.db.GetBin(*cart)
 	if err != nil || !bin.Locked || bin.NodeID == nil {
@@ -630,7 +664,7 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 		return true
 	}
 
-	if s.waitsForItsLock(order) {
+	if s.waitsForItsLock(order) || s.waitsForItsPress(order) {
 		return false
 	}
 

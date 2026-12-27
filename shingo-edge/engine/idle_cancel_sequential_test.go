@@ -21,14 +21,9 @@ func TestIdleCancel_ASequentialRemovalAtAnIdleLineGoesBackAlone(t *testing.T) {
 	t.Parallel()
 	h := newRelHarness(t)
 	h.sequentialAB(protocol.ClaimRoleConsume, true)
-	var styleID int64
-	testutil.MustNoErr(t, h.db.DB.QueryRow(`SELECT active_style_id FROM processes WHERE id=?`, h.processID).Scan(&styleID), "the line's style")
-	_, err := h.db.DB.Exec(`UPDATE processes SET counter_plc_name='PLC1', counter_tag_name='COUNT' WHERE id=?`, h.processID)
-	testutil.MustNoErr(t, err, "the line's counter")
-	_, err = h.db.CreateReportingPoint("PLC1", "COUNT", styleID)
-	testutil.MustNoErr(t, err, "its reporting point")
+	testutil.MustNoErr(t, h.db.SetProcessCounter(h.processID, "PLC1", "COUNT", true, "", false), "the line's counter")
 	twoHours := time.Now().Add(-2 * time.Hour).UTC().Format("2006-01-02 15:04:05")
-	_, err = h.db.DB.Exec(`UPDATE reporting_points SET last_poll_at=?, last_part_at=? WHERE plc_name='PLC1' AND tag_name='COUNT'`, twoHours, twoHours)
+	_, err := h.db.DB.Exec(`UPDATE line_counters SET last_poll_at=?, last_part_at=? WHERE plc_name='PLC1' AND tag_name='COUNT'`, twoHours, twoHours)
 	testutil.MustNoErr(t, err, "the line's last part, two hours ago")
 	h.eng.stationHealth.onRead("PLC1", "COUNT", "")
 

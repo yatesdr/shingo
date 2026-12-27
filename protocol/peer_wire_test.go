@@ -47,7 +47,7 @@ func deployedPeerWireCases() []peerWireCase {
 			func() any { return &EdgeRegistered{} }, func() any { return &peerEdgeRegistered{} }, nil},
 		{"EdgeHeartbeatAck", core, []string{"station_id", "claims", "bin_watch"},
 			func() any { return &EdgeHeartbeatAck{} }, func() any { return &peerEdgeHeartbeatAck{} },
-			map[string]string{"keep_presses": `true`, "log": `{"capability":"station-log/1","era":2,"applied":40,"rekey":{"era":1,"from":71},"eras":[{"era":1,"applied":30}]}`}},
+			map[string]string{"keep_presses": `true`, "acts": `["bin.clear","bin.load"]`, "log": `{"capability":"station-log/1","era":2,"applied":40,"rekey":{"era":1,"from":71},"eras":[{"era":1,"applied":30}]}`}},
 		{"EdgeStale", core, []string{"station_id"},
 			func() any { return &EdgeStale{} }, func() any { return &peerEdgeStale{} }, nil},
 		{"EdgeRegisterRequest", core, []string{"station_id"},

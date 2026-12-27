@@ -11,8 +11,10 @@ import (
 
 // SetStationLogShipper hands the engine the station log's shipper: each
 // ack's log answer goes to it (OnCoreAck), and the heartbeat names the log
-// through it (StationLogBeat).
+// through it (StationLogBeat). The shipper lists the acts that wait off the ask
+// book.
 func (e *Engine) SetStationLogShipper(s *logship.Shipper) {
+	s.SetActs(&e.asks)
 	e.logShipper.Store(s)
 }
 

@@ -101,7 +101,7 @@ func TestRequestFullBin_PullsFromTheUnloadersInboundSource(t *testing.T) {
 	})
 	holdSweep(t, eng, nil)
 
-	order, err := eng.RequestFullBin(nodeID, "PART-A")
+	order, err := eng.RequestFullBin(nodeID, "PART-A", nil)
 	if err != nil || order == nil {
 		t.Fatalf("RequestFullBin = %+v, %v; want one full ordered", order, err)
 	}

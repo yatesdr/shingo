@@ -4,7 +4,6 @@ package www
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"testing"
 
@@ -204,14 +203,12 @@ func TestBinCountDoor_Arms(t *testing.T) {
 			answer: func(t *testing.T, f *doorFix) (int, string) {
 				return refusalAt(t, f, storage(f), http.StatusBadRequest, "no bin at node "+storage(f))
 			}},
-		{name: "a bin_id not at the node is refused",
+		{name: "a bin_id Core has no bin by is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, f.sd.Payload.Code, "CT-FOREIGNID")
 				return countBody(f, map[string]any{"bin_id": 987654321}), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusConflict, "bin 987654321 is not at node "+storage(f))
-			}},
+			answer: refusedAt(storage, http.StatusNotFound, "the bin is not known to Core — nothing was done")},
 		{name: "two bins and no bin_id is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				a, b := onStorage(t, f, f.sd.Payload.Code, "CT-AMB-1"), onStorage(t, f, f.sd.Payload.Code, "CT-AMB-2")
@@ -225,15 +222,13 @@ func TestBinCountDoor_Arms(t *testing.T) {
 				b := onStorage(t, f, "", "CT-EMPTY")
 				return countBody(f, nil), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusBadRequest, fmt.Sprintf("cannot validate UOP capacity — bin %d has no payload", binIDOf(f, "CT-EMPTY")))
-			}},
+			answer: refusedAt(storage, http.StatusBadRequest, "cannot validate UOP capacity — bin CT-EMPTY has no payload")},
 		{name: "a payload Core has no template for is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "CT-GHOST", "CT-GHOST-BIN")
 				return countBody(f, nil), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusBadRequest, `lookup payload "CT-GHOST": sql: no rows in result set`)},
+			answer: refusedAt(storage, http.StatusBadRequest, `cannot validate UOP capacity — Core has no payload "CT-GHOST"`)},
 		{name: "a payload with no capacity is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				testutil.MustNoErr(t, f.db.CreatePayload(&payloads.Payload{Code: "CT-NOCAP"}), "a payload with no capacity")
@@ -247,16 +242,13 @@ func TestBinCountDoor_Arms(t *testing.T) {
 				return countBody(f, map[string]any{"actual_uop": -1}), []int64{b.ID}
 			},
 			answer: refusedAt(storage, http.StatusBadRequest, "actual UOP must be 0 or more")},
-		{name: "a write the database refuses is answered 400",
+		{name: "a write the database refuses is a could not",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, f.sd.Payload.Code, "CT-FAULT")
 				failBinWrites(t, f.db, b.ID, "uop_remaining")
 				return countBody(f, nil), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				id := binIDOf(f, "CT-FAULT")
-				return refusalAt(t, f, storage(f), http.StatusBadRequest, fmt.Sprintf("record count bin %d: ERROR: door fault (SQLSTATE P0001)", id))
-			}},
+			answer: refusedAt(storage, http.StatusInternalServerError, "Core could not record the count of CT-FAULT. Press again.")},
 		{name: "a count records the number",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, f.sd.Payload.Code, "CT-OK")

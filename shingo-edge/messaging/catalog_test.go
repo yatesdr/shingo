@@ -8,20 +8,20 @@ import (
 	"shingoedge/store/counters"
 )
 
-// TestBuildCellCatalog pins the catalog's grouping: reporting points collapse to one
-// cell per PLCName, disabled points included, deterministic order so an
-// unchanged point set re-registers identically.
+// TestBuildCellCatalog pins the catalog's grouping: the production counters
+// collapse to one cell per PLCName, in a deterministic order, so the same
+// counters re-register identically.
 func TestBuildCellCatalog(t *testing.T) {
-	points := []counters.ReportingPoint{
-		// PRESS-1 hosts two processes; deliberately out of id order + one disabled.
-		{ID: 1, PLCName: "PRESS-1", TagName: "T2", StyleID: 14, ProcessID: 20, Enabled: true},
-		{ID: 2, PLCName: "PRESS-1", TagName: "T1", StyleID: 14, ProcessID: 10, Enabled: false},
-		{ID: 3, PLCName: "WELD-1", TagName: "W1", StyleID: 14, ProcessID: 30, Enabled: true},
+	made := []counters.LineCounter{
+		// PRESS-1 hosts two processes; deliberately out of id order.
+		{ID: 1, PLCName: "PRESS-1", TagName: "T2", StyleID: 14, ProcessID: 20},
+		{ID: 2, PLCName: "PRESS-1", TagName: "T1", StyleID: 14, ProcessID: 10},
+		{ID: 3, PLCName: "WELD-1", TagName: "W1", StyleID: 14, ProcessID: 30},
 		// Blank PLC is skipped — nothing to anchor a cell on.
-		{ID: 4, PLCName: "", TagName: "X", StyleID: 14, ProcessID: 99, Enabled: true},
+		{ID: 4, PLCName: "", TagName: "X", StyleID: 14, ProcessID: 99},
 	}
 
-	got := BuildCellCatalog(points)
+	got := BuildCellCatalog(made)
 
 	want := []protocol.CellCatalogEntry{
 		{CellLabel: "PRESS-1", Processes: []protocol.CellProcessBinding{
@@ -37,7 +37,7 @@ func TestBuildCellCatalog(t *testing.T) {
 	}
 
 	// Determinism: same input → identical output.
-	if !reflect.DeepEqual(BuildCellCatalog(points), got) {
+	if !reflect.DeepEqual(BuildCellCatalog(made), got) {
 		t.Error("BuildCellCatalog is not deterministic")
 	}
 

@@ -45,6 +45,21 @@ func lifecycleErr(code, detail string, err error) *lifecycleError {
 	return &lifecycleError{Code: code, Detail: detail, Err: err}
 }
 
+// failedIn is the read or write of Core's that failed in err, what an order's
+// refusal wraps, and nil where err is what Core found: nothing by that name, a
+// window another order holds, a group whose setup has no place. A door answers
+// the one "could not" and the other its sentence.
+// PIN: TestDoors_AFaultIsNeverARefusal (www)
+func failedIn(err error) error {
+	if !plan.ReadFailed(err) || errors.Is(err, ErrWindowTaken) {
+		return nil
+	}
+	if class, _ := classifyResolutionError(err); class == ResolutionStructural {
+		return nil
+	}
+	return err
+}
+
 type LifecycleService struct {
 	db          *store.DB
 	backend     fleet.Backend
@@ -112,8 +127,9 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 }
 
 // decideFunc is the planner's question for an order about to be issued; cart is
-// the bin its door read for it, nil for none.
-type decideFunc func(order *orders.Order, payloadCode string, cart *bins.Bin) plan.Plan
+// the bin its door read for it, nil for none. With an error the order is not
+// issued: a read that failed, or a window's cart with no way out (tripPlan).
+type decideFunc func(order *orders.Order, payloadCode string, cart *bins.Bin) (plan.Plan, error)
 
 // writeFunc issues an admitted order in a transaction and leaves order as
 // written.
@@ -208,7 +224,10 @@ func (s *LifecycleService) createInbound(stationID string, p *protocol.OrderRequ
 	if lerr := s.admit(order, cart, func() error {
 		var pl plan.Plan
 		if decide != nil {
-			pl = decide(order, payloadCode, cart)
+			var err error
+			if pl, err = decide(order, payloadCode, cart); err != nil {
+				return err
+			}
 		}
 		need := Need{
 			Type:            orderType,

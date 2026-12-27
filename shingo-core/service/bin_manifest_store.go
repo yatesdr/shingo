@@ -39,11 +39,9 @@ type BinManifestStore interface {
 	ListPayloadManifest(payloadID int64) ([]*payloads.ManifestItem, error)
 
 	// Partial homes, for LoadAtLine: a load at a window inside a partial home
-	// of its part must declare its count, and the declaration is when the
-	// carrier is held from.
+	// of its part must declare its count.
 	GetBin(id int64) (*bins.Bin, error)
 	InPartialHomeOf(nodeID int64, payloadCode string) (bool, error)
-	StampHeldSince(binID int64) error
 }
 
 // Compile-time check that *store.DB satisfies BinManifestStore. If the

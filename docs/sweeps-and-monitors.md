@@ -173,7 +173,7 @@ Every loop Edge's `Engine.Start` starts, in the order it starts them.
 |---|---|---|---|---|
 | `Manager.sseLoop` | `shingo-edge/plc/sse.go` | `Manager.StartWarLinkPoller` | no ticker | sseLoop is the top-level goroutine for SSE mode. |
 | `Manager.warlinkPollLoop` | `shingo-edge/plc/manager.go` | `Manager.StartWarLinkPoller` | `WarLinkConfig.PollRate`, else 2s | warlinkPollLoop is the poll-mode goroutine: one WarLink fetch now, then one each WarLink poll rate until the poller or the manager stops. |
-| `Manager.pollLoop` | `shingo-edge/plc/manager.go` | `Manager.StartPolling` | config `poll_rate`, else 1s (`config.DefaultPollRate`) | pollLoop reads every polled reporting point each counter poll interval until the manager stops. |
+| `Manager.pollLoop` | `shingo-edge/plc/manager.go` | `Manager.StartPolling` | config `poll_rate`, else 1s (`config.DefaultPollRate`) | pollLoop reads every polled counter each counter poll interval until the manager stops. |
 | `Watch.Run` | `protocol/liveness/liveness.go` | `Engine.Start` | 5s (`checkEvery`) | Run reads the loops every 5 s until stop closes. |
 | `strandedMonitor.run` | `shingo-edge/engine/uop_stranded_monitor.go` | `startStrandedMonitor` | 60s (`strandedScanInterval`) | run sweeps once at boot, then scans every node each strandedScanInterval until the engine stops. |
 | `runDemandReconciler` | `shingo-edge/engine/demand_reconciler.go` | `startDemandReconciler` | 60s (`demandReconcileInterval`) | runDemandReconciler runs reconcileDemand every demandReconcileInterval until the engine stops. |
@@ -207,30 +207,28 @@ line waiting on a person, tells Core, and the positions they were parked at hold
 line counts a part or a person restarts it. On a running line nothing is cancelled. Core keeps no clock of its own
 for this: the Edge has the counter.
 
-- **The line's clock** is `reporting_points.last_poll_at`, the engine's clock at the last read that counted, stamped
-  before the stroke reaches the engine, so a stroke the strict-pack hold sets aside still moves it. One reporting
-  point per process (`counters.ListPolledReportingPoints`); a process with no counter is outside the rule.
+- **The line's clock** is its production counter's `line_counters.last_poll_at`, the engine's clock at the last read
+  that counted, stamped before the stroke reaches the engine, so a stroke the strict-pack hold sets aside still moves
+  it. One production counter per process (`counters.ListPolledLineCounters`); a process with none is outside the rule.
 - **The hour starts** at the latest of the line's last counted part, the end of its last changeover, the position's
   last restart (a person's REQUEST, or turning auto-reorder on in Processes: the keeper row's `restarted_at`), the
   line's switch turned on, and when the group parked (the latest `orders.staged_at` among its legs).
   `orders.created_at` is never read: it is SQLite's wall clock.
 - **It stands down**, with no limit, while a changeover is open, and while the counter has not read since this Edge
   started or has failed since (`stationHealthTracker.readSinceBoot`): a silence it cannot hear is not a stopped line.
+  The station's rebuild of its database file (`store.VacuumIfFragmented`, at the six-hour retention tick) asks the
+  same of every line (`Engine.LinesStopped`) and waits for a tick when none is running.
 - **What it sends back** is a parked group, a lone order or a whole swap pair, every live leg staged at a station
   wait this Edge authored (`parkedLeg`): never an order no robot has reached, one moving, one Core released, or a leg
   Core made. Cancelling a leg makes Core cancel its partner, so a pair goes back only whole.
 - **Within a pass** it runs first (`reconcileDemand`) and writes the idle hold at a group's position before it
   cancels, so the level pass after it asks for nothing. The cancels go through `orders.Manager.AskCancel`, with
   `protocol.CancelReasonLineIdle` and `protocol.CancelActorEdge`; the cancel never expires.
-- **A counted part ends an idle hold.** The rule's own hold (`held_by` the idle rule, `domain.KeeperByIdleRule`)
-  ends when the line's last counted part (`reporting_points.last_part_at`) passes its `held_at`, read from the
-  database, so a restart while the Edge was down ends it too (`processes.EndIdleHolds`). Core's give-up (an idle hold
-  by Core) may have been written at a running line, where a part ends nothing. A pass that finds the line's last part
-  its hour ago, with the counter read, makes it the rule's own on its row (`processes.TakeIdleHolds`: the who, not the
-  why the board shows), so the next part ends it whether the Edge restarted in the stop or not. An Edge that was off,
-  or could not read the counter, while the line ran has seen no stop. A person's restart ends either.
-- **Cost per pass:** one statement (the polled points); per line silent for its hour, two more (`TakeIdleHolds`,
-  `ChangeoverBounds`) and its live orders when no changeover is open; only for a group parked past its hour, the
+- **A counted part ends an idle hold**, when the line's last counted part (`line_counters.last_part_at`) passes its
+  `held_at`, read from the database, so a restart while the Edge was down ends it too (`processes.EndIdleHolds`). A
+  person's restart ends it too. The rule is the only writer of an idle hold: a cancel Core sends holds for a retry.
+- **Cost per pass:** one statement (the polled counters); per line silent for its hour, one more
+  (`ChangeoverBounds`) and its live orders when no changeover is open; only for a group parked past its hour, the
   line's nodes and a re-read under the locks. Nothing per PLC tick.
 
 ## Edge — the anomaly board's staleness bounds

@@ -24,10 +24,10 @@ func (l *idleLine) reboot(t *testing.T) {
 
 // noPartStamp moves the line's clock with no part, ago before now: the
 // reading a counter reset to 0 writes (the sim's fake PLC does it at every
-// Edge boot), or a point's first read.
+// Edge boot), or a counter's first read.
 func (l *idleLine) noPartStamp(t *testing.T, ago time.Duration) {
 	t.Helper()
-	_, err := l.db.DB.Exec(`UPDATE reporting_points SET last_poll_at=? WHERE plc_name='PLC1' AND tag_name='COUNT'`,
+	_, err := l.db.DB.Exec(`UPDATE line_counters SET last_poll_at=? WHERE plc_name='PLC1' AND tag_name='COUNT'`,
 		time.Now().Add(-ago).UTC().Format("2006-01-02 15:04:05"))
 	testutil.MustNoErr(t, err, "stamp the clock with no part")
 }
@@ -155,106 +155,6 @@ func TestIdleCancel_APairThatParksAtALineIdleForHours(t *testing.T) {
 			}
 			if got := l.hold(t); got != want {
 				t.Errorf("the position holds %q, want %q", got, want)
-			}
-		})
-	}
-}
-
-// TestIdleCancel_CoresGiveUpAcrossARestart: Core's give-up at a position, the
-// station stopped and started on the same database, its own poll counting. A
-// line that stopped for its hour with the station up ends the hold at the
-// first part it counts after, before the first pass of the new start or while
-// the station was down. A line that ran the whole time keeps it: neither the
-// station off nor its counter unread for more than the hour is a stop.
-func TestIdleCancel_CoresGiveUpAcrossARestart(t *testing.T) {
-	t.Parallel()
-	ago := func(r *startedRig, d time.Duration, cols ...string) {
-		r.t.Helper()
-		for _, c := range cols {
-			_, err := r.db.Exec(`UPDATE reporting_points SET `+c+` = ? WHERE tag_name = 'MES_Cell.Prod_Counter_01'`,
-				time.Now().Add(-d).UTC().Format(time.DateTime))
-			testutil.MustNoErr(r.t, err, "the last count, "+d.String()+" ago")
-		}
-	}
-	giveUp := func(r *startedRig, d time.Duration) {
-		r.t.Helper()
-		holdAt(r.t, r.eng, r.node, domain.KeeperAutoReorder, domain.HoldIdle, time.Now().Add(-d), domain.KeeperByCore)
-	}
-	for name, c := range map[string]struct {
-		run  func(r *startedRig)
-		want domain.KeeperHold
-	}{
-		"stopped, given up on, restarted, a part before the first pass": {func(r *startedRig) {
-			ago(r, 2*time.Hour, "last_poll_at", "last_part_at")
-			giveUp(r, 30*time.Minute)
-			r.eng.idleCancelLines()
-			r.start()
-			r.stroke(3)
-			r.eng.idleCancelLines()
-		}, domain.HoldNone},
-		"given up on, stopped, restarted, a part while the station was down": {func(r *startedRig) {
-			ago(r, 2*time.Hour, "last_poll_at", "last_part_at")
-			giveUp(r, 3*time.Hour)
-			r.eng.idleCancelLines()
-			r.eng.Stop()
-			r.counter += 3
-			r.start()
-			r.stroke(1)
-			r.eng.idleCancelLines()
-		}, domain.HoldNone},
-		"stopped through the restart, a pass on each side": {func(r *startedRig) {
-			ago(r, 2*time.Hour, "last_poll_at", "last_part_at")
-			giveUp(r, 3*time.Hour)
-			r.eng.idleCancelLines()
-			r.start()
-			r.eng.idleCancelLines()
-		}, domain.HoldIdle},
-		"running on through a restart": {func(r *startedRig) {
-			giveUp(r, time.Minute)
-			r.stroke(1)
-			r.eng.idleCancelLines()
-			r.start()
-			r.stroke(3)
-			r.eng.idleCancelLines()
-			r.stroke(3)
-			r.eng.idleCancelLines()
-		}, domain.HoldIdle},
-		"running on, the station off for two hours, a pass before the first count": {func(r *startedRig) {
-			giveUp(r, 3*time.Hour)
-			r.eng.Stop()
-			ago(r, 2*time.Hour, "last_poll_at", "last_part_at")
-			r.counter += 500
-			r.start()
-			r.eng.idleCancelLines()
-			r.stroke(1)
-			r.eng.idleCancelLines()
-		}, domain.HoldIdle},
-		"the PLC off with the line for two hours, read again before a part": {func(r *startedRig) {
-			ago(r, 2*time.Hour, "last_poll_at", "last_part_at")
-			giveUp(r, 3*time.Hour)
-			r.eng.stationHealth.onRead("plc", "MES_Cell.Prod_Counter_01", "not connected")
-			r.eng.idleCancelLines()
-			r.pass(func() bool { return r.eng.stationHealth.readSinceBoot("plc", "MES_Cell.Prod_Counter_01") })
-			r.eng.idleCancelLines()
-			r.stroke(1)
-			r.eng.idleCancelLines()
-		}, domain.HoldNone},
-		"running on, its counter unread for two hours": {func(r *startedRig) {
-			giveUp(r, 3*time.Hour)
-			ago(r, 2*time.Hour, "last_poll_at", "last_part_at")
-			r.eng.stationHealth.onRead("plc", "MES_Cell.Prod_Counter_01", "not connected")
-			r.eng.idleCancelLines()
-			r.stroke(500)
-			r.eng.idleCancelLines()
-		}, domain.HoldIdle},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			r := newStartedRig(t)
-			r.stroke(1)
-			c.run(r)
-			if got := runtimeOf(t, r.eng, r.node).AutoReorder.Held; got != c.want {
-				t.Errorf("the position holds %q, want %q", got, c.want)
 			}
 		})
 	}

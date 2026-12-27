@@ -343,8 +343,8 @@ export const boardActs = {
         case 'push': confirmPush(a.node, a.saw, a.payload, a.cart); break;
         case 'clear-home': confirmClearLoaderHome(a.node, a.saw, a.home, a.spot, a.partial); break;
         case 'modal': openModalRef(a.node); break;
-        case 'request-empty': postFromBar(a, '/api/process-nodes/' + a.node + '/request-empty', {}); break;
-        case 'request-full': postFromBar(a, '/api/process-nodes/' + a.node + '/request-full', { payload_code: a.payload }); break;
+        case 'request-empty': postFromBar(a, '/api/process-nodes/' + a.node + '/request-empty', { seen: a.saw }); break;
+        case 'request-full': postFromBar(a, '/api/process-nodes/' + a.node + '/request-full', { payload_code: a.payload, seen: a.saw }); break;
         }
     },
     busy: function (a) { return barPosting.has(barKey(a)); },
@@ -910,11 +910,11 @@ function createNodeButton(entry) {
     }
 
     if (isUnloaderWindow(entry)) {
-        // The board's own tap (windowAct); a window with no bin does nothing.
-        // The panel lights what the window should go back as (clearHighlight).
+        // The board's own tap (windowAct). The panel lights what the window
+        // should go back as (clearHighlight).
         btn.addEventListener('click', () => {
-            if (!entry.bin_state || !entry.bin_state.occupied) return;
-            boardActs.act(windowAct(entry, 'grid', loader.leaves_bare ? null : clearHighlight(entry, getView().serves)));
+            const tap = windowAct(entry, 'grid', loader.leaves_bare ? null : clearHighlight(entry, getView().serves));
+            if (tap) boardActs.act(tap);
         });
     } else {
         btn.addEventListener('click', () => openModalRef(entry.node.id));

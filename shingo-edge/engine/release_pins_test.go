@@ -39,6 +39,7 @@ func (h *relHarness) restart() {
 	eng := testEngine(h.t, h.db)
 	eng.orderMgr = orders.NewManager(h.db, &orderEmitter{bus: eng.Events}, "test.station")
 	eng.wireEventHandlers()
+	boardReads(eng)
 	mut := uop.New(h.db, "test.station", h.db, h.db)
 	eng.SetInventoryDeltaSink(mut)
 	bridgeCore(h.t, eng, h.core.srv.URL)
@@ -297,6 +298,12 @@ func TestReleaseOffers_TheViewOffersWhatTheDoorDecides(t *testing.T) {
 		cell{name: "steady swap, produce, count 20, RELEASE SHORT",
 			build: strictPackAt(100, true, atCount(20, func(h *relHarness) { h.singleRobot(protocol.ClaimRoleProduce); statuses(h, "swap", S) })),
 			legs:  []string{"swap"}, door: func(o release.Offer) bool { return o.Asks && !o.Count }},
+		cell{name: "steady swap, produce, count 20, counted full since and Core has not heard",
+			build: func(h *relHarness) {
+				strictPackAt(100, true, atCount(20, func(h *relHarness) { h.singleRobot(protocol.ClaimRoleProduce); statuses(h, "swap", S) }))(h)
+				takesPresses(h)
+				testutil.MustNoErr(h.t, presses(100)(h), "COUNT")
+			}, legs: []string{"swap"}, door: func(o release.Offer) bool { return !o.Asks }},
 		cell{name: storedBefore, build: func(h *relHarness) {
 			heldAtToolingDone(coSpec{mode: protocol.SwapModeSingleRobot, role: consume, heldPart: true}, "evac")(h)
 			factsStoredBeforeReleases(h, "evac")
@@ -756,10 +763,10 @@ func releasePinCells() []relCell {
 
 		// ── N3 (Edge half): what the Edge does with each release-path code ──
 		{name: "N3/invalid_state",
-			want: "ok | evac=staged supply=dispatched | rel=evac | ingest=1 capred=0 | chip:evac=Core rejected the release", build: pairAt(twoRobot, "evac", S, "supply", D),
+			want: "ok | evac=staged supply=dispatched | rel=evac | ingest=1 capred=0 | chip:evac=RELEASE refused", build: pairAt(twoRobot, "evac", S, "supply", D),
 			act: seq(orderClick("evac", dispEmpty), refuse("evac", "invalid_state")), probe: probes(pChip("evac"))},
 		{name: "N3/manifest_sync_failed",
-			want: "ok | evac=staged supply=dispatched | rel=evac | ingest=1 capred=0 | chip:evac=Manifest sync failed at Core", build: pairAt(twoRobot, "evac", S, "supply", D),
+			want: "ok | evac=staged supply=dispatched | rel=evac | ingest=1 capred=0 | chip:evac=RELEASE refused", build: pairAt(twoRobot, "evac", S, "supply", D),
 			act: seq(orderClick("evac", dispEmpty), refuse("evac", "manifest_sync_failed")), probe: probes(pChip("evac"))},
 		{name: "N3/fleet_failed",
 			want: "ok | evac=failed supply=dispatched | rel=evac | ingest=1 capred=0 | chip:evac=-", build: pairAt(twoRobot, "evac", S, "supply", D),

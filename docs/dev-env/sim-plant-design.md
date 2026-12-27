@@ -29,8 +29,8 @@ processes (`seeddev --edge`, `plantspec.Plant.ForEdge`):
 - **`seedCore`** → Postgres, through the store accessors: node types, bin types (families, sizes, robot
   groups) and payloads, the storage hierarchy (zone → lane → slot) and stations, bins (+ manifests),
   node↔payload links, the demand registry, the bin loaders, the kanbans, and every Edge it names enrolled.
-- **`seedEdge`** → SQLite, in one transaction: processes, styles, operator stations, claims, reporting
-  points, payload catalog, and the initial runtime states, each produce/consume node bound to the bin
+- **`seedEdge`** → SQLite, in one transaction: processes, styles, operator stations, claims, counters,
+  payload catalog, and the initial runtime states, each produce/consume node bound to the bin
   standing on it (so the loops bootstrap).
 - **`crossValidate`** → every node an Edge row names resolves to a Core node.
 
@@ -51,7 +51,7 @@ Every key, with its rules, is a field of `plantspec.Plant` (its yaml tags and fi
 | **Operator station / cell** | `operator_stations[]`, `cell_configs[]` | The Edge's operator stations, and which one each process's cell uses. |
 | **Payload / Bin** | `payloads[]`, `bins[]` | A part (`uop_capacity`, carrier type, robot group) and a physical container holding some UOP of a payload at a slot/node. |
 | **Demand** | `demands[]` | A demand-registry entry (payload wanted at a node). `replenish_uop_threshold` is a loader's C-push trigger: unset follows the claim's `reorder_point`, 0 is informational only. |
-| **Reporting point / station counter** | `reporting_points[]`, `station_counters[]` | Ties a PLC counter tag to a node; a station counter counts its listed positions in place of the production counter. `plc_name`/`tag_name` MUST match the Edge sim process entries in `shingoedge.dev.yaml`. |
+| **Reporting point / station counter** | `reporting_points[]`, `station_counters[]` | A reporting point is a process's production counter, named through one of its styles; a station counter counts its listed positions in place of the production counter, on the PLC its `plc_name` names (left out: the production counter's). `plc_name`/`tag_name` MUST match the Edge sim process entries in `shingoedge.dev.yaml`. |
 | **Kanban** | `kanbans[]` | A zone Core holds an empty-carrier level in: its levels, pools, sources and the positions it supports. |
 | **Loader settings** | `loader_settings` | The per-loader switches a claim cannot express (`auto_push`, `accept_partials`), keyed by loader name. A loader claim seeds no Edge claim row, so a claim's own `auto_push` reaches nothing. |
 

@@ -19,9 +19,9 @@ import (
 // TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse: engine.LoadBin
 // threads Core's LoadBin DeltaEpoch into the runtime write rather than drop it.
 //
-// This exercises the fallback (ManualLoad) path — no L1 retrieve_empty is in
+// This exercises the fallback path — no L1 retrieve_empty is in
 // flight — and asserts the epoch reached the inventory-delta sink. Downstream L2
-// side-cycle creation is out of scope; ManualLoad is invoked before any L2 work,
+// side-cycle creation is out of scope; the seat is written before any L2 work,
 // so the assertion doesn't depend on LoadBin's overall return.
 //
 // Scar: manually-loaded bins landed at epoch 0, so Core rejected their
@@ -56,11 +56,11 @@ func TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse(t *testing.T) {
 	manifest := []protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 100, Description: "x"}}
 	err := eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", declaredUOP(100), manifest)
 
-	if len(sink.manualLoadCalls) != 1 {
-		t.Fatalf("expected exactly 1 ManualLoad call, got %d (LoadBin err=%v)", len(sink.manualLoadCalls), err)
+	if len(sink.countFromCoreCalls) != 1 {
+		t.Fatalf("expected exactly 1 count of the LOAD, got %d (LoadBin err=%v)", len(sink.countFromCoreCalls), err)
 	}
-	if got := sink.manualLoadCalls[0].Epoch; got != wantEpoch {
-		t.Errorf("ManualLoad epoch = %d, want %d — Core's LoadBin DeltaEpoch must seed active_bin_epoch, not 0", got, wantEpoch)
+	if got := sink.countFromCoreCalls[0].Epoch; got != wantEpoch {
+		t.Errorf("the LOAD's epoch = %d, want %d — Core's LoadBin DeltaEpoch must seed active_bin_epoch, not 0", got, wantEpoch)
 	}
 }
 

@@ -157,7 +157,7 @@ func (e *Engine) returnSetDownBin(carrier *orders.Order, binID int64) {
 		e.holdSetDownBin(carrier, bin, why)
 		return
 	}
-	e.dispatcher.AcquireCoreAsk(order)
+	e.dispatcher.AcquireStanding(order.ID)
 	detail := fmt.Sprintf("order %d: %s from %s to %s (%s)", order.ID, bin.Label, bin.NodeName, order.DeliveryNode, why)
 	if aerr := e.db.RecordRecoveryAction(actionSetDownReturnOrdered, "bin", bin.ID, detail, cancelReturnActor); aerr != nil {
 		e.logFn("engine: set-down return: audit row for bin %d: %v", bin.ID, aerr)
@@ -189,7 +189,9 @@ func (e *Engine) holdSetDownBin(carrier *orders.Order, bin *bins.Bin, why string
 // another order holds it (its claim or its soft hold, read first and met again
 // at the issue) and it is that order's now: a station's move may be taking it
 // home already. So is a bin a person has lifted from there and not set down
-// (hand_move.go): the next sweep asks again, of where it stands then.
+// (hand_move.go), or a bin whose home did not read: the next sweep asks again, of
+// where it stands then.
+// PIN: TestSetDownReturn_EachBinSetDownShortGoesHome
 // PIN: TestHandMove_NoRobotIsSentForABinInTheAir
 func (e *Engine) issueSetDownReturn(carrier *orders.Order, binID int64) (*orders.Order, *bins.Bin, string) {
 	ref := setDownReturnRef(binID, carrier.ID)
@@ -209,6 +211,10 @@ func (e *Engine) issueSetDownReturn(carrier *orders.Order, binID int64) (*orders
 		return nil, nil, ""
 	}
 	dest, note, err := e.dispatcher.BinHome(bin, carrier)
+	if errors.Is(err, dispatch.ErrHomeUnread) {
+		e.logFn("engine: set-down return: where bin %d of order %d goes: %v (asked again at the next sweep)", binID, carrier.ID, err)
+		return nil, nil, ""
+	}
 	if err != nil {
 		return nil, bin, err.Error()
 	}

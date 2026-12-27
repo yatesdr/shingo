@@ -27,40 +27,32 @@ import (
 
 // idleCancelLines is the rule's pass over every line the poll reads.
 func (e *Engine) idleCancelLines() {
-	points, err := e.db.ListPolledReportingPoints()
+	lines, err := e.db.ListPolledLineCounters()
 	if err != nil {
 		e.logFn("idle-cancel: read the lines' counters: %v — this pass cancels nothing", err)
 		return
 	}
 	now := e.reconcilerClock().Now()
 	idle := e.cfg.IdleCancelAfter()
-	for i := range points {
-		e.idleCancelLine(&points[i], now, idle)
+	for i := range lines {
+		if lines[i].Point != 0 {
+			e.idleCancelLine(&lines[i], now, idle)
+		}
 	}
 }
 
-// idleCancelLine is the rule for one line: end the rule's idle holds a counted
-// part has passed, make Core's the rule's at a line stopped for its hour
-// (takeIdleHolds), then, if the line has been idle its hour, send back what is
-// parked there.
-func (e *Engine) idleCancelLine(rp *counters.ReportingPoint, now time.Time, idle time.Duration) {
-	if rp.LastPollAt == nil {
-		return // never read: no clock yet
-	}
-	part := *rp.LastPollAt
-	e.endIdleOffs(rp.ProcessID, rp.LastPartAt, now, idle)
-	if !e.stationHealth.readSinceBoot(rp.PLCName, rp.TagName) {
+// idleCancelLine is the rule for one line, by its production counter (made):
+// end the idle holds a counted part has passed, then, if the line has been idle
+// its hour, send back what is parked there.
+func (e *Engine) idleCancelLine(made *counters.LineCounter, now time.Time, idle time.Duration) {
+	e.endIdleOffs(made.ProcessID, made.LastPartAt, now, idle)
+	part, stopped := e.stationHealth.stoppedSince(made, now, idle)
+	if !stopped {
 		return
 	}
-	if rp.LastPartAt != nil && now.Sub(*rp.LastPartAt) >= idle {
-		e.takeIdleHolds(rp.ProcessID, *rp.LastPartAt)
-	}
-	if now.Sub(part) < idle {
-		return
-	}
-	open, lastEnd, err := processes.ChangeoverBounds(e.db.DB, rp.ProcessID)
+	open, lastEnd, err := processes.ChangeoverBounds(e.db.DB, made.ProcessID)
 	if err != nil {
-		e.logFn("idle-cancel: process %d: read its changeovers: %v — this pass cancels nothing", rp.ProcessID, err)
+		e.logFn("idle-cancel: process %d: read its changeovers: %v — this pass cancels nothing", made.ProcessID, err)
 		return
 	}
 	if open {
@@ -70,18 +62,18 @@ func (e *Engine) idleCancelLine(rp *counters.ReportingPoint, now time.Time, idle
 	if now.Sub(since) < idle {
 		return
 	}
-	rows, err := storeorders.ListActiveStrictByProcess(e.db.DB, rp.ProcessID)
+	rows, err := storeorders.ListActiveStrictByProcess(e.db.DB, made.ProcessID)
 	if err != nil {
-		e.logFn("idle-cancel: process %d: read its live orders: %v — this pass cancels nothing", rp.ProcessID, err)
+		e.logFn("idle-cancel: process %d: read its live orders: %v — this pass cancels nothing", made.ProcessID, err)
 		return
 	}
 	parked := parkedGroups(rows)
 	if len(parked) == 0 {
 		return
 	}
-	p, err := e.db.GetProcess(rp.ProcessID)
+	p, err := e.db.GetProcess(made.ProcessID)
 	if err != nil || p == nil {
-		e.logFn("idle-cancel: process %d: read its switch: %v — this pass cancels nothing", rp.ProcessID, err)
+		e.logFn("idle-cancel: process %d: read its switch: %v — this pass cancels nothing", made.ProcessID, err)
 		return
 	}
 	if f := p.AutoReorderLastFlip; f != nil && f.TurnedOn {
@@ -96,9 +88,9 @@ func (e *Engine) idleCancelLine(rp *counters.ReportingPoint, now time.Time, idle
 	if len(groups) == 0 {
 		return
 	}
-	nodes, err := e.db.ListProcessNodesByProcess(rp.ProcessID)
+	nodes, err := e.db.ListProcessNodesByProcess(made.ProcessID)
 	if err != nil {
-		e.logFn("idle-cancel: process %d: read its positions: %v — this pass cancels nothing", rp.ProcessID, err)
+		e.logFn("idle-cancel: process %d: read its positions: %v — this pass cancels nothing", made.ProcessID, err)
 		return
 	}
 	byID := make(map[int64]*processes.Node, len(nodes))
@@ -110,8 +102,29 @@ func (e *Engine) idleCancelLine(rp *counters.ReportingPoint, now time.Time, idle
 		if node == nil {
 			continue
 		}
-		e.sendBackParked(rp.ProcessID, node, g, since, now, idle)
+		e.sendBackParked(made.ProcessID, node, g, since, now, idle)
 	}
+}
+
+// LinesStopped reports whether no line of the station is running, each by the idle
+// rule's reading of its counter (stoppedSince). The store's rebuild asks it before it
+// holds the one connection every tap and stroke needs (store.VacuumIfFragmented).
+// PIN: TestLinesStopped_TheStoreIsRebuiltOnlyWithNoLineRunning
+func (e *Engine) LinesStopped() (bool, error) {
+	lines, err := e.db.ListPolledLineCounters()
+	if err != nil {
+		return false, err
+	}
+	now, idle := e.reconcilerClock().Now(), e.cfg.IdleCancelAfter()
+	for i := range lines {
+		if lines[i].Point == 0 {
+			continue
+		}
+		if _, stopped := e.stationHealth.stoppedSince(&lines[i], now, idle); !stopped {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // idleOffWatch is when the rule looks for its own holds to end at a line:
@@ -125,11 +138,10 @@ type idleOffWatch struct {
 	pending bool
 }
 
-// endIdleOffs ends the idle rule's holds at a line its last counted part has
-// passed (processes.EndIdleHolds); Core's give-up is not the rule's until the
-// line has stopped (takeIdleHolds). It runs the statement once per line after a
-// start, then only where a hold of the rule's may still wait and the line has
-// counted since the last look.
+// endIdleOffs ends the idle holds at a line its last counted part has passed
+// (processes.EndIdleHolds). It runs the statement once per line after a start, then
+// only where a hold of the rule's may still wait and the line has counted since the
+// last look.
 func (e *Engine) endIdleOffs(processID int64, lastPart *time.Time, now time.Time, idle time.Duration) {
 	if lastPart == nil {
 		return // no part counted since this clock began: nothing has restarted
@@ -149,34 +161,6 @@ func (e *Engine) endIdleOffs(processID int64, lastPart *time.Time, now time.Time
 		e.nudgeBoards()
 	}
 	e.idleOffs.Store(processID, idleOffWatch{checked: *lastPart, pending: now.Sub(*lastPart) >= idle})
-}
-
-// noteIdleHold marks a line as holding an idle hold of the rule's, which the
-// next part it counts ends (endIdleOffs).
-func (e *Engine) noteIdleHold(processID int64) {
-	v, _ := e.idleOffs.Load(processID)
-	w, _ := v.(idleOffWatch)
-	w.pending = true
-	e.idleOffs.Store(processID, w)
-}
-
-// takeIdleHolds makes Core's give-ups at a line the rule's own, the line having
-// counted no part for its hour (its last was lastPart) with its counter read:
-// from here the next part it counts ends them, whether this station is running
-// then or not. Core may give up at a line that runs on, and a part there ends
-// nothing; a line this station could not read, or that ran while it was off,
-// has not been seen stopped.
-// PIN: TestIdleCancel_CoresGiveUpAcrossARestart, TestIdleCancel_APartAfterTheStopEndsTheOff
-func (e *Engine) takeIdleHolds(processID int64, lastPart time.Time) {
-	n, err := processes.TakeIdleHolds(e.db.DB, processID, lastPart)
-	if err != nil {
-		e.logFn("idle-cancel: process %d: take Core's give-ups at its stop: %v", processID, err)
-		return
-	}
-	if n > 0 {
-		e.logFn("idle-cancel: process %d has stopped: %d of Core's give-up(s) there end at the next part it counts", processID, n)
-		e.noteIdleHold(processID)
-	}
 }
 
 // sendBackParked sends back one parked group at node, the line silent since
@@ -215,7 +199,10 @@ func (e *Engine) sendBackParked(processID int64, node *processes.Node, g parkedG
 		e.logFn("idle-cancel: node %s: write the idle hold: %v — nothing sent back", node.Name, err)
 		return
 	}
-	e.noteIdleHold(processID)
+	v, _ := e.idleOffs.Load(processID)
+	w, _ := v.(idleOffWatch)
+	w.pending = true // the next part the line counts ends the hold (endIdleOffs)
+	e.idleOffs.Store(processID, w)
 	for _, id := range g.orderIDs {
 		if err := e.orderMgr.AskCancel(id, ordermgr.CancelAsk{Reason: protocol.CancelReasonLineIdle, Actor: protocol.CancelActorEdge}); err != nil {
 			e.logFn("idle-cancel: node %s: cancel order %d: %v", node.Name, id, err)

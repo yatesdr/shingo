@@ -709,7 +709,7 @@ func (w *seqWorld) pick(ok func(*seqSeat) bool) *seqSeat {
 }
 
 func (w *seqWorld) emit(process, style, delta int64) {
-	w.eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{ProcessID: process, StyleID: style, Delta: delta}})
+	countStrokes(w.eng, CounterDeltaEvent{ProcessID: process, StyleID: style, Delta: delta})
 }
 
 func (w *seqWorld) ratioOf(part string) int {

@@ -6,7 +6,6 @@ import (
 	"shingo/protocol/types"
 	"shingoedge/store"
 	"shingoedge/store/processes"
-	"shingoedge/store/stationlog"
 )
 
 // DebugLogFunc is a nil-safe debug logging function (types.DebugLogFunc).
@@ -84,27 +83,16 @@ func (m *Mutator) MarkAttributionBoundary(nodeID int64) error {
 	return nil
 }
 
-// CountFromCore writes claim, epoch and count as Core states them for binID,
-// the carrier Core named, only while it is the one bound; it binds nothing
-// (processes.SetCountFromCore). Its caller is the count arm of the engine's
-// uop adjustment (Engine.writeCoreCount); the stamp only moves forward. It
-// writes no identity: the caller records it through the doorway
-// (recordLinesideCarrier). ex is the store, or the transaction of a person's
-// count that clears the hold with it; at is the row the count was declared at,
-// zero for none. Reports whether it landed.
-func (m *Mutator) CountFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string, at stationlog.Ref) (bool, error) {
-	return m.rw.SetProcessNodeCountFromCoreIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop, by, at)
-}
-
-// BindStagedUnlessDeparted binds a staged carrier into a slot read as empty,
-// from a person's count correction (handler_uop_adjustment.go), unless it is
-// the carrier that last left this slot arriving at the stamp it left at or an
-// older one — a late correction, or a copy, for a carrier that has moved on. Reports whether it bound. See
-// processes.BindEmptySlotUnlessDeparted for the WHERE-clause guard. ex is the
-// store, or the transaction of a count that drops the seat's pile with the
-// bind.
-func (m *Mutator) BindStagedUnlessDeparted(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error) {
-	return m.rw.BindEmptySlotUnlessDepartedIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop, by)
+// CountFromCore writes a number Core set for a bin to its seat, with the claim and
+// Core's stamp, forward only: Core's announcement, or its answer to a LOAD, a
+// CLEAR, a home's clear or a COUNT. Where it may land, and whether it binds the
+// bin, is c's (processes.CountOnto). Its one caller is Engine.countAtRow, under the
+// count lock. It writes no identity: the caller records it through the doorway
+// (recordLinesideCarrier). ex is the store, or the transaction of a write that ends
+// the seat's hold with it. Reports whether it landed.
+// PIN: TestArch_CarrierLeavesThroughOneVerb
+func (m *Mutator) CountFromCore(ex processes.DBTX, c processes.CoreCount) (bool, error) {
+	return m.rw.SetProcessNodeCountFromCoreIn(ex, c)
 }
 
 // LeaveSeat clears the active bin pointer and zeroes the cached count in one
@@ -134,19 +122,6 @@ func (m *Mutator) SetClaim(nodeID int64, activeClaimID *int64) error {
 	return m.rw.SetProcessNodeActiveClaim(nodeID, activeClaimID)
 }
 
-// SetClaimCountAndEpoch writes claim and count plus the carrier's new
-// generation stamp, and no bin pointer: the shape of a count Core made for a
-// carrier that stays (a clear for reuse bumps the stamp and returns it). It
-// lands only while binID, the carrier Core's reply named, is the one bound
-// here, or the seat holds no cart as the act read it (read): Core picks the
-// carrier from its own view of the node. Its one caller is
-// Engine.setSeatCountLocked (a CLEAR, a home clear, an unfenced Record
-// Count), under the count lock. Reports whether it landed.
-// PIN: TestArch_CarrierLeavesThroughOneVerb
-func (m *Mutator) SetClaimCountAndEpoch(read processes.Carrier, activeClaimID *int64, uop int, binID, deltaEpoch int64, by string) (bool, error) {
-	return m.rw.SetProcessNodeRuntimeClaimCountAndEpoch(read, activeClaimID, uop, binID, deltaEpoch, by)
-}
-
 // Land binds the carrier Core placed at the slot: the landing verb. Its one
 // caller is Engine.landCarrier. Its refusals are the statement's WHERE
 // (processes.BindLanding); it reports whether it landed, and the seat's
@@ -156,14 +131,4 @@ func (m *Mutator) SetClaimCountAndEpoch(read processes.Carrier, activeClaimID *i
 // PIN: TestPinH5_LandingThenDeliveredKeepsTheTicks
 func (m *Mutator) Land(ex processes.DBTX, nodeID int64, l processes.LandingBind) (landed, activePull bool, err error) {
 	return m.rw.BindLandingIn(ex, nodeID, l)
-}
-
-// ManualLoad writes claim, active_bin_id, epoch and count in one statement
-// when an operator loads a bin at the seat by hand (Engine.seatManuallyLoadedBin).
-// The count and deltaEpoch are Core's, off the LoadBin answer: the number Core
-// wrote to its ledger. ex is the store, or the transaction of a hand load that
-// drops the seat's standing hold with it (a cart no order of this Edge's
-// delivered).
-func (m *Mutator) ManualLoad(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int) (bool, error) {
-	return m.rw.SetProcessNodeRuntimeForLoadIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop)
 }

@@ -36,15 +36,13 @@ type killRig struct {
 func newKillRig(t *testing.T, cart bool) *killRig {
 	t.Helper()
 	db, counter := testEngineDBCounting(t)
-	processID, nodeID, styleID, claimID := seedProduceNode(t, db, protocol.SwapModeTwoRobot)
+	processID, nodeID, _, claimID := seedProduceNode(t, db, protocol.SwapModeTwoRobot)
 	var bin *int64
 	if cart {
 		bin = binPtr(7001)
 	}
 	testutil.MustNoErr(t, seatBind(db, nodeID, &claimID, bin, 0), "the seat")
 	testutil.MustNoErr(t, db.SetProcessCounter(processID, "plc", "COUNTER", true, "", true), "the counter")
-	_, err := db.CreateReportingPoint("plc", "COUNTER", styleID)
-	testutil.MustNoErr(t, err, "the counter's point")
 	cfg := &config.Config{StationUID: "edge.a"}
 	eng := New(Config{AppConfig: cfg, DB: db})
 	sink := &fakeDeltaSink{}
@@ -57,7 +55,7 @@ func newKillRig(t *testing.T, cart bool) *killRig {
 }
 
 // pass reads v off the PLC in one poll pass. A panic the pass did not
-// recover itself (a statement before any point's recover) is the pass's end,
+// recover itself (a statement before any counter's recover) is the pass's end,
 // as a kill would be.
 func (r *killRig) pass(t *testing.T, v float64) {
 	t.Helper()
@@ -69,13 +67,13 @@ func (r *killRig) pass(t *testing.T, v float64) {
 }
 
 // durable is everything a counted poll writes that outlives the process, and
-// the memory a flush makes durable (the accumulator's records): the point's
+// the memory a flush makes durable (the accumulator's records): the counter's
 // last count, the log's rows, the hourly rows, the seat, the piles.
 func (r *killRig) durable(t *testing.T) string {
 	t.Helper()
 	var b strings.Builder
 	for _, q := range []string{
-		`SELECT group_concat(last_count) FROM reporting_points`,
+		`SELECT group_concat(last_count) FROM line_counters`,
 		`SELECT group_concat(kind) FROM (SELECT kind FROM station_log ORDER BY era, id)`,
 		`SELECT COALESCE(SUM(delta), 0) FROM hourly_counts`,
 		fmt.Sprintf(`SELECT remaining_uop_cached || ' held ' || pending_uop_delta || ' cart ' ||

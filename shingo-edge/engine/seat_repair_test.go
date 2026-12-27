@@ -2056,7 +2056,7 @@ func TestSeatRepair_ADrawAfterAMadeSeatsBindChargesTheCart(t *testing.T) {
 	eng := seatRepairEngine(t, protocol.AskSeatRepair)
 	processID, styleID, nodeID := seatMadeByAClaim(t, eng, "SMD")
 	answerSeatRepairs(t, eng, stampedCartAt("SMD-NODE", cart, 2, 40, "PART-SMD", stamp), false)
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1})
 	var d stationlog.Draw
 	lastOf(t, eng.db, stationlog.KindDraw, &d)
 	told := int64(-1)

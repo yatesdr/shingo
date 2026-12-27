@@ -43,7 +43,7 @@ func TestPushEmpty_CoreWritesNothingTheCarrierCarries(t *testing.T) {
 	window := rebindNode(t, "PE-WINDOW", db.CreateNode)
 	outbound := rebindNode(t, "PE-EMPTIES", db.CreateNode)
 	carrier := testdb.CreateBinAtNode(t, db, "", window.ID, "PE-CARRIER")
-	// An empty as a CLEAR leaves one (ClearForReuseTx's columns), with the
+	// An empty as a CLEAR leaves one (ClearForReuseAtTx's columns), with the
 	// columns a move has no business writing moved off their defaults.
 	_, err := db.Exec(`UPDATE bins SET manifest=NULL, uop_remaining=0, manifest_confirmed=false,
 		loaded_at=NULL, undeclared_carrier_at=NULL, description='off-default', delta_epoch=7,

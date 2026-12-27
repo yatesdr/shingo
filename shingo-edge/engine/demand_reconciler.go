@@ -68,7 +68,7 @@ func (e *Engine) reconcileDemand() {
 	e.sweepChangeovers()
 	e.sweepCellLevels()
 	e.reconcileDemandEpisodes()
-	e.coreSync.askAboutLiveOrders()
+	e.coreSync.askAboutLiveOrders(clock.Now())
 }
 
 // The level keeper. A level read only on its data path goes blind when that

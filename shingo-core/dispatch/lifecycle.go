@@ -298,9 +298,9 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 
 // transitionTx is transition's write on the caller's transaction, for a caller
 // that commits the status with other work: acquireHand's slot, bins and lanes,
-// or a tap that ends the trip its cart no longer owes (skipTx). Of the
-// terminals it writes `skipped` alone: the others stop a fleet job or tell a
-// line, which is transition's to do.
+// a tap that ends the trip its cart no longer owes (skipTx), or a receipt
+// (confirmTx). Of the terminals it writes `skipped` and `confirmed`: the others
+// stop a fleet job, which is transition's to do.
 //
 // It does NOT touch ord or run the transition's actions: it returns the
 // function that does both, which the caller runs once its commit succeeds. A
@@ -310,7 +310,7 @@ func (s *LifecycleService) transitionTx(tx *sql.Tx, ord *orders.Order, to protoc
 	if !protocol.IsValidTransition(from, to) {
 		return nil, IllegalTransition{From: from, To: to}
 	}
-	if protocol.IsTerminal(to) && to != StatusSkipped {
+	if protocol.IsTerminal(to) && to != StatusSkipped && to != StatusConfirmed {
 		return nil, fmt.Errorf("transitionTx: %s→%s is terminal; terminal writes go through transition", from, to)
 	}
 	if to == StatusQueued && ord.QueueCode == "" {
@@ -327,7 +327,7 @@ func (s *LifecycleService) transitionTx(tx *sql.Tx, ord *orders.Order, to protoc
 	var ended store.Ended
 	var moved bool
 	var err error
-	if to == StatusSkipped {
+	if protocol.IsTerminal(to) {
 		told, ended, moved, err = s.db.TerminalizeOrderTx(tx, ord.ID, to, detail, s.historyReason(ord, to, ev), s.tellOf(ev))
 	} else {
 		told, moved, err = s.db.UpdateOrderStatusFromWithReasonTx(tx, ord.ID, string(from), string(to), detail, s.historyReason(ord, to, ev), s.tellOf(ev))
@@ -468,28 +468,31 @@ type CancelCause struct {
 // job (transition). Written first, so the fleet's stop echo finds the order
 // cancelled with its who and why and does not end it again as a fleet stop.
 // Caller supplies the loaded order, the station ID for the emitter, a reason,
-// and who and why (CancelCause).
+// and who and why (CancelCause). A cancel that was not written is logged here and
+// is the error, for a caller that answers somebody.
 // PIN: TestCancelOrder_TheFleetsStopEchoKeepsWhoCancelled
-func (s *LifecycleService) CancelOrder(ord *orders.Order, stationID, reason string, cause CancelCause) {
+func (s *LifecycleService) CancelOrder(ord *orders.Order, stationID, reason string, cause CancelCause) error {
 	if protocol.IsTerminal(ord.Status) {
 		// Idempotent: already terminal, nothing to do. Mirrors the
 		// behaviour of the previous implementation (which silently
 		// no-op'd via the inline terminal check).
-		return
+		return nil
 	}
 
 	actor := cause.Actor
 	if actor == "" {
 		actor = "system:" + stationID
 	}
-	if err := s.transition(ord, StatusCancelled, Event{
+	err := s.transition(ord, StatusCancelled, Event{
 		Actor:     actor,
 		Reason:    reason,
 		ErrorCode: string(cause.Code),
 		StationID: stationID,
-	}); err != nil {
+	})
+	if err != nil {
 		log.Printf("dispatch: cancel order %d: %v", ord.ID, err)
 	}
+	return err
 }
 
 // stopFleetJob asks the fleet to stop a job of an order Core is cancelling: the
@@ -504,7 +507,7 @@ func (s *LifecycleService) stopFleetJob(vendorOrderID string) {
 	s.dbg("cancel fleet ok: vendor_id=%s", vendorOrderID)
 }
 
-// ConfirmReceipt transitions Delivered → Confirmed with a receipt.
+// ConfirmReceipt transitions Delivered → Confirmed with a receipt (confirmTx).
 // Idempotent: returns (false, nil) if the order is already completed.
 //
 // Signature preserved from Derek's original.
@@ -513,17 +516,38 @@ func (s *LifecycleService) ConfirmReceipt(ord *orders.Order, stationID, receiptT
 		s.dbg("delivery receipt: uuid=%s already completed", ord.EdgeUUID)
 		return false, nil
 	}
-	if err := s.transition(ord, StatusConfirmed, Event{
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
+	after, err := s.confirmTx(tx, ord, stationID, receiptType, finalCount)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("confirm order %d: %w", ord.ID, err)
+	}
+	after()
+	return true, nil
+}
+
+// confirmTx is a receipt's writes on the caller's transaction, the status and
+// completed_at: the caller runs the function it returns once its commit has
+// succeeded.
+func (s *LifecycleService) confirmTx(tx *sql.Tx, ord *orders.Order, stationID, receiptType string, finalCount int64) (func(), error) {
+	after, err := s.transitionTx(tx, ord, StatusConfirmed, Event{
 		Actor:     "edge:" + stationID,
 		Reason:    fmt.Sprintf("receipt: %s, count: %d", receiptType, finalCount),
 		StationID: stationID,
-	}); err != nil {
-		return false, err
+	})
+	if err != nil {
+		return nil, err
 	}
-	if err := s.db.CompleteOrder(ord.ID); err != nil {
-		return false, fmt.Errorf("complete order %d: %w", ord.ID, err)
+	if err := orders.Complete(tx, ord.ID); err != nil {
+		return nil, fmt.Errorf("complete order %d: %w", ord.ID, err)
 	}
-	return true, nil
+	return after, nil
 }
 
 // Release transitions Staged → InTransit. Used by the complex order

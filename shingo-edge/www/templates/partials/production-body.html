@@ -33,7 +33,7 @@
             </thead>
             <tbody>
                 {{range .Nodes}}
-                <tr>
+                <tr{{with .Seen}} data-loader-tile="{{json .}}"{{end}}>
                     <td>
                         <div class="mono">{{.Node.CoreNodeName}}</div>
                         <div class="text-muted-xs">{{.Node.Name}}</div>
@@ -102,7 +102,7 @@
                                 {{end}}
                             <button class="btn btn-sm btn-primary" data-action="openLoadBinModal" data-node-id="{{.Node.ID}}" data-allowed-payloads="{{json .ActiveClaim.AllowedPayloads}}" data-uop-capacity="{{.ActiveClaim.UOPCapacity}}" data-bin-id="{{.BinState.BinID}}" data-bin-epoch="{{.BinState.Epoch}}" title="Load bin with payload manifest">Load Bin</button>
                                 {{if .Runtime}}{{if gt .Runtime.RemainingUOPCached 0}}
-                            <button class="btn btn-sm btn-danger" data-action="clearBin" data-node-id="{{.Node.ID}}" data-bin-id="{{.BinState.BinID}}" data-bin-epoch="{{.BinState.Epoch}}" title="Clear bin manifest (fix mis-load)">Clear Bin</button>
+                            <button class="btn btn-sm btn-danger" {{if $.OldPage}}hx-post="/api/process-nodes/{{.Node.ID}}/clear-bin" hx-swap="none"{{else}}data-action="clearBin" data-node-id="{{.Node.ID}}" data-bin-id="{{.BinState.BinID}}" data-bin-epoch="{{.BinState.Epoch}}"{{end}} title="Clear bin manifest (fix mis-load)">Clear Bin</button>
                                 {{end}}{{end}}
                             {{end}}
                             {{else}}

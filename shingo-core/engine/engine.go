@@ -142,6 +142,9 @@ type Engine struct {
 	// binChanged pushes the bins feed after a station door's CLEAR
 	// (SetBinChangedFunc). Atomic for the same reason as edgeFeedFlags.
 	binChanged atomic.Pointer[func(binID int64)]
+	// actsCaughtUp starts the presses that waited while Core read what waited
+	// for it (SetActsCaughtUpFunc).
+	actsCaughtUp atomic.Pointer[func()]
 	// feedDoors are the change doors of the engine's own writers of the node
 	// list and the scene: the scene sync and the robot carrier nodes
 	// (SetFeedsChangedFunc).

@@ -225,6 +225,10 @@ reserves (`fitToFloor`, `shingo-core/dispatch/complex_fit.go`; the rule is `plan
   fetch goes to the source. Right is the reserve's own answer, the bin `findAvailableForNeed` would bind.
 - **The line.** With no bin on it and none coming, the lift of the old bin goes, with every later step that carries it,
   and so do the waits for the other leg where the two legs no longer meet. A leg left with nothing to lift is skipped.
+  Where a person set the old bin down on a spot the plan was to set it down on, only the steps up to there go: the
+  order goes on with that bin, lifted there by name (`plan.Floor.Aside`), and if the order ends short the bin goes home
+  from there as one its robot had set down
+  (`TestHandMove_ABinSetDownOnItsOrdersSpotGoesHomeWhenTheOrderEnds`).
 - **An old request.** One sent more than ten minutes before Core first reads it keeps its waits: a person may have fed
   the line by hand meanwhile (`TestFitToFloor_AnOldRequestKeepsItsWaitAtTheLine`).
 

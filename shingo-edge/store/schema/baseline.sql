@@ -1,4 +1,4 @@
--- The Edge's schema at v82: GENERATED, never edited by hand.
+-- The Edge's schema at v85: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
 -- Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -15,7 +15,6 @@ CREATE TABLE process_groups (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT NOT NULL UNIQUE,
     description TEXT NOT NULL DEFAULT '',
-    sort_order  INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -25,8 +24,6 @@ CREATE TABLE processes (
     description         TEXT NOT NULL DEFAULT '',
     active_style_id     INTEGER REFERENCES styles(id) ON DELETE SET NULL,
     target_style_id     INTEGER REFERENCES styles(id) ON DELETE SET NULL,
-    counter_plc_name    TEXT NOT NULL DEFAULT '',
-    counter_tag_name    TEXT NOT NULL DEFAULT '',
     counter_enabled     INTEGER NOT NULL DEFAULT 0,
     -- The part-identity (CATID) tag: '' derives CATID_0N from the counter
     -- tag; identity_none = 1 is a process with none. NOT NULL, so a settings
@@ -65,23 +62,6 @@ CREATE TABLE styles (
     expected_catid TEXT NOT NULL DEFAULT '',
     created_at     TEXT NOT NULL DEFAULT (datetime('now')),
     deleted_at     TEXT
-);
-
-CREATE TABLE reporting_points (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    style_id        INTEGER NOT NULL REFERENCES styles(id) ON DELETE CASCADE,
-    plc_name        TEXT NOT NULL,
-    tag_name        TEXT NOT NULL,
-    last_count      INTEGER NOT NULL DEFAULT 0,
-    last_poll_at    TEXT,
-    -- last_part_at (Edge v54): the engine's clock at the last read that
-    -- counted a part. last_poll_at also moves on a read that counts none (a
-    -- point's first read, a counter reset to 0); this does not. NULL until the
-    -- first counted part. The idle rule's off ends on it (engine/idle_cancel.go).
-    last_part_at    TEXT,
-    enabled         INTEGER NOT NULL DEFAULT 1,
-    warlink_managed INTEGER NOT NULL DEFAULT 0, last_counted_era INTEGER, last_counted_id INTEGER,
-    UNIQUE(plc_name, tag_name)
 );
 
 CREATE TABLE order_history (
@@ -443,7 +423,7 @@ CREATE TABLE core_loaders (
     -- field). Core owns both (bin_loaders.edge_station_uid).
     edge_station_uid  TEXT NOT NULL DEFAULT '',
     edge_display_name TEXT NOT NULL DEFAULT '',
-    synced_at      TEXT    NOT NULL DEFAULT (datetime('now')), hold_loaded INTEGER NOT NULL DEFAULT 0, dwell_minutes INTEGER NOT NULL DEFAULT 5,
+    hold_loaded INTEGER NOT NULL DEFAULT 0, dwell_minutes INTEGER NOT NULL DEFAULT 5,
     PRIMARY KEY (loader_key)
 );
 
@@ -643,7 +623,6 @@ CREATE TABLE sourcing_state (
     at_risk     TEXT NOT NULL DEFAULT '[]',
     reason      TEXT NOT NULL DEFAULT '',
     computed_at TEXT NOT NULL DEFAULT '',
-    synced_at   TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (process_id, style_id)
 );
 
@@ -672,9 +651,7 @@ CREATE TABLE scene_geometry_edges (
 
 CREATE TABLE scene_geometry_meta (
     id        INTEGER PRIMARY KEY CHECK (id = 1),
-    revision  TEXT NOT NULL DEFAULT '',
-    synced_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
+    revision  TEXT NOT NULL DEFAULT '');
 
 CREATE TABLE schema_migrations (
     version    INTEGER PRIMARY KEY,
@@ -735,12 +712,6 @@ CREATE TABLE style_node_claims_quarantine(
   source_preset_version INT,
   created_at TEXT,
   staging_node TEXT,
-  release_node TEXT,
-  inbound_source_node TEXT,
-  inbound_source_node_group TEXT,
-  outbound_source_node TEXT,
-  outbound_source_node_group TEXT,
-  outbound_source TEXT,
   mode TEXT,
   quarantined_at TEXT NOT NULL DEFAULT '', quarantined_reason TEXT NOT NULL DEFAULT '', quarantined_sync_loader_count INTEGER NOT NULL DEFAULT 0, quarantined_sync_loader_keys TEXT NOT NULL DEFAULT '', changeover_paired_staging TEXT);
 
@@ -758,18 +729,6 @@ CREATE TABLE feed_copy (
 					received_at  TEXT,
 					confirmed_at TEXT
 				);
-
-CREATE TABLE line_counters (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    process_id      INTEGER NOT NULL,
-    label           TEXT    NOT NULL DEFAULT '',
-    plc_name        TEXT    NOT NULL,
-    tag_name        TEXT    NOT NULL,
-    last_count      INTEGER NOT NULL DEFAULT 0,
-    last_poll_at    TEXT,
-    warlink_managed INTEGER NOT NULL DEFAULT 0, tag_name_2 TEXT NOT NULL DEFAULT '', last_count_2 INTEGER NOT NULL DEFAULT 0, last_poll_at_2 TEXT, warlink_managed_2 INTEGER NOT NULL DEFAULT 0, deepest_run_out INTEGER NOT NULL DEFAULT 0,
-    UNIQUE (plc_name, tag_name)
-);
 
 CREATE TABLE auto_reorder_flips (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -792,11 +751,6 @@ CREATE TABLE station_log (
 
 CREATE INDEX idx_station_log_seat_cart
 	ON station_log (json_extract(body, '$.seat'), era, id) WHERE kind IN ('release', 'bind', 'leave', 'count', 'seat_created', 'seat_deleted');
-
-CREATE TABLE station_log_history_sent (
-		id      INTEGER PRIMARY KEY CHECK (id = 1),
-		through INTEGER NOT NULL
-	);
 
 CREATE TABLE process_node_runtime_states (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1023,7 +977,7 @@ CREATE TABLE orders (
     want            TEXT NOT NULL DEFAULT '',
     created_at      TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
-, payload_desc TEXT NOT NULL DEFAULT '', origin_id TEXT NOT NULL DEFAULT '', origin_class TEXT NOT NULL DEFAULT '', cancel_intent TEXT NOT NULL DEFAULT '');
+, payload_desc TEXT NOT NULL DEFAULT '', origin_id TEXT NOT NULL DEFAULT '', origin_class TEXT NOT NULL DEFAULT '', cancel_intent TEXT NOT NULL DEFAULT '', delivered_dest TEXT);
 
 CREATE INDEX idx_orders_status ON orders(status);
 
@@ -1074,6 +1028,39 @@ CREATE TABLE keeper_states (
     PRIMARY KEY (process_node_id, keeper)
 );
 
+CREATE INDEX idx_station_log_act
+	ON station_log (json_extract(body, '$.act')) WHERE kind IN ('act', 'answer');
+
+CREATE TABLE line_counters (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    process_id      INTEGER NOT NULL,
+    label           TEXT    NOT NULL DEFAULT '',
+    plc_name        TEXT    NOT NULL,
+    tag_name        TEXT    NOT NULL,
+    last_count      INTEGER NOT NULL DEFAULT 0,
+    last_poll_at    TEXT,
+    warlink_managed INTEGER NOT NULL DEFAULT 0,
+    tag_name_2      TEXT    NOT NULL DEFAULT '',
+    last_count_2    INTEGER NOT NULL DEFAULT 0,
+    last_poll_at_2  TEXT,
+    warlink_managed_2 INTEGER NOT NULL DEFAULT 0,
+    deepest_run_out INTEGER NOT NULL DEFAULT 0,
+    -- point: the number the station's log knows a production counter by; NULL
+    -- for a station counter, which the log knows by its id. The three columns
+    -- after it are a production counter's: the last read that counted a part,
+    -- and the log key of its newest counted reading.
+    point            INTEGER,
+    last_part_at     TEXT,
+    last_counted_era INTEGER,
+    last_counted_id  INTEGER
+);
+
+CREATE UNIQUE INDEX idx_line_counters_tag ON line_counters(plc_name, tag_name, point IS NULL) WHERE tag_name <> '';
+
+CREATE UNIQUE INDEX idx_line_counters_point ON line_counters(point);
+
+CREATE UNIQUE INDEX idx_line_counters_production ON line_counters(process_id) WHERE point IS NOT NULL;
+
 INSERT INTO schema_migrations (version) VALUES
     (1), (2), (3), (4), (5), (6), (7), (8), (9), (10),
     (11), (12), (13), (14), (15), (16), (17), (18), (19), (20),
@@ -1083,4 +1070,4 @@ INSERT INTO schema_migrations (version) VALUES
     (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
     (61), (62), (63), (64), (65), (66), (67), (68), (69), (70),
     (71), (72), (73), (74), (75), (76), (77), (78), (79), (80),
-    (81), (82);
+    (81), (82), (83), (84), (85);

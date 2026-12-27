@@ -1,6 +1,7 @@
 package service
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -303,9 +304,10 @@ func (s *PayloadService) ListContainment() ([]domain.PayloadContainmentRow, erro
 // SetBinHold sets or clears a bin's quality-hold marker on its own: the
 // containment screen's unhold of a stray. A station's Send to Quality Hold and
 // its Verify Good carry theirs in the order that moves the bin
-// (store.MarkHoldTx); an older Edge asks for both here.
-func (s *PayloadService) SetBinHold(binID int64, hold bool, by string) error {
-	if err := s.db.SetBinQualityHold(binID, hold, by); err != nil {
+// (store.MarkHoldTx); an older Edge asks for both here. then runs in its
+// transaction, after it.
+func (s *PayloadService) SetBinHold(binID int64, hold bool, by string, then ...func(*sql.Tx) error) error {
+	if err := s.db.SetBinQualityHold(binID, hold, by, then...); err != nil {
 		return err
 	}
 	s.notifyContainmentChanged()
@@ -316,9 +318,10 @@ func (s *PayloadService) SetBinHold(binID int64, hold bool, by string) error {
 var ErrHoldChanged = store.ErrHoldChanged
 
 // ClearSeenHold takes off a bin's hold while it is the one a person saw, on the
-// load they saw it on: the containment page's UNHOLD (store.ClearSeenHold).
-func (s *PayloadService) ClearSeenHold(binID, epoch int64, holdAt time.Time) error {
-	if err := s.db.ClearSeenHold(binID, epoch, holdAt); err != nil {
+// load they saw it on: the containment page's UNHOLD (store.ClearSeenHold). then
+// runs in its transaction, after it.
+func (s *PayloadService) ClearSeenHold(binID, epoch int64, holdAt time.Time, then ...func(*sql.Tx) error) error {
+	if err := s.db.ClearSeenHold(binID, epoch, holdAt, then...); err != nil {
 		return err
 	}
 	s.notifyContainmentChanged()

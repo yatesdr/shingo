@@ -58,7 +58,7 @@ func (s *Shipper) Status() Status {
 	if err != nil {
 		out.Era, out.Head = st.era, st.seen
 	}
-	applied, inEra := appliedIn(&st.ans, st.era)
+	applied, inEra := AppliedIn(&st.ans, st.era)
 	if inEra {
 		out.Applied = applied
 	}
@@ -106,10 +106,7 @@ var ErrNoAnswerYet = errors.New("no answer from Core yet this run: what Core hol
 // readings above the send cursor in the Edge's era that the old tick shipper
 // would have sent (a delta above zero and a style), and the age in ms of the
 // oldest, on the process clock (0 when none). Under a Core that does not take
-// the log nothing goes, so every one held is counted. The readings history
-// (protocol.LogEraReadingsHistory) is not counted: its newest rows, the ones
-// Core can lack, go on the history's first pages (Shipper.shipHistory). One
-// statement.
+// the log nothing goes, so every one held is counted. One statement.
 // PIN: TestLogShip_TheLagIsTheLiveReadsNotSent
 func (s *Shipper) Lag() (pending, oldestAgeMS int64, err error) {
 	s.mu.Lock()

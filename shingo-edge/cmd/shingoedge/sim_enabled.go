@@ -174,19 +174,17 @@ func startSimSubsystems(eng *engine.Engine, cfg *config.Config, wlClient plc.War
 // other stop holds. It returns true on any error: a DB glitch should not stop
 // the sim.
 func makeReadinessGate(db *sql.DB, overrun func(plcName string) bool) simwarlink.ReadinessFunc {
-	// The process and active style are resolved per-call from reporting_points
-	// (keyed by the PLC name the fake WarLink passes) — no startup cache, so a
-	// changeover that re-points rp.style_id is picked up on the very next tick.
+	// The process and its running style are resolved per call from the production
+	// counter on the PLC the fake WarLink names — no startup cache, so a
+	// changeover is picked up on the very next tick.
 	return func(plcName string) bool {
-		// Resolve the process and active style for this PLC name from the
-		// reporting_points table.
 		var processID, styleID int64
 		err := db.QueryRow(`
 			SELECT p.id, s.id
-			FROM reporting_points rp
-			JOIN styles s ON rp.style_id = s.id
-			JOIN processes p ON s.process_id = p.id
-			WHERE rp.plc_name = ? AND rp.enabled = 1 AND s.deleted_at IS NULL
+			FROM line_counters c
+			JOIN processes p ON p.id = c.process_id
+			JOIN styles s ON s.id = p.active_style_id
+			WHERE c.plc_name = ? AND c.point IS NOT NULL AND c.tag_name <> '' AND p.counter_enabled = 1 AND s.deleted_at IS NULL
 			LIMIT 1`, plcName).Scan(&processID, &styleID)
 		if err != nil {
 			return true // fail-open on DB error

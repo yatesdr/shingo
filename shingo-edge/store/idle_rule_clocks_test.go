@@ -7,49 +7,35 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
-	"shingoedge/store/counters"
 	"shingoedge/store/stationlog"
 )
 
 // idle_rule_clocks_test.go — the two clocks the idle rule reads (v54), each
 // stamped by an UPDATE that already ran, on the engine's clock.
 
-// TestReportingPoints_TheCountedReadStampsTheLastPart: a read that counted
+// TestProductionCounter_TheCountedReadStampsTheLastPart: a read that counted
 // parts moves last_part_at with last_poll_at; a read that counted none (a
-// counter reset to 0, a point's first read) moves last_poll_at alone.
-func TestReportingPoints_TheCountedReadStampsTheLastPart(t *testing.T) {
+// counter reset to 0, a first read) moves last_poll_at alone.
+func TestProductionCounter_TheCountedReadStampsTheLastPart(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
-	_, sid := seedProcessStyle(t, db, "P", "S")
-	id, err := db.CreateReportingPoint("PLC", "TAG", sid)
-	testutil.MustNoErr(t, err, "create point")
+	pid, err := db.CreateProcess("P", "", "PLC", "TAG", true)
+	testutil.MustNoErr(t, err, "create a process on a counter")
+	start := clock.Now().UTC().Truncate(time.Second)
 
-	_, err = db.UpdateReportingPointCounter(id, "PLC", "TAG", 10) // a first read: no part
-	testutil.MustNoErr(t, err, "first read")
-	rp, err := db.GetReportingPoint(id)
-	testutil.MustNoErr(t, err, "read the point")
-	if rp.LastPollAt == nil || rp.LastPartAt != nil {
-		t.Fatalf("after a read with no part: last_poll_at %v, last_part_at %v; want set and nil", rp.LastPollAt, rp.LastPartAt)
+	readProduction(t, db, production(t, db, pid), 10, start, false, stationlog.Ref{}) // a first read: no part
+	if c := production(t, db, pid); c.LastPollAt == nil || c.LastPartAt != nil || c.LastCount != 10 {
+		t.Fatalf("after a read with no part: last_poll_at %v, last_part_at %v; want set and nil", c.LastPollAt, c.LastPartAt)
 	}
-
-	_, err = counters.UpdateReportingPointCounted(db.DB, id, "PLC", "TAG", 12, true, stationlog.Ref{}) // two parts
-	testutil.MustNoErr(t, err, "counted read")
-	rp, err = db.GetReportingPoint(id)
-	testutil.MustNoErr(t, err, "read the point")
-	if rp.LastPartAt == nil || !rp.LastPartAt.Equal(*rp.LastPollAt) {
-		t.Fatalf("after a counted read: last_part_at %v, last_poll_at %v; want both, equal", rp.LastPartAt, rp.LastPollAt)
+	part := start.Add(time.Minute)
+	readProduction(t, db, production(t, db, pid), 12, part, true, stationlog.Ref{}) // two parts
+	if c := production(t, db, pid); c.LastPartAt == nil || !c.LastPartAt.Equal(part) || !c.LastPollAt.Equal(part) {
+		t.Fatalf("after a counted read: last_part_at %v, last_poll_at %v; want both at %v", c.LastPartAt, c.LastPollAt, part)
 	}
-	part := *rp.LastPartAt
-
-	_, err = db.DB.Exec(`UPDATE reporting_points SET last_part_at=?, last_poll_at=? WHERE id=?`,
-		part.Add(-time.Hour).Format("2006-01-02 15:04:05"), part.Add(-time.Hour).Format("2006-01-02 15:04:05"), id)
-	testutil.MustNoErr(t, err, "age the clocks")
-	_, err = counters.UpdateReportingPointCounted(db.DB, id, "PLC", "TAG", 0, false, stationlog.Ref{}) // a reset to 0
-	testutil.MustNoErr(t, err, "reset read")
-	rp, err = db.GetReportingPoint(id)
-	testutil.MustNoErr(t, err, "read the point")
-	if !rp.LastPartAt.Equal(part.Add(-time.Hour)) || !rp.LastPollAt.After(*rp.LastPartAt) {
-		t.Errorf("after a reset: last_part_at %v, last_poll_at %v; want the part clock unmoved, the poll clock moved", rp.LastPartAt, rp.LastPollAt)
+	reset := part.Add(time.Hour)
+	readProduction(t, db, production(t, db, pid), 0, reset, false, stationlog.Ref{}) // a reset to 0
+	if c := production(t, db, pid); !c.LastPartAt.Equal(part) || !c.LastPollAt.Equal(reset) {
+		t.Errorf("after a reset: last_part_at %v, last_poll_at %v; want the part clock unmoved, the poll clock moved", c.LastPartAt, c.LastPollAt)
 	}
 }
 

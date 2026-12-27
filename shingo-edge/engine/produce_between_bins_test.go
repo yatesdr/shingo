@@ -347,7 +347,8 @@ func TestHoldStopped_ReadsBackAndEveryBindOfAnotherCartClearsIt(t *testing.T) {
 			return eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &bin, 1, 0)
 		}},
 		{name: "a staged bind from a person's count", bind: func(eng *Engine, nodeID, claimID int64) error {
-			_, err := eng.db.BindEmptySlotUnlessDeparted(nodeID, &claimID, 7804, 1, 5, "")
+			_, err := eng.db.SetProcessNodeCountFromCoreIn(eng.db.DB, processes.CoreCount{Seat: processes.CarrierOf(runtimeOf(t, eng, nodeID)),
+				Claim: &claimID, Bin: 7804, Epoch: 1, Count: 5, Onto: processes.OntoEmpty})
 			return err
 		}},
 	} {
@@ -392,10 +393,8 @@ func TestHoldStopped_WhatLiftsTheStop(t *testing.T) {
 		{name: "another cart lands, a stranger's", event: func(_ *testing.T, eng *Engine, _, _ int64) {
 			landAt(eng, 7803, "", 1<<40)
 		}},
-		{name: "a hand load at the station", event: func(t *testing.T, eng *Engine, nodeID, claimID int64) {
-			node, err := eng.db.GetProcessNode(nodeID)
-			testutil.MustNoErr(t, err, "read node")
-			eng.seatManuallyLoadedBin(node, &claimID, 7804, 1, 0, "WIDGET-A")
+		{name: "a hand load at the station", event: func(_ *testing.T, eng *Engine, nodeID, _ int64) {
+			eng.seatPressed(atSeat(eng, nodeID, loadCount(7804, 1, 0)), "WIDGET-A")
 		}},
 		{name: "a person's unfenced count", event: func(_ *testing.T, eng *Engine, _, _ int64) {
 			eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: 7801, CoreNodeName: "PRODUCE-NODE",
@@ -568,11 +567,8 @@ func TestLanding_TheHoldLandsOnlyOnACartAnOrderOfOursDelivered(t *testing.T) {
 			testutil.MustNoErr(t, err, "bin 7824 bound")
 			landAt(eng, 7824, "", 1<<40)
 		}},
-		{name: "a hand load", drops: dropped("edge:manual-load"), bind: func(t *testing.T, eng *Engine, nodeID, claimID int64) {
-			node, err := eng.db.GetProcessNode(nodeID)
-			testutil.MustNoErr(t, err, "read node")
-			bin := int64(7825)
-			eng.seatManuallyLoadedBin(node, &claimID, bin, 1, 0, "WIDGET-A")
+		{name: "a hand load", drops: dropped("edge:manual-load"), bind: func(_ *testing.T, eng *Engine, nodeID, _ int64) {
+			eng.seatPressed(atSeat(eng, nodeID, loadCount(7825, 1, 0)), "WIDGET-A")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

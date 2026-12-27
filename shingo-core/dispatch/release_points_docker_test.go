@@ -37,6 +37,13 @@ func rpPoint(p protocol.ReleasePoint) string {
 		p.Found, strings.Join(p.Enters, ","), strings.Join(deps, "; "))
 }
 
+func askPoints(t *testing.T, d *Dispatcher, station string, uuids ...string) []protocol.ReleasePoint {
+	t.Helper()
+	pts, err := d.ReleasePoints(station, uuids)
+	testutil.MustNoErr(t, err, "release points")
+	return pts
+}
+
 func TestReleasePoints(t *testing.T) {
 	t.Parallel()
 	// press-index unflipped: R1 lifts the press and drops on the index node B;
@@ -94,7 +101,7 @@ func TestReleasePoints(t *testing.T) {
 			testutil.MustNoErr(t, err, "link siblings")
 			_, err = r.db.Exec(`UPDATE orders SET process_node='RP-PRESS' WHERE id=$1`, o1.ID)
 			testutil.MustNoErr(t, err, "line node")
-			pts := r.d.ReleasePoints("line-1", []string{"rp-r1", "rp-r2"})
+			pts := askPoints(t, r.d, "line-1", "rp-r1", "rp-r2")
 			got := rpPoint(pts[0]) + "; " + rpPoint(pts[1])
 			if got != c.want {
 				t.Errorf("got  %s\nwant %s", got, c.want)
@@ -106,7 +113,7 @@ func TestReleasePoints(t *testing.T) {
 		t.Parallel()
 		r := newReleaseRig(t)
 		rlLeg(t, r.db, "rp-other", StatusStaged, 0, string(mustJSON(t, r1Steps())))
-		if got := rpPoint(r.d.ReleasePoints("line-2", []string{"rp-other"})[0]); got != "found=false enters=[] awaits=[]" {
+		if got := rpPoint(askPoints(t, r.d, "line-2", "rp-other")[0]); got != "found=false enters=[] awaits=[]" {
 			t.Errorf("got %s", got)
 		}
 	})

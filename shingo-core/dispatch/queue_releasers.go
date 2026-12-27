@@ -455,6 +455,15 @@ var causeReleasers = []causeReleaser{
 			"unlock for any other; each emits the bin update the scanner wakes on",
 	},
 	{
+		cause:       CausePressWaits,
+		populations: []WaitPopulation{PopAcquiring},
+		// No press that ends unbooked wakes the scanner: a refusal changes no bin.
+		what: "Core closes the press: its door's write to the cart wakes the scanner, and a press refused, given " +
+			"up or named no longer lets the trip go on the next periodic sweep; for a LOAD Core gave up, the " +
+			"next press on the cart or another load of it; for any other kind, three heartbeats of the " +
+			"station's silence, or its removal",
+	},
+	{
 		cause:       CauseBinTaken,
 		populations: []WaitPopulation{PopAcquiring},
 		// The take is the releaser's own trigger: the bin-move door runs one scan

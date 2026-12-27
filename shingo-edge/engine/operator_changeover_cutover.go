@@ -404,7 +404,7 @@ func (e *Engine) completeCutoverLocked(processID, changeoverID int64, by string,
 	toStyleID := changeover.ToStyleID
 	e.noteLanding(processID, changeover.FromStyleID)
 	// The flip goes through the shared verb (lineside_strand.go) so it
-	// strands the piles, syncs the reporting point AND publishes plant.claims.
+	// strands the piles AND publishes plant.claims.
 	// Verb errors are returned: a failed write must not finalize the row.
 	if err := e.flipActiveStyle(processID, &toStyleID); err != nil {
 		return nil, err
@@ -431,7 +431,7 @@ func (e *Engine) actBeforeForcedFlip(co *processes.Changeover) {
 	}
 	var act *outAsk
 	if err == nil {
-		act, err = e.openAsk(protocol.AskChangeoverAct, ask, nil, nil)
+		act, err = openAsk(e, protocol.AskChangeoverAct, ask, nil, nil)
 	}
 	if err == nil {
 		if _, err = e.db.EnqueueOutbox(act.data, protocol.SubjectEdgeAsk); err != nil {

@@ -46,12 +46,15 @@ func TestReask_AfterEachKindOfEnd(t *testing.T) {
 		{name: "Core cancels it", hold: domain.HoldRetry, by: "Core", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
 			testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyCancelled, "", "", "fleet refused the order"), "Core cancels")
 		}},
-		{name: "an old Core abandons it", hold: domain.HoldIdle, by: "Core", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
+		{name: "a Core before v0.9.0 abandons it", hold: domain.HoldRetry, by: "Core", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
 			testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyCancelled, "", "",
 				"abandoned: stuck in dispatched past 1h0m0s"), "Core abandons")
 		}},
-		{name: "it fails", hold: domain.HoldRetry, by: "Core", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
-			testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyError, "", "", "no route"), "Core fails it")
+		{name: "Core refuses it at its birth", hold: domain.HoldRetry, by: "Core", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
+			testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyError, "", "", "no route"), "Core refuses it")
+		}},
+		{name: "Core takes it and fails it", hold: domain.HoldRetry, by: "Core", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
+			failMove(t, eng, o.UUID, "no route")
 		}},
 		{name: "a person cancels it on the Orders page", hold: domain.HoldPerson, by: "Pat", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
 			testutil.MustNoErr(t, eng.orderMgr.CancelOrderByPerson(o.ID, "Pat"), "a person cancels")
@@ -82,43 +85,6 @@ func TestReask_AfterEachKindOfEnd(t *testing.T) {
 			testutil.MustNoErr(t, err, "read the runtime row")
 			if rt.AutoReorder.Held != tc.hold || rt.AutoReorder.By != tc.by {
 				t.Errorf("the position holds %q by %q, want %q by %q", rt.AutoReorder.Held, rt.AutoReorder.By, tc.hold, tc.by)
-			}
-		})
-	}
-}
-
-// TestCoreCancel_AnAbandonedSwapEndsOff: an old Core gives up on one leg of a
-// swap ("abandoned: ...") and cancels its partner in the same call stack
-// ("coordinated swap ..."), which is a retry by its words. The position ends
-// idle whichever arrives first: the rank keeps the retry from stepping it
-// down.
-func TestCoreCancel_AnAbandonedSwapEndsOff(t *testing.T) {
-	t.Parallel()
-	const abandoned = "abandoned: operator-gated staging past 4h0m0s"
-	const partner = "coordinated swap evac (order 1) cancelled; cancelling supply so it cannot drop onto an un-cleared line"
-	for _, tc := range []struct {
-		name  string
-		order [2]string
-	}{
-		{name: "the abandon first, as Core sends it", order: [2]string{abandoned, partner}},
-		{name: "the partner's first", order: [2]string{partner, abandoned}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			eng, db, nodeID, _ := keeperFixture(t)
-			for i, reason := range tc.order {
-				id, err := db.CreateOrder("swap-leg-"+string(rune('a'+i)), orders.TypeRetrieve, &nodeID, false, 1,
-					"ALN_003", "", "SYN_MARKET", protocol.Height{}, false, "PANEL-B", "", "")
-				testutil.MustNoErr(t, err, "create a leg")
-				testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(orders.StatusStaged)), "stage the leg")
-				o, err := db.GetOrder(id)
-				testutil.MustNoErr(t, err, "read the leg")
-				testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyCancelled, "", "", reason), "Core cancels a leg")
-			}
-			rt, err := db.GetProcessNodeRuntime(nodeID)
-			testutil.MustNoErr(t, err, "read the runtime row")
-			if rt.AutoReorder.Held != domain.HoldIdle {
-				t.Fatalf("after both cancels the position holds %q, want idle", rt.AutoReorder.Held)
 			}
 		})
 	}
@@ -196,8 +162,7 @@ func TestGo_TurningAutoReorderOnInProcesses(t *testing.T) {
 	_, err = db.DB.Exec(`UPDATE style_node_claims SET auto_reorder=0 WHERE id=?`, claimID)
 	testutil.MustNoErr(t, err, "turn the claim off")
 	// Arming needs the line's counter (TestArming_ProcessesRefusesTurningItOnWithNoCounter).
-	_, err = db.DB.Exec(`UPDATE processes SET counter_plc_name='PLC1', counter_tag_name='COUNT', counter_enabled=1 WHERE id=?`, node.ProcessID)
-	testutil.MustNoErr(t, err, "give the line a counter")
+	testutil.MustNoErr(t, db.SetProcessCounter(node.ProcessID, "PLC1", "COUNT", true, "", false), "give the line a counter")
 
 	save := func(on bool) {
 		t.Helper()

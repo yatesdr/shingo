@@ -250,8 +250,9 @@ func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 	if d.requestHeld(env, p.OrderUUID, "order request") {
 		return
 	}
-	if _, refusal := d.takeOrder(env, p); refusal != nil {
-		d.replies.SendRefusal(env, *refusal)
+	if _, refusal := d.takeOrder(env, p, false); refusal != nil {
+		d.replies.SendRefusal(env, protocol.OrderError{OrderUUID: p.OrderUUID, ErrorCode: refusal.Code,
+			Detail: refusal.Detail, Rows: d.rowsAt(refusal.Touched)})
 	}
 }
 
@@ -268,27 +269,32 @@ func (d *Dispatcher) rowsAt(nodes []string) []protocol.NodeBinsRow {
 
 // takeOrder issues the plain order p asks for on behalf of env's station and
 // asks for its hand once, inside the door. A refusal wrote no row; an order the
-// planner cannot serve is issued and failed.
-func (d *Dispatcher) takeOrder(env *protocol.Envelope, p *protocol.OrderRequest) (*orders.Order, *protocol.OrderError) {
+// planner cannot serve is issued and failed. asked is an ask's order, which is
+// refused instead when what stopped the planner is a read that failed (failedIn),
+// since an ask's door can answer that Core could not and an order message cannot.
+// PIN: TestDoors_AFaultIsNeverARefusal, TestOrderMessage_ADropThatCannotBeReadFailsItsOrder (www)
+func (d *Dispatcher) takeOrder(env *protocol.Envelope, p *protocol.OrderRequest, asked bool) (*orders.Order, *lifecycleError) {
 	// The planner decides before the row is born, so the pick rides the INSERT
 	// (orders.plan) and the scanner does not pick again. The decision is
 	// applied to the born row below, as planTransport applied it.
 	var decided *transportDecision
 	order, payloadCode, lifecycleErr := d.lifecycle.CreateInboundOrder(env.Src.Station, p,
-		func(o *orders.Order, payloadCode string, cart *bins.Bin) plan.Plan {
+		func(o *orders.Order, payloadCode string, cart *bins.Bin) (plan.Plan, error) {
 			if !d.planner.decidesAhead(o.OrderType) {
-				return plan.Plan{}
+				return plan.Plan{}, nil
 			}
 			dec := d.planner.decideTransport(o, payloadCode, cart)
+			if err := dec.unread(); asked && err != nil {
+				return plan.Plan{}, err
+			}
 			decided = &dec
-			return dec.Plan()
+			return dec.Plan(), nil
 		})
 	if lifecycleErr != nil {
 		if lifecycleErr.Err != nil {
 			d.dbg("create inbound order %s: %v", p.OrderUUID, lifecycleErr.Err)
 		}
-		return nil, &protocol.OrderError{OrderUUID: p.OrderUUID, ErrorCode: lifecycleErr.Code,
-			Detail: lifecycleErr.Detail, Rows: d.rowsAt(lifecycleErr.Touched)}
+		return nil, lifecycleErr
 	}
 	if d.postBirthHook != nil {
 		d.postBirthHook(order.ID)
@@ -338,9 +344,9 @@ func (d *Dispatcher) takeOrder(env *protocol.Envelope, p *protocol.OrderRequest)
 	case result.Queued:
 		d.parkBorn(order)
 	case result.Buried != nil:
-		d.acquireBorn(order, &SourceResult{Outcome: OutcomeReshuffle, Buried: result.Buried})
+		d.acquireBorn(order.ID, &SourceResult{Outcome: OutcomeReshuffle, Buried: result.Buried})
 	default:
-		d.acquireBorn(order, nil)
+		d.acquireBorn(order.ID, nil)
 	}
 	return order, nil
 }

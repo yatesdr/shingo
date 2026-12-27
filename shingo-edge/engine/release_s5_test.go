@@ -362,7 +362,7 @@ func TestIntentWorker_AStoppedEngineReleasesNothing(t *testing.T) {
 	b, bSink, _ := h.startOn()
 	h.eng, h.mutator, h.handler = b, bSink, newEdgeHandlerFor(b)
 	for i := 0; i < 6; i++ {
-		b.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: 1})
+		countStrokes(b, CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: 1})
 	}
 	h.core.mu.Lock()
 	h.core.pointsDown = true

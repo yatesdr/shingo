@@ -54,6 +54,15 @@ export async function postAct(url, body) {
     return res.json();
 }
 
+// binSeen is the bin a row's button acts on, as the row drew it (its data-*):
+// which bin, which load of it, and, for a bin on hold, when that was put on. A
+// press names it, and Core refuses one whose bin has gone or changed since.
+export function binSeen(btn) {
+    const seen = { bin_id: parseInt(btn.dataset.binId, 10) || 0, epoch: parseInt(btn.dataset.binEpoch, 10) || 0 };
+    if (btn.dataset.holdAt) seen.hold_at = btn.dataset.holdAt;
+    return seen;
+}
+
 // readManualRequests draws what became of the requests made at a loader's window
 // from the manual order's form (#mo-requests, the manual-requests partial): that
 // one waits for Core, or Core's refusal of it. The Production page carries the

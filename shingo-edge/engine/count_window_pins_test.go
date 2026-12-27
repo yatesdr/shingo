@@ -15,7 +15,7 @@ import (
 // A tick that wrote the count it computed from the row it read would overwrite
 // what landed in between and charge the tick to the bin it read. Each pin
 // plays one such write into the window: the tick is handed the row as it was
-// read before the write, as handleCounterDelta hands it.
+// read before the write, as countDelta hands it.
 
 // windowWorld is fenceFixture's seat (bin 4401 at epoch 3, count 25, the real
 // accumulator, which holds no cart's ticks) and the row a tick read before
@@ -78,7 +78,7 @@ func TestCountWindow_AReleaseInTheWindowStands(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			eng, node, read, binID := windowWorld(t, "WIN-REL-"+c.name[:8])
-			if _, ref := eng.writeReleaseCount(node, read, binID, c.declared, false, false); ref.ID == 0 {
+			if _, ref := eng.writeReleaseCount(0, node, read, binID, c.declared, false, false); ref.ID == 0 {
 				t.Fatal("control: the release's count did not land on the cart the tick read")
 			}
 

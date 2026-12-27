@@ -219,7 +219,7 @@ if [ -n "$tag" ]; then
     "+ wait for http://127.0.0.1:8083/login" \
     "step 8:" "tar czf /out/edge-pre-install.tar.gz" "new.yml up -d --no-deps --no-build edge" \
     "+ wait for $EDGE1/status" \
-    "step 9:" "+ check 9" "kind = 'cutover'" "+ check R1" "+ check R2" "+ check sim 11" "+ check flip reads"
+    "step 9:" "+ check 9" "kind = 'cutover'" "+ check R1" "+ check sim 11" "+ check flip reads"
   plan upgrade "$tag" running
   expect "upgrade running" "step 0:" "pg_dump" "step F2" "old.yml stop core" "step 1:" "step 2: skipped" \
     "step 3:" "step 4:" "old.yml stop -t 90 edge" "step 5:" "step 6:" "step 7:" "kafka-consumer-groups.sh" \

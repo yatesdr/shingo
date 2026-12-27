@@ -12,6 +12,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/dispatch/plan"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -120,6 +121,17 @@ func TestRedirectHome_TheActByWhereEachBinIs(t *testing.T) {
 				a := rdBin(c, "RDH-A", c.part, c.line.ID, 100)
 				return rdLeg(c, "rdh", []resolvedStep{vsPick(c.line.Name), vsDrop(stg.Name), rlWait(stg.Name, WaitKindStation),
 					vsPick(stg.Name), vsDrop(c.line.Name)}, map[int]int64{0: a.ID}, map[int64]string{a.ID: stg.Name}), 2
+			}},
+		{name: "a bin a person had set aside for its order goes back where the plan as sent lifts it, at a CANCEL", prefix: "RDJ",
+			want: RedirectSent, cancel: true, wantRest: "pickup@RDJ-STG dropoff@RDJ-LINE",
+			leg: func(c rpCell) (*orders.Order, int) {
+				stg := prNode(c.t, c.db, "RDJ-STG")
+				a := rdBin(c, "RDJ-A", c.part, c.line.ID, 100)
+				own := vsPick(stg.Name)
+				own.Takes = protocol.TakesOwn
+				fitted, _ := plan.Fit([]resolvedStep{vsPick(c.line.Name), vsDrop(stg.Name), rlWait(stg.Name, WaitKindStation), own, vsDrop(c.line.Name)},
+					nil, plan.Floor{Line: c.line.Name, LineBare: true, Aside: plan.AsideBin{Node: stg.Name, Bin: a.ID}})
+				return rdLeg(c, "rdj", fitted, map[int]int64{1: a.ID}, map[int64]string{a.ID: stg.Name}), 0
 			}},
 		{name: "a bin on quality hold set down short goes on where its order was taking it", prefix: "RDI", want: RedirectSent,
 			wantRest: "pickup@RDI-STG dropoff@RDI-OUT",
@@ -499,5 +511,45 @@ func TestRedirectHome_TheHeldSendIsAskedAgainOrCancelled(t *testing.T) {
 	testutil.MustNoErr(t, err, "the cancel's history")
 	if fmt.Sprint(h.Code) != string(protocol.TermAbandoned) {
 		t.Errorf("cancelled with code %v, want %s: Core gave up", h.Code, protocol.TermAbandoned)
+	}
+}
+
+// TestRedirectHome_AHomeThatDoesNotReadIsAskedAgainOrCancelled: a redirect whose
+// bins' home did not read is held at the wait with nothing written of the new rest
+// and nothing sent. The re-driver sends it once the home reads; five minutes from
+// the act it still does not, the order is cancelled, as Core giving up.
+func TestRedirectHome_AHomeThatDoesNotReadIsAskedAgainOrCancelled(t *testing.T) {
+	t.Parallel()
+	c := newRPCell(t, "RDU", protocol.ClaimRoleConsume, "RDU-OUT", "")
+	rename := func(from, to string) {
+		_, err := c.db.Exec(`ALTER TABLE ` + from + ` RENAME TO ` + to)
+		testutil.MustNoErr(t, err, "rename "+from)
+	}
+	for _, reads := range []bool{true, false} {
+		uuid := fmt.Sprintf("rdu-%v", reads)
+		a := rdBin(c, "RDU-"+uuid, c.part, c.line.ID, 100)
+		o := rdLeg(c, uuid, []resolvedStep{vsPick(prNode(t, c.db, "RDU-STORE-"+uuid).Name), rlWait(c.line.Name, WaitKindStation), vsDrop(c.line.Name)},
+			map[int]int64{0: a.ID}, map[int64]string{a.ID: "_TRANSIT"})
+		calls := len(c.backend.ReleaseCalls())
+		rename("node_bin_types", "node_bin_types_hidden")
+		got, why := c.d.RedirectHome(o.ID, rdCause)
+		held := prReload(t, c.db, o.ID)
+		steps, at := redirectAt(held)
+		if got != RedirectHeld || at < 0 || steps[at].Redirect.Written || held.Status != StatusStaged || len(c.backend.ReleaseCalls()) != calls {
+			t.Fatalf("its home unread: %s (%s), status %s, plan %s; want it held at its wait, not written and not sent", got, why, held.Status, held.StepsJSON)
+		}
+		want := protocol.StatusInTransit
+		if !reads {
+			want = StatusCancelled
+			rdAge(t, c, o.ID, settleHandBackAfter, 0)
+			c.d.RedriveRedirects(o.ID)
+		}
+		rename("node_bin_types_hidden", "node_bin_types")
+		if reads {
+			c.d.RedriveRedirects(o.ID)
+		}
+		if got := prReload(t, c.db, o.ID); got.Status != want {
+			t.Errorf("its home reads %v: status %s, want %s", reads, got.Status, want)
+		}
 	}
 }

@@ -61,8 +61,8 @@ func TestBinDrainState_UnwiredCounterIsUnknownNotDrained(t *testing.T) {
 func TestBinDrainState_CounterEnabledButNoTagIsUnknown(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	// The checkbox is on, but there is no tag behind it. syncPrimaryPoint
-	// creates no reporting point in this state, so nothing polls.
+	// The checkbox is on, but there is no tag behind it, so nothing polls
+	// (counters.ListPolledLineCounters).
 	processID, nodeID, claimID := seedDrainStateProcess(t, db, "PLC-1", "", true)
 	bin := int64(1)
 	db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 0)

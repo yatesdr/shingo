@@ -106,7 +106,8 @@ func (r setDownRig) holds(t *testing.T) int {
 // down short at once, by a move from where it stands to where it was fetched
 // from, for any robot, and the station hears it; a failure waits for its robot
 // to read idle, then the sweep returns it; a cargo mismatch's failure leaves it
-// for a person; a bin another order holds is that order's, with no hold.
+// for a person; a bin another order holds is that order's, with no hold; one whose
+// home does not read is asked again, with none.
 func TestSetDownReturn_EachBinSetDownShortGoesHome(t *testing.T) {
 	t.Parallel()
 	t.Run("cancelled", func(t *testing.T) {
@@ -212,6 +213,21 @@ func TestSetDownReturn_EachBinSetDownShortGoesHome(t *testing.T) {
 		said("once its home is free", protocol.BinReturnHeld+","+protocol.BinReturnReturning)
 		if n := len(r.returns(t)); n != 1 {
 			t.Errorf("%d returns once its home is free, want one", n)
+		}
+	})
+	t.Run("its home not read, then read", func(t *testing.T) {
+		t.Parallel()
+		r := newSetDownRig(t)
+		withTableHidden(t, r.db, "node_bin_types", func() {
+			r.end(t, protocol.StatusCancelled, "")
+			r.eng.sweepStrandedBins()
+		})
+		if got, _ := binReturnNotices(t, r.db, r.order.EdgeUUID); len(r.returns(t))+r.holds(t)+len(got) != 0 {
+			t.Errorf("its home unread: %d returns, %d hold rows, notices %+v; want none", len(r.returns(t)), r.holds(t), got)
+		}
+		r.eng.sweepStrandedBins()
+		if n := len(r.returns(t)); n != 1 || r.holds(t) != 0 {
+			t.Errorf("%d returns and %d hold rows once its home reads, want one and none", n, r.holds(t))
 		}
 	})
 	t.Run("set down on its home already", func(t *testing.T) {

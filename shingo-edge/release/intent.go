@@ -45,6 +45,22 @@ type Intent struct {
 	// take puts the task back (orders.Manager.clearIntentForRejection).
 	TaskID  int64  `json:"task_id,omitempty"`
 	TaskWas string `json:"task_was,omitempty"`
+	// Took is the count this release wrote over at its seat, nil for one that
+	// wrote none. A release Core does not take puts it back (the same call).
+	Took *Took `json:"took,omitempty"`
+}
+
+// Took is a seat's count from before a release's own (store ReleaseCount): Bin,
+// at its generation Gen, held Count at Node when row LogID of era LogEra of the
+// station's log declared it Declared.
+type Took struct {
+	Node     string `json:"node"`
+	Bin      int64  `json:"bin"`
+	Gen      int64  `json:"gen"`
+	Count    int    `json:"count"`
+	Declared int    `json:"declared"`
+	LogEra   int64  `json:"log_era"`
+	LogID    int64  `json:"log_id"`
 }
 
 // Choices is the operator's disposition as data: what was chosen, never a
@@ -87,10 +103,10 @@ func Unsettled(raw string) bool {
 }
 
 // HandedBack is the sentence the Edge writes on orders.release_held when Core
-// hands back a release it held while it settled, with Core's reason: the
-// position's panel says it beside the RELEASE offered again.
+// hands back a release it held while it settled, with Core's reason: the tile
+// says it beside the RELEASE offered again.
 func HandedBack(coreDetail string) string {
-	return "Core handed the release back: " + coreDetail + ". Release again, or cancel."
+	return "RELEASE handed back: " + coreDetail
 }
 
 // StageEffect is what an OrderStaged report does to a leg's intent: a leg

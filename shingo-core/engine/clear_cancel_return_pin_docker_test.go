@@ -81,14 +81,20 @@ func TestClearCancelReturn_TheEmptyNeverReturnsToTheHomeWhileTheClearIsLive(t *t
 	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
 
 	grp, home, buffer, e := clearReturnFixture(t, db, "CCR")
-	if dest, why := eng.dispatcher.StoreInto(grp, e, nil); dest == nil || dest.ID != home.ID {
+	dest, why, err := eng.dispatcher.StoreInto(grp, e, nil)
+	testutil.MustNoErr(t, err, "StoreInto the group")
+	if dest == nil || dest.ID != home.ID {
 		t.Fatalf("control: no clear live, the group arm chose %v (%s), want the free home %s", dest, why, home.Name)
 	}
 	clearPartialChild(t, db, "CCR", home)
-	if dest, _ := eng.dispatcher.StoreInto(grp, e, nil); dest != nil && dest.ID == home.ID {
+	dest, _, err = eng.dispatcher.StoreInto(grp, e, nil)
+	testutil.MustNoErr(t, err, "StoreInto the group")
+	if dest != nil && dest.ID == home.ID {
 		t.Errorf("group arm: the empty returns to %s while the clear's partial is coming to it", home.Name)
 	}
-	if dest, why := eng.dispatcher.StoreInto(home, e, nil); dest == nil || dest.ID != buffer.ID {
+	dest, why, err = eng.dispatcher.StoreInto(home, e, nil)
+	testutil.MustNoErr(t, err, "StoreInto the home")
+	if dest == nil || dest.ID != buffer.ID {
 		t.Errorf("loader arm chose %v (%s), want the loader's buffer %s — never the home", dest, why, buffer.Name)
 	}
 }
@@ -139,7 +145,8 @@ func TestStoreIntoLoader_TheBuffersCarrierListAsItAnswers(t *testing.T) {
 				testutil.MustNoErr(t, db.CreateBin(e), "the empty")
 				e, err = db.GetBin(e.ID)
 				testutil.MustNoErr(t, err, "reload the empty")
-				dest, why := eng.dispatcher.StoreInto(home, e, nil)
+				dest, why, err := eng.dispatcher.StoreInto(home, e, nil)
+				testutil.MustNoErr(t, err, "StoreInto the home")
 				if got := dest != nil && dest.ID == buffer.ID; got != c.want[code] {
 					t.Errorf("a buffer that %v, empty %s: returns to it %v (%v, %q), want %v",
 						c.list, code, got, dest, why, c.want[code])

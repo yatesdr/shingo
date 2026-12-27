@@ -689,7 +689,7 @@ func TestPinBins_RecordCount(t *testing.T) {
 		h, db, sd, _ := setupBinForAction(t)
 		empty := pinEmptyBin(t, db, sd.LineNode.ID, "PIN-CC-EMPTY")
 		code, _, raw := pinBinPost(t, h, empty.ID, "record_count", map[string]any{"actual_uop": 5, "actor": "cc"})
-		want := fmt.Sprintf("{\"error\":\"cannot validate UOP capacity — bin %d has no payload\"}\n", empty.ID)
+		want := "{\"error\":\"cannot validate UOP capacity — bin PIN-CC-EMPTY has no payload\"}\n"
 		if code != http.StatusBadRequest || raw != want {
 			t.Errorf("refused = %d %q, want 400 %q", code, raw, want)
 		}

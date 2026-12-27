@@ -15,7 +15,9 @@ func (d *Doors) releasePoints(station string, req protocol.ReleasePointsRequest)
 	if station == "" {
 		return badRequest("release points: station_id is required")
 	}
-	return accepted(protocol.ReleasePointsResponse{
-		Points: d.engine.Dispatcher().ReleasePoints(station, req.OrderUUIDs),
-	})
+	points, err := d.engine.Dispatcher().ReleasePoints(station, req.OrderUUIDs)
+	if err != nil {
+		return asks.CouldNot("read what the robots do next", err)
+	}
+	return accepted(protocol.ReleasePointsResponse{Points: points})
 }

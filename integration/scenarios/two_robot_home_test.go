@@ -1522,13 +1522,13 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 	// door it posts to, with the body it posts (operator-util.js postAction), and
 	// the door's answer: its status and the sentence the board toasts ("ok" for an
 	// accept).
-	clearBin := func(saw edgeengine.BinSeen) (int, string) {
+	clearBin := func(saw edgeorders.SeenBin) (int, string) {
 		t.Helper()
 		var status int
 		var said string
 		mustNil(t, asked(func() error {
 			res, err := http.Post(fmt.Sprintf("%s/api/process-nodes/%d/clear-bin", r.page, home), "application/json",
-				strings.NewReader(fmt.Sprintf(`{"bin_id":%d,"epoch":%d}`, saw.BinID, saw.Epoch)))
+				strings.NewReader(fmt.Sprintf(`{"bin_id":%d,"epoch":%d}`, saw.ID, saw.Epoch)))
 			if err != nil {
 				return err
 			}

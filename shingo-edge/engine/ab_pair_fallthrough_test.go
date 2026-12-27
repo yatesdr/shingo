@@ -62,7 +62,7 @@ func (r *pairRig) consume(core, partner string, mode protocol.SwapMode, lit bool
 }
 
 func (r *pairRig) tick(delta int64) {
-	r.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: r.pid, StyleID: r.style, Delta: delta})
+	countStrokes(r.eng, CounterDeltaEvent{ProcessID: r.pid, StyleID: r.style, Delta: delta})
 }
 
 func (r *pairRig) left(nodeID int64) int {

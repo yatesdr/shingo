@@ -12,11 +12,10 @@ import (
 	"shingocore/plantspec"
 )
 
-// The process has to say it counts. `processes` carries counter_plc_name,
-// counter_tag_name and counter_enabled, which drainOf gates on,
-// beside the reporting_points row the poller reads. The tie from a reporting
-// point to a process runs through the style: plantspec.ReportingPoint.Style
-// names a style, plantspec.Style.Process its process (seedEdgeDB's styleProc).
+// The process has to count: a production counter's line_counters row, and
+// counter_enabled on the process. The tie from the spec's reporting point to a
+// process runs through the style: plantspec.ReportingPoint.Style names a style,
+// plantspec.Style.Process its process (seedEdgeDB's styleProc).
 
 // loadFixture returns a fresh copy of the seed fixture for a test that mutates it.
 func loadFixture(t *testing.T) *plantspec.Plant {
@@ -39,14 +38,13 @@ func freshEdgeDB(t *testing.T) *sql.DB {
 	return db
 }
 
-// TestSeedEdge_ProcessDeclaresItsCounter: after a seed, a process that owns a
-// reporting point says so in its own three columns, and one that owns none is
-// left alone.
+// TestSeedEdge_ProcessDeclaresItsCounter: after a seed, a process the spec gives
+// a reporting point has one production counter on its PLC and tag, unread, under
+// a number of its own, and counts; one it gives none is left alone.
 //
-// Scar: the seeder once wrote the reporting_points row and left the process's
-// counter columns at their defaults, so the demo counted while every process
-// declared no counter, and drainOf answered DrainUnknown
-// plant-wide.
+// Scar: the seeder once wrote the poll's row and left the process's own counter
+// columns at their defaults, so the demo counted while every process declared
+// no counter, and drainOf answered DrainUnknown plant-wide.
 func TestSeedEdge_ProcessDeclaresItsCounter(t *testing.T) {
 	db, _, plant := openSeededEdge(t)
 
@@ -68,40 +66,44 @@ func TestSeedEdge_ProcessDeclaresItsCounter(t *testing.T) {
 		t.Fatal("fixture has no reporting points; this test would assert nothing")
 	}
 
-	rows, err := db.Query(`SELECT name, counter_plc_name, counter_tag_name, counter_enabled FROM processes`)
+	rows, err := db.Query(`SELECT p.name, COALESCE(c.plc_name, ''), COALESCE(c.tag_name, ''), p.counter_enabled, COALESCE(c.point, 0),
+		c.last_poll_at IS NOT NULL FROM processes p LEFT JOIN line_counters c ON c.process_id = p.id AND c.point IS NOT NULL`)
 	testutil.MustNoErr(t, err, "query processes")
 	defer rows.Close()
-	seen := map[string]bool{}
+	seen, points := map[string]bool{}, map[int]string{}
 	for rows.Next() {
 		var name, plc, tag string
-		var enabled int
-		testutil.MustNoErr(t, rows.Scan(&name, &plc, &tag, &enabled), "scan")
+		var enabled, point int
+		var read bool
+		testutil.MustNoErr(t, rows.Scan(&name, &plc, &tag, &enabled, &point, &read), "scan")
 		w, owns := want[name]
 		if !owns {
 			if plc != "" || tag != "" || enabled != 0 {
-				t.Errorf("process %s owns no reporting point but declares a counter "+
+				t.Errorf("the spec gives process %s no reporting point, and it has a counter "+
 					"(%q/%q enabled=%d) — the seeder must not invent one", name, plc, tag, enabled)
 			}
 			continue
 		}
 		seen[name] = true
-		if plc != w[0] || tag != w[1] || enabled != 1 {
-			t.Errorf("process %s: counter = %q/%q enabled=%d, want %q/%q enabled=1. The "+
-				"reporting point polls this counter, so drainOf — which reads "+
-				"these columns and not the point — answers DrainUnknown until they agree.",
-				name, plc, tag, enabled, w[0], w[1])
+		if plc != w[0] || tag != w[1] || enabled != 1 || read {
+			t.Errorf("process %s: counter = %q/%q enabled=%d read=%t, want %q/%q enabled=1, unread: the poll reads this row, and seeds at its first read",
+				name, plc, tag, enabled, read, w[0], w[1])
 		}
+		if other, taken := points[point]; taken || point == 0 {
+			t.Errorf("process %s's counter is number %d, as %q's is: the station's log knows a counter by it", name, point, other)
+		}
+		points[point] = name
 	}
 	testutil.MustNoErr(t, rows.Err(), "rows")
 	for proc := range want {
 		if !seen[proc] {
-			t.Errorf("process %s owns a reporting point but no row came back for it", proc)
+			t.Errorf("the spec gives process %s a reporting point, and no row came back for it", proc)
 		}
 	}
 }
 
 // TestSeedEdge_TwoCountersOnOneProcess_FailsByName: one process, one counter.
-// Two different ones is a plant the seeder cannot honour in three columns, and
+// Two different ones is a plant the seeder cannot honour, and
 // picking either silently would make the process declare a counter it does not
 // have.
 func TestSeedEdge_TwoCountersOnOneProcess_FailsByName(t *testing.T) {

@@ -74,7 +74,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 1,
+        "node": "SMN_B1",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -157,7 +163,15 @@
           "created_at": "<ts>",
           "fault_line": ""
         }
-      ]
+      ],
+      "seen": {
+        "node_id": 2,
+        "node": "SMN_B2",
+        "bin_id": null,
+        "orders": [
+          1
+        ]
+      }
     }
   ],
   "cell_version": "<version>",

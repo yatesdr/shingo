@@ -727,7 +727,7 @@ func cancelledCoreAway(build func(h *relHarness)) func(h *relHarness) {
 			p.expires = clock.Now().Add(-time.Second)
 		}
 		h.eng.asks.mu.Unlock()
-		if h.eng.actOut(func(*pendingAsk) bool { return true }) {
+		if h.eng.asks.actOut(func(*pendingAsk) bool { return true }) {
 			h.t.Fatal("fixture: an act is still out")
 		}
 		h.extra = nil

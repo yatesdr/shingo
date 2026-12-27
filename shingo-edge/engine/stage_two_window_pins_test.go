@@ -242,16 +242,16 @@ func TestStageTwoPin_G4_RequestsAtAStageTwoWindow(t *testing.T) {
 	pair := stageTwoMode('c')
 	r := newStageTwoRig(t, pair)
 	before := r.asks.asks.Load()
-	if _, err := r.eng.RequestEmptyBin(r.nodes[s2W1], ""); err == nil {
+	if _, err := r.eng.RequestEmptyBin(r.nodes[s2W1], "", nil); err == nil {
 		t.Error("RequestEmptyBin at a stage-2 window succeeded; want it refused")
 	}
-	if o, err := r.eng.RequestFullBin(r.nodes[s2W1], s2Part); err == nil {
+	if o, err := r.eng.RequestFullBin(r.nodes[s2W1], s2Part, nil); err == nil {
 		t.Errorf("RequestFullBin at a stage-2 window = %+v; want it refused", o)
 	}
 	stillConsume := pair.Stage2()
 	stillConsume.Role = string(protocol.ClaimRoleConsume)
 	r.eng.SetCoreLoaders([]protocol.LoaderInfo{stillConsume, pair.Stage1()})
-	if o, err := r.eng.RequestFullBin(r.nodes[s2W1], s2Part); err == nil || !strings.Contains(err.Error(), "stage 2") {
+	if o, err := r.eng.RequestFullBin(r.nodes[s2W1], s2Part, nil); err == nil || !strings.Contains(err.Error(), "stage 2") {
 		t.Errorf("RequestFullBin at a consume stage 2 = %+v, %v; want the stage-2 refusal", o, err)
 	}
 	if n := r.asks.asks.Load() - before; n != 0 {

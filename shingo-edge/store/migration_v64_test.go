@@ -4,11 +4,11 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"shingo/protocol/testutil"
-	"shingoedge/store/processes"
 )
 
 // v64History is every table v64 keeps on purpose: no statement of the sweep
@@ -204,10 +204,8 @@ func TestV64_TheSweepLeavesNoOrphanAndNoHistoryMoves(t *testing.T) {
 			t.Errorf("%s: %d, want %d", c.what, got, c.want)
 		}
 	}
-	procs, err := processes.List(db.DB)
-	testutil.MustNoErr(t, err, "")
-	if len(procs) != 1 || procs[0].ID != 2 {
-		t.Errorf("the process list after v64 is %v, want only the live process", procs)
+	if live := queryLines(t, db.DB, `SELECT id FROM processes WHERE deleted_at IS NULL`); !slices.Equal(live, []string{"2"}) {
+		t.Errorf("the live processes after v64 are %q, want 2 alone", live)
 	}
 }
 

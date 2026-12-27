@@ -525,9 +525,7 @@ func TestSequentialChangeover_AnEvacuateIsNotHeld(t *testing.T) {
 // ride one carrier; the front keeps its bin and its parts.
 func (h *relHarness) emptyOnBack() {
 	h.t.Helper()
-	_, err := h.db.DB.Exec(`UPDATE processes SET counter_plc_name='SYN-PLC', counter_tag_name='SYN-CNT', counter_enabled=1 WHERE id=?`,
-		h.processID)
-	testutil.MustNoErr(h.t, err, "wire the counter")
+	testutil.MustNoErr(h.t, h.db.SetProcessCounter(h.processID, "SYN-PLC", "SYN-CNT", true, "", false), "wire the counter")
 	h.countAt(h.partnerID, 0)
 	h.eng.SetPayloadBinTypes([]protocol.PayloadBinTypeInfo{{PayloadCode: fxPart, BinTypeCode: "SYN-BIN"},
 		{PayloadCode: fxPartNext, BinTypeCode: "SYN-BIN"}})

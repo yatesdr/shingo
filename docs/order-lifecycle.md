@@ -109,7 +109,7 @@ derived, not hand-maintained): **confirmed, failed, cancelled, skipped**.
 | `acknowledged` | Edge-only (in practice) | no | defensive `Acknowledge` arm — never fires (`MapState` doesn't return it) | `ReplyAck` (Core's intake ACK, before the acquire) | yes (`order.ack`) | HMI: **"ACKNOWLEDGED"** — its own step, NOT "IN TRANSIT" |
 | `in_transit` | shared | no | `MarkInTransit`, `Release`, `MarkFaultedRecovered` | `ReplyWaybill` (waybill + ETA) + `ApplyCoreStatus` | yes (waybill + `order.update`) | "IN TRANSIT" + ETA pill |
 | `staged` | shared | no | `MarkStaged` | `ReplyStaged` (`order.staged` envelope) | yes (`order.staged`) | Release button + expiry countdown |
-| `delivered` | shared | no | `MarkDelivered` | `HandleDelivered` (`order.delivered` w/ the bin id) | yes (`order.delivered`) | Confirm button; HMI "DELIVERED" |
+| `delivered` | shared | no | `MarkDelivered` | Core's word (`order.update`); `HandleDeliveredNotice` keeps the bin id and where it rests (`order.delivered`) | yes (`order.delivered`) | Confirm button; HMI "DELIVERED" |
 | `confirmed` | shared | **yes** | `ConfirmReceipt`, `CompleteCompound` | operator confirm (`ConfirmDelivery`), or `ApplyCoreStatus` force (Core-side confirm) | yes (receipt Edge→Core) | disappears (done) |
 | `faulted` | shared | no | `MarkFaulted` (RDS FAILED, grace period) | **`ApplyCoreStatus`** (live push + snapshot) | yes (`order.update` + snapshot) | amber left-edge border on the orders list |
 | `failed` | shared | **yes** | `Fail` | `ReplyError` (`order.error`) | yes (`order.error`) | stays visible (retry/ack) |
@@ -236,18 +236,22 @@ Notes on the Core machine:
   across its issue, its apply and its one acquire (`dispatch/door.go`), and a
   periodic pass never acquires a half-applied row; the home clear's re-run
   takes the same lock (`RerunClearsFor`). A door whose row is whole at its
-  INSERT holds no lock: a bin move and a Core ask
-  take their one acquire through `AcquireOne`, and a carried-bin recovery, its
-  robot pinned in the row, dispatches in its own call. A door whose decision is
+  INSERT holds no lock to issue it: a Core ask takes the lock for its one
+  acquire (`AcquireStanding`, a resumed parent's too), a bin move acquires through the scanner's
+  `AcquireOne`, and a carried-bin recovery, its robot pinned in the row,
+  dispatches in its own call. A door whose decision is
   already a wait (dropoff gate, finder wait, unresolved group) parks the order
   itself (`ParkAndTell`). The station is not told `queued` for an order that
   never waited; a park sends one `order.update` `queued` with the reason, and a
   door asks for no scan pass of its own.
 - **Coming back.** What waited on `shingo.orders` while Core was away is read
   before a robot is sent for any of it: a request's cancel may be behind it. An
-  order born then stays `pending`, and the pass Core asks for after the last
-  waiting message sends it (`messaging.Client.CatchingUp`,
-  `Scanner.HoldWhile`), or the 60 s sweep if the broker went away meanwhile.
+  order born then, or whose dig ends then, stays `pending`, and the pass Core
+  asks for after the last waiting message sends it (`messaging.Client.CatchingUp`,
+  `Scanner.HoldWhile`), or the 60 s sweep if the broker went away meanwhile. A
+  home's clear read then is recorded and chooses no arm: that pass sends a pull
+  that waits for its empty, and the clears' re-run, made then too
+  (`Engine.caughtUp`), chooses for the rest.
   The hold ends after 30 s at most. One message alone waits for nothing.
 
 ---

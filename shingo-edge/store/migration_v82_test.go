@@ -45,7 +45,7 @@ func TestV82_EveryStationCounterStays(t *testing.T) {
 	}
 	at(82)
 	stays("after v82", "0", "0")
-	if missing, differs := schema.Compare(v73Cut(schema.ParseShape(schema.Baseline), "line_counters"),
+	if missing, differs := schema.Compare(v73Shape(t, bornAt(t, 82), "line_counters"),
 		v73Shape(t, path, "line_counters")); len(missing)+len(differs) > 0 {
 		t.Errorf("v82 does not reach a born database's line_counters: missing %q, differs %q", missing, differs)
 	}

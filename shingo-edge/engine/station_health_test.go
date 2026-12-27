@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/plc"
 	"shingoedge/store/counters"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // healthStation is a pair rig with one consume position counted at a station.
@@ -23,22 +25,25 @@ func healthStation(t *testing.T) (*pairRig, int64, int64) {
 
 func (r *pairRig) prodStroke(n int) {
 	for i := 0; i < n; i++ {
-		r.eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{ProcessID: r.pid, StyleID: r.style, Delta: 1}})
+		countStrokes(r.eng, CounterDeltaEvent{ProcessID: r.pid, StyleID: r.style, Delta: 1})
 	}
 }
 
-// stationClick counts n clicks at the station as the poll does (countLineRead).
-func (r *pairRig) stationClick(lc int64, n int) {
+// stationClick counts n clicks at the station as the poll does (countRead).
+func (r *pairRig) stationClick(lc int64, n int) { r.stationClickAt(lc, n, time.Now()) }
+
+// stationClickAt is stationClick read at at.
+func (r *pairRig) stationClickAt(lc int64, n int, at time.Time) {
 	row, err := r.db.GetLineCounter(lc)
 	testutil.MustNoErr(r.t, err, "the station counter")
-	r.eng.countLineRead(plc.CountedLineRead{CounterID: lc, ProcessID: r.pid, Delta: int64(n), DeepestRunOut: row.DeepestRunOut,
-		ID: plc.TickIdentity{StyleID: r.style, Kind: plc.TickToday}, At: time.Now(),
-		Write: func(counters.DBTX) (bool, error) { return true, nil }})
+	r.eng.countRead(plc.CountedRead{CounterID: lc, ProcessID: r.pid, Delta: int64(n), DeepestRunOut: row.DeepestRunOut,
+		ID: plc.TickIdentity{StyleID: r.style, Kind: plc.TickToday}, At: at,
+		Write: func(counters.DBTX, stationlog.Ref) (bool, error) { return true, nil }})
 }
 
 // TestHealth_QuietThroughARunOut: a cart's run-out (the line produces from the
 // parts already in it while the station waits for the next cart) is not a
-// stop; a stop deeper than the deepest run-out seen is, and never while a
+// stop; a stop deeper than its deepest recent run-out is, and never while a
 // changeover is open.
 func TestHealth_QuietThroughARunOut(t *testing.T) {
 	t.Parallel()
@@ -54,7 +59,7 @@ func TestHealth_QuietThroughARunOut(t *testing.T) {
 	r.stationClick(lc, 1) // the next cart: the deepest run-out is 17 (the last stroke after a click, and 16)
 	r.prodStroke(25)
 	it, ok := healthKinds(t, r.eng, r.pid)[stationKindStopped]
-	if !ok || !strings.Contains(it.Detail, "25 strokes") || !strings.Contains(it.Detail, "deepest run-out seen is 17") {
+	if !ok || !strings.Contains(it.Detail, "25 strokes") || !strings.Contains(it.Detail, "deepest recent run-out is 17") {
 		t.Fatalf("after 25 strokes with no click: %+v, want stopped", it)
 	}
 	other, err := r.db.CreateStyle("PAIR-ALT", "", r.pid)
@@ -115,7 +120,7 @@ func TestHealth_UnreadableTagNamed(t *testing.T) {
 		t.Error("unreadable outlived a good read")
 	}
 	// A two-tag counter's second tag failing alone is its own line, naming it.
-	testutil.MustNoErr(t, r.db.RepointLineCounter(lc, c.Label, c.TagName, "STATION_RH", false, false), "second tag")
+	testutil.MustNoErr(t, r.db.RepointLineCounter(lc, c.Label, c.PLCName, c.TagName, "STATION_RH", false, false), "second tag")
 	r.eng.Events.Emit(Event{Type: EventCounterReadError, Payload: CounterReadErrorEvent{PLCName: c.PLCName, TagName: "STATION_RH",
 		Error: "tag not found"}})
 	it, ok = healthKinds(t, r.eng, r.pid)[counterKindUnreadable]
@@ -160,12 +165,12 @@ func TestHealth_ANewCounterCountsFromItsCreation(t *testing.T) {
 	eng.wireEventHandlers()
 	prod := func(n int) {
 		for i := 0; i < n; i++ {
-			eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{ProcessID: pid, StyleID: style, Delta: 1}})
+			countStrokes(eng, CounterDeltaEvent{ProcessID: pid, StyleID: style, Delta: 1})
 		}
 	}
 	prod(100)
 	node := bindNode(t, eng, pid, style, "NEW-1", "consume", "simple", "")
-	lc, err := eng.CreateStationCounter(pid, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	lc, err := eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "station counter")
 	testutil.MustNoErr(t, eng.SetCountedAt(node, &lc.ID), "bind")
 	if it, ok := healthKinds(t, eng, pid)[stationKindStopped]; ok {
@@ -247,19 +252,23 @@ func TestHealth_PairWarningNamesTheStyleThatPairsIt(t *testing.T) {
 	}
 }
 
-// polledStation is a startedRig whose position is counted at a station counter,
-// both read by the poll: line counts n parts on the production counter, click n
-// clicks at the station, and card is the station's.
+// polledStation is a startedRig whose position is counted at a station counter
+// on PLC on, both read by a poll pass: line counts n parts on the production
+// counter (on "plc") and click n clicks at the station.
 type polledStation struct {
 	*startedRig
-	lc     int64
-	clicks float64
+	plcName string
+	lc      int64
+	clicks  float64
 }
 
-func newPolledStation(t *testing.T) *polledStation {
+func newPolledStation(t *testing.T, on string) *polledStation {
 	t.Helper()
-	p := &polledStation{startedRig: newStartedRig(t), clicks: 10}
-	p.lc = stationCounter(t, p.db, p.pid, p.node)
+	p := &polledStation{startedRig: newStartedRig(t), plcName: on, clicks: 10}
+	id, err := p.db.CreateLineCounter(p.pid, "load station", on, "MES_Cell.Station_Counter_01", "")
+	testutil.MustNoErr(t, err, "station counter")
+	p.lc = id
+	testutil.MustNoErr(t, p.db.SetNodeLineCounter(p.node, &id), "bind")
 	p.click(0)
 	return p
 }
@@ -268,20 +277,31 @@ func (p *polledStation) line(n int) {
 	p.t.Helper()
 	p.counter += float64(n)
 	p.eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.Prod_Counter_01", p.counter)
-	p.pass(func() bool {
-		rp, err := p.db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
-		return err == nil && float64(rp.LastCount) == p.counter
-	})
+	p.eng.plcMgr.PollPassForTest()
+	if c := production(p.t, p.db, p.pid); float64(c.LastCount) != p.counter {
+		p.t.Fatalf("the production counter after a pass: %+v, want it at %v", c, p.counter)
+	}
 }
 
 func (p *polledStation) click(n int) {
 	p.t.Helper()
 	p.clicks += float64(n)
-	p.eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.Station_Counter_01", p.clicks)
-	p.pass(func() bool {
-		lc, err := p.db.GetLineCounter(p.lc)
-		return err == nil && lc.LastPollAt != nil && float64(lc.LastCount) == p.clicks
-	})
+	p.eng.plcMgr.SetTagValueForTest(p.plcName, "MES_Cell.Station_Counter_01", p.clicks)
+	p.eng.plcMgr.PollPassForTest()
+	if lc, err := p.db.GetLineCounter(p.lc); err != nil || lc.LastPollAt == nil || float64(lc.LastCount) != p.clicks {
+		p.t.Fatalf("the station counter after a pass: %+v (%v), want it at %v", lc, err, p.clicks)
+	}
+}
+
+// out makes tag on plcName unreadable, seen by a pass: the next line or click
+// there ends it.
+func (p *polledStation) out(plcName, tag string) {
+	p.t.Helper()
+	p.eng.plcMgr.SetTagValueForTest(plcName, tag, "unread")
+	p.eng.plcMgr.PollPassForTest()
+	if _, _, bad := p.eng.stationHealth.unreadable(plcName, tag); !bad {
+		p.t.Fatalf("%s/%s reads after a value that is no number", plcName, tag)
+	}
 }
 
 // restart stops the station and starts it, both counters where they stood.
@@ -307,7 +327,7 @@ func (p *polledStation) wantStopped(when string, want bool) {
 // station has had is not a stop, before a restart and after it; one deeper is.
 func TestHealth_TheDeepestRunOutOutlastsARestart(t *testing.T) {
 	t.Parallel()
-	p := newPolledStation(t)
+	p := newPolledStation(t, "plc")
 	p.click(1)
 	p.line(30)
 	p.click(1)
@@ -325,7 +345,7 @@ func TestHealth_TheDeepestRunOutOutlastsARestart(t *testing.T) {
 // strokes since the start ends a run-out of at least that many.
 func TestHealth_TheFirstRunOutSinceAStartIsLearnt(t *testing.T) {
 	t.Parallel()
-	p := newPolledStation(t)
+	p := newPolledStation(t, "plc")
 	p.line(30)
 	p.click(1)
 	p.line(25)
@@ -337,15 +357,100 @@ func TestHealth_TheFirstRunOutSinceAStartIsLearnt(t *testing.T) {
 // stored as one, their strokes would hide every shorter stop from then on.
 func TestHealth_ACatchUpEndsNoRunOut(t *testing.T) {
 	t.Parallel()
-	p := newPolledStation(t)
+	p := newPolledStation(t, "plc")
 	p.click(1)
-	p.eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.Station_Counter_01", "unread")
-	p.pass(func() bool { // the station is read after the line: its next clicks could be there first
-		_, _, bad := p.eng.stationHealth.unreadable("plc", "MES_Cell.Station_Counter_01")
-		return bad
-	})
+	p.out("plc", "MES_Cell.Station_Counter_01") // the station is read after the line: its next clicks could be there first
 	p.line(50)
 	p.click(50)
 	p.line(25)
 	p.wantStopped("25 strokes after 50 whose clicks came together", true)
+}
+
+// TestHealth_TheStopLearnsOnlyFromStrokesItMayJudge: a station whose run-out is
+// 30 parts deep reads as stopped past 30 strokes with no click, and no strokes
+// the station was not there to answer move that: strokes made while either
+// counter's PLC could not be read, under a style that does not use the
+// station, or with a changeover open. Nor do they read as a stop themselves.
+func TestHealth_TheStopLearnsOnlyFromStrokesItMayJudge(t *testing.T) {
+	t.Parallel()
+	const prod, station = "MES_Cell.Prod_Counter_01", "MES_Cell.Station_Counter_01"
+	for name, unjudged := range map[string]func(p *polledStation){
+		"the station's PLC drops out and comes back where it stood": func(p *polledStation) {
+			p.out("plc-2", station)
+			p.line(500)
+			p.wantStopped("500 strokes while it cannot be read", false)
+			p.click(0)
+		},
+		"the station's PLC drops out and comes back with its clicks": func(p *polledStation) {
+			p.out("plc-2", station)
+			p.line(50)
+			p.click(50)
+		},
+		"the production counter's PLC drops out and comes back": func(p *polledStation) {
+			p.out("plc", prod)
+			p.click(60)
+			p.line(60)
+		},
+		"a style that does not use the station runs": func(p *polledStation) {
+			_, err := p.db.Exec(`DELETE FROM style_node_claims WHERE style_id = ?`, p.b)
+			testutil.MustNoErr(p.t, err, "B does not use the position")
+			testutil.MustNoErr(p.t, p.eng.SetProcessActiveStyle(p.pid, &p.b), "B runs")
+			p.line(200)
+			testutil.MustNoErr(p.t, p.eng.SetProcessActiveStyle(p.pid, &p.a), "A runs again")
+		},
+		"a changeover is open": func(p *polledStation) {
+			id, err := p.eng.changeoverService.Create(p.pid, &p.a, p.b, "test", "", nil, nil, nil)
+			testutil.MustNoErr(p.t, err, "a START")
+			p.line(80)
+			testutil.MustNoErr(p.t, p.db.UpdateProcessChangeoverState(id, domain.ChangeoverCancelled), "cancelled")
+			testutil.MustNoErr(p.t, p.db.SetTargetStyle(p.pid, nil), "no target")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newPolledStation(t, "plc-2")
+			p.click(1)
+			p.line(30)
+			p.click(1)
+			unjudged(p)
+			p.wantStopped("after strokes it may not judge", false)
+			p.click(1)
+			p.line(28)
+			p.wantStopped("28 strokes, its run-outs 30 deep", false)
+			p.line(5)
+			p.wantStopped("33 strokes, its run-outs 30 deep", true)
+			if lc, err := p.db.GetLineCounter(p.lc); err != nil || lc.DeepestRunOut != 30 {
+				t.Errorf("the deepest run-out kept is %d (%v), want 30", lc.DeepestRunOut, err)
+			}
+		})
+	}
+}
+
+// TestHealth_AStopIsForgottenWithItsDays: a stop that ends in a click reads as
+// a run-out until a day the station clicked in has passed without one as deep:
+// shorter stops show again then, and an idle week forgets nothing.
+func TestHealth_AStopIsForgottenWithItsDays(t *testing.T) {
+	t.Parallel()
+	r, _, lc := healthStation(t)
+	at := time.Now()
+	r.stationClickAt(lc, 1, at)
+	r.prodStroke(60)
+	r.stationClickAt(lc, 1, at.Add(time.Hour)) // the stop's end
+	at = at.Add(7 * 24 * time.Hour)
+	r.stationClickAt(lc, 1, at)
+	r.prodStroke(5)
+	r.stationClickAt(lc, 1, at.Add(time.Hour))
+	r.prodStroke(25)
+	if it, ok := healthKinds(t, r.eng, r.pid)[stationKindStopped]; ok {
+		t.Errorf("a day after the stop, the first it clicked in since: %+v, want the 60 still judged by", it)
+	}
+	at = at.Add(25 * time.Hour)
+	r.stationClickAt(lc, 1, at)
+	r.prodStroke(5)
+	r.stationClickAt(lc, 1, at.Add(time.Hour))
+	r.prodStroke(26)
+	it, ok := healthKinds(t, r.eng, r.pid)[stationKindStopped]
+	if !ok || !strings.Contains(it.Detail, "26 strokes") || !strings.Contains(it.Detail, "is 25") {
+		t.Errorf("two days after the stop, 26 strokes with no click: %+v, want stopped, the deepest run-out 25", it)
+	}
 }

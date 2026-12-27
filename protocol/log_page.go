@@ -81,19 +81,26 @@ type LogRow struct {
 // log in era Era, in id order. Each element of Rows is one LogRow's JSON,
 // kept raw so that Core sets a row it cannot decode aside with the bytes it
 // received and applies the rest; Core keys each row by its place in the page.
+// Acts, on a page that carries an act's row, is the list of the acts that wait,
+// read after the page's rows: no act of the page should run before Core has it.
+// Absent on any other page. Additive: an older Core ignores it.
 type LogPage struct {
 	Era   int64             `json:"era"`
 	First int64             `json:"first"`
 	Rows  []json.RawMessage `json:"rows"`
+	Acts  *LogActs          `json:"acts,omitempty"`
 }
 
 // LogHead is the log on the heartbeat (EdgeHeartbeat.Log): the era the Edge
 // writes in, its head (the highest id written in it, 0 for none), and the id
-// and mark of every start row it holds in that era.
+// and mark of every start row it holds in that era. Acts is the list of the
+// person's acts that wait for Core's answer, read after the head; absent from a
+// station that cannot say, and from an older one.
 type LogHead struct {
 	Era    int64      `json:"era"`
 	Head   int64      `json:"head"`
 	Starts []LogStart `json:"starts,omitempty"`
+	Acts   *LogActs   `json:"acts,omitempty"`
 }
 
 // LogStart is one start row a heartbeat names: its id and its mark.

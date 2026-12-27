@@ -25,7 +25,7 @@ func TestReadinessGate_PassesThePLCsOverrunSwitch(t *testing.T) {
 	testutil.MustNoErr(t, err, "open")
 	t.Cleanup(func() { db.Close() })
 
-	procID, err := db.CreateProcess("OVERRUN-PROC", "", "", "", false)
+	procID, err := db.CreateProcess("OVERRUN-PROC", "", "PRESS-1", "PRESS-1_COUNTER", true)
 	testutil.MustNoErr(t, err, "process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{
 		ProcessID: procID, CoreNodeName: "ALN_005", Code: "A05", Name: "ALN_005", Sequence: 1, Enabled: true,
@@ -49,8 +49,6 @@ func TestReadinessGate_PassesThePLCsOverrunSwitch(t *testing.T) {
 	testutil.MustNoErr(t, err, "runtime")
 	bin := int64(39)
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bin, 20), "full seat")
-	_, err = db.CreateReportingPoint("PRESS-1", "PRESS-1_COUNTER", styleID)
-	testutil.MustNoErr(t, err, "reporting point")
 
 	var asked string
 	overrunOn := map[string]bool{}

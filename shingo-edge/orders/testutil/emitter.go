@@ -26,7 +26,7 @@ func (NoOpOrderEmitter) EmitOrderStatusChanged(orderID int64, orderUUID string, 
 func (NoOpOrderEmitter) EmitOrderCompleted(orderID int64, orderUUID string, orderType protocol.OrderType, payloadID, processNodeID *int64, cancelBy string) {
 }
 
-func (NoOpOrderEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, binDestNode, deliveryNode string, fromNotice bool) {
+func (NoOpOrderEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, restsAt *string, deliveryNode string) {
 }
 
 func (NoOpOrderEmitter) EmitOrderDeliveredFallback(binID int64, deliveryNode string) {

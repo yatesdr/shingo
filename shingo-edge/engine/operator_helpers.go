@@ -28,9 +28,10 @@ func loadActiveNode(db *store.DB, nodeID int64) (*processes.Node, *processes.Run
 // returns the claim synthesized from that loader, so the operator load, clear
 // and request paths treat the node as a loader with no stored style claim. The
 // synthetic claim has ID 0; a caller that persists active_claim_id must guard
-// on it. A stored claim at a node Core's loader set names is not read; a node
-// whose Core loader is gone stops being a loader, and LOAD, CLEAR and the
-// loader requests refuse with "no active claim" (requireLoaderClaim).
+// on it. A stored claim at a node Core's loader set names is not read here (the
+// counter tick reads it: claims.Resolve); a node whose Core loader is gone stops
+// being a loader, and LOAD, CLEAR and the loader requests refuse with "no active
+// claim" (requireLoaderClaim).
 func (e *Engine) loadActiveNode(nodeID int64) (*processes.Node, *processes.RuntimeState, *processes.NodeClaim, error) {
 	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil {

@@ -148,14 +148,22 @@ func (h *Handlers) apiRestartKeeper(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiSendBack is SEND BACK on a tote press: {id} is the press's core position's
-// process node, as every process-node route is keyed (engine.SendBack).
+// process node, as every process-node route is keyed (engine.SendBack). The body
+// carries the cart its line drew on the outside.
 func (h *Handlers) apiSendBack(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid node id")
 		return
 	}
-	result, err := h.orchestration.SendBack(id)
+	var body binSeen
+	_ = json.NewDecoder(r.Body).Decode(&body) // no body at all is an old page's
+	seen, err := body.drawn()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	result, err := h.orchestration.SendBack(id, seen)
 	if err != nil {
 		writeRefusal(w, http.StatusBadRequest, err)
 		return

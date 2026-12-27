@@ -74,7 +74,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 1,
+        "node": "SMN_H01",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -120,7 +126,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 2,
+        "node": "SMN_H02",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -203,7 +215,15 @@
           "created_at": "<ts>",
           "fault_line": ""
         }
-      ]
+      ],
+      "seen": {
+        "node_id": 3,
+        "node": "SMN_H03",
+        "bin_id": null,
+        "orders": [
+          1
+        ]
+      }
     },
     {
       "node": {
@@ -249,7 +269,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 4,
+        "node": "SMN_H04",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -295,7 +321,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 5,
+        "node": "SMN_H05",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -341,7 +373,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 6,
+        "node": "SMN_H06",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -387,7 +425,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 7,
+        "node": "SMN_H07",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -433,7 +477,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 8,
+        "node": "SMN_H08",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -479,7 +529,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 9,
+        "node": "SMN_H09",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -525,7 +581,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 10,
+        "node": "SMN_H10",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -571,7 +633,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 11,
+        "node": "SMN_H11",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -617,7 +685,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 12,
+        "node": "SMN_H12",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -663,7 +737,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 13,
+        "node": "SMN_H13",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -709,7 +789,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 14,
+        "node": "SMN_H14",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -755,7 +841,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 15,
+        "node": "SMN_H15",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -801,7 +893,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 16,
+        "node": "SMN_H16",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -847,7 +945,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 17,
+        "node": "SMN_H17",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -893,7 +997,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 18,
+        "node": "SMN_H18",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -939,7 +1049,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 19,
+        "node": "SMN_H19",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -985,7 +1101,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 20,
+        "node": "SMN_H20",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -1031,7 +1153,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 21,
+        "node": "SMN_H21",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -1077,7 +1205,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 22,
+        "node": "SMN_H22",
+        "bin_id": null,
+        "orders": []
+      }
     }
   ],
   "cell_version": "<version>",

@@ -2,7 +2,6 @@ package orders
 
 import (
 	"log"
-	"strings"
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
@@ -15,30 +14,11 @@ import (
 // keeper_hold.go — what an order's end holds at its position: the keeper the
 // order was for (Manager.KeeperOf), by who or what ended it. A person's cancel
 // holds it until a person restarts it. A failure, a skipped keep-staged refill
-// and Core's own cancel hold it for a retry (domain.KeeperRetry); Core giving
-// up on an order that waited holds it idle. Core's word on who cancelled
-// (order.cancelled, settleCancelHold) then moves a retry its cancel wrote to a
-// person's hold, or ends it. An order that no longer serves its position (its
+// and Core's own cancel hold it for a retry (domain.KeeperRetry). Core's word on
+// who cancelled (order.cancelled, settleCancelHold) then moves a retry its cancel
+// wrote to a person's hold, or ends it. An order that no longer serves its position (its
 // departed stamp, or Core's changeover act sending it home) holds nothing. The
 // Edge's own cancels hold nothing here.
-
-// coreCancelHold is the hold a cancel Core sends, unasked, writes at the
-// order's position: idle when Core gave up on an order that waited too long
-// (its reason opens protocol.CancelReasonAbandonedPrefix), a retry for any
-// other, which Core's word on who cancelled may settle (settleCancelHold). The
-// words are the board's.
-//
-// AN ABANDONED SWAP ARRIVES AS TWO CANCELS. Core cancels the leg that waited
-// ("abandoned: ...") and then, in the same call stack, its partner, which is
-// a retry by its words. The write's rank (processes.HoldKeeper) keeps the
-// retry from stepping the idle hold down, whichever arrives first.
-// PIN: TestCoreCancel_AnAbandonedSwapEndsOff
-func coreCancelHold(reason string) (domain.KeeperHold, string) {
-	if strings.HasPrefix(reason, protocol.CancelReasonAbandonedPrefix) {
-		return domain.HoldIdle, "Core gave up on an order that waited"
-	}
-	return domain.HoldRetry, "Core cancelled an order"
-}
 
 // keeperOf is the keeper the order was for (KeeperOf), auto-reorder when the
 // engine has not wired it.
@@ -80,6 +60,12 @@ func (m *Manager) holdPersonAt(order *orders.Order, who string) {
 		who = "a person"
 	}
 	m.holdKeeperAt(order, domain.HoldPerson, who, "Cancelled an order", "a person's cancel")
+}
+
+// holdCancelledAt is a cancel Core sent, unasked: a retry, until Core's word on who
+// cancelled settles it (settleCancelHold).
+func (m *Manager) holdCancelledAt(order *orders.Order, detail string) {
+	m.holdKeeperAt(order, domain.HoldRetry, domain.KeeperByCore, "Core cancelled an order", detail)
 }
 
 // holdFailedAt is a failure of the order: a retry.

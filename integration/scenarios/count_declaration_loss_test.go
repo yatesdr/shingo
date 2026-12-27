@@ -36,10 +36,11 @@ import (
 	coreharness "shingocore/testharness"
 
 	edgedomain "shingoedge/domain"
-	edgeengine "shingoedge/engine"
 	"shingoedge/logship"
 	edgemessaging "shingoedge/messaging"
+	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
+	edgeharness "shingoedge/testharness"
 	edgeuop "shingoedge/uop"
 )
 
@@ -235,9 +236,8 @@ func (w *declRig) readByEdge() []string {
 // log, which reaches Core when the log ships (shipLog).
 func (w *declRig) strokes(n int) {
 	w.t.Helper()
-	for i := 0; i < n; i++ {
-		w.edge.Engine.Events.Emit(edgeengine.Event{Type: edgeengine.EventCounterDelta,
-			Payload: edgeengine.CounterDeltaEvent{ProcessID: w.process, StyleID: w.style, Delta: 1}})
+	for range n {
+		edgeharness.CountStroke(w.edge.Engine, w.process, w.style, time.Now())
 	}
 }
 
@@ -867,7 +867,7 @@ func TestScenario_CountDecl_ALatePersonsLoadRecordsItsPart(t *testing.T) {
 // real echo of the station's own LOAD at the line (BinManifestService.LoadAtLine),
 // which resets the carrier to 60 at E+1, declared at the row of the station's
 // log Core has applied. The station seats Core's answer as the LOAD's
-// follow-up does (Mutator.ManualLoad), then draws 2, one shipped and one not,
+// follow-up does (Mutator.CountFromCore), then draws 2, one shipped and one not,
 // before Core's announcement of the act and the LOAD's correction reach it:
 // the Edge should keep the two parts (58), not write 60 over them; both books
 // read 58, and a stroke after counts once. The Edge's
@@ -898,7 +898,8 @@ func TestScenario_CountDecl_CoresEchoOfTheStationsLoadKeepsItsTicks(t *testing.T
 			declText(decl.adj), e+1, protocol.ActorCoreLifecycle)
 	}
 	read := w.edgeRuntime()
-	_, err = w.acc.ManualLoad(w.edge.DB.DB, read.ProcessNodeID, read.ActiveClaimID, w.binID, epoch, count)
+	_, err = w.acc.CountFromCore(w.edge.DB.DB, processes.CoreCount{Seat: processes.CarrierOf(read), Claim: read.ActiveClaimID, Bin: w.binID,
+		Epoch: epoch, Count: count, At: stationlog.Ref{Era: at.Era, ID: at.ID}, Onto: processes.OntoAny})
 	testutil.MustNoErr(t, err, "the station seats Core's answer")
 
 	w.strokes(1)

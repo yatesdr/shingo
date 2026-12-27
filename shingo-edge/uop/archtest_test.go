@@ -138,21 +138,17 @@ func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 		filepath.Join("engine", "handler_bin_epoch_refresh.go"): true, // stamp-only refresh, documented
 	}
 	patterns := []string{
-		".BindEmptySlotUnlessDeparted(",
-		".BindEmptySlotUnlessDepartedIn(",
 		"SetProcessNodeActiveBinID(",
 		"ClearProcessNodeActiveBinAndCount(",
 		"LeaveProcessNodeSeat(",
 		"SetProcessNodeRuntime(",
 		"SetProcessNodeRuntimeWithBin(",
 		"SetProcessNodeRuntimeWithBinAndEpoch(",
-		"SetProcessNodeRuntimeClaimCountAndEpoch(",
 		"SetProcessNodeCountFromCoreIn(",
 		"RefreshProcessNodeEpoch(",
 		// The landing's bind.
 		".BindLandingAt(",
 		".BindLandingIn(",
-		"SetProcessNodeRuntimeForLoadIn(",
 	}
 
 	var bad []string
@@ -259,10 +255,10 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 // through uop.LeaveSeat and records the departure through the lineside
 // doorway; no other production file may call LeaveSeat on the sink, or record
 // a departure on its own: a second caller is a door that nulls active_bin_id
-// and can forget the identity. Tests are exempt. The same file
-// is the one door for a count Core made for a bound carrier
-// (Engine.setSeatCountLocked, under countMu): a second caller of the sink's
-// SetClaimCountAndEpoch would write a seat beside the count lock.
+// and can forget the identity. Tests are exempt. A number Core set for a bin
+// has one door too (Engine.countAtRow, engine/count_fence.go): a second caller of
+// the sink's CountFromCore, or of the store's statement, would write a seat beside
+// the count lock and the row the number is as of.
 func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
@@ -276,7 +272,8 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	patterns := []struct{ text, alsoAllowed string }{
 		{".LeaveSeat(", delegates},
 		{"domain.CarrierDeparted", ""},
-		{".SetClaimCountAndEpoch(", ""}, // a Core-made count, under countMu
+		{".CountFromCore(", filepath.Join("engine", "count_fence.go")},
+		{".SetCountFromCore(", delegates},
 	}
 	var bad []string
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
@@ -312,10 +309,10 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	})
 	testutil.MustNoErr(t, err, "walk")
 	if len(bad) > 0 {
-		t.Errorf("a carrier departure, or a Core-made seat count, outside carrier_left.go:\n  %s\n\n"+
+		t.Errorf("a carrier departure, or a count of Core's, outside its verb:\n  %s\n\n"+
 			"Call Engine.leaveSeat with the cart the act read (carrierLeftAsSeen or carrierLeftIfBound when countMu is not "+
 			"held) — it clears the pointer and the count and records the departure through the lineside doorway, so the "+
-			"identity cannot be left behind; write a count Core made through Engine.setSeatCountLocked.",
+			"identity cannot be left behind; write a number Core set through Engine.countAtRow.",
 			strings.Join(bad, "\n  "))
 	}
 }

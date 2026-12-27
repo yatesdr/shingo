@@ -156,7 +156,7 @@ func BuildMovementTransactions(s Store, ev MovementEvent) ([]*cms.Transaction, *
 		return nil, nil, nil
 	}
 
-	c, err := readBinContents(s, ev.BinID, nil)
+	c, err := readBinContents(s, ev.BinID)
 	if err != nil || c == nil {
 		return nil, nil, err
 	}
@@ -182,78 +182,79 @@ func BuildMovementTransactions(s Store, ev MovementEvent) ([]*cms.Transaction, *
 	return txns, report, nil
 }
 
-// ClearEvent is the minimal payload a CLEAR needs in order to book the
-// departure of a bin's contents: which bin, and the node it is standing on.
+// Departure is what a CLEAR of a bin books at its CMS boundary, but its count,
+// which the clear's own transaction decides (Rows). nil books nothing.
 //
-// IT CARRIES NO ROBOT AND NO ORDER, and that is the difference from
+// IT NAMES NO ROBOT AND NO ORDER, and that is the difference from
 // MovementEvent rather than an omission. A clear is a person at a station
 // emptying a carrier — the unloader taking material out of the supermarket and
 // into another CMS zone — so there is no AMR to name in Resource and no order
-// to key it to. Inventing either would be a claim about the plant that is not
-// true.
-type ClearEvent struct {
-	BinID  int64
-	NodeID int64
-	// Held is what the bin holds where the clear brings a count of it the row
-	// does not have yet; nil is the row's.
-	Held *int
+// to key it to.
+type Departure struct {
+	contents           *binContents
+	boundary, location *nodes.Node
+	storeroom          string
 }
 
-// BuildClearTransactions returns the CMS transaction rows to record when the bin
-// at nodeID is CLEARED, the unloader's door. It is one-sided by design: shingo
-// does not know which CMS zone the material went to, so it books only the
-// departure it sees, and CMS credits the destination by its own logic. A nil
-// slice means nothing to record: no boundary (an untagged clear is invisible to
-// CMS), a drained bin, or no manifest and no template. The boundary is resolved
-// before the bin is read, so nothing downstream can fail at a site that tagged
-// nothing (PIN: TestBuildClear_UntaggedNodeProducesNothing). The second return
-// is BuildMovementTransactions'; here the loss is worse, because the clear
-// destroys the contents the count would have come from.
-func BuildClearTransactions(s Store, ev ClearEvent) ([]*cms.Transaction, *UncountedLines, error) {
-	boundary, storeroom, err := FindCMSBoundary(s, ev.NodeID)
+// ReadDeparture is the departure of bin binID when it is CLEARED at node nodeID,
+// the unloader's door. It is one-sided by design: shingo does not know which CMS
+// zone the material went to, so it books only the departure it sees, and CMS
+// credits the destination by its own logic. nil means nothing to record: no
+// boundary (an untagged clear is invisible to CMS), or no manifest and no
+// template. The boundary is resolved before the bin is read, so nothing
+// downstream can fail at a site that tagged nothing.
+// PIN: TestBuildClear_UntaggedNodeProducesNothing
+func ReadDeparture(s Store, binID, nodeID int64) (*Departure, error) {
+	boundary, storeroom, err := FindCMSBoundary(s, nodeID)
 	if err != nil {
 		// THREE-VALUED, AND THE CALLER MUST NOT COLLAPSE IT. A failed lookup is
 		// not "no boundary": read that way, a transient database error books
 		// nothing for material that physically left the storeroom, and the
 		// clear that destroys the evidence still succeeds.
-		return nil, nil, err
+		return nil, err
 	}
 	if boundary == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
-
-	c, err := readBinContents(s, ev.BinID, ev.Held)
+	c, err := readBinContents(s, binID)
 	if err != nil || c == nil {
-		return nil, nil, err
+		return nil, err
 	}
-
 	// The node the clear happened on is the rows' location.
-	location, err := s.GetNode(ev.NodeID)
+	location, err := s.GetNode(nodeID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	return &Departure{contents: c, boundary: boundary, location: location, storeroom: storeroom}, nil
+}
 
-	txns := rowsAtBoundary(c, boundary, location, storeroom, -1, cms.SourceTypeClear, nil, "")
-	report := c.report()
-	if len(txns) == 0 {
-		return nil, report, nil
+// Rows is the CMS transaction rows of a clear that took a count of gone from the
+// bin, none for a drained one. The second return is BuildMovementTransactions';
+// here the loss is worse, because the clear destroys the contents the count
+// would have come from.
+func (d *Departure) Rows(gone int) ([]*cms.Transaction, *UncountedLines) {
+	if d == nil {
+		return nil, nil
 	}
-	return txns, report, nil
+	bin := *d.contents.bin
+	bin.UOPRemaining = gone
+	c := *d.contents
+	c.bin = &bin
+	return rowsAtBoundary(&c, d.boundary, d.location, d.storeroom, -1, cms.SourceTypeClear, nil, ""), c.report()
 }
 
 // binContents is what a bin comes to at emission time: the carrier itself, the
-// manifest lines it names, how many of each line's part one unit of the bin's
-// count is (postablePerUnit), and the lines the template could not count.
+// manifest lines it names, and how many of each line's part one unit of the
+// bin's count is (postablePerUnit).
 //
 // ONE DERIVATION, TWO CALLERS. A movement and a clear ask the same question of
 // a bin — what is in it, and how much of each — and differ only in which
 // boundaries the answer is booked against and with what sign. A second copy of
 // the quantity maths is a second place for it to drift from the template.
 type binContents struct {
-	bin       *bins.Bin
-	items     []bins.ManifestEntry
-	perUnit   map[string]int64
-	uncounted []string
+	bin     *bins.Bin
+	items   []bins.ManifestEntry
+	perUnit map[string]int64
 }
 
 // readBinContents resolves a bin and the template its counts derive from.
@@ -261,15 +262,11 @@ type binContents struct {
 // (nil, nil) means there is nothing any boundary could book, for a reason that
 // is not a failure: the bin has no manifest lines, or no template to count them
 // by. Those are different from an error, which means the question could not be
-// answered at all. held is ClearEvent.Held.
-func readBinContents(s Store, binID int64, held *int) (*binContents, error) {
+// answered at all.
+func readBinContents(s Store, binID int64) (*binContents, error) {
 	bin, err := s.GetBin(binID)
 	if err != nil {
 		return nil, err
-	}
-	if held != nil {
-		counted := *bin
-		counted.UOPRemaining, bin = *held, &counted
 	}
 
 	// An unparseable manifest fails the question; it is not an answer of
@@ -296,29 +293,29 @@ func readBinContents(s Store, binID int64, held *int) (*binContents, error) {
 		return nil, nil
 	}
 
-	// The lines the template cannot count are decided once for the bin, not per
-	// boundary, so one unknown part is not reported twice. A drained bin is not
-	// an uncountable one: its counts are non-positive for a reason the template
-	// answered (PIN: TestBuildMovement_DrainedBinIsNotUncountable).
-	var uncounted []string
-	if bin.Stocked() {
-		for _, m := range parsed.Items {
-			if perUnit[m.PartNumber] <= 0 {
-				uncounted = append(uncounted, m.PartNumber)
-			}
-		}
-	}
-
-	return &binContents{bin: bin, items: parsed.Items, perUnit: perUnit, uncounted: uncounted}, nil
+	return &binContents{bin: bin, items: parsed.Items, perUnit: perUnit}, nil
 }
 
-// report names the uncounted lines for the caller's counter, or nil when every
-// line that crossed was counted.
+// report names the lines the template cannot count for the caller's counter, or
+// nil when every line that crossed was counted: once for the bin, not per
+// boundary, so one unknown part is not reported twice. A drained bin is not an
+// uncountable one: its counts are non-positive for a reason the template
+// answered.
+// PIN: TestBuildMovement_DrainedBinIsNotUncountable
 func (c *binContents) report() *UncountedLines {
-	if len(c.uncounted) == 0 {
+	if !c.bin.Stocked() {
 		return nil
 	}
-	return &UncountedLines{PayloadCode: c.bin.PayloadCode, CatIDs: c.uncounted}
+	var uncounted []string
+	for _, m := range c.items {
+		if c.perUnit[m.PartNumber] <= 0 {
+			uncounted = append(uncounted, m.PartNumber)
+		}
+	}
+	if len(uncounted) == 0 {
+		return nil
+	}
+	return &UncountedLines{PayloadCode: c.bin.PayloadCode, CatIDs: uncounted}
 }
 
 // rowsAtBoundary turns a bin's countable lines into one transaction per line at

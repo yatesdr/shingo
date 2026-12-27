@@ -644,7 +644,7 @@ async function tap(node) { await node.click(); await flush(); }
     const again = btn.click();
     await release();
     await Promise.all([one, again]);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: {} }], 'Request empty: two taps, one request');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { seen: [] } }], 'Request empty: two taps, one request');
     eq(bar()[0].disabled, false, 'Request empty is live again once it is answered');
 
     // Request full, on a board whose first window is an unloader's.
@@ -659,7 +659,7 @@ async function tap(node) { await node.click(); await flush(); }
     const twice = full.click();
     await release();
     await Promise.all([two, twice]);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A', seen: [] } }],
         'Request full: two taps, one request');
 }
 {
@@ -1052,20 +1052,21 @@ async function tap(node) { await node.click(); await flush(); }
     // answered" under it; its next draw once they are known lights it. While Core
     // only does not answer, each is pressable on the bin last seen: the order
     // names its load, and Core decides.
-    const holding = () => {
+    const holding = (bin) => {
         const t = pressTile(1, 'produce');
         t.active_claim.containment_destination = 'QH_1';
+        t.bin_state = { occupied: true, bin_id: bin || 76, epoch: 5, payload_code: 'PART-A', stocked: true };
         return t;
     };
-    const sendsBack = () => {
+    const sendsBack = (bin) => {
         const t = pressTile(2, 'consume');
-        t.send_back = { state: 'enabled', outside: 'P7-OUT', bin: 'CART-12', outbound: 'UNLOAD-A' };
+        t.send_back = { state: 'enabled', outside: 'P7-OUT', bin: 'CART-12', outbound: 'UNLOAD-A', bin_id: bin || 78, epoch: 5 };
         return t;
     };
     const SB = '/api/process-nodes/2/send-back';
-    const contained = () => ({ node: { id: 3, process_id: 1, core_node_name: 'QH_1', name: 'QH_1' }, runtime: {}, orders: [],
-        containment_release_target: 'FG-DROP', swap_ready: false, releases_as_pair: false,
-        bin_state: { occupied: true, bin_id: 77, payload_code: 'PART-A', stocked: true } });
+    const contained = (bin) => ({ node: { id: 3, process_id: 1, core_node_name: 'QH_1', name: 'QH_1' }, runtime: {}, orders: [],
+        containment_release_target: 'FG-DROP', containment_hold_at: '2026-10-29T10:00:00.123456Z', swap_ready: false, releases_as_pair: false,
+        bin_state: { occupied: true, bin_id: bin || 77, epoch: 5, payload_code: 'PART-A', stocked: true } });
     const door = (match) => {
         const a = action(match);
         return [a.textContent, a.disabled, content.innerHTML.indexOf('os-action-why">Core has not answered<') >= 0];
@@ -1095,15 +1096,26 @@ async function tap(node) { await node.click(); await flush(); }
     ctx.openModal(1);
     eq(door(QH), [QH, false, false], 'quality hold, bins known: pressable');
     await tapModal(QH);
-    eq(posts().map(p => p.url), ['/api/process-nodes/1/quality-hold'], 'quality hold, bins known: posts');
     resetDOM();
     setView([contained()], { bins: { known: false } });
     ctx.openModal(3);
     setView([contained()], { bins: { known: true } });
     ctx.renderModal(ctx.findNodeByID(3));
     eq(door('release-containment:'), [VG, false, false], 'Verify Good: the bins known and the panel\'s next draw lights it');
-    await tapModal('release-containment:');
-    eq(posts().map(p => p.url), ['/api/containment/release'], 'Verify Good, bins known: posts');
+    // Each names the bin its panel drew, though another stands there by the tap.
+    for (const [name, id, tile, press, url, body] of [
+        ['quality hold', 1, holding, QH, '/api/process-nodes/1/quality-hold', { bin_id: 76, epoch: 5 }],
+        ['Verify Good', 3, contained, 'release-containment:', '/api/containment/release',
+            { bin_id: 77, epoch: 5, hold_at: '2026-10-29T10:00:00.123456Z', node_name: 'QH_1', actor: 'station-7' }],
+        ['SEND BACK', 2, sendsBack, SB, SB, { bin_id: 78, epoch: 5 }],
+    ]) {
+        resetDOM();
+        setView([tile()], { bins: { known: true } });
+        ctx.openModal(id);
+        setView([tile(200)], { bins: { known: true } });
+        await tapModal(press);
+        eq(posts(), [{ method: 'POST', url: url, body: body }], name + ': it names the bin its panel drew');
+    }
 }
 
 // ── A refusal with a way out: the exit toast ─────────────────────────────────

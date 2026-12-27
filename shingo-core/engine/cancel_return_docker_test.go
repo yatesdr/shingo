@@ -5,10 +5,13 @@ package engine
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -638,6 +641,36 @@ func TestCancelReturn_OneAttemptPerEpisode(t *testing.T) {
 	}
 }
 
+// TestCancelReturn_AHomeThatDoesNotReadIsAskedAgain: while a read of the bin's home
+// fails, nothing is ordered, no hold is written and the station is told nothing;
+// the button's answer is that read, not a refusal; and the watch that asks once it
+// reads makes the return.
+func TestCancelReturn_AHomeThatDoesNotReadIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+	g, _ := storeGroupWithSlot(t, db, "CR8U")
+	seedClaim(t, db, "PROC-CR8U", "STY", "LINE-CR8U", "CR8U-P", g.Name, true)
+	bin, carrier := seedCancelledCarry(t, db, "AMR-CR8U", "CR8U-P", "LINE-CR8U")
+	cacheRobot(eng, loadedDispatchable("AMR-CR8U"))
+	withTableHidden(t, db, "kanban_levels", func() {
+		eng.sweepCarriedBins()
+		_, _, err := eng.RecoverCarriedBin(bin.ID, "tester")
+		var refused *CarriedBinNotRecoverable
+		if !errors.Is(err, dispatch.ErrHomeUnread) || errors.As(err, &refused) {
+			t.Errorf("the button's answer is %v, want the read that failed", err)
+		}
+	})
+	got, _ := binReturnNotices(t, db, carrier.EdgeUUID)
+	if n, held := len(onDeckOrders(t, db, bin.ID)), countBinActions(t, db, bin.ID, actionReturnHeld); n+held+len(got) != 0 {
+		t.Errorf("its home unread: %d orders, %d hold rows, notices %+v; want none", n, held, got)
+	}
+	eng.sweepCarriedBins()
+	if n := len(onDeckOrders(t, db, bin.ID)); n != 1 {
+		t.Errorf("%d on-deck orders once its home reads, want the return", n)
+	}
+}
+
 // ── 9. E15b: keyed on the episode ───────────────────────────────────────────
 
 // A carrier whose failure leaves its bin to a person (a cargo mismatch) is not
@@ -1093,13 +1126,14 @@ func TestReturnSources_LandWhereTheFinderLooks(t *testing.T) {
 			t.Fatalf("no declared place for %q — the fixture declares one", payload)
 		}
 		for _, s := range srcs {
-			dest, why := eng.dispatcher.StoreInto(s.Node, b, nil)
+			dest, why, err := eng.dispatcher.StoreInto(s.Node, b, nil)
+			testutil.MustNoErr(t, err, "StoreInto")
 			if dest == nil {
 				t.Fatalf("%s refused (%s) in a fixture with room", s.Name, why)
 			}
 			// A carried full has units: counted to nothing it would be no stock
 			// (helpers.BinCarriesSourceableStockSQL), and no finder's.
-			_, err := db.DB.Exec(`UPDATE bins SET node_id=$1, status='available', manifest_confirmed=true,
+			_, err = db.DB.Exec(`UPDATE bins SET node_id=$1, status='available', manifest_confirmed=true,
 				uop_remaining = CASE WHEN payload_code <> '' THEN 10 ELSE 0 END WHERE id=$2`, dest.ID, b.ID)
 			testutil.MustNoErr(t, err, "stand the bin at "+dest.Name)
 			var found *bins.Bin
@@ -1126,7 +1160,8 @@ func TestReturnSources_LandWhereTheFinderLooks(t *testing.T) {
 // BH-SRC-S1: the line's consume claim sources the part from BH-SRC-GRP. want ""
 // is a refusal: the bin stays where it is, and says names each place tried.
 // Then the door asks: the jack watch, over the robot that carries it, makes the
-// return to that place and no other, or none and one hold.
+// return to that place and no other, or none and one hold. A home a read fails on
+// the way to is never none (neverNowhere).
 // cost: 15 leaves, each its own cloned database: each rule is a read of claims, slots and room.
 func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 	t.Parallel()
@@ -1214,7 +1249,7 @@ func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			db := testdb.Open(t)
+			db, counter := openCounted(t)
 			eng := newTestEngine(t, db, testdb.NewTrackingBackend())
 			testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "BH-P", Description: "home part",
 				UOPCapacity: 10}), "payload")
@@ -1258,6 +1293,9 @@ func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 			if got != c.want {
 				t.Errorf("home %q (%s; refusal: %v), want %q", got, why, err, c.want)
 			}
+			if c.want != "" {
+				neverNowhere(t, db, counter, c.want, func() error { _, _, err := eng.dispatcher.BinHome(bin, carrier); return err })
+			}
 			for _, say := range c.says {
 				if err == nil || !strings.Contains(err.Error(), say) {
 					t.Errorf("the refusal is %v, want it to say %q", err, say)
@@ -1284,15 +1322,14 @@ func TestBinHome_EachRuleInItsOrder(t *testing.T) {
 	}
 }
 
-// TestTakeHome_WhereEachBinOnAKeptSpotGoes is where each way a bin can stand
-// on a keep-staged spot goes when it is taken home (dispatch.Dispatcher.
-// TakeHome), in both roles, beside where today's return sends it: the inbound
-// source of the claim the spot was kept for, since what comes from inbound
-// returns to inbound. A row whose home is not that names why, so a change of
-// destination is a diff of this table. The plant: TH-LINE
-// claims TH-A, sourced from TH-SRC-GRP; consume sends its empties to TH-OUT,
-// produce finishes to TH-FG and keeps partials at TH-PH; TH-B is TH-LB's part,
-// from TH-BSRC.
+// TestTakeHome_WhereEachBinOnAKeptSpotGoes is where each way a bin can stand on a
+// keep-staged spot goes when it is taken home (dispatch.Dispatcher.TakeHome), in
+// both roles, beside where today's return sends it: the inbound source of the
+// claim the spot was kept for. A row whose home is not that names why, so a change
+// of destination is a diff of this table. A home a read fails on the way to is
+// never none (neverNowhere). The plant: TH-LINE claims TH-A, sourced from
+// TH-SRC-GRP; consume sends its empties to TH-OUT, produce finishes to TH-FG and
+// keeps partials at TH-PH; TH-B is TH-LB's part, from TH-BSRC.
 // cost: 18 leaves, each its own cloned database: the home is read from claims, slots and room.
 func TestTakeHome_WhereEachBinOnAKeptSpotGoes(t *testing.T) {
 	t.Parallel()
@@ -1367,7 +1404,8 @@ func TestTakeHome_WhereEachBinOnAKeptSpotGoes(t *testing.T) {
 				t.Fatalf("today %q, want %q, why %q: a row that changes the destination says why, and only such a row",
 					c.today, c.want, c.why)
 			}
-			eng, db := takeHomePlant(t, c.role, c.moved)
+			db, counter := openCounted(t)
+			eng := takeHomePlantOn(t, db, c.role, c.moved)
 			bin := takeHomeBin(t, db, c.part, c.uop)
 			if c.from != "" {
 				status := protocol.StatusConfirmed
@@ -1396,7 +1434,83 @@ func TestTakeHome_WhereEachBinOnAKeptSpotGoes(t *testing.T) {
 			if got != c.want {
 				t.Errorf("taken home to %q (%s; refusal: %v), want %q", got, note, err, c.want)
 			}
+			neverNowhere(t, db, counter, dest.Name, func() error { _, _, err := eng.dispatcher.TakeHome(bin); return err })
 		})
+	}
+}
+
+// openCounted is a test database whose statements are counted, and can be failed.
+func openCounted(t *testing.T) (*store.DB, *store.QueryCounter) {
+	t.Helper()
+	_, cfg := testdb.OpenWithConfig(t)
+	db, counter, err := store.OpenCounting(cfg)
+	testutil.MustNoErr(t, err, "open the counting store")
+	t.Cleanup(func() { db.Close() })
+	return db, counter
+}
+
+// neverNowhere asks for a home once for each read of the search, that read failing,
+// with the plant as it is and with home the one place left: the answer is a home,
+// or that it did not read (dispatch.ErrHomeUnread), never that there is none.
+func neverNowhere(t *testing.T, db *store.DB, counter *store.QueryCounter, home string, ask func() error) {
+	t.Helper()
+	for _, plant := range []string{"the plant as it is", "its home the one place left"} {
+		eachReadFails(counter, func(n int, failed *string) {
+			if err := ask(); err != nil && !errors.Is(err, dispatch.ErrHomeUnread) {
+				t.Errorf("%s, read %d failed, and the bin has no home: %v\n   %s", plant, n, err, *failed)
+			}
+		})
+		_, err := db.DB.Exec(`UPDATE nodes SET enabled=false WHERE NOT is_synthetic AND name<>$1`, home)
+		testutil.MustNoErr(t, err, "switch off the other places")
+	}
+	_, err := db.DB.Exec(`UPDATE nodes SET enabled=true`)
+	testutil.MustNoErr(t, err, "switch the places on")
+}
+
+// eachReadFails runs ask while its nth statement fails, for every n it has, the
+// engine's own passes going on beside it (store.QueryCounter.FailWhen):
+// database/sql asks for the statement again at once, and that fails too. failed is
+// the statement, "" for the last ask, when none is left to fail.
+func eachReadFails(counter *store.QueryCounter, ask func(n int, failed *string)) {
+	for n, more := 1, true; more; n++ {
+		asked, failed, again := 0, "", false
+		counter.FailWhen(func(sql string) bool {
+			if again = again && sql == failed; again {
+				return true
+			}
+			if asked++; asked == n {
+				failed, again = sql, true
+			}
+			return again
+		})
+		ask(n, &failed)
+		counter.FailWhen(nil)
+		more = failed != ""
+	}
+}
+
+// TestTakeHome_AFirstChoiceThatDoesNotReadIsPassedOver: with two places for the
+// bin, a read of the first that fails sends it to the second, as a first with no
+// room does; one of the second, not asked, changes nothing.
+func TestTakeHome_AFirstChoiceThatDoesNotReadIsPassedOver(t *testing.T) {
+	t.Parallel()
+	db, counter := openCounted(t)
+	eng := takeHomePlantOn(t, db, protocol.ClaimRoleConsume, false)
+	seedClaim(t, db, "PROC-TH2", "STY", "TH-LINE2", "TH-A", "TH-SRC2-GRP", true)
+	bin, err := db.GetBin(takeHomeBin(t, db, "TH-A", 10).ID)
+	testutil.MustNoErr(t, err, "the bin")
+	went := map[string]int{}
+	eachReadFails(counter, func(n int, failed *string) {
+		dest, _, err := eng.dispatcher.TakeHome(bin)
+		switch {
+		case err == nil:
+			went[dest.Name]++
+		case len(went) > 0 || !errors.Is(err, dispatch.ErrHomeUnread):
+			t.Errorf("read %d failed, of a place: %v, want the other place\n   %s", n, err, *failed)
+		}
+	})
+	if went["TH-SRC-S1"] == 0 || went["TH-SRC2-S1"] == 0 || len(went) != 2 {
+		t.Errorf("it went %v, want TH-SRC-S1, and TH-SRC2-S1 when a read of the first failed", went)
 	}
 }
 
@@ -1406,6 +1520,11 @@ func TestTakeHome_WhereEachBinOnAKeptSpotGoes(t *testing.T) {
 func takeHomePlant(t *testing.T, role protocol.ClaimRole, moved bool, fleet ...simulator.Option) (*Engine, *store.DB) {
 	t.Helper()
 	db := testdb.Open(t)
+	return takeHomePlantOn(t, db, role, moved, fleet...), db
+}
+
+func takeHomePlantOn(t *testing.T, db *store.DB, role protocol.ClaimRole, moved bool, fleet ...simulator.Option) *Engine {
+	t.Helper()
 	eng := newTestEngine(t, db, simulator.New(fleet...))
 	for _, p := range []string{"TH-A", "TH-B"} {
 		testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: p, Description: p, UOPCapacity: 10}), "payload "+p)
@@ -1432,7 +1551,7 @@ func takeHomePlant(t *testing.T, role protocol.ClaimRole, moved bool, fleet ...s
 			[]plantclaims.StyleRow{{ProcessID: cl.ProcessID, StyleID: "STY", ConfigGen: 1, IsActive: true}},
 			[]plantclaims.ClaimRow{cl}, 0), "claim at "+cl.CoreNodeName)
 	}
-	return eng, db
+	return eng
 }
 
 // takeHomeBin is bin TH-BIN on TH-SPOT holding uop of part ("" for an empty).
@@ -1782,65 +1901,185 @@ func TestSpareKeep_AsksAtOnceMakeOneOrder(t *testing.T) {
 }
 
 // A REQUEST READ WHILE CORE CATCHES UP MOVES NO ROBOT until what waited is
-// read: with its cancel behind it, none ever goes, and with none it goes on the
-// pass that ends the wait.
-// MUTATION: drop CatchingUp from acquireBorn, from Scanner.scan, or from the
-// buried arm of complex intake.
+// read: with its cancel behind it, none ever goes, and with none it goes when the
+// wait ends (Engine.caughtUp), a home's clear too, and not at a later tick.
+// Core names the orders of a loader's request and of a clear, so what ends one is
+// a changeover's act at its position, or the cancel of the pull a clear waits on.
+// MUTATION: drop CatchingUp from acquireBorn, from Scanner.scan, from
+// clearLoaderHomeLocked, or from RerunClearsFor; or drop a line of caughtUp.
+// cost: 12 leaves, each its own cloned database: whether a robot goes is what the pass reads off the rows the
+// request and its cancel left.
 func TestCatchingUp_ACancelBehindItsRequestSendsNoRobot(t *testing.T) {
 	t.Parallel()
+	takeHome := func(t *testing.T) (*Engine, *store.DB) { return takeHomePlant(t, protocol.ClaimRoleConsume, false) }
+	cancels := func(uuids ...string) func(*testing.T, *Engine) {
+		return func(_ *testing.T, eng *Engine) {
+			for _, uuid := range uuids {
+				eng.dispatcher.HandleOrderCancel(testEnvelope(), &protocol.OrderCancel{OrderUUID: uuid, Reason: "cancelled by operator"})
+			}
+		}
+	}
+	changeoverAt := func(station, node string) func(*testing.T, *Engine) {
+		return func(t *testing.T, eng *Engine) {
+			picked, err := eng.dispatcher.ChangeoverOrders(station, protocol.ChangeoverAsk{Process: "P", Nodes: []string{node}}, true)
+			if err != nil || len(picked) != 1 {
+				t.Fatalf("fixture: the changeover at %s took %+v (%v), want the one order", node, picked, err)
+			}
+		}
+	}
+	clearHome := func(home string) func(*testing.T, *Engine, *store.DB) {
+		return func(t *testing.T, eng *Engine, _ *store.DB) {
+			if ans := eng.ClearLoaderHome(clearStation, protocol.ClearHomeRequest{HomeNode: home}, ClearPress{}); ans.Status != http.StatusOK || ans.Body.DeltaEpoch == 0 || ans.Body.Arm != "" {
+				t.Fatalf("the clear: %d %+v, want it recorded and no arm named", ans.Status, ans.Body)
+			}
+		}
+	}
 	for _, req := range []struct {
-		name  string
-		uuids []string
-		ask   func(t *testing.T, eng *Engine, db *store.DB)
+		name   string
+		behind func(t *testing.T, eng *Engine)
+		plant  func(t *testing.T) (*Engine, *store.DB)
+		ask    func(t *testing.T, eng *Engine, db *store.DB)
+		left   int // robots sent for what the cancel did not end
 	}{
-		{"one bin", []string{"th-one"}, func(t *testing.T, eng *Engine, db *store.DB) {
+		{"a loader's empty", changeoverAt("line-1", "TH-WIN"), takeHome, func(t *testing.T, eng *Engine, db *store.DB) {
+			win := &nodes.Node{Name: "TH-WIN", Enabled: true}
+			testutil.MustNoErr(t, db.CreateNode(win), "window")
+			id, err := db.CreateLoader(loaders.Loader{Name: "TH-LD", Role: "produce", Layout: protocol.LoaderLayoutDedicatedPositions,
+				Replenishment: "operator", InboundSource: "TH-SRC-GRP"})
+			testutil.MustNoErr(t, err, "loader")
+			testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: id, PositionNodeID: win.ID, PayloadCode: "TH-A", Kind: loaders.HomeKindHome}), "its home")
+			binOn(t, db, "TH-SRC-S1", "")
+			cfg, _, err := eng.dispatcher.LoadReplenishConfig(id)
+			testutil.MustNoErr(t, err, "the loader as Core reads it")
+			res, err := eng.dispatcher.ReplenishLoader(dispatch.ReplenishRequest{Origin: dispatch.ReplenishByOperator,
+				OrderType: dispatch.OrderTypeRetrieveEmpty, StationID: "line-1", LoaderID: id, PayloadCode: "TH-A", Want: 1}, cfg)
+			if err != nil || len(res.Created) != 1 {
+				t.Fatalf("fixture: the request made %d orders (%q, %v), want one", len(res.Created), res.Skipped, err)
+			}
+		}, 0},
+		{"a home's clear, its empty moved off", changeoverAt(clearStation, "CUS-H"), func(t *testing.T) (*Engine, *store.DB) {
+			r := newClearRig(t, "CUS", true)
+			return r.eng, r.db
+		}, clearHome("CUS-H"), 0},
+		{"a home's clear, its empty for a waiting pull", cancels("cud-pull"), func(t *testing.T) (*Engine, *store.DB) {
+			r := newClearRig(t, "CUD", false)
+			testutil.MustNoErr(t, r.db.CreateNode(&nodes.Node{Name: "CUD-FAR", Enabled: true}), "far node")
+			r.d.HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{OrderUUID: "cud-pull",
+				OrderType: dispatch.OrderTypeRetrieveEmpty, DeliveryNode: "CUD-FAR", Quantity: 1})
+			return r.eng, r.db
+		}, clearHome("CUD-H"), 2}, // the pull is ended; the clear goes on, by two robots
+		{"one bin", cancels("th-one"), takeHome, func(t *testing.T, eng *Engine, db *store.DB) {
 			binOn(t, db, "TH-SRC-S1", "TH-A")
 			eng.dispatcher.HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{OrderUUID: "th-one",
 				OrderType: protocol.OrderTypeRetrieve, PayloadCode: "TH-A", SourceNode: "TH-SRC-GRP", DeliveryNode: "TH-SPOT", Quantity: 1})
-		}},
-		{"a swap", []string{"th-supply", "th-evac"}, func(t *testing.T, eng *Engine, db *store.DB) {
+		}, 0},
+		{"a swap", cancels("th-supply", "th-evac"), takeHome, func(t *testing.T, eng *Engine, db *store.DB) {
 			binOn(t, db, "TH-SRC-S1", "TH-A")
 			binOn(t, db, "TH-LINE", "TH-A")
 			spareSwap(t, eng)
-		}},
-		{"a buried bin", []string{"th-dig"}, func(t *testing.T, eng *Engine, db *store.DB) {
+		}, 0},
+		{"a buried bin", cancels("th-dig"), takeHome, func(t *testing.T, eng *Engine, db *store.DB) {
 			laneGroup(t, db, "TH-DEEP", 2, 2)
 			binOn(t, db, "TH-DEEP-L0-S1", "TH-B")
 			binOn(t, db, "TH-DEEP-L0-S2", "TH-A")
 			eng.dispatcher.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{OrderUUID: "th-dig",
 				PayloadCode: "TH-A", Quantity: 1, ProcessNode: "TH-LINE",
 				Steps: []protocol.ComplexOrderStep{pinPick("TH-DEEP-GRP"), pinDrop("TH-LINE")}})
-		}},
+		}, 0},
 	} {
 		for _, cancelled := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, cancelled=%t", req.name, cancelled), func(t *testing.T) {
 				t.Parallel()
-				eng, db := takeHomePlant(t, protocol.ClaimRoleConsume, false)
+				eng, db := req.plant(t)
 				sent := func() (n int) {
 					testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM orders WHERE vendor_order_id <> ''`).Scan(&n), "robots sent")
 					return n
 				}
-				catchingUp := true
-				hold := func(is bool) { eng.fulfillment.Door(func() { catchingUp = is }) }
-				eng.fulfillment.Door(func() { eng.fulfillment.HoldWhile(func() bool { return catchingUp }) })
+				var catchingUp atomic.Bool
+				catchingUp.Store(true)
+				floor := func() {
+					eng.RunFulfillmentScan()
+					eng.dispatcher.RerunClears()
+				}
+				eng.fulfillment.Door(func() { eng.fulfillment.HoldWhile(catchingUp.Load) })
 
 				req.ask(t, eng, db)
-				eng.RunFulfillmentScan()
+				floor()
 				if n := sent(); n != 0 {
 					t.Fatalf("%d robots sent before Core had read what waited", n)
 				}
 				if cancelled {
-					for _, uuid := range req.uuids {
-						eng.dispatcher.HandleOrderCancel(testEnvelope(), &protocol.OrderCancel{OrderUUID: uuid, Reason: "cancelled by operator"})
+					req.behind(t, eng)
+					eng.after.settle()
+					if n := sent(); n != 0 {
+						t.Fatalf("%d robots sent as the cancel was read, before Core had read what waited", n)
 					}
 				}
-				hold(false)
-				eng.RunFulfillmentScan()
-				if n := sent(); (n == 0) != cancelled {
-					t.Errorf("%d robots sent once Core had caught up, cancelled=%t", n, cancelled)
+				catchingUp.Store(false)
+				var woke int
+				eng.SetActsCaughtUpFunc(func() { woke++ })
+				eng.msgClient.CaughtUp()
+				eng.after.settle()
+				if woke != 1 {
+					t.Errorf("the presses that waited were started %d times as Core caught up, want once", woke)
+				}
+				if cancelled {
+					eng.RunFulfillmentScan()
+				}
+				for deadline := time.Now().Add(10 * time.Second); !cancelled && sent() == 0 && time.Now().Before(deadline); {
+					time.Sleep(10 * time.Millisecond)
+				}
+				if n := sent(); cancelled && n != req.left || !cancelled && n == 0 {
+					t.Errorf("%d robots sent once Core had caught up, cancelled=%t; want %d when cancelled and some when not", n, cancelled, req.left)
 				}
 			})
 		}
+	}
+}
+
+// A DIG THAT ENDS WHILE CORE CATCHES UP SENDS ITS ORDER'S NEXT ROBOT AFTER THE
+// WAIT: the order's cancel may be behind what ended the dig.
+// MUTATION: have resumeAcquire ask without the hold.
+func TestCatchingUp_ADigThatEndsSendsNoRobotBeforeItsOrdersCancelIsRead(t *testing.T) {
+	t.Parallel()
+	for _, cancelled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cancelled=%t", cancelled), func(t *testing.T) {
+			t.Parallel()
+			eng, db := takeHomePlant(t, protocol.ClaimRoleConsume, false)
+			grp, _, _ := laneGroup(t, db, "TH-DEEP", 2, 4)
+			testutil.MustNoErr(t, db.CreateNode(&nodes.Node{Name: "TH-DEEP-PARK", ParentID: &grp.ID, Enabled: true}), "parking")
+			binOn(t, db, "TH-DEEP-L0-S3", "TH-B")
+			binOn(t, db, "TH-DEEP-L0-S4", "TH-A")
+			eng.dispatcher.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{OrderUUID: "th-dig",
+				PayloadCode: "TH-A", Quantity: 1, ProcessNode: "TH-LINE",
+				Steps: []protocol.ComplexOrderStep{pinPick("TH-DEEP-GRP"), pinDrop("TH-LINE")}})
+			dig := func() *orders.Order { return testdb.RequireOrder(t, db, "th-dig") }
+			legs, err := db.ListChildOrders(dig().ID)
+			if err != nil || len(legs) != 1 || legs[0].VendorOrderID == "" {
+				t.Fatalf("fixture: the dig has legs %+v (%v), want one, sent", legs, err)
+			}
+			var catchingUp atomic.Bool
+			catchingUp.Store(true)
+			eng.fulfillment.Door(func() { eng.fulfillment.HoldWhile(catchingUp.Load) })
+
+			driveLegRunToFinish(t, db, eng.fleet.(*simulator.SimulatorBackend), legs[0].ID, legs[0].VendorOrderID)
+			for deadline := time.Now().Add(10 * time.Second); dig().Status == protocol.StatusReshuffling && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+			}
+			eng.after.settle()
+			if o := dig(); o.VendorOrderID != "" || o.Status != protocol.StatusPending {
+				t.Fatalf("its dig ended, the order is %s with robot %q before Core had read what waited; want pending and none", o.Status, o.VendorOrderID)
+			}
+			if cancelled {
+				eng.dispatcher.HandleOrderCancel(testEnvelope(), &protocol.OrderCancel{OrderUUID: "th-dig", Reason: "cancelled by operator"})
+			}
+			catchingUp.Store(false)
+			eng.msgClient.CaughtUp()
+			eng.RunFulfillmentScan()
+			if o := dig(); (o.VendorOrderID == "") != cancelled {
+				t.Errorf("once Core had caught up the order is %s with robot %q, cancelled=%t", o.Status, o.VendorOrderID, cancelled)
+			}
+		})
 	}
 }
 

@@ -26,6 +26,9 @@ const correctionActor = "core:correction"
 func (e *Engine) HandleLogCorrection(_ *protocol.Envelope, c *protocol.LogCorrection) {
 	e.countMu.Lock()
 	t, err := stationlog.TakeCorrection(e.db.DB, *c, correctedSeatHolds(c.Cart))
+	if t.Outcome == stationlog.CorrectionApplied {
+		e.asks.noteCounted(t.Seat, stationlog.Ref{})
+	}
 	e.countMu.Unlock()
 	switch {
 	case err != nil:

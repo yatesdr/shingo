@@ -12,6 +12,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	ordermgr "shingoedge/orders"
 	"shingoedge/store/processes"
 )
 
@@ -112,7 +113,7 @@ func TestClearBin_BinTypeCodeAtACoreOwnedUnloader(t *testing.T) {
 			info.LeavesBare = tc.leavesBare
 			nodeID := coreUnloaderWindow(t, eng, tc.window, info)
 
-			testutil.MustNoErr(t, eng.ClearBin(nodeID, BinSeen{91, 1}, tc.code, false, nil), "ClearBin")
+			testutil.MustNoErr(t, eng.ClearBin(nodeID, ordermgr.SeenBin{ID: 91, Epoch: 1}, tc.code, false, nil), "ClearBin")
 
 			clears, paths := core.snapshot()
 			if len(clears) != 1 {
@@ -162,7 +163,7 @@ func TestClearBin_LogsClearedBinTypeCode(t *testing.T) {
 	log.SetFlags(0)
 	t.Cleanup(func() { log.SetOutput(prevW); log.SetFlags(prevFlags) })
 
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, BinSeen{91, 1}, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, eng.ClearBin(nodeID, ordermgr.SeenBin{ID: 91, Epoch: 1}, "", false, nil), "ClearBin")
 
 	if !strings.Contains(buf.String(), `type="TOTE-XL"`) {
 		t.Errorf("CLEAR log line does not carry the cart type Core sent — want %q in:\n%s", `type="TOTE-XL"`, buf.String())

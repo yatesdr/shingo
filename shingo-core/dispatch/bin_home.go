@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"iter"
@@ -42,8 +43,17 @@ import (
 // homeOffer is one rule's answer: a place, by its node's name, with the audit
 // note that goes with it; or none, node being "". no is why the place was
 // refused: the whole of it with no node, else the words before the room
-// check's own.
-type homeOffer struct{ node, note, no string }
+// check's own. err is a read the rule failed on, whatever it offers: it is the
+// search's answer when nothing else is (ErrHomeUnread).
+type homeOffer struct {
+	node, note, no string
+	err            error
+}
+
+// ErrHomeUnread marks a home that was not found where a read failed: a place was
+// passed over for it, so whether the bin has a home is not known. Whoever asked
+// asks again, and tells nobody that the bin has nowhere to go.
+var ErrHomeUnread = errors.New("could not read where it goes")
 
 // BinHome is where bin goes home, carrier being the order it rode (nil when
 // none is on record: only the declared walk runs, with no process its own).
@@ -66,36 +76,49 @@ func (d *Dispatcher) binHome(bin *bins.Bin, carrier *orders.Order, toLine bool) 
 	}
 	_, planned, _ := cartTrip(carrier, bin.ID)
 	var refused []string
+	var unread error
 	for o := range d.homeOffers(bin, carrier, toLine) {
 		why := o.no
+		unread = cmp.Or(unread, o.err)
 		if o.node != "" {
 			var own *orders.Order
 			if o.node == planned {
 				own = carrier
 			}
-			n, room := d.dropAt(o.node, bin, own)
+			n, room, err := d.dropAt(o.node, bin, own)
+			unread = cmp.Or(unread, err)
 			if n != nil {
 				return n, joinWhy(o.note, strings.Join(refused, "; ")), nil
 			}
 			why += room
 		}
-		if !slices.Contains(refused, why) {
+		if why != "" && !slices.Contains(refused, why) {
 			refused = append(refused, why)
 		}
+	}
+	if unread != nil {
+		return nil, "", fmt.Errorf("%s: %w: %w", strings.Join(refused, "; "), ErrHomeUnread, unread)
 	}
 	return nil, "", errors.New(strings.Join(refused, "; "))
 }
 
 // homeOffers is what each rule at the top of this file offers for the bin, in
 // that order, the rules after 0 and 4 not asked. A rule reads nothing until
-// every offer before it was refused.
+// every offer before it was refused. A read that fails takes a place out of the
+// rule and no more: its offer names no node, and the search goes on.
 func (d *Dispatcher) homeOffers(bin *bins.Bin, carrier *orders.Order, toLine bool) iter.Seq[homeOffer] {
 	return func(yield func(homeOffer) bool) {
+		passed := func(err error) bool { return err == nil || yield(homeOffer{err: err}) }
 		lift, planned, asked := cartTrip(carrier, bin.ID)
-		line := lift != "" && d.liftedOffLine(lift, carrier)
+		line, err := d.liftedOffLine(lift, carrier)
+		if !passed(err) {
+			return
+		}
 		if bin.QualityHold {
-			if yield(d.containmentHome(bin, lift, line, "it is on quality hold")) && planned != "" && planned != lift &&
-				!d.liftedOffLine(planned, nil) {
+			if !yield(d.containmentHome(bin, lift, line, "it is on quality hold")) || planned == "" || planned == lift {
+				return
+			}
+			if line, err := d.liftedOffLine(planned, nil); passed(err) && !line {
 				yield(homeOffer{node: planned, note: "on quality hold, on to " + planned + ", where its order was taking it"})
 			}
 			return
@@ -105,19 +128,23 @@ func (d *Dispatcher) homeOffers(bin *bins.Bin, carrier *orders.Order, toLine boo
 			return
 		}
 		if carrier != nil && lift != "" && planned != "" {
-			t, why := dropByContents(d.db, d.pure, carrier, bin, bin.UOPRemaining, lift, planned, asked,
+			t, why, err := dropByContents(d.db, d.pure, carrier, bin, bin.UOPRemaining, lift, planned, asked,
 				binresolver.KnownCarrier(bin))
-			if t != "" && !yield(homeOffer{node: t, note: strings.TrimSuffix(why, ",")}) {
+			if (t != "" || err != nil) && !yield(homeOffer{node: t, note: strings.TrimSuffix(why, ","), err: err}) {
 				return
 			}
 		}
 		if lift != "" && !line {
-			if o := d.backWhereLifted(lift, bin, carrier); o.node != "" && !yield(o) {
+			if o := d.backWhereLifted(lift, bin, carrier); (o.node != "" || o.err != nil) && !yield(o) {
 				return
 			}
 		}
 		if line && bin.PayloadCode != "" {
-			if c, err := containedAt(d.db, lift, bin.PayloadCode); err == nil && c {
+			c, err := containedAt(d.db, lift, bin.PayloadCode)
+			if !passed(err) {
+				return
+			}
+			if c {
 				yield(d.containmentHome(bin, lift, line, bin.PayloadCode+" is contained at "+lift))
 				return
 			}
@@ -185,7 +212,7 @@ func (d *Dispatcher) TakeHome(bin *bins.Bin) (dest *nodes.Node, why string, err 
 	}
 	by, err := d.setDownBy(bin)
 	if err != nil {
-		return nil, "", fmt.Errorf("could not read the orders of %s: %v", bin.Label, err)
+		return nil, "", fmt.Errorf("the orders of %s: %w: %w", bin.Label, ErrHomeUnread, err)
 	}
 	return d.BinHome(bin, by)
 }
@@ -207,7 +234,8 @@ func (d *Dispatcher) setDownBy(bin *bins.Bin) (*orders.Order, error) {
 	return nil, nil
 }
 
-// cartTrip is where carrier first lifted the bin (its lowest pick step's node),
+// cartTrip is where carrier first lifted the bin (its lowest pick step's node; for
+// a bin a person had set down for it, the node the plan as sent lifts it at),
 // where its plan sets it down last (its highest drop step's), and that drop as
 // the plan asked for it (the group a slot was chosen from). A plain order's
 // endpoints stand in for steps (domain.StepNode); no row names "" for each.
@@ -227,12 +255,19 @@ func cartTrip(carrier *orders.Order, binID int64) (lift, planned, asked string) 
 			drop = *c.DropStep
 		}
 	}
+	steps, _ := decodeSteps(carrier.StepsJSON)
 	if pick >= 0 {
 		lift = domain.StepNode(carrier, pick)
+		if pick < len(steps) && steps[pick].Takes == protocol.TakesOwn {
+			sent := plan.AsSent(steps)
+			if at := plan.FirstLift(sent, plan.SentAt(steps, pick)); at >= 0 {
+				lift = sent[at].Node
+			}
+		}
 	}
 	if drop >= 0 {
 		planned, asked = domain.StepNode(carrier, drop), domain.StepNode(carrier, drop)
-		if steps, ok := decodeSteps(carrier.StepsJSON); ok && drop < len(steps) {
+		if drop < len(steps) {
 			planned, asked = steps[drop].Node, authoredDrop(steps[drop])
 		}
 	}
@@ -243,17 +278,21 @@ func cartTrip(carrier *orders.Order, binID int64) (lift, planned, asked string) 
 }
 
 // liftedOffLine reports whether a bin lifted at node was taken off a line
-// position: the carrier's process node, or a position a claim names.
-func (d *Dispatcher) liftedOffLine(node string, carrier *orders.Order) bool {
+// position: the carrier's process node, or a position a claim names. "" is
+// neither. An error is a read that failed, with the node read as a line's.
+func (d *Dispatcher) liftedOffLine(node string, carrier *orders.Order) (bool, error) {
+	if node == "" {
+		return false, nil
+	}
 	if carrier != nil && node == carrier.ProcessNode {
-		return true
+		return true, nil
 	}
 	line, err := d.db.IsLinePosition(node)
 	if err != nil {
 		log.Printf("dispatch: is %s a line position: %v (read as one)", node, err)
-		return true
+		return true, err
 	}
-	return line
+	return line, nil
 }
 
 // backWhereLifted is rule 3: a fetched bin back where the order first lifted
@@ -263,12 +302,13 @@ func (d *Dispatcher) liftedOffLine(node string, carrier *orders.Order) bool {
 func (d *Dispatcher) backWhereLifted(lift string, bin *bins.Bin, carrier *orders.Order) homeOffer {
 	n, err := d.db.GetNodeByDotName(lift)
 	if err != nil || n == nil {
-		return homeOffer{}
+		return homeOffer{err: readFailure(err)}
 	}
 	src := n
 	for hops := 0; hops < 2 && src.ParentID != nil && src.NodeTypeCode != protocol.NodeClassNGRP; hops++ {
-		p, err := d.db.GetNode(*src.ParentID)
-		if err != nil || p == nil {
+		p, perr := d.db.GetNode(*src.ParentID)
+		if perr != nil || p == nil {
+			err = readFailure(perr)
 			break
 		}
 		src = p
@@ -277,49 +317,55 @@ func (d *Dispatcher) backWhereLifted(lift string, bin *bins.Bin, carrier *orders
 		n = src
 	}
 	if n.NodeTypeCode == protocol.NodeClassNGRP {
-		if dest, why := d.StoreInto(n, bin, carrier); dest != nil {
+		dest, why, serr := d.StoreInto(n, bin, carrier)
+		if dest != nil {
 			return homeOffer{node: dest.Name, note: joinWhy("back to "+n.Name+", where it was fetched from", why)}
 		}
-		return homeOffer{}
+		return homeOffer{err: serr}
 	}
-	if home, err := d.db.GetLoaderHomeByPositionNode(n.ID); err == nil && home != nil {
-		if dest, why := d.storeIntoLoader(home, bin); dest != nil {
+	home, herr := d.db.GetLoaderHomeByPositionNode(n.ID)
+	if herr == nil && home != nil {
+		dest, why, serr := d.storeIntoLoader(home, bin)
+		if dest != nil {
 			return homeOffer{node: dest.Name, note: joinWhy("back to "+n.Name+"'s loader, where it was fetched from", why)}
 		}
-		return homeOffer{}
+		return homeOffer{err: cmp.Or(err, serr)}
 	}
-	return homeOffer{node: n.Name, note: "back to " + n.Name + ", where it was fetched from"}
+	return homeOffer{node: n.Name, note: "back to " + n.Name + ", where it was fetched from", err: cmp.Or(err, readFailure(herr))}
 }
 
 // dropAt is a single node the bin can be set down on now: enabled, not a
 // robot's or Core's own, taking its carrier, with room, or the node the bin
-// stands on already. The string says why not. own is the order whose set-down
-// there is this bin's (its planned last drop), which takes no room from it; nil
-// when name is another place.
+// stands on already. The string says why not, and the error is a read that
+// failed. own is the order whose set-down there is this bin's (its planned last
+// drop), which takes no room from it; nil when name is another place.
 // PIN: TestRedirectHome_TheActByWhereEachBinIs
-func (d *Dispatcher) dropAt(name string, bin *bins.Bin, own *orders.Order) (*nodes.Node, string) {
+func (d *Dispatcher) dropAt(name string, bin *bins.Bin, own *orders.Order) (*nodes.Node, string, error) {
 	n, err := d.db.GetNodeByDotName(name)
-	if err != nil || n == nil {
-		return nil, name + " names no node Core knows"
-	}
-	if bin.NodeID != nil && *bin.NodeID == n.ID {
-		return n, ""
-	}
-	if !n.Enabled || n.IsSynthetic {
-		return nil, n.Name + " is not a place a bin is set down"
+	switch {
+	case plan.ReadFailed(err):
+		return nil, name + " could not be read", err
+	case err != nil, n == nil:
+		return nil, name + " names no node Core knows", nil
+	case bin.NodeID != nil && *bin.NodeID == n.ID:
+		return n, "", nil
+	case !n.Enabled || n.IsSynthetic:
+		return nil, n.Name + " is not a place a bin is set down", nil
 	}
 	reads := &binresolver.FenceReads{DB: d.db}
-	if ok, err := binresolver.CarrierAllowedAt(reads, n.ID, bin.BinTypeID); err != nil || !ok {
-		return nil, n.Name + " does not take its carrier"
+	if ok, err := binresolver.CarrierAllowedAt(reads, n.ID, bin.BinTypeID); err != nil {
+		return nil, "whether " + n.Name + " takes its carrier could not be read", err
+	} else if !ok {
+		return nil, n.Name + " does not take its carrier", nil
 	}
 	var ownID int64
 	if own != nil {
 		ownID = own.ID
 	}
 	if blocked, block := CheckDropoffCapacityForType(d.db, n.Name, ownID, binresolver.KnownCarrier(bin)); blocked {
-		return nil, fmt.Sprintf("%s has no room (%s)", n.Name, block.Cause)
+		return nil, fmt.Sprintf("%s has no room (%s)", n.Name, block.Cause), block.Err
 	}
-	return n, ""
+	return n, "", nil
 }
 
 // containmentHome is what rules 0 and 4 offer: the containment destination of
@@ -330,19 +376,25 @@ func (d *Dispatcher) containmentHome(bin *bins.Bin, lift string, line bool, held
 		return homeOffer{no: held + ", and it was not lifted off a line that declares a containment destination"}
 	}
 	_, route, ambiguous, err := d.db.ContainmentRouteForNode(lift)
-	if err != nil || ambiguous || route == "" {
+	if err != nil {
+		return homeOffer{no: held + ", and where " + lift + " sends contained bins could not be read", err: err}
+	}
+	if ambiguous || route == "" {
 		return homeOffer{no: held + ", and " + lift + " declares no one containment destination"}
 	}
 	dest, err := d.db.GetNodeByDotName(route)
+	if plan.ReadFailed(err) {
+		return homeOffer{no: held + ", and its containment destination " + route + " could not be read", err: err}
+	}
 	if err != nil || dest == nil {
 		return homeOffer{no: held + ", and its containment destination " + route + " names no node Core knows"}
 	}
 	o := homeOffer{node: dest.Name, note: "to containment at " + route,
 		no: held + ", and containment at " + route + " refused it: "}
 	if dest.NodeTypeCode == protocol.NodeClassNGRP {
-		slot, why := d.StoreInto(dest, bin, nil)
+		slot, why, err := d.StoreInto(dest, bin, nil)
 		if slot == nil {
-			return homeOffer{no: o.no + why}
+			return homeOffer{no: o.no + why, err: err}
 		}
 		o.node, o.note = slot.Name, joinWhy(o.note, why)
 	}
@@ -357,13 +409,13 @@ func joinWhy(tier, why string) string {
 }
 
 // homeWalk is rule 5, the declared walk: it offers each HomeSources place with
-// a slot for the bin (StoreInto), then refuses with a sentence naming every
-// place that had none and why it said no.
+// a slot for the bin (storeAt), then refuses with a sentence naming every
+// place that had none and why it said no, and the first that did not read.
 func (d *Dispatcher) homeWalk(bin *bins.Bin, carrier *orders.Order, yield func(homeOffer) bool) {
 	srcs, err := d.HomeSources(bin, carrier)
 	switch {
 	case err != nil:
-		yield(homeOffer{no: fmt.Sprintf("could not read where %s is sourced from: %v", describeBinLoad(bin), err)})
+		yield(homeOffer{no: fmt.Sprintf("could not read where %s is sourced from: %v", describeBinLoad(bin), err), err: err})
 		return
 	case len(srcs) == 0 && bin.PayloadCode == "":
 		yield(homeOffer{no: "no claim declares a place for an empty " + bin.BinTypeCode})
@@ -373,16 +425,12 @@ func (d *Dispatcher) homeWalk(bin *bins.Bin, carrier *orders.Order, yield func(h
 		return
 	}
 	var refusals []string
+	var unread error
 	for _, s := range srcs {
-		if bin.PayloadCode == "" {
-			if fenced, why := d.fencedFor(s.Node, carrier); fenced {
-				refusals = append(refusals, s.Name+": "+why)
-				continue
-			}
-		}
-		dest, why := d.StoreInto(s.Node, bin, carrier)
+		dest, why, err := d.storeAt(s, bin, carrier)
 		if dest == nil {
 			refusals = append(refusals, s.Name+": "+why)
+			unread = cmp.Or(unread, err)
 		} else if !yield(homeOffer{node: dest.Name,
 			note: joinWhy("returned to "+s.Name+", a declared place for "+describeBinLoad(bin), why)}) {
 			return
@@ -390,16 +438,30 @@ func (d *Dispatcher) homeWalk(bin *bins.Bin, carrier *orders.Order, yield func(h
 	}
 	if len(refusals) > 0 {
 		yield(homeOffer{no: fmt.Sprintf("every place %s is sourced from refused it (%s)",
-			describeBinLoad(bin), strings.Join(refusals, "; "))})
+			describeBinLoad(bin), strings.Join(refusals, "; ")), err: unread})
 	}
+}
+
+// storeAt is StoreInto for one declared place, an empty's fence asked first.
+func (d *Dispatcher) storeAt(s HomeSource, bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string, error) {
+	if s.Err != nil {
+		return nil, "it could not be read", s.Err
+	}
+	if bin.PayloadCode == "" {
+		if why, err := d.fencedFor(s.Node, carrier); why != "" {
+			return nil, why, err
+		}
+	}
+	return d.StoreInto(s.Node, bin, carrier)
 }
 
 // HomeSource is one place the plant sources this bin from, by the name the
 // claim gave it, and the node that name resolves to (nil if it resolves to
-// nothing, kept so the refusal can say so).
+// nothing, kept so the refusal can say so; Err is then the read, if it failed).
 type HomeSource struct {
 	Name string
 	Node *nodes.Node
+	Err  error
 }
 
 // HomeSources are the nodes a line will source this bin from, best first.
@@ -432,21 +494,21 @@ func (d *Dispatcher) HomeSources(bin *bins.Bin, carrier *orders.Order) ([]HomeSo
 		if nerr != nil {
 			node = nil
 		}
-		out = append(out, HomeSource{Name: name, Node: node})
+		out = append(out, HomeSource{Name: name, Node: node, Err: readFailure(nerr)})
 	}
 	return out, nil
 }
 
-// fencedFor reports whether a declared empties place is a strict kanban that
-// fences the carrier's process: the same admission the finder's tier 3 applies
-// to a need naming that group (nodes.GroupFencesAsker). A place some claim
-// declares, but that this process may not draw from, is a place the next empty
-// need from this process would be turned away at. The asker is the process
-// node the order names (ownProcessNodes); an order that names none is an
-// outsider.
-func (d *Dispatcher) fencedFor(src *nodes.Node, carrier *orders.Order) (bool, string) {
+// fencedFor is why a declared empties place takes no cart of the carrier's
+// process, "" when it does: it is a strict kanban that fences the process, the same
+// admission the finder's tier 3 applies to a need naming that group
+// (nodes.GroupFencesAsker), or its fence did not read. A place some claim declares,
+// but that this process may not draw from, is a place the next empty need from this
+// process would be turned away at. The asker is the process node the order names
+// (ownProcessNodes); an order that names none is an outsider.
+func (d *Dispatcher) fencedFor(src *nodes.Node, carrier *orders.Order) (string, error) {
 	if src == nil || src.NodeTypeCode != protocol.NodeClassNGRP {
-		return false, ""
+		return "", nil
 	}
 	asker := ""
 	if own := ownProcessNodes(carrier); len(own) > 0 {
@@ -454,39 +516,45 @@ func (d *Dispatcher) fencedFor(src *nodes.Node, carrier *orders.Order) (bool, st
 	}
 	fenced, err := d.db.GroupFencesAsker(src.ID, asker)
 	if err != nil {
-		return true, "its fence could not be read"
+		return "its fence could not be read", err
 	}
 	if fenced {
-		return true, "it is a strict group that does not support " + asker
+		return "it is a strict group that does not support " + asker, nil
 	}
-	return false, ""
+	return "", nil
 }
 
-// StoreInto answers whether this bin can be stored at that source now, and where: a
-// concrete node chosen before any order exists, so a refusal is "no order",
-// not an order parked on a group. With a node, the string is a note for the
-// audit row ("" or the overflow hop); without one, the refusal. A lane is not
-// a source: lines name node groups or loader positions, the config checks
-// refuse a lane as a claim's source, and a bin set down in a sibling lane is
-// one its line never finds. A cancelled cart of a kanban's loop goes where a
-// push of it would (plan.Planner.ChoosePush: home first, then its sources);
-// with none, the refusal is cancelledPushRefusal's.
+// StoreInto answers whether this bin can be stored at that source now, and where:
+// a concrete node chosen before any order exists. With a node, the string is a
+// note for the audit row ("" or the overflow hop). Without one it is the refusal,
+// and the error is the first read that failed behind it: the place was then not
+// found full, and the caller asks again. A lane is not a source: lines name node
+// groups or loader positions, the config checks refuse a lane as a claim's source,
+// and a bin set down in a sibling lane is one its line never finds. A cancelled
+// cart of a kanban's loop goes where a push of it would (plan.Planner.ChoosePush:
+// home first, then its sources), or is refused as cancelledPushRefusal says.
 // PIN: TestCancelReturn_WalkFallsToTheNextSourceAndALaneSourceIsRefused (engine)
 // PIN: TestKanbanPin_ALoopCartLandsWithASlotFree (engine)
-func (d *Dispatcher) StoreInto(src *nodes.Node, bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string) {
+// PIN: TestTakeHome_WhereEachBinOnAKeptSpotGoes (engine)
+func (d *Dispatcher) StoreInto(src *nodes.Node, bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string, error) {
 	if src == nil {
-		return nil, "it names no node Core knows"
+		return nil, "it names no node Core knows", nil
 	}
-	if home, err := d.db.GetLoaderHomeByPositionNode(src.ID); err == nil && home != nil {
+	home, unread := d.db.GetLoaderHomeByPositionNode(src.ID)
+	if unread == nil && home != nil {
 		return d.storeIntoLoader(home, bin)
 	}
+	unread = readFailure(unread)
 	group := src
 	switch src.NodeTypeCode {
 	case protocol.NodeClassNGRP:
 	case protocol.NodeClassLANE:
-		return nil, "a lane is not a source; name its group"
+		return nil, "a lane is not a source; name its group", unread
 	default:
-		return nil, "it is a single position, not a store group or a loader position"
+		if unread != nil {
+			return nil, "whether it is a loader position could not be read", unread
+		}
+		return nil, "it is a single position, not a store group or a loader position", nil
 	}
 	// The slot is the planner's (plan.GroupStoreSlot), the group resolver the
 	// level keeper and intake ask.
@@ -494,34 +562,38 @@ func (d *Dispatcher) StoreInto(src *nodes.Node, bin *bins.Bin, carrier *orders.O
 	if carrier != nil {
 		if c := d.ChooseCancelledPush(CartPickNode(carrier, bin.ID), group, stated); c.Applies {
 			if c.Slot == nil {
-				return nil, cancelledPushRefusal(group.Name, c)
+				if !c.RoomOnly {
+					unread = cmp.Or(unread, c.Err)
+				}
+				return nil, cancelledPushRefusal(group.Name, c), unread
 			}
-			return c.Slot, c.Why
+			return c.Slot, c.Why, nil
 		}
 	}
 	res, err := d.PlanGroupStoreSlot(group, bin.PayloadCode, stated)
 	if err == nil && res != nil && res.Node != nil {
-		return res.Node, ""
+		return res.Node, "", nil
 	}
+	unread = cmp.Or(unread, plan.Unanswered(err))
 	// A PLAIN GROUP'S OVERFLOW, ONE HOP, as any store into it does at intake
 	// (LifecycleService.tryOverflow). Only that refusal holds: a group that is
 	// full, or a fence that refuses this bin. A kanban has none.
 	if !errors.Is(err, kanban.ErrAtLevel) {
-		return nil, refusalText(err, "no slot in "+group.Name)
+		return nil, refusalText(err, "no slot in "+group.Name), unread
 	}
-	over, why := nodes.OverflowGroupOf(d.db, group)
+	over, why, err := nodes.OverflowGroupOf(d.db, group)
 	if over == nil {
 		if why == "" {
 			why = "it names no overflow"
 		}
-		return nil, group.Name + " is at its declared level and " + why
+		return nil, group.Name + " is at its declared level and " + why, cmp.Or(unread, err)
 	}
 	res, err = d.PlanGroupStoreSlot(over, bin.PayloadCode, stated)
 	if err != nil || res == nil || res.Node == nil {
 		return nil, fmt.Sprintf("%s is at its declared level; its overflow %s refused too: %s",
-			group.Name, over.Name, refusalText(err, "no slot"))
+			group.Name, over.Name, refusalText(err, "no slot")), cmp.Or(unread, plan.Unanswered(err))
 	}
-	return res.Node, group.Name + " at its declared level, overflowed to " + over.Name
+	return res.Node, group.Name + " at its declared level, overflowed to " + over.Name, nil
 }
 
 // cancelledPushRefusal is StoreInto's refusal for a cancelled cart of a
@@ -547,25 +619,31 @@ func cancelledPushRefusal(group string, c plan.PushChoice) string {
 // carrier, else the first free buffer of the same loader. A loader position is
 // held only from the order's acquire, so "free" here is
 // CheckDropoffCapacityForType's answer at this instant, the same race
-// placeForLoader lives with.
-func (d *Dispatcher) storeIntoLoader(home *loaders.Home, bin *bins.Bin) (*nodes.Node, string) {
+// placeForLoader lives with. A position that does not read is not offered, and is
+// the error when none is.
+func (d *Dispatcher) storeIntoLoader(home *loaders.Home, bin *bins.Bin) (*nodes.Node, string, error) {
 	l, err := d.db.GetLoader(home.LoaderID)
-	if err != nil || l == nil || l.ArchivedAt != nil {
-		return nil, "its loader is archived or unreadable"
+	switch {
+	case plan.ReadFailed(err):
+		return nil, "its loader could not be read", err
+	case err != nil || l == nil || l.ArchivedAt != nil:
+		return nil, "its loader is archived", nil
 	}
 	members, err := d.db.ListLoaderHomes(l.ID)
 	if err != nil {
-		return nil, "its loader's positions could not be read"
+		return nil, "its loader's positions could not be read", err
 	}
 	// Whether a position takes this carrier is the one carrier question
 	// (binresolver.CarrierAllowedAt) of the position's Allowed Bin Types, the
 	// window's one carrier list. A list that cannot be read takes nothing.
 	reads := &binresolver.FenceReads{DB: d.db}
+	var unread error
 	takes := func(m loaders.Home) bool {
 		ok, err := binresolver.CarrierAllowedAt(reads, m.PositionNodeID, bin.BinTypeID)
 		if err != nil {
 			log.Printf("dispatch: home of %s: node %d's carrier list unreadable (%v); not offered",
 				bin.Label, m.PositionNodeID, err)
+			unread = cmp.Or(unread, err)
 			return false
 		}
 		return ok
@@ -573,9 +651,11 @@ func (d *Dispatcher) storeIntoLoader(home *loaders.Home, bin *bins.Bin) (*nodes.
 	free := func(m loaders.Home) *nodes.Node {
 		n, nerr := d.db.GetNode(m.PositionNodeID)
 		if nerr != nil || n == nil || !n.Enabled || !takes(m) {
+			unread = cmp.Or(unread, readFailure(nerr))
 			return nil
 		}
-		if blocked, _ := CheckDropoffCapacityForType(d.db, n.Name, 0, binresolver.KnownCarrier(bin)); blocked {
+		if blocked, block := CheckDropoffCapacityForType(d.db, n.Name, 0, binresolver.KnownCarrier(bin)); blocked {
+			unread = cmp.Or(unread, block.Err)
 			return nil
 		}
 		return n
@@ -583,18 +663,18 @@ func (d *Dispatcher) storeIntoLoader(home *loaders.Home, bin *bins.Bin) (*nodes.
 	for _, m := range members {
 		if m.Kind != loaders.HomeKindBuffer && (m.PayloadCode == "" || m.PayloadCode == bin.PayloadCode) {
 			if n := free(m); n != nil {
-				return n, ""
+				return n, "", nil
 			}
 		}
 	}
 	for _, m := range members {
 		if m.Kind == loaders.HomeKindBuffer {
 			if n := free(m); n != nil {
-				return n, ""
+				return n, "", nil
 			}
 		}
 	}
-	return nil, fmt.Sprintf("loader %s has no free home or buffer for it", l.Name)
+	return nil, fmt.Sprintf("loader %s has no free home or buffer for it", l.Name), unread
 }
 
 // ownProcessNodes: the nodes that make a claim "the carrier's own": the

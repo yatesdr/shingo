@@ -5,20 +5,24 @@ package engine
 import (
 	"fmt"
 
+	"shingoedge/plc"
 	"shingoedge/simrig"
 )
 
 // pollBegun tells the sim's mid-poll kill rig (simrig.Default.PollBegun) that
-// a counted poll's transaction has begun: the point or the station counter
-// kind names, id, the value a point read (none for a counter's several tags)
-// and the strokes. A production build's is empty (sim_poll_rig_off.go).
+// a counted poll's transaction has begun: the counter, what each of its moved
+// tags read and the strokes. A production build's is empty
+// (sim_poll_rig_off.go).
 // PIN: TestProductionBuild_TheCountedPollCarriesNoKillRig
-func pollBegun(kind string, id, read, delta int64) {
-	if kind == "point" {
-		simrig.Default.PollBegun(fmt.Sprintf("point %d read %d (delta %d)", id, read, delta))
-		return
+func pollBegun(r plc.CountedRead) {
+	what := fmt.Sprintf("point %d", r.PointID)
+	if r.CounterID != 0 {
+		what = fmt.Sprintf("counter %d", r.CounterID)
 	}
-	simrig.Default.PollBegun(fmt.Sprintf("%s %d (delta %d)", kind, id, delta))
+	for _, t := range r.Tags {
+		what += fmt.Sprintf(" read %d", t.Value)
+	}
+	simrig.Default.PollBegun(fmt.Sprintf("%s (delta %d)", what, r.Delta))
 }
 
 // pollEnded tells the rig the counted poll's count returned

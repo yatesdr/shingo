@@ -37,7 +37,7 @@ func (e *Engine) changeoverPoint(processID int64) {
 func (e *Engine) changeoverPointFor(co *processes.Changeover) {
 	switch co.State {
 	case domain.ChangeoverActive:
-		if !e.startUnanswered(co.ID) {
+		if !e.asks.startUnanswered(co.ID) {
 			e.planClearPositions(co)
 		}
 	case domain.ChangeoverCancelling:

@@ -202,7 +202,7 @@ func (w *buttonWorld) press(door string) buttonAnswer {
 	case doorProduce:
 		_, err = w.eng.RequestProduceSwap(w.node, 0)
 	case doorEmptyBin:
-		_, err = w.eng.RequestEmptyBin(w.node, ksPart)
+		_, err = w.eng.RequestEmptyBin(w.node, ksPart, nil)
 	}
 	got := buttonAnswer{trips: int(w.calls.Load())}
 	if err != nil {

@@ -34,11 +34,11 @@ var orderButtons = []struct {
 	press                func(t *testing.T, eng *Engine, node int64) error
 }{
 	{"SEND TO QUALITY HOLD", "QUALITY HOLD", "PLN-B", "PLN-B", func(_ *testing.T, eng *Engine, node int64) error {
-		_, err := eng.SendBinToQualityHold(node, "pat")
+		_, err := eng.SendBinToQualityHold(node, drawn(eng, node), "pat")
 		return err
 	}},
 	{"VERIFY GOOD on its tile", "VERIFY GOOD", "QH-1", "QH-1", func(_ *testing.T, eng *Engine, _ int64) error {
-		_, err := eng.ReleaseFromContainment("QH-1", 42, "pat")
+		_, err := eng.ReleaseFromContainment("QH-1", drawnHeld(eng, 42), "pat")
 		return err
 	}},
 	{"a recall", "RECALL", "FG-1", "FG-1", func(_ *testing.T, eng *Engine, _ int64) error {
@@ -49,13 +49,13 @@ var orderButtons = []struct {
 		return err
 	}},
 	{"SEND BACK", "SEND BACK", sbPress, sbOut, func(_ *testing.T, eng *Engine, node int64) error {
-		_, err := eng.SendBack(node)
+		_, err := eng.SendBack(node, orders.SeenBin{ID: 42, Epoch: buttonEpoch})
 		return err
 	}},
 }
 
 // buttonStation is a station whose copies show bin 42 at the spot of button b,
-// from a Core that keeps presses, or not. The quality hold is a group whose one
+// from a Core that takes presses from the log, or not. The quality hold is a group whose one
 // spot stands on the station under its own name.
 func buttonStation(t *testing.T, b string, keeps bool) (*Engine, int64) {
 	t.Helper()
@@ -64,7 +64,7 @@ func buttonStation(t *testing.T, b string, keeps bool) (*Engine, int64) {
 		cart := sbCart(sbOut, "SYN-42", 42, 24)
 		cart.Epoch = buttonEpoch
 		c.hold(t, cart, sbCart(sbPress, "SB-FRONT", 76, 0))
-		coreKeepsPresses(c.eng, keeps)
+		coreTakesPresses(c.eng, keeps)
 		return hearsCore(c.eng), c.press
 	}
 	eng := newCoverageEngine(t)
@@ -85,7 +85,7 @@ func buttonStation(t *testing.T, b string, keeps bool) (*Engine, int64) {
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{"CONT-1.QH-1"},
 		Bins: []protocol.ContainmentBin{{Node: "CONT-1.QH-1", BinID: 42, Label: "SYN-42", PayloadCode: "PART-HOLD",
 			Epoch: buttonEpoch, HoldAt: &buttonHeldAt}}})
-	coreKeepsPresses(eng, keeps)
+	coreTakesPresses(eng, keeps)
 	return hearsCore(eng), node
 }
 
@@ -120,6 +120,15 @@ func movesOut(t *testing.T, eng *Engine) (out []protocol.OrderRequest) {
 func refuseMove(t *testing.T, eng *Engine, m protocol.OrderRequest, why string) {
 	t.Helper()
 	testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(m.OrderUUID, orders.ReplyError, "", "", why), "Core refuses "+m.OrderUUID)
+}
+
+// failMove is Core's word of an order it issued and then failed, and the
+// order.error it sends behind it.
+func failMove(t *testing.T, eng *Engine, uuid, why string) {
+	t.Helper()
+	testutil.MustNoErr(t, eng.orderMgr.ApplyCoreUpdate(&protocol.OrderUpdate{OrderUUID: uuid, Status: string(protocol.StatusFailed),
+		Version: 2, ErrorCode: string(protocol.TermNodeError), Detail: why}), "Core fails "+uuid)
+	testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(uuid, orders.ReplyError, "", "", why), "Core's order.error for "+uuid)
 }
 
 // TestOrderButton_WhileCoreIsSilent: each button pressed while Core is silent
@@ -214,9 +223,8 @@ func TestOrderButton_ACountWaitingThereStays(t *testing.T) {
 			testutil.MustNoErr(t, b.press(t, eng, node), b.name)
 			refuseMove(t, eng, movesOut(t, eng)[0], "no")
 
-			count := eng.countWaiting(b.at)
-			if got := tileSays(eng, b.at); got != waits || !strings.HasPrefix(got, "COUNT") || count == nil || count.ActualUOP != 31 {
-				t.Errorf("the tile says %q and the next press would bring %+v, want %q and the count of 31", got, count, waits)
+			if got := tileSays(eng, b.at); got != waits || !strings.HasPrefix(got, "COUNT") {
+				t.Errorf("the tile says %q, want %q", got, waits)
 			}
 		})
 	}
@@ -253,26 +261,84 @@ func TestOrderButton_BeforeCoresFirstAck(t *testing.T) {
 // TestSendBack_RefusedTakesItsPullWithIt: SEND BACK is two orders and one press.
 // When Core refuses the cart's move and a cart still stands outside, the tops &
 // bottoms are called off, since they have nowhere to go and would keep SEND BACK
-// off the screen; with the outside bare they still come.
+// off the screen; with the outside bare they still come. A move that Core issued
+// and then failed is not refused: the tile says nothing of it and the pull stands,
+// which is why Core issues and fails an order it could not plan (Core's
+// TestOrderMessage_ADropThatCannotBeReadFailsItsOrder).
 func TestSendBack_RefusedTakesItsPullWithIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name  string
-		stand bool
-	}{{"a cart still stands outside", true}, {"the outside is bare", false}} {
+		name   string
+		stand  bool
+		failed bool // Core issued the move, then failed it
+		pulls  bool
+		says   string
+	}{
+		{name: "a cart still stands outside", stand: true, says: "SEND BACK refused: no"},
+		{name: "the outside is bare", pulls: true, says: "SEND BACK refused: no"},
+		{name: "a cart still stands outside, and Core failed it later", stand: true, failed: true, pulls: true},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			eng, press := buttonStation(t, "SEND BACK", true)
-			sent, err := eng.SendBack(press)
+			sent, err := eng.SendBack(press, orders.SeenBin{ID: 42, Epoch: buttonEpoch})
 			testutil.MustNoErr(t, err, "SEND BACK")
 			if !c.stand {
 				holdActableBins(t, eng, protocol.NodeBinsRow{Node: sbOut, State: protocol.BinsStateEmpty}, sbCart(sbPress, "SB-FRONT", 76, 0))
 			}
-			refuseMove(t, eng, movesOut(t, eng)[0], "no")
+			if move := movesOut(t, eng)[0]; c.failed {
+				failMove(t, eng, move.OrderUUID, "no")
+			} else {
+				refuseMove(t, eng, move, "no")
+			}
 			pull, err := eng.db.GetOrder(sent.Pull.ID)
 			testutil.MustNoErr(t, err, "the pull")
-			if live := !protocol.IsTerminal(pull.Status); live == c.stand {
+			if live := !protocol.IsTerminal(pull.Status); live != c.pulls {
 				t.Errorf("the tops & bottoms are %s", pull.Status)
+			}
+			if got := tileSays(eng, sbPress); got != c.says {
+				t.Errorf("the tile says %q, want %q", got, c.says)
+			}
+		})
+	}
+}
+
+// TestLineRequest_WhatTheTileSaysOfARefusal: a line's request that Core refuses
+// is said at the line, a pair's once with the first refusal's reason, until the
+// line's next request or its next bin. A changeover's leg is not the line's
+// request: what became of it is its position's task's to say.
+func TestLineRequest_WhatTheTileSaysOfARefusal(t *testing.T) {
+	t.Parallel()
+	line := func(h *relHarness) {
+		h.steadyPair(pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume})
+	}
+	both := seq(refuse("evac", "no_source"), refuse("supply", "no_room"))
+	const said = "Request refused: stub: Core refused (no_source)"
+	for _, c := range []struct {
+		name  string
+		build func(h *relHarness)
+		act   func(h *relHarness) error
+		want  string
+	}{
+		{"asked", line, seq(), ""},
+		{"both robots refused", line, both, said},
+		{"asked again", line, seq(both, func(h *relHarness) error { _, err := h.eng.RequestNodeMaterial(h.nodeID, 1); return err }), ""},
+		{"a bin landed", line, seq(both, lands("supply", 40)), ""},
+		{"a changeover's robots refused", coAt(coSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume}), both, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			c.build(h)
+			testutil.MustNoErr(t, c.act(h), "what happened")
+			got := ""
+			if p := h.eng.LocalNodeBins().RequestsAt(fxPress); p != nil {
+				if got = p.Text; !p.Refused {
+					t.Errorf("the tile says %q as no refusal", got)
+				}
+			}
+			if got != c.want {
+				t.Errorf("the tile says %q, want %q", got, c.want)
 			}
 		})
 	}
@@ -298,10 +364,10 @@ func TestReleaseFromContainment_AGroupsSpotByEitherName(t *testing.T) {
 			holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{"CONT-1.QH-8", "CONT-1.QH-9"},
 				Bins: []protocol.ContainmentBin{{Node: "CONT-1.QH-8", BinID: 41, PayloadCode: "PART-HOLD"},
 					{Node: "CONT-1.QH-9", BinID: 42, PayloadCode: "PART-HOLD"}}})
-			if _, err := eng.ReleaseFromContainment(c.pressed, 41, "pat"); err == nil {
+			if _, err := eng.ReleaseFromContainment(c.pressed, drawnHeld(eng, 41), "pat"); err == nil {
 				t.Error("it released a bin that stands at another of the group's spots")
 			}
-			o, err := eng.ReleaseFromContainment(c.pressed, 42, "pat")
+			o, err := eng.ReleaseFromContainment(c.pressed, drawnHeld(eng, 42), "pat")
 			testutil.MustNoErr(t, err, "VERIFY GOOD")
 			if o.ProcessNodeID == nil || *o.ProcessNodeID != spot || o.SourceNode != c.station {
 				t.Errorf("the release is from %s on node %v, want %s on %d", o.SourceNode, o.ProcessNodeID, c.station, spot)
@@ -325,7 +391,7 @@ func TestOrderButton_AcrossARestart(t *testing.T) {
 			// The new process holds the same bins, kept, and has heard no Core yet.
 			eng := testEngine(t, before.db)
 			readsCopiesBack(eng)
-			coreKeepsPresses(eng, true)
+			coreTakesPresses(eng, true)
 			coreSilent(hearsCore(eng))
 			moves := movesOut(t, eng)
 			if len(moves) != 1 {

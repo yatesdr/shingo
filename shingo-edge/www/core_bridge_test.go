@@ -52,7 +52,7 @@ func bridgeAsks(t *testing.T, eng *engine.Engine, url string) {
 				continue
 			}
 			for _, m := range msgs {
-				if !askbridge.IsAsk(m.MsgType) {
+				if m.MsgType != protocol.SubjectEdgeAsk {
 					continue
 				}
 				var env protocol.Envelope

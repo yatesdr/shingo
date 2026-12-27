@@ -22,6 +22,7 @@ import (
 	"shingoedge/messaging"
 	"shingoedge/store/processes"
 	"shingoedge/store/stations"
+	"shingoedge/testharness"
 	"shingoedge/uop"
 )
 
@@ -96,8 +97,7 @@ func TestBoard_AHealthyLineDrawsAsItDoes(t *testing.T) {
 			eng.HandleBinLanded(protocol.BinLanded{BinID: int64(100*(i+1) + j + 1), CoreNodeName: spot,
 				Count: line.count, Epoch: 1, PlacedSeq: seq, PayloadCode: line.part, PayloadKnown: true})
 		}
-		eng.Events.Emit(engine.Event{Type: engine.EventCounterDelta,
-			Payload: engine.CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1}})
+		testharness.CountStroke(eng, processID, styleID, time.Now())
 		catalog = append(catalog, protocol.CatalogPayloadInfo{ID: int64(i + 1), Name: line.part, Code: line.part, UOPCapacity: 50})
 		screens[line.name] = stationID
 	}

@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -378,8 +379,8 @@ func (m *Manager) ConfirmDelivery(orderID int64, finalCount int64) error {
 
 // RollbackForRetry undoes a release Core refused with a recoverable error
 // (manifest_sync_failed), so the operator presses release again: the intent
-// is cleared and detail written for the panel (domain.StationNodeView's
-// LastReleaseError). A versioned order's tap wrote no status, so that is all;
+// is cleared and detail written for the tile (domain.StationNodeView's
+// ReleasePress). A versioned order's tap wrote no status, so that is all;
 // a version-0 order, at in_transit since the tap, is forced back to staged.
 // The caller has judged the rollback right, from Core's error code. As
 // AnswerReleaseRefusal, it answers the release out only when corID, the
@@ -510,34 +511,17 @@ func (m *Manager) HoldRelease(corID, orderUUID string) (bool, error) {
 	return true, nil
 }
 
-// releaseRejectionDetail builds the panel's sentence for a refused release
-// (orders.release_held, clearIntentForRejection). When Core has said why the
-// order waits (its QueueReason and QueueCode on the row) the blocker is named
-// and no retry is offered, since the release fails the same way until it
-// clears; only with no account of the blocker does it say "click release to
-// retry". protocol.OrderError carries no attempt count to show.
-// PIN: TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry, TestReleaseRejectionDetail_AdvisesRetryWhenTheBlockerIsUnknown
+// releaseRejectionDetail is the tile's sentence for a refused release
+// (orders.release_held, clearIntentForRejection): Core's reason, then why the
+// order waits when Core has said it (its QueueReason on the row), since a release
+// made again is refused until that clears.
+// PIN: TestReleaseRejectionDetail_NamesTheBlocker
 func releaseRejectionDetail(order *orders.Order, coreDetail string) string {
-	var b strings.Builder
-	b.WriteString("Core rejected the release")
-	if coreDetail != "" {
-		b.WriteString(": ")
-		b.WriteString(coreDetail)
+	why := cmp.Or(coreDetail, "Core gave no reason")
+	if waits := strings.TrimSpace(order.QueueReason); waits != "" {
+		why += "; " + waits
 	}
-	b.WriteString(".")
-	if reason := strings.TrimSpace(order.QueueReason); reason != "" {
-		b.WriteString(" Blocked by: ")
-		b.WriteString(reason)
-		if code := strings.TrimSpace(order.QueueCode); code != "" {
-			b.WriteString(" (")
-			b.WriteString(code)
-			b.WriteString(")")
-		}
-		b.WriteString(". Release again once that clears.")
-		return b.String()
-	}
-	b.WriteString(" Click release to retry.")
-	return b.String()
+	return domain.PressRefused("RELEASE", why)
 }
 
 // ReleasedFromStagingDetail is the order_history detail this Edge writes when
@@ -546,14 +530,19 @@ func releaseRejectionDetail(order *orders.Order, coreDetail string) string {
 const ReleasedFromStagingDetail = "released from staging"
 
 // clearIntentForRejection is a Core rejection's effect on the release intent:
-// the changeover position's task the release marked released goes back to its
-// state before the tap (release.Intent.TaskWas) while nothing has moved it on
-// (store.DB.PutBackReleasedNodeTask);
+// the seat's count goes back to what it was before the release's own
+// (release.Intent.Took); the changeover position's task the release marked
+// released goes back to its state before the tap (release.Intent.TaskWas) while
+// nothing has moved it on (store.DB.PutBackReleasedNodeTask);
 // the intent is cleared, in its own statement, before the rollback's status
 // emit (so the emit cannot wake a re-fire of the release Core just refused);
-// and the rejection's sentence is written for the panel.
+// and the rejection's sentence is written for the tile.
 func (m *Manager) clearIntentForRejection(order *orders.Order, sentence string) {
-	if in, _ := release.DecodeIntent(order.ReleaseIntent); in != nil && in.TaskID != 0 && in.TaskWas != "" {
+	in, _ := release.DecodeIntent(order.ReleaseIntent)
+	if in != nil && in.Took != nil && m.OnReleaseRefused != nil {
+		m.OnReleaseRefused(*in.Took)
+	}
+	if in != nil && in.TaskID != 0 && in.TaskWas != "" {
 		if err := m.db.PutBackReleasedNodeTask(in.TaskID, order.ID, domain.NodeTaskState(in.TaskWas)); err != nil {
 			m.DebugLog.Log("rollback: put node task %d back to %s for order %d: %v", in.TaskID, in.TaskWas, order.ID, err)
 		}

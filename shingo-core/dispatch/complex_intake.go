@@ -138,7 +138,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	// edge needs to have already recorded the order ID).
 	d.sendAck(env, order.EdgeUUID, order.ID, order.SourceNode)
 
-	d.acquireBorn(order, nil)
+	d.acquireBorn(order.ID, nil)
 }
 
 // pickupHold is the quality hold p asks for (protocol.ComplexOrderRequest's

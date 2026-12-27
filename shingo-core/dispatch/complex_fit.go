@@ -112,6 +112,9 @@ func (d *Dispatcher) floorOf(order *orders.Order, sent []resolvedStep, pc *pairP
 	if !f.LineBare {
 		return f, nil, nil
 	}
+	if f.Aside, err = d.oldBinAside(order); err != nil {
+		return f, nil, err
+	}
 	leg, steps, ok := d.siblingLeg(order, pc).get()
 	switch {
 	case !ok && order.SiblingOrderUUID != "":
@@ -161,6 +164,34 @@ func (d *Dispatcher) lineBare(order *orders.Order, pc *pairPass) (bool, error) {
 		pc.line, pc.lineBare = line, bare
 	}
 	return bare, nil
+}
+
+// oldBinAside is the bin the order was to lift off its line, where it stands on a
+// spot the order's plan sets it down on: a person moved it there while the order
+// waited, and the order goes on with it. None for a bin another order has claimed
+// since. The order's rows name the bin, so an order with none reads nothing.
+// PIN: TestHandMove_ABinSetDownOnItsOrdersSpotGoesHomeWhenTheOrderEnds (engine)
+func (d *Dispatcher) oldBinAside(order *orders.Order) (plan.AsideBin, error) {
+	old := cartLiftedAt(order, order.ProcessNode)
+	if old == nil {
+		return plan.AsideBin{}, nil
+	}
+	bin, err := d.db.GetBin(*old)
+	if errors.Is(err, sql.ErrNoRows) {
+		return plan.AsideBin{}, nil
+	}
+	if err != nil {
+		return plan.AsideBin{}, fmt.Errorf("read bin %d, which order %d lifts at %s: %w", *old, order.ID, order.ProcessNode, err)
+	}
+	if bin.ClaimedBy != nil && *bin.ClaimedBy != order.ID {
+		return plan.AsideBin{}, nil
+	}
+	for _, c := range order.Carts {
+		if c.BinID == *old && c.DropStep != nil && domain.StepNode(order, *c.DropStep) == bin.NodeName {
+			return plan.AsideBin{Node: bin.NodeName, Bin: *old}, nil
+		}
+	}
+	return plan.AsideBin{}, nil
 }
 
 // partnerBrings is the bins the order's partner lifts elsewhere and sets down at
@@ -315,26 +346,48 @@ func (d *Dispatcher) inTheWay(order *orders.Order, sent []resolvedStep, i int, f
 		return err
 	}
 	if i+1 < len(sent) && sent[i].BinID == bin.ID && !tripSetsDownAt(chosen, sent[i+1].Node, i+1) {
-		if home, _ := d.dropAt(sent[i+1].Node, bin, order); home != nil {
+		if home, _, err := d.dropAt(sent[i+1].Node, bin, order); err != nil {
+			return err
+		} else if home != nil {
 			f.InTheWay[node] = plan.InTheWay{Bin: bin.ID, Home: home.Name}
 			return nil
 		}
 	}
-	home, _, say := d.spotHome(bin, func(format string, args ...any) { d.allocator.say(order.ID, outsideWait, format, args...) })
+	home, _, say, err := d.spotHome(bin, func(format string, args ...any) { d.allocator.say(order.ID, outsideWait, format, args...) })
+	if err != nil {
+		return err
+	}
 	f.InTheWay[node] = plan.InTheWay{Bin: bin.ID, Home: home, Say: say}
 	return nil
 }
 
 // waitingPlan is what an order that waits is stored as when this pass works
 // steps: the plan as sent with the pass's choices on it, and what its bin rows
-// do. Rows written for a fitted plan name its positions, so they go: the next
-// hand writes them again.
+// do. Rows written for a fitted plan name its positions, so they are written
+// again on the plan as sent.
 func waitingPlan(order *orders.Order, steps []resolvedStep) ([]resolvedStep, orders.BinRows) {
 	sent := plan.AsSent(steps)
 	if stored, ok := decodeSteps(order.StepsJSON); ok && isFitted(stored) {
-		return sent, orders.BinRows{Replace: true}
+		return sent, orders.BinRows{Replace: true, Rows: rowsAsSent(order, stored, sent)}
 	}
 	return sent, orders.BinRows{Shift: unspliceCarts(order, sent)}
+}
+
+// rowsAsSent is the bin rows of an order whose stored plan was fitted, on the plan
+// as sent: each bin from where that plan first lifts it (plan.FirstLift), a lift
+// the floor had done included, so the order still knows where its bin stood. A bin
+// the fit took from elsewhere is lifted at no step of it, and has no row.
+func rowsAsSent(order *orders.Order, stored, sent []resolvedStep) []orders.OrderBinRow {
+	claimed := map[int]int64{}
+	for _, c := range order.Carts {
+		if c.PickStep == nil || *c.PickStep < 0 || *c.PickStep >= len(stored) {
+			continue
+		}
+		if at := plan.SentAt(stored, *c.PickStep); at >= 0 {
+			claimed[plan.FirstLift(sent, at)] = c.BinID
+		}
+	}
+	return orders.CartRows(onPlan(order, sent), claimed)
 }
 
 // isFitted reports a plan the floor changed: it carries the plan as sent.

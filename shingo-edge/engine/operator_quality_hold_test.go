@@ -114,7 +114,7 @@ func TestSendBinToQualityHold_HoldsThePresentBin(t *testing.T) {
 	nodeID := seedHoldNode(t, eng.db, "PLN-HOLD")
 	holdActableBins(t, eng, protocol.NodeBinsRow{Node: "PLN-HOLD", BinID: 42, PayloadCode: "PART-HOLD", Occupied: true})
 
-	order, err := eng.SendBinToQualityHold(nodeID, "station-3")
+	order, err := eng.SendBinToQualityHold(nodeID, drawn(eng, nodeID), "station-3")
 	testutil.MustNoErr(t, err, "SendBinToQualityHold")
 	if order.SourceNode != "PLN-HOLD" || order.DeliveryNode != "CONT-1" {
 		t.Errorf("order = %s → %s, want PLN-HOLD → CONT-1", order.SourceNode, order.DeliveryNode)
@@ -145,7 +145,7 @@ func TestSendBinToQualityHold_RefusesWithoutRouteOrBin(t *testing.T) {
 
 	// Nothing held in the bins table: refused with the waiting-on-Core sentence
 	// (site 8 of the reads), and nothing is moved.
-	if _, err := eng.SendBinToQualityHold(nodeID, "s"); err == nil ||
+	if _, err := eng.SendBinToQualityHold(nodeID, drawn(eng, nodeID), "s"); err == nil ||
 		err.Error() != "Core has not answered for PLN-HOLD2, nothing was done" {
 		t.Errorf("hold with no table: err = %v, want the waiting-on-Core sentence", err)
 	}
@@ -153,7 +153,7 @@ func TestSendBinToQualityHold_RefusesWithoutRouteOrBin(t *testing.T) {
 	// No bin at the node: nothing to hold.
 	holdActableBins(t, eng, protocol.NodeBinsRow{Node: "PLN-HOLD2"},
 		protocol.NodeBinsRow{Node: "PLN-NOROUTE", BinID: 7, PayloadCode: "PART-X", Occupied: true})
-	if _, err := eng.SendBinToQualityHold(nodeID, "s"); err == nil || !strings.Contains(err.Error(), "no bin at node") {
+	if _, err := eng.SendBinToQualityHold(nodeID, drawn(eng, nodeID), "s"); err == nil || !strings.Contains(err.Error(), "no bin at node") {
 		t.Errorf("hold with no bin: err = %v, want the no-bin refusal", err)
 	}
 	if moves := moveRequestsFrom(t, eng, "PLN-HOLD2"); len(moves) != 0 {
@@ -181,7 +181,7 @@ func TestSendBinToQualityHold_RefusesWithoutRouteOrBin(t *testing.T) {
 	_, err = eng.db.EnsureProcessNodeRuntime(node2)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	// (the table holds a bin at PLN-NOROUTE, above)
-	_, err = eng.SendBinToQualityHold(node2, "s")
+	_, err = eng.SendBinToQualityHold(node2, drawn(eng, node2), "s")
 	if err == nil || !strings.Contains(err.Error(), "no containment destination") {
 		t.Errorf("err = %v, want the configure-the-claim refusal", err)
 	}
@@ -210,7 +210,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	// Happy path: the bin is standing at the containment node.
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
 		Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 42, PayloadCode: "PART-HOLD"}}})
-	order, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
+	order, err := eng.ReleaseFromContainment("CONT-1", drawnHeld(eng, 42), "quality")
 	testutil.MustNoErr(t, err, "ReleaseFromContainment")
 	if order.SourceNode != "CONT-1" || order.DeliveryNode != "FG-1" {
 		t.Errorf("order = %s → %s, want CONT-1 → FG-1", order.SourceNode, order.DeliveryNode)
@@ -228,7 +228,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 
 	// Stale screen: the bin is gone from the node — refused, not walked.
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{}, Bins: []protocol.ContainmentBin{}})
-	if _, err := eng.ReleaseFromContainment("CONT-1", 42, "quality"); err == nil ||
+	if _, err := eng.ReleaseFromContainment("CONT-1", drawnHeld(eng, 42), "quality"); err == nil ||
 		!strings.Contains(err.Error(), "not at") {
 		t.Errorf("err = %v, want the stale-screen refusal", err)
 	}
@@ -252,7 +252,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	testutil.MustNoErr(t, err, "upsert second producer's claim")
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
 		Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 42, PayloadCode: "PART-HOLD"}}})
-	order2, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
+	order2, err := eng.ReleaseFromContainment("CONT-1", drawnHeld(eng, 42), "quality")
 	testutil.MustNoErr(t, err, "release through a shared group")
 	if order2.DeliveryNode != "FG-1" {
 		t.Errorf("shared-group release went to %s, want FG-1 (the bin's payload picks the outbound)", order2.DeliveryNode)
@@ -262,7 +262,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	// The other payload's bin releases to the OTHER producer's outbound.
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
 		Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 99, PayloadCode: "PART-OTHER"}}})
-	order3, err := eng.ReleaseFromContainment("CONT-1", 99, "quality")
+	order3, err := eng.ReleaseFromContainment("CONT-1", drawnHeld(eng, 99), "quality")
 	testutil.MustNoErr(t, err, "release the second payload")
 	if order3.DeliveryNode != "FG-2" {
 		t.Errorf("PART-OTHER release went to %s, want FG-2", order3.DeliveryNode)
@@ -273,7 +273,7 @@ func TestReleaseFromContainment_AmbiguityAndHappyPath(t *testing.T) {
 	// is walked (site 9 of the reads: the containment copy, under Actable).
 	before := len(moveRequestsFrom(t, eng, "CONT-1"))
 	eng.feeds.now = func() time.Time { return time.Now().Add(corecopy.ActableAckWithin + time.Second) }
-	_, err = eng.ReleaseFromContainment("CONT-1", 99, "quality")
+	_, err = eng.ReleaseFromContainment("CONT-1", drawnHeld(eng, 99), "quality")
 	if err == nil || err.Error() != "Core has not answered for CONT-1, nothing was done" {
 		t.Errorf("not actable: err = %v, want the waiting-on-Core sentence", err)
 	}
@@ -361,13 +361,13 @@ func TestQualityHold_EachMoveNamesTheBinOnTheFloorAtThePress(t *testing.T) {
 	}{
 		{"QUALITY HOLD", "PLN-NAMES", func(t *testing.T) error {
 			holdActableBins(t, eng, protocol.NodeBinsRow{Node: "PLN-NAMES", BinID: 42, PayloadCode: "PART-HOLD", Occupied: true})
-			_, err := eng.SendBinToQualityHold(lineID, "quality")
+			_, err := eng.SendBinToQualityHold(lineID, drawn(eng, lineID), "quality")
 			return err
 		}},
 		{"VERIFY GOOD", "CONT-1", func(t *testing.T) error {
 			holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
 				Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 42, PayloadCode: "PART-HOLD"}}})
-			_, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
+			_, err := eng.ReleaseFromContainment("CONT-1", drawnHeld(eng, 42), "quality")
 			return err
 		}},
 	} {
@@ -390,7 +390,7 @@ func TestQualityHold_EachMoveNamesTheBinOnTheFloorAtThePress(t *testing.T) {
 			testutil.MustNoErr(t, eng.db.UpdateOrderStatus(m.ID, string(protocol.StatusConfirmed)), "the plain hold ended")
 		}
 		testutil.MustNoErr(t, eng.db.SetProcessNodeCurtain(lineID, true, "SYN-PLC", "SYN-CURTAIN", boolPtr(true)), "the curtain")
-		_, err = eng.SendBinToQualityHold(lineID, "quality")
+		_, err = eng.SendBinToQualityHold(lineID, drawn(eng, lineID), "quality")
 		testutil.MustNoErr(t, err, "QUALITY HOLD")
 		sent := findOutboxByType(t, eng.db, protocol.TypeComplexOrderRequest)
 		if len(sent) != 1 {
@@ -440,10 +440,10 @@ func TestReleaseFromContainment_ASecondTapSendsNoSecondRobot(t *testing.T) {
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
 		Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 42, PayloadCode: "PART-HOLD"}}})
 
-	first, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
+	first, err := eng.ReleaseFromContainment("CONT-1", drawnHeld(eng, 42), "quality")
 	testutil.MustNoErr(t, err, "VERIFY GOOD")
 	testutil.MustNoErr(t, eng.db.UpdateOrderStatus(first.ID, string(protocol.StatusAcknowledged)), "Core takes the move")
-	if _, err := eng.ReleaseFromContainment("CONT-1", 42, "quality"); err == nil || !strings.Contains(err.Error(), "already in flight") {
+	if _, err := eng.ReleaseFromContainment("CONT-1", drawnHeld(eng, 42), "quality"); err == nil || !strings.Contains(err.Error(), "already in flight") {
 		t.Errorf("the second tap: err = %v, want the already-in-flight refusal", err)
 	}
 	if moves := moveRequestsFrom(t, eng, "CONT-1"); len(moves) != 1 || !moves[0].QualityRelease {
@@ -451,7 +451,7 @@ func TestReleaseFromContainment_ASecondTapSendsNoSecondRobot(t *testing.T) {
 	}
 
 	testutil.MustNoErr(t, eng.db.UpdateOrderStatus(first.ID, string(protocol.StatusCancelled)), "the move ended")
-	_, err = eng.ReleaseFromContainment("CONT-1", 42, "quality")
+	_, err = eng.ReleaseFromContainment("CONT-1", drawnHeld(eng, 42), "quality")
 	testutil.MustNoErr(t, err, "VERIFY GOOD once the first move has ended")
 }
 
@@ -487,7 +487,7 @@ func TestQualityHold_TheMovesAreTheLiveNodes(t *testing.T) {
 
 	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
 		Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 42, PayloadCode: "PART-HOLD"}}})
-	order, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
+	order, err := eng.ReleaseFromContainment("CONT-1", drawnHeld(eng, 42), "quality")
 	testutil.MustNoErr(t, err, "ReleaseFromContainment")
 	if order.ProcessNodeID == nil || *order.ProcessNodeID != cont {
 		t.Errorf("release move's process node = %s, want the live CONT-1 row %d", orderRef(order.ProcessNodeID), cont)

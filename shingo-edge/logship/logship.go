@@ -4,9 +4,7 @@
 // Core's applied row is the restart point, so a restart, a lost page or a page
 // Core refused is sent again from it. It names the log on every heartbeat
 // (Head), moves rows into Core's era when Core asks (protocol.LogRekey), and
-// purges what Core holds (Purge). The readings history (Edge migration v71)
-// goes once, the whole of it, a page a pass after the live rows, from where
-// the store holds it has got to (shipHistory).
+// purges what Core holds (Purge).
 package logship
 
 import (
@@ -63,8 +61,9 @@ type Shipper struct {
 	// purge: each reads and writes the log.
 	passMu lockcheck.Mutex[lockorder.LogShipPass]
 	// mu guards what follows. No database work is done under it.
-	mu lockcheck.Mutex[lockorder.LogShip]
-	st state
+	mu   lockcheck.Mutex[lockorder.LogShip]
+	st   state
+	acts Acts // SetActs
 
 	wake     chan struct{}
 	stop     chan struct{}
@@ -74,6 +73,39 @@ type Shipper struct {
 	off      func()
 
 	DebugLog types.DebugLogFunc
+}
+
+// Acts is the acts of the station that wait for Core's answer, by the rows of the
+// log they are (the engine's ask book).
+type Acts interface {
+	// Through is the list of those at or below at, nil where the station cannot
+	// say.
+	Through(at stationlog.Ref) *protocol.LogActs
+	// Moved says that a re-key made era's rows from from on rows 1, 2, ... of era
+	// to.
+	Moved(era, from, to int64)
+}
+
+// SetActs hands the shipper the station's acts. Before it no heartbeat and no page
+// lists any.
+func (s *Shipper) SetActs(a Acts) {
+	s.mu.Lock()
+	s.acts = a
+	s.mu.Unlock()
+}
+
+// actsThrough is the list of the acts that wait at or below at. A caller reads the
+// rows it sends with the list first: an act is in the book before its row is
+// written, so the list names each act of those rows that waits.
+// PIN: TestLogShip_AnActGoesWithTheListOfThoseThatWait
+func (s *Shipper) actsThrough(at stationlog.Ref) *protocol.LogActs {
+	s.mu.Lock()
+	a := s.acts
+	s.mu.Unlock()
+	if a == nil {
+		return nil
+	}
+	return a.Through(at)
 }
 
 // state is the shipper's state, under Shipper.mu.
@@ -107,9 +139,6 @@ type state struct {
 	// older is each era below era that the last answer names open
 	// (LogAnswer.Eras), oldest first, shipped before era.
 	older []olderEra
-	// historyDone: the readings history holds no row left to send
-	// (shipHistory), so no pass reads it again this run.
-	historyDone bool
 }
 
 // olderEra is an era below the Edge's that Core holds open, shipped as the
@@ -215,13 +244,11 @@ func (s *Shipper) shipSafe() (err error) {
 
 // ShipPending is one pass: the boot's walk of the start rows if not yet done,
 // the re-key Core asked for if any, the rows of each older era Core holds open
-// above its applied row there (shipOlder), every row after the cursor in the
-// Edge's era (shipOwn), then one page of the readings history not yet sent
-// (shipHistory): a live row waits behind one history page at most, never the
-// whole history. It returns the first failure, with each cursor at the last
-// page published.
+// above its applied row there (shipOlder), then every row after the cursor in
+// the Edge's era (shipOwn). It returns the first failure, with each cursor at
+// the last page published.
 // PIN: TestLogShip_ErasCoreHoldsOpenShipFirstOldestFirst
-// PIN: TestLogShip_ALiveRowIsNeverHeldBehindTheHistory
+// PIN: TestLogShip_AnUpgradedStationShipsItsOwnLogAlone
 func (s *Shipper) ShipPending() error {
 	s.passMu.Lock()
 	defer s.passMu.Unlock()
@@ -234,20 +261,17 @@ func (s *Shipper) ShipPending() error {
 	if err := s.shipOlder(); err != nil {
 		return err
 	}
-	if err := s.shipOwn(); err != nil {
-		return err
-	}
-	return s.shipHistory()
+	return s.shipOwn()
 }
 
 // shipOwn sends every row after the cursor in the Edge's era, a page at a
-// time, while the last answer names a row there (appliedIn) and asks no
+// time, while the last answer names a row there (AppliedIn) and asks no
 // re-key; on the first empty read after an answer it looks for a gap
 // (checkGap) and does the re-key that asks for, if any.
 func (s *Shipper) shipOwn() error {
 	for {
 		s.mu.Lock()
-		_, inEra := appliedIn(&s.st.ans, s.st.era)
+		_, inEra := AppliedIn(&s.st.ans, s.st.era)
 		ok := s.st.named && inEra && s.st.rekey == nil
 		era, after, gen := s.st.era, s.st.cursor, s.st.gen
 		s.mu.Unlock()
@@ -346,64 +370,6 @@ func (s *Shipper) shipOlder() error {
 	}
 }
 
-// shipHistory sends one page of the readings history's rows not yet sent that
-// the old tick shipper would have sent, the newest first (HistoryToShip, below
-// the stream's start, which Edge migration v71 sets above the newest row;
-// decision D24), in the history era, while the last answer names the log, and
-// moves the start down past it: a row goes once (a page sent again after a
-// crash between the publish and the move is applied by key at Core, which
-// keeps a row it holds). A page cut by bytes keeps its newest rows. It does
-// not ring for another pass, so Core, which reads the pages' topic on one
-// reader, should never hold a burst of them ahead of an order or a heartbeat.
-// PIN: TestLogShip_TheWholeKeptHistoryShipsOnce
-// PIN: TestLogShip_ALiveRowIsNeverHeldBehindTheHistory
-// PIN: TestLogShip_TheHistoryGoesAPageARingNeverInABurst
-func (s *Shipper) shipHistory() error {
-	s.mu.Lock()
-	skip := !s.st.named || s.st.historyDone
-	s.mu.Unlock()
-	if skip {
-		return nil
-	}
-	below, ok, err := stationlog.HistorySent(s.db)
-	if err != nil {
-		return err
-	}
-	var rows []stationlog.Row
-	if ok {
-		if rows, err = stationlog.HistoryToShip(s.db, below, PageRows); err != nil {
-			return err
-		}
-	}
-	if len(rows) == 0 {
-		s.mu.Lock()
-		s.st.historyDone = true
-		s.mu.Unlock()
-		return nil
-	}
-	era := protocol.LogEraReadingsHistory
-	var data []byte
-	for { // encode keeps a page's first rows; the history keeps its newest
-		var n int
-		if data, n, err = s.encode(era, rows[0].ID, rows); err != nil {
-			return err
-		}
-		if n == len(rows) {
-			break
-		}
-		rows = rows[len(rows)-n:]
-	}
-	first, last := rows[0].ID, rows[len(rows)-1].ID
-	if err := s.publish(data); err != nil {
-		return fmt.Errorf("publish history rows %d-%d: %w", first, last, err)
-	}
-	if err := stationlog.SetHistorySent(s.db, first); err != nil {
-		return err
-	}
-	s.DebugLog.Log("log.page sent era=%d first=%d rows=%d bytes=%d", era, first, len(rows), len(data))
-	return nil
-}
-
 // checkGap records whether the row after the cursor is gone: the oldest row
 // held in era above the cursor is above it (purged before Core applied it).
 // One statement, on the first empty read after an answer. When Core holds no
@@ -436,12 +402,13 @@ func (s *Shipper) checkGap(era, after int64) error {
 }
 
 // encode builds the log.page envelope of rows, starting at first, cut at
-// PageBytes of rows (at least one), and returns it with the rows it holds. A
+// PageBytes of rows (at least one), and returns it with the rows it holds. One
+// that holds an act's row lists the acts that wait through its last row. A
 // row's body that is not JSON goes as a JSON string, which Core sets aside
 // (its body is not an object) while it applies the rest.
 func (s *Shipper) encode(era, first int64, rows []stationlog.Row) ([]byte, int, error) {
 	page := protocol.LogPage{Era: era, First: first, Rows: make([]json.RawMessage, 0, len(rows))}
-	size := 0
+	size, act := 0, false
 	for _, r := range rows {
 		body := json.RawMessage(r.Body)
 		if !json.Valid(body) {
@@ -459,6 +426,10 @@ func (s *Shipper) encode(era, first int64, rows []stationlog.Row) ([]byte, int, 
 			break
 		}
 		page.Rows, size = append(page.Rows, raw), size+len(raw)
+		act = act || r.Kind == protocol.LogKindAct
+	}
+	if act {
+		page.Acts = s.actsThrough(stationlog.Ref{Era: era, ID: first + int64(len(page.Rows)) - 1})
 	}
 	env, err := protocol.NewDataEnvelope(protocol.SubjectLogPage,
 		protocol.Address{Role: protocol.RoleEdge, Station: s.station},

@@ -5,6 +5,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"shingoedge/plc"
 	"shingoedge/store/counters"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // stationRig is counterRig (a wired process, a recording WarLink) whose
@@ -45,7 +47,7 @@ func TestStationCounterSave_RefusesWithoutAWiredCounter(t *testing.T) {
 	eng, _, _, _ := stationRig(t)
 	other, err := eng.db.CreateProcess("UNWIRED", "", "", "", false)
 	testutil.MustNoErr(t, err, "process")
-	_, err = eng.CreateStationCounter(other, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	_, err = eng.CreateStationCounter(other, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	if s := refusedSentence(t, err); !strings.Contains(s, "no production counter wired") {
 		t.Errorf("refusal = %q", s)
 	}
@@ -57,23 +59,20 @@ func TestStationCounterSave_RefusesWithoutAWiredCounter(t *testing.T) {
 func TestStationCounterSave_RefusesATagAnotherCounterReads(t *testing.T) {
 	t.Parallel()
 	eng, pid, _, _ := stationRig(t)
-	_, err := eng.CreateStationCounter(pid, "", "MES_Cell.Prod_Counter_01", "")
+	_, err := eng.CreateStationCounter(pid, "", "", "MES_Cell.Prod_Counter_01", "")
 	if s := refusedSentence(t, err); !strings.Contains(s, "MES struct") {
 		t.Errorf("the process's own production tag: %q", s)
 	}
 	other, err := eng.db.CreateProcess("OTHER", "", "plc", "MES_Other.Prod_Counter_01", true)
 	testutil.MustNoErr(t, err, "another process")
-	style, err := eng.db.CreateStyle("OTHER-RUN", "", other)
-	testutil.MustNoErr(t, err, "its style")
-	testutil.MustNoErr(t, eng.db.SetActiveStyle(other, &style), "active")
-	testutil.MustNoErr(t, eng.syncPrimaryPoint(other, "", ""), "its point")
-	_, err = eng.CreateStationCounter(pid, "", "MES_Other.Prod_Counter_01", "")
+	testutil.MustNoErr(t, eng.db.SetProcessCounter(other, "plc", "MES_Other.Prod_Counter_01", false, "", false), "switched off, it still has its tag")
+	_, err = eng.CreateStationCounter(pid, "", "", "MES_Other.Prod_Counter_01", "")
 	if s := refusedSentence(t, err); !strings.Contains(s, "read by a production counter") {
 		t.Errorf("another process's production tag: %q", s)
 	}
-	_, err = eng.CreateStationCounter(pid, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	_, err = eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "first station counter")
-	_, err = eng.CreateStationCounter(pid, "second station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	_, err = eng.CreateStationCounter(pid, "second station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	if s := refusedSentence(t, err); !strings.Contains(s, "already station counter") {
 		t.Errorf("another station counter's tag: %q", s)
 	}
@@ -85,7 +84,7 @@ func TestStationCounterSave_RealTagRefused(t *testing.T) {
 	t.Parallel()
 	eng, pid, _, wl := stationRig(t)
 	wl.tags = append(wl.tags, plc.WarlinkTagInfo{Name: "Sta010.Dwell_Time", Type: "REAL"})
-	_, err := eng.CreateStationCounter(pid, "", "Sta010.Dwell_Time", "")
+	_, err := eng.CreateStationCounter(pid, "", "", "Sta010.Dwell_Time", "")
 	if s := refusedSentence(t, err); !strings.Contains(s, "REAL") {
 		t.Errorf("refusal = %q, want the declared type named", s)
 	}
@@ -102,19 +101,19 @@ func TestStationCounterSave_RealTagRefused(t *testing.T) {
 func TestStationCounter_ManagedLifecycle(t *testing.T) {
 	t.Parallel()
 	eng, pid, _, wl := stationRig(t)
-	lc, err := eng.CreateStationCounter(pid, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	lc, err := eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "create")
 	if !lc.WarlinkManaged || lc.LastPollAt != nil || lc.PLCName != "plc" {
 		t.Fatalf("created = %+v, want managed, unread, on the process's PLC", lc)
 	}
 	testutil.MustNoErr(t, counters.SetDeepestRunOut(eng.db.DB, lc.ID, 31), "a run-out")
-	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "load", "", nil), "rename")
+	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "load", "", "", nil), "rename")
 	got, err := eng.db.GetLineCounter(lc.ID)
 	testutil.MustNoErr(t, err, "read")
 	if got.Label != "load" || got.DeepestRunOut != 31 {
 		t.Errorf("renamed = %+v, want its deepest run-out kept at 31", got)
 	}
-	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "load station", "Sta020.Prod_Tool_1_CNT.ACC", nil), "re-point")
+	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "load station", "", "Sta020.Prod_Tool_1_CNT.ACC", nil), "re-point")
 	got, err = eng.db.GetLineCounter(lc.ID)
 	testutil.MustNoErr(t, err, "read")
 	if got.TagName != "Sta020.Prod_Tool_1_CNT.ACC" || got.LastPollAt != nil || !got.WarlinkManaged || got.DeepestRunOut != 0 {
@@ -141,16 +140,16 @@ func TestStationCounter_SecondTag(t *testing.T) {
 	eng, pid, _, wl := stationRig(t)
 	const lh, rh = "Sta020_Fix1_T1.Prod_Tool_1_CNT.ACC", "Sta020_Fix2_T1.Prod_Tool_1_CNT.ACC"
 	wl.tags = append(wl.tags, plc.WarlinkTagInfo{Name: lh, Type: "DINT"}, plc.WarlinkTagInfo{Name: rh, Type: "DINT"})
-	_, err := eng.CreateStationCounter(pid, "op 20", lh, strings.ToLower(lh))
+	_, err := eng.CreateStationCounter(pid, "op 20", "", lh, strings.ToLower(lh))
 	if s := refusedSentence(t, err); !strings.Contains(s, "already the counter's first tag") {
 		t.Errorf("the same tag twice: %q", s)
 	}
-	lc, err := eng.CreateStationCounter(pid, "op 20", lh, rh)
+	lc, err := eng.CreateStationCounter(pid, "op 20", "", lh, rh)
 	testutil.MustNoErr(t, err, "create with two tags")
 	if lc.TagName != lh || lc.TagName2 != rh || !lc.WarlinkManaged || !lc.WarlinkManaged2 || lc.LastPollAt2 != nil {
 		t.Fatalf("created = %+v, want both tags, each managed, the second unread", lc)
 	}
-	_, err = eng.CreateStationCounter(pid, "op 20 again", "Sta010.Prod_Tool_1_CNT.ACC", rh)
+	_, err = eng.CreateStationCounter(pid, "op 20 again", "", "Sta010.Prod_Tool_1_CNT.ACC", rh)
 	if s := refusedSentence(t, err); !strings.Contains(s, "already station counter") {
 		t.Errorf("another counter's second tag: %q", s)
 	}
@@ -159,10 +158,10 @@ func TestStationCounter_SecondTag(t *testing.T) {
 		t.Errorf("the production counter on a second tag: %v, want refused", err)
 	}
 
-	_, err = eng.db.UpdateLineCounterRead(lc.ID, "plc", lh, false, 40, time.Now())
+	_, err = counters.UpdateLineCounterRead(eng.db.DB, lc.ID, "plc", lh, false, 40, time.Now(), false, stationlog.Ref{})
 	testutil.MustNoErr(t, err, "the first tag's read")
 	none := ""
-	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "op 20", lh, &none), "remove the second tag")
+	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "op 20", "", lh, &none), "remove the second tag")
 	got, err := eng.db.GetLineCounter(lc.ID)
 	testutil.MustNoErr(t, err, "read")
 	if got.TagName2 != "" || got.WarlinkManaged2 || got.LastCount != 40 || got.LastPollAt == nil || !got.WarlinkManaged {
@@ -174,8 +173,8 @@ func TestStationCounter_SecondTag(t *testing.T) {
 	}
 
 	second := rh
-	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "op 20", "", &second), "add it back, the first kept")
-	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "op 20 load", "", nil), "rename, tag_name_2 left out")
+	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "op 20", "", "", &second), "add it back, the first kept")
+	testutil.MustNoErr(t, eng.UpdateStationCounter(lc.ID, "op 20 load", "", "", nil), "rename, tag_name_2 left out")
 	got, err = eng.db.GetLineCounter(lc.ID)
 	testutil.MustNoErr(t, err, "read")
 	if got.Label != "op 20 load" || got.TagName != lh || got.LastCount != 40 || got.TagName2 != rh ||
@@ -201,13 +200,13 @@ func TestStationCounter_RefusesAMemberOfTheProcessMESStruct(t *testing.T) {
 	wl.tags = append(wl.tags,
 		plc.WarlinkTagInfo{Name: "MES_Cell.Prod_Counter_02", Type: "DINT"},
 		plc.WarlinkTagInfo{Name: "MES_Cell.CATID_03", Type: "DINT"})
-	_, err := eng.CreateStationCounter(pid, "sibling slot", "MES_Cell.Prod_Counter_02", "")
+	_, err := eng.CreateStationCounter(pid, "sibling slot", "", "MES_Cell.Prod_Counter_02", "")
 	if s := refusedSentence(t, err); !strings.Contains(s, "MES_Cell") {
 		t.Errorf("refusal = %q, want the struct named", s)
 	}
-	lc, err := eng.CreateStationCounter(pid, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	lc, err := eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "a station's own struct")
-	err = eng.UpdateStationCounter(lc.ID, "load station", "mes_cell.CATID_03", nil)
+	err = eng.UpdateStationCounter(lc.ID, "load station", "", "mes_cell.CATID_03", nil)
 	if s := refusedSentence(t, err); !strings.Contains(s, "MES_Cell") {
 		t.Errorf("re-point refusal = %q, want the struct named", s)
 	}
@@ -218,7 +217,7 @@ func TestStationCounter_RefusesAMemberOfTheProcessMESStruct(t *testing.T) {
 func TestProcessCounter_RefusesAStationCountersTag(t *testing.T) {
 	t.Parallel()
 	eng, pid, _, _ := stationRig(t)
-	_, err := eng.CreateStationCounter(pid, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	_, err := eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "station counter")
 	err = eng.EditProcessCounter(pid, domain.ProcessCounterEdit{PLCName: "plc", TagName: "Sta010.Prod_Tool_1_CNT.ACC", Enabled: true})
 	if !errors.Is(err, errStationTagRead) {
@@ -252,7 +251,7 @@ func bindNode(t *testing.T, eng *Engine, pid, style int64, core string, role pro
 func TestBind_Refusals(t *testing.T) {
 	t.Parallel()
 	eng, pid, style, _ := stationRig(t)
-	lc, err := eng.CreateStationCounter(pid, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	lc, err := eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "station counter")
 	other, err := eng.db.CreateStyle("ALT", "", pid)
 	testutil.MustNoErr(t, err, "second style")
@@ -315,7 +314,7 @@ func TestBind_LogsTheTransition(t *testing.T) {
 		lines = append(lines, fmt.Sprintf(format, args...))
 		mu.Unlock()
 	}
-	lc, err := eng.CreateStationCounter(pid, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	lc, err := eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "station counter")
 	n := bindNode(t, eng, pid, style, "T-1", "consume", "simple", "")
 	testutil.MustNoErr(t, eng.SetCountedAt(n, &lc.ID), "bind")
@@ -339,7 +338,7 @@ func TestBind_LogsTheTransition(t *testing.T) {
 func TestProcessDelete_DeletesItsStationCountersAndFreesTheirTags(t *testing.T) {
 	t.Parallel()
 	eng, pid, _, wl := stationRig(t)
-	lc, err := eng.CreateStationCounter(pid, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	lc, err := eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "station counter")
 	testutil.MustNoErr(t, eng.DeleteProcess(pid), "delete the process")
 	if got, err := eng.db.GetLineCounter(lc.ID); err != nil || got != nil {
@@ -350,29 +349,69 @@ func TestProcessDelete_DeletesItsStationCountersAndFreesTheirTags(t *testing.T) 
 	}
 	again, err := eng.db.CreateProcess("CELL-2", "", "plc", "MES_Other.Prod_Counter_01", true)
 	testutil.MustNoErr(t, err, "another process")
-	if _, err := eng.CreateStationCounter(again, "load station", "Sta010.Prod_Tool_1_CNT.ACC", ""); err != nil {
+	if _, err := eng.CreateStationCounter(again, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", ""); err != nil {
 		t.Errorf("the freed tag on another process's station counter: %v", err)
 	}
 }
 
-// TestProcessCounter_PLCEditRefusedWhileStationCountersExist: a station
-// counter reads its process's counter PLC (it is set from the process and not
-// edited after); moving the production counter to another PLC would leave it
-// behind, so the edit is refused while station counters exist.
-func TestProcessCounter_PLCEditRefusedWhileStationCountersExist(t *testing.T) {
+// TestStationCounterDoors_AProductionCounterIsNotOne: both kinds are rows of
+// one table, and the station counters' doors take a production counter's number
+// for no station counter: it is not renamed, moved, deleted or bound to a
+// position, and no list of station counters holds it.
+func TestStationCounterDoors_AProductionCounterIsNotOne(t *testing.T) {
+	t.Parallel()
+	eng, pid, style, _ := stationRig(t)
+	node := bindNode(t, eng, pid, style, "M-A", "consume", "simple", "")
+	made := production(t, eng.db, pid)
+	id := made.ID
+	second := "Sta020.Prod_Tool_1_CNT.ACC"
+	for door, err := range map[string]error{
+		"rename":       eng.UpdateStationCounter(id, "renamed", "", "", nil),
+		"move its tag": eng.UpdateStationCounter(id, "", "", "Sta010.Prod_Tool_1_CNT.ACC", &second),
+		"delete":       eng.DeleteStationCounter(id),
+		"bind":         eng.SetCountedAt(node, &id),
+	} {
+		if err == nil {
+			t.Errorf("%s took the production counter for a station counter", door)
+		}
+	}
+	list, err := eng.db.ListLineCounters(pid)
+	testutil.MustNoErr(t, err, "the station counters")
+	if len(list) != 0 {
+		t.Errorf("the station counters are %+v, want none", list)
+	}
+	if got := production(t, eng.db, pid); !reflect.DeepEqual(got, made) {
+		t.Errorf("the production counter is %+v after the doors, want %+v", got, made)
+	}
+}
+
+// TestProcessCounter_MovesPLCBesideItsStationCounters: the production counter
+// moves to another PLC while its process has station counters, and each stays
+// on the PLC and tag it reads. The one move refused is to the MES struct a
+// station counter reads there: the two would count the same strokes.
+func TestProcessCounter_MovesPLCBesideItsStationCounters(t *testing.T) {
 	t.Parallel()
 	eng, pid, _, _ := stationRig(t)
-	_, err := eng.CreateStationCounter(pid, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	lc, err := eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "station counter")
-	err = eng.EditProcessCounter(pid, domain.ProcessCounterEdit{PLCName: "plc-2", TagName: "MES_Cell.Prod_Counter_01", Enabled: true})
-	if err == nil || !strings.Contains(err.Error(), "station counter") {
-		t.Fatalf("PLC edit with a station counter = %v, want a refusal naming the station counters", err)
+	_, err = eng.db.CreateLineCounter(pid, "end station", "plc-2", "MES_Cell.Prod_Counter_03", "")
+	testutil.MustNoErr(t, err, "a station counter in plc-2's MES_Cell")
+	move := func(tag string) error {
+		return eng.EditProcessCounter(pid, domain.ProcessCounterEdit{PLCName: "plc-2", TagName: tag, Enabled: true})
+	}
+	if err := move("MES_Cell.Prod_Counter_01"); err == nil || !strings.Contains(err.Error(), "end station") {
+		t.Errorf("a move to the struct end station reads = %v, want a refusal naming it", err)
 	}
 	if p := mustProcess(t, eng.db, pid); p.CounterPLCName != "plc" {
 		t.Errorf("a refused edit wrote the PLC: %q", p.CounterPLCName)
 	}
-	testutil.MustNoErr(t, eng.EditProcessCounter(pid, domain.ProcessCounterEdit{PLCName: "plc", TagName: "MES_Other.Prod_Counter_01", Enabled: true}),
-		"a tag edit on the same PLC still saves")
+	testutil.MustNoErr(t, move("MES_Other.Prod_Counter_01"), "a move to another struct there")
+	if p := mustProcess(t, eng.db, pid); p.CounterPLCName != "plc-2" || p.CounterTagName != "MES_Other.Prod_Counter_01" {
+		t.Errorf("the production counter reads %s/%s after the move", p.CounterPLCName, p.CounterTagName)
+	}
+	if got, err := eng.db.GetLineCounter(lc.ID); err != nil || got.PLCName != "plc" || got.TagName != "Sta010.Prod_Tool_1_CNT.ACC" {
+		t.Errorf("load station after the move = %+v (%v), want it on plc still", got, err)
+	}
 }
 
 // TestBind_ManyIsAllOrNothing: Position settings' Counted at saves every row
@@ -381,7 +420,7 @@ func TestProcessCounter_PLCEditRefusedWhileStationCountersExist(t *testing.T) {
 func TestBind_ManyIsAllOrNothing(t *testing.T) {
 	t.Parallel()
 	eng, pid, style, _ := stationRig(t)
-	lc, err := eng.CreateStationCounter(pid, "load station", "Sta010.Prod_Tool_1_CNT.ACC", "")
+	lc, err := eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "station counter")
 	a := bindNode(t, eng, pid, style, "M-A", "consume", "simple", "")
 	b := bindNode(t, eng, pid, style, "M-B", "consume", "simple", "")
@@ -407,5 +446,40 @@ func TestBind_ManyIsAllOrNothing(t *testing.T) {
 	testutil.MustNoErr(t, eng.SetCountedAtMany(pid, []counters.NodeCounter{{NodeID: a}, {NodeID: b}}), "back to the production counter")
 	if bound(a) || bound(b) {
 		t.Error("nil counters did not send both back to the production counter")
+	}
+}
+
+// TestStationCounter_OnASecondPLCChargesItsPositions: a station counter saved
+// on another PLC than the production counter's charges the positions counted
+// at it, stroke for stroke, and the production counter's strokes leave them
+// alone, whichever of the two PLCs is read.
+func TestStationCounter_OnASecondPLCChargesItsPositions(t *testing.T) {
+	t.Parallel()
+	const station = "Sta010.Prod_Tool_1_CNT.ACC"
+	r := newStartedRig(t) // the position's bin at 40
+	r.eng.plcMgr.ReplaceClient(&recordingWarlink{tags: []plc.WarlinkTagInfo{{Name: station, Type: "DINT"}}})
+	r.eng.plcMgr.SetTagValueForTest("plc-2", station, 500.0)
+	lc, err := r.eng.CreateStationCounter(r.pid, "load station", "plc-2", station, "")
+	testutil.MustNoErr(t, err, "a station counter on the second PLC")
+	testutil.MustNoErr(t, r.eng.SetCountedAtMany(r.pid, []counters.NodeCounter{{NodeID: r.node, CounterID: &lc.ID}}), "counted at it")
+	r.eng.plcMgr.PollPassForTest()
+	for _, c := range []struct {
+		when     string
+		line, st float64
+		want     int
+	}{
+		{when: "3 production strokes", line: 103, st: 500, want: 40},
+		{when: "2 clicks", line: 103, st: 502, want: 38},
+		{when: "both at one pass", line: 104, st: 503, want: 37},
+	} {
+		r.eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.Prod_Counter_01", c.line)
+		r.eng.plcMgr.SetTagValueForTest("plc-2", station, c.st)
+		r.eng.plcMgr.PollPassForTest()
+		if got := runtimeOf(t, r.eng, r.node).RemainingUOPCached; got != c.want {
+			t.Errorf("after %s the bin is at %d, want %d", c.when, got, c.want)
+		}
+	}
+	if c, err := r.db.LineCounterByTag("plc", "MES_Cell.Prod_Counter_01"); err != nil || c == nil || c.LastCount != 104 {
+		t.Errorf("the production counter = %+v (%v), want its own 104", c, err)
 	}
 }

@@ -153,17 +153,13 @@ keeps flowing. That is not a delay, it is a hole. An outage makes them one at a 
 - **`MaxRetries` is a count, not a duration.** Ten passes are 50 s at the default tick, and longer where a failed
   publish takes the client's 10 s timeout.
 - **Dead letters are kept seven days** (`DeadLetterRetentionPeriod`), delivered rows one
-  (`MessageRetentionPeriod`); the purge runs every `PurgeCycleInterval` ticker passes. An edge deletes a press's
-  row (`edge.ask.press`) when Core's answer has been applied, so a delivered one still there has had none, and it is
-  kept seven days too.
+  (`MessageRetentionPeriod`); the purge runs every `PurgeCycleInterval` ticker passes.
 
 ### Must arrive
 
 The messages whose loss costs more than a late copy, one row each in `protocol/must_arrive.go`. The
 never-expire set (`DataTTLFor`, `DefaultTTLFor`) and the drainer's never-dead-letter set (`neverDeadLetter`)
-are both derived from it, the latter by the key the sending side's outbox row carries. `edge.ask.press` is a key
-and no subject: a press goes out as an `edge.ask` like any other ask, and an edge that keeps it until Core answers
-writes its row under that key ([EdgeAsk](#edgeask)). A row is added only with
+are both derived from it, the latter by the key the sending side's outbox row carries. A row is added only with
 what makes a late copy safe at its receiver. Guards: `TestNoExpiry_ExactMembership`,
 `TestNeverDeadLetter_ExactMembership`, `TestMustArrive_EveryRowIsAMessageAndSaysWhy`.
 
@@ -177,7 +173,6 @@ what makes a late copy safe at its receiver. Guards: `TestNoExpiry_ExactMembersh
 | `inventory.bin_epoch_refresh` | Core | yes | yes | `data.inventory.bin_epoch_refresh` | the station keeps counting under a generation that has ended, and Core discards every count it reports | a bound carrier's stamp only moves forward (epochAssignOnBind) |
 | `transit.bin_picked_up` | Core | yes | yes | `data.transit.bin_picked_up` | strands what only the lift triggers: the slot's flush and clear, a changeover supply deferred to it, the re-pull | each branch is idempotent or gated on the bin still bound at the slot (HandleBinPickedUp) |
 | `transit.bin_landed` | Core | yes | yes | `data.transit.bin_landed` | a seat left empty while a carrier stands on it, and every tick there held | the bind refuses a landing not newer than the seat's placed_seq |
-| `edge.ask.press` | Edge | yes | yes | `edge.ask.press` | a person loaded, emptied, counted or sent a bin, took its hold off or asked for one, and Core never hears of it | Core refuses one that names a load that has ended (its epoch) or a hold put on again since, orders nothing for a request a carrier ordered since answers, and answers a second copy with the first answer |
 | `edge.answer` | Core | yes | yes | `data.reply.edge.answer` | the asking Edge's table and seat stay wrong until something else heals them | an answer is a fact already true at Core |
 | `log.correction` | Core | yes | yes | `data.log.correction` | the station keeps a count or a cart Core corrected, and nothing sends the correction again | the station keeps each correction it took as a row of its log, so a copy writes nothing; a count applies as of its row, re-applying the station's own rows after it, and one older than a count the seat took since applies nothing |
 | `demand.origin` | Edge | yes | yes | `demand.origin` | an episode's open or close is missing at Core until the episode next changes; a zero-order episode may never show | Core upserts on origin_id under a strictly rising revision (UpsertDemandOrigin), so a late copy loses the comparison, and an open closes only an episode opened before it (SupersedeOpenEpisode) |
@@ -738,7 +733,8 @@ next era on the ack (`LogAnswer`). An id Core holds no readable row at is no evi
 above Core's has it taken at row 0, and Core holds the era it leaves open. An Edge in a live era below Core's that
 Core did not close has that era held open (at the highest row Core holds there, if Core kept no record of it) and
 judged as Core's own: a file that went back there closes it, and Core names the era above its own for the re-key.
-Absent: the station is on the old stream, and Core answers no `log`.
+Absent: the station is on the old stream, and Core answers no `log`. `acts` is the list of the person's presses that
+wait for Core's answer, read after the head (`LogActs`).
 
 <!-- generated: protocol struct LogHead -->
 
@@ -747,6 +743,42 @@ Absent: the station is on the old stream, and Core answers no `log`.
 | `era` | integer |  |  |
 | `head` | integer |  |  |
 | `starts` | [`LogStart`](#logstart)[] | omitempty |  |
+| `acts` | [`LogActs`](#logacts) | omitempty |  |
+
+<!-- /generated -->
+
+##### LogActs
+
+Every act of the station's log (`LogPage`, kind `act`) that waits for its answer at or below row `row` of era `era`, on
+each heartbeat (`log.acts`) and on each page that carries an act. It says nothing of an act above that row, so a
+list read before a press, and taken after it, ends nothing. An act that a heartbeat's list names, and Core answered 55
+seconds ago or more, is answered again. For a page's list none is: a station sends the pages of a backlog without
+waiting for Core, so each names acts whose answers are on their way.
+One it does not name, that Core has not run, is closed unrun: the station holds its answer. One it names whose row Core
+has passed and does not hold is answered "Core could not read this press". Absent: the station cannot say, and Core
+runs and closes nothing.
+
+<!-- generated: protocol struct LogActs -->
+
+| Field | Type | Omitted when zero | Description |
+|---|---|---|---|
+| `era` | integer |  |  |
+| `row` | integer |  |  |
+| `acts` | [`LogActWait`](#logactwait)[] |  |  |
+
+<!-- /generated -->
+
+##### LogActWait
+
+<!-- generated: protocol struct LogActWait -->
+
+| Field | Type | Omitted when zero | Description |
+|---|---|---|---|
+| `act` | string |  |  |
+| `kind` | string |  |  |
+| `era` | integer |  |  |
+| `row` | integer |  |  |
+| `bin` | integer | omitempty |  |
 
 <!-- /generated -->
 
@@ -800,8 +832,9 @@ Acknowledges a heartbeat via `data` message with subject `edge.heartbeat_ack`. P
 | `display_name` | string | omitempty | DisplayName is the station's name for people, as Core's registry holds it (edge_registry.display_name, set on Core's Stations page). Core owns it; the Edge shows it and has no control that edits it. A pointer, because absent and empty differ: nil (no key) is no answer (an older Core, or a registry write for this heartbeat that failed or found no row), and the Edge keeps the name it holds; "" is Core holding no name, and the Edge shows the uid. Additive: an older Edge ignores the key. |
 | `feeds` | object (string → string) |  | Feeds is Core's current digest for each key the heartbeat named that Core could read. A key Core failed to read is absent, not "" (a digest of nothing), so the Edge confirms nothing it was not told. Not omitempty: a new Core sends at least {}, and nil is how the Edge recognises an older Core and keeps its own timers running. |
 | `owned` | object (string → [`OwnedAnswer`](#ownedanswer)) |  | Owned answers the heartbeat's Owned: per family it named that Core could read, Core's digest of what it holds from this Edge and, only when that differs from the heartbeat's, the members (OwnedAnswer). The Edge sends each member it holds that differs or that Core lacks, sends empty each member Core holds that it lacks, and confirms the rest. Absence, three ways, as on the heartbeat. nil (null; not omitempty) is no answer: the Edge sends and settles nothing. A family left off is one Core could not read (or does not serve): the Edge sends and confirms nothing for it. A family whose answer holds no members is Core holding none. |
-| `asks` | string[] | omitempty | Asks is every ask kind this Core answers (protocol.AskKinds, as registered), sorted. The Edge sends an ask of a kind only while the last ack named it, and refuses the act otherwise, but for a press Core can check made before the Edge's first ack since it started, which waits (KeepPresses). nil (absent) is a Core without the ask pair. PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused, TestCoreAnswers_NotHeardYetWaits |
-| `keep_presses` | boolean | omitempty | KeepPresses says every press (AskIsPress), and every order that names the load it was pressed on (OrderRequest.Epoch), is safe at this Core however late it comes, so a station may keep it until Core answers: Core does not act on one when what it names has changed, and answers a second copy with the first answer. Absent from an older Core, which acts on a late one. Additive: an older Edge ignores it. PIN: TestHeartbeatAck_SaysPressesMayBeKept PIN: TestWindowPressDoors_ACopyThatLandsAnHourLate |
+| `asks` | string[] | omitempty | Asks is every ask kind this Core answers (protocol.AskKinds, as registered), sorted. The Edge sends an ask of a kind only while the last ack named it, and refuses the act otherwise. nil (absent) is a Core without the ask pair. PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused |
+| `keep_presses` | boolean | omitempty | KeepPresses says every order that names the load it was pressed on (OrderRequest.Epoch) is safe at this Core however late it comes, so a station may send one off what Core last told it: Core does not act on one when that load has ended. Absent from an older Core, which acts on a late one. Additive: an older Edge ignores it. PIN: TestHeartbeatAck_SaysPressesMayBeKept, TestOrderButton_BeforeCoresFirstAck |
+| `acts` | string[] | omitempty | Acts is every kind of act this Core takes from a station's log (acts.go), sorted, on every ack, also one that could not answer the log. Absent from a Core that takes none: the station sends its presses as asks, and answers itself those that wait in its log. Additive: an older Edge ignores it. |
 | `ephemeral_topic` | string | omitempty | EphemeralTopic is the ephemeral topic (ephemeral.go) this Core created and whose retention it read back and verified; absent when it has none. An Edge touches the topic only while the last ack or registration named it: absent from a later one (an older Core, or one that could not verify it) stops the Edge's reader and writer. Additive: an older Edge ignores the key and does not read the topic. PIN: TestRobotWatch_SentOnlyWhileShownAndNamed |
 | `log` | [`LogAnswer`](#loganswer) | omitempty | Log answers the heartbeat's Log (LogAnswer): the log's capability, the station's era at Core and the row Core has applied in it. Absent when the heartbeat named no log, or Core could not read its applied row. An Edge should ship pages only while the last ack names the capability and an era. Additive: an older Edge ignores the key. |
 
@@ -1696,45 +1729,30 @@ made none for a spot that is not right. Asked again it makes nothing twice.
 A LOAD, a CLEAR, a count, a PUSH and a home's clear (`bin.load`, `bin.clear`, `bin.count`, `bin.push`, `clear_home`)
 name the bin they were made on (`bin_id`) and its generation (`epoch`), both as the page drew them when the person
 opened the button, whatever stands there by the tap: the edge fills in neither, and refuses a page that says neither
-or drew no bin. Core refuses one whose load has ended, and answers a second copy of one with its first answer, so a
-copy is safe however late it lands; Core's heartbeat ack says so (`keep_presses`). One that names no generation, an
-older edge's, acts on what stands there.
+or drew no bin. Core refuses one whose load has ended, and answers a second copy of one with its first answer where it
+holds that answer. One that names no generation, an older edge's, acts on what stands there.
 `bin.quality_hold` carries `QualityHoldRequest`. An UNHOLD names the held bin's generation (`epoch`) and when its hold
-was put on (`hold_at`), both off the row the person saw (`HeldBinRow`): Core takes the hold off only while it is that
+was put on (`hold_at`), both as the page's row drew them (`HeldBinRow`): Core takes the hold off only while it is that
 one on that load, and leaves a bin no longer held as it is. One that names neither acts on what stands there.
-A person's `loader.retrieve` says what its station saw (`seen`, a `LoaderSeen`): the orders it knew were coming to the
-loader's windows, the bin at each window, and how many carriers its earlier requests still ask of Core. Core makes none
-for a carrier ordered to those windows for that station since, on its way or standing there, and says so (`skipped`).
+A person's `loader.retrieve` says what the screen had drawn (`seen`, a `LoaderSeen`): the orders coming to the loader's
+windows and the bin at each; a window the screen does not show is as the station had it. The edge refuses a page that
+does not say what it drew. Core makes none for a carrier ordered to those windows for that station since, on its way or
+standing there, and says so (`skipped`).
 One with no `seen`, an older edge's or one no person pressed, is judged on what is coming when it arrives.
 An edge sends a kind only while Core's last heartbeat ack named it (`asks`). The ask rides the edge outbox and
 expires after `AskTTL` (25 s); Core answers it with `edge.answer` (a reply carrying the ask's envelope ID as
 `cor`), and answers one that arrives expired with status 408 (`AnswerExpired`) and does nothing.
-The kinds a person's button sends about a bin, or to order one to a loader, are presses, and every other kind a
-question (`AskIsPress`). A press that names what the person saw, to a Core whose last ack said `keep_presses`, carries
-no expiry: the edge keeps it until Core takes it or refuses it. The last ack is kept across a restart, so an edge that
-restarts while Core is away takes presses as it did before, and one of a kind Core did not answer then: Core may have
-been updated since, and one that was not answers with status 501 (`AnswerUnknownKind`). Once an ack of this run does not
-name a kind, the edge sends none of it and says that Core must be updated. An edge with no ack kept sends none until one
-comes, unless its held list names an `epoch`, which only a Core that checks a late press puts there (`HeldBinRow`); a
-bins row's `epoch` does not say so. A `loader.retrieve` the edge sends by itself (a freed window's, a release's) names
-nothing and goes as a question.
-Its outbox row is the only record of a press, across a restart too. On each ack the edge offers again every press
-sent more than `AskTTL` ago and not answered, so an answer that was lost comes again; not one made a day ago
-(`MessageRetentionPeriod`), whose first answer Core may have purged. To an older Core a press goes as a question
-does. A window holds one press at a time, the last: it takes the place of one that has not left the edge, and is not
-taken while one that has left waits for its answer. A count that waits holds up nothing. A CLEAR or a PUSH brings it
-(`count`, `CarriedCount`) and its own row goes, so it is never offered again after them; an older Core ignores the
-field. Any other press there leaves the count's row ahead of its own, and Core has the count first; where it takes the
-place of a CLEAR or a PUSH that was to bring one, the count goes out ahead of it again, marked `again`. The edge decides
-a LOAD on the bins row Core last sent, which shows the load until Core has taken a CLEAR of it. So where a bin carried a
-part, the one LOAD the edge takes after a CLEAR that waits is the one that replaces a partial of the same part
-(`LoadExpectReplace`). It takes no other, and says that the CLEAR waits. A LOAD, a CLEAR and a home's clear carry the
-row of the station's log they were pressed at (`log_era`, `log_id`, `PressRow`): the strokes up to it were on the load
-the press ends. An older Core ignores it.
+The kinds a person's button sends about a bin, or to order one to a loader, are presses. A Core that takes a press from
+the station's log (`acts`) gets it there and not as an ask ([LogPage](#logpage)). To any other Core a press goes as
+every other kind does, a question. The last ack is kept across a restart, and until an ack of this run comes the edge
+sends the kinds it named, and says of any other that Core has not answered. Once an ack of this run does not name a
+kind, the edge sends none of it and says that Core must be updated. A Core put back to an older version meanwhile
+answers a kind it does not have with status 501 (`AnswerUnknownKind`). A `loader.retrieve` the edge sends by itself (a
+freed window's, a release's) names nothing the screen drew and goes as a question to every Core.
 
-What stays a question, and why:
+What is a question to every Core, and why:
 
-| Kind | Asked by | Why it is not kept |
+| Kind | Asked by | Why it is no row of the log |
 |---|---|---|
 | `preflight`, `release_points`, `held_partials` | a screen or a decision, for what it shows or decides now | it writes nothing, and an answer an hour old is about an hour ago |
 | `changeover.look` | START and CANCEL, before the person confirms | the person confirms the answer: which orders end, and which robots turn back. It writes nothing |
@@ -1759,7 +1777,22 @@ The changeover picker's save asks Core nothing: it writes the station's own rows
 Sent on `edge.answer`: Core's answer to one ask, a reply whose `cor` is the ask's envelope ID — the kind, the
 door's status and sentence, its response body, and Core's bins rows for the nodes the act touched. It never
 expires. The edge applies it by its kind (rows into its bins table, then the kind's own fact) whether or not a tap
-is still waiting.
+is still waiting. The answer to an act of the station's log (`LogPage`, kind `act`) is the same body with `act` set and
+the act's uuid as its `cor`; the edge applies it only while the act waits. What it sets at the seat and the row that
+ends the act in the station's log (`answer`) are one transaction there: where that fails, the act waits on. Core sends
+the answer again on each heartbeat that still names the act 55 seconds or more after Core closed it (`LogActs`).
+
+A door answers one of three things:
+
+| Answer | Status | What it means |
+|---|---|---|
+| taken | 200 | the press was done and is committed; what follows from it (a robot sent, a screen told) is Core's to finish |
+| refused | 400, 404, 409 | what was asked, or what stands there, says no, and the sentence says which |
+| could not | 500 | a read or a write of Core's failed. It says nothing of what stands there, nothing is known to have been done, and the sentence says what Core could not do and to press again. The error itself is in Core's log |
+
+A door that panics answers "could not" too. Two failures that come after the press's own commit say what was done
+instead: a part that was made and could not be read back (500, send it again) and a home's clear whose bin is recorded
+empty and whose robots could not be arranged (409).
 
 <!-- generated: protocol struct EdgeAnswer -->
 
@@ -1770,6 +1803,7 @@ is still waiting.
 | `sentence` | string | omitempty |  |
 | `body` | JSON | omitempty |  |
 | `rows` | [`NodeBinsRow`](#nodebinsrow)[] | omitempty |  |
+| `act` | [`ActAnswer`](#actanswer) | omitempty | Act is set on the answer to an act of the station's log (acts.go): the act it answers, which is the envelope's CorID too, and the count for its seat. Absent on the answer to an ask. Additive: an older Edge writes no act. |
 
 <!-- /generated -->
 
@@ -2022,6 +2056,23 @@ writer; Core mirrors it.
 
 <!-- /generated -->
 
+##### ActAnswer
+
+The act an `edge.answer` answers and the count for its seat: `count` as of row `as_of` of era `as_of_era`, which is the
+act's own row, or a later one where the seat was already told a count as of that. The edge adds its seat's rows after
+the row named. No `count`: the act tells its seat no number.
+
+<!-- generated: protocol struct ActAnswer -->
+
+| Field | Type | Omitted when zero | Description |
+|---|---|---|---|
+| `act` | string |  |  |
+| `count` | integer | omitempty |  |
+| `as_of_era` | integer | omitempty |  |
+| `as_of` | integer | omitempty |  |
+
+<!-- /generated -->
+
 #### LogPage
 
 Sent on `log.page`: rows `first`, `first`+1, ... of the sending station's log in era `era`, in id order. The
@@ -2030,8 +2081,16 @@ station is the envelope's `src.station`; the body names none. Each element of `r
 as the Edge wrote it. A start row (kind `start`) carries its mark in its body (`{"mark": "..."}`). Core keys each
 row by its place in the page and applies a page in one transaction only from the station's applied row plus one
 in its era: a page that leaves a gap is refused, and the rows of a page at or below the applied row, which Core
-holds, are skipped; a row it cannot store is kept, with the bytes received and why, in `station_log_exceptions`,
-and the page's other rows apply.
+holds, are skipped; a row it cannot read, store, judge or count is kept, with the bytes received and why, in
+`station_log_exceptions`, and the page's other rows apply. A page whose cutover row, or whose era's first row, Core
+cannot store writes nothing, and the station's log waits there. A row of kind `act` is a person's press
+(`protocol.LogAct`): a uuid, the ask kind that says the same and its request body, the node, bin and placement stamp the
+person's tile showed, the seat and its count, when it was pressed, and the uuid of a press that still waited there
+(`behind`), on whose outcome Core judges it ([uop-architecture.md](uop-architecture.md#presses-in-the-stations-log)).
+The page that carries one carries the list of those that wait (`acts`, `LogActs`). An edge writes one only while Core's
+last ack named its kind (`acts`). Before the first ack after its start it writes one to a Core that took any kind in the
+run before, or to one it has no word of whose held list names a bin's load. One that waits when an ack does not name its
+kind, the edge answers itself (`shingo-edge/engine/acts.go`, `answerUntaken`).
 
 <!-- generated: protocol struct LogPage -->
 
@@ -2040,6 +2099,7 @@ and the page's other rows apply.
 | `era` | integer |  |  |
 | `first` | integer |  |  |
 | `rows` | JSON[] |  |  |
+| `acts` | [`LogActs`](#logacts) | omitempty |  |
 
 <!-- /generated -->
 

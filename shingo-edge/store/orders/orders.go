@@ -44,8 +44,8 @@ type (
 
 const selectCols = `o.id, o.uuid, o.order_type, o.status, o.process_node_id, o.retrieve_empty, o.quantity,
 	o.delivery_node, o.staging_node, o.source_node, o.want,
-	o.waybill_id, o.robot_id, o.external_ref, o.final_count,
-	o.count_confirmed, o.eta, o.auto_confirm, o.staged_expire_at, o.bin_id, o.payload_code, o.payload_desc, o.sibling_order_id, o.queue_reason, o.queue_code, o.authored_by, o.origin_id, o.origin_class,
+	o.waybill_id, o.robot_id, o.final_count,
+	o.count_confirmed, o.eta, o.auto_confirm, o.staged_expire_at, o.bin_id, o.delivered_dest, o.payload_code, o.payload_desc, o.sibling_order_id, o.queue_reason, o.queue_code, o.authored_by, o.origin_id, o.origin_class,
 	o.fault_since, o.fault_deadline, o.fault_notice_after_s, o.fault_ref, o.departed_at, o.cell_left_at, o.station_wait, o.wait_kind, COALESCE(o.release_facts, ''), o.release_intent, o.release_held, o.cancel_intent, o.staged_at, o.core_version, o.created_at, o.updated_at,
 	COALESCE(pl.name, ''), COALESCE(n.name, ''), COALESCE(os.name, ''),
 	CASE WHEN o.status = 'staged' AND COALESCE(o.steps_json, '') = '' THEN 1 ELSE 0 END`
@@ -223,8 +223,8 @@ func scanOrders(rows *sql.Rows) ([]Order, error) {
 		var laneHeld int
 		if err := rows.Scan(&o.ID, &o.UUID, &o.OrderType, &o.Status, &o.ProcessNodeID, &o.RetrieveEmpty, &o.Quantity,
 			&o.DeliveryNode, &o.StagingNode, &o.SourceNode, &want,
-			&o.WaybillID, &o.RobotID, &o.ExternalRef, &o.FinalCount,
-			&o.CountConfirmed, &o.ETA, &o.AutoConfirm, &stagedExpireAt, &binID, &o.PayloadCode, &o.PayloadDesc, &siblingID, &o.QueueReason, &o.QueueCode, &o.AuthoredBy, &o.OriginID, &o.OriginClass,
+			&o.WaybillID, &o.RobotID, &o.FinalCount,
+			&o.CountConfirmed, &o.ETA, &o.AutoConfirm, &stagedExpireAt, &binID, &o.DeliveredDest, &o.PayloadCode, &o.PayloadDesc, &siblingID, &o.QueueReason, &o.QueueCode, &o.AuthoredBy, &o.OriginID, &o.OriginClass,
 			&faultSince, &faultDeadline, &o.FaultNoticeAfterS, &faultRef, &departedAt, &cellLeftAt, &stationWait, &o.WaitKind, &o.ReleaseFacts, &o.ReleaseIntent, &o.ReleaseHeld, &o.CancelIntent, &stagedAt, &o.CoreVersion, &createdAt, &updatedAt,
 			&o.ProcessName, &o.ProcessNodeName, &o.StationName, &laneHeld); err != nil {
 			return nil, err
@@ -277,8 +277,8 @@ func scanOrder(o *Order, scanner interface{ Scan(...any) error }) error {
 	var laneHeld int
 	if err := scanner.Scan(&o.ID, &o.UUID, &o.OrderType, &o.Status, &o.ProcessNodeID, &o.RetrieveEmpty, &o.Quantity,
 		&o.DeliveryNode, &o.StagingNode, &o.SourceNode, &want,
-		&o.WaybillID, &o.RobotID, &o.ExternalRef, &o.FinalCount,
-		&o.CountConfirmed, &o.ETA, &o.AutoConfirm, &stagedExpireAt, &binID, &o.PayloadCode, &o.PayloadDesc, &siblingID, &o.QueueReason, &o.QueueCode, &o.AuthoredBy, &o.OriginID, &o.OriginClass,
+		&o.WaybillID, &o.RobotID, &o.FinalCount,
+		&o.CountConfirmed, &o.ETA, &o.AutoConfirm, &stagedExpireAt, &binID, &o.DeliveredDest, &o.PayloadCode, &o.PayloadDesc, &siblingID, &o.QueueReason, &o.QueueCode, &o.AuthoredBy, &o.OriginID, &o.OriginClass,
 		&faultSince, &faultDeadline, &o.FaultNoticeAfterS, &faultRef, &departedAt, &cellLeftAt, &stationWait, &o.WaitKind, &o.ReleaseFacts, &o.ReleaseIntent, &o.ReleaseHeld, &o.CancelIntent, &stagedAt, &o.CoreVersion, &createdAt, &updatedAt,
 		&o.ProcessName, &o.ProcessNodeName, &o.StationName, &laneHeld); err != nil {
 		return err
@@ -566,8 +566,8 @@ func GetStepsJSON(db *sql.DB, id int64) (string, error) {
 	return s.String, nil
 }
 
-// UpdateBinID writes the bin's Core-side ID: at a create that names its bin, at
-// a move's lift, and from the order.delivered envelope. The tile tells one bin's
+// UpdateBinID writes the bin's Core-side ID: at a create that names its bin and
+// at a move's lift; order.delivered's is WriteDelivery's. The tile tells one bin's
 // trip from another's by it (domain Loader.TripOwed), and a release and a
 // changeover's completion name their bin from it. nil clears the column.
 func UpdateBinID(db Execer, id int64, binID *int64) error {
@@ -1215,6 +1215,23 @@ func MarkReleaseIntentSent(ex interface {
 	_, err := ex.Exec(`UPDATE orders SET release_intent =
 			json_remove(json_set(release_intent, '$.sent_at', ?, '$.env', ?), '$.unsettled')
 		WHERE id = ? AND release_intent <> ''`, at, env, id)
+	return err
+}
+
+// NoteReleaseTook writes on an order's release intent the count its release
+// wrote over at its seat (release.Took), through ex: the transaction that wrote
+// the declared one. A release sent again took the first one's too. An order with
+// no intent, or a release that changes no count, is left alone.
+// PIN: TestReleaseRefused_PutsTheSeatsCountBack
+func NoteReleaseTook(ex interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}, id int64, t release.Took) error {
+	_, err := ex.Exec(`UPDATE orders SET release_intent = json_set(release_intent, '$.took', json_object(
+			'node', ?, 'bin', ?, 'gen', ?, 'declared', ?, 'log_era', ?, 'log_id', ?,
+			'count', ? + CASE WHEN json_extract(release_intent, '$.took.bin') = ?
+				THEN json_extract(release_intent, '$.took.count') - json_extract(release_intent, '$.took.declared') ELSE 0 END))
+		WHERE id = ? AND release_intent <> '' AND (? <> ? OR json_extract(release_intent, '$.took') IS NOT NULL)`,
+		t.Node, t.Bin, t.Gen, t.Declared, t.LogEra, t.LogID, t.Count, t.Bin, id, t.Count, t.Declared)
 	return err
 }
 

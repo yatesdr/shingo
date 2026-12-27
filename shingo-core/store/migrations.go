@@ -240,6 +240,7 @@ func migrationList() []migration {
 		{218, "orders.recovers_order_id's comment: a cancelled or failed order's deck or set-down return, or the bins page's Return of an ended order's bin; down puts v185's text back", v218Up, nil, v218Down},
 		{219, "idx_orders_home_clear: the live home clears' orders by delivery node, partial on the clear's prefix and a status not terminal, so a live clear's read (helpers.LiveClearOnNodeSQL) reads the clears running and not every order; down drops it", v219Up, v219Verify, v219Down},
 		{220, "idx_station_log_person_count: the log rows a person counted a seat by, by station, seat and row, so whether a seat's disagreement closed (helpers.SeatClosedSQL) reads the seat's counts since and not every row the station wrote; down drops it", v220Up, v220Verify, v220Down},
+		{221, "station_acts: each act of a station's log (a person's press) as Core knows it: its row, whether the station has listed it, the tries and what it was closed with; station_log_exceptions' comment; down drops the table and puts v200's comment back", v221Up, v221Verify, v221Down},
 	}
 }
 
@@ -261,6 +262,7 @@ var tablesFrom = map[string]int{
 	"bin_declarations":              203,
 	"station_log_corrections":       203,
 	"station_log_first_since_close": 210,
+	"station_acts":                  221,
 }
 
 // latestMigrationVersion is the highest version this build records: the last

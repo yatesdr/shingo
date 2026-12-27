@@ -23,11 +23,12 @@ func newReader(rc kafka.ReaderConfig) *kafka.Reader {
 // (Subscribe's, and the read loop's after a read error). logf and errf are
 // kafka-go's Logger and ErrorLogger for the group's events.
 //
-// Its session timeout is kafka-go's 30 s, not the Edge's 10 s: Core commits
-// after the handler, so one killed with an ask in hand is given it again about
-// that long after. A recorded answer is sent again; an ask acted on and not yet
-// answered is acted on again (asks.Server.replayed), and a loader.retrieve could
-// then order twice. At 30 s that ask should have expired (protocol.AskTTL).
+// Its session timeout is kafka-go's 30 s, not the Edge's 10 s: Core commits after
+// the handler, so one killed with an ask in hand is given it again about then. An
+// ask acted on with no answer recorded is acted on again (asks.Server.replayed),
+// and a loader.retrieve could order twice. By then it should have expired
+// (protocol.AskTTL); a person's never does, and what it says was seen stops its
+// second order (dispatch orderedSince).
 // PIN: TestReaders_TakeTheSharedSettings
 func newGroupReader(k config.KafkaConfig, topic string, logf, errf kafka.LoggerFunc) *kafka.Reader {
 	return newReader(kafka.ReaderConfig{

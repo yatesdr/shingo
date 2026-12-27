@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,6 +38,10 @@ type DB struct {
 	// driftAtBoot is the drift report Open took after migrating (SchemaDrift):
 	// written once, before Open returns, and read by the Core Health strip.
 	driftAtBoot []string
+	// logPageFaults is the page Core cannot apply (domain.LogPageFault) by
+	// station and era (logPageKey), while it cannot: noted by ApplyLogPage, read
+	// by the Core Health strip. A restart forgets it until the page comes again.
+	logPageFaults sync.Map
 }
 
 // Timeout bounds for the Postgres driver, as session defaults in the startup

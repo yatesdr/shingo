@@ -208,7 +208,7 @@ func TestVersionedRelease_TheTapLeavesTheLegStagedWithItsReleaseSent(t *testing.
 // the intent and writes its sentence, and writes no status either.
 func TestVersionedRelease_CoresRejectionOffersReleaseAgain(t *testing.T) {
 	t.Parallel()
-	const invalidState = "Core rejected the release: stub: Core refused (invalid_state). Click release to retry."
+	const invalidState = "RELEASE refused: stub: Core refused (invalid_state)"
 	tapped := func(t *testing.T) (*relHarness, *busTrail) {
 		t.Helper()
 		h := versionedPairAtItsWaits(t)
@@ -259,7 +259,7 @@ func TestVersionedRelease_CoresRejectionOffersReleaseAgain(t *testing.T) {
 		h.coreRefuses("evac", "manifest_sync_failed")
 		trail.expect(t, "manifest_sync_failed", "evac touched")
 		rejectedAtItsWait(t, h, "manifest_sync_failed",
-			"Manifest sync failed at Core: stub: Core refused (manifest_sync_failed). Click release to retry.")
+			"RELEASE refused: Core could not set the bin's parts: stub: Core refused (manifest_sync_failed)")
 	})
 
 	t.Run("invalid_state with no release sent", func(t *testing.T) {
@@ -327,7 +327,7 @@ func releaseEnvOf(t *testing.T, h *relHarness, leg string) string {
 }
 
 // tileOrder is leg's order on the station board's tile, and the tile's release
-// chip (last_release_error), as the glass reads them.
+// sentence (release_press), as the glass reads them.
 func tileOrder(t *testing.T, h *relHarness, leg string) (order map[string]any, chip string) {
 	t.Helper()
 	view, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
@@ -337,12 +337,12 @@ func tileOrder(t *testing.T, h *relHarness, leg string) (order map[string]any, c
 		testutil.MustNoErr(t, err, "marshal the tile")
 		var tile struct {
 			Orders []map[string]any `json:"orders"`
-			Chip   string           `json:"last_release_error"`
+			Press  domain.TilePress `json:"release_press"`
 		}
 		testutil.MustNoErr(t, json.Unmarshal(raw, &tile), "decode the tile")
 		for _, o := range tile.Orders {
 			if id, _ := o["id"].(float64); int64(id) == h.leg(leg) {
-				return o, tile.Chip
+				return o, tile.Press.Text
 			}
 		}
 	}
@@ -677,7 +677,7 @@ func TestVersionedRelease_ACopyDeclaresWhatTheBinHoldsNow(t *testing.T) {
 				style, err := h.db.GetActiveStyleID(h.processID)
 				testutil.MustNoErr(t, err, "read the active style")
 				if c.drawn > 0 {
-					h.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: int64(c.drawn)})
+					countStrokes(h.eng, CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: int64(c.drawn)})
 				}
 				h.mark()
 				again.do(t, h)
@@ -709,17 +709,17 @@ func releaseSinceMark(t *testing.T, h *relHarness, leg string) protocol.OrderRel
 	return protocol.OrderRelease{}
 }
 
-// TestVersionedRelease_CoresRejectionPutsTheTaskBackAndLeavesTheCounts: once
-// Core rejects a RELEASE (invalid_state) or hands back one it held while it
-// settled, a changeover position's task the tap marked released goes back to
-// its state before the tap (released lets the changeover cut over with the old
-// bin on the line). What the person declared at the bin stands: the lineside
-// capture and its ledger row, the seat's count, a produce bin's finalize, and
-// a flip. The rejection writes the task, the order row
-// (TestVersionedRelease_CoresRejectionOffersReleaseAgain) and a hand-back's
-// history row, nothing else. Each case lists the tables its tap wrote, so the
-// rejection is shown to have had something to leave.
-func TestVersionedRelease_CoresRejectionPutsTheTaskBackAndLeavesTheCounts(t *testing.T) {
+// TestVersionedRelease_WhatCoresRejectionPutsBack: once Core rejects a RELEASE
+// (invalid_state) or hands back one it held while it settled, a changeover
+// position's task the tap marked released goes back to its state before the tap
+// (released lets the changeover cut over with the old bin on the line), and so
+// does the count of a bin that still stands on its seat, which Core never took.
+// What Core has taken, or a person has done, stands: the parts pulled and their
+// ledger row, a produce bin's finalize, and a flip. The rejection writes those,
+// the order row (TestVersionedRelease_CoresRejectionOffersReleaseAgain) and a
+// hand-back's history row, nothing else. Each case lists the tables its tap
+// wrote, so the rejection is shown to have had something to leave.
+func TestVersionedRelease_WhatCoresRejectionPutsBack(t *testing.T) {
 	t.Parallel()
 	// atCoresWord puts each leg at Core's word, staged at version 2 and parked
 	// at its station wait 0, as versionedPairAtItsWaits does.
@@ -816,10 +816,10 @@ func TestVersionedRelease_CoresRejectionPutsTheTaskBackAndLeavesTheCounts(t *tes
 				return fmt.Sprintf("task=%s %s", task.State, uopOf(h))
 			},
 			wantProbe:   "task=released uop=0",
-			wantRefused: "task=staging_requested uop=0",
+			wantRefused: "task=staging_requested uop=42",
 			wantTapped: []string{"changeover_node_tasks", "order_history", "orders", "outbox", "process_node_runtime_states",
 				"station_log"},
-			wantPutBack: []string{"changeover_node_tasks"},
+			wantPutBack: []string{"changeover_node_tasks", "process_node_runtime_states", "station_log"},
 		},
 		{
 			name: "sequential produce, the removal's RELEASE EMPTY flips the line",
@@ -943,6 +943,51 @@ func TestRelease_ARefusalLeavesATaskAPartnersCompletionReleased(t *testing.T) {
 	h.coreRefuses("supply", "invalid_state")
 	if got := task(); got != domain.NodeTaskReleased {
 		t.Errorf("the supply's refusal put the task to %s, want it left released by the evac's completion", got)
+	}
+}
+
+// TestReleaseRefused_PutsTheSeatsCountBack: the seat of a bin whose release Core
+// refused counts it as Core does: what it held before the RELEASE, less what it
+// drew since, however often the release went out or was refused. A count a person
+// made since stands, and so does the count of another bin that has come.
+func TestReleaseRefused_PutsTheSeatsCountBack(t *testing.T) {
+	t.Parallel()
+	refused, again := refuse("evac", "invalid_state"), stagesAt("evac", 0)
+	for _, c := range []struct {
+		name  string
+		typed int
+		then  func(h *relHarness) error
+		want  string
+	}{
+		{"refused", 0, refused, "uop=20"},
+		{"parts drawn since", 0, seq(ticks(3), refused), "uop=17"},
+		{"sent again", 0, seq(ticks(3), again, refused), "uop=17"},
+		{"a count typed, sent again", 15, seq(ticks(3), again, refused), "uop=17"},
+		{"lost, and pressed again", 0, seq(func(h *relHarness) error {
+			in, err := release.DecodeIntent(h.order("evac").ReleaseIntent)
+			testutil.MustNoErr(h.t, err, "the intent")
+			h.eng.holdAgain(h.leg("evac"), in)
+			return h.eng.ReleaseOrderWithLineside(h.leg("evac"), dispEmpty)
+		}, refused), "uop=20"},
+		{"refused twice", 0, seq(refused, ticks(3), refused), "uop=17"},
+		{"counted since", 0, seq(func(h *relHarness) error {
+			h.eng.HandleUOPAdjustment(protocol.UOPAdjustment{CoreNodeName: fxPress, BinID: fxBin, NewRemaining: 11, Actor: "operator"})
+			return nil
+		}, refused), "uop=11"},
+		{"another bin since", 0, seq(lands("supply", 40), refused), "uop=40"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := versionedPairAtItsWaits(t)
+			testutil.MustNoErr(t, h.eng.ReleaseOrderWithLineside(h.leg("evac"), dispPartial(c.typed)), "the tap")
+			if got, want := uopOf(h), fmt.Sprintf("uop=%d", c.typed); got != want {
+				t.Fatalf("after the RELEASE the seat reads %s, want %s", got, want)
+			}
+			testutil.MustNoErr(t, c.then(h), "what came after")
+			if got := uopOf(h); got != c.want {
+				t.Errorf("the seat reads %s, want %s", got, c.want)
+			}
+		})
 	}
 }
 

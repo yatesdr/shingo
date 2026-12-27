@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +63,7 @@ func (e *capturingEmitter) EmitOrderCompleted(orderID int64, orderUUID string, o
 	e.completed = append(e.completed, string(orderType)+":"+orderUUID)
 }
 
-func (e *capturingEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, binDestNode, deliveryNode string, fromNotice bool) {
+func (e *capturingEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, restsAt *string, deliveryNode string) {
 	bin := "none"
 	if binID != nil {
 		bin = fmt.Sprint(*binID)
@@ -1486,73 +1485,6 @@ func TestHandleDeliveredNotice_MissingOrder(t *testing.T) {
 	err := mgr.HandleDeliveredNotice(&protocol.OrderDelivered{OrderUUID: "missing-uuid"})
 	if err == nil {
 		t.Fatal("expected error for missing order")
-	}
-}
-
-// TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept: a versioned
-// order's order.delivered writes its facts on the row and holds them for Core's
-// delivered word (deliveredFactsIn, coreDelivered). A dug refill never gets
-// that word: Core confirms it when its dig's last leg confirms, so facts held
-// then run the follow-ons once, with Core's confirm as the confirm (no receipt
-// of the Edge's own), and facts landing after the end run nothing and are not
-// held. The bin id is on the row either way.
-//
-// Scar: such facts were once held in memory until the Edge restarted, one per
-// dug refill.
-func TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name          string
-		confirmFirst  bool
-		wantDelivered []string
-	}{
-		{name: "the delivered, then Core's confirm", wantDelivered: []string{"uuid-dug:7"}},
-		{name: "Core's confirm, then the delivered", confirmFirst: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			db := testManagerDB(t)
-			em := &capturingEmitter{}
-			mgr := NewManager(db, em, "edge")
-			oid, err := db.CreateOrder("uuid-dug", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, true, "", "", "")
-			testutil.MustNoErr(t, err, "create order")
-			word := func(s protocol.Status, v int64) {
-				testutil.MustNoErr(t, mgr.ApplyCoreUpdate(&protocol.OrderUpdate{OrderUUID: "uuid-dug", Status: string(s), Version: v}),
-					"Core's word "+string(s))
-			}
-			bin := int64(7)
-			delivered := func() {
-				testutil.MustNoErr(t, mgr.HandleDeliveredNotice(&protocol.OrderDelivered{OrderUUID: "uuid-dug", BinID: &bin,
-					DeliveredAt: time.Now()}), "order.delivered")
-			}
-			word(StatusReshuffling, 2)
-			if tc.confirmFirst {
-				word(StatusConfirmed, 3)
-				delivered()
-			} else {
-				delivered()
-				word(StatusConfirmed, 3)
-			}
-			if _, kept := mgr.deliveredFacts.Load(oid); kept {
-				t.Errorf("order %d ended and its delivered facts are still held for a word Core will not send", oid)
-			}
-			row, err := db.GetOrder(oid)
-			testutil.MustNoErr(t, err, "read the order")
-			if row.Status != StatusConfirmed || row.BinID == nil || *row.BinID != bin {
-				t.Errorf("order is %s with bin %v, want confirmed with bin %d", row.Status, row.BinID, bin)
-			}
-			word(StatusConfirmed, 3) // a repeat of Core's word runs nothing again
-			if !slices.Equal(em.delivered, tc.wantDelivered) {
-				t.Errorf("delivered follow-ons ran for %v, want %v", em.delivered, tc.wantDelivered)
-			}
-			msgs, err := db.ListPendingOutbox(100)
-			testutil.MustNoErr(t, err, "read the outbox")
-			for _, m := range msgs {
-				if m.MsgType == protocol.TypeOrderReceipt {
-					t.Errorf("the auto-confirmed dug order sent a receipt: Core's confirm is the confirm")
-				}
-			}
-		})
 	}
 }
 

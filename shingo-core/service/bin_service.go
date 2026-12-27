@@ -526,13 +526,16 @@ type CountResult struct {
 	Warning string
 	// Epoch is the bin's delta_epoch the count was written into.
 	Epoch int64
-	// Again is a second copy of a count Core has (standsLast): nothing written.
-	Again bool
 	// stand is where the count stands for each station (countStand): its
 	// declaration's row, and each station's fence (cursorFences), read in the
 	// count's transaction; FenceFor answers from it.
 	stand countStand
+	told  int
 }
+
+// Told is the count the stations are told (settleTx), as of row asOf of the
+// asking station's log, nil for none.
+func (r *CountResult) Told() (n int, asOf *LogAnchor) { return r.told, r.stand.row }
 
 // FenceFor is the fence this count carries for station's own stream: the one
 // its announcement to that station carries (announceCount; see
@@ -553,36 +556,50 @@ func (r *CountResult) FenceFor(station string) (net, seq *int64, asOfStation str
 // RecordCount writes a cycle count for the bin and returns the expected vs.
 // actual counts, with an OpCycleCount bin_uop_ledger row in the same
 // transaction (before the pre-count uop_remaining, after actualUOP), so the
-// ledger shows each operator-versus-system divergence. The caller writes any
-// discrepancy note, so its actor matches the handler's audit actor.
+// ledger shows each operator-versus-system divergence, and the bin's "counted"
+// audit row (countTx). The caller writes any discrepancy note, as actor.
 // PIN: TestBinService_RecordCount_WritesAuditRow
 func (s *BinService) RecordCount(b *bins.Bin, actualUOP int, actor string) (*CountResult, error) {
-	return s.RecordCountAt(b, actualUOP, actor, nil)
+	return s.RecordCountAtLogRow(b, actualUOP, actor, nil, nil)
 }
 
-// RecordCountAt is RecordCount anchored at a row of a station's log (log; nil
-// for a count made at Core, declared at the row Core had applied of the one
-// log station claiming the node, which its announcement to that station
-// names): the declaration's anchor (audit.AppendBinUOP), with the count
-// written as stated and every station fenced at its cursor. The line's count
-// door takes RecordCountAtLogRow.
-func (s *BinService) RecordCountAt(b *bins.Bin, actualUOP int, actor string, log *LogAnchor) (*CountResult, error) {
-	return s.recordCount(b, actualUOP, actor, log, false)
-}
-
-// RecordCountAtLogRow is RecordCountAt for a count from a station on the log:
-// the count stands at the row it names (at). The bin is written at the count
-// folded from that row (foldAtLogRowTx), a stroke above it that Core applied
-// first kept once; the count stated (CountResult.Actual, and the announcement
-// but behind a correction, stationlog.CountToldPast) is the person's, to the
-// asking station naming the row with no stream fence, to any other with its
-// cursor's. A nil at is a count made at Core; an at where Core does not count
-// the station from its log (countsAtLogRowTx) is RecordCountAt's. One pressed
-// before a person counted the bin at Core is refused (standsLast).
+// RecordCountAtLogRow is RecordCount for a count that stands at row at of its
+// station's log. The bin is written at the count folded from that row, a stroke
+// above it that Core applied first kept once; the count stated
+// (CountResult.Actual, and the announcement but behind a correction: settleTx) is
+// the person's, to the asking station naming the row with no stream fence, to any
+// other with its cursor's. Where Core does not count the station from its log
+// there it is written as stated, and every station is fenced at its cursor. A nil
+// at is a count made at Core, declared at the row Core had applied of the one log
+// station claiming the node, and announced there as of it. One pressed before a
+// count at Core is refused (standsLast). then, nil for none, commits with it.
 // PIN: TestRecordCount_AtItsLogRowStrokesAfterTheRowCountOnce
 // PIN: TestRecordCount_AtItsLogRowOnlyWhereItsStationCountsFromItsLog
-func (s *BinService) RecordCountAtLogRow(b *bins.Bin, actualUOP int, actor string, at *LogAnchor) (*CountResult, error) {
-	return s.recordCount(b, actualUOP, actor, at, at != nil)
+func (s *BinService) RecordCountAtLogRow(b *bins.Bin, actualUOP int, actor string, at *LogAnchor,
+	then func(*sql.Tx, *CountResult) error) (*CountResult, error) {
+	capacity, err := s.countable(b, actualUOP)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := beginDeclaring(s.db, b.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	result, err := s.countTx(tx, b, capacity, actualUOP, actor, at)
+	if err != nil {
+		return nil, err
+	}
+	if then != nil {
+		if err := then(tx, result); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit cycle count bin %d: %w", b.ID, err)
+	}
+	s.manifest.notifyBinChanged(b.ID)
+	return result, nil
 }
 
 // DeclarePersonsCountTx declares a person's count the page apply read from a
@@ -645,28 +662,19 @@ func RecordCatchUpAbsorbedTx(tx *sql.Tx, a stationlog.Absorption) error {
 		"service/bin_service.go:RecordCatchUpAbsorbedTx", nil, part, "", a.Station, meta)
 }
 
-// CountAnchor is where station's count req stands: the row of its log it names,
-// with when it was pressed and whether it was asked before; nil, a count made at
-// Core, for one that names none.
+// CountAnchor is where station's count req stands: the row of its log it names;
+// nil, a count made at Core, for one that names none.
 func CountAnchor(station string, req protocol.BinCountRequest) *LogAnchor {
 	if req.LogEra == 0 && req.LogID == 0 {
 		return nil
 	}
-	at := &LogAnchor{Station: station, Era: req.LogEra, ID: req.LogID, Again: req.Again}
-	if req.PressedAt != nil {
-		at.Pressed = *req.PressedAt
-	}
-	return at
+	return &LogAnchor{Station: station, Era: req.LogEra, ID: req.LogID}
 }
 
-// PressAnchor is the row station made a press at, which the count the press
-// declares at Core stands at or after (audit.LogAnchor.Floor); nil for an older
-// station's, which names none.
-func PressAnchor(station string, row protocol.PressRow) *LogAnchor {
-	if row == (protocol.PressRow{}) {
-		return nil
-	}
-	return &LogAnchor{Station: station, Era: row.LogEra, ID: row.LogID, Floor: true}
+// AnotherBroughtSince reports whether a robot has landed a bin other than binID at
+// node nodeID since placement stamp seq, the one a person's tile showed.
+func (s *BinService) AnotherBroughtSince(nodeID, binID, seq int64) (bool, error) {
+	return s.db.AnotherBroughtSince(nodeID, binID, seq)
 }
 
 // CountedSinceError refuses a station's count that is not the last: a person
@@ -682,111 +690,88 @@ func (e *CountedSinceError) Error() string {
 	return fmt.Sprintf("bin %s was counted at %d at Core after that count was made", e.Label, e.Count)
 }
 
-// standsLast is the one rule for whether a station's count of b, n as of at and
-// pressed at at.Pressed on the station's clock, is the last: a
-// *CountedSinceError where a person counted the bin at Core after the press
-// while it stood where it stands, and again for one asked before (at.Again) that
-// is the bin's latest declaration already. Neither for a press that names no time, nor the
-// first for a station whose clock Core has not read. Core's count is read on the
-// station's clock by the offset the station measured
-// (protocol.EdgeHeartbeat.ClockOffsetMS), as stationlog.placeCounts reads it.
-// One statement, none for no time.
+// standsLast is the one rule for whether a station's count of bin binID, pressed at
+// at.Pressed on the station's clock, is the last: a *CountedSinceError where a
+// person counted the bin at Core after the press while it stood where it stands.
+// None for a press that names no time, nor for a station whose clock Core has not
+// read. Core's count is read on the station's clock by the offset the station
+// measured (protocol.EdgeHeartbeat.ClockOffsetMS), as stationlog.placeCounts reads
+// it. One statement, none for no time.
 // PIN: TestScenario_LastCount_AHeartbeatTriedAcrossTheReconnect (integration/scenarios)
 // PIN: TestRecordCount_OnePressedBeforeACountAtCoreIsRefused
 // PIN: TestScenario_CarriedCount_ThePressAfterItTakesItsNumber (integration/scenarios)
 func standsLast(q interface {
 	QueryRow(query string, args ...any) *sql.Row
-}, b *bins.Bin, n int, at *LogAnchor) (again bool, err error) {
+}, binID int64, at *LogAnchor) error {
 	if at == nil || at.Pressed.IsZero() {
-		return false, nil
+		return nil
 	}
-	since := CountedSinceError{Label: b.Label}
-	err = q.QueryRow(`SELECT d.edge, d.count, d.declared_at FROM bin_declarations d JOIN edge_registry e ON e.station_uid = $2
+	var since CountedSinceError
+	err := q.QueryRow(`SELECT b.label, d.count, d.declared_at FROM bin_declarations d JOIN bins b ON b.id = d.bin_id
+		  JOIN edge_registry e ON e.station_uid = $2
 		 WHERE d.bin_id = $1 AND d.op = $3
-		   AND (NOT d.edge AND d.declared_at + e.clock_offset_ms * interval '1 millisecond' > $4
-		    OR $5 AND d.edge AND (d.station_uid, d.era, d.anchor, d.count) = ($2, $6, $7, $8)
-		       AND d.id = (SELECT max(id) FROM bin_declarations WHERE bin_id = $1))
+		   AND NOT d.edge AND d.declared_at + e.clock_offset_ms * interval '1 millisecond' > $4
 		   AND d.stamp = COALESCE((SELECT max(seq) FROM bin_placements WHERE bin_id = $1), 0)
-		 ORDER BY d.id DESC LIMIT 1`, b.ID, at.Station, audit.OpCycleCount, at.Pressed, at.Again, at.Era, at.ID, n).Scan(&again,
-		&since.Count, &since.At)
+		 ORDER BY d.id DESC LIMIT 1`, binID, at.Station, audit.OpCycleCount, at.Pressed).Scan(&since.Label, &since.Count, &since.At)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return false, nil
+		return nil
 	case err != nil:
-		return false, fmt.Errorf("read whether bin %d was counted since: %w", b.ID, err)
-	case again:
-		return true, nil
+		return fmt.Errorf("read whether bin %d was counted since: %w", binID, err)
 	}
-	return false, &since
+	return &since
 }
 
+// CountRefusedError is why a bin takes no count (countable): what it holds or
+// its part's setup says no. Its text is the sentence a person reads.
+type CountRefusedError struct{ says string }
+
+func (e *CountRefusedError) Error() string { return e.says }
+
 // countable is the capacity a count of b is held against, or why b takes no
-// count of actualUOP.
+// count of actualUOP (*CountRefusedError). Any other error is a read that
+// failed.
 func (s *BinService) countable(b *bins.Bin, actualUOP int) (capacity int, err error) {
 	if b.PayloadCode == "" {
-		return 0, fmt.Errorf("cannot validate UOP capacity — bin %d has no payload", b.ID)
+		return 0, &CountRefusedError{fmt.Sprintf("cannot validate UOP capacity — bin %s has no payload", b.Label)}
 	}
 	pl, err := s.db.GetPayloadByCode(b.PayloadCode)
-	if err != nil {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, &CountRefusedError{fmt.Sprintf("cannot validate UOP capacity — Core has no payload %q", b.PayloadCode)}
+	case err != nil:
 		return 0, fmt.Errorf("lookup payload %q: %w", b.PayloadCode, err)
-	}
-	if pl.UOPCapacity <= 0 {
-		return 0, fmt.Errorf("cannot validate UOP capacity — payload %q has no UOP capacity set", b.PayloadCode)
+	case pl.UOPCapacity <= 0:
+		return 0, &CountRefusedError{fmt.Sprintf("cannot validate UOP capacity — payload %q has no UOP capacity set", b.PayloadCode)}
 	}
 	// Only a negative count is refused. A count above the payload's capacity
 	// records (a bin can be overpacked, and a block would stop the operator
 	// telling the truth) and is flagged in the response and the ledger, so a
 	// persistently high count shows a mis-set capacity.
 	if actualUOP < 0 {
-		return 0, fmt.Errorf("actual UOP must be 0 or more")
+		return 0, &CountRefusedError{"actual UOP must be 0 or more"}
 	}
 	return pl.UOPCapacity, nil
 }
 
-// recordCount is the count doors' shared body, countTx in a transaction of its
-// own.
-func (s *BinService) recordCount(b *bins.Bin, actualUOP int, actor string, log *LogAnchor, atRow bool) (*CountResult, error) {
-	capacity, err := s.countable(b, actualUOP)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := beginDeclaring(s.db, b.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	result, err := s.countTx(tx, b, capacity, actualUOP, actor, log, atRow)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit cycle count bin %d: %w", b.ID, err)
-	}
-	s.manifest.notifyBinChanged(b.ID)
-	return result, nil
-}
-
 // countTx writes a person's count of b, whose part's capacity is capacity
-// (countable), in tx, where it is the last (standsLast); atRow is
-// RecordCountAtLogRow's count, standing at the row log names.
-func (s *BinService) countTx(tx *sql.Tx, b *bins.Bin, capacity, actualUOP int, actor string, log *LogAnchor, atRow bool) (*CountResult, error) {
-	expected := b.UOPRemaining
+// (countable), made at at (nil: at Core), in tx, where it is the last
+// (standsLast), with its audit row. What it was expected to be is what Core held
+// at the press (heldAtTx), and b's own count where at is no row.
+// PIN: TestDoors_AFaultIsNeverARefusal (www)
+func (s *BinService) countTx(tx *sql.Tx, b *bins.Bin, capacity, actualUOP int, actor string, at *LogAnchor) (*CountResult, error) {
 	overCapacity := actualUOP > capacity
-	again, err := standsLast(tx, b, actualUOP, log)
-	if err != nil {
+	if err := standsLast(tx, b.ID, at); err != nil {
 		return nil, err
 	}
-	if again {
-		return &CountResult{Expected: expected, Actual: actualUOP, Epoch: b.DeltaEpoch, Again: true, stand: countStand{row: log}}, nil
-	}
-	if atRow {
-		// Where Core does not count the station from its log at the row, the
-		// count is RecordCountAt's, anchored there.
-		if atRow, err = countsAtLogRowTx(tx, b.ID, log, ""); err != nil {
+	expected := b.UOPRemaining
+	if at.AtRow() {
+		held, err := heldAtTx(tx, b.ID, at)
+		if err != nil {
 			return nil, err
 		}
+		expected = held
 	}
-
 	epoch, nodeName, addr, err := bins.RecordCount(tx, b.ID, actualUOP, actor)
 	if err != nil {
 		return nil, fmt.Errorf("record count bin %d: %w", b.ID, err)
@@ -800,20 +785,12 @@ func (s *BinService) countTx(tx *sql.Tx, b *bins.Bin, capacity, actualUOP int, a
 	if err != nil {
 		return nil, fmt.Errorf("resolve audit context bin %d: %w", b.ID, err)
 	}
-	uopCtx.Log = log
+	uopCtx.Log = at
 	declared, err := audit.AppendBinUOPDeclared(tx, b.ID, &expectedCopy, actualUOP,
 		audit.OpCycleCount, "service/bin_service.go:RecordCount",
 		nil, b.PayloadCode, actor, uopCtx)
 	if err != nil {
 		return nil, fmt.Errorf("audit cycle count bin %d: %w", b.ID, err)
-	}
-	// The count stands at its declaration's row: a count made at Core at the
-	// row it had applied of the one log station claiming the node, the line's
-	// at its row. One the line asked at a row where Core does not count the
-	// station from its log is written as stated and stands at no row.
-	stand := countStand{fence: fences}
-	if log == nil || atRow {
-		stand.row = declared
 	}
 	if overCapacity {
 		meta, _ := json.Marshal(map[string]int{"count": actualUOP, "capacity": capacity})
@@ -823,24 +800,12 @@ func (s *BinService) countTx(tx *sql.Tx, b *bins.Bin, capacity, actualUOP int, a
 			return nil, fmt.Errorf("audit over-capacity count bin %d: %w", b.ID, err)
 		}
 	}
-	told := actualUOP
-	if atRow {
-		held, err := foldAtLogRowTx(tx, b.ID, actualUOP, false)
-		if err != nil {
-			return nil, err
-		}
-		// Rows of the station's that came first, with a count of the bin as of
-		// one after this count's row, leave the seat no use for this one at its
-		// row: it is told what the bin holds as of the last row Core has.
-		era, id, past, err := stationlog.CountToldPast(tx, declared.Station, nodeName, b.ID, declared.Era, declared.ID)
-		if err != nil {
-			return nil, err
-		}
-		if past {
-			told, stand.row = held, &LogAnchor{Station: declared.Station, Era: era, ID: id}
-		}
+	told, err := settleTx(tx, b.ID, actualUOP, at, declared, false)
+	if err != nil {
+		return nil, err
 	}
-	if err := s.announceCount(tx, b.ID, nodeName, addr, told, epoch, actor, stand); err != nil {
+	stand := countStand{row: told.row, fence: fences}
+	if err := s.announceCount(tx, b.ID, nodeName, addr, told.n, epoch, actor, stand); err != nil {
 		return nil, err
 	}
 	// A count declared at a partial home makes the carrier held from now (or
@@ -849,12 +814,16 @@ func (s *BinService) countTx(tx *sql.Tx, b *bins.Bin, capacity, actualUOP int, a
 	if err := store.StampHeldSinceDeclaredTx(tx, b.ID); err != nil {
 		return nil, fmt.Errorf("held-since bin %d: %w", b.ID, err)
 	}
+	if err := audit.Append(tx, "bin", b.ID, "counted", strconv.Itoa(expected), strconv.Itoa(actualUOP), actor); err != nil {
+		return nil, fmt.Errorf("audit the count of bin %d: %w", b.ID, err)
+	}
 	result := &CountResult{
 		Expected:    expected,
 		Actual:      actualUOP,
 		Discrepancy: expected != actualUOP,
 		Epoch:       epoch,
 		stand:       stand,
+		told:        told.n,
 	}
 	if overCapacity {
 		result.Warning = fmt.Sprintf(
@@ -880,7 +849,7 @@ type countFences func(station string) countFenceValue
 // countStand is where a count Core states stands for each station it is
 // stated to (announceLifecycle, CountResult.FenceFor): row, the row of a
 // station's log the count was declared at (audit.AppendBinUOPDeclared), nil
-// for none, or a later one Core tells it as of (countTx); and fence, each
+// for none, or a later one Core tells it as of (settleTx); and fence, each
 // station's stream fence.
 type countStand struct {
 	row   *LogAnchor
@@ -1185,10 +1154,10 @@ func (s *BinService) ListBinTypes() ([]*bins.BinType, error) {
 	return s.db.ListBinTypes()
 }
 
-// RealTypeCode is the bin's cart type as an operator knows it: the carrier
-// when the bin is bare, so a page shows no marker code.
-func (s *BinService) RealTypeCode(binID int64) (string, error) {
-	return s.db.BinRealTypeCode(binID)
+// RealTypeCode is the bin's cart type as an operator knows it, on tx: the
+// carrier when the bin is bare, so a page shows no marker code.
+func (s *BinService) RealTypeCode(tx *sql.Tx, binID int64) (string, error) {
+	return bins.RealTypeCode(tx, binID)
 }
 
 // GetBinTypeByCode fetches a bin type by its unique code.

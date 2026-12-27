@@ -22,7 +22,7 @@ const (
 	TickHeld TickKind = "held"
 )
 
-// TickIdentity is what a counted tick is stamped with before its snapshot row
+// TickIdentity is what a counted tick is stamped with before its reading row
 // is written: the style it counts under, the PLC's part and how it was decided.
 type TickIdentity struct {
 	StyleID int64
@@ -30,50 +30,34 @@ type TickIdentity struct {
 	Kind    TickKind
 }
 
-// CountedRead is one counted read of a reporting point: the point, its
-// process, the count it read and the delta from the last, the anomaly
-// (CalculateDelta), the identity AttributeTick gave it, and when. Write writes
-// the point's own rows on the count's handle (the snapshot and the point's
-// last count, with reading, the read's reading row the count wrote before it,
-// as the point's newest counted reading when the read counted parts); false is
-// a point re-pointed since the list, and nothing is counted.
+// CountedRead is one counted read of a counter, named as the station log's
+// reading names it: PointID a production counter's point, CounterID a station
+// counter's id, the other 0. Tags are the tags that moved, each with its own
+// reading and delta; Delta is the strokes' sum, Anomaly how the tags moved
+// (CalculateDelta) and ID what AttributeTick answered. Write writes the
+// counter's own rows on the count's handle, with reading the key of the read's
+// reading row, which the count wrote before it; false is a counter re-pointed
+// since the list, and nothing is counted.
 type CountedRead struct {
 	PointID   int64
+	CounterID int64
 	ProcessID int64
 	PLCName   string
-	TagName   string
+	Tags      []TagRead
 	Delta     int64
-	NewCount  int64
 	Anomaly   string
 	// CatchUp is why the read is a catch-up (catch_up.go), "" for none.
 	CatchUp string
 	ID      TickIdentity
 	At      time.Time
 	Write   func(ex counters.DBTX, reading stationlog.Ref) (bool, error)
-}
-
-// CountedLineRead is a station counter's counted read: the tags that moved
-// (each its reading and its own delta), the strokes' sum and identity, and
-// Write, which writes every moved tag's reading on ex, only while the row
-// still reads that tag. A tag's write refused writes and counts nothing.
-type CountedLineRead struct {
-	CounterID int64
-	ProcessID int64
-	PLCName   string
-	Tags      []LineTagRead
-	Delta     int64
-	Anomaly   string
-	CatchUp   string
-	ID        TickIdentity
-	At        time.Time
-	Write     func(ex counters.DBTX) (bool, error)
-	// DeepestRunOut is the counter's as the pass listed it: the count stores a
-	// deeper one.
+	// DeepestRunOut is a station counter's as the pass listed it: the count
+	// stores a deeper one.
 	DeepestRunOut int64
 }
 
-// LineTagRead is one moved tag of a station counter's read.
-type LineTagRead struct {
+// TagRead is one moved tag of a counter's read.
+type TagRead struct {
 	Second bool
 	Name   string
 	Value  int64
@@ -85,18 +69,15 @@ type LineTagRead struct {
 type EventEmitter interface {
 	EmitCounterRead(rpID int64, plcName, tagName string, value int64)
 	// AttributeTick decides a counted tick's identity for a process whose
-	// reporting point is on pointStyleID. Called by the poll before the
-	// snapshot INSERT; it must never wait on the CATID monitor.
+	// counter is on pointStyleID. Called by the poll before the reading row is
+	// written; it must never wait on the CATID monitor.
 	AttributeTick(processID, pointStyleID int64) TickIdentity
 	// CountRead counts one counted read (CountedRead) as one transaction: the
-	// point's rows (r.Write), the read's record and its strokes' effects
+	// counter's rows (r.Write), the read's record and its strokes' effects
 	// commit together or not at all. It reports whether the count committed;
-	// false leaves the point's last count where it was, so the next pass
+	// false leaves the counter's last count where it was, so the next pass
 	// reads the strokes again.
 	CountRead(r CountedRead) bool
-	// CountLineRead counts a station counter's counted read
-	// (CountedLineRead) as one transaction, as CountRead does a point's.
-	CountLineRead(r CountedLineRead) bool
 	EmitPLCConnected(plcName string)
 	EmitPLCDisconnected(plcName string, err error)
 	EmitPLCHealthAlert(plcName string, errMsg string)

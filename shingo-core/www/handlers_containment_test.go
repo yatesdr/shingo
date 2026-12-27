@@ -110,13 +110,13 @@ func TestBinQualityHoldDoor_Arms(t *testing.T) {
 				b := onStorage(t, f, "QH-BYSTANDER")
 				return map[string]any{"bin_id": 987654321, "hold": true, "by": "edge.qh"}, []int64{b.ID}
 			},
-			answer: refusedWith(http.StatusNotFound, "bin 987654321 is not known to Core — nothing was done")},
+			answer: refusedWith(http.StatusNotFound, "the bin is not known to Core — nothing was done")},
 		{name: "a release of an id no bin has is refused and writes nothing",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := held(t, f, "QH-BYSTANDER-R", "edge.qh")
 				return map[string]any{"bin_id": 987654321, "hold": false, "by": "edge.qh"}, []int64{b.ID}
 			},
-			answer: refusedWith(http.StatusNotFound, "bin 987654321 is not known to Core — nothing was done"),
+			answer: refusedWith(http.StatusNotFound, "the bin is not known to Core — nothing was done"),
 			after:  wantHold("QH-BYSTANDER-R", true, "edge.qh", true)},
 		{name: "no bin_id is refused and writes nothing",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
@@ -124,13 +124,13 @@ func TestBinQualityHoldDoor_Arms(t *testing.T) {
 				return map[string]any{"hold": true, "by": "edge.qh"}, []int64{b.ID}
 			},
 			answer: refusedWith(http.StatusBadRequest, "bin_id is required")},
-		{name: "a write the database refuses is a fault, answered 500",
+		{name: "a write the database refuses is a could not",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "QH-FAULT")
 				failBinWrites(t, f.db, b.ID, "quality_hold")
 				return map[string]any{"bin_id": b.ID, "hold": true, "by": "edge.qh"}, []int64{b.ID}
 			},
-			answer: refusedWith(http.StatusInternalServerError, "ERROR: door fault (SQLSTATE P0001)")},
+			answer: refusedWith(http.StatusInternalServerError, "Core could not hold the bin. Press again.")},
 	})
 }
 

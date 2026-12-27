@@ -1504,12 +1504,14 @@ func (d *Dispatcher) HandleChildOrderFailure(parentOrderID, childOrderID int64) 
 // holds them (TerminalizeOrder deletes its reservations, so a later snapshot
 // is empty and wakes nobody); cancel the parent before the children (so a
 // child's re-drive cannot dissolve the dig and race the parent to `failed`);
-// cascade; then release the lanes from the snapshot.
+// cascade; then release the lanes from the snapshot. The error is the order's
+// own cancel, not written (LifecycleService.CancelOrder).
 // PIN: TestCancelOrder_CascadesAfterResume
-func (d *Dispatcher) CancelOrderWithCascade(order *orders.Order, stationID, reason string, cause CancelCause) {
+func (d *Dispatcher) CancelOrderWithCascade(order *orders.Order, stationID, reason string, cause CancelCause) error {
 	heldLanes := d.digLanesHeld(order.ID)
-	d.lifecycle.CancelOrder(order, stationID, reason, cause)
+	err := d.lifecycle.CancelOrder(order, stationID, reason, cause)
 	d.cancelCompoundChildren(order, stationID, reason, cause, heldLanes)
+	return err
 }
 
 // cancelCompoundChildren cancels the non-terminal children of a compound whose

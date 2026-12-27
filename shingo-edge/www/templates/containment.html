@@ -70,7 +70,7 @@
             <td>{{.UOP}}</td>
             <td>
               <button class="btn btn-primary btn-sm" data-action="verifyContainmentBin"
-                data-node="{{.NodeName}}" data-bin-id="{{.BinID}}">Verify Good — release to FG</button>
+                data-node="{{.NodeName}}" data-bin-id="{{.BinID}}" data-bin-epoch="{{.Epoch}}" data-hold-at="{{.HoldAt}}">Verify Good — release to FG</button>
               {{template "containment-press" .Press}}
             </td>
           </tr>
@@ -103,7 +103,7 @@
           <td class="text-muted-sm">{{.HoldBy}}</td>
           <td class="text-muted-sm">{{.HoldAt}}</td>
           <td>
-            <button class="btn btn-sm" data-action="unholdHeldBin" data-bin-id="{{.BinID}}"
+            <button class="btn btn-sm" data-action="unholdHeldBin" data-bin-id="{{.BinID}}" data-bin-epoch="{{.Epoch}}" data-hold-at="{{.HoldAt}}"
               title="Clear the hold marker. The bin returns to the ordinary flow — use only when the hold is stale or was a mistake.">Unhold</button>
             {{template "containment-press" .Press}}
           </td>

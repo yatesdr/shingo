@@ -41,7 +41,7 @@ check('the status: one line, singular and plural, amber only when stopped', () =
     s = C.status({ last_poll_at: read, ratio: 1, strokes_since_click: 0, stopped: false });
     assert.strictEqual(s.text, '≈1.0 per part · clicked since the last stroke');
     s = C.status({ last_poll_at: read, ratio: null, strokes_since_click: 40, stopped: true });
-    assert.deepStrictEqual(s, { text: 'clicks per part not measured yet · no click for 40 strokes, more than the deepest run-out seen',
+    assert.deepStrictEqual(s, { text: 'clicks per part not measured yet · no click for 40 strokes, more than its deepest recent run-out',
         warn: true });
     s = C.status({ ratio: null, strokes_since_click: 3, stopped: false });
     assert.strictEqual(s.text, 'not read yet · clicks per part not measured yet · last click 3 strokes ago');
@@ -74,9 +74,9 @@ const block = {
     items: [{ kind: 'counter_slot_lockstep', severity: 'info', headline: 'Prod_Counter_02 (CATID 1315) rises with Prod_Counter_01',
         data: { tag: 'MES_WELD_6.Prod_Counter_02' } }],
     counters: [
-        { id: 7, label: 'op 10', tag_name: 'Sta010.CNT', last_poll_at: '2026-11-06T10:00:00Z', ratio: 1.02,
+        { id: 7, label: 'op 10', plc_name: 'PLC_01', tag_name: 'Sta010.CNT', last_poll_at: '2026-11-06T10:00:00Z', ratio: 1.02,
             ratio_intervals: 20, strokes_since_click: 1, stopped: false },
-        { id: 8, label: 'op 20', tag_name: 'Sta020_Fix1.CNT', tag_name_2: 'Sta020_Fix2.CNT', ratio: null,
+        { id: 8, label: 'op 20', plc_name: 'PLC_02', tag_name: 'Sta020_Fix1.CNT', tag_name_2: 'Sta020_Fix2.CNT', ratio: null,
             ratio_intervals: 0, strokes_since_click: 40, stopped: true },
     ],
     positions: [
@@ -141,13 +141,13 @@ check('the counting rows: unread slots fold, a slot leading with no record says 
     assert.ok(t.indexOf('Prod_Counter_02, Prod_Counter_05 not read at the last pass') > 0, t);
 });
 
-check('the station list: one row per counter, its tags, its positions as words, its status; then + Add', () => {
+check('the station list: one row per counter, its PLC and tags, its positions as words, its status; then + Add', () => {
     const html = C.countingHTML(block);
     const st = rowOf(html, 'stations');
     assert.strictEqual(text(st), 'Station counters | where a part leaves the bin, in place of the production counter | ' +
-        'op 10 | Sta010.CNT | Edit | Remove | counts POS-1, POS-2 | ≈1.0 per part · last click 1 stroke ago | ' +
-        'op 20 | Sta020_Fix1.CNT + Sta020_Fix2.CNT | Edit | Remove | counts no position yet | ' +
-        'not read yet · clicks per part not measured yet · no click for 40 strokes, more than the deepest run-out seen | ' +
+        'op 10 | Edit | Remove | PLC_01 · Sta010.CNT | counts POS-1, POS-2 | ≈1.0 per part · last click 1 stroke ago | ' +
+        'op 20 | Edit | Remove | PLC_02 · Sta020_Fix1.CNT + Sta020_Fix2.CNT | counts no position yet | ' +
+        'not read yet · clicks per part not measured yet · no click for 40 strokes, more than its deepest recent run-out | ' +
         '+ Add station counter');
     assert.strictEqual(st.split('pd-warn').length, 2, 'amber on the stopped counter only');
     assert.ok(st.indexOf('data-checklist') < 0 && st.indexOf('sc-checklist') < 0, 'no checklist: Counted at picks the positions');

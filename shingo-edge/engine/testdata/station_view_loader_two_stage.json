@@ -74,7 +74,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 1,
+        "node": "ST1_A1",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -120,7 +126,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 2,
+        "node": "ST1_A2",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -166,7 +178,13 @@
       },
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 3,
+        "node": "ST2_A1",
+        "bin_id": null,
+        "orders": []
+      }
     }
   ],
   "cell_version": "<version>",

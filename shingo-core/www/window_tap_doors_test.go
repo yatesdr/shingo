@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -39,16 +38,16 @@ func (m *missingTaps) miss() error {
 	return nil
 }
 
-func (m *missingTaps) LoadAtWindow(tap engine.WindowTap, manifestJSON, payloadCode string, declared *int64, replace bool) (int64, int, dispatch.Trip, error) {
+func (m *missingTaps) LoadAtWindow(tap engine.WindowTap, manifestJSON, payloadCode string, declared *int64, replace bool) (dispatch.Trip, error) {
 	if err := m.miss(); err != nil {
-		return 0, 0, dispatch.Trip{}, err
+		return dispatch.Trip{}, err
 	}
 	return m.EngineOrchestration.LoadAtWindow(tap, manifestJSON, payloadCode, declared, replace)
 }
 
-func (m *missingTaps) ClearAtWindow(tap engine.WindowTap, binTypeID *int64, stamp domain.BareStamp, layers *int) (int64, dispatch.Trip, error) {
+func (m *missingTaps) ClearAtWindow(tap engine.WindowTap, binTypeID *int64, stamp domain.BareStamp, layers *int) (dispatch.Trip, error) {
 	if err := m.miss(); err != nil {
-		return 0, dispatch.Trip{}, err
+		return dispatch.Trip{}, err
 	}
 	return m.EngineOrchestration.ClearAtWindow(tap, binTypeID, stamp, layers)
 }
@@ -117,7 +116,13 @@ type pressWindow struct {
 
 func newPressWindow(t *testing.T) *pressWindow {
 	t.Helper()
-	h, db := testHandlers(t)
+	return pressWindowOver(t, testdb.Open(t))
+}
+
+// pressWindowOver is newPressWindow over a store the test opened.
+func pressWindowOver(t *testing.T, db *store.DB) *pressWindow {
+	t.Helper()
+	h := handlersOver(t, db)
 	w := &pressWindow{h: h, db: db, sd: testdb.SetupStandardData(t, db)}
 	var created struct {
 		ID int64 `json:"id"`
@@ -267,153 +272,6 @@ func TestWindowPressDoors_ACopyThatLandsAnHourLate(t *testing.T) {
 					}
 				})
 			}
-		}
-	}
-}
-
-// carried is a count of 25 of the bin b, pressed a minute ago at row 1 of
-// line-1's log, for the CLEAR or PUSH pressed after it, which used none of it
-// since.
-func (w *pressWindow) carried(t *testing.T, b *bins.Bin) *protocol.CarriedCount {
-	t.Helper()
-	_, err := w.db.Exec(`INSERT INTO edge_registry (station_uid, clock_offset_ms) VALUES ('line-1', 0)`)
-	testutil.MustNoErr(t, err, "the station and its clock")
-	pressed := time.Now().Add(-time.Minute)
-	return &protocol.CarriedCount{BinCountRequest: protocol.BinCountRequest{NodeName: w.sd.StorageNode.Name, BinID: b.ID,
-		Epoch: b.DeltaEpoch, ActualUOP: 25, Again: true, Actor: "window-counter", LogEra: 1, LogID: 1, PressedAt: &pressed}}
-}
-
-// TestWindowPressDoors_ARefusedPressLeavesItsCount: Core refuses a CLEAR that
-// brings a count of 25. The count is taken by itself, once, whether or not Core
-// had it before; a count of a load that has ended is not.
-func TestWindowPressDoors_ARefusedPressLeavesItsCount(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		had  bool // Core had taken the count before the CLEAR came
-		over bool // the bin was loaded again since the count
-		want string
-	}{
-		{"one Core never had", false, false, "uop=25 counts=1"},
-		{"one Core had taken", true, false, "uop=25 counts=1"},
-		{"one of a load that has ended", false, true, "uop=40 counts=0"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			w := newPressWindow(t)
-			w.load(t, 30)
-			b := w.read(t)
-			count := w.carried(t, b)
-			if tc.had {
-				w.handle(t, uuid.NewString(), protocol.AskBinCount, count.BinCountRequest)
-			}
-			if tc.over {
-				w.load(t, 40)
-			}
-			res := w.h.doors().AskBinClear("line-1", mustJSON(t, protocol.BinClearRequest{NodeName: count.NodeName, BinID: b.ID,
-				BinTypeCode: "NO-SUCH-TYPE", CoreSends: true, Count: count}))
-			if res.Status != http.StatusBadRequest {
-				t.Errorf("the CLEAR answered %d %q, want 400", res.Status, res.Sentence)
-			}
-			var counts int
-			testutil.MustNoErr(t, w.db.QueryRow(`SELECT COUNT(*) FROM bin_uop_ledger WHERE bin_id=$1 AND op='cycle_count'`, w.bin).
-				Scan(&counts), "the counts recorded")
-			if got := fmt.Sprintf("uop=%d counts=%d", w.read(t).UOPRemaining, counts); got != tc.want {
-				t.Errorf("Core holds %s, want %s", got, tc.want)
-			}
-		})
-	}
-}
-
-// countedMeanwhile is Core's taps with a person's count of 28 made at Core just
-// before the first one writes.
-type countedMeanwhile struct {
-	EngineOrchestration
-	count func()
-	runs  int
-}
-
-func (c *countedMeanwhile) ClearAtWindow(tap engine.WindowTap, binTypeID *int64, stamp domain.BareStamp, layers *int) (int64, dispatch.Trip, error) {
-	if c.runs++; c.runs == 1 {
-		c.count()
-	}
-	return c.EngineOrchestration.ClearAtWindow(tap, binTypeID, stamp, layers)
-}
-
-// TestWindowPressDoors_ACountAtCoreMeanwhileIsTheLast: a person counts the bin
-// at Core after the CLEAR's door has looked at the count it brings and before it
-// writes. The CLEAR looks again and goes at that person's number.
-func TestWindowPressDoors_ACountAtCoreMeanwhileIsTheLast(t *testing.T) {
-	t.Parallel()
-	w := newPressWindow(t)
-	w.load(t, 30)
-	b := w.read(t)
-	d := w.h.doors()
-	taps := &countedMeanwhile{EngineOrchestration: w.h.orchestration, count: func() {
-		_, err := w.h.engine.BinService().RecordCount(w.read(t), 28, "core-counter")
-		testutil.MustNoErr(t, err, "the count at Core")
-	}}
-	d.orchestration = taps
-	res := d.AskBinClear("line-1", mustJSON(t, protocol.BinClearRequest{NodeName: w.sd.StorageNode.Name, BinID: b.ID,
-		Epoch: b.DeltaEpoch, CoreSends: true, Count: w.carried(t, b)}))
-	cleared, ok := res.Body.(protocol.BinClearResponse)
-	if !ok || res.Status != http.StatusOK || cleared.ClearedUOP != 28 || taps.runs != 2 {
-		t.Errorf("the CLEAR answered %d %q %+v after %d run(s), want 200 at 28 after 2", res.Status, res.Sentence, res.Body, taps.runs)
-	}
-}
-
-// TestWindowPressDoors_ACountOfAnotherLoadIsNotTaken: the bin holds 30, and a
-// CLEAR of it brings a count of 25 of another bin, or of this one's load before.
-// The count is not taken, and the CLEAR goes at Core's number.
-func TestWindowPressDoors_ACountOfAnotherLoadIsNotTaken(t *testing.T) {
-	t.Parallel()
-	w := newPressWindow(t)
-	w.load(t, 30)
-	count := w.carried(t, w.read(t))
-	for _, of := range []string{"another bin", "the load before"} {
-		w.load(t, 30)
-		b := w.read(t)
-		if count.BinID, count.Epoch = b.ID, b.DeltaEpoch-1; of == "another bin" {
-			count.BinID, count.Epoch = b.ID+1, b.DeltaEpoch
-		}
-		res := w.h.doors().AskBinClear("line-1", mustJSON(t, protocol.BinClearRequest{NodeName: w.sd.StorageNode.Name, BinID: b.ID,
-			Epoch: b.DeltaEpoch, CoreSends: true, Count: count}))
-		if cleared, ok := res.Body.(protocol.BinClearResponse); !ok || cleared.ClearedUOP != 30 {
-			t.Errorf("a count of %s: the CLEAR answered %d %q %+v, want 200 at 30", of, res.Status, res.Sentence, res.Body)
-		}
-	}
-}
-
-// TestWindowPressDoors_ACountIsOfALoadAloneOrBrought: a count is taken by itself
-// where it names the bin's load or, as an older station's does, none, and not
-// where it names the load before. One a CLEAR brings is taken in the same cases.
-func TestWindowPressDoors_ACountIsOfALoadAloneOrBrought(t *testing.T) {
-	t.Parallel()
-	w := newPressWindow(t)
-	w.load(t, 30)
-	count := w.carried(t, w.read(t))
-	for _, tc := range []struct {
-		names string
-		epoch func(current int64) int64
-		taken bool
-	}{
-		{"this load", func(n int64) int64 { return n }, true},
-		{"no load", func(int64) int64 { return 0 }, true},
-		{"the load before", func(n int64) int64 { return n - 1 }, false},
-	} {
-		w.load(t, 30)
-		count.Epoch = tc.epoch(w.read(t).DeltaEpoch)
-		alone := w.h.doors().AskBinCount("line-1", mustJSON(t, count.BinCountRequest))
-		if got := w.read(t).UOPRemaining == 25; got != tc.taken {
-			t.Errorf("a count that names %s: by itself it answered %d and is taken: %t, want %t", tc.names, alone.Status, got, tc.taken)
-		}
-		w.load(t, 30)
-		b := w.read(t)
-		count.Epoch = tc.epoch(b.DeltaEpoch)
-		res := w.h.doors().AskBinClear("line-1", mustJSON(t, protocol.BinClearRequest{NodeName: w.sd.StorageNode.Name, BinID: b.ID,
-			Epoch: b.DeltaEpoch, CoreSends: true, Count: count}))
-		if cleared, ok := res.Body.(protocol.BinClearResponse); !ok || (cleared.ClearedUOP == 25) != tc.taken {
-			t.Errorf("a count that names %s: the CLEAR that brings it answered %d %+v, want it taken: %t", tc.names, res.Status, res.Body, tc.taken)
 		}
 	}
 }

@@ -100,13 +100,6 @@ func (db *DB) PartialHomesForPayload(payloadCode string) ([]string, error) {
 	return out, rows.Err()
 }
 
-// StampHeldSince stamps held_since for a count declared at the node the
-// carrier stands on: held from now unless it already was, so a recount keeps
-// its place; NULL when it is not held (helpers.StampHeldSinceDeclaredTx).
-func (db *DB) StampHeldSince(binID int64) error {
-	return helpers.StampHeldSinceDeclaredTx(db.DB, binID)
-}
-
 // IsHeldPartial reports whether the bin is held: unfinished, in a partial home
 // of its own part. The clear refuses one unless the person says unload.
 func (db *DB) IsHeldPartial(binID int64) (bool, error) {
@@ -217,8 +210,10 @@ func (db *DB) ListHeldPartials(payloadCode string) ([]protocol.HeldPartial, erro
 	return out, rows.Err()
 }
 
-// StampHeldSinceDeclaredTx is the declaration's held-since stamp on the
-// caller's transaction (helpers.StampHeldSinceDeclaredTx), for service/.
+// StampHeldSinceDeclaredTx stamps held_since for a count declared at the node
+// the carrier stands on, on the caller's transaction: held from now unless it
+// already was, so a recount keeps its place; NULL when it is not held
+// (helpers.StampHeldSinceDeclaredTx).
 func StampHeldSinceDeclaredTx(tx *sql.Tx, binID int64) error {
 	return helpers.StampHeldSinceDeclaredTx(tx, binID)
 }

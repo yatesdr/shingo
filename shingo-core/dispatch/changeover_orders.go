@@ -22,12 +22,12 @@ import (
 // ChangeoverOrders answers a changeover's look (act false) or does its act (act
 // true): each live order of the station not yet departed from ask.Nodes
 // (protocol.Departed: an unlifted evac is picked, a lifted one finishes), its
-// verdict by what its robot has done (changeoverVerdict). Never picked: an
-// order already sent home (RedirectedHome), a recovery, a compound's own leg,
-// an order of the asking changeover's own episode (ask.Origin), or, for a
-// CANCEL (ask.OnlyOrigin), every order but that episode's. The act sends home
-// first and cancels after, its cancels coded protocol.TermNotNeeded: the
-// station holds no keeper for them.
+// verdict by what its robot has done (changeoverVerdict). Never picked: an order
+// already sent home (RedirectedHome), a recovery, a compound's own leg, and what
+// the ask leaves out (changeoverTakes). The act's cancels are coded
+// protocol.TermNotNeeded: the station holds no keeper for them. An error is a
+// read that failed, or an act that ended nothing; an order it could not end
+// beside others it did says so in its row, and the Edge asks again.
 // PIN: TestChangeoverOrders_EachOrderByWhatItsRobotHasDone
 // PIN: TestFedPosition_ThePairEndedBeforeItsTakeHomeIsSent (engine)
 func (d *Dispatcher) ChangeoverOrders(station string, ask protocol.ChangeoverAsk, act bool) ([]protocol.ChangeoverOrder, error) {
@@ -66,12 +66,22 @@ func (d *Dispatcher) ChangeoverOrders(station string, ask protocol.ChangeoverAsk
 	// asks the pair rule (resolveSwapPeer). Oldest first in each round, so a pair
 	// ends before the take-home a pass made for it (askFedPosition) and no pass
 	// makes it again: the station's orders are listed newest first.
+	acted, failed := false, error(nil)
 	for _, home := range []bool{true, false} {
 		for i, o := range slices.Backward(picked) {
-			if (out[i].Verdict == protocol.ChangeoverRedirect) == home {
-				out[i].Verdict, out[i].Why = d.changeoverAct(o, out[i].Verdict, out[i].Why, ask)
+			if (out[i].Verdict == protocol.ChangeoverRedirect) != home {
+				continue
+			}
+			if out[i].Verdict, out[i].Why, err = d.changeoverAct(o, out[i].Verdict, out[i].Why, ask); err != nil {
+				failed = err
+				out[i].Why = "Core could not end it; the changeover asks again"
+			} else {
+				acted = true
 			}
 		}
+	}
+	if failed != nil && !acted {
+		return nil, fmt.Errorf("end the orders: %w", failed)
 	}
 	return out, nil
 }
@@ -148,18 +158,19 @@ func parkedWaitKind(o *orders.Order) string {
 // other verdict through the cancel door (CancelOrderWithCascade), with an audit
 // row on an order this ends. The reason of a cancel written here opens with the
 // process the changeover is of; a cancel the redirect home writes carries its own.
+// The error is a cancel that was not written: the order stands as it was.
 // PIN: TestChangeoverOrders_EachOrderByWhatItsRobotHasDone
 // PIN: TestFedPosition_ThePairEndedBeforeItsTakeHomeIsSent (engine)
-func (d *Dispatcher) changeoverAct(o *orders.Order, verdict, why string, ask protocol.ChangeoverAsk) (string, string) {
+func (d *Dispatcher) changeoverAct(o *orders.Order, verdict, why string, ask protocol.ChangeoverAsk) (string, string, error) {
 	cause := CancelCause{Code: protocol.TermNotNeeded}
 	of := "changeover of process " + ask.Process + ": "
 	reason := of + why
 	if verdict == protocol.ChangeoverRedirect {
 		switch v, said := d.redirectHome(o.ID, cause, ask.OnlyOrigin); v {
 		case RedirectSent, RedirectHeld:
-			return verdict, why
+			return verdict, why, nil
 		case RedirectCancelled:
-			return protocol.ChangeoverRecover, said
+			return protocol.ChangeoverRecover, said, nil
 		default:
 			verdict, why, reason = protocol.ChangeoverRecover, "not sent home ("+said+"); the recovery takes its bins",
 				of+"not sent home: "+said
@@ -172,10 +183,11 @@ func (d *Dispatcher) changeoverAct(o *orders.Order, verdict, why string, ask pro
 	}
 	// One that ended since, as a swap's second leg does with its first
 	// (resolveSwapPeer), is not cancelled here: the door only ends its legs.
-	if !protocol.IsTerminal(o.Status) {
+	live := !protocol.IsTerminal(o.Status)
+	err := d.CancelOrderWithCascade(o, o.Requester(), reason, cause)
+	if live && err == nil {
 		log.Printf("dispatch: order %d cancelled for a changeover: %s", o.ID, reason)
 		d.db.AppendAudit("order", o.ID, "changeover_cancelled", "", reason, "system")
 	}
-	d.CancelOrderWithCascade(o, o.Requester(), reason, cause)
-	return verdict, why
+	return verdict, why, err
 }

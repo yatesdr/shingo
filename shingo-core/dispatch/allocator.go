@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -418,9 +417,10 @@ func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickup
 	// Relay rule: the lift of a bin this plan sets down there itself, at a node
 	// empty at this step (binsAtStep, the question the destination gate and the
 	// slot claim ask), is no miss. A node with bins at this step whose find
-	// returned nothing is a genuine one.
+	// returned nothing is a genuine one, and so is a lift that names its bin: that
+	// one stood there already when the plan was fitted (plan.Floor.Aside).
 	// PIN: TestStagingRegrabsNotTreatedAsMissing
-	own := pk.step.Takes == protocol.TakesOwn
+	own := pk.step.Takes == protocol.TakesOwn && pk.step.BinID == 0
 	if own {
 		remaining, _, oerr := a.binsAtStep(r, order, plan.ResolvedSteps, pk.stepIndex, pk.step.Node)
 		if oerr != nil {
@@ -918,11 +918,7 @@ func (a *Allocator) recordClaimedBins(order *orders.Order, steps []resolvedStep,
 	for _, cb := range claimed {
 		claimedAt[cb.stepIndex] = cb.binID
 	}
-	planned := *order
-	if j, err := json.Marshal(steps); err == nil {
-		planned.StepsJSON = string(j)
-	}
-	rows := orders.CartRows(&planned, claimedAt)
+	rows := orders.CartRows(onPlan(order, steps), claimedAt)
 	if err := a.db.ReplaceOrderBins(order.ID, rows); err != nil {
 		return fmt.Errorf("record the carts of order %d: %w", order.ID, err)
 	}

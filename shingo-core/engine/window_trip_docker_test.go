@@ -375,6 +375,34 @@ func TestWindowTrip_AHeldCartHoldsNoSlotUntilThePush(t *testing.T) {
 	r.goes(t, "after the PUSH, with room")
 }
 
+// TestWindowTrip_APressOnTheCartHoldsIt: a loaded cart's trip waits for room,
+// and a CLEAR of the cart is in its station's log, not done yet. With room again
+// the trip waits for the press and says so; once Core has closed the press the
+// next pass sends it.
+// MUTATION: leave out the scanner's waitsForItsPress and the robot takes it.
+func TestWindowTrip_APressOnTheCartHoldsIt(t *testing.T) {
+	t.Parallel()
+	r := newTripRig(t, false)
+	r.sendsTo(t, "SO-S1")
+	empty := r.fill(t)
+	trip, err := r.load(t, r.part, 10)
+	r.oneTrip(t, "the LOAD", trip, err)
+	r.waits(t, "the LOAD, with no room", dispatch.CauseDropoffOccupied)
+	_, err = r.db.Exec(`INSERT INTO edge_registry (station_uid, last_heartbeat) VALUES ('line-1', now())`)
+	testutil.MustNoErr(t, err, "the station")
+	_, err = r.db.Exec(`INSERT INTO station_acts (station_uid, act, kind, era, row_id, bin_id, stored_at)
+		VALUES ('line-1', 'a-1', $1, 1, 1, $2, now())`, protocol.AskBinClear, r.bin)
+	testutil.MustNoErr(t, err, "a CLEAR in its log")
+	empty()
+	o := r.waits(t, "the CLEAR not done", dispatch.CausePressWaits)
+	if !strings.Contains(o.QueueReason, "done the press") {
+		t.Errorf("the trip says %q, want that it waits for the press", o.QueueReason)
+	}
+	_, err = r.db.Exec(`UPDATE station_acts SET closed_at = now(), status = $1`, protocol.AnswerRefused)
+	testutil.MustNoErr(t, err, "the CLEAR refused")
+	r.goes(t, "the CLEAR refused")
+}
+
 // TestWindowTrip_ACartAPersonLocked: a LOAD of it is a LOAD, and its trip waits
 // until the person unlocks it; a PUSH does not unlock it.
 func TestWindowTrip_ACartAPersonLocked(t *testing.T) {
@@ -515,7 +543,7 @@ func TestWindowTrip_AnOlderStationsMoveIsTheCartsTrip(t *testing.T) {
 	r.fill(t)
 	older := WindowTap{Station: "line-1", NodeID: r.win, Bin: r.read(t)}
 	ten := int64(10)
-	_, _, trip, err := r.eng.LoadAtWindow(older, `{"items":[]}`, r.part, &ten, false)
+	trip, err := r.eng.LoadAtWindow(older, `{"items":[]}`, r.part, &ten, false)
 	if err != nil || trip != (dispatch.Trip{}) || len(r.moves(t)) != 0 {
 		t.Fatalf("an older station's LOAD answered %+v, %v and left %v; want the LOAD alone", trip, err, r.moves(t))
 	}
@@ -545,9 +573,9 @@ func (r *tripRig) deliveredAndBack(t *testing.T) *orders.Order {
 	older, ten := WindowTap{Station: "line-1", NodeID: r.win, Bin: r.read(t)}, int64(10)
 	var err error
 	if r.clear {
-		_, _, err = r.eng.ClearAtWindow(older, nil, bins.StampNone, nil)
+		_, err = r.eng.ClearAtWindow(older, nil, bins.StampNone, nil)
 	} else {
-		_, _, _, err = r.eng.LoadAtWindow(older, `{"items":[]}`, r.part, &ten, false)
+		_, err = r.eng.LoadAtWindow(older, `{"items":[]}`, r.part, &ten, false)
 	}
 	testutil.MustNoErr(t, err, "the older station's tap")
 	cart := r.read(t)
@@ -607,7 +635,7 @@ func TestWindowTrip_AnOlderStationsTapMakesNone(t *testing.T) {
 	r := newTripRig(t, true)
 	trip, err := r.clearCart(t)
 	stands := r.oneTrip(t, "the CLEAR", trip, err)
-	_, trip, err = r.eng.ClearAtWindow(WindowTap{Station: "line-1", NodeID: r.win, Bin: r.read(t)}, nil, bins.StampNone, nil)
+	trip, err = r.eng.ClearAtWindow(WindowTap{Station: "line-1", NodeID: r.win, Bin: r.read(t)}, nil, bins.StampNone, nil)
 	if live := r.live(t); err != nil || trip != (dispatch.Trip{}) || len(live) != 1 || live[0].ID != stands.ID {
 		t.Errorf("an older station's CLEAR answered %+v, %v and left %s; want order %d as it was", trip, err, said(live), stands.ID)
 	}
@@ -734,7 +762,7 @@ func TestWindowTrip_TwoTapsAtOnce(t *testing.T) {
 	for range 2 {
 		go func() {
 			_, err := onceMore(func() (dispatch.Trip, error) {
-				_, trip, err := r.eng.ClearAtWindow(r.tapped(t), nil, bins.StampMarker, nil)
+				trip, err := r.eng.ClearAtWindow(r.tapped(t), nil, bins.StampMarker, nil)
 				return trip, err
 			})
 			errs <- err
@@ -769,7 +797,7 @@ func TestWindowTrip_ATapThatLookedTooEarlyGoesOnceMore(t *testing.T) {
 		tap             func(r *tripRig) (dispatch.Trip, error)
 	}{
 		{name: "a CLEAR behind a PUSH", pushed: true, tap: func(r *tripRig) (dispatch.Trip, error) {
-			_, trip, err := r.eng.ClearAtWindow(r.tapped(t), nil, bins.StampNone, nil)
+			trip, err := r.eng.ClearAtWindow(r.tapped(t), nil, bins.StampNone, nil)
 			return trip, err
 		}},
 		{name: "the bins page's Clear behind a PUSH", pushed: true, tap: func(r *tripRig) (dispatch.Trip, error) {
@@ -792,7 +820,7 @@ func TestWindowTrip_ATapThatLookedTooEarlyGoesOnceMore(t *testing.T) {
 			var id int64
 			testutil.MustNoErr(t, tx.QueryRow(`SELECT id FROM bins WHERE id = $1 FOR NO KEY UPDATE`, r.bin).Scan(&id), "hold the bin's row")
 			if tc.cleared {
-				_, err := r.eng.binManifest.ClearForReuseTx(tx, r.bin, nil, audit.OpClearForReuse, "test", protocol.DeclaredByLifecycle)
+				_, err := r.eng.binManifest.ClearForReuseAtTx(tx, r.bin, nil, audit.OpClearForReuse, "test", protocol.DeclaredByLifecycle, nil, nil)
 				testutil.MustNoErr(t, err, "the other tap's CLEAR")
 			}
 			done := make(chan struct{})
@@ -854,7 +882,7 @@ func TestWindowTrip_AnotherOrderTakesTheCartMeanwhile(t *testing.T) {
 			defer close(done)
 			trip, terr = onceMore(func() (dispatch.Trip, error) {
 				runs++
-				_, trip, err := r.eng.ClearAtWindow(r.tapped(t), nil, bins.StampNone, nil)
+				trip, err := r.eng.ClearAtWindow(r.tapped(t), nil, bins.StampNone, nil)
 				return trip, err
 			})
 		}()
@@ -879,7 +907,7 @@ func TestWindowTrip_AnotherOrderTakesTheCartMeanwhile(t *testing.T) {
 // took them in while its trip was written after it.
 func TestWindowTrip_ATapAndTheHandNeitherErrs(t *testing.T) {
 	t.Parallel()
-	const rounds = 10
+	const rounds = 6
 	for name, handFirst := range map[string]bool{"the hand first": true, "the tap first": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

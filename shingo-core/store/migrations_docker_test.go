@@ -2161,3 +2161,60 @@ func TestV220_UpAndDown(t *testing.T) {
 		}
 	}
 }
+
+// TestV221_UpAndDown: v221's table (station_acts) is there at this build with
+// its columns, its key and its three indexes, and the exceptions' comment says
+// what a row there may be. Down drops the table and puts v200's comment back;
+// up brings both again, twice without error.
+func TestV221_UpAndDown(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	there := func() string {
+		return strings.Join(rowsOf(t, db.DB, `SELECT column_name || ' ' || data_type || CASE is_nullable WHEN 'NO' THEN ' not null' ELSE '' END
+			  FROM information_schema.columns WHERE table_name = 'station_acts' ORDER BY ordinal_position`), "\n") + "\n" +
+			strings.Join(rowsOf(t, db.DB, `SELECT indexdef FROM pg_indexes WHERE tablename = 'station_acts' ORDER BY indexname`), "\n")
+	}
+	const want = `station_uid text not null
+act text not null
+era bigint not null
+row_id bigint not null
+kind text not null
+bin_id bigint not null
+listed_at timestamp with time zone
+stored_at timestamp with time zone
+tries integer not null
+tried_at timestamp with time zone
+closed_at timestamp with time zone
+status integer
+sentence text not null
+answer jsonb
+epoch bigint
+CREATE INDEX idx_station_acts_bin ON public.station_acts USING btree (bin_id) WHERE (bin_id <> 0)
+CREATE INDEX idx_station_acts_given_up ON public.station_acts USING btree (closed_at) WHERE (tries >= 3)
+CREATE INDEX idx_station_acts_open ON public.station_acts USING btree (station_uid, era, row_id) WHERE (closed_at IS NULL)
+CREATE UNIQUE INDEX station_acts_pkey ON public.station_acts USING btree (station_uid, act)`
+	if got := there(); got != want {
+		t.Fatalf("at this build station_acts is\n%s\nwant\n%s", got, want)
+	}
+	aside := tableComment(t, db.DB, "station_log_exceptions")
+	if !strings.Contains(aside, "read, judge or count") {
+		t.Errorf("station_log_exceptions' comment says only what Core could not store: %q", aside)
+	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 221), "down through 221")
+	if schema.TableExists(db, "station_acts") {
+		t.Error("after down station_acts is there")
+	}
+	if got := tableComment(t, db.DB, "station_log_exceptions"); !strings.Contains(got, "could not store in station_log (v200)") {
+		t.Errorf("after down station_log_exceptions' comment is %q, want v200's", got)
+	}
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if got := there(); got != want || tableComment(t, db.DB, "station_log_exceptions") != aside {
+			t.Errorf("boot %d: after up station_acts is\n%s\nwant\n%s", boot, got, want)
+		}
+	}
+}

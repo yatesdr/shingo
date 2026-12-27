@@ -6,6 +6,7 @@ import (
 
 	"shingoedge/domain"
 	"shingoedge/store"
+	"shingoedge/store/counters"
 	"shingoedge/store/lineside"
 	"shingoedge/store/process_groups"
 	"shingoedge/store/processes"
@@ -107,7 +108,7 @@ func (s *ProcessService) Create(name, description, counterPLC, counterTag string
 // Update modifies an existing process.
 // Update writes a process's name and description. Its counter and
 // part-identity configuration go through the engine's EditProcessCounter,
-// which refuses while a changeover is open and re-points the reporting point.
+// which refuses while a changeover is open and moves the tag's publishing.
 func (s *ProcessService) Update(id int64, name, description string) error {
 	return s.db.UpdateProcess(id, name, description)
 }
@@ -119,6 +120,10 @@ var ErrDuplicateGroupName = process_groups.ErrDuplicateGroupName
 // ErrProcessNameTaken re-exports the store's refusal of a name another process
 // holds, from Create and Update.
 var ErrProcessNameTaken = processes.ErrNameTaken
+
+// ErrCounterTaken re-exports the store's refusal of a create on a counter tag
+// another process counts on.
+var ErrCounterTaken = counters.ErrTaken
 
 // NameTaken reports whether a process other than exceptID is called name.
 // A rename asks it before its first write (apiUpdateProcess).

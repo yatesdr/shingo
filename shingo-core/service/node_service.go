@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingocore/domain"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -287,6 +288,35 @@ func (s *NodeService) CountLogVerdicts() (map[string]stationlog.VerdictCounts, e
 // (stationlog.SetAside), for the Edges page's log line and its list.
 func (s *NodeService) LogSetAside() (map[string]stationlog.SetAsideRows, error) {
 	return stationlog.SetAside(s.db.DB)
+}
+
+// CountLogSetAside is how many rows of each station's log Core set aside in the
+// last d (stationlog.CountSetAside), for the Core Health strip.
+func (s *NodeService) CountLogSetAside(d time.Duration) (map[string]int, error) {
+	return stationlog.CountSetAside(s.db.DB, d)
+}
+
+// CountPressesGivenUp is how many presses in each station's log Core gave up in
+// the last d (stationlog.CountGivenUp), for the Core Health strip.
+func (s *NodeService) CountPressesGivenUp(d time.Duration) (map[string]int, error) {
+	return stationlog.CountGivenUp(s.db.DB, d)
+}
+
+// SilentPresses is, for each station not heard for three heartbeats, how many
+// presses it left that no longer hold a bin's trip (stationlog.SilentPresses), for
+// the Stations page's status. None while Core has listened for less than that, up:
+// they hold it then.
+func (s *NodeService) SilentPresses(up time.Duration) (map[string]int, error) {
+	if up < stationlog.SilentAfter {
+		return nil, nil
+	}
+	return stationlog.SilentPresses(s.db.DB)
+}
+
+// LogPageFault is why Core cannot apply the next page of station's log in era,
+// if it cannot (store.DB.LogPageFault), for the Core Health strip.
+func (s *NodeService) LogPageFault(station string, era int64) (domain.LogPageFault, bool) {
+	return s.db.LogPageFault(station, era)
 }
 
 // HeldLogEras is every station Core has held a live era for, with the eras it

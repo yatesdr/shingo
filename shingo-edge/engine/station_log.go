@@ -58,7 +58,7 @@ func (e *Engine) noteCountStop(plcName, tagName string) {
 }
 
 // endCountStop drops the told stamps kept for the counter tag (plcName,
-// tagName): its stop ended at a counted read (countRead, countLineRead) or a
+// tagName): its stop ended at a counted read (countRead) or a
 // seed (plcEmitter.EmitCounterSeeded), so a later stop keeps its own.
 // PIN: TestCountedPoll_ASeedEndsTheStopsToldStamps
 // PIN: TestCountedPoll_EveryCountedReadDropsItsStopsToldStamps

@@ -233,9 +233,29 @@ func (b *binsFeed) startNow(station string) bool {
 	return true
 }
 
+// holdSends holds station's bins sends while its heartbeat's ack goes
+// (ackBinsInTurn), and reports false when one is running or its timer has
+// fired. An armed push goes after the hold (again), as does a change meanwhile;
+// pushDone ends it.
+func (b *binsFeed) holdSends(station string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.pending[station]
+	if b.pushing[station] || (t != nil && !t.Stop()) {
+		return false
+	}
+	if t != nil {
+		delete(b.pending, station)
+		b.again[station] = true
+	}
+	b.pushing[station] = true
+	b.running++
+	return true
+}
+
 // pushDone ends a send pushStarted or startNow began, whether or not it sent,
-// and arms the push a change or a send asked for while it ran. The end and the
-// arm are one step, so settled never reads between them.
+// or a hold (holdSends), and arms the push a change or a send asked for while it
+// ran. The end and the arm are one step, so settled never reads between them.
 func (b *binsFeed) pushDone(station string, push func(station string)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

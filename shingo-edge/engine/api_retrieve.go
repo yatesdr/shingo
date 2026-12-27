@@ -44,11 +44,11 @@ func (r *LoaderRetrieveRefused) Error() string { return r.Sentence }
 // by destination node, loaderOwning), it asks Core (the loader retrieve ask, a
 // person's origin): Core counts what is in flight and on the windows under the
 // loader's lock and makes the orders, capped at the room there is, or says why
-// not (LoaderRetrieveRefused). The source rides as Core reads it, blank asking
-// Core to search the plant (AnySource); the staging node and auto-confirm,
-// which Core reads on no order, go on this Edge's rows (adoptAPIOrder); one
-// carrier per order, so no quantity. Any other destination makes count orders
-// here (createRetrieveDirect).
+// not (LoaderRetrieveRefused). A blank source asks Core to search the plant
+// (AnySource); the staging node and auto-confirm go on this Edge's rows alone
+// (adoptAPIOrder). The form draws no tile of the loader, so what is coming
+// there is told as this station has it (requestSaw). Any other destination
+// makes count orders here (createRetrieveDirect).
 func (e *Engine) CreateRetrieveForAPI(req APIRetrieveRequest) ([]*orders.Order, error) {
 	count := req.Count
 	if count < 1 {
@@ -76,7 +76,7 @@ func (e *Engine) CreateRetrieveForAPI(req APIRetrieveRequest) ([]*orders.Order, 
 		// episodes, and this order is outside them.
 		OriginClass: ordermgr.NoDemand().Class,
 		SourceNode:  req.SourceNode, AnySource: req.SourceNode == "",
-	}, func(uuid string) *orders.Order { return e.adoptAPIOrder(uuid, req) })
+	}, nil, func(uuid string) *orders.Order { return e.adoptAPIOrder(uuid, req) })
 	var none *LoaderRetrieveRefused
 	if err != nil && !errors.As(err, &none) {
 		return nil, tapError("order api: retrieve at "+req.DeliveryNode, err)

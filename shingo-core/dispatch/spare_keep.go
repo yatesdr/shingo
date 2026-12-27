@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -21,7 +22,7 @@ import (
 // station's own order goes through.
 
 // KeepSpare answers a station's spare.keep: what the spot needs now, done. An
-// error is a read that failed, and nothing was made.
+// error is a read or a write that failed, and nothing was made.
 // PIN: TestSpareKeep_WhatTheSpotNeeds (engine)
 func (d *Dispatcher) KeepSpare(station string, req protocol.SpareKeepRequest) (out protocol.SpareKeepResponse, err error) {
 	d.door(func() { out, err = d.keepSpare(station, req, log.Printf) })
@@ -56,7 +57,7 @@ func (d *Dispatcher) keepSpare(station string, req protocol.SpareKeepRequest, lo
 	act, say := plan.KeepSpot(facts)
 	switch act {
 	case plan.SpotTakeHome:
-		ask, say = d.spotTakeHome(bin, req, logf)
+		ask, say, err = d.spotTakeHome(bin, req, logf)
 	case plan.SpotBring:
 		ask, say, err = d.spotRefill(req)
 	}
@@ -64,8 +65,11 @@ func (d *Dispatcher) keepSpare(station string, req protocol.SpareKeepRequest, lo
 		out.Say = say
 		return out, err
 	}
-	order, refusal := d.takeOrder(&protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: station}}, ask)
+	order, refusal := d.takeOrder(&protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: station}}, ask, true)
 	if refusal != nil {
+		if err := failedIn(refusal.Err); err != nil {
+			return out, fmt.Errorf("order a bin's move for %s: %w", spot.Name, err)
+		}
 		out.Say = fmt.Sprintf("%s: %s.", spot.Name, refusal.Detail)
 		return out, nil
 	}
@@ -76,30 +80,34 @@ func (d *Dispatcher) keepSpare(station string, req protocol.SpareKeepRequest, lo
 }
 
 // spotTakeHome is the move that takes bin home (spotHome), or why it stays.
-func (d *Dispatcher) spotTakeHome(bin *bins.Bin, req protocol.SpareKeepRequest, logf func(string, ...any)) (*protocol.OrderRequest, string) {
-	dest, why, say := d.spotHome(bin, logf)
-	if say != "" {
-		return nil, say
+func (d *Dispatcher) spotTakeHome(bin *bins.Bin, req protocol.SpareKeepRequest, logf func(string, ...any)) (*protocol.OrderRequest, string, error) {
+	dest, why, say, err := d.spotHome(bin, logf)
+	if err != nil || say != "" {
+		return nil, say, err
 	}
 	log.Printf("dispatch: spare.keep: bin %s off %s to %s (%s)", bin.Label, bin.NodeName, dest, why)
 	return &protocol.OrderRequest{OrderUUID: SpareEdgeUUIDPrefix + uuid.New().String(), OrderType: protocol.OrderTypeMove,
 		BinID: bin.ID, SourceNode: bin.NodeName, DeliveryNode: dest, ProcessNode: req.Line,
 		PayloadCode: bin.PayloadCode, PayloadDesc: fmt.Sprintf("bin %s off %s", bin.Label, bin.NodeName), Quantity: 1,
-		OriginID: req.OriginID, OriginClass: req.OriginClass}, ""
+		OriginID: req.OriginID, OriginClass: req.OriginClass}, "", nil
 }
 
 // spotHome is where a bin standing on a kept spot goes (TakeHome) and why there,
-// or say, the operator's sentence for why it stays.
-func (d *Dispatcher) spotHome(bin *bins.Bin, logf func(string, ...any)) (dest, why, say string) {
+// or say, the operator's sentence for why it stays. An error is a read that
+// failed: it is no reason to call a person to the bin.
+func (d *Dispatcher) spotHome(bin *bins.Bin, logf func(string, ...any)) (dest, why, say string, err error) {
 	if bin.Locked {
-		return "", "", spotStays(bin)
+		return "", "", spotStays(bin), nil
 	}
 	home, why, err := d.TakeHome(bin)
-	if err == nil && home.Name != bin.NodeName {
-		return home.Name, why, ""
+	switch {
+	case errors.Is(err, ErrHomeUnread):
+		return "", "", "", err
+	case err == nil && home.Name != bin.NodeName:
+		return home.Name, why, "", nil
 	}
 	logf("dispatch: spare.keep: bin %s stays on %s: no home with room: %v", bin.Label, bin.NodeName, err)
-	return "", "", spotStays(bin)
+	return "", "", spotStays(bin), nil
 }
 
 // spotStays is the operator's sentence for a bin Core has no move for.
