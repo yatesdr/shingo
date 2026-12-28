@@ -49,13 +49,29 @@ var instructionsRenderer = goldmark.New(
 )
 
 // instructionTopic is one row of the index: the extensionless name the page's
-// URL and the section button both carry, the title the button reads, and the
-// group the topic belongs to (General, or the screen type's folder the topic
-// sits in).
+// URL and the section button both carry, the title the button reads, the
+// group the topic belongs to (the screen type's folder the topic sits in),
+// and the hint under the title - the group's job in the operator's words,
+// so a structural name ("Stage 2") says what the operator does there.
 type instructionTopic struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 	Group string `json:"group,omitempty"`
+	Hint  string `json:"hint,omitempty"`
+}
+
+// instructionGroupHints is each screen type's job, in the operator's words,
+// under the group's name on the menu's button. The group names are the
+// folders' - structural, and right for the repo - but a name like "Stage 2"
+// tells the operator nothing about the work, and on a press whose loading
+// windows take bare carts it reads like someone else's screen. The hint is
+// the job, so the button says both.
+var instructionGroupHints = map[string]string{
+	instructionGroupPresses: "Running the press or the line",
+	instructionGroupStage1:  "Taking bins off",
+	instructionGroupStage2:  "Putting bins on bare carts",
+	instructionGroupBoards:  "The loading board's windows",
+	instructionGroupHomes:   "The press's own loading spots",
 }
 
 // instructionGroupGeneral is gone: no folder is every screen's — a screen
@@ -242,6 +258,7 @@ func walkGroup(dir, group string, out *[]instructionTopic) error {
 			Name:  group + "/" + name,
 			Title: name,
 			Group: group,
+			Hint:  instructionGroupHints[group],
 		})
 	}
 	return nil
