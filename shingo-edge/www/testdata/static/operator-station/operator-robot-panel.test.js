@@ -436,6 +436,9 @@ function available(on, intervalMS) { return { available: on, interval_ms: interv
 async function shownPage(v, opts) {
     const h = bootPage(Object.assign({ view: v }, opts || {}));
     await h.boot();
+    // The panel stream opens inside boot''s timer pass; under the gate''s load
+    // a microtask can land late, so wait for it rather than assume.
+    for (let i = 0; i < 50 && !h.openPanelStream(); i++) await h.flush();
     h.frame(available(true));
     await h.flush();
     return h;
