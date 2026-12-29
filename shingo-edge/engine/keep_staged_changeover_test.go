@@ -297,6 +297,32 @@ func TestLeftSpot_APersonsStopLeavesTheBin(t *testing.T) {
 	}
 }
 
+// TestLeftSpot_APersonsCancelOfTheTakeHomeLeavesTheBin: a person's CANCEL of the
+// take-home from a spot no line keeps any more is a person's stop of keep-staged
+// at the line that kept it, from the press on: no other take-home is asked for,
+// the spot is forgotten, and the line's auto-reorder is not held.
+func TestLeftSpot_APersonsCancelOfTheTakeHomeLeavesTheBin(t *testing.T) {
+	t.Parallel()
+	fx := seedDroppedLine(t)
+	startKSChangeover(t, fx)
+	takeSpareAsks(t, fx.eng, protocol.SpareKeepResponse{Made: []string{"core-home"}})
+	home := spotOrder(t, fx.eng, "core-home", protocol.OrderProjection{OrderType: protocol.OrderTypeMove, SourceNode: "SPOT-1",
+		DeliveryNode: "MARKET-07", PayloadCode: "PART-A"})
+	testutil.MustNoErr(t, fx.eng.orderMgr.CancelOrderByPerson(home.ID, "Pat"), "the person's cancel")
+	fx.eng.sweepCellLevels()
+	wantSpotAsks(t, fx.eng, "with the cancel waiting on Core", "SPOT-1")
+	testutil.MustNoErr(t, fx.eng.orderMgr.ApplyCoreWord(home.UUID, orders.CoreWord{Status: protocol.StatusCancelled, Version: 2}),
+		"Core's word on it")
+	fx.eng.sweepCellLevels()
+	wantSpotAsks(t, fx.eng, "once Core cancelled it", "SPOT-1")
+	if ks, ar := keptSpotHeld(t, fx.db, fx.nodeIDs["L1"]); ks.Held != domain.HoldPerson || ar.Held != domain.HoldNone {
+		t.Errorf("L1 holds keep-staged %q and auto-reorder %q, want a person's stop and nothing", ks.Held, ar.Held)
+	}
+	if left, err := processes.LeftSpots(fx.db.DB); err != nil || slices.Contains(left, "SPOT-1") {
+		t.Errorf("the spots still to be cleared are %q (%v), want none of SPOT-1", left, err)
+	}
+}
+
 // restartKS is the Edge of fx stopped and started on the same database, Core
 // heard and answering.
 func restartKS(t *testing.T, fx *coFixture) *Engine {

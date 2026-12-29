@@ -464,6 +464,58 @@ func TestKeepStagedKeeper_EndedRefillIsNotRecreated(t *testing.T) {
 	}
 }
 
+// TestKeepSpot_APersonsCancelWaitingOnCoreAsksNothing: from a person's CANCEL of
+// the spot's own order on, nothing is asked for the spot, though the stop is
+// written only once Core has cancelled it. A cancel Core refuses stops nothing,
+// nor does a cancel of the line's own swap.
+//
+// Scar: the sweep asked while the cancel waited. Core took the cancel first, and
+// the ask behind it found the spot bare and fetched the bin again.
+func TestKeepSpot_APersonsCancelWaitingOnCoreAsksNothing(t *testing.T) {
+	t.Parallel()
+	cancel := func(t *testing.T, eng *Engine, o *domain.Order) {
+		testutil.MustNoErr(t, eng.orderMgr.CancelOrderByPerson(o.ID, "Pat"), "the person's cancel")
+	}
+	for _, c := range []struct {
+		name string
+		do   func(*testing.T, *Engine, int64)
+		asks int
+	}{
+		{"the refill, no cancel", func(t *testing.T, eng *Engine, _ int64) { ksRefill(t, eng) }, 1},
+		{"the refill's cancel waiting", func(t *testing.T, eng *Engine, _ int64) { cancel(t, eng, ksRefill(t, eng)) }, 0},
+		{"a wrong bin's take-home, its cancel waiting", func(t *testing.T, eng *Engine, _ int64) {
+			cancel(t, eng, spotOrder(t, eng, "core-home", protocol.OrderProjection{OrderType: protocol.OrderTypeMove,
+				SourceNode: ksSpot, DeliveryNode: ksMarket, OriginClass: protocol.OriginClassNoDemand}))
+		}, 0},
+		{"the refill's cancel refused", func(t *testing.T, eng *Engine, _ int64) {
+			o := ksRefill(t, eng)
+			cancel(t, eng, o)
+			o, err := eng.db.GetOrder(o.ID)
+			testutil.MustNoErr(t, err, "its row")
+			in, err := domain.DecodeCancelIntent(o.CancelIntent)
+			testutil.MustNoErr(t, err, "its cancel")
+			if !eng.orderMgr.RefuseCancel(in.Env, o.UUID, "The bin is set down.") {
+				t.Fatal("fixture: Core's refusal was not the cancel's")
+			}
+		}, 1},
+		{"the line's swap, its cancel waiting", func(t *testing.T, eng *Engine, nodeID int64) {
+			steps, _ := BuildTwoRobotSwapSteps(keeperClaimByID(t, eng.db, nodeID))
+			leg := mkSwapLeg(t, eng.db, nodeID, "ks-swap", steps, "")
+			testutil.MustNoErr(t, eng.orderMgr.ApplyCoreWord(leg.UUID, orders.CoreWord{Status: protocol.StatusQueued, Version: 1}), "Core's word")
+			cancel(t, eng, leg)
+		}, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			eng, _, nodeID := keeperCell(t)
+			c.do(t, eng, nodeID)
+			if asks := sweeps(t, eng, 1); len(asks) != c.asks {
+				t.Errorf("one sweep asked %+v, want %d", asks, c.asks)
+			}
+		})
+	}
+}
+
 // A changeover start ends the refill coming to the spot while it holds the
 // line's lock. The refill's completion cascade is delivered on the start's
 // own goroutine and kicks the keeper, which must not wait for a lock its caller

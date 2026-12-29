@@ -86,7 +86,7 @@ func (e *Engine) keepSpotShowing(node *processes.Node, claim *processes.NodeClai
 		word = domain.KeepStagedWord{Note: "No inbound source is set for this line."}
 	default:
 		origin := e.lineOrigin(node, claim)
-		e.askSpare(protocol.SpareKeepRequest{Spot: spot, Line: line, PayloadCode: claim.PayloadCode, Empty: carriesEmpty(claim),
+		e.askSpare(node, protocol.SpareKeepRequest{Spot: spot, Line: line, PayloadCode: claim.PayloadCode, Empty: carriesEmpty(claim),
 			Fill: !held.Holds(), Source: claim.InboundSource, OriginID: origin.ID, OriginClass: origin.Class},
 			func(did protocol.SpareKeepResponse) {
 				if did.Say != "" {
@@ -141,13 +141,26 @@ func (e *Engine) lineOrigin(node *processes.Node, c *processes.NodeClaim) orderm
 	return ordermgr.NoDemand()
 }
 
-// askSpare sends one spare.keep and gives done Core's answer when it comes. An
-// ask Core does not answer is asked again by the next pass, and none is sent
-// while Core is away.
-// PIN: TestKeepSpot_ACoreThatIsAwayIsNotAsked
-func (e *Engine) askSpare(req protocol.SpareKeepRequest, done func(protocol.SpareKeepResponse)) {
+// askSpare sends one spare.keep for node's line and gives done Core's answer when
+// it comes. An ask Core does not answer is asked again by the next pass, and none
+// is sent while Core is away, or has yet to answer a person's CANCEL of an order
+// of the line's that is keep-staged's (keeperOf). That stop is written when Core
+// ends the order (orders.Manager.endHold), and an ask sent before then reaches
+// Core behind the CANCEL and has the bin moved again.
+// PIN: TestKeepSpot_ACoreThatIsAwayIsNotAsked, TestKeepSpot_APersonsCancelWaitingOnCoreAsksNothing
+func (e *Engine) askSpare(node *processes.Node, req protocol.SpareKeepRequest, done func(protocol.SpareKeepResponse)) {
 	if !e.link.HeardWithin(corecopy.ActableAckWithin) {
 		return
+	}
+	rows, err := e.db.ListActiveOrdersByProcessNode(node.ID)
+	if err != nil {
+		e.logFn("keep-staged: spot %s: read whether a person's cancel is out: %v — the next pass asks", req.Spot, err)
+		return
+	}
+	for i := range rows {
+		if rows[i].PersonCancels() && e.keeperOf(&rows[i]) == domain.KeeperKeepStaged {
+			return
+		}
 	}
 	answered := func(a *protocol.EdgeAnswer) {
 		did, err := askInto[protocol.SpareKeepResponse](a)
@@ -200,8 +213,10 @@ func (e *Engine) forgetLeftSpot(spot string, nodeID int64) {
 // clearLeftSpot asks Core to take home whatever stands on a spot no line keeps
 // any more, for nodeID, the line that kept it. The spot is forgotten once Core
 // has nothing to do or say there; until then each sweep asks again. A person's
-// stop at the line leaves the bin, and forgets the spot.
+// stop at the line, a CANCEL of the take-home included, leaves the bin and
+// forgets the spot; nothing is asked while that CANCEL is on its way to Core.
 // PIN: TestLeftSpot_AskedUntilCoreHasNothingToDo, TestLeftSpot_APersonsStopLeavesTheBin
+// PIN: TestLeftSpot_APersonsCancelOfTheTakeHomeLeavesTheBin
 func (e *Engine) clearLeftSpot(spot string, nodeID int64) {
 	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil || node == nil {
@@ -228,7 +243,7 @@ func (e *Engine) clearLeftSpot(spot string, nodeID int64) {
 		}
 		origin = e.changeoverOrigin(co.ID) // so its CANCEL ends a take-home no robot has taken yet
 	}
-	e.askSpare(protocol.SpareKeepRequest{Spot: spot, Line: node.CoreNodeName, OriginID: origin.ID, OriginClass: origin.Class},
+	e.askSpare(node, protocol.SpareKeepRequest{Spot: spot, Line: node.CoreNodeName, OriginID: origin.ID, OriginClass: origin.Class},
 		func(did protocol.SpareKeepResponse) {
 			switch {
 			case did.Say != "":
@@ -346,15 +361,22 @@ func (e *Engine) spotKeeper(spot string) (*processes.Node, *processes.NodeClaim,
 
 // keeperOf is the keeper an order of a position was for (orders.Manager.
 // KeeperOf): keep-staged for a bin brought to the spot the line keeps now or
-// taken home from it, auto-reorder for any other, and for an order whose spot
-// cannot be read. Read when an order's end holds a keeper, so a cancelled
-// refill holds keep-staged and leaves the line's auto-reorder.
-// PIN: TestKeepStagedKeeper_APersonsCancelOfARefillHoldsOnlyKeepStaged
+// taken home from it, and for one taken home from a spot the line left;
+// auto-reorder for any other, and for an order whose spot cannot be read. Read
+// when an order's end holds a keeper, so a cancelled refill holds keep-staged and
+// leaves the line's auto-reorder, and while a person's CANCEL is out (askSpare).
+// PIN: TestKeepStagedKeeper_APersonsCancelOfARefillHoldsOnlyKeepStaged, TestLeftSpot_APersonsCancelOfTheTakeHomeLeavesTheBin
 func (e *Engine) keeperOf(order *domain.Order) domain.Keeper {
+	if order.ProcessNodeID == nil {
+		return domain.KeeperAutoReorder
+	}
+	line := *order.ProcessNodeID
 	for _, spot := range []string{order.DeliveryNode, order.SourceNode} {
-		node, c, _, err := e.spotKeeper(spot)
-		if err == nil && c != nil && order.ProcessNodeID != nil && *order.ProcessNodeID == node.ID &&
-			(isSpotRefill(order, c) || isSpotReturn(order, c)) {
+		node, c, leftBy, err := e.spotKeeper(spot)
+		switch {
+		case err != nil:
+		case c != nil && line == node.ID && (isSpotRefill(order, c) || isSpotReturn(order, c)),
+			line == leftBy && spot == order.SourceNode && order.OrderType == protocol.OrderTypeMove:
 			return domain.KeeperKeepStaged
 		}
 	}

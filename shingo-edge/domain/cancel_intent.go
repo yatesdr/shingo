@@ -51,6 +51,16 @@ const (
 // that ended or refused it.
 func (c CancelIntent) Unanswered() bool { return c.Env != "" && c.Refused == "" }
 
+// PersonCancels reports whether a person's CANCEL of the order is out and Core
+// has not answered it (CancelSent, CancelByPerson).
+func (o *Order) PersonCancels() bool {
+	if !o.CancelSent {
+		return false
+	}
+	in, err := DecodeCancelIntent(o.CancelIntent)
+	return err == nil && in != nil && in.By == CancelByPerson
+}
+
 // SentTime is SentAt read, or the zero time when it does not read.
 func (c CancelIntent) SentTime() time.Time {
 	t, err := time.Parse(time.RFC3339Nano, c.SentAt)
