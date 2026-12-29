@@ -96,9 +96,10 @@ Shingo Core provides a management interface for fleet operations, inventory, and
 | `/overview` | `overview.html` | Operations Overview | public |
 | `/payloads` | `payloads.html` | Payloads | login |
 | `/robots` | `robots.html` | Robots | public |
+| `/running` | `running-dashboard.html` | Active Running Dashboard — Shingo | public |
 | `/sourcing` | `sourcing.html` | Sourcing | login |
 | `/test-orders` | `test-orders.html` | Test Orders | login |
-| `/wall-display/{id}` | `dashboard-display.html`, `dashboard-frame.html`, `dashboard-map.html`, `dashboard-node-report.html`, `heartbeat.html` |  | public |
+| `/wall-display/{id}` | `dashboard-display.html`, `dashboard-frame.html`, `dashboard-map.html`, `dashboard-node-report.html`, `heartbeat.html`, `running-dashboard.html` |  | public |
 | `/wiki` | `wiki.html` | Wiki | public |
 | `/wiki/*` | `wiki.html` |  | public |
 | `/wiki/all` | `wiki.html` |  | public |

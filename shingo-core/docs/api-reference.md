@@ -10,7 +10,7 @@ Base URL: `http://<host>:8083`
 
 <!-- generated: shingo-core/www/router.go routes -->
 
-258 routes (126 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
+261 routes (126 behind `requireAuth`, 7 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
 
 ### Pages and forms
 
@@ -69,6 +69,7 @@ Base URL: `http://<host>:8083`
 | `POST` | `/payloads/delete` | `handlePayloadDelete` | login |
 | `POST` | `/payloads/update` | `handlePayloadUpdate` | login |
 | `GET` | `/robots` | `handleRobots` | public |
+| `GET` | `/running` | `handleRunningDashboard` | public |
 | `GET` | `/sourcing` | `handleSourcing` | login |
 | `ANY` | `/static/*` | `staticAssets` | public |
 | `GET` | `/test-orders` | `handleTestOrders` | login |
@@ -168,6 +169,7 @@ Base URL: `http://<host>:8083`
 | `PUT` | `/api/dashboards/{id}` | `apiUpdateDashboard` | login |
 | `GET` | `/api/dashboards/{id}/cells` | `apiDashboardCells` | public |
 | `GET` | `/api/dashboards/{id}/node-report` | `apiDashboardNodeReport` | public |
+| `GET` | `/api/dashboards/{id}/running` | `apiDashboardRunning` | public |
 
 ### `/api/dispatch`
 
@@ -410,6 +412,12 @@ Base URL: `http://<host>:8083`
 | `POST` | `/api/robots/maintenance/setup` | `apiRobotMaintenanceSetup` | login |
 | `POST` | `/api/robots/move` | `apiRobotMoveTo` | login |
 | `POST` | `/api/robots/retry` | `apiRobotRetryFailed` | login |
+
+### `/api/running`
+
+| Method | Path | Handler | Auth |
+|---|---|---|---|
+| `GET` | `/api/running` | `apiRunningDashboard` | public |
 
 ### `/api/sim`
 
