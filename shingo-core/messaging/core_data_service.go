@@ -586,7 +586,7 @@ func (s *CoreDataService) unlistedFor(stationID string, asked map[string]bool) [
 		out = append(out, dispatch.ProjectionFor(o))
 	}
 	if len(out) > 0 {
-		log.Printf("core_handler: order reconcile for %s: %d order(s) it has no row for — sending them down", stationID, len(out))
+		log.Printf("core_handler: order reconcile for %s: %d live order(s) it did not name — sending them down", stationID, len(out))
 	}
 	return out
 }

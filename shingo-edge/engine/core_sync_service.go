@@ -61,14 +61,17 @@ func (s *CoreSyncService) StartupReconcile() error {
 	return s.RequestOrderStatusSync()
 }
 
-// RequestOrderStatusSync asks Core for the authoritative state of every order
-// this Edge is tracking, and for any order Core authored for this station that
-// the Edge has no row for (answered as the response's Unlisted).
+// RequestOrderStatusSync asks Core for the authoritative state of every live
+// order here, and for any live order Core holds for this station that the ask
+// does not name (answered as the response's Unlisted): one with no row here, or
+// one ended here and not at Core. Never the ended orders: Core reads each one
+// named on the goroutine that reads every station's messages, and a week of them
+// held a RELEASE asked meanwhile.
 //
 // It sends even with nothing to ask about: an Edge with no orders (a fresh
 // install, a wiped database, every projection dropped) is the one most likely
 // to be missing one, and Core can only answer an Edge that asks.
-// PIN: TestCoreSyncService_RequestOrderStatusSync_NoActiveOrders
+// PIN: TestCoreSyncService_RequestOrderStatusSync_NoActiveOrders, TestOrderAsk_NamesOnlyTheLiveOrders
 func (s *CoreSyncService) RequestOrderStatusSync() error { return s.askOrders(true) }
 
 // askOrders sends the order ask. One that counts paces the next
@@ -82,12 +85,12 @@ func (s *CoreSyncService) askOrders(counts bool) error {
 	if send == nil {
 		return fmt.Errorf("send function not configured (messaging not connected)")
 	}
-	active, err := e.db.ListActiveOrders()
+	live, err := e.db.ListActiveOrdersStrict()
 	if err != nil {
 		return err
 	}
-	uuids := make([]string, 0, len(active))
-	for _, order := range active {
+	uuids := make([]string, 0, len(live))
+	for _, order := range live {
 		uuids = append(uuids, order.UUID)
 	}
 	// Read after the orders: an order is written with its request, so one

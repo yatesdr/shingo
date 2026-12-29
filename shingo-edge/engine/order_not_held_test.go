@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -340,6 +341,44 @@ func TestOrderNotHeld_ThePassAsksOnlyWithALiveOrderAndCoreHeard(t *testing.T) {
 	if at := r.eng.coreSync.ask.at; clock.Now().Sub(at) < orderAskEvery {
 		t.Errorf("fixture: an ask was not due (the last at %v)", at)
 	}
+}
+
+// TestOrderAsk_NamesOnlyTheLiveOrders: the ask names the orders still live here
+// and none that has ended, however lately. Core reads each one named on the
+// goroutine that reads every station's messages, so a list of a week's confirmed
+// orders held up each RELEASE asked behind it. An order confirmed here whose
+// receipt Core has not read yet then comes back Unlisted, still delivered, and
+// changes nothing.
+func TestOrderAsk_NamesOnlyTheLiveOrders(t *testing.T) {
+	t.Parallel()
+	r := newWordRig(t)
+	core := newOrderAsker(t, r.eng)
+	ids := map[protocol.Status]int64{}
+	var live []string
+	for _, st := range protocol.AllStatuses() {
+		uuid := "ask-" + string(st)
+		ids[st] = r.leg(uuid, st)
+		if !protocol.IsTerminal(st) {
+			live = append(live, uuid)
+		}
+	}
+	named := core.ask(0).uuids
+	slices.Sort(named)
+	slices.Sort(live)
+	if !slices.Equal(named, live) {
+		t.Errorf("the ask names %v, want the live orders %v", named, live)
+	}
+
+	confirmed := ids[protocol.StatusConfirmed]
+	before, history := *r.row(confirmed), r.history(confirmed)
+	r.eng.HandleUnlistedOrders([]protocol.OrderProjection{{OrderUUID: "ask-confirmed", OrderType: protocol.OrderTypeRetrieve,
+		Status: string(protocol.StatusDelivered), Version: before.CoreVersion + 1, SourceNode: "SRC", DeliveryNode: "TEST-NODE"}})
+	after := *r.row(confirmed)
+	before.CoreVersion = after.CoreVersion // noted, as from any newer word
+	if !reflect.DeepEqual(after, before) {
+		t.Errorf("Core's delivered over the confirmed order changed its row: %+v, want %+v", after, before)
+	}
+	expectRows(t, "history", r.history(confirmed), history)
 }
 
 // lostTap is a two-robot line whose evac's RELEASE was sent and is old enough
