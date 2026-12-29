@@ -1,6 +1,6 @@
 # Backup and Restore
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 This document describes how ShinGo Edge backups work, how to enable automatic backups, and how to restore a failed edge machine onto replacement hardware.
 

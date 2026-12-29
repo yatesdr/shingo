@@ -1,6 +1,6 @@
 # Order state machine — bypasses and the lint guard
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 **The code is the state machine; this document is not.** It carries one table
 copied out of the code — the transition table below — only because a test fails

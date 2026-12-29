@@ -1,6 +1,6 @@
 # The Shingo Sim (local dev environment)
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 A fully-local, Dockerized Shingo stack — core + edge + Postgres + Kafka, with
 simulated robots, PLCs, and operators — that runs the whole material flow

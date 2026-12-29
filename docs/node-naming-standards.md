@@ -1,6 +1,6 @@
 # Node Naming Standards
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 Reference document for physical and synthetic node naming conventions used across the Shingo system.
 

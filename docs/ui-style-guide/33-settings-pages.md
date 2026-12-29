@@ -1,6 +1,6 @@
 ## Settings pages
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 A settings page is the shape of the Edge Processes page's Settings tab,
 shared so the Core and Edge Configuration pages are built from it too. The

@@ -1,6 +1,6 @@
 ## The three surfaces
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 | Surface | Path | Audience | Loading model |
 |---|---|---|---|

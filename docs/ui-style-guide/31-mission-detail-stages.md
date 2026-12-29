@@ -1,6 +1,6 @@
 ## Mission detail — stages
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 **Mission detail shows an order's life as stages.** The source is
 `order_history`, with one row per status span (stage, where, started, took,

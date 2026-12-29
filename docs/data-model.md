@@ -1,6 +1,6 @@
 # Data Model
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 This document describes the core data entities in Shingo, their relationships, and the key concepts that drive dispatch and storage logic.
 

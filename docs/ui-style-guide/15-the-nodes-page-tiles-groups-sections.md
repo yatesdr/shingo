@@ -1,6 +1,6 @@
 ## The Nodes page — tiles, groups, sections
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 ### Node tile
 

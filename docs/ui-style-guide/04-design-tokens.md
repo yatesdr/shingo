@@ -1,6 +1,6 @@
 ## Design tokens
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 ### Naming
 

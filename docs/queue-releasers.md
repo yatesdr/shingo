@@ -1,6 +1,6 @@
 # Queue releasers
 
-Verified against: b3dfbae2
+Verified against: 06dfde0c
 
 Why an order is waiting, and what will end it. A queued order is one instance
 of a **machine-owned wait**, and every such wait has to declare how it ends.
