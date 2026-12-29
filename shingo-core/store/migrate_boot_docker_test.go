@@ -109,12 +109,19 @@ func TestBaseline_PoolKeepsCoresSessionCaps(t *testing.T) {
 // takes, up and down. The session's limit on a statement is lowered under what
 // the probe's one statement needs, and both ways it ends; the limit on a wait
 // for a lock stands inside it, and the session has its own limits back after.
+//
+// Scar: the limit was 100 ms and stood after the test. On a loaded machine the
+// sweep testdb runs at the end took longer, and the test failed for it.
 func TestMigrate_AStepRunsPastTheStatementLimit(t *testing.T) {
 	t.Parallel()
 	db, _ := testdb.OpenWithConfig(t)
 	db.SetMaxOpenConns(1) // so the lowered limit is the migration's own session's
-	_, err := db.Exec(`SET statement_timeout = 100`)
+	_, err := db.Exec(`SET statement_timeout = 1000`)
 	testutil.MustNoErr(t, err, "lower the limit")
+	t.Cleanup(func() { // before the sweep testdb registered: that one reads under the pool's own limit
+		_, err := db.Exec(`RESET statement_timeout`)
+		testutil.MustNoErr(t, err, "give the limit back")
+	})
 	limits := func(q interface {
 		QueryRow(string, ...any) *sql.Row
 	}) string {
@@ -123,7 +130,7 @@ func TestMigrate_AStepRunsPastTheStatementLimit(t *testing.T) {
 		return s
 	}
 	slow := func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`SELECT pg_sleep(0.4)`); err != nil {
+		if _, err := tx.Exec(`SELECT pg_sleep(1.2)`); err != nil {
 			return err
 		}
 		if got := limits(tx); got != "a statement 0, a lock 3s" {
@@ -141,7 +148,7 @@ func TestMigrate_AStepRunsPastTheStatementLimit(t *testing.T) {
 	if err := migrate.Down(db.DB, migrate.Postgres, next, probe); err != nil {
 		t.Errorf("down: %v", err)
 	}
-	if got := limits(db); got != "a statement 100ms, a lock 3s" {
+	if got := limits(db); got != "a statement 1s, a lock 3s" {
 		t.Errorf("after both: %s, want the session's own limits back", got)
 	}
 }
