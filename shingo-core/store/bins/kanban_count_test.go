@@ -183,8 +183,8 @@ func TestEmptyOfTypeInGroup_TheyPartOnlyUnderAForeignDig(t *testing.T) {
 		t.Fatalf("before the dig: found=%v count=%d, want both to see the carrier", found, n)
 	}
 
-	// A FOREIGN dig takes the lane. No claim on the carrier — this is the
-	// source-lock shape, where nothing else would hide it.
+	// A FOREIGN dig takes the lane. No claim on the carrier — a carrier the
+	// dig has not claimed, where nothing but the dig row would hide it.
 	var digOrder int64
 	testutil.MustNoErr(t, sdb.QueryRow(
 		`INSERT INTO orders (edge_uuid, station_uid, order_type, status, quantity)

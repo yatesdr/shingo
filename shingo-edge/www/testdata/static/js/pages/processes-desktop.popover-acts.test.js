@@ -1173,6 +1173,54 @@ async function mainAsync() {
         console.log('ok: Settings\' Positions box greys another process\'s position "on <process>" behind "In use by other processes", from one read');
     }
 
+    // ── Settings' Positions box says which position Core did not take ───────
+    {
+        // A position of this process Core refused (refused_holder: another
+        // station holds the node) stays ticked, so it can be taken off, and
+        // says who holds it. One another station also claims that Core took
+        // (a double claim made before Core refused a second) says nothing. A
+        // position refused at another station's position, on no screen and
+        // in no flow, comes with refused_holder alone (claimed_by names
+        // claims) and says the same: this box is the one place it shows.
+        const host = pickerHost('sp-st');
+        const ok = body => Promise.resolve({ ok: true, json: async () => body });
+        loadPage({
+            hash: '#tab=settings',
+            stations: [{ id: 10, process_id: 1, name: 'Screen A' }],
+            stationNodes: { '10': ['PLN_01', 'PLN_02'] },
+            extraIds: { 'sp-st': host, 'pd-scrlines': pickerHost('pd-scrlines') },
+            fetch: url => {
+                if (url === '/api/core-nodes') {
+                    return ok([{ name: 'PLN_01', node_type: 'PLN', claimed_by: 'Line B', refused_holder: 'Line B' },
+                        { name: 'PLN_02', node_type: 'PLN', claimed_by: 'Line B' }, { name: 'PLN_03', node_type: 'PLN' },
+                        { name: 'PLN_04', node_type: 'PLN', refused_holder: 'Line B' }]);
+                }
+                if (url === '/api/processes/1/routing-nodes') return ok({ rows: [] });
+                if (url === '/api/process-nodes') {
+                    return ok([
+                        { process_id: 1, core_node_name: 'PLN_01', process_name: 'Press 1', operator_station_id: 10 },
+                        { process_id: 1, core_node_name: 'PLN_02', process_name: 'Press 1', operator_station_id: 10 },
+                        { process_id: 1, core_node_name: 'PLN_04', process_name: 'Press 1' },
+                    ]);
+                }
+                return null;
+            },
+        });
+        for (let i = 0; i < 6; i++) await drain();
+        const got = {};
+        for (const n of ['PLN_01', 'PLN_02', 'PLN_03', 'PLN_04']) {
+            if (!pk.row(host, n)) throw new Error('no picker row for ' + n + ': ' + host.innerHTML.slice(0, 400));
+            got[n] = (pk.off(host, n) ? 'greyed: ' : '') + (pk.on(host, n) ? 'ticked: ' : '') + pk.side(host, n);
+        }
+        const expect = { PLN_01: 'ticked: not taken by Core: claimed by Line B', PLN_02: 'ticked: ', PLN_03: '',
+            PLN_04: 'ticked: not taken by Core: claimed by Line B' };
+        if (JSON.stringify(got) !== JSON.stringify(expect)) {
+            throw new Error('picker notes wrong: got ' + JSON.stringify(got) + ', want ' + JSON.stringify(expect));
+        }
+        checks++;
+        console.log('ok: Settings\' Positions box says which position Core did not take, and who holds it');
+    }
+
     // ── Settings says which removed position the server had to keep ─────────
     // A screen's positions save as a set-to; a removed position with an active
     // order is disabled and kept on the screen, named in `kept`, and the save
@@ -3217,6 +3265,139 @@ async function mainAsync() {
         }
         const css = fs.readFileSync(path.join(SRC_DIR, '..', '..', 'css', 'processes-desktop.css'), 'utf8');
         if (/\.pd-pill\b/.test(css)) throw new Error('processes-desktop.css still styles .pd-pill');
+    });
+
+    // ── a flow Core refused says so under its row ───────────────────────────
+    // Core's node list names the station holding a node Core refused this
+    // Edge's claim or position at (refused_holder, with claimed_by, as Core
+    // sends both). The positions table says so under the row whose node, or
+    // whose paired node, it is, and a row Core took says nothing. The table
+    // reads the node list itself, so the sentence needs no picker opened: it
+    // draws again when the list lands (redrawPositionsTable writes #pd-posbox,
+    // a built host here, whose markup is read).
+    const refusedNodes = holders => url => (url === '/api/core-nodes'
+        ? okJSON(Object.keys(holders).map(name => Object.assign({ name, node_type: 'PLN' },
+            holders[name] ? { claimed_by: holders[name], refused_holder: holders[name] } : {})))
+        : null);
+    const posbox = () => ({ 'pd-posbox': makeElement('pd-posbox') });
+    const refusedRows = (root, hosts) => {
+        const html = hosts['pd-posbox'].outerHTML || root.innerHTML;
+        const at = html.indexOf('id="pd-postbl"');
+        const table = at < 0 ? '' : html.slice(at, html.indexOf('</table>', at));
+        const out = {};
+        let row = '';
+        for (const m of table.matchAll(/<tr class="[^"]*" data-row="([^"]+)"|<tr class="pd-refusedrow"><td[^>]*><div class="pd-refusal">([^<]*)<\/div>/g)) {
+            if (m[1]) row = m[1];
+            else out[row] = m[2];
+        }
+        return out;
+    };
+
+    await pin('a claim Core refused says so under its row, naming the node and the station that holds it', async () => {
+        const hosts = posbox();
+        const { root } = loadPage({ flowspec: true, composer: savedComposer(), extraIds: hosts,
+            fetch: refusedNodes({ PLN_01: 'Line B', PLN_02: '' }) });
+        await settle();
+        const got = refusedRows(root, hosts);
+        const want = { PLN_01: 'Core has not taken this flow: PLN_01 is claimed by Line B. A node may be claimed by ' +
+            'one station only: pick another node, or remove the claim on Line B first.' };
+        if (JSON.stringify(got) !== JSON.stringify(want)) {
+            throw new Error('the refused rows read ' + JSON.stringify(got) + ', want ' + JSON.stringify(want));
+        }
+    });
+
+    await pin('a row whose paired node Core refused says so, naming the paired node; the other row says nothing', async () => {
+        const hosts = posbox();
+        const { root } = loadPage({
+            extraIds: hosts,
+            processes: [{ id: 1, name: 'Press 6', group_id: 0, active_style_id: 1, flow_composer_enabled: true }],
+            styles: [{ id: 1, process_id: 1, name: 'SYN-RUN' }],
+            stations: [{ id: 18, process_id: 1, name: 'Press 6 Operator Screen' }],
+            flowspec: true, composer: press6Composer(),
+            fetch: refusedNodes({ PLN_005: 'Line B', PLN_008: '', PLN_010: '', PLN_012: '' }),
+        });
+        await settle();
+        const got = refusedRows(root, hosts);
+        const want = { PLN_010: 'Core has not taken this flow: PLN_005 is claimed by Line B. A node may be claimed by ' +
+            'one station only: pick another node, or remove the claim on Line B first.' };
+        if (JSON.stringify(got) !== JSON.stringify(want)) {
+            throw new Error('the refused rows read ' + JSON.stringify(got) + ', want ' + JSON.stringify(want));
+        }
+    });
+
+    await pin('a node another station claims but Core did not refuse draws no refusal', async () => {
+        const hosts = posbox();
+        const { root } = loadPage({ flowspec: true, composer: savedComposer(), extraIds: hosts,
+            fetch: url => (url === '/api/core-nodes' ? okJSON([{ name: 'PLN_01', node_type: 'PLN', claimed_by: 'Line B' }]) : null) });
+        await settle();
+        const got = refusedRows(root, hosts);
+        if (Object.keys(got).length) throw new Error('a row Core took reads refused: ' + JSON.stringify(got));
+    });
+
+    // ── a free position Core refused is drawn as refused in the picture ─────
+    // Core refuses a second station's position at a node another station
+    // holds, with no claim on either side, and names the holder in
+    // refused_holder alone (claimed_by names claims). Such a position is in
+    // no flow, so the table has no row to say it under; "show them" draws it
+    // in the picture, and there it is drawn as refused, in the words Settings'
+    // Positions box gives it: "not taken by Core:" a line under the card's own
+    // word, "claimed by H" its red pill. A free position Core took, or another
+    // station claims with no refusal here, is drawn as before. cardSays reads
+    // one card back: "refused: " for the alarm outline, then its lines and
+    // pill, " | " between them.
+    const cardSays = (svg, n) => {
+        const g = new RegExp('<g class="([^"]*)" data-pos="' + n + '"').exec(svg);
+        if (!g) return null;
+        const words = [...cardMarkup(svg, n).matchAll(/<text class="(?:ln|needlbl)"[^>]*>(.*?)<\/text>/g)]
+            .map(m => m[1].replace(/<[^>]*>/g, ''));
+        return (/\bbad\b/.test(g[1]) ? 'refused: ' : '') + words.join(' | ');
+    };
+    const freeComposer = claims => Object.assign(savedComposer(), {
+        styles: [Object.assign(savedComposer().styles[0], { claims: claims })],
+        cell: { positions: ['PLN_01', 'PLN_02', 'PLN_03', 'PLN_04'].map((n, i) => ({
+            core_node_name: n, kind: 'front', sequence: i + 1 })), groups: {} },
+    });
+    const freeNodes = url => (url === '/api/core-nodes' ? okJSON([
+        { name: 'PLN_01', node_type: 'PLN' }, { name: 'PLN_02', node_type: 'PLN', refused_holder: 'Line B' },
+        { name: 'PLN_03', node_type: 'PLN' }, { name: 'PLN_04', node_type: 'PLN', claimed_by: 'Line C' },
+    ]) : null);
+    const notRefused = (svg, names) => {
+        for (const n of names) {
+            const says = cardSays(svg, n);
+            if (says === null) throw new Error(n + ' is not drawn: ' + (svg.match(/data-pos="[^"]+"/g) || []).join(' '));
+            if (/^refused: |not taken by Core/.test(says)) throw new Error(n + ' is drawn as refused: ' + says);
+        }
+    };
+
+    await pin('a free position Core refused alone is drawn as refused when shown, in Settings\' words', async () => {
+        const { pic, svg } = pictureFrame(1084);
+        const { doc, main } = loadPage({ flowspec: true, composer: freeComposer(savedComposer().styles[0].claims),
+            extraIds: { 'pd-svg': svg }, realPicture: true, fetch: freeNodes });
+        main.appendChild(pic);
+        await settle();
+        if (cardSays(svg.innerHTML, 'PLN_02') !== null) throw new Error('setup: the fold drew PLN_02 before "show them"');
+        click(main, doc, { act: 'free-toggle' });
+        await settle();
+        const want = 'refused: position | not taken by Core: | claimed by Line B';
+        if (cardSays(svg.innerHTML, 'PLN_02') !== want) {
+            throw new Error('PLN_02 reads ' + JSON.stringify(cardSays(svg.innerHTML, 'PLN_02')) + ', want ' + JSON.stringify(want));
+        }
+        notRefused(svg.innerHTML, ['PLN_01', 'PLN_03', 'PLN_04']);
+    });
+
+    await pin('a refused position the picture drew before Core\'s node list landed is drawn as refused once it lands', async () => {
+        // A flow that uses nothing yet draws every position at once, before
+        // the node list the table asked for is read.
+        const { pic, svg } = pictureFrame(1084);
+        const { main } = loadPage({ flowspec: true, composer: freeComposer([]),
+            extraIds: { 'pd-svg': svg }, realPicture: true, fetch: freeNodes });
+        main.appendChild(pic);
+        await settle();
+        const want = 'refused: position | not taken by Core: | claimed by Line B';
+        if (cardSays(svg.innerHTML, 'PLN_02') !== want) {
+            throw new Error('PLN_02 reads ' + JSON.stringify(cardSays(svg.innerHTML, 'PLN_02')) + ', want ' + JSON.stringify(want));
+        }
+        notRefused(svg.innerHTML, ['PLN_01', 'PLN_03', 'PLN_04']);
     });
 
     await recipeGroupPins({ pin, okJSON, click, wireSheet, wireOptions, chip, settle });

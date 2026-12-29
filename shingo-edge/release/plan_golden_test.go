@@ -31,7 +31,7 @@ var errRead = errors.New("disk I/O error")
 func ptr(v int64) *int64 { return &v }
 
 // allLoaded marks every leg fact group read, as a door's loop leaves it.
-const allLoaded = NeedOrder | NeedCurtain | NeedNode | NeedPull | NeedRuntime | NeedKind | NeedSupply | NeedDeparts | NeedFlip
+const allLoaded = NeedOrder | NeedCurtain | NeedNode | NeedPull | NeedRuntime | NeedKind | NeedSupply | NeedDeparts | NeedFlip | NeedOffer
 
 func baseLeg() Leg {
 	return Leg{Loaded: allLoaded, OrderID: 11, Label: "evac", TaskNode: "SYN-PRESS", Mode: ModeCaptureLineside,
@@ -114,16 +114,43 @@ func legCases() []struct {
 		})},
 		{"door2/lineside evac", station, with(func(l *Leg) {})},
 		{"door2/lineside evac, parts pulled to the bench (steady state)", station, with(func(l *Leg) { l.Pulled = 5 })},
-		{"door2/changeover evac, parts pulled to the bench", station, with(func(l *Leg) { l.ChangeoverEvac, l.Pulled = true, 5 })},
-		{"sweep/changeover evac, parts pulled to the bench", sweep, with(func(l *Leg) { l.ChangeoverEvac, l.Pulled = true, 5 })},
-		{"door2/changeover drop, parts pulled to the bench", station, with(func(l *Leg) {
-			l.ChangeoverEvac, l.Drop, l.Pulled = true, true, 5
+		{"door2/changeover evac, parts pulled to the bench", station, with(func(l *Leg) {
+			l.Offer, l.Pulled = OfferFacts{Changeover: true, Lifts: true}, 5
 		})},
-		{"door2/changeover evac, nothing pulled (the drained default)", station, with(func(l *Leg) { l.ChangeoverEvac = true })},
+		{"sweep/changeover evac, parts pulled to the bench", sweep, with(func(l *Leg) {
+			l.Offer, l.Pulled = OfferFacts{Changeover: true, Lifts: true}, 5
+		})},
+		{"door2/changeover drop, parts pulled to the bench", station, with(func(l *Leg) {
+			l.Offer, l.Drop, l.Pulled = OfferFacts{Changeover: true, Lifts: true}, true, 5
+		})},
+		{"door2/changeover evac, nothing pulled (the drained default)", station, with(func(l *Leg) {
+			l.Offer = OfferFacts{Changeover: true, Lifts: true}
+		})},
+		{"door2/changeover supply that lifts nothing, parts pulled to the bench", station, with(func(l *Leg) {
+			l.Offer, l.IsSupply, l.Label, l.Pulled = OfferFacts{Changeover: true, SetsDown: true}, true, "supply", 5
+		})},
+		{"door2/changeover leg that lifts nothing, a count typed", station, with(func(l *Leg) {
+			l.Offer, l.Mode = OfferFacts{Changeover: true, SetsDown: true}, "send_partial_back"
+		})},
+		{"sweep/changeover leg that lifts nothing, handed none of the press's count (the act records it)", sweep, with(func(l *Leg) {
+			l.Offer, l.Mode, l.PressCount = OfferFacts{Changeover: true, SetsDown: true}, "", true
+		})},
+		{"door2/produce changeover leg that lifts nothing, a count typed", station, with(func(l *Leg) {
+			l.Offer, l.Mode, l.Produce = OfferFacts{Changeover: true, SetsDown: true, Role: protocol.ClaimRoleProduce}, "send_partial_back", true
+		})},
+		{"door2/steady supply that lifts nothing, a count typed", station, with(func(l *Leg) {
+			l.Offer, l.Mode, l.IsSupply = OfferFacts{SetsDown: true}, "send_partial_back", true
+		})},
+		{"door2/offer unreadable, parts pulled to the bench", station, with(func(l *Leg) { l.OfferErr, l.Pulled = errRead, 5 })},
+		{"door2/offer unreadable, nothing pulled", station, with(func(l *Leg) { l.OfferErr = errRead })},
+		{"door2/offer unreadable, no disposition", station, with(func(l *Leg) { l.OfferErr, l.Mode = errRead, "" })},
 		{"pair/lineside supply", pair, with(func(l *Leg) { l.IsSupply, l.Label, l.Mode = true, "supply", "" })},
 		{"door2/produce evac, bin full", station, with(func(l *Leg) { l.Produce, l.Departs = true, true })},
 		{"door2/produce supply", station, with(func(l *Leg) { l.Produce, l.IsSupply = true, true })},
 		{"door2/produce, consume-side capture mode absent", station, with(func(l *Leg) { l.Produce, l.Mode = true, "" })},
+		{"door2/produce, parts pulled to the bench (no page sends one)", station, with(func(l *Leg) {
+			l.Offer, l.Produce, l.Pulled = OfferFacts{Role: protocol.ClaimRoleProduce}, true, 5
+		})},
 		{"door2/sequential, flip to a ready partner", station, with(func(l *Leg) {
 			l.Flip = Flip{Applies: true, Node: "SYN-A", OwnPull: true, Partner: "SYN-B"}
 		})},
@@ -247,7 +274,7 @@ func TestPlanGolden(t *testing.T) {
 				tp.InScope, tp.NeedsFlip, strings.Join(slots, ","), renderLog(tp.Logs))
 		}
 	}
-	b.WriteString("\n## PlanMaterial — doors 3 and 4\n")
+	b.WriteString("\n## PlanMaterial — door 3\n")
 	allM := NeedActive | NeedCurtain | NeedInFlight
 	okM := Material{Loaded: allM, NodeName: "Press 1", Qty: 1, ClaimResolved: true, OutboundDest: "SYN-OUT"}
 	withM := func(f func(*Material)) Material { m := okM; f(&m); return m }

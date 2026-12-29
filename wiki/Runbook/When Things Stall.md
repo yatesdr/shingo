@@ -6,9 +6,9 @@ the next.
 
 ## 1. The tiles say NOW
 
-A red tile with **NOW** is a stopped line waiting on that exact cart. The
-tile names the cart and the send-back or change it wants. Do that thing. If
-the cart it wants does not exist, that is step 3.
+A red tile with **NOW** is a stopped line waiting on that exact bin. The
+tile names the bin and the send-back or change it wants. Do that thing. If
+the bin it wants does not exist, that is step 3.
 
 ## 2. The order is waiting
 

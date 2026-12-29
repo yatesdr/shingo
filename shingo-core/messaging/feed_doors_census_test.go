@@ -101,9 +101,8 @@ var feedSites = map[string]string{
 	"store/nodes:DeleteCarrierNodeIfEmpty": "",
 	"store/nodes:DeleteGroup":              "",
 	"store/nodes:DeleteLevel":              "",
-	"store/nodes:Reparent":                 "",
 	"store/nodes:RetireEmptyCarrierNodes":  "",
-	"store/nodes:SetParent":                "",
+	"store/nodes:placeUnder":               "",
 	"store/nodes:SetStations":              "",
 	"store/nodes:Update":                   "",
 	"store/nodes:UpsertLevel":              "",
@@ -124,7 +123,7 @@ var feedSites = map[string]string{
 	"store/plantclaims:deleteClaims":              "",
 	"store/plantclaims:WipeAll":                   "",
 	"store/plantclaims:deleteStyles":              "",
-	"store/plantclaims:RemoveStation":             "",
+	"store/plantclaims:deleteNodesOf":             "",
 	// An Edge's name: a loader that names the Edge, and a node it claims, carry it.
 	"store/registry:Claim":          "",
 	"store/registry:Enroll":         "",
@@ -134,6 +133,11 @@ var feedSites = map[string]string{
 	"store/scene:ReplaceArea": "",
 	"store/scene:Upsert":      "",
 	"store/scene:UpsertEdge":  "",
+	// A group's layout (store.DB.WriteGroupLayout): its lanes, its nodes' parents, the
+	// stations of a node that changed group. Its door is NodeService.WriteGroupLayout.
+	"store:makeAndRenameLanes":  "",
+	"store:removeUnlistedLanes": "",
+	"store:writeLayoutPlaces":   "",
 
 	// A slot's claim (nodes.claimed_by): no feed reads it.
 	"store/internal/helpers:PlaceBinTx":                 "a slot's claim (nodes.claimed_by), which no feed reads",
@@ -148,8 +152,9 @@ var feedSites = map[string]string{
 	"store:demoteHoldsTx":                               "a slot's claim (nodes.claimed_by), which no feed reads",
 	"store:releaseOrderHoldingsTx":                      "a slot's claim (nodes.claimed_by), which no feed reads",
 	// Node columns the node list does not carry.
-	"store/nodes:ReorderLaneSlots":      "a lane's slot order (nodes.depth), which the node list does not carry",
+	"store/nodes:writeLaneOrder":        "a lane's slot order (nodes.depth), which the node list does not carry",
 	"store/nodes:SetDisplayName":        "a node's display name, which the node list does not carry",
+	"store/nodes:SetZone":               "a node's zone, which the node list does not carry",
 	"store/nodes:cascadeEnabledToSlots": "a group's slots' enabled flag, which the node list does not carry",
 	// Carrier-type rows the node list leaves out.
 	"store/bins:EnsureBareMarkerTx": "a bare marker type, which the node list's families leave out and no payload carries",
@@ -161,17 +166,19 @@ var feedSites = map[string]string{
 		"the group itself is a node, written through the node writers its callers reach a door by",
 	// The Edge registry's own columns: only station_uid and display_name are read, by a loader naming an Edge
 	// and a node one claims.
-	"store/registry:AddTickRejected": "an Edge's rejected-tick count, which no feed reads",
 	"store/registry:Introduce":       "an Edge's row with no display name: a loader naming it carries no name and a node it claims the uid, as for no row",
 	"store/registry:MarkStale":       "an Edge's status, which no feed reads",
 	"store/registry:Rebind":          "an Edge's bound host, which no feed reads",
 	"store/registry:Register":        "an Edge's host, version, zone and status, which no feed reads",
 	"store/registry:UpdateHeartbeat": "an Edge's heartbeat stamps, which no feed reads",
 	// Not Core serving.
-	"internal/testdb:ClaimSlotForTest": "a test fixture: internal/testdb is linked only into tests",
-	"internal/testdb:CreateBinAtNode":  "a test fixture: internal/testdb is linked only into tests",
-	"store:v185Down":                   "a migration's down: Core is not serving while it runs",
-	"store:v185FoldRegistry":           "a migration: it runs before Core serves",
+	"internal/testdb:ClaimSlotForTest":       "a test fixture: internal/testdb is linked only into tests",
+	"internal/testdb:CreateBinAtNode":        "a test fixture: internal/testdb is linked only into tests",
+	"internal/testdb:MirrorBeforeOneStation": "a test fixture: internal/testdb is linked only into tests",
+	"store:v185Down":                         "a migration's down: Core is not serving while it runs",
+	"store:v185FoldRegistry":                 "a migration: it runs before Core serves",
+	"store:v214Up":                           "a migration: it runs before Core serves",
+	"store:v214Down":                         "a migration's down: Core is not serving while it runs",
 }
 
 // feedWriters is every function outside the store packages that writes what a
@@ -194,15 +201,13 @@ var feedWriters = map[string]censusNode{
 	"service:PayloadService.UpdateWithSetsSeen": {push: pushDoor, via: "service:PayloadService.payloadsWritten"},
 
 	// Nodes, groups, lanes and a node's stations.
-	"service:NodeService.AddLane":          {push: pushDoor, via: "service:NodeService.nodesWritten"},
 	"service:NodeService.CreateNode":       {push: pushDoor, via: "service:NodeService.nodesWritten"},
 	"service:NodeService.CreateNodeGroup":  {push: pushDoor, via: "service:NodeService.nodesWritten"},
 	"service:NodeService.DeleteNode":       {push: pushDoor, via: "service:NodeService.nodesWritten"},
 	"service:NodeService.DeleteNodeGroup":  {push: pushDoor, via: "service:NodeService.nodesWritten"},
-	"service:NodeService.ReparentNode":     {push: pushDoor, via: "service:NodeService.nodesWritten"},
 	"service:NodeService.UpdateNode":       {push: pushDoor, via: "service:NodeService.nodesWritten"},
-	"service:NodeService.ApplyAssignments": {push: pushDoor, via: "service:NodeService.stationsWritten"},
-	"service:NodeService.SetNodeStations":  {push: pushDoor, via: "service:NodeService.stationsWritten"},
+	"service:NodeService.WriteGroupLayout": {push: pushDoor, via: "service:NodeService.nodesWritten"},
+	"service:NodeService.ApplyStations":    {push: pushDoor, via: "service:NodeService.stationsWritten"},
 	// Kanban levels: the save goes through the door once its writes are done.
 	"service:NodeService.SaveKanban": {push: pushDoor},
 	// Pools only, inside the save, before its door.
@@ -252,8 +257,6 @@ var feedWriters = map[string]censusNode{
 	"engine:Engine.SceneSync":       {push: pushDoor},
 	"engine:Engine.SyncScenePoints": {push: pushDoor},
 	"engine:Engine.SyncFleetNodes":  {push: pushDoor},
-	"scenesync:UpdateNodeZones": {entry: "writes a node's zone and nothing else (UpdateNode with the row as read), " +
-		"and the node list does not carry the zone"},
 
 	// The robot carrier nodes: roots with no station, on the plant-wide list.
 	"engine:Engine.carrierNode":              {push: pushDoor},
@@ -269,6 +272,7 @@ var feedWriters = map[string]censusNode{
 	"cmd/seeddev:seedKanbans":            {entry: seedDev},
 	"internal/testdb:KanbanKeeper":       {entry: testFixture},
 	"internal/testdb:MarkedGroup":        {entry: testFixture},
+	"internal/testdb:OnTheLog":           {entry: testFixture},
 	"internal/testdb:SeedSceneBinTasks":  {entry: testFixture},
 	"internal/testdb:SeedScenePoint":     {entry: testFixture},
 	"internal/testdb:SetupCompound":      {entry: testFixture},

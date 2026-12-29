@@ -8,9 +8,9 @@ import (
 )
 
 // digRow is a foreign excavation's mouth row: dig mode, tagged as an
-// excavation, since a demand's source hold is dig mode too and the classifier
-// reads reserved_by to tell the two apart. The source-lock half of the table
-// is lane_hold_kind_test.go's.
+// excavation, as every dig row written today is. The classifier reads the mode
+// alone; lane_hold_kind_test.go has the rest of the table, a gate-tagged dig
+// row among it.
 func digRow(orderID int64) reservations.MouthHold {
 	return reservations.MouthHold{
 		OrderID:    orderID,

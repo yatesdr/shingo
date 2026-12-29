@@ -71,10 +71,10 @@ func TestLoaderService_SetHome_RefusesAPositionWithNodePayloads(t *testing.T) {
 
 	own := &nodes.Node{Name: "PIN-OWN", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(own), "create a node with its own restriction")
-	testutil.MustNoErr(t, db.SetNodePayloads(own.ID, []int64{px.ID}), "restrict it")
+	testutil.MustNoErr(t, db.AssignPayloadToNode(own.ID, px.ID), "restrict it")
 	gid, err := db.CreateNodeGroup("PIN-GRP")
 	testutil.MustNoErr(t, err, "create a group")
-	testutil.MustNoErr(t, db.SetNodePayloads(gid, []int64{px.ID}), "restrict the group")
+	testutil.MustNoErr(t, db.AssignPayloadToNode(gid, px.ID), "restrict the group")
 	inherited := &nodes.Node{Name: "PIN-INHERITED", Enabled: true, ParentID: &gid}
 	testutil.MustNoErr(t, db.CreateNode(inherited), "create a node in the restricted group")
 	bare := &nodes.Node{Name: "PIN-BARE", Enabled: true}

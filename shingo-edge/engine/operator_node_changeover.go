@@ -115,7 +115,7 @@ func (e *Engine) ReplanChangeoverNode(processID, nodeID int64) error {
 // (applyChangeoverDiffPostProcessors, on the seats as they stand now), the
 // keep-staged spots read as PreviewChangeoverPlan reads them, the whole plan
 // built by BuildChangeoverPlan with the pull bits as they stand and the
-// tooling decoration of the two styles, and node's action taken from it.
+// tool change's facts of the two styles, and node's action taken from it.
 func (e *Engine) replanAction(co *processes.Changeover, node *processes.Node) (changeover.NodeAction, error) {
 	var fromClaims []processes.NodeClaim
 	if co.FromStyleID != nil {

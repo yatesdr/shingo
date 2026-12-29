@@ -28,7 +28,7 @@ import (
 )
 
 // dispatchMaintenance sends vehicle to point as one pinned vendor order and
-// records the call.
+// returns its id; CallOver records the call.
 //
 // THE INVARIANT (R2-5, as the cleaning order's): this writes no orders row and
 // never calls the tracker. No bin task on any block: the robot drives to the
@@ -36,7 +36,7 @@ import (
 //
 // If the fleet refuses the order nothing is recorded: there is no call to
 // release, and a row for it would read as a robot in maintenance that is not.
-func (e *Engine) dispatchMaintenance(vehicle, point string, now time.Time) (string, error) {
+func (e *Engine) dispatchMaintenance(vehicle, point string) (string, error) {
 	orderID := dispatch.VendorIDPrefix + "maint-" + uuid.New().String()
 	if _, err := e.fleet.CreateOrder(fleet.CreateOrderRequest{
 		OrderID: orderID,
@@ -278,7 +278,7 @@ func (e *Engine) CallOver(vehicleID, point, actor string) error {
 		return errors.New("already in maintenance")
 	}
 
-	orderID, err := e.dispatchMaintenance(vehicleID, point, time.Now())
+	orderID, err := e.dispatchMaintenance(vehicleID, point)
 	if err != nil {
 		return err
 	}
@@ -309,6 +309,11 @@ func (e *Engine) CallOver(vehicleID, point, actor string) error {
 // not flip anything at the vendor. The open order completes (ReleaseOrder's
 // complete), which is what returns the robot to work - there is no
 // dispatch-flag switching in this feature at all.
+//
+// The call closes only when the release completed the order or, the release
+// failing, the fleet says the order is over (fleetSaysOrderOver). Otherwise
+// it refuses with the fleet's words and the call stays open for a retry.
+// PIN: TestReleaseMaintenance_TheCallClosesOnlyWhenTheOrderIsOver
 func (e *Engine) ReleaseMaintenance(vehicleID, actor string) error {
 	open, err := maintenance.InMaintenance(e.db.DB, vehicleID)
 	if err != nil {
@@ -323,15 +328,12 @@ func (e *Engine) ReleaseMaintenance(vehicleID, actor string) error {
 	}
 	if call != nil && call.VendorOrderID != "" {
 		if err := e.fleet.ReleaseOrder(call.VendorOrderID, nil, true); err != nil {
-			// The order the call names can already be over at the vendor - forgotten by
-			// a restart, or finished and evicted. No mission holds the robot, so the
-			// release carries on; refusing would strand the robot behind an order that
-			// no longer exists. A transport failure is different: nothing answered and
-			// the order may still hold the robot, so it refuses.
-			if !errors.Is(err, fleet.ErrOrderEnded) {
+			over, why := e.fleetSaysOrderOver(call.VendorOrderID)
+			if !over {
+				e.logFn("maintenance: %s not released: %v (%s)", vehicleID, err, why)
 				return fmt.Errorf("the fleet refused the return to service: %w", err)
 			}
-			e.logFn("maintenance: %s released: the fleet says its order already ended; closing the call anyway", vehicleID)
+			e.logFn("maintenance: %s released: the release failed (%v), but %s; closing the call", vehicleID, err, why)
 		}
 	}
 	closed, err := maintenance.Release(e.db.DB, vehicleID, actor, time.Now())
@@ -346,6 +348,36 @@ func (e *Engine) ReleaseMaintenance(vehicleID, actor string) error {
 	}
 	e.logFn("maintenance: %s released by %s", vehicleID, actor)
 	return nil
+}
+
+// fleetSaysOrderOver asks the fleet whether the order is over, after a release
+// of it failed, and says why in words for the log. Over is a positive answer
+// only: a terminal state or no such order from a fleet that reads one order
+// (fleet.VendorCommander), or a mission the in-process fleet does not hold
+// (fleet.MissionRegistry). A read that fails, or a fleet that can be asked
+// neither way, is not over.
+func (e *Engine) fleetSaysOrderOver(vendorOrderID string) (bool, string) {
+	if vc, ok := e.fleet.(fleet.VendorCommander); ok {
+		d, err := vc.GetVendorOrderDetail(vendorOrderID)
+		switch {
+		case errors.Is(err, fleet.ErrNoSuchOrder):
+			return true, "the fleet holds no such order"
+		case err != nil:
+			return false, "the order's state could not be read: " + err.Error()
+		case d == nil:
+			return false, "the fleet's read named no state"
+		case d.IsTerminal:
+			return true, "the fleet says the order is " + d.State
+		}
+		return false, "the fleet says the order is " + d.State
+	}
+	if reg, ok := e.fleet.(fleet.MissionRegistry); ok {
+		if !reg.HasOrder(vendorOrderID) {
+			return true, "the fleet holds no such mission"
+		}
+		return false, "the fleet still holds the mission"
+	}
+	return false, "the fleet cannot be asked about one order"
 }
 
 // openCallFor reads the robot's open call, for the release's fleet step.

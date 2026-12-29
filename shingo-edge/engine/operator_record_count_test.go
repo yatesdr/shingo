@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"shingo/protocol/testutil"
+	"shingoedge/store/stationlog"
 )
 
 // The declaration channel used to run one way. Core could tell a station that a
@@ -24,6 +25,9 @@ func TestRecordBinCount_DeclaresToCoreAndTakesTheAnswerBack(t *testing.T) {
 		NodeName  string `json:"node_name"`
 		ActualUOP int    `json:"actual_uop"`
 		Actor     string `json:"actor"`
+		LogEra    int64  `json:"log_era"`
+		LogID     int64  `json:"log_id"`
+		Gen       int64  `json:"gen"`
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +58,16 @@ func TestRecordBinCount_DeclaresToCoreAndTakesTheAnswerBack(t *testing.T) {
 	bin := binID
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, 4, 25), "bind the carrier")
 
+	head, err := stationlog.Head(db.DB)
+	testutil.MustNoErr(t, err, "the log's head before the count")
 	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 200, "operator-under-test"), "RecordBinCount")
+	if declared.LogID == 0 || declared.LogEra != head.Era || declared.LogID != head.ID || declared.Gen != 4 {
+		t.Errorf("the ask carried log (%d, %d) gen %d, want the head (%d, %d) and the seat's generation 4",
+			declared.LogEra, declared.LogID, declared.Gen, head.Era, head.ID)
+	}
+	if after, err := stationlog.Head(db.DB); err != nil || after.ID <= head.ID {
+		t.Errorf("the log's head after Core's reply = %+v (%v), want past the ask's: the count row", after, err)
+	}
 
 	if declared.NodeName != "RC-DECLARE-MSWAP-NODE" || declared.ActualUOP != 200 {
 		t.Errorf("Core was told node=%q count=%d, want the node and 200 — a correction that "+

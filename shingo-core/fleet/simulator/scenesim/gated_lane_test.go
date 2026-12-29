@@ -308,10 +308,13 @@ func pressPairPlacementGap(t *testing.T) (gap, ticks int) {
 }
 
 // TestGateChoreo_DoubleFireIdempotent: evaluating the same lane many times per
-// tick appends a tail once. Production's guard is the append claim (the
-// store's ClaimAppend; a second pass gets dispatch's ErrAppendNotOwed). This
-// pins the physical consequence: a duplicated tail gives a robot two dropoffs,
-// so five evaluator runs per tick must match one run exactly.
+// tick appends a tail once. In production passes serialize on the group's
+// mutex (dispatch's laneGateSerializer), and a later pass re-reads the row and
+// finds the tail gone (IsGateStaged); the append claim and the in-flight guard
+// back that up for appenders outside the mutex. This drives the gate
+// controller's model (its sealed flag), not dispatch, and pins the physical
+// consequence: a duplicated tail gives a robot two dropoffs, so five evaluator
+// runs per tick must match one run exactly.
 func TestGateChoreo_DoubleFireIdempotent(t *testing.T) {
 	run := func(firesPerTick int) (ticks int, appends map[string]int, bins int) {
 		sim := newGatedSim(t, 4, 0)

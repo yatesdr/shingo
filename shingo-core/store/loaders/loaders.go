@@ -109,8 +109,8 @@ type Loader struct {
 	HoldLoaded bool `json:"hold_loaded"`
 
 	// DwellMinutes is HoldLoaded's safety net: the minutes a loaded cart
-	// stays held when nobody pushes. The default is 5; the dwell is the
-	// loader's, because the hold is the loader's way of working.
+	// stays held when nobody pushes. The default is DefaultDwellMinutes; the
+	// dwell is the loader's, because the hold is the loader's way of working.
 	DwellMinutes int `json:"dwell_minutes"`
 
 	// BoardHidesIdle: the station's Edge board leaves off a card or home
@@ -217,6 +217,12 @@ type Config struct {
 	Homes    []Home    `json:"homes"`
 	Payloads []Payload `json:"payloads"`
 }
+
+// DefaultDwellMinutes is the dwell of a hold that has none of its own: a
+// loader saved without one (service.LoaderService.Update), and a held cart
+// with no loader home under it (bins.ExpiredHoldLocks). Migration v194's
+// column default is the same 5.
+const DefaultDwellMinutes = 5
 
 // loaderCols is every loader read's column list.
 const loaderCols = `id, name, role, layout, replenishment, outbound_dest, inbound_source, archived_at, funnel_windows, accept_partials, auto_push, second_stage_loader_id, fed_directly, pulled_directly, hold_loaded, dwell_minutes, board_hides_idle, board_shows_all_parts, no_clear_partials, station_uid, ` + drainCols + `, group_node_id`
@@ -343,7 +349,7 @@ func GetLoaderByName(db *sql.DB, name, role string) (*Loader, error) {
 // read it, so an archived loader stops driving the plant. Analytics that must
 // include archived loaders read bin_uop_ledger, whose stamped loader_id
 // outlives them.
-func ListLoaders(db *sql.DB) ([]Loader, error) {
+func ListLoaders(db helpers.RowsQuerier) ([]Loader, error) {
 	rows, err := db.Query(`SELECT ` + loaderCols + ` FROM bin_loaders WHERE archived_at IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("list loaders: %w", err)

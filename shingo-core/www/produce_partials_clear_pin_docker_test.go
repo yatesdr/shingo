@@ -45,7 +45,7 @@ func TestProducePartialsPin_ClearTakesThePartial(t *testing.T) {
 	testutil.MustNoErr(t, err, "ledger")
 	op := "-"
 	if len(rows) > 0 {
-		op = fmt.Sprintf("%s %d->%d", rows[0].Op, derefInt(rows[0].BeforeUOP), rows[0].AfterUOP)
+		op = fmt.Sprintf("%s %d->%d", rows[0].Op, derefInt(rows[0].BeforeUOP), derefInt(rows[0].AfterUOP))
 	}
 	seen := fmt.Sprintf("status=%d uop=%d part=%q ledger=%s", rec.Code, got.UOPRemaining, got.PayloadCode, op)
 	// Core's clear refuses nothing on count: the partial's count goes to 0 and
@@ -178,7 +178,7 @@ func TestProducePartialsPin_StageTwoUnloadLeavesADressedEmpty(t *testing.T) {
 	testutil.MustNoErr(t, err, "ledger")
 	op := "-"
 	if len(rows) > 0 {
-		op = fmt.Sprintf("%s %d->%d", rows[0].Op, derefInt(rows[0].BeforeUOP), rows[0].AfterUOP)
+		op = fmt.Sprintf("%s %d->%d", rows[0].Op, derefInt(rows[0].BeforeUOP), derefInt(rows[0].AfterUOP))
 	}
 	held := "set"
 	if got.HeldSince == nil {

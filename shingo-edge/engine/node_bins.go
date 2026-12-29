@@ -10,6 +10,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingoedge/store/processes"
 )
 
 // node_bins.go is the Edge's half of the node-bins feed (protocol.FeedBins):
@@ -103,9 +104,13 @@ func nameSet[V any](m map[string]V) map[string]bool {
 // readers see is replaced, then the digest is held — only after the apply, so
 // a snapshot that could not be applied leaves the old digest quoted and Core
 // sends again. A snapshot that changed something fires EventNodeBinsUpdated
-// naming what; an identical re-send only moves the received time. The list
-// digest it answers is Core holding that watch list (heldByCore). Nothing is
-// written to SQLite (PIN: TestNodeBins_NoSQLiteWrite).
+// naming what, and the seats at those nodes are compared for the seat repair
+// (recordSeats: two reads); an identical re-send only moves the received time.
+// Then each seat repair difference an ack left owed a confirmation takes it
+// (confirmAckedSeatWatches: memory). The list digest it answers is Core
+// holding that watch list (heldByCore). Nothing is written to SQLite (PIN:
+// TestNodeBins_NoSQLiteWrite) but a held cart's higher generation, which the
+// compare adopts (adoptCopyEpochs).
 func (e *Engine) ApplyNodeBinsSnapshot(snap protocol.NodeBinsSnapshot) error {
 	if snap.Digest == "" {
 		return fmt.Errorf("node-bins snapshot carries no digest")
@@ -124,6 +129,14 @@ func (e *Engine) ApplyNodeBinsSnapshot(snap protocol.NodeBinsSnapshot) error {
 			Payload:   NodeBinsUpdatedEvent{Nodes: nodes, Groups: groups},
 		})
 	}
+	if len(nodes) > 0 {
+		changed := make(map[string]bool, len(nodes))
+		for _, n := range nodes {
+			changed[n] = true
+		}
+		e.recordSeats(func(n *processes.Node) bool { return changed[n.CoreNodeName] })
+	}
+	e.confirmAckedSeatWatches()
 	return nil
 }
 
@@ -212,7 +225,9 @@ func (e *Engine) LocalNodeBins() NodeBinsState {
 
 // binWatchChanged runs when the stations' bin lists were rebuilt to a
 // different set of names: the family is rebuilt and, while Core serves it,
-// the list goes at once.
+// the list goes at once; before any ack serves it (a restarted Edge, whose
+// node list moves the list before Core's first ack), on that ack
+// (ownedChanged).
 func (e *Engine) binWatchChanged() {
 	e.ownedChanged(protocol.OwnedBinWatch)
 }

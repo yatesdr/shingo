@@ -367,9 +367,9 @@ func TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds(t *testing.T) {
 			}
 			switch tc.ack {
 			case feedsAck:
-				dispatch(protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{StationID: cfg.StationUID, Feeds: map[string]string{}})
+				dispatch(protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{Feeds: map[string]string{}})
 			case olderAck:
-				dispatch(protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{StationID: cfg.StationUID})
+				dispatch(protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{})
 			}
 			if local, _ := eng.LastCoreAck(); local.IsZero() != (tc.ack == noAck) {
 				t.Fatalf("ack %q: the Edge's last ack is %v; the ack did not reach OnCoreAck as the case needs", tc.ack, local)
@@ -377,7 +377,7 @@ func TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds(t *testing.T) {
 			if eng.CoreSpeaksFeeds() != (tc.ack == feedsAck) {
 				t.Fatalf("ack %q: the Edge reads Core as answering feeds = %v", tc.ack, eng.CoreSpeaksFeeds())
 			}
-			dispatch(protocol.SubjectEdgeRegistered, protocol.EdgeRegistered{StationID: cfg.StationUID, Message: "registered"})
+			dispatch(protocol.SubjectEdgeRegistered, protocol.EdgeRegistered{Message: "registered"})
 			if hb.nodeAsks != tc.wantNode || hb.catalogAsks != tc.wantCatalog || hb.registers != 0 {
 				t.Errorf("the registered reply asked %d node lists, %d catalogs and %d registers; want %d, %d and 0",
 					hb.nodeAsks, hb.catalogAsks, hb.registers, tc.wantNode, tc.wantCatalog)

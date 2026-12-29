@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -128,6 +129,57 @@ func TestUnification_LaneClearingEventRedrivesAParkedPlainOrder(t *testing.T) {
 	// terminal on the way left no hold anywhere, which checks every release path
 	// the scenario runs through.
 	testdb.AssertNoOrphanedHolds(t, db)
+}
+
+// TestUnification_TheLiftLetsTheWaitingSecondPullIn: two empty pulls on a
+// lane of two carts, both sent at once, the second for the cart behind (in
+// turn) and waiting at the spot. The fleet reports the first pull's pickup
+// done and nothing else happens; the second is let in within seconds, against
+// the 60 s sweep. Under a shared source hold the finder wait the old pin built
+// no longer arises; the lift's waker is the gate's pass (the occupancy half:
+// TestOccupancy_ReleasedWhenTheRobotLeavesNotWhenItDrops).
+// MUTATION (verified): drop both the pickout (EventBinEnteredTransit) and the
+// block-completed pass in wireLaneGateHandlers: this times out. Either alone
+// wakes it.
+func TestUnification_TheLiftLetsTheWaitingSecondPullIn(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	_, slots := laneWithTwoSlots(t, db, "LIFTWAKE")
+	for i, s := range slots {
+		landAt(t, db, sd.BinType.ID, s.ID, fmt.Sprintf("LIFTWAKE-CART-%d", i))
+	}
+	// One line position per pull, so the dropoff capacity gate parks neither.
+	dests := make([]string, 2)
+	for i := range dests {
+		at := &nodes.Node{Name: fmt.Sprintf("LIFTWAKE-LINE-%d", i), Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(at), "create "+at.Name)
+		dests[i] = at.Name
+	}
+
+	sim := simulator.New()
+	eng := newTestEngine(t, db, sim)
+	pullEmpty(eng, "liftwake-1", "LIFTWAKE-GRP", dests[0])
+	pullEmpty(eng, "liftwake-2", "LIFTWAKE-GRP", dests[1])
+
+	first := testdb.RequireOrder(t, db, "liftwake-1")
+	if first.VendorOrderID == "" || first.SourceNode != slots[0].Name {
+		t.Fatalf("the first pull was not sent for the mouth cart (status %s, source %q, cause %q)",
+			first.Status, first.SourceNode, first.QueueCause)
+	}
+	// PRECONDITION: the second pull is sent for the cart behind and waits at the
+	// spot, with the first in the lane.
+	second := testdb.RequireOrder(t, db, "liftwake-2")
+	if second.VendorOrderID == "" || !dispatch.IsGateStaged(second) || second.SourceNode != slots[1].Name {
+		t.Fatalf("the second pull is %s with vendor %q, staged=%v, source %q, cause %q; want it sent for %s "+
+			"and waiting at the spot, and the rest of this test is vacuous", second.Status,
+			second.VendorOrderID, dispatch.IsGateStaged(second), second.SourceNode, second.QueueCause, slots[1].Name)
+	}
+
+	liftFrontCart(t, sim, first)
+
+	// Seconds, against a 60 s sweep: this is the lift's doing.
+	waitUntilOffTheMark(t, db, "liftwake-2", 10*time.Second)
 }
 
 // waitUntilOffTheMark polls until the order is no longer held at a lane's mark,

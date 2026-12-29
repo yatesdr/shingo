@@ -489,6 +489,29 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
         shownOnly.update();
         await shownOnly.save();
         eq(shownOnly.state.refusal, 'Not saved.', 'one part only, shown: nothing after "Not saved."');
+
+        // An own save the door wrote in part (partway): its error names only
+        // what was not saved (the Nodes page's group pop-up, nodes-group.js).
+        const inPart = (withShared) => u.settingsPage(mk('div', 'set-ui'), {
+            url: '/x', send: () => Promise.resolve(sharedAnswer),
+            sections: Object.assign(withShared ? { station: { read: () => ({ tz: cfg.tz }), write: (v) => { cfg.tz = v.tz; } } } : {}, {
+                s: { label: 'shifts', read: () => ({ v: shifts.rows[0] }),
+                    save: () => Promise.resolve({ ok: false, partway: true, error: 'Shift 2 of LINE-1 was not saved: the store refused it.' }) },
+            }),
+        });
+        const onePart = inPart(false);
+        shifts.rows = ['12:00-20:00'];
+        onePart.update();
+        await onePart.save();
+        eq(onePart.state.refusal, 'Shift 2 of LINE-1 was not saved: the store refused it.',
+            'one part only, written in part: the door\x27s words alone, no "Not saved."');
+        const twoParts = inPart(true);
+        cfg.tz = 'Europe/Paris';
+        shifts.rows = ['13:00-21:00'];
+        twoParts.update();
+        await twoParts.save();
+        eq(twoParts.state.refusal, 'Settings saved; shifts saved in part: Shift 2 of LINE-1 was not saved: the store refused it.',
+            'with another part, written in part: "saved in part" before the door\x27s words, not "failed"');
     }
 
     // ─── afterSave and rebase: a page whose sections have their own doors ──
@@ -528,6 +551,25 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
         const bad = await failing.save();
         eq(bad.ok, false, 'a read-back that fails is a failed save');
         assert(/reading back failed: read failed/.test(failing.state.refusal), 'and says so: ' + JSON.stringify(failing.state.refusal));
+    }
+
+    // ─── an own save that put up its own notice (shown, on ok): no "Saved" ─
+    // The Nodes page's group pop-up says an order issued while its layout
+    // saved on a notice of its own (nodes-group.js saveLayout): one notice.
+    {
+        const said = async (answer) => {
+            const ctx = loadUtils();
+            const d = { v: 1 };
+            const page = ctx.settingsPage(mk('div', 'set-ui'), {
+                sections: { s: { read: () => ({ v: d.v }), save: () => Promise.resolve(answer) } },
+            });
+            d.v = 2;
+            page.update();
+            const out = await page.save();
+            return JSON.stringify({ ok: out.ok, toasts: ctx.document.body.querySelectorAll('.notice-toast').map((t) => t.querySelector('.notice-text').textContent) });
+        };
+        eq(await said({ ok: true }), '{"ok":true,"toasts":["Saved"]}', 'an own save: "Saved" on the notice');
+        eq(await said({ ok: true, shown: true }), '{"ok":true,"toasts":[]}', 'an own save that put up its own notice (shown): no "Saved"');
     }
 
     // ─── stopOnFailure: the own saves stop at the first that fails ────────

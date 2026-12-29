@@ -101,7 +101,7 @@ func TestWaitEndsWhenTheOrderMoves(t *testing.T) {
 // clears the live wait columns in its own statement, at no statement more.
 //
 // Scar: the columns were once left to lifecycle.Release, one statement after
-// dispatch's appendSegment wrote wait_index, and in that gap a lane waiter
+// dispatch's appendSegmentAndAdvance wrote wait_index, and in that gap a lane waiter
 // carried the station wait's `station-wait`; a floor pass recorded it so.
 func TestF1Pin_AWaitIndexAdvanceEndsTheWaitItLeft(t *testing.T) {
 	t.Parallel()
@@ -118,7 +118,7 @@ func TestF1Pin_AWaitIndexAdvanceEndsTheWaitItLeft(t *testing.T) {
 	testutil.MustNoErr(t, orders.SetQueueDetail(db, o.ID,
 		"Waiting for partner robot", string(protocol.QueueWaitingForPartner), "station-wait"), "the station wait")
 
-	testutil.MustNoErr(t, orders.UpdateWaitIndex(db, o.ID, 1), "advance to the lane wait")
+	testutil.MustNoErr(t, orders.UpdateWaitIndex(db, o.ID, 0, 1), "advance to the lane wait")
 
 	got, err := orders.Get(db, o.ID)
 	testutil.MustNoErr(t, err, "reload")

@@ -282,6 +282,192 @@ func TestDwell_OpenDestinationReleasesOnArrival(t *testing.T) {
 	}
 }
 
+// TestDwell_ATurnedAwayReleaseTakesNothing: a dwelling leg's release turned
+// away because another releaser holds the leg at its wait takes nothing: no
+// destination chosen, no slot claimed, no plan change, no occupancy row. The
+// claim comes before the choice (waitClaim). Turned away at the append instead,
+// it had bound a destination the other releaser's robot was not driving to.
+func TestDwell_ATurnedAwayReleaseTakesNothing(t *testing.T) {
+	t.Parallel()
+	db := testDBShared(t)
+	backend := testdb.NewSuccessBackend()
+	d, _ := newTestDispatcher(t, db, backend)
+	_, dug, _, _, dugSlots, _, bp := setupDwellGroup(t, db, "DWINF", 2, false)
+	createTestBinAtNode(t, db, bp.Code, dugSlots[0].ID, "DWINF-BLK")
+	createTestBinAtNode(t, db, bp.Code, dugSlots[1].ID, "DWINF-TGT")
+	demand := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID = "dwinf"
+		o.OrderType = OrderTypeRetrieve
+		o.PayloadCode = bp.Code
+		o.DeliveryNode = lineNode(t, db, "DWINF-LINE").Name
+		o.Status = protocol.StatusPending
+	})
+	legs := planDigFor(t, db, d, bp, dug, dugSlots[1], demand)
+	leg, err := db.GetOrder(legs[0].ID)
+	testutil.MustNoErr(t, err, "reload the leg")
+	if !IsGateStaged(leg) || leg.DeliveryNode != "" {
+		t.Fatalf("fixture: the leg must be dwelling with no destination; it is at wait %d aimed at %q",
+			leg.WaitIndex, leg.DeliveryNode)
+	}
+	inFlight := appendKey{order: leg.ID, wait: leg.WaitIndex}
+	d.appending.Store(inFlight, struct{}{})
+	defer d.appending.Delete(inFlight)
+	appends := len(backend.ReleaseCalls())
+	before := releaseBooks(t, db, leg.ID)
+
+	arriveAtDwell(t, db, d, legs[0])
+
+	after, err := db.GetOrder(leg.ID)
+	testutil.MustNoErr(t, err, "reload the leg after the pass")
+	var red []string
+	if n := len(backend.ReleaseCalls()) - appends; n != 0 {
+		red = append(red, fmt.Sprintf("the pass sent %d appends while another releaser held the wait, want 0", n))
+	}
+	if books := releaseBooks(t, db, leg.ID); books != before {
+		red = append(red, fmt.Sprintf("the turned-away pass wrote the leg's books:\nbefore %s\nafter  %s", before, books))
+	}
+	if after.QueueCause != "" {
+		red = append(red, fmt.Sprintf("the turned-away pass wrote cause %q on the leg; nothing is owed by it", after.QueueCause))
+	}
+	if len(red) != 0 {
+		t.Fatalf("a dwell release turned away by another releaser: %v", red)
+	}
+}
+
+// TestDwell_ARefusedAppendIsRetriedOnTheNextPass: the fleet refuses a dwelling
+// leg's tail once, after bindDwellTail has written the drop into the plan. The
+// leg is still a dweller (its wait stands in the lane it digs), so the next
+// pass appends the bound tail; a predicate read off "nothing after the wait"
+// reads the bound drop as a mis-spliced entry and strands the robot.
+func TestDwell_ARefusedAppendIsRetriedOnTheNextPass(t *testing.T) {
+	t.Parallel()
+	db := testDBShared(t)
+	backend := testdb.NewSuccessBackend()
+	d, _ := newTestDispatcher(t, db, backend)
+	_, dug, _, _, dugSlots, _, bp := setupDwellGroup(t, db, "DWRETRY", 2, false)
+	createTestBinAtNode(t, db, bp.Code, dugSlots[0].ID, "DWRETRY-BLK")
+	createTestBinAtNode(t, db, bp.Code, dugSlots[1].ID, "DWRETRY-TGT")
+	demand := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID = "dwretry"
+		o.OrderType = OrderTypeRetrieve
+		o.PayloadCode = bp.Code
+		o.DeliveryNode = lineNode(t, db, "DWRETRY-LINE").Name
+		o.Status = protocol.StatusPending
+	})
+	legs := planDigFor(t, db, d, bp, dug, dugSlots[1], demand)
+	liftBin(t, db, d, legs[0], dugSlots[0], transitNode(t, db, "DWRETRY-TRANSIT"))
+
+	backend.SetReleaseError(errFleetRefused)
+	d.EvaluateWaitLaneForStagedOrder(legs[0].ID)
+	refused, err := db.GetOrder(legs[0].ID)
+	testutil.MustNoErr(t, err, "reload the leg after the refusal")
+	if refused.DeliveryNode == "" || !IsGateStaged(refused) {
+		t.Fatalf("fixture: the refused pass must bind a destination and leave the leg dwelling; "+
+			"aimed at %q, wait %d, cause %q", refused.DeliveryNode, refused.WaitIndex, refused.QueueCause)
+	}
+	if !d.holdsOccupancyThroughDwell(refused.ID, dug.ID) {
+		t.Errorf("after a refused tail the robot still stands in %s holding its blocker, but the leg "+
+			"no longer reads as dwelling there: a lift event would drop its row", dug.Name)
+	}
+
+	backend.SetReleaseError(nil)
+	before := len(backend.ReleaseCalls())
+	d.EvaluateWaitLaneForStagedOrder(legs[0].ID)
+	after, err := db.GetOrder(legs[0].ID)
+	testutil.MustNoErr(t, err, "reload the leg after the retry")
+	var calls []testdb.ReleaseCall
+	for _, c := range backend.ReleaseCalls()[before:] {
+		if c.VendorOrderID == refused.VendorOrderID {
+			calls = append(calls, c)
+		}
+	}
+	var red []string
+	if IsGateStaged(after) {
+		red = append(red, fmt.Sprintf("the leg is still dwelling at wait %d (cause %q)", after.WaitIndex, after.QueueCause))
+	}
+	if len(calls) != 1 || len(calls[0].Blocks) == 0 || calls[0].Blocks[0].Location != refused.DeliveryNode {
+		red = append(red, fmt.Sprintf("want one append carrying the bound drop at %s, got %+v", refused.DeliveryNode, calls))
+	}
+	if len(red) != 0 {
+		t.Fatalf("a dwelling leg the fleet refused once was not retried: %v", red)
+	}
+}
+
+// TestDwell_ABindThatFailsHalfwayLeavesOneDrop: binding a dwelling leg's
+// destination writes the plan's drop, the open lift's set-down and the
+// delivery node. The second write fails once, as a crash between the writes
+// would leave it; the next pass binds the leg, and its plan carries one drop
+// after the wait, the one the delivery node names and the append sends. Its
+// own database: the failure is a trigger, which a shared one would leak.
+func TestDwell_ABindThatFailsHalfwayLeavesOneDrop(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	backend := testdb.NewSuccessBackend()
+	d, _ := newTestDispatcher(t, db, backend)
+	_, dug, _, _, dugSlots, _, bp := setupDwellGroup(t, db, "DWHALF", 2, false)
+	createTestBinAtNode(t, db, bp.Code, dugSlots[0].ID, "DWHALF-BLK")
+	createTestBinAtNode(t, db, bp.Code, dugSlots[1].ID, "DWHALF-TGT")
+	demand := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID = "dwhalf"
+		o.OrderType = OrderTypeRetrieve
+		o.PayloadCode = bp.Code
+		o.DeliveryNode = lineNode(t, db, "DWHALF-LINE").Name
+		o.Status = protocol.StatusPending
+	})
+	legs := planDigFor(t, db, d, bp, dug, dugSlots[1], demand)
+	liftBin(t, db, d, legs[0], dugSlots[0], transitNode(t, db, "DWHALF-TRANSIT"))
+
+	// Break the second write for this leg alone: the open lift's set-down.
+	_, err := db.DB.Exec(fmt.Sprintf(`CREATE FUNCTION refuse_open_lift_drop() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN RAISE EXCEPTION 'the open lift''s drop is refused'; END $$;
+		CREATE TRIGGER refuse_open_lift_drop BEFORE UPDATE OF drop_step ON order_bins FOR EACH ROW
+		WHEN (OLD.order_id = %d AND OLD.drop_step IS NULL AND NEW.drop_step IS NOT NULL)
+		EXECUTE FUNCTION refuse_open_lift_drop()`, legs[0].ID))
+	testutil.MustNoErr(t, err, "break the open lift's drop")
+	before := len(backend.ReleaseCalls())
+	d.EvaluateWaitLaneForStagedOrder(legs[0].ID)
+	failed, err := db.GetOrder(legs[0].ID)
+	testutil.MustNoErr(t, err, "reload the leg after the failed bind")
+	if n := len(backend.ReleaseCalls()) - before; n != 0 || !IsGateStaged(failed) {
+		t.Fatalf("fixture: the failed bind must send nothing and leave the leg dwelling; %d appends, wait %d, cause %q",
+			n, failed.WaitIndex, failed.QueueCause)
+	}
+
+	_, err = db.DB.Exec(`DROP TRIGGER refuse_open_lift_drop ON order_bins`)
+	testutil.MustNoErr(t, err, "mend the open lift's drop")
+	d.EvaluateWaitLaneForStagedOrder(legs[0].ID)
+	after, err := db.GetOrder(legs[0].ID)
+	testutil.MustNoErr(t, err, "reload the leg after the next pass")
+	steps := planOf(t, db, after.ID)
+	var drops []string
+	for _, s := range steps[failed.WaitIndex+1:] {
+		if s.Action == protocol.ActionDropoff {
+			drops = append(drops, s.Node)
+		}
+	}
+	var calls []testdb.ReleaseCall
+	for _, c := range backend.ReleaseCalls()[before:] {
+		if c.VendorOrderID == failed.VendorOrderID {
+			calls = append(calls, c)
+		}
+	}
+	var red []string
+	if len(drops) != 1 {
+		red = append(red, fmt.Sprintf("the plan carries %d drops after its wait %v, want 1", len(drops), drops))
+	} else if after.DeliveryNode != drops[0] {
+		red = append(red, fmt.Sprintf("the delivery node is %q, the plan drops at %s", after.DeliveryNode, drops[0]))
+	}
+	if IsGateStaged(after) {
+		red = append(red, fmt.Sprintf("the leg is still dwelling at wait %d (cause %q)", after.WaitIndex, after.QueueCause))
+	}
+	if len(calls) != 1 || len(calls[0].Blocks) != 1 {
+		red = append(red, fmt.Sprintf("want one append carrying one drop, got %+v", calls))
+	}
+	if len(red) != 0 {
+		t.Fatalf("a dwelling leg whose bind failed halfway: %v", red)
+	}
+}
+
 // TestDwell_ClosedDestinationWaitsWithACauseAndWakesOnAGroupSlot pins the
 // expensive case. The group is full, so the robot stands in the lane it digs
 // holding a blocker, and the wait names its owner (the dug lane, which the floor
@@ -290,7 +476,7 @@ func TestDwell_OpenDestinationReleasesOnArrival(t *testing.T) {
 // calls DwellerLanesSharingGroupWith directly; production wakes the group through
 // EvaluateGroupReleases, which this test does not drive.
 //
-// MUTATION: skip the dwell arm in gateStagedForLane: the cause assertion fires (a blank row).
+// MUTATION: skip the dwell arm in gateCandidateAt: the cause assertion fires (a blank row).
 func TestDwell_ClosedDestinationWaitsWithACauseAndWakesOnAGroupSlot(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -759,8 +945,8 @@ func TestDwell_ComposesWithTheGatedEntry(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-	_, dug, _, park, dugSlots, _, bp := setupDwellGroup(t, db, "DWGATE", 2, true)
-	testutil.MustNoErr(t, db.SetNodeProperty(dug.ID, PropLaneGatePoint, "DWGATE-MARK"), "mark the dug lane")
+	grp, dug, _, park, dugSlots, _, bp := setupDwellGroup(t, db, "DWGATE", 2, true)
+	testutil.MustNoErr(t, db.SetNodeProperty(grp.ID, PropGroupWaitPoints, "DWGATE-MARK"), "mark the group")
 	dugRaw, err := db.GetNode(dug.ID)
 	dug = testutil.Must(t, dugRaw, err, "db.GetNode(dug.ID)")
 
@@ -1183,8 +1369,8 @@ func TestDwell_TheDigReleaseWakesTheDwellerItWasBlocking(t *testing.T) {
 // lanes of dig legs whose wait gates an append. It calls the function directly;
 // production wakes a group through EvaluateGroupReleases.
 //
-// MUTATION: restore an `if !waitGatesAnAppend(...) { continue }` skip in
-// DwellerLanesSharingGroupWith: the dweller's lane is not returned and this fires.
+// MUTATION: restore a skip of every waiter that does not dwell in its lane
+// (dwellsInItsLane) in DwellerLanesSharingGroupWith: this fires.
 func TestGroupTrigger_EntrantDwellerIsWokenBySiblingLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -1210,7 +1396,9 @@ func TestGroupTrigger_EntrantDwellerIsWokenBySiblingLane(t *testing.T) {
 	// prove nothing.
 	var steps []resolvedStep
 	testutil.MustNoErr(t, json.Unmarshal([]byte(dweller.StepsJSON), &steps), "parse the dweller's plan")
-	if waitGatesAnAppend(steps, dweller.WaitIndex) {
+	_, dwells, err := d.dwellsInItsLane(steps, dweller.WaitIndex)
+	testutil.MustNoErr(t, err, "read the dweller's wait")
+	if dwells {
 		t.Fatal("fixture: this dweller gates an APPEND, so it is an outbound dwell — the old filter " +
 			"would have kept it and this test would not be about the gap")
 	}

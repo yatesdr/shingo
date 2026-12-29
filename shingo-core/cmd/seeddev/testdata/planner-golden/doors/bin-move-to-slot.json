@@ -10,7 +10,7 @@
       {
         "external": "order 1 of this case",
         "blocks": [
-          "Lane_02-WAIT Wait"
+          "Lane_01-WAIT Wait"
         ]
       }
     ],
@@ -24,9 +24,9 @@
         "delivery": "SMN_007",
         "bin": "BIN-PA-01",
         "steps": [
-          "wait Lane_02-WAIT",
+          "wait Lane_01-WAIT",
           "pickup SMN_001",
-          "wait Lane_02-WAIT",
+          "wait Lane_01-WAIT",
           "dropoff SMN_007"
         ],
         "hard_bins": [

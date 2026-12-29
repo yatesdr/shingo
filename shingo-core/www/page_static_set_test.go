@@ -34,7 +34,6 @@ var corePageBudgets = map[string]struct {
 	// skeleton counts sim-speed-strip.js, which only a sim build loads
 	"bins.html":                  {28, 125 << 10}, // 26, 115627: bins-live.js, the feed that keeps the rows current, and the shared picker and its adapters
 	"config.html":                {20, 83 << 10},  // 18, 76960
-	"count-history.html":         {20, 83 << 10},  // 18, 76713
 	"cycle-time.html":            {18, 72 << 10},  // 16, 66151
 	"dashboard-display.html":     {11, 27 << 10},  // 9, 24489
 	"dashboard-frame.html":       {18, 72 << 10},  // 16, 66151

@@ -370,11 +370,11 @@ func (m *ThresholdMonitor) startupSweep(ctx context.Context) {
 }
 
 // OnBinUOPDelta hands the payload's threshold check to the after-queue
-// (evaluateAfter). Called by HandleBinUOPDelta, on the inbound reader, after
-// the delta has been applied to bins.uop_remaining. The delta value is retained
-// for interface compatibility with the messaging layer but does not drive the
-// math: the check re-reads the authoritative sum instead of moving a private
-// tally.
+// (evaluateAfter). Called by a counted log page (messaging's emitCounted), on
+// the inbound reader, after the page's count has committed. The delta value is
+// retained for interface compatibility with the messaging layer but does not
+// drive the math: the check re-reads the authoritative sum instead of moving a
+// private tally.
 func (m *ThresholdMonitor) OnBinUOPDelta(payloadCode string, delta int) {
 	m.evaluateAfter(payloadCode)
 }

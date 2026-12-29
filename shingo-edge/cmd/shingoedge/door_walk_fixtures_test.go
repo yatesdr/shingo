@@ -36,12 +36,10 @@ func routeFixtures() map[string]routeFixture {
 			return "/api/confirm-delivery/" + id(w.orderID(w.freshOrder("delivered"))), map[string]any{}
 		})},
 		"POST /api/process-nodes/{id}/request": {want: 400, req: on(func(w *walk) (string, any) { return pn(w) + "/request", map[string]any{} })},
-		// The release reaches its write at the walk's press, and announces it.
-		"POST /api/process-nodes/{id}/release-empty": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
+		// A post with no count is refused, nothing changed: a release declares
+		// its count (the route requires partial_count).
+		"POST /api/process-nodes/{id}/release-empty": {want: 400, req: on(func(w *walk) (string, any) {
 			return pn(w) + "/release-empty", map[string]any{}
-		})},
-		"POST /api/process-nodes/{id}/release-partial": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/release-partial", map[string]any{"qty": 1}
 		})},
 		"POST /api/process-nodes/{id}/release-staged": {want: 400, req: on(func(w *walk) (string, any) {
 			return pn(w) + "/release-staged", map[string]any{}
@@ -296,14 +294,6 @@ func routeFixtures() map[string]routeFixture {
 		"PUT /api/processes/{id}/counted-at": {want: 200, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/counted-at", map[string]any{"bindings": []map[string]any{{"node_id": w.pressNode, "line_counter_id": nil}}}
 		})},
-		// The walk's hold is on a CATID only a claimless style runs: the Charge
-		// would land on no cart, so it is refused and the hold stays open.
-		"POST /api/catid-holds/{id}/charge": {want: 400, req: on(func(w *walk) (string, any) {
-			return "/api/catid-holds/" + id(w.freshHold()) + "/charge", map[string]any{}
-		})},
-		"POST /api/catid-holds/{id}/write-off": {want: 200, req: on(func(w *walk) (string, any) {
-			return "/api/catid-holds/" + id(w.freshHold()) + "/write-off", map[string]any{}
-		})},
 		"PUT /api/styles/{id}": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
 			return "/api/styles/" + id(w.styleA), map[string]any{"name": w.uniq("STYLE-A"), "process_id": w.press}
 		})},
@@ -445,10 +435,10 @@ func subjectFixtures() map[string]subjectFixture {
 		}},
 
 		"data:" + protocol.SubjectEdgeRegistered: {env: func(w *walk) *protocol.Envelope {
-			return w.dataEnv(protocol.SubjectEdgeRegistered, protocol.EdgeRegistered{StationID: "walk.edge", Message: "ok"})
+			return w.dataEnv(protocol.SubjectEdgeRegistered, protocol.EdgeRegistered{Message: "ok"})
 		}},
 		"data:" + protocol.SubjectEdgeHeartbeatAck: {env: func(w *walk) *protocol.Envelope {
-			return w.dataEnv(protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{StationID: "walk.edge", ServerTS: time.Now().UTC()})
+			return w.dataEnv(protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{ServerTS: time.Now().UTC()})
 		}},
 		"data:" + protocol.SubjectNodeListResponse: {moves: true, env: func(w *walk) *protocol.Envelope {
 			// The loader's replenishment changed: the loader tile reads it.
@@ -532,6 +522,13 @@ func subjectFixtures() map[string]subjectFixture {
 				Sentence: "refused", Rows: []protocol.NodeBinsRow{{Node: "PLN_01", State: protocol.BinsStateOccupied, Occupied: true,
 					BinID: 44, BinLabel: w.uniq("BIN"), PayloadCode: "PART-W", Stocked: true}}})
 		}},
+		// Core's count correction of a cart the walk's seat at the node does
+		// not hold open: a correction row, and no seat set.
+		"data:" + protocol.SubjectLogCorrection: {env: func(w *walk) *protocol.Envelope {
+			n := 7 + w.seq
+			return w.dataEnv(protocol.SubjectLogCorrection, protocol.LogCorrection{ID: int64(w.seq), Kind: protocol.LogCorrectionCount,
+				Node: "PLN_04", Cart: 42, Count: &n, AsOfEra: 1, AsOf: 1})
+		}},
 	}
 }
 
@@ -571,29 +568,6 @@ func (w *walk) freshStationCounter() int64 {
 	}
 	w.prepped = true
 	return lc
-}
-
-// freshHold opens a held draw on the press for a CATID a fresh, claimless
-// style runs, and returns the hold's id.
-func (w *walk) freshHold() int64 {
-	w.t.Helper()
-	catid := fmt.Sprintf("43%03d", w.seq)
-	sid, err := w.db.CreateStyle(w.uniq("STYLE-HOLD"), "", w.press)
-	if err != nil {
-		w.t.Fatalf("hold style: %v", err)
-	}
-	if err := w.db.SetStyleExpectedCATID(sid, catid); err != nil {
-		w.t.Fatalf("pin the hold style: %v", err)
-	}
-	if _, err := w.db.HoldCatidDraw(w.press, catid, 0, "", "held", 1, time.Now()); err != nil {
-		w.t.Fatalf("open a hold: %v", err)
-	}
-	hs, err := w.db.ListOpenCatidHolds(w.press)
-	if err != nil || len(hs) == 0 {
-		w.t.Fatalf("no hold: %v", err)
-	}
-	w.prepped = true
-	return hs[len(hs)-1].ID
 }
 
 func (w *walk) orderID(uuid string) int64 {

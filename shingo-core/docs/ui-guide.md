@@ -1,6 +1,6 @@
 # UI Guide
 
-Verified against: c5e85be2
+Verified against: 3aa05909
 
 ShinGo Core provides a web-based management interface at `http://<host>:8083`. All pages support light and dark mode via the theme toggle in the navigation bar.
 
@@ -25,7 +25,6 @@ sections after it are the tour. The full route list, `/api` included, is in
 | `/fleet-explorer` | `rds_explorer.html` | Fleet Explorer | login |
 | `/heartbeat` | `heartbeat.html` | Production Heartbeat — Shingo | public |
 | `/inventory` | `inventory.html` | Inventory | public |
-| `/inventory/count-history` | `count-history.html` |  | public |
 | `/login` | `login.html` | Login | public |
 | `/maintenance-kiosk` | `kiosk-maintenance.html` | Maintenance | public |
 | `/material-flags` | `material-flags.html` | Material flags | public |
@@ -111,7 +110,9 @@ order.
 
 The modal's **Controls** (logged in) are offered only where the server says the
 action applies: **Cancel Order** (cancels with the fleet and releases its
-bins), **Hard Release** (a wait Core owns), **Re-send Terminate** (the fleet
+bins), **Release If Clear** (a wait Core owns: Core runs that wait's own
+release, and the robot goes only if it lets it; otherwise the line under the
+controls says why it is still held), **Re-send Terminate** (the fleet
 still runs an order Core ended), **Force Confirm** (a delivered order), and
 **Set Priority**.
 
@@ -188,7 +189,7 @@ Admin actions (logged in), in the robot's detail:
 
 ### Inventory
 
-**Route:** `/inventory`, and `/inventory/count-history` for the count ledger
+**Route:** `/inventory`
 
 Two tables from one read (`/api/inventory/loop`): **Supermarket positions**, a
 row per loader position and part the threshold monitor watches, and **Lines**,
@@ -201,8 +202,7 @@ Logged in, a position's UoP threshold is edited in its row and saved on Enter;
 the threshold calculator, which is uncalibrated, opens from the column's ⓘ and
 saves only on Confirm (see
 [UoP threshold replenishment](../../docs/uop-threshold-replenishment.md)).
-**Export** downloads the inventory. The **Count history** tab is the count
-ledger and the carriers flagged for a recount.
+**Export** downloads the inventory.
 
 ### Nodes
 
@@ -254,13 +254,16 @@ A row opens the bin's detail, in four tabs:
 - **Actions** — status (**Activate**, **Flag**, **Maintenance**, the
   **Staged** toggle, **Retire**); **Lock** with a name / **Unlock**; **Move**
   by hand, or **Request Move** to send a robot; **Record Count**; the
-  properties (label, description, bin type, totes on cart).
+  properties (label, description, bin type, totes on bin).
 - **Journal** — **Add Note**, the audit trail, and recent orders.
 
 Selecting rows raises a bulk bar: Activate, Flag, Maintenance, Lock, Unlock,
 Retire. Each verb is one `POST /api/bins/action` (or `/api/bins/bulk-action`);
 `executeBinAction` in `www/bin_actions.go` is the list of verbs. **There is no
-bin delete** — retire is the terminal action.
+bin delete** — retire is the terminal action. A retire of a bin standing at a
+node a station claims answers, once it is done, with one line naming the node:
+"Bin is at LINE1-IN. Remove it from the floor before the next delivery." Core
+then reads the node empty, so the next delivery can be sent there.
 
 ### Payloads
 
@@ -300,8 +303,9 @@ view — one demand and every order it spawned, each linking to its
 `/missions/{orderID}` detail.
 
 Beside it in the Preview group: **Cycle time** (`/cycle-time`), the interval
-between production ticks per station, payload and direction, from the applied
-UoP deltas; **Orphans** (`/orphans`), orders that should have carried a demand
+between production ticks per station, payload and direction, from the strokes
+that moved a cart's count (the applied UoP deltas before a station's log, then
+its log's draws, each at its reading's time); **Orphans** (`/orphans`), orders that should have carried a demand
 origin and did not, and their trend; **Flags** (`/material-flags`), open demand
 past the worry line, bindings held a long time, and carriers the part may not
 travel in.
@@ -320,7 +324,12 @@ older than the oldest Edge this Core supports (`protocol.FloorEdge`) is marked
 development build shows as it is, unjudged. The **name** is yours to change
 (**Rename**) — it is read by nothing but a person, and it travels on the wire
 only as a label, on each heartbeat ack, for the station to show. The **uid** is
-the identity everything is keyed on, fixed at enrollment.
+the identity everything is keyed on, fixed at enrollment. A station whose own
+log says Core's answers stopped reaching it reads **not hearing Core since**
+the last answer it had, under its status, until it hears Core again. A station
+whose log has rows Core could not store reads **N rows set aside** under its
+applied row, in any era Core holds; the link opens the **Rows set aside** list
+below the table (station, era, row, kind, reason), the newest 50 a station has.
 
 An edge that has never been configured mints its own uid and comes up working,
 listed as **Unclaimed**: **Name it** to make it an ordinary station. If the box

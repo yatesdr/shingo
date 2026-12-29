@@ -129,6 +129,12 @@ func (e *Engine) ClearForReuseStampAndBookDeparture(binID, nodeID int64, binType
 		return 0, fmt.Errorf("begin clear-and-book tx for bin %d: %w", binID, err)
 	}
 	defer tx.Rollback()
+	// The clear declares a count: the stations it anchors at are locked before
+	// resolve or the clear holds the bin, the house order (audit.LockAnchorsTx).
+	// PIN: TestDeclaration_EveryClearWaitsForTheStationBeforeItHoldsTheCart
+	if err := audit.LockAnchorsTx(tx, binID); err != nil {
+		return 0, err
+	}
 	if err := cms.CreateInTx(tx, txns); err != nil {
 		return 0, fmt.Errorf("book cms departure of bin %d: %w — the clear is REFUSED with it, "+
 			"because clearing the bin destroys the counts these rows carry", binID, err)

@@ -27,10 +27,11 @@ type LinesideLevelEntry struct {
 	PayloadCode string `json:"payload_code"`
 	// BinCount is 1 when the Edge has a carrier bound at the seat, else 0.
 	BinCount int `json:"bin_count"`
-	// BinUOP is the bound carrier's count as of FlushedSeq: its
-	// remaining_uop_cached less what the Edge's accumulator holds unflushed for
-	// it. One carrier's count, not a sum; 0 when none is bound.
-	// PIN: TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing
+	// BinUOP is the bound carrier's count: on a row with LogEra set, its
+	// remaining_uop_cached as of the log head the row names; from an Edge
+	// before the log, as of FlushedSeq, less what its accumulator held
+	// unflushed for it. One carrier's count, not a sum; 0 when none is bound.
+	// PIN: TestReportLinesideLevels_StatesTheCountAsOfTheLogHead, TestReportLinesideLevels_CountIsAtTheLogHeadWithoutFlushing
 	BinUOP int `json:"bin_uop"`
 	// BucketQty is the seat's active pile for PayloadCode, as of the last pile
 	// level the Edge flushed.
@@ -51,6 +52,15 @@ type LinesideLevelEntry struct {
 	// divergence back and open none. Core compares the count when its last_seq
 	// for the scope equals this, and not at epoch 0 with nothing flushed.
 	FlushedSeq int64 `json:"flushed_seq,omitempty"`
+	// LogEra and LogID are the Edge's station-log head as the count was read
+	// (stationlog.Head), on a row that states BinUOP as of that row rather than
+	// FlushedSeq. Core judges the count only when its applied row for the
+	// station (station_log_applied) equals them, and reads no FlushedSeq then.
+	// Omitted (0) from an Edge before the log, which states the count as of
+	// FlushedSeq.
+	// PIN: TestLinesideLevelEntry_LogHeadKeysRoundTrip
+	LogEra int64 `json:"log_era,omitempty"`
+	LogID  int64 `json:"log_id,omitempty"`
 }
 
 // LinesideLevelReport is the Edge's lineside report, sent at a 60 s interval:

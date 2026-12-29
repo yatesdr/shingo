@@ -625,21 +625,6 @@ func (d *Dispatcher) redirectStoreOffDugLane(order *orders.Order, at settleRead)
 
 // ConfirmForDispatch is gone: the plain order's slot and bin confirm in its hand.
 
-// confirmDropoffSlot hard-claims a storage slot for an order that is ALREADY
-// dispatched: the gate release re-aiming a gate-staged order at a new slot
-// (lane_gate_release.go). A pre-dispatch order confirms its slot in its hand
-// (acquireHand) instead. Owner-idempotent: a slot this order already claims is
-// confirmed in place via ConfirmSlotReservation; otherwise ConfirmSlotClaim runs
-// the reservation-guarded hard claim (claim + confirm in one tx, NOT EXISTS bins
-// seatbelt).
-func (d *Dispatcher) confirmDropoffSlot(order *orders.Order, destNode *nodes.Node) error {
-	if destNode.ClaimedBy != nil && *destNode.ClaimedBy == order.ID {
-		// Already ours — confirm any still-pending reservation in place, no re-claim.
-		return d.db.ConfirmSlotReservation(destNode.ID, order.ID)
-	}
-	return d.db.ConfirmSlotClaim(destNode.ID, order.ID, nil)
-}
-
 // RefuseStorageDropoffForTest builds the refusal a real ReserveStorageDropoff
 // would return for err, so a test seam standing in for the Dispatcher
 // classifies through the same mapper production uses (causeForStorageDropoff)

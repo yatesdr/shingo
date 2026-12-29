@@ -158,8 +158,7 @@ func relaysInPlan(steps []resolvedStep, i int) bool {
 // gateStagedForGroup returns every order dwelling at one of this group's lane
 // waits, and the group's lanes by id. A wait belongs to the group its WaitGroup
 // names, or for an older plan to its WaitLane's parent. The lanes are read once,
-// only when somebody is waiting; each candidate is built as the per-lane
-// derivation builds it (gateCandidateAt).
+// only when somebody is waiting; each candidate is built by gateCandidateAt.
 func (d *Dispatcher) gateStagedForGroup(groupID int64) ([]gateCandidate, map[int64]*nodes.Node, error) {
 	active, err := d.db.ActiveGateCandidates()
 	if err != nil {
@@ -208,42 +207,42 @@ func (d *Dispatcher) gateStagedForGroup(groupID int64) ([]gateCandidate, map[int
 	return out, lanes, nil
 }
 
-// releaseStoreCandidate is a gate-staged store's release, at the group pass,
-// the valve at create and the own-dig resume: ChooseDrop over the group (the
-// lanes of later pickups set aside), the chosen lane's admission
-// (gateEntryVerdict), a refusal setting that lane aside to ask again (the group
-// running out is a wait under the first refusal's cause), then the release
-// hand (releaseChosenDrop) and the tail. ownLane is a lane admitted without
-// asking (opened by the order's own dig), 0 for none; propose is the heal
-// prompt, nil where none is decided; reads is the pass's one read of the group
-// (store.GroupPassReads), nil for the store. It reports whether the order went
-// in, the lane its append left it at, and whether a release failed.
+// releaseStoreCandidate is a gate-staged store's release, at the group's pass:
+// ChooseDrop over the group (the lanes of later pickups set aside), the chosen
+// lane's admission (gateEntryVerdict), a refusal setting that lane aside to ask
+// again (the group running out is a wait under the first refusal's cause), then
+// the release hand (releaseChosenDrop) and the tail, each lane going on its
+// verdict; propose is the heal prompt, nil where none is decided; reads is the pass's one read of the group (store.GroupPassReads),
+// nil for the store. It reports whether the order went in, the lane its append
+// left it at, and why it did not go in (nil when it did).
 func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, lanes map[int64]*nodes.Node,
-	propose func(gateCandidate, *nodes.Node, QueueCause), ownLane int64, reads *store.GroupPassReads,
-	what string) (in bool, next int64, failed bool) {
+	propose func(gateCandidate, *nodes.Node, QueueCause), reads *store.GroupPassReads,
+	what string) (in bool, next int64, why error) {
 	chooser := d.pure
 	if reads != nil {
 		chooser = d.pure.Over(reads)
 	}
-	// THE DOUBLE-APPEND GUARD, FIRST. Called only under the group's mutex, and it
-	// re-reads the row and re-checks IsGateStaged: wait_index is the durable
-	// witness (the append advances it only after the fleet took the segment), so a
-	// pass that raced this one reloads, sees it moved, and touches nothing.
-	fresh, err := d.db.GetOrder(c.order.ID)
-	if err != nil || fresh == nil {
-		return false, 0, false
+	// THE CLAIM, FIRST (waitClaim), before the reads the choice is made from. A
+	// releaser already at this wait turns this one away having taken nothing;
+	// one whose append landed left the row past this wait, which the claim's
+	// read sees; an earlier try is settled against the fleet before anything is
+	// chosen.
+	claim, err := d.claimWait(c.order.ID, c.order.WaitIndex)
+	if err != nil {
+		return false, 0, err
 	}
-	if !IsGateStaged(fresh) {
-		d.dbg("lane gate: order %d no longer gate-staged (wait_index=%d status=%s) — another pass released it",
-			fresh.ID, fresh.WaitIndex, fresh.Status)
-		return false, 0, false
+	defer claim.release()
+	fresh := claim.order
+	owed, in, next, why := d.gateReleaseOwed(claim, c.lane)
+	if !owed {
+		return in, next, why
 	}
 	var steps []resolvedStep
 	if uErr := json.Unmarshal([]byte(fresh.StepsJSON), &steps); uErr != nil ||
 		c.entryIndex < 0 || c.entryIndex >= len(steps) || steps[c.entryIndex].Action != protocol.ActionDropoff {
 		log.Printf("lane gate: order %d's step %d is not the drop its gate speaks for (%v)", fresh.ID, c.entryIndex, uErr)
 		d.setQueueReason(fresh, protocol.QueueWaitingForSlot, CauseGateReleaseFailed, QueueParams{Lane: c.lane.Name})
-		return false, 0, true
+		return false, 0, fmt.Errorf("order %d's step %d is not the drop its gate speaks for (%v)", fresh.ID, c.entryIndex, uErr)
 	}
 	need := d.dropNeedFor(fresh, steps, c)
 	// One ask, walked in order: the chooser answers the group's whole order,
@@ -252,7 +251,7 @@ func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, l
 	need.Ranked = need.Lane == nil
 	choice, cErr := chooser.ChooseDrop(group, need)
 	if cErr != nil {
-		return d.waitWithNoCandidate(fresh, c, group, cErr, propose), 0, false
+		return false, 0, d.waitWithNoCandidate(fresh, c, group, cErr, propose)
 	}
 	var (
 		first     *GateVerdict
@@ -272,41 +271,39 @@ func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, l
 			// A flat child of the group is a candidate like any other: there is
 			// no corridor to admit it to and no lane to occupy, so the release
 			// takes the child as armor and appends the tail with no lane question.
-			return d.releaseChosenDrop(fresh, c, steps, nil, ch, reads, what)
+			return d.releaseChosenDrop(claim, c, steps, nil, ch, reads, what)
 		}
-		if lane.ID != ownLane {
-			v, vErr := d.gateEntryVerdict(lane, fresh, ch.Slot, false)
-			if vErr != nil {
-				// CauseAdmissionError, not a lane cause: an undetermined answer is
-				// Core declining. No heal on no evidence.
-				log.Printf("lane gate: classifier error for order %d on lane %s: %v", fresh.ID, lane.Name, vErr)
-				d.setQueueReason(fresh, protocol.QueueWaitingForSlot, CauseAdmissionError,
-					QueueParams{Lane: lane.Name})
-				return false, 0, false
-			}
-			if !v.Admitted() {
-				if need.Lane != nil {
-					// ASKED OF ITS OWN LANE ONLY (Q-NAMED, a relay): there is no next
-					// candidate, so the refusal is the wait, and the heal reads the
-					// physics on it, as the per-lane evaluator always did.
-					d.recordLaneWait(fresh, lane, v)
-					d.dbg("lane gate: order %d still held at %s (%s)", fresh.ID, lane.Name, v.Cause())
-					if propose != nil {
-						propose(c, lane, v.Cause())
-					}
-					return false, 0, false
-				}
-				if first == nil {
-					vv := v
-					first, firstLane = &vv, lane
-				}
-				// A refused mouth is the next candidate, not a wait.
-				d.dbg("lane gate: order %d refused at %s (%s) — the group's next answer",
-					fresh.ID, lane.Name, v.Cause())
-				continue
-			}
+		v, vErr := d.gateEntryVerdict(lane, fresh, ch.Slot, false)
+		if vErr != nil {
+			// CauseAdmissionError, not a lane cause: an undetermined answer is
+			// Core declining. No heal on no evidence.
+			log.Printf("lane gate: classifier error for order %d on lane %s: %v", fresh.ID, lane.Name, vErr)
+			d.setQueueReason(fresh, protocol.QueueWaitingForSlot, CauseAdmissionError,
+				QueueParams{Lane: lane.Name})
+			return false, 0, fmt.Errorf("Core could not read lane %s: %w", lane.Name, vErr)
 		}
-		return d.releaseChosenDrop(fresh, c, steps, lane, ch, reads, what)
+		if !v.Admitted() {
+			if need.Lane != nil {
+				// ASKED OF ITS OWN LANE ONLY (Q-NAMED, a relay): there is no next
+				// candidate, so the refusal is the wait, and the heal reads the
+				// physics on it, as the per-lane evaluator always did.
+				d.recordLaneWait(fresh, lane, v)
+				d.dbg("lane gate: order %d still held at %s (%s)", fresh.ID, lane.Name, v.Cause())
+				if propose != nil {
+					propose(c, lane, v.Cause())
+				}
+				return false, 0, waitReason(v, lane.Name)
+			}
+			if first == nil {
+				vv := v
+				first, firstLane = &vv, lane
+			}
+			// A refused mouth is the next candidate, not a wait.
+			d.dbg("lane gate: order %d refused at %s (%s) — the group's next answer",
+				fresh.ID, lane.Name, v.Cause())
+			continue
+		}
+		return d.releaseChosenDrop(claim, c, steps, lane, ch, reads, what)
 	}
 	if first != nil {
 		// The group ran out after a refusal: a wait, in the words of the lane
@@ -314,12 +311,12 @@ func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, l
 		d.recordLaneWait(fresh, firstLane, *first)
 		d.dbg("lane gate: order %d still held at group %s (%s at %s; no other lane can take it)",
 			fresh.ID, group.Name, first.Cause(), firstLane.Name)
-		return false, 0, false
+		return false, 0, waitReason(*first, firstLane.Name)
 	}
 	if !laneSeen {
 		cErr = fmt.Errorf("no available slot in node group %s: no lane of it offers one", group.Name)
 	}
-	return d.waitWithNoCandidate(fresh, c, group, cErr, propose), 0, false
+	return false, 0, d.waitWithNoCandidate(fresh, c, group, cErr, propose)
 }
 
 // waitWithNoCandidate is a store's wait when its group offered it nothing at
@@ -327,15 +324,17 @@ func (d *Dispatcher) releaseStoreCandidate(c gateCandidate, group *nodes.Node, l
 // slot is a reason to dig only when no lane of the group can take the drop. The
 // row speaks in the pencilled lane's words when that lane refuses outright,
 // says Core could not tell when it could not read it, and is otherwise
-// gate-rebind-unavailable. It reports false: not released.
+// gate-rebind-unavailable. It returns why the order did not go in: the group
+// offered it nowhere.
 func (d *Dispatcher) waitWithNoCandidate(order *orders.Order, c gateCandidate, group *nodes.Node, cErr error,
-	propose func(gateCandidate, *nodes.Node, QueueCause)) bool {
+	propose func(gateCandidate, *nodes.Node, QueueCause)) error {
 	d.dbg("lane gate: order %d has nowhere in group %s: %v", order.ID, group.Name, cErr)
+	why := fmt.Errorf("group %s offered it nowhere: %w", group.Name, cErr)
 	cause := causeForGateRebind(cErr)
 	if v, vErr := d.gateEntryVerdict(c.lane, order, c.node, false); vErr != nil {
 		log.Printf("lane gate: classifier error for order %d on lane %s: %v", order.ID, c.lane.Name, vErr)
 		d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseAdmissionError, QueueParams{Lane: c.lane.Name})
-		return false // no heal on no evidence
+		return why // no heal on no evidence
 	} else if !v.Admitted() {
 		d.recordLaneWait(order, c.lane, v)
 		cause = v.Cause()
@@ -345,7 +344,7 @@ func (d *Dispatcher) waitWithNoCandidate(order *orders.Order, c gateCandidate, g
 	if propose != nil {
 		propose(c, c.lane, cause)
 	}
-	return false
+	return why
 }
 
 // dropNeedFor is what a gate-staged drop asks the chooser with: the drop's own
@@ -395,9 +394,10 @@ func (d *Dispatcher) carriedType(order *orders.Order, i int) binresolver.BinType
 // stranger's paper taken when the chooser offered it, the order's paper moved
 // and confirmed, the old slot let go), the plan patched to the choice, then the
 // tail appended. A drop already armor on the chosen slot writes nothing before
-// the append.
-func (d *Dispatcher) releaseChosenDrop(order *orders.Order, c gateCandidate, steps []resolvedStep, lane *nodes.Node,
-	choice plan.DropChoice, reads *store.GroupPassReads, what string) (in bool, next int64, failed bool) {
+// the append. why is nil when the order went in.
+func (d *Dispatcher) releaseChosenDrop(claim *waitClaim, c gateCandidate, steps []resolvedStep, lane *nodes.Node,
+	choice plan.DropChoice, reads *store.GroupPassReads, what string) (in bool, next int64, why error) {
+	order := claim.order
 	current := c.node
 	moved := current == nil || current.ID != choice.Slot.ID
 	// A FLAT CHILD has no lane (lane is nil): no lane lock, no corridor, no
@@ -433,7 +433,7 @@ func (d *Dispatcher) releaseChosenDrop(order *orders.Order, c gateCandidate, ste
 		if moved && current != nil {
 			leave = current.ID
 		}
-		holder, err := d.db.ConfirmReleaseDrop(laneID, choice.Slot.ID, order.ID, leave, take)
+		holder, err := d.db.ConfirmReleaseDrop(laneID, choice.Slot, order.ID, leave, take)
 		if err != nil {
 			// THE CAUSE IS DETERMINED AT THE REFUSAL, beside the error (the shape
 			// TestRefusalClassifiersAreNotReimplementedScan keeps). Nothing was
@@ -441,7 +441,7 @@ func (d *Dispatcher) releaseChosenDrop(order *orders.Order, c gateCandidate, ste
 			log.Printf("lane gate: order %d chose %s in %s but its release hand was refused: %v",
 				order.ID, choice.Slot.Name, into, err)
 			d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseGateReleaseFailed, QueueParams{Lane: waitsAt.Name})
-			return false, 0, true
+			return false, 0, fmt.Errorf("the release hand on %s was refused: %w", choice.Slot.Name, err)
 		}
 		if holder != 0 {
 			how := "outranks its plan"
@@ -460,34 +460,37 @@ func (d *Dispatcher) releaseChosenDrop(order *orders.Order, c gateCandidate, ste
 			log.Printf("lane gate: order %d took %s but its plan could not follow: %v", order.ID, choice.Slot.Name, err)
 			d.giveBackRelease(order, choice.Slot, took, reads)
 			d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseGateReleaseFailed, QueueParams{Lane: waitsAt.Name})
-			return false, 0, true
+			return false, 0, fmt.Errorf("its plan could not follow to %s: %w", choice.Slot.Name, err)
 		}
 		log.Printf("lane gate: order %d bound at release %s → %s (%s)",
 			order.ID, nodeName(current), choice.Slot.Name, into)
 	}
-	if err := d.appendGateTail(order, what); err != nil {
+	if err := d.appendGateTail(claim, what); err != nil {
 		if errors.Is(err, ErrAppendNotOwed) {
-			return false, 0, false
+			// Not owed: the order ended under the claim (the row's claim refused
+			// the append). Nothing is given back.
+			return false, 0, err
 		}
 		// The release-failed cause first, then the debounce: past its threshold
 		// the wait becomes operator-visible as a fleet wait (noteGateAppendFailure),
 		// and that sentence must be the one left on the row.
 		log.Printf("lane gate: release order %d into %s: %v", order.ID, into, err)
 		d.setGateReleaseFailed(order, waitsAt.Name, err)
-		if !IsAppendLanded(err) {
+		if !appendMayHaveLanded(err) {
 			// THE ROBOT IS STILL AT THE SPOT: the occupancy was refused, or the
-			// fleet never took the segment. The slot this release took goes back
-			// to paper, so the order waits holding what it held before.
+			// fleet surely does not hold the segment. The slot this release took
+			// goes back to paper, so the order waits holding what it held before.
+			// An outcome not known yet keeps it: the robot may be driving in.
 			d.giveBackRelease(order, choice.Slot, took, reads)
 		}
 		d.noteGateAppendFailure(order, waitsAt, err)
-		return false, 0, true
+		return false, 0, err
 	}
 	d.clearGateAppendFailures(order.ID)
 	// CLEARED ON ENTRY: the cause described a wait that is over.
 	d.setQueueReason(order, "", "", QueueParams{})
 	d.dbg("lane gate: order %d released into %s at %s", order.ID, into, choice.Slot.Name)
-	return true, laneWaitAfterAppend(order), false
+	return true, laneWaitAfterAppend(order), nil
 }
 
 // giveBackRelease gives the chosen slot back to paper (DB.GiveBackReleaseDrop)
@@ -509,7 +512,10 @@ func (d *Dispatcher) giveBackRelease(order *orders.Order, slot *nodes.Node, took
 	d.dbg("lane gate: order %d gives %s back as paper — its tail never reached the fleet", order.ID, slot.Name)
 }
 
-// patchChosenDrop moves the plan to the chosen slot, all or none:
+// patchChosenDrop moves the plan to the chosen slot in two writes, not one:
+// the wait step's lane (rebindWaitLane) when the chosen lane is another, then
+// the entry step and the route after it (repoint). A failure at the second
+// leaves the first written.
 //
 //	the wait step's WaitLane           whose occupancy the append takes
 //	the entry step, and the route      repoint, from the entry in the chosen

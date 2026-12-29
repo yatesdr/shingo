@@ -8,11 +8,13 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/dispatch/binresolver"
 	"shingocore/domain"
+	"shingocore/internal/testdb"
 
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 	"shingocore/store/payloads"
 )
 
@@ -91,7 +93,9 @@ func TestBinHold_TheLockIsTheHold(t *testing.T) {
 	}
 
 	// PUSH releases: the unlock clears the hold lock, the cart is sourceable.
-	testutil.MustNoErr(t, bins.UnlockHold(r.db.DB, r.bin.ID), "push")
+	if rel, err := bins.UnlockHold(r.db.DB, r.bin.ID); err != nil || rel == nil || rel.BinID != r.bin.ID {
+		t.Fatalf("push: released %+v, err %v; want this bin", rel, err)
+	}
 	if why := r.sourceableThroughResolver(t); why != "" {
 		t.Fatalf("after PUSH the cart is still refused: %s", why)
 	}
@@ -106,7 +110,9 @@ func TestBinHold_TheLockIsTheHold(t *testing.T) {
 	if len(expired) != 1 || expired[0] != r.bin.ID {
 		t.Fatalf("expired holds = %v, want this bin", expired)
 	}
-	testutil.MustNoErr(t, bins.UnlockHold(r.db.DB, r.bin.ID), "the timer's unlock")
+	if rel, err := bins.UnlockHold(r.db.DB, r.bin.ID); err != nil || rel == nil {
+		t.Fatalf("the timer's unlock: released %+v, err %v; want this bin", rel, err)
+	}
 	if why := r.sourceableThroughResolver(t); why != "" {
 		t.Fatalf("after the timer the cart is still refused: %s", why)
 	}
@@ -116,7 +122,9 @@ func TestBinHold_TheLockIsTheHold(t *testing.T) {
 	testutil.MustNoErr(t, bins.LockForHold(r.db.DB, r.bin.ID), "the third hold")
 	personBin := createTestBinAtNode(t, r.db, "", r.window, "HOLD-BIN-2")
 	testutil.MustNoErr(t, bins.Lock(r.db.DB, personBin.ID, "ryan"), "a person's lock")
-	testutil.MustNoErr(t, bins.ClearHoldsForLoader(r.db.DB, r.loader), "toggle off")
+	if rel, err := bins.ClearHoldsForLoader(r.db.DB, r.loader); err != nil || len(rel) != 1 || rel[0].BinID != r.bin.ID {
+		t.Fatalf("toggle off: released %+v, err %v; want this bin alone, not the person's", rel, err)
+	}
 	if why := r.sourceableThroughResolver(t); why != "" {
 		t.Fatalf("after the toggle-off the cart is still refused: %s", why)
 	}
@@ -125,5 +133,51 @@ func TestBinHold_TheLockIsTheHold(t *testing.T) {
 	testutil.MustNoErr(t, r.db.DB.QueryRow(`SELECT locked, COALESCE(locked_by, '') FROM bins WHERE id = $1`, personBin.ID).Scan(&locked, &by), "read the person's bin")
 	if !locked || by != "ryan" {
 		t.Errorf("the person's lock = %v/%q, want it untouched", locked, by)
+	}
+}
+
+// TestBinHold_TheHoldTakesOnlyAFreeCart pins LockForHold's one conditional
+// write. It runs after the load commits, so an order can claim the cart in
+// the gap: that cart stays the order's, claimed and unlocked, not both. A
+// person's lock stays theirs; a free cart, or one already held, is held.
+func TestBinHold_TheHoldTakesOnlyAFreeCart(t *testing.T) {
+	t.Parallel()
+	r := newHoldRig(t)
+	lockOf := func(b *bins.Bin) string {
+		t.Helper()
+		var locked bool
+		var by string
+		testutil.MustNoErr(t, r.db.DB.QueryRow(`SELECT locked, COALESCE(locked_by, '') FROM bins WHERE id = $1`, b.ID).
+			Scan(&locked, &by), "read "+b.Label+"'s lock")
+		if !locked {
+			return "unlocked"
+		}
+		return "locked by " + by
+	}
+
+	claimed := createTestBinAtNode(t, r.db, r.bp.Code, r.window, "HOLD-BIN-CLAIMED")
+	order := testdb.CreateOrder(t, r.db, func(o *orders.Order) {
+		o.SourceNode = "HOLD-W1"
+		o.Status = "in_transit"
+	})
+	testdb.ReserveBin(t, r.db, order.ID, claimed.ID)
+	testutil.MustNoErr(t, r.db.ClaimBin(claimed.ID, order.ID), "an order claims the cart after the load")
+	testutil.MustNoErr(t, bins.LockForHold(r.db.DB, claimed.ID), "hold the claimed cart")
+	if got := lockOf(claimed); got != "unlocked" {
+		t.Errorf("a cart an order claimed is %s, want unlocked: a robot is coming for it", got)
+	}
+
+	persons := createTestBinAtNode(t, r.db, r.bp.Code, r.window, "HOLD-BIN-PERSON")
+	testutil.MustNoErr(t, bins.Lock(r.db.DB, persons.ID, "ryan"), "a person's lock")
+	testutil.MustNoErr(t, bins.LockForHold(r.db.DB, persons.ID), "hold the person's cart")
+	if got := lockOf(persons); got != "locked by ryan" {
+		t.Errorf("a person's cart is %s, want locked by ryan", got)
+	}
+
+	for _, step := range []string{"the hold", "the hold again"} {
+		testutil.MustNoErr(t, bins.LockForHold(r.db.DB, r.bin.ID), step)
+		if got := lockOf(r.bin); got != "locked by hold" {
+			t.Errorf("after %s a free cart is %s, want locked by hold", step, got)
+		}
 	}
 }

@@ -13,9 +13,10 @@ import (
 )
 
 // depthlessLaneFixture builds a lane whose slots are depth 1 and depth 2, plus
-// a third child with no depth that holds a bin. plantspec rejects Depth <= 0
-// for a spec'd slot, but nothing in the runtime path prevents one;
-// AuditLaneDepths reports it at boot, and this fixture is the test's.
+// a third child with no depth that holds a bin. A node put in a lane takes the
+// place behind its last slot (nodes.placedDepth) and the database refuses one
+// with none (migration v215), but `migrate down 215` drops that rule: the state
+// is written by hand, on the test's own database with the rule dropped.
 func depthlessLaneFixture(t *testing.T, db *store.DB, prefix string) (lane, shallow, target, depthless *nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
@@ -42,7 +43,11 @@ func depthlessLaneFixture(t *testing.T, db *store.DB, prefix string) (lane, shal
 	testutil.MustNoErr(t, db.CreateNode(target), "create depth-2 slot")
 
 	depthless = &nodes.Node{Name: prefix + "-X", ParentID: &lane.ID, Enabled: true}
-	testutil.MustNoErr(t, db.CreateNode(depthless), "create depth-less child")
+	testutil.MustNoErr(t, db.CreateNode(depthless), "create the third child")
+	_, err = db.Exec(`ALTER TABLE nodes DROP CONSTRAINT nodes_parented_has_depth`)
+	testutil.MustNoErr(t, err, "drop the depth rule")
+	_, err = db.Exec(`UPDATE nodes SET depth = NULL WHERE id = $1`, depthless.ID)
+	testutil.MustNoErr(t, err, "take the third child's depth away")
 	createTestBinAtNode(t, db, bp.Code, depthless.ID, prefix+"-BIN-X")
 	return
 }
@@ -58,7 +63,7 @@ func depthlessLaneFixture(t *testing.T, db *store.DB, prefix string) (lane, shal
 // reported a blocker, and a retrieve parked as lane-target-buried.
 func TestReachability_NullDepthSiblingReadTheSameBothWays(t *testing.T) {
 	t.Parallel()
-	db := testDBShared(t)
+	db := testDB(t)
 	_, _, target, depthless, _ := depthlessLaneFixture(t, db, "ND")
 
 	accessible, err := db.IsSlotAccessible(target.ID)
@@ -83,7 +88,7 @@ func TestReachability_NullDepthSiblingReadTheSameBothWays(t *testing.T) {
 // depth-less occupant present, a genuine depth-1 blocker is still reported.
 func TestReachability_RealBlockerStillFound(t *testing.T) {
 	t.Parallel()
-	db := testDBShared(t)
+	db := testDB(t)
 	_, shallow, target, _, bp := depthlessLaneFixture(t, db, "NDB")
 	createTestBinAtNode(t, db, bp.Code, shallow.ID, "NDB-BIN-S1")
 

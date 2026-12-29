@@ -1083,9 +1083,9 @@ function windowCards(consumers, ctx) {
         // A bare cart is not finished, so it does not wait for the line (a bug
         // fixed: it said so); at a stage-2 window its tap says what to put on
         // (EMPTY ON or PARTIAL ON) and the card names nothing to send back.
-        else if (loader.pulled_directly && !full && !bin.bare) note = 'The cart waits here for the line';
+        else if (loader.pulled_directly && !full && !bin.bare) note = 'The bin waits here for the line';
         else if (bin.bare && takesBare(t)) note = '';
-        else if (noneShort) note = 'No group is short of this cart';
+        else if (noneShort) note = 'No group is short of this bin';
         else if (changes) note = 'Change to ' + choiceLabel(lit) + forGroup;
         else if (back && (multi || forGroup)) note = (full ? 'Send back ' + choiceLabel(lit) : 'Send it') + forGroup;
         // A full at the window has arrived, ready to unload: green and ARRIVED,
@@ -1285,7 +1285,7 @@ export function boardModel(view, ui) {
     }
     if (consumers.length > 0) {
         zones.push({ key: 'windows', title: 'At the windows', count: ctx.known ? ctx.windows.length : '', tone: 'plain', cards: ctx.windows,
-            empty: ctx.windows.length === 0 ? (ctx.known ? 'No cart at any window.' : 'Could not look') : '' });
+            empty: ctx.windows.length === 0 ? (ctx.known ? 'No bin at any window.' : 'Could not look') : '' });
     }
     otherOrder.forEach(function (l) {
         zones.push({ key: 'other:' + l, title: l, count: otherCards[l].length, tone: 'plain', cards: otherCards[l] });

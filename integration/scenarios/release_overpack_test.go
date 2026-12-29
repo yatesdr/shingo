@@ -1,5 +1,6 @@
-// A cart the line draws below 0, in both books: it is released at the count
-// the Edge's seat reads, negative, and Core writes 0 with its ledger row
+// A cart the line draws below 0, in both books (the strokes reach Core on the
+// station's log): it is released at the count the Edge's seat reads,
+// negative, and Core writes 0 with its ledger row
 // carrying the declared count (the bins page's timeline: "released at 0
 // (overpack N)").
 //
@@ -13,6 +14,9 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+
+	"shingocore/service"
+	coreharness "shingocore/testharness"
 )
 
 // TestScenario_H_R6_ACartDrawnPastZeroIsReleasedAsAnOverpack: the release
@@ -23,10 +27,9 @@ import (
 // negative one.
 func TestScenario_H_R6_ACartDrawnPastZeroIsReleasedAsAnOverpack(t *testing.T) {
 	t.Parallel()
-	w := newTwoBooks(t, "SCN-H-R6", 1)
-	w.tick()
-	w.tick()
-	w.deliverCoreAdjustments()
+	w := newDeclRig(t, "SCN-H-R6", 1)
+	w.strokes(2)
+	w.shipLog()
 	declared := w.edgeRuntime().RemainingUOPCached
 	if declared != -1 {
 		t.Fatalf("the Edge's seat after two strokes on a cart of 1 = %d, want -1", declared)
@@ -35,8 +38,15 @@ func TestScenario_H_R6_ACartDrawnPastZeroIsReleasedAsAnOverpack(t *testing.T) {
 		t.Fatalf("Core's count after the two strokes = %d, want -1", got)
 	}
 
+	// The release's order holds the cart (the rig let it go for a person's
+	// load), and the release declares the count at the row of the station's
+	// log the Edge read it at.
+	coreharness.ClaimBinForTest(t, w.core, w.binID, w.order.ID)
+	at := w.head()
+	fence := &service.ReleaseFence{Station: handoffStation,
+		Log: &service.LogAnchor{Station: handoffStation, Era: at.Era, ID: at.ID}}
 	if err := w.manifest.SyncOrClearForReleasedFenced(w.binID, w.order.ID, &declared,
-		protocol.DispositionReleasePartial, "operator", w.fence()); err != nil {
+		protocol.DispositionReleasePartial, "operator", fence); err != nil {
 		t.Fatalf("the release declaring %d: %v (want it written as 0 and recorded)", declared, err)
 	}
 	if got, _ := w.coreBin(); got != 0 {
@@ -64,8 +74,5 @@ func TestScenario_H_R6_ACartDrawnPastZeroIsReleasedAsAnOverpack(t *testing.T) {
 	}
 	if !strings.Contains(line, "released at 0 (overpack 1)") {
 		t.Errorf("the bins page's timeline reads %q, want \"released at 0 (overpack 1)\"", line)
-	}
-	if got := w.staleDrops(); got != 0 {
-		t.Errorf("stale_epoch_dropped = %d, want 0", got)
 	}
 }

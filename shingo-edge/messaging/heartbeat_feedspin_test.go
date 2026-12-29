@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 )
 
@@ -37,14 +38,37 @@ func TestFeedsPin_HeartbeatBodyBytes(t *testing.T) {
 			want: `{"feeds":null,"owned":null}`,
 		},
 		{
-			// The name predates the order count's removal: only the zone and
-			// the tick lag are wired.
-			name: "orders, zone and tick lag wired",
+			name: "zone wired",
 			wire: func(h *Heartbeater) {
 				h.TimezoneFn = func() string { return "America/Chicago" }
-				h.TickLagFn = func() (int64, int64, bool) { return 2, 1500, true }
 			},
-			want: `{"timezone":"America/Chicago","tick_pending":2,"tick_oldest_unsent_age_ms":1500,"feeds":null,"owned":null}`,
+			want: `{"timezone":"America/Chicago","feeds":null,"owned":null}`,
+		},
+		{
+			// The highest placement stamp a seat has bound, last.
+			name: "a seat's stamp",
+			wire: func(h *Heartbeater) { h.PlacedSeqHighFn = func() int64 { return 41 } },
+			want: `{"feeds":null,"owned":null,"placed_seq_high":41}`,
+		},
+		{
+			name: "no stamp bound",
+			wire: func(h *Heartbeater) { h.PlacedSeqHighFn = func() int64 { return 0 } },
+			want: `{"feeds":null,"owned":null}`,
+		},
+		{
+			// The station log as the shipper names it (logship.Shipper.Beat).
+			name: "the log",
+			wire: func(h *Heartbeater) {
+				h.LogFn = func(use func(*protocol.LogHead) error) error {
+					return use(&protocol.LogHead{Era: 2, Head: 9, Starts: []protocol.LogStart{{ID: 1, Mark: "m"}}})
+				}
+			},
+			want: `{"feeds":null,"owned":null,"log":{"era":2,"head":9,"starts":[{"id":1,"mark":"m"}]}}`,
+		},
+		{
+			name: "the log not yet walked",
+			wire: func(h *Heartbeater) { h.LogFn = func(use func(*protocol.LogHead) error) error { return use(nil) } },
+			want: `{"feeds":null,"owned":null}`,
 		},
 	}
 	for _, tc := range cases {

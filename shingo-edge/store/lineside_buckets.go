@@ -27,13 +27,6 @@ func (db *DB) CaptureLinesideBucket(nodeID int64, payloadCode string, qty int) (
 	return lineside.Capture(db.DB, nodeID, payloadCode, qty)
 }
 
-// DrainLinesideBucket decrements the node's active pile of the payload by up
-// to delta and returns what it took; the caller passes the remainder to the
-// node's bin count.
-func (db *DB) DrainLinesideBucket(nodeID int64, payloadCode string, delta int) (int, error) {
-	return lineside.Drain(db.DB, nodeID, payloadCode, delta)
-}
-
 // DeleteLinesideBucket removes one pile by id (the admin Clear).
 func (db *DB) DeleteLinesideBucket(id int64) error {
 	return lineside.DeleteByID(db.DB, id)

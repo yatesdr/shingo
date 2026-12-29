@@ -11,10 +11,11 @@
 //	Node           a release act's process nodes, by id   engine/release_act.go
 //	Prime          a keep-staged cell, by core node     engine/operator_produce.go
 //	CATIDMonitor   the style changeover monitor         engine/plc_catid_monitor.go
-//	Count          the counter fence                    engine/engine.go
-//	UOPFlush, UOPBin, UOPBucket   the unit accumulator  uop/accumulator.go
+//	Count          the counter fence; a count's transaction begins under it (engine/count_tx.go)
+//	UOPFlush, UOPBucket           the unit accumulator  uop/accumulator.go
 //	PLCManager, ManagedPLC        the PLCs              plc/manager.go
-//	TickShipper, MessagingClient  the wire              messaging/
+//	LogShipPass    a pass of the station log's shipper  logship/
+//	MessagingClient               the wire              messaging/
 //	NodeLocks      the release act's node-lock map      engine/release_act.go
 package lockorder
 
@@ -36,11 +37,10 @@ type (
 	CATIDMonitor    struct{}
 	Count           struct{}
 	UOPFlush        struct{}
-	UOPBin          struct{}
 	UOPBucket       struct{}
 	PLCManager      struct{}
 	ManagedPLC      struct{}
-	TickShipper     struct{}
+	LogShipPass     struct{}
 	MessagingClient struct{}
 	NodeLocks       struct{}
 
@@ -53,6 +53,7 @@ type (
 	SceneGraph      struct{}
 	SceneGeometry   struct{}
 	Feeds           struct{}
+	LogShip         struct{}
 	Asks            struct{}
 	IntentQueue     struct{}
 	RobotWatch      struct{}
@@ -78,11 +79,10 @@ func (Prime) Rank() int           { return 20 }
 func (CATIDMonitor) Rank() int    { return 30 }
 func (Count) Rank() int           { return 35 }
 func (UOPFlush) Rank() int        { return 36 }
-func (UOPBin) Rank() int          { return 37 }
 func (UOPBucket) Rank() int       { return 38 }
 func (PLCManager) Rank() int      { return 40 }
 func (ManagedPLC) Rank() int      { return 41 }
-func (TickShipper) Rank() int     { return 45 }
+func (LogShipPass) Rank() int     { return 44 }
 func (MessagingClient) Rank() int { return 46 }
 func (NodeLocks) Rank() int       { return 50 }
 
@@ -95,6 +95,7 @@ func (PayloadBinTypes) Rank() int { return 111 }
 func (SceneGraph) Rank() int      { return 112 }
 func (SceneGeometry) Rank() int   { return 113 }
 func (Feeds) Rank() int           { return 120 }
+func (LogShip) Rank() int         { return 121 }
 func (Asks) Rank() int            { return 122 }
 func (IntentQueue) Rank() int     { return 122 }
 func (RobotWatch) Rank() int      { return 125 }
@@ -131,11 +132,10 @@ func (Prime) Name() string           { return "engine.primeNodeLock(cell)" }
 func (CATIDMonitor) Name() string    { return "engine.catidMonitor.mu" }
 func (Count) Name() string           { return "engine.countMu" }
 func (UOPFlush) Name() string        { return "uop.Accumulator.flushMu" }
-func (UOPBin) Name() string          { return "uop.binDeltaEntry.mu" }
 func (UOPBucket) Name() string       { return "uop.bucketLevelEntry.mu" }
 func (PLCManager) Name() string      { return "plc.Manager.mu" }
 func (ManagedPLC) Name() string      { return "plc.ManagedPLC.mu" }
-func (TickShipper) Name() string     { return "messaging.TickShipper.shipMu" }
+func (LogShipPass) Name() string     { return "logship.Shipper.passMu" }
 func (MessagingClient) Name() string { return "messaging.Client.mu" }
 func (NodeLocks) Name() string       { return "engine.nodeLocks.mu" }
 
@@ -148,6 +148,7 @@ func (PayloadBinTypes) Name() string { return "engine.payloadBinTypesMu" }
 func (SceneGraph) Name() string      { return "engine.sceneGraphMu" }
 func (SceneGeometry) Name() string   { return "engine.sceneGeometryMu" }
 func (Feeds) Name() string           { return "engine.feedBook.mu" }
+func (LogShip) Name() string         { return "logship.Shipper.mu" }
 func (Asks) Name() string            { return "engine.askBook.mu" }
 func (IntentQueue) Name() string     { return "engine.intentQueue.mu" }
 func (RobotWatch) Name() string      { return "engine.robotWatch.mu" }

@@ -200,8 +200,26 @@ func mustOpenDatabase(cfg *config.Config) *store.DB {
 	}
 	log.Printf("shingocore: database open (postgres)")
 	refuseUnmarkedLanes(db)
-	auditLaneGeometry(db)
+	logGateCensus(db)
+	catchUpPlacementSeq(db)
 	return db
+}
+
+// catchUpPlacementSeq moves the placement sequence above the highest stamp any
+// station's heartbeat has named (store.DB.CatchUpPlacementSeqToStations),
+// before the engine starts, so a move after it draws above every told stamp
+// this database has stored; a stamp told after the backup a restore came
+// from is not among them. A failure is logged, not fatal: each station's
+// next heartbeat moves it too.
+func catchUpPlacementSeq(db *store.DB) {
+	high, from, moved, err := db.CatchUpPlacementSeqToStations()
+	switch {
+	case err != nil:
+		log.Printf("shingocore: could not move the placement sequence above the stations' told stamps: %v", err)
+	case moved:
+		log.Printf("shingocore: the stations were told placement stamp %d, past this Core's sequence at %d — "+
+			"moved the sequence up to it (a Core restored from a backup?)", high, from)
+	}
 }
 
 // refuseUnmarkedLanes stops the boot on a database with a lane that has no
@@ -220,31 +238,10 @@ func refuseUnmarkedLanes(db *store.DB) {
 	}
 }
 
-// auditLaneGeometry logs any single-file lane geometry the mouth-gate's one-hop
-// parent walk cannot see, and any lane child holding a bin with no depth
-// (inventory the reachability predicate ignores by design), then the gate
-// census. Scene-config diagnostics, not fatal.
-func auditLaneGeometry(db *store.DB) {
-	warnings, err := db.AuditLaneGeometry()
-	if err != nil {
-		log.Printf("shingocore: lane-geometry audit failed: %v", err)
-	}
-	for _, w := range warnings {
-		log.Printf("shingocore: lane-geometry audit: %s", w)
-	}
-
-	depthWarnings, err := db.AuditLaneDepths()
-	if err != nil {
-		log.Printf("shingocore: lane-depth audit failed: %v", err)
-		return
-	}
-	for _, w := range depthWarnings {
-		log.Printf("shingocore: lane-depth audit: %s", w)
-	}
-
-	// The gate census prints on a clean scene too, unlike the audits above:
-	// an enablement fact that appears only when something is wrong cannot be
-	// checked. dispatch.CensusGateConfig says what the line does.
+// logGateCensus logs the gate census at boot, on a clean scene too: an
+// enablement fact that appears only when something is wrong cannot be
+// checked. dispatch.CensusGateConfig says what the line does. Not fatal.
+func logGateCensus(db *store.DB) {
 	census, err := dispatch.CensusGateConfig(db)
 	if err != nil {
 		log.Printf("shingocore: gate census failed: %v", err)
@@ -457,11 +454,24 @@ func main() {
 		Topic:       cfg.Messaging.DispatchTopic,
 		CoreStation: cfg.Messaging.StationID,
 	})
+	// The corrections Core keeps for a station's seats as it judges the
+	// station's log go to the station on Core's outbox, addressed as the data
+	// service's own Core→Edge messages: after a stored page, and on each
+	// heartbeat whose log Core answered.
+	coreDataService.SetLogCorrectionSender(messaging.NewLogCorrectionSender(db, service.EpochAnnounce{
+		Topic:       cfg.Messaging.DispatchTopic,
+		CoreStation: cfg.Messaging.StationID,
+	}))
 	// Wire the UOP-threshold monitor so loader-config threshold changes
 	// reset debounce timers and bucket-applied events drive re-evaluation.
 	// engine.New built the monitor, and Engine.Start already runs it,
 	// startup sweep first.
 	coreDataService.SetThresholdMonitor(eng.ThresholdMonitor())
+	// The log page rig's fault in a sim build (sim_enabled.go); nil, so none,
+	// in a production build (sim_disabled.go).
+	if fault := simLogPageFault(cfg); fault != nil {
+		coreDataService.SetLogPageFault(fault)
+	}
 	if sm := eng.SourceabilityMonitor(); sm != nil {
 		coreDataService.SetSourcingReport(sm.StationReport)
 		sm.SetSentFunc(coreDataService.SourcingSent)
@@ -532,16 +542,14 @@ func main() {
 		// without the suite, and at boot it is still fatal.
 		log.Fatalf("shingocore: %v — composition root is incomplete", err)
 	}
-	// Fan projected ticks out to the engine event bus so the SSE layer can
-	// rebroadcast them as cell-heartbeat. Set before the ingestor
+	// Fan a log page's stored ticks out to the engine event bus so the SSE
+	// layer can rebroadcast them as cell-heartbeat. Set before the ingestor
 	// subscribes, so every handler call reads it race-free.
 	coreDataService.SetCellTickEmitter(eng.EmitCellTick)
 	// A station's count tick moves a bin's count with no EventBinUpdated, so the
 	// screens hear it as EventBinRowChanged (the Bins page's live UoP).
 	coreDataService.SetBinCountEmitter(eng.EmitBinRowChanged)
-	// cell_part_events partitions now and daily, plus the daily retention
-	// passes. The tick handlers project synchronously and need this
-	// month's partition before the first message.
+	// The daily retention passes.
 	coreDataService.StartHeartbeatMaintenance()
 
 	ingestor := protocol.NewIngestor(func(_ *protocol.RawHeader) bool { return true })

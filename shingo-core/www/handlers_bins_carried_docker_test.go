@@ -255,11 +255,11 @@ func TestBinsPage_NotesFlagIsAPersonsNote(t *testing.T) {
 	}
 }
 
-// THE COUNT IS SHOWN ON EVERY BIN THAT HAS ONE. Inventory's "Count below zero"
-// list reads bins.uop_remaining < 0 whatever the payload; the bins table only
-// printed the count when the bin carried a payload, so a cleared bin left
-// negative showed a dash on one page and -3 on the other.
-func TestBinsPage_CountShownOnEveryBinThatHasOne(t *testing.T) {
+// A COUNT IS SHOWN ON A BIN WITH A PART, AND ON NO OTHER. A bin released empty
+// keeps the strokes made before its robot took it, a count below zero of a part
+// it no longer holds; its row shows the dash every other empty bin shows, and
+// the stored count is left as it is.
+func TestBinsPage_OnlyABinWithAPartShowsACount(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
 	loadTestTemplates(t, h)
@@ -269,17 +269,28 @@ func TestBinsPage_CountShownOnEveryBinThatHasOne(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateBinType(bt), "create bin type")
 	negative := binsAt(t, db, bt, "NEG-NO-PAYLOAD")
 	loaded := binsAt(t, db, bt, "LOADED")
+	overdrawn := binsAt(t, db, bt, "OVERDRAWN")
 	empty := binsAt(t, db, bt, "EMPTY-ZERO")
 	_, err := db.Exec(`UPDATE bins SET uop_remaining = -3 WHERE id = $1`, negative.ID)
 	testutil.MustNoErr(t, err, "negative count, no payload")
 	_, err = db.Exec(`UPDATE bins SET payload_code = 'PART-A', uop_remaining = 7, manifest_confirmed = true WHERE id = $1`, loaded.ID)
 	testutil.MustNoErr(t, err, "loaded bin")
+	_, err = db.Exec(`UPDATE bins SET payload_code = 'PART-A', uop_remaining = -4, manifest_confirmed = true WHERE id = $1`, overdrawn.ID)
+	testutil.MustNoErr(t, err, "a bin with a part, below zero")
 
 	body := binsPage(t, h, loginCookie(t, h))
 
-	// Was: the dash — the count printed only beside a payload.
-	if got := uopCell(t, binRowHTML(t, body, negative.ID), -3); got != "-3" {
-		t.Errorf("a payload-less bin at -3 shows %q, want -3", got)
+	// uopCell finds the cell by its sort value: 0, with the other empty bins.
+	if got := uopCell(t, binRowHTML(t, body, negative.ID), 0); got != `<span class="text-muted">-</span>` {
+		t.Errorf("a bin with no part at -3 shows %q, want the dash", got)
+	}
+	var stored int
+	testutil.MustNoErr(t, db.QueryRow(`SELECT uop_remaining FROM bins WHERE id = $1`, negative.ID).Scan(&stored), "read the stored count")
+	if stored != -3 {
+		t.Errorf("the stored count is %d after the page, want -3", stored)
+	}
+	if got := uopCell(t, binRowHTML(t, body, overdrawn.ID), -4); got != "-4" {
+		t.Errorf("a bin with a part at -4 shows %q, want -4", got)
 	}
 	if got := uopCell(t, binRowHTML(t, body, loaded.ID), 7); got != "7" {
 		t.Errorf("a loaded bin's count shows %q, want 7", got)

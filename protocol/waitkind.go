@@ -34,10 +34,18 @@ const WaitKindVacate = "vacate"
 // (IsCoreWaitKind).
 const WaitKindTurn = "turn"
 
+// WaitKindSettle marks a station wait whose release Core took and sent, where
+// the fleet did not answer whether it took the segment: Core holds the release
+// and asks the fleet again (dispatch.coreOwnsWait), until it settles or Core
+// hands it back. Core never stores it as a wait's kind; it reports it only to
+// an Edge that asked to be told (OrderRelease.HoldUnsettled). An Edge that
+// predates it reads it as Core's (IsCoreWaitKind).
+const WaitKindSettle = "settle"
+
 // IsCoreWaitKind reports whether a wait of this kind is Core's to release: a
-// lane, vacate or turn wait, and any kind this build does not know. Untagged
-// is not: an older Core sends no kind, and the station keeps the point it last
-// recorded. It is the complement of IsStationWaitKind.
+// lane, vacate, turn or settle wait, and any kind this build does not know.
+// Untagged is not: an older Core sends no kind, and the station keeps the
+// point it last recorded. It is the complement of IsStationWaitKind.
 //
 // An unknown kind is Core's because a new kind is added on the side that
 // releases it and Core and the Edge deploy at different times: an Edge that

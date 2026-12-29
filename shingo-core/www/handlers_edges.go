@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -35,7 +36,7 @@ func (h *Handlers) handleEdgesAdmin(w http.ResponseWriter, r *http.Request) {
 	} else {
 		data["Edges"] = edges
 		// Feed and claims flags per station, plain text under its status: a
-		// memory read and two statements a row (EdgeFeedFlags).
+		// memory read and three statements a row (EdgeFeedFlags).
 		flags := map[string][]string{}
 		for _, e := range edges {
 			if f := h.engine.EdgeFeedFlags(e.StationUID); len(f) > 0 {
@@ -55,6 +56,61 @@ func (h *Handlers) handleEdgesAdmin(w http.ResponseWriter, r *http.Request) {
 			versions[e.StationUID] = edgeVersionFor(e.Version)
 		}
 		data["Versions"] = versions
+		// The stations Core has held a live era for, with the eras it holds
+		// open below each one's own: one statement for every station. A read
+		// that fails is said above the table, and logged; no station is then
+		// shown on the old stream, which only the read can tell.
+		held, err := h.engine.NodeService().HeldLogEras()
+		if err != nil {
+			log.Printf("edges page: read the log eras Core holds: %v", err)
+			data["HeldErasError"] = err.Error()
+		}
+		logs := map[string]edgeLog{}
+		for _, e := range edges {
+			open, live := held[e.StationUID]
+			logs[e.StationUID] = edgeLogFor(e, err == nil && !live, open)
+		}
+		data["Logs"] = logs
+		// The log line's counts of draws placed on the Edge's word and of the
+		// rule check's disagreements: one statement for every station. A read
+		// that fails shows none (a nil map), and is logged.
+		counts, err := h.engine.NodeService().CountLogVerdicts()
+		if err != nil {
+			log.Printf("edges page: count the stations' verdicts: %v", err)
+		}
+		data["Verdicts"] = counts
+		// The rows of each station's log Core set aside, counted under its
+		// applied row and listed below the table: one bounded statement for
+		// every station (stationlog.SetAside). A read that fails is said above
+		// the table, and logged: no station could then show its rows.
+		aside, err := h.engine.NodeService().LogSetAside()
+		if err != nil {
+			log.Printf("edges page: read the rows set aside: %v", err)
+			data["SetAsideError"] = err.Error()
+		}
+		data["SetAside"] = aside
+		// Each era of a station's log Core closed, named under its era: one
+		// statement for every station. A read that fails shows none (a nil
+		// map), and is logged.
+		closes, err := h.engine.NodeService().LogEraCloses()
+		if err != nil {
+			log.Printf("edges page: read the log eras Core closed: %v", err)
+		}
+		data["Closes"] = closes
+		// The stations whose own log says they do not hear Core, each with
+		// its last answer, under its status: one statement for every station.
+		// A read that fails is said above the table, and logged: no station
+		// could then show it.
+		notHeard, err := h.engine.NodeService().StationsNotHearingCore()
+		if err != nil {
+			log.Printf("edges page: read which stations hear Core: %v", err)
+			data["NotHeardError"] = err.Error()
+		}
+		since := map[string]*time.Time{}
+		for uid, at := range notHeard {
+			since[uid] = &at
+		}
+		data["NotHearingCore"] = since
 		data["EdgeFloor"] = protocol.FloorEdge
 		data["FlushWindow"] = protocol.InventoryDeltaFlushWindow.String()
 	}
@@ -69,9 +125,9 @@ type edgeClock struct {
 
 // edgeClockFor reads a station's clock offset off its registry row (written by
 // its heartbeat). ok is false when no heartbeat has carried one. It is flagged
-// above the Edge's flush window: the lift's time rule compares the edge's
-// window time with Core's lift time, so an offset that size can put a boundary
-// tick on the wrong carrier.
+// above the Edge's flush window, the bound the deleted delta applier's lift
+// time rule read (an offset that size could put a boundary tick on the wrong
+// carrier); the log places a stroke by its verdict.
 func edgeClockFor(e domain.RegistryEdge) (edgeClock, bool) {
 	if e.ClockOffsetMS == nil {
 		return edgeClock{}, false
@@ -81,6 +137,56 @@ func edgeClockFor(e domain.RegistryEdge) (edgeClock, bool) {
 		Text:    fmt.Sprintf("%+.1f s", off.Seconds()),
 		Flagged: off > protocol.InventoryDeltaFlushWindow || off < -protocol.InventoryDeltaFlushWindow,
 	}, true
+}
+
+// edgeLog is one station's log line on the Edges page, as of its last
+// heartbeat (the registry's log columns): Core's era and applied row (or the
+// era Core holds open below its own that the Edge writes in, and its applied
+// row there), and Behind, the Edge's head less the applied row. Old: on the
+// old stream, never shown as zeros. NoLog: a last heartbeat with no log from a
+// station Core does not know to be on the old stream (a log Edge's, starting).
+// Answered false: a log Core has not answered. EdgeEra: the Edge writes in an
+// era Core closed, so Behind is nil. Older: each era Core holds open below
+// the Edge's, sent before it; the heartbeat names no head there, so Behind
+// counts none of their rows and the page names each.
+// PIN: TestEdgesPage_TheLogLineShowsEraAppliedAndBehind
+// PIN: TestEdgesPage_AStationInAnEraCoreHoldsOpenShowsItsRowsArriving
+// PIN: TestEdgesPage_BehindNamesAnOlderEraCoreHoldsOpen
+// PIN: TestEdgesPage_ABeatWithNoLogIsTheOldStreamOnlyBeforeALiveEra
+type edgeLog struct {
+	Old      bool
+	NoLog    bool
+	Answered bool
+	Era      int64
+	Applied  int64
+	Behind   *int64
+	EdgeEra  *int64
+	Older    []protocol.LogEraApplied
+}
+
+// edgeLogFor is e's log line, with oldStream, whether Core knows the station
+// to be on the old stream (it has never held a live era for it,
+// stationlog.HeldEras), and held, the eras Core holds open below its own.
+func edgeLogFor(e domain.RegistryEdge, oldStream bool, held []protocol.LogEraApplied) edgeLog {
+	switch {
+	case e.LogEra == nil || e.LogHead == nil:
+		return edgeLog{Old: oldStream, NoLog: !oldStream}
+	case e.LogCoreEra == nil || e.LogApplied == nil:
+		return edgeLog{}
+	}
+	l := edgeLog{Answered: true, Era: *e.LogCoreEra, Applied: *e.LogApplied}
+	for _, o := range held {
+		if o.Era < *e.LogEra {
+			l.Older = append(l.Older, o)
+		}
+	}
+	if *e.LogEra != *e.LogCoreEra {
+		l.EdgeEra = e.LogEra
+		return l
+	}
+	behind := max(*e.LogHead-*e.LogApplied, 0)
+	l.Behind = &behind
+	return l
 }
 
 // edgeVersion is one station's release as the Edges page shows it: the version

@@ -135,8 +135,8 @@ func (d *Dispatcher) summonOwnDigs(lane *nodes.Node, req acceptanceRequest) {
 				"when order %d takes it or ends",
 				req.order.ID, lane.Name, res.blockerBin, res.blockerClaimant, res.blockerClaimant)
 			d.setQueueReason(req.order, protocol.QueueStorageRearranging, res.blockerCause,
-				QueueParams{Lane: lane.Name, Payload: req.order.PayloadCode,
-					HolderOrderID: res.blockerClaimant})
+				buriedIn(d.db, QueueParams{Lane: lane.Name, Payload: req.order.PayloadCode,
+					HolderOrderID: res.blockerClaimant}))
 			return
 		}
 		d.parkOnClaimedBlocker(lane, req, res)
@@ -195,7 +195,7 @@ func (d *Dispatcher) parkOnClaimedBlocker(lane *nodes.Node, req acceptanceReques
 	// PIN: TestSummonOwnDigs_AWalledBlockerIsNotAccused
 	if d.blockerIsWalledByThisDig(lane, res.blockerClaimant) {
 		if d.setQueueReason(req.order, protocol.QueueStorageRearranging, CauseDigBlockerWaitsOnThisDig,
-			QueueParams{Lane: lane.Name, HolderOrderID: res.blockerClaimant}) {
+			buriedIn(d.db, QueueParams{Lane: lane.Name, HolderOrderID: res.blockerClaimant})) {
 			log.Printf("lane gate: !! DEADLOCK on %s: order %d holds this dig's lane and waits for "+
 				"order %d to move bin %d — but order %d is refused on THIS lane by THIS dig's own "+
 				"lock, so neither can proceed. Order %d is NOT faulty; the lane has to be released "+
@@ -222,12 +222,12 @@ func (d *Dispatcher) parkOnClaimedBlocker(lane *nodes.Node, req acceptanceReques
 		// it. What this arm decides is the NARROWING below: the holder is not
 		// moving, so the wait is not a drive at all.
 		d.setQueueReason(req.order, protocol.QueueStorageRearranging, res.blockerCause,
-			QueueParams{Lane: lane.Name})
+			buriedIn(d.db, QueueParams{Lane: lane.Name}))
 		return
 	}
 
 	if !d.setQueueReason(req.order, protocol.QueueStorageRearranging, CauseDigBlockerStopped,
-		QueueParams{Lane: lane.Name, StoppedOrderID: res.blockerClaimant}) {
+		buriedIn(d.db, QueueParams{Lane: lane.Name, StoppedOrderID: res.blockerClaimant})) {
 		return // already standing under this wait; the row said so once and still does
 	}
 

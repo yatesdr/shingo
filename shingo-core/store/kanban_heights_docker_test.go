@@ -31,7 +31,7 @@ func TestCountsByTotes_AgreeWithTheKeepersCounts(t *testing.T) {
 		`INSERT INTO nodes (name, is_synthetic, enabled) VALUES ('HGT-GRP', true, true) RETURNING id`).Scan(&grpID), "group")
 	testdb.MarkGroup(t, db, grpID)
 	testutil.MustNoErr(t, db.QueryRow(
-		`INSERT INTO nodes (name, is_synthetic, enabled, parent_id) VALUES ('HGT-SLOT', false, true, $1) RETURNING id`,
+		`INSERT INTO nodes (name, is_synthetic, enabled, parent_id, depth) VALUES ('HGT-SLOT', false, true, $1, 1) RETURNING id`,
 		grpID).Scan(&slotID), "slot")
 	testutil.MustNoErr(t, db.QueryRow(
 		`INSERT INTO bin_types (code, totes_per_layer) VALUES ('HGT-TOTE', 8) RETURNING id`).Scan(&btID), "type")

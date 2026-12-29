@@ -4,6 +4,7 @@ import (
 	"log"
 	"time"
 
+	"shingo/protocol/clock"
 	"shingoedge/store"
 	"shingoedge/store/counters"
 )
@@ -45,15 +46,18 @@ func NewHourlyTracker(db *store.DB) *HourlyTracker {
 // HandleDelta records a counter delta into the current UTC hour bucket, under
 // the style the tick was attributed to; a delta with no process or style is
 // dropped. A jump or a reset is production like any delta: the PLC is the
-// truth.
-func (ht *HourlyTracker) HandleDelta(delta CounterDeltaEvent) {
+// truth. It writes on ex, the count's transaction (Engine.inCountTx), and
+// returns the failed write, which rolls the count back.
+func (ht *HourlyTracker) HandleDelta(ex counters.DBTX, delta CounterDeltaEvent) error {
 	if delta.ProcessID == 0 || delta.StyleID == 0 {
-		return
+		return nil
 	}
 
-	bucket := counters.HourBucket(time.Now())
+	bucket := counters.HourBucket(clock.Now())
 
-	if err := ht.db.UpsertHourlyCount(delta.ProcessID, delta.StyleID, bucket, delta.Delta); err != nil {
+	if err := counters.UpsertHourly(ex, delta.ProcessID, delta.StyleID, bucket, delta.Delta); err != nil {
 		log.Printf("hourly tracker upsert: %v", err)
+		return err
 	}
+	return nil
 }

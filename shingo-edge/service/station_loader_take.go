@@ -220,7 +220,8 @@ type takePlant struct {
 	live map[string][]int64
 	// processNames is each process's name, for a note.
 	processNames map[int64]string
-	// positionsOf is each process's live positions, on a screen or not.
+	// positionsOf is each process's live positions, on a screen or not; a
+	// derived seat (processes.Node.Derived) is no position.
 	positionsOf map[int64][]string
 	// unmarked is the ids of live positions not yet marked windows.
 	unmarked map[int64]string
@@ -240,7 +241,7 @@ func (s *StationService) readTakePlant() (*takePlant, error) {
 		SELECT 0, n.process_id, '', p.name, n.id, n.core_node_name, n.loader_window, n.enabled, n.sequence
 		FROM process_nodes n
 		JOIN processes p ON p.id = n.process_id
-		WHERE n.operator_station_id IS NULL AND n.deleted_at IS NULL
+		WHERE n.operator_station_id IS NULL AND n.deleted_at IS NULL AND n.derived = 0
 		ORDER BY 1, 9, 5`)
 	if err != nil {
 		return nil, fmt.Errorf("read the plant for the loader take: %w", err)

@@ -11,48 +11,47 @@ import (
 	"shingocore/dispatch/binresolver"
 )
 
-// TestNodeAlgorithmVocabularyMatchesResolver pins the nodes page to the
-// resolver's constants: the retrieve/store algorithm codes the page offers and
-// the node-property keys it reads and writes.
+// TestNodeAlgorithmVocabularyMatchesResolver pins the group pop-up to the
+// resolver's constants: the retrieve and store algorithm codes it offers
+// (nodes-group.js RETRIEVE, STORE) and the settings it posts them under.
 //
-// Both sides were hand-typed. A code the page offers and the resolver does not
+// Both sides are hand-typed. A code the page offers and the resolver does not
 // know falls through to the resolver's default (FIFO / LKND) with no error, so
-// an operator picks an algorithm and gets a different one; a key the page
-// writes under a different spelling is stored, read by nothing, and the group
-// runs its default forever.
+// an operator picks an algorithm and gets a different one; a setting posted
+// under another spelling is read by nothing, and the group runs its default.
 func TestNodeAlgorithmVocabularyMatchesResolver(t *testing.T) {
 	t.Parallel()
-	html := readFile(t, filepath.Join("templates", "nodes.html"))
-	js := readFile(t, filepath.Join("static", "pages", "nodes-detail.js"))
+	js := readFile(t, filepath.Join("static", "pages", "nodes-group.js"))
 
-	optionValues := func(selectID string) []string {
-		_, rest, ok := strings.Cut(html, `<select id="`+selectID+`">`)
-		if !ok {
-			t.Fatalf("nodes.html: <select id=%q> not found", selectID)
+	codes := func(table string) []string {
+		m := regexp.MustCompile(`(?m)^const ` + table + ` = \[(.*)\];$`).FindStringSubmatch(js)
+		if m == nil {
+			t.Fatalf("nodes-group.js: const %s not found; repoint this pin", table)
 		}
-		body, _, _ := strings.Cut(rest, "</select>")
 		var out []string
-		for _, m := range regexp.MustCompile(`<option value="([^"]*)"`).FindAllStringSubmatch(body, -1) {
-			out = append(out, m[1])
+		for _, c := range regexp.MustCompile(`\['([^']*)', '[^']*'\]`).FindAllStringSubmatch(m[1], -1) {
+			out = append(out, c[1])
 		}
 		sort.Strings(out)
 		return out
 	}
 	sorted := func(v ...string) []string { sort.Strings(v); return v }
 
-	if got, want := optionValues("nf-retrieve-algo"), sorted(binresolver.RetrieveFIFO, binresolver.RetrieveCOST, binresolver.RetrieveFAVL); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("nodes.html retrieval options = %v, resolver codes = %v", got, want)
+	if got, want := codes("RETRIEVE"), sorted(binresolver.RetrieveFIFO, binresolver.RetrieveCOST, binresolver.RetrieveFAVL); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("nodes-group.js retrieval codes = %v, resolver codes = %v", got, want)
 	}
-	if got, want := optionValues("nf-store-algo"), sorted(binresolver.StoreLKND, binresolver.StoreDPTH); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("nodes.html storage options = %v, resolver codes = %v", got, want)
+	if got, want := codes("STORE"), sorted(binresolver.StoreLKND, binresolver.StoreDPTH); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("nodes-group.js storage codes = %v, resolver codes = %v", got, want)
 	}
 
+	// The settings door takes each setting under the resolver's property key.
+	settings := regexp.MustCompile(`(?s)function settingsOf\(g\) \{(.*?)\n\}`).FindStringSubmatch(js)
+	if settings == nil {
+		t.Fatalf("nodes-group.js: settingsOf not found; repoint this pin")
+	}
 	for _, key := range []string{binresolver.PropRetrieveAlgorithm, binresolver.PropStoreAlgorithm, binresolver.PropResolveAround} {
-		if !strings.Contains(js, "key: '"+key+"'") {
-			t.Errorf("nodes-detail.js does not write property %q (resolver key) — the saved value is read by nothing", key)
-		}
-		if !strings.Contains(js, "p.key === '"+key+"'") {
-			t.Errorf("nodes-detail.js does not read property %q back into the form", key)
+		if !strings.Contains(settings[1], "\n        "+key+": g."+key) {
+			t.Errorf("nodes-group.js does not read and post the setting %q (resolver key) — the saved value is read by nothing", key)
 		}
 	}
 }

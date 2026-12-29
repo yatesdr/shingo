@@ -43,7 +43,7 @@ func (e *Engine) sendBackCellOf(node *processes.Node, claim *processes.NodeClaim
 	if claim == nil || claim.PairedCoreNode == "" {
 		return c, nil
 	}
-	nodes, err := e.db.ListProcessNodesByProcess(node.ProcessID)
+	nodes, err := e.db.ListProcessPositionsByProcess(node.ProcessID)
 	if err != nil {
 		return c, fmt.Errorf("process nodes of %s: %w", node.Name, err)
 	}
@@ -136,7 +136,7 @@ func (e *Engine) SendBack(nodeID int64) (*SendBackResult, error) {
 		return nil, e.sendBackRefusal(node, c, f, line)
 	}
 	if f.Outside == nil || f.Outside.BinID == 0 {
-		return nil, fmt.Errorf("%s: the cart on %s is not known to Core", node.Name, f.Paired)
+		return nil, fmt.Errorf("%s: the bin on %s is not known to Core", node.Name, f.Paired)
 	}
 	// Both orders are made on the outside's row, whose claim lookup finds no
 	// claim (the press's claim is under the press's name), so each names the

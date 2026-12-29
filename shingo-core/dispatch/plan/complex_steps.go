@@ -332,7 +332,7 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 		}
 		if step.WaitKind == WaitKindLane {
 			// A lane wait is exempt by name: its node is an RDS map point, not a
-			// Core node (PropLaneGatePoint), so the lookup below would take the
+			// Core node (PropGroupWaitPoints), so the lookup below would take the
 			// "node vanished" arm for the right outcome by a branch meaning
 			// something else, and a gate point colliding with a Core node name
 			// would be re-resolved into a storage slot.

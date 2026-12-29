@@ -65,9 +65,9 @@ func TestLaneGateRelease_ChildRoutesToParent(t *testing.T) {
 
 // gatedLane builds a group (NGRP), a LANE under it, and two depth-ordered slots
 // (so the lane is not depth-1 exempt), and returns the group id, lane id and the
-// shallow slot node. The group is always marked (testdb.MarkGroup): a lane cannot
-// exist without a waiting spot. waitPoint, when set, is the lane's own
-// lane_gate_point, which wins over the group's points.
+// shallow slot node. The group is always marked: a lane cannot exist without a
+// waiting spot. waitPoint, when set, is the group's one wait point; otherwise
+// testdb.MarkGroup's.
 func gatedLane(t *testing.T, db *store.DB, name, waitPoint string) (groupID, laneID int64, slot *nodes.Node) {
 	t.Helper()
 	ngrpType, err := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
@@ -76,18 +76,46 @@ func gatedLane(t *testing.T, db *store.DB, name, waitPoint string) (groupID, lan
 	testutil.MustNoErr(t, err, "get LANE type")
 	grp := &nodes.Node{Name: name + "-GRP", IsSynthetic: true, Enabled: true, NodeTypeID: &ngrpType.ID}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
+	if waitPoint != "" {
+		testutil.MustNoErr(t, db.SetNodeProperty(grp.ID, PropGroupWaitPoints, waitPoint), "set wait point")
+	}
 	testdb.MarkGroup(t, db, grp.ID)
 	lane := &nodes.Node{Name: name + "-LANE", IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: &grp.ID}
 	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
-	if waitPoint != "" {
-		testutil.MustNoErr(t, db.SetNodeProperty(lane.ID, PropLaneGatePoint, waitPoint), "set wait point")
-	}
 	d0, d1 := 0, 1
 	s0 := &nodes.Node{Name: name + "-S0", Enabled: true, ParentID: &lane.ID, Depth: &d0}
 	testutil.MustNoErr(t, db.CreateNode(s0), "create slot0")
 	s1 := &nodes.Node{Name: name + "-S1", Enabled: true, ParentID: &lane.ID, Depth: &d1}
 	testutil.MustNoErr(t, db.CreateNode(s1), "create slot1")
 	return grp.ID, lane.ID, s0
+}
+
+// TestLaneWaitPoints_ALanesOwnPoint: where a robot bound for a lane stands: at
+// its group's points, whether or not the lane carries a lane_gate_point of its
+// own.
+func TestLaneWaitPoints_ALanesOwnPoint(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+	_, ownID, _ := gatedLane(t, db, "OWNPT", "")
+	testutil.MustNoErr(t, db.SetNodeProperty(ownID, "lane_gate_point", "OWNPT-OWN"), "the lane's own point, a retired key")
+	_, groupsID, _ := gatedLane(t, db, "GRPPT", "")
+	for _, c := range []struct {
+		laneID     int64
+		wantPoints string
+	}{
+		{ownID, "OWNPT-GRP-WAIT"},
+		{groupsID, "GRPPT-GRP-WAIT"},
+	} {
+		lane, err := db.GetNode(c.laneID)
+		testutil.MustNoErr(t, err, "read lane")
+		target, ok, err := d.gateTargetForLane(lane)
+		testutil.MustNoErr(t, err, "gateTargetForLane")
+		if !ok || len(target.points) != 1 || target.points[0] != c.wantPoints {
+			t.Errorf("lane %s: points %v (gated %v), want [%s]",
+				lane.Name, target.points, ok, c.wantPoints)
+		}
+	}
 }
 
 func lineNode(t *testing.T, db *store.DB, name string) *nodes.Node {
@@ -104,42 +132,54 @@ func gateMouthRows(t *testing.T, db *store.DB, laneID int64) int {
 	return len(rows)
 }
 
-// TestLaneGate_ResolveHolds pins what a plain order holds at dispatch: a lane entry
-// (a store's drop) is the gate's tail append and takes no hold here; a source is
-// the full lane lock, held until the bin leaves by its mover. The hold is read
-// off the source alone.
-func TestLaneGate_ResolveHolds(t *testing.T) {
+// TestLaneGate_ResolveHolds_EveryOrderSharesItsSourceLane pins what a plain order
+// holds at dispatch: the lane it picks from, outbound, shared with the lane's
+// other orders sourcing from it; a source outside any lane holds nothing. The
+// hold is read off the source alone, so a move within one lane holds what a
+// pull holds. A lane entry (a store's drop) is the gate's tail append and takes
+// no hold here.
+// MUTATION (verified): resolveOrderLaneHolds returning ModeDig for every source,
+// the exclusive source lock it replaced: the pull's hold reads dig and the first
+// assertion fires.
+func TestLaneGate_ResolveHolds_EveryOrderSharesItsSourceLane(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	_, laneID, slot := gatedLane(t, db, "RES-MOUTH", "")
+	deeper, err := db.GetNodeByDotName("RES-MOUTH-S1")
+	if err != nil || deeper == nil {
+		t.Fatalf("read RES-MOUTH-S1: %v", err)
+	}
 	line := lineNode(t, db, "RES-LINE")
 
-	holds, err := d.resolveOrderLaneHolds(slot)
-	testutil.MustNoErr(t, err, "resolve (retrieve)")
-	if len(holds) != 1 || holds[0].laneID != laneID || holds[0].mode != reservations.ModeDig {
-		t.Fatalf("retrieve holds = %+v, want one LOCK on lane %d", holds, laneID)
+	for _, src := range []*nodes.Node{slot, deeper} {
+		holds, err := d.resolveOrderLaneHolds(src)
+		testutil.MustNoErr(t, err, "resolve from "+src.Name)
+		if len(holds) != 1 || holds[0].laneID != laneID || holds[0].mode != reservations.ModeOutbound {
+			t.Fatalf("holds from %s = %+v, want one outbound hold on lane %d, shared with the lane's other "+
+				"orders sourcing from it — a pull out of the lane and a move within it alike", src.Name, holds,
+				laneID)
+		}
 	}
 
-	holds, err = d.resolveOrderLaneHolds(line)
+	holds, err := d.resolveOrderLaneHolds(line)
 	testutil.MustNoErr(t, err, "resolve (store)")
 	if len(holds) != 0 {
 		t.Fatalf("store holds = %+v, want none — the store's entry is the gate's, at the tail append", holds)
 	}
-
 }
 
-// TestLaneGate_SameLaneSourceAndDest_OneHoldStrongestMode pins that an order that
-// picks a bin out of a lane and drops back into it (the operator bin-move door)
-// takes one dig hold, and it acquires: the destination takes no hold (the entry is
-// the gate's).
+// TestLaneGate_SameLaneSourceAndDest_OneSharedHold pins that an order that picks
+// a bin out of a lane and drops back into it (the operator bin-move door) takes
+// one hold, the shared one, and it acquires: the destination takes no hold (the
+// entry is the gate's).
 //
 // Scar: two holds for one owner on one lane, taken in two acquireOrderLanes calls,
 // met in admitMouth's caller-bug arm, whose error does not wrap
 // ErrReservationConflict; the rollback never fired and the order's own row wedged
 // the lane it needed.
-func TestLaneGate_SameLaneSourceAndDest_OneHoldStrongestMode(t *testing.T) {
+func TestLaneGate_SameLaneSourceAndDest_OneSharedHold(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
@@ -148,8 +188,8 @@ func TestLaneGate_SameLaneSourceAndDest_OneHoldStrongestMode(t *testing.T) {
 	// Same node is both source and destination: the operator bin-move shape.
 	holds, err := d.resolveOrderLaneHolds(slot)
 	testutil.MustNoErr(t, err, "resolve")
-	if len(holds) != 1 || holds[0].laneID != laneID || holds[0].mode != reservations.ModeDig {
-		t.Fatalf("same-lane holds = %+v, want ONE dig hold on lane %d — two rows for one owner on "+
+	if len(holds) != 1 || holds[0].laneID != laneID || holds[0].mode != reservations.ModeOutbound {
+		t.Fatalf("same-lane holds = %+v, want ONE shared hold on lane %d — two rows for one owner on "+
 			"one lane is the incoherent state admitMouth refuses, and the refusal it raises never "+
 			"triggers the conflict rollback", holds, laneID)
 	}
@@ -176,12 +216,12 @@ func TestLaneGate_CauseDig(t *testing.T) {
 	digger := testdb.CreateOrder(t, db)
 	waiter := testdb.CreateOrder(t, db)
 
-	// Tagged as an excavation: a demand's source hold is mode='dig' as
-	// well, so the kind is read off reserved_by (reservations.IsExcavation).
-	// The source-lock half of the table is in lane_hold_kind_test.go.
+	// Tagged as an excavation, as every dig row written today is; the
+	// classifier reads the mode alone, so the tag is not what this asserts.
+	// The rest of the table is in lane_hold_kind_test.go.
 	testutil.MustNoErr(t, reservations.AcquireLanes(db.DB, digger.ID, reservations.ModeDig,
 		reservations.ByExcavation, laneID), "digger acquire")
-	holds, _ := d.resolveOrderLaneHolds(slot) // waiter wants the lane as its source
+	holds, _ := d.resolveOrderLaneHolds(slot) // waiter wants the lane as its source, a pull
 	if c := d.causeForLaneHolds(waiter.ID, holds); c != "lane-held-dig" {
 		t.Errorf("cause = %q, want lane-held-dig", c)
 	}

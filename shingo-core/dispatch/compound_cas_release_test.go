@@ -44,7 +44,7 @@ func stealChildBeforeTheHand(t *testing.T, d *Dispatcher, db *store.DB, childID,
 // loser leaves the occupancy row alone: AcquireOccupancy de-duplicates on
 // (order_id, node_id) (its NOT EXISTS, store/reservations/mouth.go), and two
 // callers contending for one child carry the same order_id, so the one row is the
-// winner's. ReleaseLaneOccupancy is order-keyed (lane_gate.go → mouth.go's
+// winner's. undoLaneOccupancy is order-keyed (lane_gate.go → mouth.go's
 // ReleaseAllOccupancy), so a loser that releases deletes it, and the winner
 // dispatches into a lane that reads empty to the next leg's admission.
 //

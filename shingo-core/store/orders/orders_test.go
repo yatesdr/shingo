@@ -7,6 +7,7 @@ package orders_test
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -563,6 +564,27 @@ func TestChildOrders(t *testing.T) {
 
 // -------- Narrow field updates --------------------------------------------
 
+// TestUpdateWaitIndex_AdvancesOnlyFromTheWaitItNames: the wait_index write is a
+// compare-and-set from the wait it leaves. Of two writers that read the row at
+// one wait (a settle and a late append), the second is refused and says so.
+func TestUpdateWaitIndex_AdvancesOnlyFromTheWaitItNames(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t).DB
+	o := newPendingOrder("wait-index-cas")
+	testutil.MustNoErr(t, orders.Create(db, o), "Create")
+
+	testutil.MustNoErr(t, orders.UpdateWaitIndex(db, o.ID, 0, 1), "the first advance from wait 0")
+	err := orders.UpdateWaitIndex(db, o.ID, 0, 1)
+	if !errors.Is(err, orders.ErrWaitIndexMoved) {
+		t.Fatalf("a second advance from wait 0 must be refused with ErrWaitIndexMoved; got %v", err)
+	}
+	got, gErr := orders.Get(db, o.ID)
+	testutil.MustNoErr(t, gErr, "reload the order")
+	if got.WaitIndex != 1 {
+		t.Fatalf("wait_index = %d, want 1: advanced once", got.WaitIndex)
+	}
+}
+
 func TestNarrowUpdates(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -575,7 +597,7 @@ func TestNarrowUpdates(t *testing.T) {
 	testutil.MustNoErr(t, orders.UpdateDeliveryNode(db, o.ID, "LINE2-IN"), "UpdateDeliveryNode")
 	testutil.MustNoErr(t, orders.UpdatePriority(db, o.ID, 42), "UpdatePriority")
 	testutil.MustNoErr(t, orders.UpdatePayloadCode(db, o.ID, "PART-B"), "UpdatePayloadCode")
-	testutil.MustNoErr(t, orders.UpdateWaitIndex(db, o.ID, 3), "UpdateWaitIndex")
+	testutil.MustNoErr(t, orders.UpdateWaitIndex(db, o.ID, 0, 3), "UpdateWaitIndex")
 
 	got, _ := orders.Get(db, o.ID)
 	if got.SourceNode != "STORAGE-B2" {
@@ -631,7 +653,7 @@ func TestListByStation(t *testing.T) {
 	}
 }
 
-// -------- CountActiveByDeliveryNode / CountInFlightByDeliveryNode ---------
+// -------- CountActiveByDeliveryNodeExcluding / CountInFlightByDeliveryNode ---------
 
 // claimABinFor gives the order with this uuid a claimed bin, the way dispatch
 // does when it commits an order to carry one.
@@ -648,8 +670,8 @@ func claimABinFor(t *testing.T, db *sql.DB, uuid string) {
 	}
 }
 
-// TestCountByDeliveryNode pins the per-node counts: Active and Live by status,
-// `queued` included, and InFlight by the orders holding a claimed bin.
+// TestCountByDeliveryNode pins the per-node counts: Active by status, `queued`
+// included, and InFlight by the orders holding a claimed bin.
 func TestCountByDeliveryNode(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -670,10 +692,10 @@ func TestCountByDeliveryNode(t *testing.T) {
 	mk("other", "dispatched", "LINE2-IN")
 
 	// Active excludes confirmed/failed/cancelled: queued + dispatched + in_transit = 3.
-	active, err := orders.CountActiveByDeliveryNode(db, "LINE1-IN")
-	testutil.MustNoErr(t, err, "CountActiveByDeliveryNode")
+	active, err := orders.CountActiveByDeliveryNodeExcluding(db, "LINE1-IN", 0)
+	testutil.MustNoErr(t, err, "CountActiveByDeliveryNodeExcluding")
 	if active != 3 {
-		t.Errorf("CountActiveByDeliveryNode(LINE1-IN) = %d, want 3", active)
+		t.Errorf("CountActiveByDeliveryNodeExcluding(LINE1-IN, 0) = %d, want 3", active)
 	}
 
 	// InFlight counts the orders bringing a bin — the ones holding a claimed bin —
@@ -688,24 +710,15 @@ func TestCountByDeliveryNode(t *testing.T) {
 		t.Errorf("CountInFlightByDeliveryNode(LINE1-IN) = %d, want 2", inFlight)
 	}
 
-	// Live is Active's status lens, so it agrees at 3, and it sees the queued
-	// row InFlight is blind to: a count that cannot see queued orders re-asks
-	// (TestCountLiveByOrigin's doc has the incident).
-	live, err := orders.CountLiveByDeliveryNode(db, "LINE1-IN")
-	testutil.MustNoErr(t, err, "CountLiveByDeliveryNode")
-	if live != 3 {
-		t.Errorf("CountLiveByDeliveryNode(LINE1-IN) = %d, want 3 (includes the queued row InFlight cannot see)", live)
-	}
-	if live != active {
-		t.Errorf("CountLiveByDeliveryNode = %d but CountActiveByDeliveryNode = %d; they share a status lens and must agree", live, active)
-	}
-	if live == inFlight {
-		t.Errorf("Live = InFlight = %d; Live must include queued where InFlight excludes it — this is the dedup contract", live)
+	// Active sees the queued row InFlight is blind to: a count that cannot see
+	// queued orders re-asks (TestCountLiveByOrigin's doc has the incident).
+	if active == inFlight {
+		t.Errorf("Active = InFlight = %d; Active must include queued where InFlight excludes it — this is the dedup contract", active)
 	}
 
 	// Unknown node returns 0, no error.
-	zero, err := orders.CountActiveByDeliveryNode(db, "DOES-NOT-EXIST")
-	testutil.MustNoErr(t, err, "CountActiveByDeliveryNode unknown")
+	zero, err := orders.CountActiveByDeliveryNodeExcluding(db, "DOES-NOT-EXIST", 0)
+	testutil.MustNoErr(t, err, "CountActiveByDeliveryNodeExcluding unknown")
 	if zero != 0 {
 		t.Errorf("unknown node count = %d, want 0", zero)
 	}

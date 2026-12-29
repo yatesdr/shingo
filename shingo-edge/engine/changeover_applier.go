@@ -100,7 +100,7 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 	if action.SupplyOrder != nil {
 		id, err := e.createPlannedOrder(nodeID, action.SupplyOrder, supplySib, supplyUUID, origin)
 		if err != nil {
-			e.failNodeTask(nodeTask, action, "its new cart's order could not be made: "+err.Error())
+			e.failNodeTask(nodeTask, action, "its new bin's order could not be made: "+err.Error())
 			return
 		}
 		supplyID = &id
@@ -120,7 +120,7 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 					log.Printf("changeover: link supply order for node task %d: %v", nodeTask.ID, err)
 				}
 			}
-			e.failNodeTask(nodeTask, action, "the order to take its old cart away could not be made: "+err.Error())
+			e.failNodeTask(nodeTask, action, "the order to take its old bin away could not be made: "+err.Error())
 			return
 		}
 		evacID = &id
@@ -138,7 +138,7 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 	// isSupplyLeg and the supply bin guard read SiblingOrderID. A failure is
 	// logged and the plan goes on: the orders exist, and one node's failure
 	// must not abort the rest; ComputeSwapReady then reads false for the pair.
-	// Scar: edge-engine-changeover-pair-unlinked
+	// PIN: TestChangeoverApplier_LinksTheTwoRobotPairBothWays
 	if supplyID != nil && evacID != nil {
 		if err := e.db.LinkOrderSiblings(*supplyID, *evacID); err != nil {
 			log.Printf("changeover: link order siblings %d↔%d for node task %d: %v",

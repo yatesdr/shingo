@@ -2,12 +2,15 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 
 	"shingo/protocol/lockcheck"
 	"shingocore/internal/lockorder"
 	"shingocore/store/bins"
+	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/reservations"
 )
 
 // The arrival claim guard: every writer that moves a bin to an order's
@@ -130,6 +133,32 @@ func reapplyRefused(order *orders.Order, bin *bins.Bin, destNodeID int64, site s
 		return true, r
 	}
 	return false, nil // still ours and not yet landed — re-apply, that is the net's job
+}
+
+// takenSinceItsLanding reports a cart this order landed in a lane at its
+// dropoff block (landFinalInLane) and another order has moved since: placing it
+// now would drag the record back to a slot the cart has left. The order's
+// occupancy row tells it from a cart that never landed: the release keeps the
+// row while the cart is unrecorded (Dispatcher.ReleaseLaneOccupancy), so with
+// the row gone it did land, and with the row there refuseArrival answers. No
+// statement for a cart at its drop or still claimed by the order; an unreadable
+// lane answers false.
+// PIN: TestStoreBlock_ACartTakenAfterItsLandingIsNotDraggedBack
+func (e *Engine) takenSinceItsLanding(order *orders.Order, bin *bins.Bin, dest *nodes.Node) bool {
+	if order == nil || bin == nil || dest == nil || binAlreadyAt(bin, dest.ID) ||
+		(bin.ClaimedBy != nil && *bin.ClaimedBy == order.ID) {
+		return false
+	}
+	lane, err := e.db.LaneOf(dest)
+	if err != nil || lane == nil {
+		return false
+	}
+	inside, err := reservations.OccupantsOf(e.db.DB, lane.ID)
+	if err != nil {
+		e.logFn("engine: order %d bin %d: who is in lane %s: %v", order.ID, bin.ID, lane.Name, err)
+		return false
+	}
+	return !slices.Contains(inside, order.ID)
 }
 
 // The sites, named once so the tally's keys cannot drift from the call sites.

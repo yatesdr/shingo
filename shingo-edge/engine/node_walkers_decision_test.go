@@ -134,7 +134,7 @@ func seedWalkerProcess(t *testing.T, db *store.DB, prefix string, specs []walker
 		if claimID != 0 {
 			claimRef = &claimID
 		}
-		testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, claimRef, spec.BoundBin, spec.Remaining),
+		testutil.MustNoErr(t, seatBind(db, nodeID, claimRef, spec.BoundBin, spec.Remaining),
 			"seed runtime "+name)
 		// ALWAYS WRITTEN, never left to the default. active_pull is
 		// `INTEGER NOT NULL DEFAULT 1`, so a runtime row nobody has flipped
@@ -143,7 +143,7 @@ func seedWalkerProcess(t *testing.T, db *store.DB, prefix string, specs []walker
 		// tests would pass for the wrong reason.
 		testutil.MustNoErr(t, db.SetActivePull(nodeID, spec.ActivePull), "set active pull "+name)
 		if spec.Pending != 0 {
-			testutil.MustNoErr(t, db.AddPendingUOPDelta(nodeID, spec.Pending), "seed pending "+name)
+			testutil.MustNoErr(t, seatHold(db, nodeID, spec.Pending, ""), "seed pending "+name)
 		}
 	}
 	return f

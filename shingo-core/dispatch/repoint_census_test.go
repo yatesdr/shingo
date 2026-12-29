@@ -31,8 +31,11 @@ func TestCensus_RepointIsTheOneStepNodeWriter(t *testing.T) {
 		"dispatch/allocator.go:reserveComplexSlots":          "before the splice: a group drop put back to its group (a fungible revert)",
 		"dispatch/lane_gate_dispatch.go:buildUnsealedCreate": "the splice itself: the spliced plan, persisted before the create",
 		"dispatch/lane_gate_release.go:rebindWaitLane":       "the lane the wait the robot stands at names, never a step's node",
-		"dispatch/dig_dwell.go:bindDwellTail":                "a dwelling dig leg's tail, appended after its last wait: no step moves",
-		"dispatch/vacate_hold.go:markHeld":                   "a held release's stamps and the turn's mark, never a node",
+		"dispatch/vacate_hold.go:storeHeldSteps":             "a held release's stamps, the turn's mark and the settle mark, never a node",
 		"dispatch/vacated_slot.go:persistStepStamp":          "a vacated-slot stamp and its anchor, on a step repoint already moved",
+	}, "A new writer of steps_json says here what it writes. One that moves a step's node goes through repoint instead.")
+
+	sameSites(t, "the writers of a stored plan with its destination", callSites(t, sources, "BindOrderTail"), map[string]string{
+		"dispatch/dig_dwell.go:bindDwellTail": "a dwelling dig leg's tail, appended after its last wait, with its delivery node and open lift's drop: no step moves",
 	}, "A new writer of steps_json says here what it writes. One that moves a step's node goes through repoint instead.")
 }

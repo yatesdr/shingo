@@ -3,6 +3,7 @@
 package dispatch
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -147,6 +148,68 @@ func TestAcceptanceDig_TellsASlowClaimantFromAStoppedOne(t *testing.T) {
 					got, claimant.ID, tc.name, tc.wantDig, tc.because)
 			}
 		})
+	}
+}
+
+// TestAcceptanceDig_AStagedClaimantPastTheStallWindowIsComing: a cart
+// hard-claimed by a plain retrieve staged at the lane's waiting spot for longer
+// than claimantStallWindow, as a robot waiting its turn stands. The burial guard
+// (FindStoreSlotInLane) and the dig proposal (blockersSpokenFor) both count it
+// as coming: no dig is proposed for a dweller behind it, and the claimant is not
+// reported stopped: a healthy waiting order is not reported stalled.
+// MUTATION (verified): drop the IsGateStaged arm from claimantWaitsItsTurn: the
+// dig assertion fails. Pass guard=false to findStoreSlot from
+// FindStoreSlotInLaneExcluding: the burial-guard assertion fails.
+func TestAcceptanceDig_AStagedClaimantPastTheStallWindowIsComing(t *testing.T) {
+	t.Parallel()
+	db := testDBShared(t)
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+
+	lane, _, w, _, bp := clearLaneFixture(t, db, "AL-STAGED")
+	cart := testdb.CreateBinAtNode(t, db, bp.Code, w[1].ID, "AL-STAGED-CART")
+	claimant := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID = "al-staged-claimant"
+		o.SourceNode = w[1].Name
+		o.Status, o.VendorOrderID = protocol.StatusDispatched, "sg-al-staged-claimant"
+	})
+	testdb.ClaimBinForTest(t, db, cart.ID, claimant.ID)
+	claimant = setSteps(t, db, claimant, []resolvedStep{
+		{Action: protocol.ActionWait, Node: "AL-STAGED-GRP-WAIT", WaitKind: WaitKindLane, WaitLane: lane.ID},
+		{Action: protocol.ActionPickup, Node: w[1].Name},
+	})
+	markStaged(t, db, claimant.ID)
+	stallClaimant(t, db, claimant.ID)
+	if c := reloadOrder(t, db, claimant.ID); !IsGateStaged(c) || c.Status != protocol.StatusStaged {
+		t.Fatalf("fixture: the claimant is %s and gate-staged=%v, want a robot staged at the mark",
+			c.Status, IsGateStaged(c))
+	}
+	dweller := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID = "al-staged-dweller"
+		o.Status = protocol.StatusStaged
+	})
+
+	// The burial guard: somebody is coming for the cart, so the free slot in
+	// front of it is closed to stores.
+	if got, err := db.FindStoreSlotInLane(lane.ID); !errors.Is(err, nodes.ErrLaneClosedByClaim) {
+		t.Fatalf("the store slot read gave %v, %v; want ErrLaneClosedByClaim: the burial guard counts "+
+			"the staged claimant's claim as coming", got, err)
+	}
+
+	// The dig proposal: the staged claimant is coming, so no dig.
+	if _, dig := d.acceptanceDigNeeded(lane, gateCandidate{order: dweller, node: w[2], retrieve: true}); dig {
+		t.Fatalf("acceptanceDigNeeded = true: the dig proposal read the claimant %d, a robot staged at "+
+			"the lane's waiting spot for its turn, as nobody coming, and proposed digging out the cart "+
+			"it is waiting to collect", claimant.ID)
+	}
+	d.summonOwnDigs(lane, acceptanceRequest{order: dweller, entry: w[2]})
+	after := reloadOrder(t, db, dweller.ID)
+	if after.QueueCause != string(CauseDigBlockerClaimed) {
+		t.Errorf("the dweller waits under %q, want %q: the staged claimant is coming for its cart",
+			after.QueueCause, CauseDigBlockerClaimed)
+	}
+	if filed := stoppedBlockerAlarms(t, db, claimant.ID); len(filed) != 0 {
+		t.Errorf("%d stopped-blocker alarms name the staged claimant %d, want 0: a person is called "+
+			"for a robot that is waiting its turn", len(filed), claimant.ID)
 	}
 }
 

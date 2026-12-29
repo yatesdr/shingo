@@ -27,8 +27,10 @@ const (
 	fxInStage  = "SYN-IN-STAGING"
 	fxOutStage = "SYN-OUT-STAGING"
 	fxOutDest  = "SYN-MARKET-OUT"
-	fxBin      = int64(9001)
-	fxCount    = 42
+	// fxToolPress is coSpec.heldPart's press, torn down for the tooling.
+	fxToolPress = "SYN-TOOL-PRESS"
+	fxBin       = int64(9001)
+	fxCount     = 42
 )
 
 // pairSpec describes a steady-state swap node.
@@ -101,9 +103,9 @@ func (h *relHarness) seedNode(s pairSpec) *processes.NodeClaim {
 	_, err = db.EnsureProcessNodeRuntime(nid)
 	testutil.MustNoErr(h.t, err, "ensure runtime")
 	if !s.unstamped {
-		testutil.MustNoErr(h.t, db.SetProcessNodeRuntime(nid, &claimID, fxCount), "stamp claim + count")
+		testutil.MustNoErr(h.t, seatClaimCount(db, nid, &claimID, fxCount), "stamp claim + count")
 		bin := fxBin
-		testutil.MustNoErr(h.t, db.SetProcessNodeActiveBinID(nid, &bin), "bind bin")
+		testutil.MustNoErr(h.t, seatCart(db, nid, &bin), "bind bin")
 	}
 	h.processID, h.nodeID = pid, nid
 	node, err := db.GetProcessNode(nid)
@@ -144,20 +146,21 @@ func (h *relHarness) steadyPair(s pairSpec) {
 // ── Changeovers ──────────────────────────────────────────────────────────
 
 // coSpec describes a changeover at the front node. The changeover is built by
-// StartProcessChangeover, so the planner, the tooling decorator and the node
-// tasks are all the real ones.
+// StartProcessChangeover, so the planner, the tool change and the node tasks
+// are all the real ones.
 type coSpec struct {
 	mode    protocol.SwapMode
 	role    protocol.ClaimRole
 	flipped bool
 	// tooling is a tool change with the part unchanged: the outgoing claims mark
 	// every position they stand on, and each marked position gets the tool
-	// change's one leg (toolingPositionAction), under the task's supply pointer.
+	// change's one trip (planClearingAction), under the task's supply pointer.
 	tooling bool
 	// marked marks the press's positions for tooling clearance
 	// (ChangeoverEvacNodes on the outgoing claim; the incoming claim stages at
-	// SYN-IN-STAGING). The tooling decorator then gives every inbound leg a
-	// staging hold (holdInbound / holdComplexInbound).
+	// SYN-IN-STAGING). The tool change then holds each incoming carrier at
+	// staging: in its trip where it clears (planClearingAction), else by
+	// toolingAt.holdIncoming.
 	marked bool
 	// markedOnly overrides the marked set (a subset of the press's positions).
 	markedOnly []string
@@ -170,6 +173,10 @@ type coSpec struct {
 	carryover bool
 	// drop: the incoming style has no claim at the node.
 	drop bool
+	// direct takes the staging off both claims of a 1-Robot Swap, so the
+	// planner files rule 8's direct trip (directTrip): one leg under the
+	// supply pointer that lifts the line's cart at its wait.
+	direct bool
 	// toRole gives the incoming style's claim a different role (a produce press
 	// changing over to a consume part: produce→consume).
 	toRole protocol.ClaimRole
@@ -179,6 +186,14 @@ type coSpec struct {
 	// curtained arms the front node's curtain, reading safe, before the
 	// changeover starts, so its creations see the node curtained (S7).
 	curtained bool
+	// heldPart is a part change held for the tooling: another press of the
+	// process (fxToolPress) is torn down for a tool change, and its claim
+	// marks its own position and the front node. The incoming style has no
+	// claim on that press and it names an inbound staging, so the front
+	// node's ordinary changeover is not cleared but held (toolChangeHolds):
+	// holdInbound gives each leg that sets a bin on the front node a Tooling
+	// done wait after its Ready (holdComplexInbound).
+	heldPart bool
 }
 
 // changeover seeds from/to styles, starts the changeover, and names the front
@@ -227,6 +242,10 @@ func (h *relHarness) changeover(s coSpec) int64 {
 		d := domain.CarryoverOutboundStaging
 		from.ChangeoverCarryoverDisposition = &d
 	}
+	if s.direct {
+		from.InboundStaging, from.OutboundStaging = "", ""
+		to.InboundStaging, to.OutboundStaging = "", ""
+	}
 	if s.perPosition {
 		// What the planner reads to decide a press-index fan-out: the catalog
 		// Core sends with the node list.
@@ -247,9 +266,9 @@ func (h *relHarness) changeover(s coSpec) int64 {
 	}
 	_, err = db.EnsureProcessNodeRuntime(nid)
 	testutil.MustNoErr(h.t, err, "ensure runtime")
-	testutil.MustNoErr(h.t, db.SetProcessNodeRuntime(nid, &fromClaimID, fxCount), "stamp claim + count")
+	testutil.MustNoErr(h.t, seatClaimCount(db, nid, &fromClaimID, fxCount), "stamp claim + count")
 	bin := fxBin
-	testutil.MustNoErr(h.t, db.SetProcessNodeActiveBinID(nid, &bin), "bind bin")
+	testutil.MustNoErr(h.t, seatCart(db, nid, &bin), "bind bin")
 
 	if s.mode == protocol.SwapModeSequential {
 		// The back position is its own node with its own claim in both
@@ -277,9 +296,9 @@ func (h *relHarness) changeover(s coSpec) int64 {
 		}
 		_, err = db.EnsureProcessNodeRuntime(back)
 		testutil.MustNoErr(h.t, err, "back runtime")
-		testutil.MustNoErr(h.t, db.SetProcessNodeRuntime(back, &backFrom, fxCount), "stamp back")
+		testutil.MustNoErr(h.t, seatClaimCount(db, back, &backFrom, fxCount), "stamp back")
 		backBin := fxBin + 1
-		testutil.MustNoErr(h.t, db.SetProcessNodeActiveBinID(back, &backBin), "bind back bin")
+		testutil.MustNoErr(h.t, seatCart(db, back, &backBin), "bind back bin")
 		testutil.MustNoErr(h.t, h.eng.writePullSide(nid, back), "line pulls from the front")
 		h.partnerID = back
 	}
@@ -301,9 +320,9 @@ func (h *relHarness) changeover(s coSpec) int64 {
 		}
 		_, err = db.EnsureProcessNodeRuntime(nb)
 		testutil.MustNoErr(h.t, err, "neighbour runtime")
-		testutil.MustNoErr(h.t, db.SetProcessNodeRuntime(nb, &nbFromClaim, fxCount), "stamp neighbour")
+		testutil.MustNoErr(h.t, seatClaimCount(db, nb, &nbFromClaim, fxCount), "stamp neighbour")
 		nbBin := fxBin + 7
-		testutil.MustNoErr(h.t, db.SetProcessNodeActiveBinID(nb, &nbBin), "bind neighbour bin")
+		testutil.MustNoErr(h.t, seatCart(db, nb, &nbBin), "bind neighbour bin")
 		// The neighbour's own steady-state pair, requested before the changeover
 		// starts — the pair an operator releases at an unchanged node while
 		// another node of the process is changing over.
@@ -316,6 +335,23 @@ func (h *relHarness) changeover(s coSpec) int64 {
 		h.addLeg("nevac", ev)
 		h.addLeg("nsupply", sp)
 		h.partnerID = nb
+	}
+
+	if s.heldPart {
+		tool, err := db.CreateProcessNode(processes.NodeInput{
+			ProcessID: pid, CoreNodeName: fxToolPress, Code: "SYN3", Name: fxToolPress, Sequence: 3, Enabled: true,
+		})
+		testutil.MustNoErr(h.t, err, "create tool press")
+		in := pairSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: s.role}.claimInput(fromID, fxPart)
+		in.CoreNodeName, in.PairedCoreNode = fxToolPress, fxPress
+		in.ChangeoverEvacNodes = &[]string{fxToolPress, fxPress}
+		toolClaim, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
+		testutil.MustNoErr(h.t, err, "tool press claim")
+		_, err = db.EnsureProcessNodeRuntime(tool)
+		testutil.MustNoErr(h.t, err, "tool press runtime")
+		testutil.MustNoErr(h.t, seatClaimCount(db, tool, &toolClaim, fxCount), "stamp tool press")
+		toolBin := fxBin + 11
+		testutil.MustNoErr(h.t, seatCart(db, tool, &toolBin), "bind tool press bin")
 	}
 
 	h.processID, h.nodeID = pid, nid
@@ -369,14 +405,14 @@ func (h *relHarness) sequentialPair(role protocol.ClaimRole, partnerReady bool) 
 		testutil.MustNoErr(h.t, err, "claim "+pos)
 		_, err = db.EnsureProcessNodeRuntime(nid)
 		testutil.MustNoErr(h.t, err, "runtime "+pos)
-		testutil.MustNoErr(h.t, db.SetProcessNodeRuntime(nid, &claimID, fxCount), "stamp "+pos)
+		testutil.MustNoErr(h.t, seatClaimCount(db, nid, &claimID, fxCount), "stamp "+pos)
 		ids[pos] = nid
 	}
 	bin := fxBin
-	testutil.MustNoErr(h.t, db.SetProcessNodeActiveBinID(ids[fxPress], &bin), "bind front bin")
+	testutil.MustNoErr(h.t, seatCart(db, ids[fxPress], &bin), "bind front bin")
 	if partnerReady {
 		back := fxBin + 1
-		testutil.MustNoErr(h.t, db.SetProcessNodeActiveBinID(ids[fxPressB], &back), "bind back bin")
+		testutil.MustNoErr(h.t, seatCart(db, ids[fxPressB], &back), "bind back bin")
 	}
 	testutil.MustNoErr(h.t, h.eng.writePullSide(ids[fxPress], ids[fxPressB]), "line pulls from the front")
 	h.processID, h.nodeID, h.partnerID = pid, ids[fxPress], ids[fxPressB]

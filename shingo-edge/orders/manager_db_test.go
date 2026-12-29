@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,13 +17,14 @@ import (
 	"shingoedge/store/catalog"
 	"shingoedge/store/messaging"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // The tests in this file drive orders.Manager against a real Edge database:
 // the create family (each asserted on the row and on the queued envelope,
-// which createAndQueue keeps together), HandleDispatchReply's arms, and the
-// lifecycle helpers (the snapshot's arms, lookupPayloadMeta, release, cancel,
-// confirm).
+// which createAndQueue and createAndQueueIn keep together),
+// HandleDispatchReply's arms, and the lifecycle helpers (the snapshot's arms,
+// lookupPayloadMeta, release, cancel, confirm).
 
 // ───────────────────────────────────────────────────────────────────────
 // Shared helpers.
@@ -321,13 +323,32 @@ func TestCreateMoveOrderWithUOP_ThreadsRemainingUOP(t *testing.T) {
 	mgr := NewManager(db, testEmitter{}, "edge")
 
 	remaining := 5
-	if _, err := mgr.CreateMoveOrderWithUOP(nil, 1, "SRC", "DST", "", &remaining, false, NoDemand()); err != nil {
+	var unders, writes int
+	counted := &CountRow{
+		Write: func(*sql.Tx) (*int, stationlog.Ref, error) {
+			writes++
+			return &remaining, stationlog.Ref{Era: 2, ID: 9}, nil
+		},
+		Under: func(create func() error) error {
+			unders++
+			before := writes
+			err := create()
+			if writes != before+1 {
+				t.Errorf("the create under Under wrote the count %d times, want once", writes-before)
+			}
+			return err
+		},
+	}
+	if _, err := mgr.CreateMoveOrderWithUOP(nil, 1, "SRC", "DST", "", counted, false, NoDemand()); err != nil {
 		t.Fatalf("CreateMoveOrderWithUOP: %v", err)
 	}
 	var req protocol.OrderRequest
 	decodeOnlyOutboxPayload(t, db, protocol.TypeOrderRequest, &req)
-	if req.RemainingUOP == nil || *req.RemainingUOP != 5 {
-		t.Errorf("RemainingUOP: %v, want *5", req.RemainingUOP)
+	if req.RemainingUOP == nil || *req.RemainingUOP != 5 || req.LogEra != 2 || req.LogID != 9 {
+		t.Errorf("RemainingUOP %v at row %d/%d, want *5 at the count's row 2/9", req.RemainingUOP, req.LogEra, req.LogID)
+	}
+	if unders != 1 || writes != 1 {
+		t.Errorf("Under ran %d times and Write %d, want each once, the create inside Under", unders, writes)
 	}
 }
 
@@ -1366,7 +1387,9 @@ func TestAbortOrder_RefusesADeliveredOrder(t *testing.T) {
 	}{
 		{"CancelOrder", func(m *Manager, id int64) error { return m.CancelOrder(id) }},
 		{"CancelOrderWithReason", func(m *Manager, id int64) error { return m.CancelOrderWithReason(id, "changeover cancelled") }},
-		{"CancelOrderAsEdge", func(m *Manager, id int64) error { return m.CancelOrderAsEdge(id, protocol.CancelReasonLineIdle) }},
+		{"AskCancelAsTheIdleRule", func(m *Manager, id int64) error {
+			return m.AskCancel(id, CancelAsk{Reason: protocol.CancelReasonLineIdle, Actor: protocol.CancelActorEdge})
+		}},
 		{"CancelOrderByPerson", func(m *Manager, id int64) error { return m.CancelOrderByPerson(id) }},
 	} {
 		t.Run(door.name, func(t *testing.T) {

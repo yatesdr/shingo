@@ -120,6 +120,9 @@ jobs:
           git config user.name shingo-release
           git config user.email shingo-release@users.noreply.github.com
 
+      # -ci cuts the plan's version. The guards gate this job needs ran
+      # scripts/check-release-floor.sh on this sha: that version does not step
+      # over a peer floor no release has reached (protocol/peer_floor.go).
       - id: cut
         working-directory: shared
         run: |

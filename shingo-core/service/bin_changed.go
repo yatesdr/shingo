@@ -7,10 +7,12 @@ package service
 // count (BinService.RecordCount); the engine's CLEAR and home clear call its
 // own copy. None of them emits a bin event on the bus.
 
-// SetBinChangedFunc installs the hook. Set once, through
-// Engine.SetBinChangedFunc. Atomic because the composition root sets it after
-// the engine is built, while HTTP handlers may already be writing. Unset:
-// nothing is pushed and the heartbeat carries the change.
+// SetBinChangedFunc installs the hook. Set once: the engine's through
+// Engine.SetBinChangedFunc, and the messaging layer's own, which its count
+// applier writes through, by messaging.NewCoreDataService. Atomic because the
+// composition root sets it after the engine is built, while HTTP handlers may
+// already be writing. Unset: nothing is pushed and the heartbeat carries the
+// change.
 func (s *BinManifestService) SetBinChangedFunc(fn func(binID int64)) {
 	s.binChanged.Store(&fn)
 }
@@ -22,6 +24,6 @@ func (s *BinManifestService) notifyBinChanged(binID int64) {
 }
 
 // NotifyBinChanged is the hook for a writer outside this service that bumped a
-// bin's generation inside its own transaction (the UOP-delta applier's clear
-// at zero and its rollback rebase): called after that transaction commits.
+// bin's generation inside its own transaction (a log page's apply that cleared
+// a cart): called after that transaction commits.
 func (s *BinManifestService) NotifyBinChanged(binID int64) { s.notifyBinChanged(binID) }

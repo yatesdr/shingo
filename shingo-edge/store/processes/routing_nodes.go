@@ -103,6 +103,7 @@ func ListRoutingNodesWithCounts(db *sql.DB, processID int64) ([]RoutingNode, err
 // PIN: TestFlowPreset_RefusesANodeOutsidePositionsAndRoutingSet
 func RoutingSetNames(db *sql.DB, processID int64) (map[string]bool, error) {
 	rows, err := db.Query(`SELECT core_node_name FROM process_nodes WHERE process_id = ?1 AND deleted_at IS NULL
+		AND derived = 0
 		UNION SELECT core_node_name FROM process_routing_nodes WHERE process_id = ?1`, processID)
 	if err != nil {
 		return nil, err
@@ -122,11 +123,12 @@ func RoutingSetNames(db *sql.DB, processID int64) (map[string]bool, error) {
 }
 
 // isLivePosition reports whether name is one of the process's live
-// process_nodes.
+// positions; a derived seat is none (Node.Derived), so a routing row may name
+// a node the claims name as a pair, as it might before the seat derivation.
 func isLivePosition(db DBTX, processID int64, name string) (bool, error) {
 	var n int
 	err := db.QueryRow(`SELECT COUNT(*) FROM process_nodes
-		WHERE process_id = ? AND core_node_name = ? AND deleted_at IS NULL`, processID, name).Scan(&n)
+		WHERE process_id = ? AND core_node_name = ? AND deleted_at IS NULL AND derived = 0`, processID, name).Scan(&n)
 	return n > 0, err
 }
 

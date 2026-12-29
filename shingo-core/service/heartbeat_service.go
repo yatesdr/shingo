@@ -9,10 +9,11 @@ import (
 )
 
 // HeartbeatService is the read surface for the production-heartbeat
-// dashboards: it reads cell_part_events and runs the pure analytical core
+// dashboards: it reads the ticks of Core's copy of each station's log
+// (heartbeat.ListEvents) and runs the pure analytical core
 // (ComputeCellState/Stops/Metrics). Reached via the engine by handlers_cells
-// (www-no-direct-store depguard). The ingest/projection side lives in
-// messaging.CoreDataService.
+// (www-no-direct-store depguard). The live pulse of a stored tick is
+// messaging.CoreDataService's (emitStoredTicks).
 type HeartbeatService struct {
 	db *store.DB
 }

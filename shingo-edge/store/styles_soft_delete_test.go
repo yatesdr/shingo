@@ -5,15 +5,18 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // seedStyleWithHistory stands up one process and one style with a reporting
-// point and three snapshots, an hourly count and a changeover that used the
-// style as its TO style: the shape a style acquires by being run. It seeds no
-// claim.
+// point and three readings of it in the station log, an
+// hourly count and a changeover that used the style as its TO style: the
+// shape a style acquires by being run. It seeds no claim.
 func seedStyleWithHistory(t *testing.T, db *DB, processName, styleName string) (processID, styleID int64) {
 	t.Helper()
 	res, err := db.Exec(`INSERT INTO processes (name) VALUES (?)`, processName)
@@ -26,9 +29,9 @@ func seedStyleWithHistory(t *testing.T, db *DB, processName, styleName string) (
 	rpID, err := db.CreateReportingPoint("PLC-"+styleName, "TAG-"+styleName, styleID)
 	testutil.MustNoErr(t, err, "CreateReportingPoint")
 	for i := 0; i < 3; i++ {
-		if _, err := db.Exec(`INSERT INTO counter_snapshots (reporting_point_id, count_value) VALUES (?, ?)`, rpID, i); err != nil {
-			t.Fatalf("insert snapshot: %v", err)
-		}
+		_, err := stationlog.Append(db.DB, stationlog.KindReading, stationlog.Reading{Process: processID, Point: rpID,
+			Style: styleID, Value: int64(i), At: stationlog.Stamp(time.Now())})
+		testutil.MustNoErr(t, err, "a reading")
 	}
 	if _, err := db.Exec(`INSERT INTO hourly_counts (process_id, style_id, bucket_start, delta)
 		VALUES (?, ?, 1785142800, 17)`, processID, styleID); err != nil {
@@ -114,8 +117,8 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 		}{
 			{"style_node_claims survive", `SELECT count(*) FROM style_node_claims WHERE style_id = ?`, 0},
 			{"reporting_points survive", `SELECT count(*) FROM reporting_points WHERE style_id = ?`, 1},
-			{"counter_snapshots survive", `SELECT count(*) FROM counter_snapshots
-				WHERE reporting_point_id IN (SELECT id FROM reporting_points WHERE style_id = ?)`, 3},
+			{"the readings survive", `SELECT count(*) FROM station_log WHERE kind = 'reading'
+				AND json_extract(body, '$.point') IN (SELECT id FROM reporting_points WHERE style_id = ?)`, 3},
 			{"hourly_counts survive", `SELECT count(*) FROM hourly_counts WHERE style_id = ?`, 1},
 			{"changeovers survive", `SELECT count(*) FROM process_changeovers WHERE to_style_id = ?`, 1},
 		} {
@@ -151,7 +154,7 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 	t.Run("restore puts it back", func(t *testing.T) {
 		// The replacement above holds the name, so a restore here should fail
 		// rather than make two live styles sharing a name.
-		if err := db.RestoreStyle(styleID); err == nil {
+		if err := db.RestoreStyle(domain.CoreNodeKinds{}, styleID); err == nil {
 			var live int
 			db.QueryRow(`SELECT count(*) FROM styles WHERE process_id=? AND name='RETIRE-ME' AND deleted_at IS NULL`,
 				processID).Scan(&live)
@@ -163,8 +166,8 @@ func TestDeleteStyle_RetiresWithoutRemoving(t *testing.T) {
 }
 
 // TestStyleDeleteImpact_CountsTheWholeCascade: the impact count reaches
-// through both cascade hops, styles to reporting_points to counter_snapshots,
-// where the volume is.
+// through both hops, styles to reporting_points to the station log's readings
+// of them, where the volume is.
 func TestStyleDeleteImpact_CountsTheWholeCascade(t *testing.T) {
 	db := testDB(t)
 	_, styleID := seedStyleWithHistory(t, db, "ImpactLine", "IMPACT-ME")
@@ -175,8 +178,9 @@ func TestStyleDeleteImpact_CountsTheWholeCascade(t *testing.T) {
 		t.Errorf("reporting_points = %d, want 1", imp.ReportingPoints)
 	}
 	if imp.Snapshots != 3 {
-		t.Errorf("counter_snapshots = %d, want 3 — this is the SECOND cascade hop, "+
-			"styles -> reporting_points -> counter_snapshots, and it is where the volume is",
+		t.Errorf("readings = %d, want 3 — this is the SECOND hop, "+
+			"styles -> reporting_points -> the log's readings of the points, "+
+			"and it is where the volume is",
 			imp.Snapshots)
 	}
 	if imp.HourlyCounts != 1 || imp.PartsCounted != 17 {
@@ -185,7 +189,7 @@ func TestStyleDeleteImpact_CountsTheWholeCascade(t *testing.T) {
 	if imp.ChangeoversTo != 1 {
 		t.Errorf("changeovers_to = %d, want 1", imp.ChangeoversTo)
 	}
-	// 1 style + 1 rp + 3 snapshots + 1 hourly + 1 changeover
+	// 1 style + 1 rp + 3 readings + 1 hourly + 1 changeover
 	if imp.TotalDeleted != 7 {
 		t.Errorf("total_deleted = %d, want 7", imp.TotalDeleted)
 	}

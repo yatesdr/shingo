@@ -187,10 +187,19 @@ const nodesHtml = fs.readFileSync(path.join(SRC_DIR, '..', '..', 'templates', 'n
 const binsHtml = fs.readFileSync(path.join(SRC_DIR, '..', '..', 'templates', 'bins.html'), 'utf8');
 const smktSrc = fs.readFileSync(path.join(SRC_DIR, 'nodes-supermarket.js'), 'utf8');
 
+// loaderModalMarkup is #loader-modal as nodes.html writes it, through the
+// </div> that closes it (its divs counted), whatever follows it on the page.
 function loaderModalMarkup() {
     const a = nodesHtml.indexOf('<div id="loader-modal"');
-    const b = nodesHtml.indexOf('<!-- Add lane. ');
-    return nodesHtml.slice(a, b);
+    const re = /<div\b|<\/div>/g;
+    re.lastIndex = a;
+    let depth = 0;
+    let m;
+    while ((m = re.exec(nodesHtml))) {
+        depth += m[0] === '</div>' ? -1 : 1;
+        if (depth === 0) return nodesHtml.slice(a, re.lastIndex);
+    }
+    return nodesHtml.slice(a);
 }
 
 // Fixtures. Plain synthetic names; no plant data.
@@ -627,7 +636,7 @@ await (async function assignThroughTheApi() {
     const ordered = ['Lane_15', 'Lane_02', 'Lane_16', 'Lane_01', 'Lane_10', 'Lane_9', 'Lane_03'].map(tile)
         .sort(byLaneName).map(function (t) { return t.dataset.name; }).join(',');
     check('lanes sort in natural name order', ordered === 'Lane_01,Lane_02,Lane_03,Lane_9,Lane_10,Lane_15,Lane_16', ordered);
-    check('buildHierarchy sorts the lanes it draws', body('buildHierarchy').indexOf('lanes.sort(byLaneName)') >= 0);
+    check('the card sorts the lanes it draws from the tiles', body('modelFromTiles').indexOf('lanes.sort(byLaneName)') >= 0);
 })();
 
 // --- frame 3: Settings ----------------------------------------------------
@@ -951,7 +960,7 @@ await (async function edgePick() {
     ['Drain empty bins', 'Drain tops &amp; bottoms', 'Drain leftover totes (not a whole layer)',
         'Drain tote bins with an unverified count',
         'Tote bins nobody counted are drained by the unverified box.',
-        'Drains carts that land in this unloader&#39;s inbound source. Point it at a line&#39;s outbound, not a stock group.',
+        'Drains bins that land in this unloader&#39;s inbound source. Point it at a line&#39;s outbound, not a stock group.',
     ].forEach(function (w) { check('drain words: "' + w + '"', html.indexOf(w) >= 0); });
     const at = function (w) { return html.indexOf(w); };
     check('the four boxes sit beside Accept partials: after it, before the next full row',
@@ -959,7 +968,7 @@ await (async function edgePick() {
         at('Drain tote bins with an unverified count') < at('Pull the next full automatically'));
     check('the unverified line is under "Drain empty bins", before the next box',
         at('Drain empty bins') < at('Tote bins nobody counted') && at('Tote bins nobody counted') < at('Drain tops'));
-    check('the source line is under the four', at('Drains carts that land') > at('Drain tote bins with an unverified count'));
+    check('the source line is under the four', at('Drains bins that land') > at('Drain tote bins with an unverified count'));
     check('each box is a row that saves as ticked',
         (html.match(/data-action-change="saveStationSetting" data-loader-id="20" data-field="drain-/g) || []).length === 4);
 

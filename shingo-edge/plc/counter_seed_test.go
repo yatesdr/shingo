@@ -11,7 +11,7 @@ import (
 // read is where it starts counting. Read off the real poll pass.
 
 // TestCounterSeed_FirstReadChargesNothing: the first read of a new reporting
-// point emits no delta, ships no tick, and stores the count and the poll time.
+// point emits no delta and stores the count and the poll time.
 //
 // Scar: at first wiring a Springfield press point charged its counter's whole
 // running total (8938) onto its two bound bins.
@@ -24,9 +24,6 @@ func TestCounterSeed_FirstReadChargesNothing(t *testing.T) {
 
 	if got := em.emitted(); len(got) != 0 {
 		t.Errorf("emitted deltas = %+v, want none: a first read is where counting starts", got)
-	}
-	if ticks := r.shippedTicks(); len(ticks) != 0 {
-		t.Errorf("shipped = %+v, want no tick for a first read", ticks)
 	}
 	rp := r.rp()
 	if rp.LastCount != 8938 {
@@ -50,8 +47,8 @@ func TestCounterSeed_SecondReadEmitsTheDifference(t *testing.T) {
 	if got := em.emitted(); len(got) != 1 || got[0] != (emittedDelta{3, ""}) {
 		t.Errorf("emitted deltas = %+v, want one {3 \"\"}", got)
 	}
-	if ticks := r.shippedTicks(); len(ticks) != 1 || ticks[0].Delta != 3 || ticks[0].CountValue != 8941 {
-		t.Errorf("shipped = %+v, want one tick of 3 at 8941", ticks)
+	if reads := em.counted(); len(reads) != 1 || reads[0].NewCount != 8941 {
+		t.Errorf("counted reads = %+v, want one at 8941", reads)
 	}
 }
 
@@ -134,4 +131,69 @@ func TestPoll_FailedWriteDoesNotEmit(t *testing.T) {
 	if got := em.emitted(); len(got) != before {
 		t.Errorf("emitted %+v after a failed write, want nothing new", got[before:])
 	}
+}
+
+// TestCatchUp_TheFirstReadOfARunAfterASeedIsNone: a run's first counted read
+// of a point counted before it is a catch-up ("start": its strokes were made
+// while no Edge counted); a point this run seeded is none, and nor is the
+// read after a catch-up.
+func TestCatchUp_TheFirstReadOfARunAfterASeedIsNone(t *testing.T) {
+	t.Parallel()
+	em := &deltaRecorder{}
+	r := newUnreadTickRig(t, em, 0)
+	r.pass(100)
+	r.pass(103)
+	rerun := &deltaRecorder{}
+	r.mgr = newTestManager(r.db, r.cfg, rerun, nil)
+	r.mgr.plcs[rigPLC] = &ManagedPLC{Name: rigPLC, Status: "Connected", Values: map[string]TagValue{}}
+	r.pass(105)
+	r.pass(106)
+	if got := em.catchUps; len(got) != 1 || got[0] != "" {
+		t.Errorf("the seeding run's reads: %q, want one, no catch-up", got)
+	}
+	if got := rerun.catchUps; len(got) != 2 || got[0] != "start" || got[1] != "" {
+		t.Errorf("the next run's reads: %q, want start, then none", got)
+	}
+}
+
+// TestCatchUp_AStopEndsAtTheFirstReadAfterIt: a stop ends at the first read
+// after it, moved or not. A read that failed, then an unchanged read, then one
+// stroke: the unchanged read is counted, 0 strokes, as the stop's catch-up,
+// and the stroke's read is none. The same for a run's start on an idle line:
+// its first read, unchanged, is the start's catch-up, and the run's first
+// stroke is none.
+func TestCatchUp_AStopEndsAtTheFirstReadAfterIt(t *testing.T) {
+	t.Parallel()
+	t.Run("a read that failed", func(t *testing.T) {
+		t.Parallel()
+		em := &deltaRecorder{}
+		r := newTickRigEmitting(t, em)
+		r.pass(10)
+		r.mgr.plcs[rigPLC].mu.Lock()
+		delete(r.mgr.plcs[rigPLC].Values, rigTag)
+		r.mgr.plcs[rigPLC].mu.Unlock()
+		r.mgr.pollAllReportingPoints() // no value in the cache: the read fails
+		r.pass(10)
+		r.pass(11)
+		if got := em.catchUps; len(got) != 3 || got[0] != "" || got[1] != "read_failed" || got[2] != "" {
+			t.Errorf("counted reads' catch-ups: %q, want none (10 strokes), read_failed (the unchanged read after the failed one), none (the stroke)", got)
+		}
+		if got := em.emitted(); len(got) != 2 || got[1] != (emittedDelta{1, ""}) {
+			t.Errorf("reads with strokes %+v, want {10} then {1}: the unchanged read counts no stroke", got)
+		}
+	})
+	t.Run("a run's start", func(t *testing.T) {
+		t.Parallel()
+		em := &deltaRecorder{}
+		r := newUnreadTickRig(t, em, 0)
+		r.pass(100)
+		rerun := &deltaRecorder{}
+		r.mgr = newTestManager(r.db, r.cfg, rerun, nil)
+		r.mgr.plcs[rigPLC] = &ManagedPLC{Name: rigPLC, Status: "Connected", Values: map[string]TagValue{}}
+		r.pass(100)
+		r.pass(101)
+		if got := rerun.catchUps; len(got) != 2 || got[0] != "start" || got[1] != "" {
+			t.Errorf("the next run's counted reads: %q, want start (its first read, unchanged), then none", got)
+		}
+	})
 }

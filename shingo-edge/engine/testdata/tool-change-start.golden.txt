@@ -1,0 +1,351 @@
+# The tool change's full actions, as START plans and orders them (TestToolChange_TheFullActionAtStart):
+# per case, each action's node, situation, log tag, next state, clears-at-start and follow-ons, then
+# its supply and evac order specs as JSON; or the refusal.
+
+== consume/single_robot/replaced
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/single_robot/carried-over
+LINE evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"OSTG_L_LINE"},{"action":"wait","node":"OSTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/single_robot/dropped
+LINE drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+
+== consume/single_robot/added
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE2 add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"pickup","node":"SRC_PART-E"},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+
+== consume/single_robot/held-at-source
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/single_robot/spare-carried-out
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"ISTG_L_LINE","payload_code":"PART-L"},{"action":"dropoff","node":"SRC_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/two_robot/replaced
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/two_robot/carried-over
+LINE evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"OSTG_L_LINE"},{"action":"wait","node":"OSTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/two_robot/dropped
+LINE drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+
+== consume/two_robot/added
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE2 add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"pickup","node":"SRC_PART-E"},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+
+== consume/two_robot/held-at-source
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/two_robot/spare-carried-out
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"ISTG_L_LINE","payload_code":"PART-L"},{"action":"dropoff","node":"SRC_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/two_robot_press_index/replaced
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/two_robot_press_index/carried-over
+LINE evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"OSTG_L_LINE"},{"action":"wait","node":"OSTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"OSTG_L_LINE"},{"action":"wait","node":"OSTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/two_robot_press_index/dropped
+LINE drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+LINE_B drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+
+== consume/two_robot_press_index/added
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE2 add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"pickup","node":"SRC_PART-E"},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+LINE2_B add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2_B","ProcessNode":"LINE2_B","Steps":[{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E"},{"action":"dropoff","node":"LINE2_B"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+
+== consume/two_robot_press_index/held-at-source
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/two_robot_press_index/spare-carried-out
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"ISTG_L_LINE","payload_code":"PART-L"},{"action":"dropoff","node":"SRC_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/sequential/replaced
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE_B","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/sequential/carried-over
+LINE evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"OSTG_L_LINE"},{"action":"wait","node":"OSTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"OSTG_L_LINE_B"},{"action":"wait","node":"OSTG_L_LINE_B","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE_B"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/sequential/dropped
+LINE drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+LINE_B drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+
+== consume/sequential/added
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE2 add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"pickup","node":"SRC_PART-E"},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+LINE2_B add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2_B","ProcessNode":"LINE2_B","Steps":[{"action":"pickup","node":"SRC_PART-E"},{"action":"wait","node":"ISTG_E_LINE2_B","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2_B"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE_B","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/sequential/held-at-source
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== consume/sequential/spare-carried-out
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"ISTG_L_LINE","payload_code":"PART-L"},{"action":"dropoff","node":"SRC_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"ISTG_L_LINE_B","payload_code":"PART-L"},{"action":"dropoff","node":"SRC_PART-L"},{"action":"pickup","node":"SRC_PART-E","payload_code":"PART-E"},{"action":"wait","node":"ISTG_L_LINE_B","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/single_robot/replaced
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/single_robot/carried-over
+LINE evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"OSTG_L_LINE"},{"action":"wait","node":"OSTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/single_robot/dropped
+LINE drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+
+== produce/single_robot/added
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE2 add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"pickup","node":"SRC_PART-E","empty":true},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+
+== produce/single_robot/held-at-source
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/single_robot/spare-carried-out
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"ISTG_L_LINE","empty":true,"payload_code":"PART-L"},{"action":"dropoff","node":"SRC_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/two_robot/replaced
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/two_robot/carried-over
+LINE evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"OSTG_L_LINE"},{"action":"wait","node":"OSTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/two_robot/dropped
+LINE drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+
+== produce/two_robot/added
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE2 add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"pickup","node":"SRC_PART-E","empty":true},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+
+== produce/two_robot/held-at-source
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/two_robot/spare-carried-out
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"ISTG_L_LINE","empty":true,"payload_code":"PART-L"},{"action":"dropoff","node":"SRC_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/two_robot_press_index/replaced
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/two_robot_press_index/carried-over
+LINE evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"OSTG_L_LINE"},{"action":"wait","node":"OSTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"OSTG_L_LINE"},{"action":"wait","node":"OSTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/two_robot_press_index/dropped
+LINE drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+LINE_B drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+
+== produce/two_robot_press_index/added
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE2 add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"pickup","node":"SRC_PART-E","empty":true},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+LINE2_B add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2_B","ProcessNode":"LINE2_B","Steps":[{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true},{"action":"dropoff","node":"LINE2_B"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+
+== produce/two_robot_press_index/held-at-source
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/two_robot_press_index/spare-carried-out
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"ISTG_L_LINE","empty":true,"payload_code":"PART-L"},{"action":"dropoff","node":"SRC_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/sequential/replaced
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE","empty":true},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE_B","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/sequential/carried-over
+LINE evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"OSTG_L_LINE"},{"action":"wait","node":"OSTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=carryover_outbound_staging next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"OSTG_L_LINE_B"},{"action":"wait","node":"OSTG_L_LINE_B","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"OSTG_L_LINE_B"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/sequential/dropped
+LINE drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+LINE_B drop log=drop next=empty_requested clears-at-start
+  supply -
+  evac   {"Complex":{"DeliveryNode":"","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"}],"AutoConfirm":false,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+
+== produce/sequential/added
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE","empty":true},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE2 add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2","ProcessNode":"LINE2","Steps":[{"action":"pickup","node":"SRC_PART-E","empty":true},{"action":"wait","node":"ISTG_E_LINE2","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+LINE2_B add log=add next=staging_requested
+  supply {"Complex":{"DeliveryNode":"LINE2_B","ProcessNode":"LINE2_B","Steps":[{"action":"pickup","node":"SRC_PART-E","empty":true},{"action":"wait","node":"ISTG_E_LINE2_B","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE2_B"}],"AutoConfirm":true,"PayloadCode":"PART-E","CurtainWaits":false},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_E_LINE_B","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/sequential/held-at-source
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE","empty":true},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"wait","node":"SRC_PART-E","wait_kind":"station","purpose":"tooling_done"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -
+
+== produce/sequential/spare-carried-out
+LINE evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE","ProcessNode":"LINE","Steps":[{"action":"pickup","node":"LINE","empty":true},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"ISTG_L_LINE","empty":true,"payload_code":"PART-L"},{"action":"dropoff","node":"SRC_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_L_LINE","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE"}],"AutoConfirm":true,"PayloadCode":"","CurtainWaits":true},"Retrieve":null}
+  evac   -
+LINE_B evacuate log=evacuate_staged_position next=staging_requested clears-at-start
+  supply {"Complex":{"DeliveryNode":"LINE_B","ProcessNode":"LINE_B","Steps":[{"action":"pickup","node":"LINE_B"},{"action":"dropoff","node":"DST_PART-L"},{"action":"pickup","node":"ISTG_L_LINE_B","empty":true,"payload_code":"PART-L"},{"action":"dropoff","node":"SRC_PART-L"},{"action":"pickup","node":"SRC_PART-E","empty":true,"payload_code":"PART-E"},{"action":"wait","node":"ISTG_L_LINE_B","wait_kind":"station","purpose":"tooling_done"},{"action":"dropoff","node":"LINE_B"}],"AutoConfirm":true,"PayloadCode":"PART-L","CurtainWaits":true},"Retrieve":null}
+  evac   -

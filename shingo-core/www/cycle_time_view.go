@@ -198,8 +198,8 @@ func BuildCycleRow(s domain.CycleStats, c config.DisplayConfig) CycleRow {
 	if s.FlushBound {
 		row.SortGroup = cycleGroupUnreadable
 		row.FlushNote = fmt.Sprintf(
-			"median at or below the %s Edge delta flush — this row is measuring the transport, "+
-				"not the cell", FormatDuration(c.CycleFlushInterval))
+			"median at or below the %s Edge delta flush — on the old stream this row is "+
+				"measuring the transport, not the cell", FormatDuration(c.CycleFlushInterval))
 	}
 	if s.Underpowered {
 		row.SampleNote = fmt.Sprintf("fewer than %s cycles", FormatCount(c.CycleMinSamples))

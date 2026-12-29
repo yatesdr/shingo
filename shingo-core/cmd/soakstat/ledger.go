@@ -42,9 +42,7 @@ package main
 //   dig_lock_at_rest   the orders.DigLocksAtRestSQL predicate: pre-dispatch,
 //                      top-level, dig_lock > 0
 //   dig_lock_tags      the reserved_by tag of each confirmed dig-lock mouth row
-//                      (lanelock: the dig holds its lane; dighandoff: a closed
-//                      dig handed its lane to the parent), so a dig-lock hit
-//                      says which it is
+//                      (orders.DigLockTags: lanelock, the dig holds its lane)
 //   no_shuffle_slot    queue_cause is dispatch.CauseNoShuffleSlot
 // rec "slot": one per storage slot, a child of a LANE node with a parent.
 //   group, lane, node, depth

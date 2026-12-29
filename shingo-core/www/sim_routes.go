@@ -13,6 +13,7 @@ import (
 
 	"shingo/protocol/clock"
 	"shingocore/fleet/simulator"
+	"shingocore/simrig"
 )
 
 // registerSimRoutes adds the dev-only sim control endpoints (the live speed
@@ -31,6 +32,12 @@ func (h *Handlers) registerSimRoutes(r chi.Router) {
 	r.Post("/sim/robot/deck", h.apiSimRobotDeck)
 	r.Post("/sim/cancel-fails", h.apiSimCancelFails)
 	r.Post("/sim/create-fails", h.apiSimCreateFails)
+
+	// The page rig (shingocore/simrig): fail one station's log page in its
+	// own transaction. A JSON body, as the Edge's rigs take theirs.
+	r.Get("/sim/rig/log-page", h.apiSimPageRigs)
+	r.Post("/sim/rig/log-page", h.apiSimPageRigArm)
+	r.Delete("/sim/rig/log-page", h.apiSimPageRigDisarm)
 }
 
 // simFleetControl is the slice of the simulator backend the injection routes
@@ -235,4 +242,31 @@ func (h *Handlers) apiSimSetSpeed(w http.ResponseWriter, r *http.Request) {
 		"requested_speed": sc.RequestedSpeed(),
 		"max_speed":       sc.MaxSpeed(),
 	})
+}
+
+// apiSimPageRigs lists the page rigs armed since the last disarm.
+func (h *Handlers) apiSimPageRigs(w http.ResponseWriter, r *http.Request) {
+	writeSimJSON(w, map[string]any{"rigs": simrig.Pages.Status()})
+}
+
+// apiSimPageRigArm arms a page rig from a simrig.PageSpec body ({station,
+// nth|first, count}); one it could not fire as named is a 400.
+func (h *Handlers) apiSimPageRigArm(w http.ResponseWriter, r *http.Request) {
+	var spec simrig.PageSpec
+	if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
+		http.Error(w, "want {station, nth or first, count}: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	st, err := simrig.Pages.Arm(spec)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeSimJSON(w, st)
+}
+
+// apiSimPageRigDisarm disarms every page rig and lists them as they stood;
+// the rig logs each that did not fire as often as armed.
+func (h *Handlers) apiSimPageRigDisarm(w http.ResponseWriter, r *http.Request) {
+	writeSimJSON(w, map[string]any{"rigs": simrig.Pages.Disarm()})
 }

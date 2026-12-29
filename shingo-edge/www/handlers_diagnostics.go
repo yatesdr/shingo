@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingoedge/logship"
 )
 
 func (h *Handlers) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
@@ -26,6 +27,7 @@ func (h *Handlers) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 		"ReconAnomalies": reconAnomalies,
 		"Deadletters":    deadletters,
 		"CoreLink":       h.diagnosticsCoreLink(),
+		"StationLog":     h.diagnosticsStationLog(),
 		"BuildVersion":   h.buildVersion,
 		"BuildCommit":    h.buildCommit,
 	}
@@ -33,6 +35,39 @@ func (h *Handlers) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 		data["Frozen"] = f.Frozen()
 	}
 	h.renderTemplate(w, r, "diagnostics.html", data)
+}
+
+// stationLogView is the Diagnostics page's station log card: the shipper's
+// state as a chip and its words for a person (logship.Status.Says, which
+// opens "counts are not reaching Core" in every state where none does), the
+// era the Edge writes in, the row Core holds it through, and how far behind.
+type stationLogView struct {
+	logship.Status
+	Chip, Label string
+}
+
+// diagnosticsStationLog builds the card, or nil when the engine has no
+// station log shipper.
+// PIN: TestDiagnostics_ShowsTheStationLog
+func (h *Handlers) diagnosticsStationLog() *stationLogView {
+	l, ok := h.orchestration.(stationLogReporter)
+	if !ok {
+		return nil
+	}
+	st, ok := l.StationLogStatus()
+	if !ok {
+		return nil
+	}
+	v := &stationLogView{Status: st}
+	switch st.State {
+	case logship.StateShipping:
+		v.Chip, v.Label = "chip-ok", "Reaching Core"
+	case logship.StateStarting:
+		v.Chip, v.Label = "chip-muted", "Starting"
+	default:
+		v.Chip, v.Label = "chip-err", "Not reaching Core"
+	}
+	return v
 }
 
 func (h *Handlers) apiReplayOutbox(w http.ResponseWriter, r *http.Request) {

@@ -24,10 +24,10 @@ import (
 // endStateUIDColumns is every table.column that holds a station uid.
 var endStateUIDColumns = []string{
 	"bin_loaders.station_uid",
-	"bin_uop_delta_daily.station_uid",
+	"bin_placements.from_station_uid",
+	"bin_placements.to_station_uid",
 	"bin_uop_exception.station_uid",
 	"bin_uop_ledger.station_uid",
-	"cell_part_events.station_uid",
 	"demand_origins.station_uid",
 	"demand_registry.station_uid",
 	"edge_cells.station_uid",
@@ -42,6 +42,14 @@ var endStateUIDColumns = []string{
 	"orders.station_uid",
 	"plant_claims_reports.station_uid",
 	"process_styles.station_uid",
+	"station_log.station_uid",
+	"station_log_applied.station_uid",
+	"station_log_eras.station_uid",
+	"station_log_exceptions.station_uid",
+	"station_log_verdicts.station_uid",
+	"station_log_corrections.station_uid",
+	"station_log_first_since_close.station_uid",
+	"bin_declarations.station_uid",
 }
 
 // stationNamesAllowed are the column names that say station and hold no uid.

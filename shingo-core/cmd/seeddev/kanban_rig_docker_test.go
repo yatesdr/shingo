@@ -51,13 +51,17 @@ const (
 	// The settled counts on the plant the runs use, after the loop has gone round. TestKanbanCost_*
 	// assert the like in engine on the cost rig's shape.
 	rigKeeperTickSteady = 3
-	rigSnapshotBuild    = 9
+	rigSnapshotBuild    = 10
 	rigIntakeDoor       = 8
 	rigParkedArm        = 8
 	// rigClearStatements is the CLEAR door's statement count on this plant.
 	// The clear's transaction also releases the bin hold (UnlockHoldTx, the
-	// emptied cart must not sit unsourced), one UPDATE: was 22.
-	rigClearStatements = 23
+	// emptied cart must not sit unsourced), one UPDATE: was 22. And it records
+	// the count it declares (bin_declarations, where stationlog.Fold starts),
+	// one statement: was 23. And it reads the stations that count anchors at
+	// before the cart (audit.LockAnchorsTx), one statement where no station
+	// claims the window: was 24.
+	rigClearStatements = 25
 )
 
 // rigSide is one side of the two-off press: a claim's front and back, and its part.

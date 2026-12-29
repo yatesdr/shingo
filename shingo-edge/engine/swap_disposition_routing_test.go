@@ -11,6 +11,26 @@ import (
 	"shingoedge/store/processes"
 )
 
+// classifySwapLegsBySteps reads a resolved pair's two legs and asks
+// classifyLegs, as ReleaseStagedOrders does with legs it has already read,
+// returning the pair with the supply and evac in their places. ok false is
+// classifyLegs' keep-the-positional-labels answer.
+func (e *Engine) classifySwapLegsBySteps(processNode string, posEvacID, posSupplyID int64) (evacID, supplyID int64, ok bool) {
+	if processNode == "" {
+		return 0, 0, false
+	}
+	a, aErr := e.db.GetOrder(posEvacID)
+	b, bErr := e.db.GetOrder(posSupplyID)
+	inverted, ok := e.classifyLegs(processNode, posEvacID, posSupplyID, a, b, aErr, bErr)
+	switch {
+	case !ok:
+		return 0, 0, false
+	case inverted:
+		return posSupplyID, posEvacID, true
+	}
+	return posEvacID, posSupplyID, true
+}
+
 // TestReleaseStagedOrders_FullDispositionGoesToTheEvacLeg: the release
 // disposition (it sets remaining_uop, so it decides whose manifest Core clears)
 // goes to the leg that takes the bin off the press:

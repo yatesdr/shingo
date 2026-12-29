@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 )
 
 // The level keeper, end to end against a real database.
@@ -260,6 +262,68 @@ func TestKanbanKeeper_IgnoresPlainGroups(t *testing.T) {
 	}
 }
 
+// switchGroup sets a group's own switch, the group pop-up's In use, with the
+// node save the pop-up's settings door uses.
+func switchGroup(t *testing.T, db *store.DB, groupID int64, inUse bool) {
+	t.Helper()
+	g, err := db.GetNode(groupID)
+	testutil.MustNoErr(t, err, "read the group")
+	g.Enabled = inUse
+	testutil.MustNoErr(t, db.UpdateNode(g), "switch the group")
+}
+
+// TestKanbanKeeper_AGroupNotInUseAsksAndMovesNothing: a kanban whose group is
+// switched off gets no keeper ask (no line, no episode, no order) and no
+// surplus move; switched back on, the same tick asks and moves. The keeper
+// reads the group's own switch (the picture's Live).
+func TestKanbanKeeper_AGroupNotInUseAsksAndMovesNothing(t *testing.T) {
+	t.Parallel()
+	t.Run("asks", func(t *testing.T) {
+		t.Parallel()
+		db := testdb.Open(t)
+		eng := newTestEngine(t, db, simulator.New())
+		grp, btID := mntFixture(t, db, "MNT-OFF", 4, "MNT-OFF-45", 2)
+		mntOutsideEmpty(t, db, btID, "MNT-OFF-MARKET")
+		mntOutsideEmpty(t, db, btID, "MNT-OFF-MARKET2")
+		switchGroup(t, db, grp, false)
+
+		m := eng.KanbanKeeper()
+		m.Tick()
+		var asks int
+		testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM orders`).Scan(&asks), "count orders")
+		open, err := db.ListOpenEpisodesOfKind(protocol.EpisodeKindKanban)
+		testutil.MustNoErr(t, err, "list open")
+		if len(m.Snapshot()) != 0 || asks != 0 || len(open) != 0 {
+			t.Errorf("switched off: %d lines, %d orders, %d open episodes; want none", len(m.Snapshot()), asks, len(open))
+		}
+
+		switchGroup(t, db, grp, true)
+		m.Tick()
+		if st := mntState(t, m, "MNT-OFF", "MNT-OFF-45"); st.Created != 2 {
+			t.Errorf("switched on: created %d, want 2 (one ask per free typed slot)", st.Created)
+		}
+	})
+	t.Run("moves", func(t *testing.T) {
+		t.Parallel()
+		r := newSurplusRig(t, 2)
+		r.level(t, r.k, r.small, 1)
+		over1 := r.stand(t, r.small)
+		r.stand(t, r.small)
+		r.level(t, r.k, r.totes, 1)
+		switchGroup(t, r.db, r.k.ID, false)
+
+		r.tick(t)
+		if got := r.moves(t); len(got) != 0 {
+			t.Fatalf("switched off: %d carts moved, want none", len(got))
+		}
+		switchGroup(t, r.db, r.k.ID, true)
+		r.tick(t)
+		if got := r.moves(t); len(got) != 1 || surplusCart(t, got[0]) != over1 {
+			t.Errorf("switched on: moves %+v, want the oldest resident %d", got, over1)
+		}
+	})
+}
+
 // RESTART: the keeper holds no in-memory episode state, so a fresh KanbanKeeper
 // over the same database must reach the identical conclusion and create nothing
 // new. This is the whole restart-duplication class, tested by construction.
@@ -360,5 +424,148 @@ func TestKanbanKeeper_AsksNothingOfARemovedStation(t *testing.T) {
 	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM orders WHERE station_uid = $1`, gone).Scan(&asked), "orders")
 	if asked != 0 {
 		t.Errorf("the keeper made %d asks addressed to the removed station, want none", asked)
+	}
+}
+
+// TestKanbanKeeper_OneLaneKanbanAsksNoTopUpWhileAPullHoldsTheLane: today, on a
+// one-lane kanban, the keeper asks no top-up while an empty pull is sent for the
+// front cart (HeldBy "no available slot"), though the two front slots are free and
+// an empty stands outside; after the lift it asks one, into the slot the cart
+// left. Two checks hold it: the pull's dig-mode hold hides the lane
+// (GroupSlotState.ChildrenUnlocked) and the burial guard refuses a slot in front
+// of the claimed cart (GroupSlotState.StoreSlot). A top-up sent to wait at a
+// spot during a pull flips this; an outbound pull hold alone leaves it green.
+// MUTATION (verified): skip both checks: the keeper asks while the pull holds
+// the lane. Either alone leaves this green.
+func TestKanbanKeeper_OneLaneKanbanAsksNoTopUpWhileAPullHoldsTheLane(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	sim := simulator.New()
+	eng := newTestEngine(t, db, sim)
+	grp, _, slots := oneLaneGroup(t, db, "KTU", 4)
+	var btID int64
+	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_types (code) VALUES ('KTU-45x58') RETURNING id`).Scan(&btID), "bin type")
+	testdb.KanbanKeeper(t, db, grp.ID, "test-core")
+	testutil.MustNoErr(t, db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: grp.ID, BinTypeID: btID, Want: 3}), "level")
+	landAt(t, db, btID, slots[2].ID, "KTU-C3")
+	landAt(t, db, btID, slots[3].ID, "KTU-C4")
+	line := &nodes.Node{Name: "KTU-LINE", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(line), "line")
+	asks := func() []*orders.Order {
+		t.Helper()
+		var out []*orders.Order
+		rows, err := db.Query(`SELECT edge_uuid FROM orders WHERE edge_uuid LIKE 'core-mnt-%' ORDER BY id`)
+		testutil.MustNoErr(t, err, "list asks")
+		defer rows.Close()
+		var uuids []string
+		for rows.Next() {
+			var u string
+			testutil.MustNoErr(t, rows.Scan(&u), "scan ask")
+			uuids = append(uuids, u)
+		}
+		for _, u := range uuids {
+			out = append(out, testdb.RequireOrder(t, db, u))
+		}
+		return out
+	}
+
+	m := eng.KanbanKeeper()
+	pullEmpty(eng, "ktu-pull", grp.Name, line.Name)
+	pull := testdb.RequireOrder(t, db, "ktu-pull")
+	if pull.VendorOrderID == "" || pull.SourceNode != slots[2].Name {
+		t.Fatalf("setup: the pull was not sent for the front cart (vendor %q, source %q, cause %q)",
+			pull.VendorOrderID, pull.SourceNode, pull.QueueCause)
+	}
+	// The outside empty arrives after the pull is sent, so the tick below is the
+	// first that could ask.
+	mntOutsideEmpty(t, db, btID, "KTU-MARKET")
+
+	m.Tick()
+	st := mntState(t, m, "KTU-GRP", "KTU-45x58")
+	if got := asks(); len(got) != 0 || st.Created != 0 {
+		t.Fatalf("the keeper asked %d top-up(s) while the pull holds the lane (created %d), want none "+
+			"today: if a top-up is now sent to wait at the waiting spot during a pull, invert this pin",
+			len(got), st.Created)
+	}
+	if st.Gap < 1 || !strings.Contains(st.HeldBy, "no available slot") {
+		t.Fatalf("gap %d, held by %q; want a gap held by the slot plan (\"no available slot\"): "+
+			"otherwise the no-ask above is not the lane's", st.Gap, st.HeldBy)
+	}
+
+	liftFrontCart(t, sim, pull)
+	m.Tick()
+	got := asks()
+	if len(got) != 1 || got[0].DeliveryNode != slots[2].Name {
+		var at []string
+		for _, o := range got {
+			at = append(at, o.DeliveryNode)
+		}
+		t.Fatalf("after the lift the keeper asked into %v, want one top-up into %s, the slot the cart left",
+			at, slots[2].Name)
+	}
+}
+
+// TestKanbanKeeper_OneLaneKanbanTopsUpOnceEverySentPullHasLifted: two pulls
+// are sent together for the two carts of a one-lane kanban, the second in turn
+// behind the first. The keeper asks no top-up while either cart is still to be
+// lifted, and asks once the last has been. After the first lift the slot it
+// left stands in front of the second pull's cart, which the burial guard keeps
+// (GroupSlotState.StoreSlot); a store would be kept out of the lane at entry
+// too, by the second pull's source hold (admission's source-hold arm).
+// MUTATION (verified): skip the burial guard in GroupSlotState.StoreSlot; the
+// keeper asks a top-up while both carts are still in the lane.
+func TestKanbanKeeper_OneLaneKanbanTopsUpOnceEverySentPullHasLifted(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	sim := simulator.New()
+	eng := newTestEngine(t, db, sim)
+	grp, _, slots := oneLaneGroup(t, db, "KTL", 4)
+	var btID int64
+	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_types (code) VALUES ('KTL-45x58') RETURNING id`).Scan(&btID), "bin type")
+	testdb.KanbanKeeper(t, db, grp.ID, "test-core")
+	testutil.MustNoErr(t, db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: grp.ID, BinTypeID: btID, Want: 3}), "level")
+	landAt(t, db, btID, slots[2].ID, "KTL-C3")
+	landAt(t, db, btID, slots[3].ID, "KTL-C4")
+	asked := func() int {
+		t.Helper()
+		var n int
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM orders WHERE edge_uuid LIKE 'core-mnt-%'`).Scan(&n), "count asks")
+		return n
+	}
+	pulls := make([]*orders.Order, 2)
+	for i := range pulls {
+		line := &nodes.Node{Name: fmt.Sprintf("KTL-LINE-%d", i+1), Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(line), "line")
+		uuid := fmt.Sprintf("ktl-pull-%d", i+1)
+		pullEmpty(eng, uuid, grp.Name, line.Name)
+		pulls[i] = testdb.RequireOrder(t, db, uuid)
+		if pulls[i].VendorOrderID == "" || pulls[i].SourceNode != slots[2+i].Name {
+			t.Fatalf("setup: pull %d was not sent for the cart at %s (vendor %q, source %q, cause %q)",
+				i+1, slots[2+i].Name, pulls[i].VendorOrderID, pulls[i].SourceNode, pulls[i].QueueCause)
+		}
+	}
+	mntOutsideEmpty(t, db, btID, "KTL-MARKET")
+	m := eng.KanbanKeeper()
+
+	m.Tick()
+	if n := asked(); n != 0 {
+		t.Fatalf("the keeper asked %d top-up(s) while both sent pulls' carts are in the lane, want none", n)
+	}
+	liftFrontCart(t, sim, pulls[0])
+	m.Tick()
+	if n := asked(); n != 0 {
+		t.Fatalf("the keeper asked %d top-up(s) after the first lift, want none: the second pull's cart "+
+			"is still to be lifted, and the slot the first left is in front of it", n)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(sim.BlocksForOrder(pulls[1].VendorOrderID)) < 2 && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	liftFrontCart(t, sim, pulls[1])
+	m.Tick()
+	if n := asked(); n < 1 {
+		st := mntState(t, m, "KTL-GRP", "KTL-45x58")
+		t.Fatalf("the keeper asked no top-up once both carts were lifted (gap %d, held by %q), want one",
+			st.Gap, st.HeldBy)
 	}
 }

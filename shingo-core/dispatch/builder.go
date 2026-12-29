@@ -253,13 +253,13 @@ func issue(tx *sql.Tx, need Need, p plan.Plan) (*orders.Order, Taken, error) {
 		return nil, Taken{}, errors.New("issue: the plan is not satisfiable")
 	}
 	if need.Cart != 0 && need.Source == "" && p.Node == nil {
-		return nil, Taken{}, errors.New("issue: an order for a cart names its source or the node the cart stands on")
+		return nil, Taken{}, errors.New("issue: an order for a bin names its source or the node the bin stands on")
 	}
 	if need.QualityHoldBy != "" && need.Cart == 0 {
-		return nil, Taken{}, errors.New("issue: a hold marker needs the cart it marks")
+		return nil, Taken{}, errors.New("issue: a hold marker needs the bin it marks")
 	}
 	if need.Leg != nil && need.Leg.Bin != 0 && need.Cart != 0 {
-		return nil, Taken{}, errors.New("issue: a leg holds its bin by its parent's lane or by its cart, never both")
+		return nil, Taken{}, errors.New("issue: a leg holds its bin by its parent's lane or by naming it, never both")
 	}
 	if need.Window != nil && need.Delivery != "" {
 		return nil, Taken{}, errors.New("issue: a declared window is the delivery; a need names one or the other")

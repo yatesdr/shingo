@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -190,6 +191,73 @@ func TestC2cPin_ACommittedRobotTakesAnUnsentPlansPaper(t *testing.T) {
 	}
 	if len(red) != 0 {
 		t.Fatalf("P4 (b): %v", red)
+	}
+}
+
+// TestHardRelease_ATakeTheHandRefusesNamesTheHolder: the engineer's release of
+// Z, a committed robot at G's spot, runs G's pass, which offers Z S, X's paper.
+// The test holds S's lane lock until the hand waits for it, then sends X and
+// confirms its row on S: the hand finds no paper to take and refuses, nothing
+// sent. The engineer's answer and the audit row name X, the slot's holder.
+func TestHardRelease_ATakeTheHandRefusesNamesTheHolder(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	sd := testdb.SetupStandardData(t, db)
+	d, backend := newTestDispatcherWithResolver(t, db)
+	g, s := c2cOneFreeSlotGroup(t, db, "HRTAKE", sd.Payload.Code)
+	x := c2cPaperHolder(t, db, "hrtake-x", sd.Payload.Code, 100, g, s)
+	press, press2 := lineNode(t, db, "HRTAKE-PRESS"), lineNode(t, db, "HRTAKE-PRESS2")
+	elsewhere := lineNode(t, db, "HRTAKE-EMPTYSRC")
+	testdb.CreateBinAtNode(t, db, "", elsewhere.ID, "HRTAKE-EMPTY")
+	z := c2cAtSpot(t, db, "hrtake-z", sd.Payload.Code, 0,
+		c2cSwapPlan(g, press.Name, g.a[0].Name, elsewhere.Name, press2.Name, true))
+
+	lock, err := db.DB.Begin()
+	testutil.MustNoErr(t, err, "begin the lane lock's transaction")
+	defer lock.Rollback()
+	_, err = lock.Exec(`SELECT pg_advisory_xact_lock($1)`, g.laneB.ID)
+	testutil.MustNoErr(t, err, "hold S's lane lock")
+	released := make(chan error, 1)
+	go func() { released <- d.HardReleaseStagedOrder(z.ID, "test-engineer") }()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waits bool
+		testutil.MustNoErr(t, db.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE locktype = 'advisory' AND NOT granted AND objid::bigint = $1)`, g.laneB.ID).Scan(&waits),
+			"read the lane lock's waiters")
+		if waits {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fixture: the hard release never waited for lane %s's lock in 20 s", g.laneB.Name)
+		}
+	}
+	// X is sent and its own release makes its row on S armor, as the race does.
+	_, err = lock.Exec(`UPDATE orders SET status = $2, vendor_order_id = 'sg-hrtake-x' WHERE id = $1`,
+		x.ID, string(protocol.StatusDispatched))
+	testutil.MustNoErr(t, err, "send X")
+	testutil.MustNoErr(t, store.ConfirmSlotClaimTx(lock, s.ID, x.ID, nil), "X's row on S becomes armor")
+	testutil.MustNoErr(t, lock.Commit(), "let the hand go")
+	err = <-released
+
+	after, rErr := db.GetOrder(z.ID)
+	testutil.MustNoErr(t, rErr, "reload Z")
+	if err == nil || !strings.Contains(err.Error(), "release hand") || !IsGateStaged(after) {
+		t.Fatalf("fixture: want the release hand on %s refused with Z still at its mark; err %v, gate-staged=%v",
+			s.Name, err, IsGateStaged(after))
+	}
+	held := fmt.Sprintf("held by order %d", x.ID)
+	var red []string
+	if !strings.Contains(err.Error(), held) {
+		red = append(red, fmt.Sprintf("the refusal %q does not say %q", err, held))
+	}
+	if row := hardReleaseRow(t, db, z.ID); !strings.Contains(row, held) {
+		red = append(red, fmt.Sprintf("the audit row %q does not say %q", row, held))
+	}
+	if n := len(backend.ReleaseCalls()); n != 0 {
+		red = append(red, fmt.Sprintf("%d appends went to the fleet", n))
+	}
+	if len(red) != 0 {
+		t.Fatalf("a refused engineer's release at a slot order %d holds: %s", x.ID, strings.Join(red, "; "))
 	}
 }
 

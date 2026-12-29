@@ -12,7 +12,7 @@ import (
 // TestCatid4x2_S7_Restart: a mixed cell (both counting paths) holding an
 // unmapped part's draws restarts mid-run, then mid-changeover after the
 // program has changed to ALT's part with a position's legs held back. Nothing
-// is counted twice at either counter; the holds come back as they were; the
+// is counted twice at either counter; the shares come back as they were; the
 // monitor's first read after the restart is the part already standing, so
 // the counted-part force does not fire on it (it waits for the press to
 // change again) while the gate is red; once the held legs land, the gated
@@ -21,19 +21,19 @@ func TestCatid4x2_S7_Restart(t *testing.T) {
 	t.Parallel()
 	c := newW6Cell(t, w6Opts{station: []int{0, 1, 3}, window: w6ShortWindow, migrate: true})
 	c.cycle(10)
-	c.force(1003) // a spell on a part no style pins: its draws are held
+	c.force(1003) // a spell on a part no style pins: its draws are left on no cart
 	c.cycle(3)
 	c.force(catRUN)
 	c.cycle(4)
-	held := c.shares()
-	if held.open == 0 {
-		t.Fatalf("the unmapped spell held nothing: %+v", held.rows)
+	held := c.shareLines()
+	if len(held) == 0 {
+		t.Fatal("the unmapped spell left nothing on no cart: no draw row with a share")
 	}
 
 	c.restart("mid-run")
 	c.cycle(6)
 	c.ledger("S7 after the restart mid-run", false)
-	c.sameHolds("S7 after the restart mid-run", held)
+	c.sameShares("S7 after the restart mid-run", held)
 
 	after := c.startChangeover(c.alt)
 	c.change(catALT)
@@ -66,23 +66,24 @@ func TestCatid4x2_S7_Restart(t *testing.T) {
 	}
 	c.cycle(4)
 	l := c.ledger("S7", false)
-	c.sameHolds("S7", held)
+	c.sameShares("S7", held)
 	c.wantRecord("S7", l, run, c.counted()-run)
 	c.confirmedAll("S7")
 	c.line("S7", l)
 }
 
-// sameHolds fails unless the ledger's held and off-plan shares are as they were.
-func (c *w6Cell) sameHolds(label string, was w6Holds) {
+// sameShares fails unless the draw rows with a share, the wrong part or
+// off-plan, are the rows they were: none gone, none written again.
+func (c *w6Cell) sameShares(label string, was []w6Line) {
 	c.t.Helper()
-	now := c.shares()
-	if len(now.rows) != len(was.rows) || now.open != was.open {
-		c.t.Fatalf("%s: holds %+v, want them as they were: %+v", label, now.rows, was.rows)
+	now := c.shareLines()
+	if len(now) != len(was) {
+		c.t.Fatalf("%s: shares %+v, want them as they were: %+v", label, now, was)
 	}
-	for i := range now.rows {
-		a, b := now.rows[i], was.rows[i]
-		if a.ID != b.ID || a.Qty != b.Qty || (a.ResolvedAt == nil) != (b.ResolvedAt == nil) {
-			c.t.Fatalf("%s: hold %+v, was %+v", label, a, b)
+	for i := range now {
+		a, b := now[i], was[i]
+		if a.era != b.era || a.id != b.id || a.ledger != b.ledger {
+			c.t.Fatalf("%s: share %+v, was %+v", label, a, b)
 		}
 	}
 }

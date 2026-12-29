@@ -41,7 +41,9 @@ type Store interface {
 	GetNodeTypeByCode(code string) (*nodes.NodeType, error)
 	GetNodeByName(name string) (*nodes.Node, error)
 	CreateNode(n *nodes.Node) error
-	UpdateNode(n *nodes.Node) error
+	// SetNodeZone writes a node's zone alone: never the row read earlier, whose
+	// parent and depth a layout write may have changed since.
+	SetNodeZone(id int64, zone string) error
 	ListNodes() ([]*nodes.Node, error)
 	DeleteNode(id int64) error
 }
@@ -204,7 +206,7 @@ func SyncFleetNodes(db Store, log LogFn, onChange NodeChangeFn, locationSet map[
 			// Node exists — update zone if needed
 			if existing.Zone != areaName && areaName != "" {
 				existing.Zone = areaName
-				if err := db.UpdateNode(existing); err != nil {
+				if err := db.SetNodeZone(existing.ID, areaName); err != nil {
 					log("scenesync: update node %s zone: %v", instanceName, err)
 				}
 			}
@@ -280,7 +282,7 @@ func UpdateNodeZones(db Store, log LogFn, onChange NodeChangeFn, locationSet map
 			continue
 		}
 		n.Zone = zone
-		if err := db.UpdateNode(n); err != nil {
+		if err := db.SetNodeZone(n.ID, zone); err != nil {
 			log("scenesync: update node %s zone: %v", n.Name, err)
 		}
 		if onChange != nil {

@@ -86,3 +86,57 @@ func TestClassifyLinesideReport_EpochZeroNeverFlushedIsUndecided(t *testing.T) {
 		t.Errorf("epoch 5 at 0/0: divs %+v, want one count divergence (a fresh generation is compared)", divs)
 	}
 }
+
+// A row that states its count at the Edge's log head (LogEra, LogID) is judged
+// on the count only when Core's applied row for the station is that row.
+// Behind it, ahead of it or in another era, the count key is undecided whether
+// or not the counts agree, so an open episode is neither closed nor re-opened
+// on a comparison nobody made; Core catching up makes it judged. FlushedSeq is
+// not read at the head. A row with no head keeps the FlushedSeq rule however
+// far Core has applied the log.
+func TestClassifyLinesideReport_ACountAtTheLogHeadIsJudgedAtCoresAppliedRow(t *testing.T) {
+	t.Parallel()
+	bin := int64(7)
+	const key = "count|ALN_1|PART-A|7"
+	e := protocol.LinesideLevelEntry{CoreNodeName: "ALN_1", PayloadCode: "PART-A", BinCount: 1, BinUOP: 90,
+		BinID: &bin, BinEpoch: 2, FlushedSeq: 11, LogEra: 3, LogID: 40}
+	core := store.LinesideCoreSide{
+		Carriers: []store.LinesideCoreCarrier{{BinID: 7, NodeName: "ALN_1", Payload: "PART-A", Epoch: 2, UOP: 100, AtSeat: true, LastSeq: 11}},
+		Buckets:  map[store.LinesideReportSeat]int{},
+	}
+	judge := func(name string, wantCount, wantUndecided bool) {
+		t.Helper()
+		divs, undecided := ClassifyLinesideReport([]protocol.LinesideLevelEntry{e}, core)
+		gotCount := len(divs) == 1 && divs[0].Class == ReportDivergenceCount
+		if gotCount != wantCount || (!wantCount && len(divs) != 0) || undecided[key] != wantUndecided {
+			t.Errorf("%s: divs %+v undecided %v, want count divergence %v, undecided %v",
+				name, divs, undecided, wantCount, wantUndecided)
+		}
+	}
+	for _, c := range []struct {
+		name                     string
+		era, id                  int64
+		coreUOP                  int
+		wantCount, wantUndecided bool
+	}{
+		{"Core has applied nothing", 0, 0, 100, false, true},
+		{"Core behind the head, the counts differ", 3, 39, 100, false, true},
+		{"Core behind the head, the counts agree", 3, 39, 90, false, true},
+		{"Core in an earlier era", 2, 40, 100, false, true},
+		{"Core ahead of the head", 3, 41, 100, false, true},
+		{"Core caught up to the head, the counts differ", 3, 40, 100, true, false},
+		{"Core at the head, the counts agree", 3, 40, 90, false, false},
+	} {
+		core.AppliedEra, core.AppliedID, core.Carriers[0].UOP = c.era, c.id, c.coreUOP
+		judge(c.name, c.wantCount, c.wantUndecided)
+	}
+
+	core.AppliedEra, core.AppliedID, core.Carriers[0].UOP, core.Carriers[0].LastSeq = 3, 40, 100, 10
+	judge("at the head with last_seq short of FlushedSeq", true, false)
+
+	e.LogEra, e.LogID = 0, 0
+	judge("no head, last_seq short of FlushedSeq", false, true)
+	core.Carriers[0].LastSeq = 11
+	core.AppliedEra, core.AppliedID = 0, 0
+	judge("no head, last_seq at FlushedSeq", true, false)
+}

@@ -205,7 +205,7 @@ const seqPair = [
 ];
 const seqBtn = cardFor(seqPair, false, SEQUENTIAL);
 eq(seqBtn.label, 'RELEASE', 'sequential: a staged leg of a linked pair keeps its own RELEASE');
-eq(seqBtn.action, 'release-prompt:/api/orders/621/release', 'and it releases that leg alone');
+eq(seqBtn.action, 'release-prompt:/api/orders/621/release|621', 'and it releases that leg alone');
 
 const SINGLE = { swap_mode: 'single_robot', role: 'consume', payload_code: 'PANEL-A' };
 const relay = [
@@ -214,7 +214,7 @@ const relay = [
 ];
 const relayBtn = cardFor(relay, false, SINGLE);
 eq(relayBtn.label, 'RELEASE', 'single_robot relay: the swap leg keeps its own RELEASE beside its stage leg');
-eq(relayBtn.action, 'release-prompt:/api/orders/632/release', 'and it releases the swap leg');
+eq(relayBtn.action, 'release-prompt:/api/orders/632/release|632', 'and it releases the swap leg');
 
 console.log('operator-modal pairWaitingLabel: ' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed === 0 ? 0 : 1);

@@ -115,7 +115,7 @@ var updateCountWireGolden = flag.Bool("update-count-wire-golden", false,
 // PIN: TestCountMessages_Golden
 var countMessages = []any{
 	OrderRequest{}, OrderDelivered{}, ComplexOrderRequest{}, UOPDisposition{}, OrderRelease{},
-	ReleaseFence{}, OrderIngestRequest{}, IngestManifestItem{}, CatalogPayloadInfo{}, BinUOPDelta{},
+	ReleaseFence{}, OrderIngestRequest{}, IngestManifestItem{}, CatalogPayloadInfo{},
 	LinesideBucketLevel{}, UOPAdjustment{}, PlantClaim{}, ContainmentBin{}, NodeBinsRow{}, NodeBinInfo{},
 	BinLoadItem{}, BinLoadRequest{}, BinLoadResponse{}, BinCountRequest{}, BinCountResponse{},
 	BinClearResponse{}, HeldPartial{}, PartCreateRequest{}, HoldDropped{}, LinesideLevelEntry{},

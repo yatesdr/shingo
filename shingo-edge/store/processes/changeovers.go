@@ -408,8 +408,8 @@ func FindChangeoverNodeTaskByOrderID(db *sql.DB, orderID int64) (*NodeTask, doma
 // (OldMaterialReleaseOrderID) is orderID, or sql.ErrNoRows, the usual answer
 // for an order that is no task's evac. Unlike FindChangeoverNodeTaskByOrderID
 // it does not match the supply leg, so a supply leg's pickup is not read as
-// its node's evac (engine advanceEvacDropOnPickup, the release snapshot's
-// ChangeoverEvac).
+// its node's evac (engine advanceEvacDropOnPickup, and the release loader's
+// drop decision, release.Leg.Drop).
 func GetChangeoverNodeTaskByEvacOrderID(db *sql.DB, orderID int64) (*NodeTask, error) {
 	t, err := scanNodeTask(db.QueryRow(`SELECT t.id, t.process_changeover_id, t.process_node_id,
 		t.from_claim_id, t.to_claim_id, t.situation, t.state,

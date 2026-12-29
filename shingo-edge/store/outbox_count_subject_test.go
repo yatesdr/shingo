@@ -38,21 +38,20 @@ func outboxRowExists(t *testing.T, db *DB, id int64) bool {
 }
 
 // TestPurgeKeepsAnUndeliveredCountRow pins that the purge keeps an undelivered
-// bin_uop_delta or lineside_bucket_level row, whatever its age or retries: it is
-// the only record of counts Core has not received. The fixture rows are
-// exhausted and past the dead-letter retention (messaging.PurgeOld says how a
-// count row comes to be exhausted).
+// lineside_bucket_level row, whatever its age or retries: it is the only record
+// of a level Core has not received. The fixture row is exhausted and past the
+// dead-letter retention (messaging.PurgeOld says how a count row comes to be
+// exhausted).
 func TestPurgeKeepsAnUndeliveredCountRow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
-	bin := agedOutboxRow(t, db, protocol.SubjectBinUOPDelta, true, false)
 	bucket := agedOutboxRow(t, db, protocol.SubjectLinesideBucketLevel, true, false)
 
 	_, err := db.PurgeOldOutbox(outbox.MessageRetentionPeriod, outbox.DeadLetterRetentionPeriod)
 	testutil.MustNoErr(t, err, "purge")
 
-	if !outboxRowExists(t, db, bin) || !outboxRowExists(t, db, bucket) {
-		t.Errorf("the purge deleted an undelivered count row; its counts are then lost for good")
+	if !outboxRowExists(t, db, bucket) {
+		t.Errorf("the purge deleted an undelivered count row; its level is then lost for good")
 	}
 }
 
@@ -63,7 +62,7 @@ func TestPurgeOld_OtherRowsKeepTheirRetention(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	deadOrder := agedOutboxRow(t, db, protocol.SubjectEdgeHeartbeat, true, false)
-	sentCount := agedOutboxRow(t, db, protocol.SubjectBinUOPDelta, false, true)
+	sentCount := agedOutboxRow(t, db, protocol.SubjectLinesideBucketLevel, false, true)
 	young, err := db.EnqueueOutbox([]byte(`{"n":1}`), protocol.SubjectEdgeHeartbeat)
 	testutil.MustNoErr(t, err, "enqueue young row")
 	testutil.MustNoErr(t, db.MarkOutboxExhausted(young, "test"), "exhaust young row")

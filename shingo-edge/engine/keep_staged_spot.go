@@ -408,7 +408,8 @@ func spotSteps(steps []protocol.ComplexOrderStep, spot string) (drops, lifts boo
 
 // holdsOnSpot reports whether a leg lifts a carrier at the spot and then waits
 // there with it: a tool change taking the kept spare as its incoming bin holds
-// it on the spot until Tooling done (applyToolingChangeover). The spot reads
+// it on the spot until Tooling done (toolChangeTrip.bringAndHold where it
+// clears the position, holdSpareInbound where it adds one). The spot reads
 // empty from the lift on, and the robot still stands on it with the bin.
 func holdsOnSpot(steps []protocol.ComplexOrderStep, spot string) bool {
 	lifted := false

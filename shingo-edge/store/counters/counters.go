@@ -1,72 +1,35 @@
 // Package counters holds the Edge's PLC-counter rows: reporting points (one
-// PLC tag each), counter_snapshots (one row per poll), hourly_counts (the
-// per-poll deltas by UTC hour) and the station counters (line_counters). The
-// root store keeps one-line delegate methods on *store.DB.
+// PLC tag each), hourly_counts (the per-poll deltas by UTC hour) and the
+// station counters (line_counters). A counted read's own row is the station
+// log's reading (stationlog.Reading). The root store keeps one-line delegate
+// methods on *store.DB.
 package counters
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
 	"shingo/protocol/clock"
 	"shingoedge/domain"
 	"shingoedge/store/internal/helpers"
+	"shingoedge/store/stationlog"
 )
 
+// DBTX is the database or a transaction: the counted poll writes its point's
+// rows in the count's transaction.
+type DBTX interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
 // HourlyCount and ReportingPoint are the counter-aggregate types, declared in
-// shingoedge/domain. There is no snapshot type: no read scans a whole
-// counter_snapshots row, and the shipper reads its own projection
-// (ShippableTick).
+// shingoedge/domain.
 type (
 	HourlyCount    = domain.HourlyCount
 	ReportingPoint = domain.ReportingPoint
 )
-
-// --- counter snapshots ---
-
-// TickStamp is what the poll knows about a tick at stroke time and the
-// snapshot row keeps for the production tick shipper: the Go clock read just
-// before the INSERT, and the reporting point's process and style. A zero
-// RecordedAt stores NULL (a row the shipper's filter never selects).
-type TickStamp struct {
-	RecordedAt time.Time
-	ProcessID  int64
-	// StyleID is the attributed style (engine attributeTick).
-	StyleID int64
-	// CATID is the PLC's confirmed part at the stroke, "" when none.
-	CATID string
-}
-
-// InsertSnapshot writes one counter_snapshots row, stamp included, in one
-// statement.
-//
-// operator_confirmed is written 1 on every row. Nothing reads it: a jump is
-// counted at the poll like any delta, so there is nothing to confirm. The
-// column stays because SQLite keeps it, and 1 is the value that keeps a
-// previous build honest after a rollback — that build's navbar bell lists
-// `anomaly = 'jump' AND operator_confirmed = 0`, and a Confirm there would
-// release units this build already counted.
-func InsertSnapshot(db *sql.DB, rpID int64, countValue, delta int64, anomaly string, stamp TickStamp) (int64, error) {
-	var anomalyPtr *string
-	if anomaly != "" {
-		anomalyPtr = &anomaly
-	}
-	var recordedMS *int64
-	if !stamp.RecordedAt.IsZero() {
-		ms := stamp.RecordedAt.UnixMilli()
-		recordedMS = &ms
-	}
-	res, err := db.Exec(`INSERT INTO counter_snapshots
-		(reporting_point_id, count_value, delta, anomaly, operator_confirmed, recorded_ms, process_id, style_id, catid)
-		VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-		rpID, countValue, delta, anomalyPtr, recordedMS, stamp.ProcessID, stamp.StyleID, stamp.CATID)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
-}
 
 // --- hourly counts ---
 
@@ -77,27 +40,6 @@ func InsertSnapshot(db *sql.DB, rpID int64, countValue, delta int64, anomaly str
 // holding dates in this shape is hourly_counts_local_legacy, the parked hours
 // from before UTC bucketing, which nothing reads or writes.
 const DateLayout = "2006-01-02"
-
-// LastCountedMs is the unix ms (the row's own clock) of the process's latest
-// counted row, 0 when it has none.
-func LastCountedMs(db *sql.DB, processID int64) (int64, error) {
-	var ms sql.NullInt64
-	err := db.QueryRow(`SELECT recorded_ms FROM counter_snapshots WHERE process_id = ? AND delta > 0
-		ORDER BY id DESC LIMIT 1`, processID).Scan(&ms)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	return ms.Int64, err
-}
-
-// SumDeltaSince sums the strokes the process's reporting points counted with
-// the PLC on catid at or after sinceMs (unix ms, the row's own clock).
-func SumDeltaSince(db *sql.DB, processID int64, catid string, sinceMs int64) (int64, error) {
-	var n int64
-	err := db.QueryRow(`SELECT COALESCE(SUM(delta), 0) FROM counter_snapshots
-		WHERE process_id = ? AND catid = ? AND recorded_ms >= ? AND delta > 0`, processID, catid, sinceMs).Scan(&n)
-	return n, err
-}
 
 // HourBucket is the single definition of which bucket an instant belongs to:
 // the start of its UTC hour, in unix seconds. Writer and reader both go
@@ -125,7 +67,7 @@ func DayBounds(countDate string, loc *time.Location) (int64, int64, error) {
 // UpsertHourly adds delta to the UTC hour bucket, or inserts it if new. Its
 // updated_at is the engine's clock (protocol/clock), as every stamp in this
 // file is.
-func UpsertHourly(db *sql.DB, processID, styleID, bucketStart, delta int64) error {
+func UpsertHourly(db DBTX, processID, styleID, bucketStart, delta int64) error {
 	_, err := db.Exec(
 		`INSERT INTO hourly_counts (process_id, style_id, bucket_start, delta)
 		 VALUES (?, ?, ?, ?)
@@ -285,21 +227,32 @@ func CreateReportingPoint(db *sql.DB, plcName, tagName string, styleID int64) (i
 	return res.LastInsertId()
 }
 
-// UpdateReportingPoint modifies a reporting_point row.
-//
-// A CHANGE OF PLC OR TAG MAKES THE POINT UNREAD (last_poll_at NULL), in the same
-// statement: the new tag's running total is unrelated to the count stored for
-// the old one, so its first read seeds (plc pollReportingPoint) instead of
-// charging the difference. A re-point on the same tag keeps its read. SQLite
-// reads the right-hand side against the row as it was, so the CASE compares the
-// stored names, not the new ones.
+// UpdateReportingPoint modifies a reporting_point row, in one statement. A
+// CHANGE OF PLC OR TAG MAKES THE POINT UNREAD (last_poll_at NULL): the new
+// tag's running total is unrelated to the count stored for the old one, so its
+// first read seeds (plc pollReportingPoint) instead of charging the difference;
+// a re-point on the same tag keeps its read. It also clears the point's newest
+// counted reading (last_counted_era, last_counted_id), as a style of another
+// process does, so its counts answer for no process (stationlog.LastCounted); a
+// style flip on the same process keeps it. SQLite reads the right-hand side
+// against the row as it was, so the CASEs compare the stored names and style,
+// not the new ones.
+// PIN: TestCountedReads_ARepointedPointDoesNotAnswerForItsOldProcess
 func UpdateReportingPoint(db *sql.DB, id int64, plcName, tagName string, styleID int64, enabled bool) error {
 	_, err := db.Exec(`UPDATE reporting_points SET
-		last_poll_at = CASE WHEN plc_name = ? AND tag_name = ? THEN last_poll_at ELSE NULL END,
-		plc_name=?, tag_name=?, style_id=?, enabled=? WHERE id=?`,
-		plcName, tagName, plcName, tagName, styleID, enabled, id)
+		last_poll_at = CASE WHEN plc_name = ?1 AND tag_name = ?2 THEN last_poll_at ELSE NULL END,
+		last_counted_era = CASE WHEN `+keepsCounted+` THEN last_counted_era END,
+		last_counted_id = CASE WHEN `+keepsCounted+` THEN last_counted_id END,
+		plc_name = ?1, tag_name = ?2, style_id = ?3, enabled = ?4 WHERE id = ?5`,
+		plcName, tagName, styleID, enabled, id)
 	return err
 }
+
+// keepsCounted is UpdateReportingPoint's test, against the row as it was, for
+// a point that keeps its newest counted reading: the same PLC (?1) and tag
+// (?2), and a style (?3) of the same process.
+const keepsCounted = `plc_name = ?1 AND tag_name = ?2 AND (SELECT process_id FROM styles WHERE id = ?3)
+		IS (SELECT process_id FROM styles WHERE id = reporting_points.style_id)`
 
 // UpdateReportingPointCounter writes the latest counter value and poll time for
 // a reporting_point while the point still reads the tag the value came from,
@@ -312,19 +265,25 @@ func UpdateReportingPoint(db *sql.DB, id int64, plcName, tagName string, styleID
 // it the verdict could not fire.
 // PIN: TestPoll_RepointMidPassKeepsTheSeed
 func UpdateReportingPointCounter(db *sql.DB, id int64, plcName, tagName string, count int64) (bool, error) {
-	return UpdateReportingPointCounted(db, id, plcName, tagName, count, false)
+	return UpdateReportingPointCounted(db, id, plcName, tagName, count, false, stationlog.Ref{})
 }
 
 // UpdateReportingPointCounted is UpdateReportingPointCounter for a read that
-// may have counted parts: with parts it also stamps last_part_at, in the same
-// statement, on the same clock. The poll's counted read is its caller
-// (plc pollReportingPoint); a read with no part (a first read, a counter reset
-// to 0, a re-point's catch-up base) leaves last_part_at where it was.
-func UpdateReportingPointCounted(db *sql.DB, id int64, plcName, tagName string, count int64, parts bool) (bool, error) {
+// may have counted parts: with parts it also stamps last_part_at, on the same
+// clock, and records reading, the read's reading row in the log (written
+// before it in the count's transaction), as the point's newest counted
+// reading (last_counted_era, last_counted_id), all in the same statement. The
+// poll's counted read is its caller (plc pollReportingPoint); a read with no
+// part (a first read, a counter reset to 0, a re-point's catch-up base) leaves
+// both where they were.
+// PIN: TestCountedReads_AProcessThatNeverCountedReadsNoLog
+func UpdateReportingPointCounted(db DBTX, id int64, plcName, tagName string, count int64, parts bool, reading stationlog.Ref) (bool, error) {
 	now := clock.Now().UTC().Format(helpers.TimeLayout)
-	res, err := db.Exec(`UPDATE reporting_points SET last_count=?, last_poll_at=?,
-		last_part_at=CASE WHEN ? THEN ? ELSE last_part_at END
-		WHERE id=? AND plc_name=? AND tag_name=?`, count, now, parts, now, id, plcName, tagName)
+	res, err := db.Exec(`UPDATE reporting_points SET last_count = ?1, last_poll_at = ?2,
+		last_part_at = CASE WHEN ?3 THEN ?2 ELSE last_part_at END,
+		last_counted_era = CASE WHEN ?3 THEN ?4 ELSE last_counted_era END,
+		last_counted_id = CASE WHEN ?3 THEN ?5 ELSE last_counted_id END
+		WHERE id = ?6 AND plc_name = ?7 AND tag_name = ?8`, count, now, parts, reading.Era, reading.ID, id, plcName, tagName)
 	if err != nil {
 		return false, err
 	}

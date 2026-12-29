@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 
 	"shingocore/config"
 )
@@ -48,3 +49,28 @@ func ResetPublicObjectsForTest(cfg *config.DatabaseConfig) error {
 // V185JSONGuardOnForTest is the statement v185 makes its JSON guard with, for
 // the test that reads which schema the guard lands in.
 const V185JSONGuardOnForTest = v185JSONGuardOn
+
+// RunMigrationStepForTest runs migration version's up (or, with down, its
+// down step) in its own transaction, leaving schema_migrations alone: a
+// migration run a second time over the state it left.
+func RunMigrationStepForTest(db *DB, version int, down bool) error {
+	for _, m := range migrationList() {
+		if m.version != version {
+			continue
+		}
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		fn := m.fn
+		if down {
+			fn = m.down
+		}
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	return fmt.Errorf("no migration %d", version)
+}

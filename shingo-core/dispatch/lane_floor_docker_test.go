@@ -9,7 +9,21 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
+	"shingocore/store/nodes"
+	"shingocore/store/orders"
+	"shingocore/store/reservations"
 )
+
+// keepsItsLane gives a fixture's dig what keeps its row at every ask: its
+// holder is coming for a bin it soft-holds at slot, in the lane
+// (holderComingForABinIn). A holder with nothing in the lane loses its row at
+// the floor's first pass (sweepDigRows).
+func keepsItsLane(t *testing.T, db *store.DB, digger *orders.Order, slot *nodes.Node, payloadCode string) {
+	t.Helper()
+	bin := testdb.CreateBinAtNode(t, db, payloadCode, slot.ID, digger.EdgeUUID+"-BIN")
+	testutil.MustNoErr(t, reservations.Acquire(db.DB, digger.ID, digger.ID, bin.ID, "reserveForDispatch"),
+		"fixture: the dig's holder soft-holds the bin it is coming for")
+}
 
 // floorReleaseRecords returns the recovery_actions rows this batch's floor wrote.
 func floorReleaseRecords(t *testing.T, db *store.DB) []string {
@@ -43,7 +57,7 @@ func TestFloor_WakesAQuiescedPlantAndRecordsTheDefect(t *testing.T) {
 	backend := testdb.NewSuccessBackend()
 	d, _ := newTestDispatcher(t, db, backend)
 
-	lane, _, w, _, _ := clearLaneFixture(t, db, "FLOORF22")
+	lane, _, w, _, bp := clearLaneFixture(t, db, "FLOORF22")
 	line := lineNode(t, db, "FLOORF22-LINE")
 
 	// A dig holds the lane, so the dweller parks behind it with a readable cause.
@@ -51,6 +65,7 @@ func TestFloor_WakesAQuiescedPlantAndRecordsTheDefect(t *testing.T) {
 	if !d.laneLock.TryLock(lane.ID, digger.ID) {
 		t.Fatal("precondition: the dig must hold the lane")
 	}
+	keepsItsLane(t, db, digger, w[2], bp.Code)
 
 	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, lane))
@@ -127,7 +142,7 @@ func TestFloor_WakesAQuiescedPlantAndRecordsTheDefect(t *testing.T) {
 	}
 	// The record says what should have ended the wait, in the releaser
 	// sentence rendered into recovery_actions.detail for the Recovery tab.
-	if !strings.Contains(detail, "the dig holding this lane releases it") {
+	if !strings.Contains(detail, "the dig holding this lane has nothing left in it") {
 		t.Errorf("the record does not say what SHOULD have ended the wait, so it reads as 'something "+
 			"was slow' rather than 'this event did not fire':\n  %s", detail)
 	}
@@ -147,7 +162,7 @@ func TestFloor_IsSilentWhenItFreesNobody(t *testing.T) {
 	backend := testdb.NewSuccessBackend()
 	d, _ := newTestDispatcher(t, db, backend)
 
-	lane, _, w, _, _ := clearLaneFixture(t, db, "FLOORQUIET")
+	lane, _, w, _, bp := clearLaneFixture(t, db, "FLOORQUIET")
 	line := lineNode(t, db, "FLOORQUIET-LINE")
 
 	// The dig KEEPS the lane. The dweller is genuinely blocked, so a pass over it
@@ -156,6 +171,7 @@ func TestFloor_IsSilentWhenItFreesNobody(t *testing.T) {
 	if !d.laneLock.TryLock(lane.ID, digger.ID) {
 		t.Fatal("precondition: the dig must hold the lane")
 	}
+	keepsItsLane(t, db, digger, w[2], bp.Code)
 	// A plain store is a group drop; the sibling lane declares another payload so only this lane takes it.
 	dweller := stageGatedStore(t, db, d, line, w[1], onlyItsLaneTakes(t, db, lane))
 	markStaged(t, db, dweller.ID)

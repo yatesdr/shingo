@@ -6,6 +6,8 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/store/audit"
+	"shingocore/store/orders"
 )
 
 // TestExtractRemainingUOP_NilEnvelope verifies that a nil envelope returns nil.
@@ -115,5 +117,40 @@ func TestExtractRemainingUOP_ADataWrapperIsNotAnOrderRequest(t *testing.T) {
 	payload, _ := json.Marshal(protocol.Data{Body: body})
 	if got := extractRemainingUOP(&protocol.Envelope{Payload: payload}); got != nil {
 		t.Errorf("a Data-wrapped body read as the request's count: %d", *got)
+	}
+}
+
+// TestCountRow_TheRequestsRowUnderItsStation: a move's count names the row of
+// its station's log it stands at from the request (extractCountRow) to the
+// order's claim (countRowOf): row 3 of era 1 under the order's station; none
+// for a request naming no row (an older Edge's) or a malformed one, or for an
+// order with no count.
+func TestCountRow_TheRequestsRowUnderItsStation(t *testing.T) {
+	t.Parallel()
+	n := 42
+	body, err := json.Marshal(&protocol.OrderRequest{OrderUUID: "row", RemainingUOP: &n, LogEra: 1, LogID: 3})
+	testutil.MustNoErr(t, err, "the request")
+	if era, id := extractCountRow(orderRequestEnvelope(t, body)); era != 1 || id != 3 {
+		t.Errorf("the request's row read as %d/%d, want 1/3", era, id)
+	}
+	old, err := json.Marshal(&protocol.OrderRequest{OrderUUID: "old", RemainingUOP: &n})
+	testutil.MustNoErr(t, err, "an older Edge's request")
+	for name, env := range map[string]*protocol.Envelope{"nil": nil, "an older Edge's": orderRequestEnvelope(t, old),
+		"malformed": {Payload: []byte(`{"log_era":`)}} {
+		if era, id := extractCountRow(env); era != 0 || id != 0 {
+			t.Errorf("%s: read row %d/%d, want none", name, era, id)
+		}
+	}
+	o := &orders.Order{StationUID: "edge.line", RemainingUOP: &n, RemainingUOPLogEra: 1, RemainingUOPLogID: 3}
+	if got := countRowOf(o); got == nil || *got != (audit.LogAnchor{Station: "edge.line", Era: 1, ID: 3}) {
+		t.Errorf("the order's row is %+v, want edge.line's row 3 of era 1", got)
+	}
+	for name, o := range map[string]*orders.Order{
+		"no count": {StationUID: "edge.line", RemainingUOPLogEra: 1, RemainingUOPLogID: 3},
+		"no row":   {StationUID: "edge.line", RemainingUOP: &n},
+	} {
+		if got := countRowOf(o); got != nil {
+			t.Errorf("%s: the order names row %+v, want none", name, got)
+		}
 	}
 }

@@ -7,9 +7,11 @@ import (
 	"testing"
 
 	"shingo/protocol/testutil"
+	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
 
@@ -287,5 +289,71 @@ func TestCompound_RefusedStatusClaimDoesNotDispatch(t *testing.T) {
 		c0, _ := db.GetOrder(children[0].ID)
 		t.Fatalf("leg one is %s (vendor %q) after the refusal lifted — the hold was permanent, which is "+
 			"a wedge, not fail-closed", c0.Status, c0.VendorOrderID)
+	}
+}
+
+// TestLaneOccupancy_HeldUntilTheCartSetDownIsRecorded: an order whose robot has
+// set its cart down at a lane's front slot keeps the lane until Core's record
+// has the cart there. Between the two the slot reads empty, and a pull waiting
+// for the cart behind would be let in past a cart that stands in its way. Once
+// the cart is recorded the same release gives the lane back, and the pull, an
+// empty's, is re-aimed at the cart in front.
+//
+// MUTATION: make ReleaseLaneOccupancy drop every row (reservations.ReleaseAllOccupancy):
+// the pull goes in to the deep slot.
+func TestLaneOccupancy_HeldUntilTheCartSetDownIsRecorded(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
+	groupID, laneID, front := gatedLane(t, db, "SETDOWN", "")
+	deep, err := db.GetNodeByDotName("SETDOWN-S1")
+	testutil.MustNoErr(t, err, "the deep slot")
+	transit, err := db.GetNodeByDotName(domain.TransitNodeName)
+	testutil.MustNoErr(t, err, "_TRANSIT")
+	var btID int64
+	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_types (code) VALUES ('SETDOWN-BT') RETURNING id`).Scan(&btID), "bin type")
+	deepCart := emptyCartAt(t, d, btID, deep.ID, "SETDOWN-DEEP")
+	topCart := emptyCartAt(t, d, btID, transit.ID, "SETDOWN-TOP")
+
+	topup := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID, o.OrderType = "setdown-topup", OrderTypeRetrieveEmpty
+		o.SourceNode, o.DeliveryNode, o.Status = "SETDOWN-ELSEWHERE", front.Name, StatusInTransit
+	})
+	testdb.HoldCart(t, db, topup.ID, topCart.ID)
+	testdb.ClaimBinForTest(t, db, topCart.ID, topup.ID)
+	mustTake(t, d, topup.ID, front)
+
+	pull := sendPullFor(t, d, deepCart, deep, "setdown-pull")
+	d.EvaluateGroupReleases(groupID)
+	pull = reloadOrder(t, db, pull.ID)
+	if !IsGateStaged(pull) || pull.QueueCause != string(CauseLaneOccupied) {
+		t.Fatalf("precondition: the pull is staged=%v under %q, want waiting under %q",
+			IsGateStaged(pull), pull.QueueCause, CauseLaneOccupied)
+	}
+
+	// The drop block has finished and the cart is not recorded yet.
+	d.ReleaseLaneOccupancy(topup.ID)
+	if got := occupants(t, db, laneID); len(got) != 1 || got[0] != topup.ID {
+		t.Errorf("occupants with the cart set down and not recorded = %v, want [%d]", got, topup.ID)
+	}
+	d.EvaluateGroupReleases(groupID)
+	pull = reloadOrder(t, db, pull.ID)
+	if !IsGateStaged(pull) {
+		t.Fatalf("the pull was sent in to %s while order %d's cart stands unrecorded at %s in front of it",
+			pull.SourceNode, topup.ID, front.Name)
+	}
+
+	// The record catches up; the lane goes back, and nobody is sent past the cart.
+	_, err = db.ApplyMultiBinArrival(topup.ID, []orders.BinArrivalInstruction{{BinID: topCart.ID, ToNodeID: front.ID}}, nil)
+	testutil.MustNoErr(t, err, "record the top-up's cart at its slot")
+	d.ReleaseLaneOccupancy(topup.ID)
+	if got := occupants(t, db, laneID); len(got) != 0 {
+		t.Errorf("occupants once the cart is recorded = %v, want none", got)
+	}
+	d.EvaluateGroupReleases(groupID)
+	pull = reloadOrder(t, db, pull.ID)
+	if IsGateStaged(pull) || pull.SourceNode != front.Name {
+		t.Errorf("with the cart recorded the pull is staged=%v for %s (cause %q), want let in for the cart at %s",
+			IsGateStaged(pull), pull.SourceNode, pull.QueueCause, front.Name)
 	}
 }

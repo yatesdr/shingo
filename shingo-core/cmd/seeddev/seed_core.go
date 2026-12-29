@@ -127,17 +127,6 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 				return err
 			}
 			nodeIDs[ln.Name] = lnID
-			// The lane's gate point is spec-owned: written every seed so an
-			// edited spec can move it, and deleted (not written "") when the
-			// spec names none, so a mark the spec dropped does not survive.
-			// Scar: seeddev-lane-mark-survives-reseed
-			if ln.GatePoint != "" {
-				if err := db.SetNodeProperty(lnID, dispatch.PropLaneGatePoint, ln.GatePoint); err != nil {
-					return fmt.Errorf("lane %s gate point: %w", ln.Name, err)
-				}
-			} else if err := db.DeleteNodeProperty(lnID, dispatch.PropLaneGatePoint); err != nil {
-				return fmt.Errorf("lane %s clear stale gate point: %w", ln.Name, err)
-			}
 			for _, s := range ln.Slots {
 				depth := s.Depth
 				sID, err := ensureNode(db, s.Name, ptr(storType), ptr(lnID), z.Name, &depth, false)
@@ -229,6 +218,11 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 				return fmt.Errorf("bin %s confirm manifest: %w", b.Name, err)
 			}
 		}
+		// A bin made here declares no count, as one made before v216 has none:
+		// Core's claims mirror is empty while it seeds, so a declaration would
+		// name no station, and a seat's draws on the bin, told no stamp, would
+		// never count at Core.
+		// PIN: TestSeedCore_NoBinStartsFromACountDeclaredAtNoStation
 	}
 
 	// --- node↔payload links: every claim's node accepts its payload ---

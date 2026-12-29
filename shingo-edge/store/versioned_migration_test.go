@@ -17,6 +17,27 @@ import (
 // The versioned runner on the Edge (protocol/migrate, above RetiredChain).
 // What a start does with the files it is handed is boot_schema_pins_test.go's.
 
+// openAt runs this build's migrations up to version on the file at path, and
+// none above it, as Open's runner does: a test of migration N reads the state
+// N leaves, which a later one may drop (v73 drops the old stream's tables).
+func openAt(path string, version int) (*DB, error) {
+	db, err := connectStore(path, connectSQLite)
+	if err != nil {
+		return nil, err
+	}
+	var ms []migrate.Migration
+	for _, m := range edgeMigrations() {
+		if m.Version <= version {
+			ms = append(ms, m)
+		}
+	}
+	if err := db.runVersioned(ms); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate to v%d: %w", version, err)
+	}
+	return db, nil
+}
+
 // Apply-once: a version above the retired chain runs exactly once across two
 // runVersioned invocations — the runner's exists-check is the gate, not the
 // body's own idempotency (the body below would happily run again).

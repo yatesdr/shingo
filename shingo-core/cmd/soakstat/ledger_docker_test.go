@@ -24,10 +24,10 @@ import (
 func ledgerLane(t *testing.T, db *store.DB, prefix string) (laneID int64, slot [4]int64) {
 	t.Helper()
 	var group int64
-	err := db.QueryRow(`INSERT INTO nodes (name, node_type_id) VALUES ($1, (SELECT id FROM node_types WHERE code = 'NGRP'))
+	err := db.QueryRow(`INSERT INTO nodes (name, is_synthetic, node_type_id) VALUES ($1, true, (SELECT id FROM node_types WHERE code = 'NGRP'))
 		RETURNING id`, prefix+"_GRP").Scan(&group)
 	testutil.MustNoErr(t, err, "seed the group")
-	err = db.QueryRow(`INSERT INTO nodes (name, node_type_id, parent_id) VALUES ($1, (SELECT id FROM node_types WHERE code = 'LANE'), $2)
+	err = db.QueryRow(`INSERT INTO nodes (name, is_synthetic, node_type_id, parent_id) VALUES ($1, true, (SELECT id FROM node_types WHERE code = 'LANE'), $2)
 		RETURNING id`, prefix+"_LANE", group).Scan(&laneID)
 	testutil.MustNoErr(t, err, "seed the lane")
 	for d := 1; d <= 3; d++ {
@@ -190,7 +190,7 @@ func TestLedger_ReadingsEqualTheSQL(t *testing.T) {
 	seedRes(t, db, order(protocol.StatusQueued, nil), "slot", "confirmed", "", bSlots[3])
 	seedRes(t, db, order(protocol.StatusQueued, nil), "mouth", "confirmed", "lanegate", laneA)
 	seedRes(t, db, order(protocol.StatusPending, nil), "occupancy", "confirmed", "", laneA)
-	seedRes(t, db, order(protocol.StatusQueued, nil), "mouth", "confirmed", orders.DigLockTags[1], laneA)
+	seedRes(t, db, order(protocol.StatusQueued, nil), "mouth", "confirmed", orders.DigLockTags[0], laneA)
 	holdBin(testdb.CreateOrder(t, db, testdb.FleetHas("sg-lp-dispatched")).ID, "LP-DISPATCHED")
 	asking := func() int64 {
 		id := order(protocol.StatusQueued, nil)
@@ -199,7 +199,7 @@ func TestLedger_ReadingsEqualTheSQL(t *testing.T) {
 		return id
 	}
 	holdBin(asking(), "LP-ASKING")
-	seedRes(t, db, asking(), "mouth", "confirmed", orders.DigLockTags[1], laneA)
+	seedRes(t, db, asking(), "mouth", "confirmed", orders.DigLockTags[0], laneA)
 	parent := order(protocol.StatusReshuffling, nil)
 	holdBin(order(protocol.StatusPending, &parent), "LP-LEG")
 	holdBin(order(protocol.StatusConfirmed, nil), "LP-TERMINAL")

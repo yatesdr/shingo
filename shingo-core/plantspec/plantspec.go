@@ -172,9 +172,8 @@ type Payload struct {
 // StoreAlgorithm (DPTH/LKND) control threshold-replenishment lane selection.
 //
 // A zone holds LANES (the deep-storage shape: aisles of depth-ordered slots), or
-// POSITIONS (the flat shape: slots hanging directly off the group), or both. The
-// flat shape exists because a kanban is refused at save time unless it is
-// depth-1 (no lanes, no nested groups).
+// POSITIONS (the flat shape: slots hanging directly off the group), or both. A
+// kanban holds its level in either.
 type Zone struct {
 	Name              string `yaml:"name"`
 	RetrieveAlgorithm string `yaml:"retrieve_algorithm"`
@@ -202,13 +201,6 @@ type Zone struct {
 type Lane struct {
 	Name  string `yaml:"name"`
 	Slots []Slot `yaml:"slots"`
-	// GatePoint is the legacy per-lane mark, superseded by Zone.WaitPoints. It
-	// becomes the lane node's lane_gate_point property and wins over the zone's
-	// list, so a plant mid-migration works (Core logs each read as legacy). A
-	// new spec should not set it: it disables the group's widening for that
-	// lane, so a part-migrated zone's numbers belong to neither behaviour. The
-	// value goes to the fleet verbatim. Empty means an unmarked lane.
-	GatePoint string `yaml:"gate_point,omitempty"`
 }
 
 // Slot is a depth-ordered storage position (depth 1 = lane mouth). Admits is the bin types it
@@ -265,7 +257,8 @@ type Bin struct {
 // require of a kanban, and a spec that could declare a shape the UI
 // refuses would seed a plant nobody could then edit.
 type Kanban struct {
-	// Group names the zone. It must be a declared zone with positions and no lanes.
+	// Group names the zone. It must be a declared zone with slots: positions, its
+	// lanes' slots, or both (Validate counts both).
 	Group string `yaml:"group"`
 	// Station is the Edge station the top-up orders are projected to. Required
 	// with supports, for the same reason the UI refuses a blank one: projectOrder
@@ -322,6 +315,15 @@ type Process struct {
 	// describe a Core with two Edges: Core is seeded with all of it, and each
 	// Edge with its own processes (Plant.ForEdge).
 	Edge string `yaml:"edge,omitempty"`
+	// UnseededPairedNodes is a sim switch: the Edge seed makes no process_nodes
+	// row for a position only a claim's paired_core_node names (a press-index
+	// back position), so a run can watch what the Edge does at a seat it was
+	// never given a row for. A position another claim names as its core_node
+	// is still made. Off, the zero value, seeds every position as before. A
+	// run sets it with SHINGO_SEED_UNSEEDED_PAIRED (seeddev's
+	// applyUnseededPaired); no plant file sets it.
+	// PIN: TestSeedEdge_UnseededPairedNodesLeavesTheBackPositionUnmade
+	UnseededPairedNodes bool `yaml:"unseeded_paired_nodes,omitempty"`
 }
 
 // Style is a per-payload configuration on a process.

@@ -55,6 +55,13 @@ type LastStored struct {
 	At         time.Time
 }
 
+// ValidConfidence reports whether c is a figure a confidence can be: 0 to 1,
+// the vendor's negative-zero sentinel included, NaN not. The fleet manager has
+// sent a confidence whose bytes were a piece of text, 3.6e252 as a number, from
+// a robot whose other fields were all in order.
+// PIN: TestWriteRule_Decide
+func ValidConfidence(c float64) bool { return c >= 0 && c <= 1 }
+
 // Observation is one robot's reading from one poll.
 type Observation struct {
 	Connected   bool
@@ -79,6 +86,7 @@ const (
 	ReasonFailed       = "failed"       // clause 5
 	ReasonDisconnected = "disconnected" // gate
 	ReasonRelocating   = "relocating"   // gate
+	ReasonInvalid      = "invalid"      // gate
 	ReasonNoChange     = "no-change"    // parked, healthy, idle — the 92%
 )
 
@@ -96,6 +104,11 @@ func (r WriteRule) Decide(obs Observation, last *LastStored, now time.Time) (boo
 	// (COMPLETED) are settled states, both worth recording.
 	if obs.RelocStatus == 2 {
 		return false, ReasonRelocating
+	}
+	// Ahead of every clause, the first sample's included: a figure that is not
+	// a confidence also looks like a change, and would be the next baseline.
+	if !ValidConfidence(obs.Confidence) {
+		return false, ReasonInvalid
 	}
 
 	// No baseline to compare against — store it and establish one.

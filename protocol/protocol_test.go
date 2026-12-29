@@ -298,9 +298,8 @@ func TestDataTTLForSubjects(t *testing.T) {
 		{SubjectEdgeRegistered, 5 * time.Minute},
 		{"inventory.query", 5 * time.Minute}, // unknown subject falls back to TypeData default
 
-		// The sequenced deltas carry no expiry: a dropped one is a permanently
-		// wrong count. See NoExpiry.
-		{SubjectBinUOPDelta, NoExpiry},
+		// The sequenced pile level carries no expiry: a dropped one leaves
+		// Core's mirror of the pile wrong until it next changes. See NoExpiry.
 		{SubjectLinesideBucketLevel, NoExpiry},
 		// Nor do Core's count announcements: a dropped one leaves the
 		// station counting under a generation that has ended.
@@ -320,7 +319,7 @@ func TestNewDataReply(t *testing.T) {
 		Address{Role: RoleCore, Station: "core"},
 		Address{Role: RoleEdge, Station: "plant-a.line-1"},
 		"orig-msg-id",
-		&EdgeRegistered{StationID: "plant-a.line-1", Message: "registered"},
+		&EdgeRegistered{Message: "registered"},
 	)
 	testutil.MustNoErr(t, err, "NewDataReply")
 	if reply.Type != TypeData {

@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"shingoedge/service"
@@ -42,6 +43,9 @@ func (h *Handlers) apiCreateLoaderBoard(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// The windows are positions, claims at Core: the process's report, behind
+	// which their seats ask Core's seat repair (engine awaitClaimsReport).
+	h.requestSpecChangePublish(req.ProcessID)
 	writeJSON(w, map[string]any{"status": "ok", "station_id": id})
 }
 
@@ -80,6 +84,7 @@ func (h *Handlers) apiSetStationClaimedNodes(w http.ResponseWriter, r *http.Requ
 		}
 		return
 	}
+	h.publishSpecChangeForStation(id)
 	// One read after the write: the list the claimed-nodes GET would answer.
 	nodes, err := svc.GetNodeNames(id)
 	writePositionsSaved(w, kept, nodes, err)
@@ -120,10 +125,29 @@ func (h *Handlers) apiSetProcessPositions(w http.ResponseWriter, r *http.Request
 		}
 		return
 	}
+	// Positions are claims at Core: the process's report, behind which the
+	// seats the save made ask Core's seat repair (engine awaitClaimsReport).
+	h.requestSpecChangePublish(id)
 	if kept == nil {
 		kept = []string{}
 	}
 	writeJSON(w, map[string]any{"status": "ok", "kept": kept})
+}
+
+// publishSpecChangeForStation asks for the claims report of a screen's process
+// after a save of its positions: a position is a claim at Core (its report's
+// Positions), and a seat the save made asks Core's seat repair behind the
+// report (engine awaitClaimsReport). One read for the process; a failed read
+// asks for every process's, as publishSpecChangeForStyle's does.
+// PIN: TestOperatorStations_APositionsSaveRequestsItsProcesssReport
+func (h *Handlers) publishSpecChangeForStation(stationID int64) {
+	st, err := h.engine.StationService().Get(stationID)
+	if err != nil || st == nil {
+		log.Printf("spec change: screen %d has no readable process (%v) — publishing every process", stationID, err)
+		h.requestSpecChangePublishAll()
+		return
+	}
+	h.requestSpecChangePublish(st.ProcessID)
 }
 
 // writePositionsRefusal maps the refusals both position writes share. A name

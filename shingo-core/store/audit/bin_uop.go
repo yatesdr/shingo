@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"shingo/protocol/clock"
+
+	"shingocore/store/stationlog"
 )
 
 // Standard op tags for bin_uop_ledger.op. Stable strings — historical
@@ -32,8 +34,8 @@ const (
 	OpManifestUnconfirmed = "manifest_unconfirmed"
 
 	// OpReleasedCaptureEmpty tags the manifest-clear that fires
-	// inside ApplyBinUOPDelta when a capture_reduction delta drives
-	// uop_remaining to zero — the PULL PARTS LINESIDE path. Distinct
+	// when a capture counted from a station's log drives uop_remaining
+	// to zero (uop's clearCaptured) — the PULL PARTS LINESIDE path. Distinct
 	// from OpReleasedEmpty (the explicit RELEASE EMPTY button) so
 	// audit consumers can tell apart "operator confirmed empty
 	// outright" from "operator pulled parts and the bin was empty
@@ -97,7 +99,8 @@ const (
 	// paired bin write, before_uop == after_uop): the count is unchanged, but
 	// the dropped quantity is recorded so it surfaces in the discrepancy view
 	// instead of vanishing silently. metadata carries
-	// {wire_epoch, bin_epoch, sequence_id, delta}.
+	// {wire_epoch, bin_epoch, sequence_id, delta}. Written only by the deleted
+	// delta applier; historical rows carry it.
 	OpStaleEpochDropped = "stale_epoch_dropped"
 
 	// OpIngestStaleEpochRefused tags a produce ingest Core refused because its
@@ -107,13 +110,30 @@ const (
 	// carries {wire_epoch, bin_epoch, quantity}.
 	OpIngestStaleEpochRefused = "ingest_stale_epoch_refused"
 
+	// OpCatchUpAbsorbed tags what a catch-up's split took as used from the
+	// bin at its seat when the stop began (stationlog.Absorption): an
+	// observation row paired with no bin write (before_uop == after_uop, the
+	// bin's count), metadata {station, era, row, node, release_row, parts,
+	// charged_to, rest}: the parts, the row of the bin's end whose count the
+	// split read (its RELEASE or a person's count: stationlog's endOf), and
+	// where the rest of the lump went. ListBinUOPDiscrepancies takes the parts
+	// off the missing parts of the release declared at that row.
+	OpCatchUpAbsorbed = "catch_up_absorbed"
+
+	// OpCreated tags the count a bin starts from, declared at its creation:
+	// 0 by the creates on Core's pages (store.DB.CreateBinsAt); before_uop
+	// NULL. A declaration (DeclarationOps), so a cart's fold starts from a
+	// count Core knows; no binding boundary.
+	OpCreated = "created"
+
 	// OpPayloadBoundFirstDelta tags the routine first-delta identity bind: a
 	// produce bin at exactly zero count took its payload_code from the first
 	// produce_tick that landed on it (the designed blank fresh carrier, or a
 	// stale label on an empty carrier). An observation row
 	// (before_uop == after_uop; the paired count change is the normal
-	// bin_uop_delta row committed in the same tx); metadata carries
-	// {old_payload, sequence_id}. payload_code holds the newly bound payload.
+	// bin_uop_delta row committed in the same tx, or the stroke's row in its
+	// station's log); metadata carries {old_payload}. payload_code holds the
+	// newly bound payload.
 	OpPayloadBoundFirstDelta = "payload_bound_first_delta"
 
 	// OpPayloadReboundWithInventory tags a produce_tick rebind on a bin that
@@ -121,9 +141,17 @@ const (
 	// press is physically producing, counting CONTINUES (the tote's unit
 	// total stays correct), and the bin is anomaly-flagged for a later cycle
 	// count of the mixed contents. metadata carries
-	// {old_payload, inventory_at_rebind, sequence_id, delta}; payload_code
-	// holds the new label. Surfaces in the discrepancy ledger.
+	// {old_payload, inventory_at_rebind, delta}; payload_code holds the new
+	// label. Surfaces in the discrepancy ledger.
 	OpPayloadReboundWithInventory = "payload_rebound_with_inventory"
+
+	// OpCutoverCarry tags a cutover row's carry onto a cart: the parts the
+	// station's old stream held that Core had not applied, added in one row
+	// as the station's count moves to its log (stationlog's carry, written by
+	// the page's effects). before_uop and after_uop are the count around it;
+	// detail names the cutover row ({era, id}), whose body holds the scope.
+	// Not a declaration: the cutover declares each cart after it.
+	OpCutoverCarry = "cutover_carry"
 
 	// OpPayloadMismatchDropped tags a non-produce BinUOPDelta the applier
 	// REJECTED on payload mismatch (wire vs bin label, both non-blank): a
@@ -133,24 +161,26 @@ const (
 	// sequence_id, delta} — so the discrepancy ledger can reconstruct the
 	// total lost while the condition persisted. Mirrors OpStaleEpochDropped's
 	// shape. The bin is also anomaly-flagged (once) so the drop is visible on
-	// the bins page, not only in the core_handler log.
+	// the bins page, not only in the core_handler log. Written only by the
+	// deleted delta applier; historical rows carry it.
 	OpPayloadMismatchDropped = "payload_mismatch_dropped"
 
-	// OpEdgeRollback tags the epoch bump Core makes when a station's count
+	// OpEdgeRollback tagged the epoch bump Core made when a station's count
 	// stream went BACKWARD: a message at or below the scope's last applied seq
-	// whose window ends after the last applied window (a restore or reinstall
-	// rolled the station's seq table back). before_uop == after_uop — the count
-	// is not changed — and the bump announces Core's number under a fresh
-	// generation, which the station adopts. The applier writes the matching
-	// edge_rollback exception (ExcEdgeRollback) with the seqs and windows.
+	// whose window ended after the last applied window (a restore or reinstall
+	// rolled the station's seq table back). before_uop == after_uop. The delta
+	// applier that wrote it, with its edge_rollback exception
+	// (ExcEdgeRollback), is deleted; the op stays a boundary for the rows on
+	// disk.
 	OpEdgeRollback = "edge_rollback"
 
-	// OpLifted tags the lift of a streamed carrier: the robot took it off the
-	// seat, and its generation ends HERE, not at the release. Written by
+	// OpLifted tags a lift off a seat: the robot took the carrier, and its
+	// binding ends HERE, not at the release. Written by
 	// service.BinService.Lift in the transaction whose UPDATE moved the bin to
-	// _TRANSIT, bumped delta_epoch and stamped lifted_at. before_uop ==
-	// after_uop: a lift changes no count. It is a binding boundary
-	// (EpochBumpOps).
+	// _TRANSIT, which ends no generation. before_uop == after_uop: a lift
+	// changes no count. It is a binding boundary (EpochBumpOps). Rows from
+	// before a lift stopped bumping include lifts that bumped a streamed bin.
+	// PIN: TestLift_ASeatLiftWritesLiftedBumpedOrNot
 	OpLifted = "lifted"
 
 	// OpAfterLift tags a BinUOPDelta the applier refused because its window
@@ -160,7 +190,8 @@ const (
 	// after_uop), metadata
 	// {wire_epoch, bin_epoch, sequence_id, delta, window_start, lifted_at}. No
 	// exception row, no anomaly_at, no refresh: it is the rule working, not a
-	// station behind.
+	// station behind. Written only by the deleted delta applier; historical
+	// rows carry it.
 	OpAfterLift = "after_lift"
 
 	// OpReleaseDeclaredFull tags a station's RELEASE of a strict produce bin
@@ -215,15 +246,17 @@ var ReleaseFamilyOps = []string{
 	OpReleasedOverpack,
 }
 
-// EpochBumpOps is the set of ops whose write bumps the bin's delta_epoch: every
-// op that retires one binding and starts the next, a binding being the span in
-// which Core believes one carrier holds one payload (store/bins.CarrierBindings
-// reads it off bin_uop_ledger). It answers "did the count start over", which
-// ReleaseFamilyOps does not: clear_and_claim, set_for_production and
-// sync_uop_and_claim are in it. A release declares a count inside the binding,
-// which ends at the lift (OpLifted). What is out, and the residuals, is
+// EpochBumpOps is the set of binding boundaries: each op retires one binding
+// and starts the next, a binding being the span in which Core believes one
+// carrier holds one payload (store/bins.CarrierBindings reads it off
+// bin_uop_ledger). Each is written with a delta_epoch bump but lifted, which
+// every seat lift writes and which bumps nothing (OpLifted), and a claim at a
+// station's log row, whose clear_and_claim or sync_uop_and_claim bumps
+// nothing; the readers read the op. It answers "did the count start over", which
+// ReleaseFamilyOps does not. A release declares a count inside the binding,
+// which ends at the lift. What is out, and the residuals, is
 // docs/uop-architecture.md, "Binding boundaries".
-// PIN: TestEpochBumpOpsCoversEveryBumpSite
+// PIN: TestEpochBumpOpsCoversEveryBumpSite, TestLift_ASeatLiftWritesLiftedBumpedOrNot
 var EpochBumpOps = []string{
 	OpSetForProduction,
 	OpClearAndClaim,
@@ -273,6 +306,10 @@ type BinUOPContext struct {
 	// op, so its boundary row is written as a bump op's is. One writer: a
 	// pull-parts clear of a bin below zero, labelled released_overpack.
 	Boundary bool
+	// Log is where an Edge's count stands in its station's log, for a
+	// declaration op's anchor (appendDeclaration); nil for a count made at
+	// Core.
+	Log *LogAnchor
 }
 
 // AppendBinUOP records a single write to bins.uop_remaining, inside the
@@ -282,8 +319,26 @@ type BinUOPContext struct {
 // misleading 0; orderID is nil for paths with no order (cycle count, operator
 // clear, manual load). payloadCode and actor are verbatim; an empty string is
 // fine (the columns default to it). ctx carries the enrichment fields
-// (node_id, station, detail); pass BinUOPContext{} when none apply.
+// (node_id, station, detail); pass BinUOPContext{} when none apply. A
+// declaration op also records the count it declares, anchored
+// (appendDeclaration).
 func AppendBinUOP(execer BinUOPExecer, binID int64, beforeUOP *int, afterUOP int, op, source string, orderID *int64, payloadCode, actor string, ctx BinUOPContext) error {
+	_, err := appendBinUOP(execer, binID, beforeUOP, afterUOP, op, source, orderID, payloadCode, actor, ctx)
+	return err
+}
+
+// AppendBinUOPDeclared is AppendBinUOP answering the row of a station's log
+// its count was declared at (appendDeclaration's anchor), nil for none: the
+// row a door's announcement of the count names where the wire carries it
+// (service's countStand.at: not era 0, row 0), read from the declaration
+// itself rather than a second read that could disagree with it.
+// PIN: TestAnnouncement_EveryCountMadeAtCoreNamesItsDeclarationsRow
+func AppendBinUOPDeclared(execer BinUOPExecer, binID int64, beforeUOP *int, afterUOP int, op, source string, orderID *int64, payloadCode, actor string, ctx BinUOPContext) (*LogAnchor, error) {
+	return appendBinUOP(execer, binID, beforeUOP, afterUOP, op, source, orderID, payloadCode, actor, ctx)
+}
+
+// appendBinUOP is AppendBinUOP's and AppendBinUOPDeclared's statements.
+func appendBinUOP(execer BinUOPExecer, binID int64, beforeUOP *int, afterUOP int, op, source string, orderID *int64, payloadCode, actor string, ctx BinUOPContext) (*LogAnchor, error) {
 	var before any
 	if beforeUOP != nil {
 		before = *beforeUOP
@@ -308,10 +363,14 @@ func AppendBinUOP(execer BinUOPExecer, binID int64, beforeUOP *int, afterUOP int
 		(bin_id, before_uop, after_uop, op, source, order_id, payload_code, actor, node_id, station_uid, loader_id, detail)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		binID, before, afterUOP, op, source, ord, payloadCode, actor, node, ctx.StationUID, loader, detail); err != nil {
-		return fmt.Errorf("append bin_uop_ledger bin=%d op=%q: %w", binID, op, err)
+		return nil, fmt.Errorf("append bin_uop_ledger bin=%d op=%q: %w", binID, op, err)
 	}
-	// A bump op also writes its boundary row on the exceptions ledger, same tx,
-	// same before/after: every bump site routes through here
+	declared, err := appendDeclaration(execer, binID, afterUOP, op, ctx.Log)
+	if err != nil {
+		return nil, err
+	}
+	// A boundary op also writes its boundary row on the exceptions ledger, same
+	// tx, same before/after: every bump site routes through here
 	// (TestEpochBumpOpsCoversEveryBumpSite). The row names a station only on
 	// an edge_rollback; no reader reads one on any other.
 	// PIN: TestAppendBinUOP_ABoundaryRowCarriesAStationOnlyOnAnEdgeRollback
@@ -323,7 +382,7 @@ func AppendBinUOP(execer BinUOPExecer, binID int64, beforeUOP *int, afterUOP int
 		if bump == op || ctx.Boundary {
 			seq, err := NextBinUOPEpochSeq(execer, binID)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			var det []byte
 			if len(ctx.Detail) > 0 {
@@ -331,24 +390,28 @@ func AppendBinUOP(execer BinUOPExecer, binID int64, beforeUOP *int, afterUOP int
 			}
 			if err := AppendBinUOPException(execer, ExcBoundary, binID, payloadCode, actor, boundaryStation,
 				&seq, clock.Now().UTC(), beforeUOP, &afterUOP, nil, nil, op, det); err != nil {
-				return err
+				return nil, err
 			}
 			break
 		}
 	}
-	return nil
+	return declared, nil
 }
 
-// BinUOPRow is one row read from bin_uop_ledger, for the audit UI's timelines.
-// Nullable columns surface as pointers. Metadata stays a raw JSON string (the UI
-// parses it): the row's metadata column, or its detail where the row was
-// written with the enrichment fields (AppendBinUOP: the tote declares and
-// derives, the count declares); a row carries one or the other.
+// BinUOPRow is one row of a cart's history, for the audit UI's timelines: a
+// row of bin_uop_ledger, or on the per-bin timeline a stroke read from a
+// station's log (Source stationlog.LogSource; ID its id in its era).
+// Nullable columns surface as pointers; AfterUOP is nil only on a log stroke
+// whose count is not known (stationlog.CartRowsSQL). Metadata stays a raw
+// JSON string (the UI parses it): the row's metadata column, or its detail
+// where the row was written with the enrichment fields (AppendBinUOP: the
+// tote declares and derives, the count declares); a row carries one or the
+// other.
 type BinUOPRow struct {
 	ID          int64   `json:"id"`
 	BinID       int64   `json:"bin_id"`
 	BeforeUOP   *int    `json:"before_uop,omitempty"`
-	AfterUOP    int     `json:"after_uop"`
+	AfterUOP    *int    `json:"after_uop"`
 	Op          string  `json:"op"`
 	Source      string  `json:"source"`
 	OrderID     *int64  `json:"order_id,omitempty"`
@@ -366,19 +429,23 @@ func scanBinUOPRows(rows *sql.Rows) ([]BinUOPRow, error) {
 	var out []BinUOPRow
 	for rows.Next() {
 		var r BinUOPRow
-		var before sql.NullInt64
+		var before, after sql.NullInt64
 		var orderID sql.NullInt64
 		var nodeID sql.NullInt64
 		var station sql.NullString
 		var loaderID sql.NullInt64
 		var meta sql.NullString
-		if err := rows.Scan(&r.ID, &r.BinID, &before, &r.AfterUOP, &r.Op, &r.Source,
+		if err := rows.Scan(&r.ID, &r.BinID, &before, &after, &r.Op, &r.Source,
 			&orderID, &r.PayloadCode, &r.Actor, &nodeID, &station, &loaderID, &meta, &r.AppliedAt); err != nil {
 			return nil, err
 		}
 		if before.Valid {
 			v := int(before.Int64)
 			r.BeforeUOP = &v
+		}
+		if after.Valid {
+			v := int(after.Int64)
+			r.AfterUOP = &v
 		}
 		if orderID.Valid {
 			v := orderID.Int64
@@ -404,11 +471,13 @@ func scanBinUOPRows(rows *sql.Rows) ([]BinUOPRow, error) {
 	return out, rows.Err()
 }
 
-const binUOPSelectCols = `id, bin_id, before_uop, after_uop, op, source, order_id, payload_code, actor, node_id, station_uid, loader_id, COALESCE(metadata, detail) AS metadata, applied_at`
-
 // ListBinUOPByBin returns the audit timeline for one bin, newest first, a
 // page at a time: a limit outside 1..500 reads 100, and offset is the
-// caller's pagination cursor (a negative one reads 0).
+// caller's pagination cursor (a negative one reads 0). Its rows are the cart's
+// rows (stationlog.CartRowsSQL), each stroke once, newest first, read a page
+// at a time (stationlog.CartPageSQL).
+// PIN: TestCartRows_TheSameRowsBeforeAndAfterTheFlip (cmd/soakstat)
+// PIN: TestCartRows_ATimelinePageIsASliceOfTheWholeTimeline (store/stationlog)
 func ListBinUOPByBin(db *sql.DB, binID int64, limit, offset int) ([]BinUOPRow, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -416,11 +485,8 @@ func ListBinUOPByBin(db *sql.DB, binID int64, limit, offset int) ([]BinUOPRow, e
 	if offset < 0 {
 		offset = 0
 	}
-	rows, err := db.Query(`SELECT `+binUOPSelectCols+`
-		FROM bin_uop_ledger
-		WHERE bin_id = $1
-		ORDER BY applied_at DESC, id DESC
-		LIMIT $2 OFFSET $3`, binID, limit, offset)
+	rows, err := db.Query(stationlog.CartPageSQL(`id, bin_id, before_uop, after_uop, op, source, order_id,
+		payload_code, actor, node_id, station_uid, loader_id, metadata, applied_at`), binID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("list bin_uop_ledger by bin %d: %w", binID, err)
 	}
@@ -432,8 +498,9 @@ func ListBinUOPByBin(db *sql.DB, binID int64, limit, offset int) ([]BinUOPRow, e
 // ListBinUOPDiscrepancies returns the discrepancy ledger, newest first.
 // It is a view over bin_uop_ledger UNION bin_uop_exception, surfacing rows
 // where the tracked count diverged from physical reality:
-//   - stale_epoch_dropped / payload_mismatch_dropped: a delta the applier
-//     dropped (lost production/consumption signal);
+//   - stale_epoch_dropped / payload_mismatch_dropped: a delta the deleted
+//     delta applier dropped (lost production/consumption signal), historical
+//     rows only;
 //   - payload_rebound_with_inventory: a produce bin's label flipped while it
 //     held units under the old label — mixed contents, cycle count needed;
 //   - negative_crossing rows from bin_uop_exception (v93): a bin taken below
@@ -444,12 +511,19 @@ func ListBinUOPByBin(db *sql.DB, binID int64, limit, offset int) ([]BinUOPRow, e
 //     metadata so the row shape is unchanged;
 //   - released_empty / released_underpack (incl. the no-owner fallback) where
 //     the bin still carried counted parts at release (before_uop > after_uop) —
-//     parts that left without being counted down.
+//     parts that left without being counted down, less those a catch-up's
+//     split took as used: its OpCatchUpAbsorbed rows naming the release's row
+//     (the declaration written with the release, by its anchor). before_uop
+//     is the ledger's less those parts, so before − after is what is missing,
+//     and metadata carries them as catch_up_used; a release they cover is
+//     not listed.
 //
 // Clean empties (before == after) are excluded so the ledger stays signal, and
 // payload_code is captured at release time (see SyncOrClearForReleased) so the
 // part is named. Served by idx_bin_uop_ledger_op / idx_bin_uop_ledger_op_time
-// and idx_bin_uop_exception_bin.
+// and idx_bin_uop_exception_bin; a release row's split rows by
+// idx_bin_declarations_bin and idx_bin_uop_ledger_bin_time_id.
+// PIN: TestApiAuditDiscrepancies_ThePartsASplitTookAsUsedAreNotMissing
 func ListBinUOPDiscrepancies(db *sql.DB, limit, offset int) ([]BinUOPRow, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -458,10 +532,22 @@ func ListBinUOPDiscrepancies(db *sql.DB, limit, offset int) ([]BinUOPRow, error)
 		offset = 0
 	}
 	rows, err := db.Query(`SELECT * FROM (
-		SELECT `+binUOPSelectCols+`
-		FROM bin_uop_ledger
-		WHERE op IN ($1, $2, $3)
-		   OR (op IN ($4, $5, $6) AND COALESCE(before_uop, 0) > after_uop)
+		SELECT l.id, l.bin_id, CASE WHEN k.used IS NULL THEN l.before_uop ELSE COALESCE(l.before_uop, 0) - k.used END,
+		       l.after_uop, l.op, l.source, l.order_id, l.payload_code, l.actor, l.node_id, l.station_uid, l.loader_id,
+		       CASE WHEN k.used IS NULL THEN COALESCE(l.metadata, l.detail)
+		            ELSE COALESCE(l.metadata, l.detail, '{}'::jsonb) || jsonb_build_object('catch_up_used', k.used) END,
+		       l.applied_at
+		FROM bin_uop_ledger l
+		LEFT JOIN LATERAL (
+			SELECT sum(CASE WHEN jsonb_typeof(o.metadata->'parts') = 'number'
+			                THEN (o.metadata->>'parts')::numeric END)::int AS used
+			  FROM bin_declarations d
+			  JOIN bin_uop_ledger o ON o.bin_id = d.bin_id AND o.op = $10 AND o.metadata->>'station' = d.station_uid
+			   AND o.metadata->'era' = to_jsonb(d.era) AND o.metadata->'release_row' = to_jsonb(d.anchor)
+			 WHERE l.op IN ($4, $5, $6) AND d.bin_id = l.bin_id AND d.op = l.op AND d.declared_at = l.applied_at
+		) k ON true
+		WHERE l.op IN ($1, $2, $3)
+		   OR (l.op IN ($4, $5, $6) AND COALESCE(l.before_uop, 0) - COALESCE(k.used, 0) > l.after_uop)
 		UNION ALL
 		SELECT e.id, e.bin_id, e.before_uop, e.after_uop, e.op, 'bin_uop_exception' AS source,
 		       NULL::bigint AS order_id, e.payload_code, e.actor, NULL::bigint AS node_id,
@@ -476,7 +562,7 @@ func ListBinUOPDiscrepancies(db *sql.DB, limit, offset int) ([]BinUOPRow, error)
 		OpStaleEpochDropped, OpPayloadMismatchDropped, OpPayloadReboundWithInventory,
 		OpReleasedEmpty, OpReleasedEmptyFallback, OpReleasedUnderpack,
 		ExcNegativeCrossing,
-		limit, offset)
+		limit, offset, OpCatchUpAbsorbed)
 	if err != nil {
 		return nil, fmt.Errorf("list bin_uop_ledger discrepancies: %w", err)
 	}
@@ -498,8 +584,8 @@ func AppendBinUOPOverride(execer BinUOPExecer, binID int64, suggestedUOP, operat
 	if len(metadata) > 0 {
 		meta = metadata
 	}
-	// node_id stays NULL: the callers are split (the applier's observation
-	// rows have the node, the release paths do not), no reader grains override
+	// node_id stays NULL: the callers are split (the deleted delta applier's
+	// observation rows had the node, the release paths do not), no reader grains override
 	// observations by node, and a read would return where the bin is now, not
 	// where this happened.
 	if _, err := execer.Exec(`INSERT INTO bin_uop_ledger

@@ -3,6 +3,7 @@ package robotconfidence
 import (
 	"database/sql"
 	"fmt"
+	"runtime/debug"
 	"time"
 )
 
@@ -62,7 +63,8 @@ func PendingDays(db *sql.DB, now time.Time, retentionDays int) ([]time.Time, err
 // order; order changes no figure, as each day's baseline reads the raw samples
 // over its own trailing window. A failure on one day does not abandon the
 // rest: the error is returned beside the successful results, so a single
-// unreadable day does not block every later one.
+// unreadable day does not block every later one. A panic is a failure like any
+// other (rollUpDay).
 func CatchUp(db *sql.DB, now time.Time, retentionDays int, cfg RollUpConfig) ([]RollUpResult, error) {
 	days, err := PendingDays(db, now, retentionDays)
 	if err != nil {
@@ -71,7 +73,7 @@ func CatchUp(db *sql.DB, now time.Time, retentionDays int, cfg RollUpConfig) ([]
 	var out []RollUpResult
 	var firstErr error
 	for _, day := range days {
-		res, err := RollUp(db, day, cfg)
+		res, err := rollUpDay(db, day, cfg)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("roll up %s: %w", day.Format("2006-01-02"), err)
@@ -81,4 +83,18 @@ func CatchUp(db *sql.DB, now time.Time, retentionDays int, cfg RollUpConfig) ([]
 		out = append(out, res)
 	}
 	return out, firstErr
+}
+
+// rollUpDay is RollUp with a panic returned as the day's error, stack included.
+// Core runs the catch-up on a goroutine of its own, at boot and hourly, so a
+// panic let through stops order dispatch over a statistic, and the day is still
+// pending at the next boot, which panics again.
+// PIN: TestCatchUp_APanicOnOneDayIsThatDaysError
+func rollUpDay(db *sql.DB, day time.Time, cfg RollUpConfig) (res RollUpResult, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("PANIC: %v\n%s", r, debug.Stack())
+		}
+	}()
+	return RollUp(db, day, cfg)
 }

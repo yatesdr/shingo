@@ -62,9 +62,8 @@ const AuditActorUI = "ui"
 // from a carrier's lifecycle rather than from a person declaring a number:
 // the generation announcement in BinManifestService.bumpEpoch on the resets
 // nobody stands at (a press finishing a carrier, a release, a dispatch
-// claim), a late draw's count (AnnounceLateDrawTx), and every copy of a
-// correction at a seat several stations claim, so it binds nobody (service
-// announceLifecycle). bumpEpoch's caller picks it through the Declarer it
+// claim), and every copy of a correction at a seat several stations claim, so
+// it binds nobody (service announceLifecycle). bumpEpoch's caller picks it through the Declarer it
 // passes.
 const ActorCoreLifecycle = "core"
 

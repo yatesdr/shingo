@@ -1,0 +1,483 @@
+# log-begins at 2026-03-04T00:00:00Z
+edge/log-begins/seat/C-A = bin=103 count=10 epoch=1 held=0 held_part="" active_pull=true
+edge/log-begins/seat/C-B = bin=102 count=35 epoch=1 held=0 held_part="" active_pull=false
+edge/log-begins/production/CELL-C/total = 60
+edge/log-begins/production/CELL-C/STYLE-1 = 60
+edge/log-begins/production/CELL-C/STYLE-2 = 0
+edge/log-begins/production/CELL-C/2026-03-02/06 = 30
+edge/log-begins/production/CELL-C/2026-03-02/07 = 10
+edge/log-begins/production/CELL-C/2026-03-03/06 = 20
+edge/log-begins/catid-health/CELL-C/items = 0
+edge/log-begins/slot-watch/CELL-C/1 = catid=1001 count=5060 counted=true rising=false rose=none not_recorded_since=none
+edge/log-begins/slot-watch/CELL-C/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/log-begins/slot-watch/CELL-C/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/log-begins/slot-watch/CELL-C/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/log-begins/slot-watch/CELL-C/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/log-begins/record/CELL-C/last_counted = 2026-03-03T06:09:00Z
+edge/log-begins/record/CELL-C/snapshots = rows=50 strokes=60
+edge/log-begins/point/MES_CellC.Prod_Counter_01 = 5060
+edge/log-begins/style-impact/STYLE-1 = claims=2 points=1 snapshots=50 parts=60 changeovers_to=0 changeovers_from=0
+edge/log-begins/style-impact/STYLE-1/hourly_counts = 3
+edge/log-begins/style-impact/STYLE-2 = claims=2 points=0 snapshots=0 parts=0 changeovers_to=0 changeovers_from=0
+edge/log-begins/style-impact/STYLE-2/hourly_counts = 0
+edge/log-begins/station-counter/CELL-C/load station = {"last_count":60,"tag_name":"LoadStation_C.Count"}
+edge/log-begins/seat/P-1 = bin=203 count=4 epoch=1 held=0 held_part="" active_pull=true
+edge/log-begins/production/CELL-P/total = 42
+edge/log-begins/production/CELL-P/STYLE-P = 42
+edge/log-begins/production/CELL-P/2026-03-02/06 = 28
+edge/log-begins/production/CELL-P/2026-03-03/06 = 14
+edge/log-begins/catid-health/CELL-P/items = 0
+edge/log-begins/slot-watch/CELL-P/1 = catid=2001 count=7042 counted=true rising=false rose=none not_recorded_since=none
+edge/log-begins/slot-watch/CELL-P/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/log-begins/slot-watch/CELL-P/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/log-begins/slot-watch/CELL-P/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/log-begins/slot-watch/CELL-P/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/log-begins/record/CELL-P/last_counted = 2026-03-03T06:33:00Z
+edge/log-begins/record/CELL-P/snapshots = rows=41 strokes=42
+edge/log-begins/point/MES_CellP.Prod_Counter_01 = 7042
+edge/log-begins/style-impact/STYLE-P = claims=1 points=1 snapshots=41 parts=42 changeovers_to=0 changeovers_from=0
+edge/log-begins/style-impact/STYLE-P/hourly_counts = 2
+edge/log-begins/status/production_ticks_pending = 0
+edge/log-begins/status/production_ticks_oldest_unsent_age_ms = 0
+edge/log-begins/status/outbox_depth = 0
+# slot-lead at 2026-03-04T07:03:00Z
+edge/slot-lead/seat/C-A = bin=105 count=35 epoch=1 held=0 held_part="" active_pull=true
+edge/slot-lead/seat/C-B = bin=102 count=35 epoch=1 held=0 held_part="" active_pull=false
+edge/slot-lead/production/CELL-C/total = 75
+edge/slot-lead/production/CELL-C/STYLE-1 = 75
+edge/slot-lead/production/CELL-C/STYLE-2 = 0
+edge/slot-lead/production/CELL-C/2026-03-02/06 = 30
+edge/slot-lead/production/CELL-C/2026-03-02/07 = 10
+edge/slot-lead/production/CELL-C/2026-03-03/06 = 20
+edge/slot-lead/production/CELL-C/2026-03-04/06 = 15
+edge/slot-lead/catid-health/CELL-C/items = 0
+edge/slot-lead/slot-watch/CELL-C/1 = catid=1001 count=5075 counted=true rising=false rose=2026-03-04T06:58:00Z not_recorded_since=none
+edge/slot-lead/slot-watch/CELL-C/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/slot-lead/slot-watch/CELL-C/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/slot-lead/slot-watch/CELL-C/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/slot-lead/slot-watch/CELL-C/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/slot-lead/record/CELL-C/last_counted = 2026-03-04T06:26:00Z
+edge/slot-lead/record/CELL-C/snapshots = rows=65 strokes=75
+edge/slot-lead/point/MES_CellC.Prod_Counter_01 = 5075
+edge/slot-lead/style-impact/STYLE-1 = claims=2 points=1 snapshots=65 parts=75 changeovers_to=0 changeovers_from=0
+edge/slot-lead/style-impact/STYLE-1/hourly_counts = 4
+edge/slot-lead/style-impact/STYLE-2 = claims=2 points=0 snapshots=0 parts=0 changeovers_to=0 changeovers_from=0
+edge/slot-lead/style-impact/STYLE-2/hourly_counts = 0
+edge/slot-lead/station-counter/CELL-C/load station = {"last_count":75,"tag_name":"LoadStation_C.Count"}
+edge/slot-lead/seat/P-1 = bin=203 count=5 epoch=1 held=0 held_part="" active_pull=true
+edge/slot-lead/production/CELL-P/total = 43
+edge/slot-lead/production/CELL-P/STYLE-P = 43
+edge/slot-lead/production/CELL-P/2026-03-02/06 = 28
+edge/slot-lead/production/CELL-P/2026-03-03/06 = 14
+edge/slot-lead/production/CELL-P/2026-03-04/06 = 1
+edge/slot-lead/catid-health/CELL-P/counter_slot_idle@2026-03-04T07:02:00Z = red "The PLC counts on Prod_Counter_02 (CATID 2001); this process counts Prod_Counter_01, which has not moved" parts=<nil>
+edge/slot-lead/catid-health/CELL-P/items = 1
+edge/slot-lead/slot-watch/CELL-P/1 = catid=2001 count=7043 counted=true rising=false rose=2026-03-04T07:00:00Z not_recorded_since=none
+edge/slot-lead/slot-watch/CELL-P/2 = catid=2001 count=3 counted=false rising=true rose=2026-03-04T07:03:00Z not_recorded_since=none
+edge/slot-lead/slot-watch/CELL-P/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/slot-lead/slot-watch/CELL-P/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/slot-lead/slot-watch/CELL-P/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/slot-lead/record/CELL-P/last_counted = 2026-03-04T06:59:00Z
+edge/slot-lead/record/CELL-P/snapshots = rows=43 strokes=43
+edge/slot-lead/point/MES_CellP.Prod_Counter_01 = 7043
+edge/slot-lead/style-impact/STYLE-P = claims=1 points=1 snapshots=43 parts=43 changeovers_to=0 changeovers_from=0
+edge/slot-lead/style-impact/STYLE-P/hourly_counts = 3
+edge/slot-lead/status/production_ticks_pending = 0
+edge/slot-lead/status/production_ticks_oldest_unsent_age_ms = 0
+edge/slot-lead/status/outbox_depth = 0
+# repoint at 2026-03-04T07:10:00Z
+edge/repoint/seat/C-A = bin=105 count=35 epoch=1 held=0 held_part="" active_pull=true
+edge/repoint/seat/C-B = bin=102 count=35 epoch=1 held=0 held_part="" active_pull=false
+edge/repoint/production/CELL-C/total = 75
+edge/repoint/production/CELL-C/STYLE-1 = 75
+edge/repoint/production/CELL-C/STYLE-2 = 0
+edge/repoint/production/CELL-C/2026-03-02/06 = 30
+edge/repoint/production/CELL-C/2026-03-02/07 = 10
+edge/repoint/production/CELL-C/2026-03-03/06 = 20
+edge/repoint/production/CELL-C/2026-03-04/06 = 15
+edge/repoint/catid-health/CELL-C/items = 0
+edge/repoint/slot-watch/CELL-C/1 = catid=1001 count=5075 counted=true rising=false rose=2026-03-04T06:58:00Z not_recorded_since=none
+edge/repoint/slot-watch/CELL-C/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/repoint/slot-watch/CELL-C/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/repoint/slot-watch/CELL-C/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/repoint/slot-watch/CELL-C/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/repoint/record/CELL-C/last_counted = 2026-03-04T06:26:00Z
+edge/repoint/record/CELL-C/snapshots = rows=65 strokes=75
+edge/repoint/point/MES_CellC.Prod_Counter_01 = 5075
+edge/repoint/style-impact/STYLE-1 = claims=2 points=1 snapshots=65 parts=75 changeovers_to=0 changeovers_from=0
+edge/repoint/style-impact/STYLE-1/hourly_counts = 4
+edge/repoint/style-impact/STYLE-2 = claims=2 points=0 snapshots=0 parts=0 changeovers_to=0 changeovers_from=0
+edge/repoint/style-impact/STYLE-2/hourly_counts = 0
+edge/repoint/station-counter/CELL-C/load station = {"last_count":75,"tag_name":"LoadStation_C.Count"}
+edge/repoint/seat/P-1 = bin=203 count=11 epoch=1 held=0 held_part="" active_pull=true
+edge/repoint/production/CELL-P/total = 49
+edge/repoint/production/CELL-P/STYLE-P = 49
+edge/repoint/production/CELL-P/2026-03-02/06 = 28
+edge/repoint/production/CELL-P/2026-03-03/06 = 14
+edge/repoint/production/CELL-P/2026-03-04/06 = 1
+edge/repoint/production/CELL-P/2026-03-04/07 = 6
+edge/repoint/catid-health/CELL-P/items = 0
+edge/repoint/slot-watch/CELL-P/1 = catid=2001 count=7043 counted=false rising=false rose=none not_recorded_since=none
+edge/repoint/slot-watch/CELL-P/2 = catid=2001 count=6 counted=true rising=false rose=none not_recorded_since=none
+edge/repoint/slot-watch/CELL-P/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/repoint/slot-watch/CELL-P/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/repoint/slot-watch/CELL-P/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/repoint/record/CELL-P/last_counted = 2026-03-04T07:06:30Z
+edge/repoint/record/CELL-P/snapshots = rows=44 strokes=49
+edge/repoint/point/MES_CellP.Prod_Counter_02 = 6
+edge/repoint/style-impact/STYLE-P = claims=1 points=1 snapshots=44 parts=49 changeovers_to=0 changeovers_from=0
+edge/repoint/style-impact/STYLE-P/hourly_counts = 4
+edge/repoint/status/production_ticks_pending = 0
+edge/repoint/status/production_ticks_oldest_unsent_age_ms = 0
+edge/repoint/status/outbox_depth = 0
+# day3 at 2026-03-05T00:00:00Z
+edge/day3/seat/C-A = bin=106 count=35 epoch=1 held=0 held_part="" active_pull=true
+edge/day3/seat/C-B = bin=102 count=35 epoch=1 held=0 held_part="" active_pull=false
+edge/day3/production/CELL-C/total = 82
+edge/day3/production/CELL-C/STYLE-1 = 82
+edge/day3/production/CELL-C/STYLE-2 = 0
+edge/day3/production/CELL-C/2026-03-02/06 = 30
+edge/day3/production/CELL-C/2026-03-02/07 = 10
+edge/day3/production/CELL-C/2026-03-03/06 = 20
+edge/day3/production/CELL-C/2026-03-04/06 = 15
+edge/day3/production/CELL-C/2026-03-04/14 = 7
+edge/day3/catid-health/CELL-C/items = 0
+edge/day3/slot-watch/CELL-C/1 = catid=1001 count=5082 counted=true rising=true rose=2026-03-05T00:00:00Z not_recorded_since=none
+edge/day3/slot-watch/CELL-C/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day3/slot-watch/CELL-C/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day3/slot-watch/CELL-C/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day3/slot-watch/CELL-C/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day3/record/CELL-C/last_counted = 2026-03-04T14:06:00Z
+edge/day3/record/CELL-C/snapshots = rows=72 strokes=82
+edge/day3/point/MES_CellC.Prod_Counter_01 = 5082
+edge/day3/style-impact/STYLE-1 = claims=2 points=1 snapshots=72 parts=82 changeovers_to=0 changeovers_from=0
+edge/day3/style-impact/STYLE-1/hourly_counts = 5
+edge/day3/style-impact/STYLE-2 = claims=2 points=0 snapshots=0 parts=0 changeovers_to=0 changeovers_from=0
+edge/day3/style-impact/STYLE-2/hourly_counts = 0
+edge/day3/station-counter/CELL-C/load station = {"last_count":82,"tag_name":"LoadStation_C.Count"}
+edge/day3/seat/P-1 = bin=203 count=11 epoch=1 held=0 held_part="" active_pull=true
+edge/day3/production/CELL-P/total = 49
+edge/day3/production/CELL-P/STYLE-P = 49
+edge/day3/production/CELL-P/2026-03-02/06 = 28
+edge/day3/production/CELL-P/2026-03-03/06 = 14
+edge/day3/production/CELL-P/2026-03-04/06 = 1
+edge/day3/production/CELL-P/2026-03-04/07 = 6
+edge/day3/catid-health/CELL-P/items = 0
+edge/day3/slot-watch/CELL-P/1 = catid=2001 count=7043 counted=false rising=false rose=none not_recorded_since=none
+edge/day3/slot-watch/CELL-P/2 = catid=2001 count=6 counted=true rising=false rose=none not_recorded_since=none
+edge/day3/slot-watch/CELL-P/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day3/slot-watch/CELL-P/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day3/slot-watch/CELL-P/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day3/record/CELL-P/last_counted = 2026-03-04T07:06:30Z
+edge/day3/record/CELL-P/snapshots = rows=44 strokes=49
+edge/day3/point/MES_CellP.Prod_Counter_02 = 6
+edge/day3/style-impact/STYLE-P = claims=1 points=1 snapshots=44 parts=49 changeovers_to=0 changeovers_from=0
+edge/day3/style-impact/STYLE-P/hourly_counts = 4
+edge/day3/status/production_ticks_pending = 0
+edge/day3/status/production_ticks_oldest_unsent_age_ms = 0
+edge/day3/status/outbox_depth = 0
+# outage at 2026-03-05T09:50:30Z
+edge/outage/seat/C-A = bin=106 count=18 epoch=1 held=0 held_part="" active_pull=true
+edge/outage/seat/C-B = bin=102 count=35 epoch=1 held=0 held_part="" active_pull=false
+edge/outage/production/CELL-C/total = 99
+edge/outage/production/CELL-C/STYLE-1 = 99
+edge/outage/production/CELL-C/STYLE-2 = 0
+edge/outage/production/CELL-C/2026-03-02/06 = 30
+edge/outage/production/CELL-C/2026-03-02/07 = 10
+edge/outage/production/CELL-C/2026-03-03/06 = 20
+edge/outage/production/CELL-C/2026-03-04/06 = 15
+edge/outage/production/CELL-C/2026-03-04/14 = 7
+edge/outage/production/CELL-C/2026-03-05/09 = 17
+edge/outage/catid-health/CELL-C/items = 0
+edge/outage/slot-watch/CELL-C/1 = catid=1001 count=5099 counted=true rising=true rose=2026-03-05T09:50:30Z not_recorded_since=none
+edge/outage/slot-watch/CELL-C/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/outage/slot-watch/CELL-C/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/outage/slot-watch/CELL-C/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/outage/slot-watch/CELL-C/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/outage/record/CELL-C/last_counted = 2026-03-05T09:49:00Z
+edge/outage/record/CELL-C/snapshots = rows=89 strokes=99
+edge/outage/point/MES_CellC.Prod_Counter_01 = 5099
+edge/outage/style-impact/STYLE-1 = claims=2 points=1 snapshots=89 parts=99 changeovers_to=0 changeovers_from=0
+edge/outage/style-impact/STYLE-1/hourly_counts = 6
+edge/outage/style-impact/STYLE-2 = claims=2 points=0 snapshots=0 parts=0 changeovers_to=0 changeovers_from=0
+edge/outage/style-impact/STYLE-2/hourly_counts = 0
+edge/outage/station-counter/CELL-C/load station = {"last_count":99,"tag_name":"LoadStation_C.Count"}
+edge/outage/seat/P-1 = bin=203 count=19 epoch=1 held=0 held_part="" active_pull=true
+edge/outage/production/CELL-P/total = 57
+edge/outage/production/CELL-P/STYLE-P = 57
+edge/outage/production/CELL-P/2026-03-02/06 = 28
+edge/outage/production/CELL-P/2026-03-03/06 = 14
+edge/outage/production/CELL-P/2026-03-04/06 = 1
+edge/outage/production/CELL-P/2026-03-04/07 = 6
+edge/outage/production/CELL-P/2026-03-05/09 = 8
+edge/outage/catid-health/CELL-P/items = 0
+edge/outage/slot-watch/CELL-P/1 = catid=2001 count=7043 counted=false rising=false rose=none not_recorded_since=none
+edge/outage/slot-watch/CELL-P/2 = catid=2001 count=14 counted=true rising=true rose=2026-03-05T09:50:30Z not_recorded_since=none
+edge/outage/slot-watch/CELL-P/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/outage/slot-watch/CELL-P/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/outage/slot-watch/CELL-P/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/outage/record/CELL-P/last_counted = 2026-03-05T09:37:00Z
+edge/outage/record/CELL-P/snapshots = rows=52 strokes=57
+edge/outage/point/MES_CellP.Prod_Counter_02 = 14
+edge/outage/style-impact/STYLE-P = claims=1 points=1 snapshots=52 parts=57 changeovers_to=0 changeovers_from=0
+edge/outage/style-impact/STYLE-P/hourly_counts = 5
+edge/outage/status/production_ticks_pending = 25
+edge/outage/status/production_ticks_oldest_unsent_age_ms = 2970000
+edge/outage/status/outbox_depth = 0
+# after-outage at 2026-03-05T10:10:00Z
+edge/after-outage/seat/C-A = bin=107 count=35 epoch=1 held=0 held_part="" active_pull=true
+edge/after-outage/seat/C-B = bin=102 count=35 epoch=1 held=0 held_part="" active_pull=false
+edge/after-outage/production/CELL-C/total = 106
+edge/after-outage/production/CELL-C/STYLE-1 = 106
+edge/after-outage/production/CELL-C/STYLE-2 = 0
+edge/after-outage/production/CELL-C/2026-03-02/06 = 30
+edge/after-outage/production/CELL-C/2026-03-02/07 = 10
+edge/after-outage/production/CELL-C/2026-03-03/06 = 20
+edge/after-outage/production/CELL-C/2026-03-04/06 = 15
+edge/after-outage/production/CELL-C/2026-03-04/14 = 7
+edge/after-outage/production/CELL-C/2026-03-05/09 = 19
+edge/after-outage/production/CELL-C/2026-03-05/10 = 5
+edge/after-outage/catid-health/CELL-C/items = 0
+edge/after-outage/slot-watch/CELL-C/1 = catid=1001 count=5106 counted=true rising=true rose=2026-03-05T10:10:00Z not_recorded_since=none
+edge/after-outage/slot-watch/CELL-C/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/after-outage/slot-watch/CELL-C/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/after-outage/slot-watch/CELL-C/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/after-outage/slot-watch/CELL-C/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/after-outage/record/CELL-C/last_counted = 2026-03-05T10:09:00Z
+edge/after-outage/record/CELL-C/snapshots = rows=96 strokes=106
+edge/after-outage/point/MES_CellC.Prod_Counter_01 = 5106
+edge/after-outage/style-impact/STYLE-1 = claims=2 points=1 snapshots=96 parts=106 changeovers_to=0 changeovers_from=0
+edge/after-outage/style-impact/STYLE-1/hourly_counts = 7
+edge/after-outage/style-impact/STYLE-2 = claims=2 points=0 snapshots=0 parts=0 changeovers_to=0 changeovers_from=0
+edge/after-outage/style-impact/STYLE-2/hourly_counts = 0
+edge/after-outage/station-counter/CELL-C/load station = {"last_count":106,"tag_name":"LoadStation_C.Count"}
+edge/after-outage/seat/P-1 = bin=203 count=19 epoch=1 held=0 held_part="" active_pull=true
+edge/after-outage/production/CELL-P/total = 57
+edge/after-outage/production/CELL-P/STYLE-P = 57
+edge/after-outage/production/CELL-P/2026-03-02/06 = 28
+edge/after-outage/production/CELL-P/2026-03-03/06 = 14
+edge/after-outage/production/CELL-P/2026-03-04/06 = 1
+edge/after-outage/production/CELL-P/2026-03-04/07 = 6
+edge/after-outage/production/CELL-P/2026-03-05/09 = 8
+edge/after-outage/catid-health/CELL-P/items = 0
+edge/after-outage/slot-watch/CELL-P/1 = catid=2001 count=7043 counted=false rising=false rose=none not_recorded_since=none
+edge/after-outage/slot-watch/CELL-P/2 = catid=2001 count=14 counted=true rising=false rose=2026-03-05T09:50:30Z not_recorded_since=none
+edge/after-outage/slot-watch/CELL-P/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/after-outage/slot-watch/CELL-P/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/after-outage/slot-watch/CELL-P/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/after-outage/record/CELL-P/last_counted = 2026-03-05T09:37:00Z
+edge/after-outage/record/CELL-P/snapshots = rows=52 strokes=57
+edge/after-outage/point/MES_CellP.Prod_Counter_02 = 14
+edge/after-outage/style-impact/STYLE-P = claims=1 points=1 snapshots=52 parts=57 changeovers_to=0 changeovers_from=0
+edge/after-outage/style-impact/STYLE-P/hourly_counts = 5
+edge/after-outage/status/production_ticks_pending = 0
+edge/after-outage/status/production_ticks_oldest_unsent_age_ms = 0
+edge/after-outage/status/outbox_depth = 0
+# wrong-part at 2026-03-05T13:12:00Z
+edge/wrong-part/seat/C-A = bin=107 count=35 epoch=1 held=0 held_part="" active_pull=true
+edge/wrong-part/seat/C-B = bin=102 count=35 epoch=1 held=0 held_part="" active_pull=false
+edge/wrong-part/production/CELL-C/total = 116
+edge/wrong-part/production/CELL-C/STYLE-1 = 106
+edge/wrong-part/production/CELL-C/STYLE-2 = 10
+edge/wrong-part/production/CELL-C/2026-03-02/06 = 30
+edge/wrong-part/production/CELL-C/2026-03-02/07 = 10
+edge/wrong-part/production/CELL-C/2026-03-03/06 = 20
+edge/wrong-part/production/CELL-C/2026-03-04/06 = 15
+edge/wrong-part/production/CELL-C/2026-03-04/14 = 7
+edge/wrong-part/production/CELL-C/2026-03-05/09 = 19
+edge/wrong-part/production/CELL-C/2026-03-05/10 = 5
+edge/wrong-part/production/CELL-C/2026-03-05/13 = 10
+edge/wrong-part/catid-health/CELL-C/wrong_part@2026-03-05T13:01:00Z = red "The PLC is on 1002 (STYLE-2); STYLE-1 is active. Start a changeover to STYLE-2." parts=10
+edge/wrong-part/catid-health/CELL-C/items = 1
+edge/wrong-part/slot-watch/CELL-C/1 = catid=1002 count=5116 counted=true rising=true rose=2026-03-05T13:12:00Z not_recorded_since=none
+edge/wrong-part/slot-watch/CELL-C/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/wrong-part/slot-watch/CELL-C/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/wrong-part/slot-watch/CELL-C/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/wrong-part/slot-watch/CELL-C/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/wrong-part/record/CELL-C/last_counted = 2026-03-05T13:10:00Z
+edge/wrong-part/record/CELL-C/snapshots = rows=106 strokes=116
+edge/wrong-part/point/MES_CellC.Prod_Counter_01 = 5116
+edge/wrong-part/style-impact/STYLE-1 = claims=2 points=1 snapshots=106 parts=106 changeovers_to=0 changeovers_from=0
+edge/wrong-part/style-impact/STYLE-1/hourly_counts = 7
+edge/wrong-part/style-impact/STYLE-2 = claims=2 points=0 snapshots=0 parts=10 changeovers_to=0 changeovers_from=0
+edge/wrong-part/style-impact/STYLE-2/hourly_counts = 1
+edge/wrong-part/station-counter/CELL-C/load station = {"last_count":116,"tag_name":"LoadStation_C.Count"}
+edge/wrong-part/seat/P-1 = bin=203 count=19 epoch=1 held=0 held_part="" active_pull=true
+edge/wrong-part/production/CELL-P/total = 57
+edge/wrong-part/production/CELL-P/STYLE-P = 57
+edge/wrong-part/production/CELL-P/2026-03-02/06 = 28
+edge/wrong-part/production/CELL-P/2026-03-03/06 = 14
+edge/wrong-part/production/CELL-P/2026-03-04/06 = 1
+edge/wrong-part/production/CELL-P/2026-03-04/07 = 6
+edge/wrong-part/production/CELL-P/2026-03-05/09 = 8
+edge/wrong-part/catid-health/CELL-P/items = 0
+edge/wrong-part/slot-watch/CELL-P/1 = catid=2001 count=7043 counted=false rising=false rose=none not_recorded_since=none
+edge/wrong-part/slot-watch/CELL-P/2 = catid=2001 count=14 counted=true rising=false rose=2026-03-05T09:50:30Z not_recorded_since=none
+edge/wrong-part/slot-watch/CELL-P/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/wrong-part/slot-watch/CELL-P/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/wrong-part/slot-watch/CELL-P/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/wrong-part/record/CELL-P/last_counted = 2026-03-05T09:37:00Z
+edge/wrong-part/record/CELL-P/snapshots = rows=52 strokes=57
+edge/wrong-part/point/MES_CellP.Prod_Counter_02 = 14
+edge/wrong-part/style-impact/STYLE-P = claims=1 points=1 snapshots=52 parts=57 changeovers_to=0 changeovers_from=0
+edge/wrong-part/style-impact/STYLE-P/hourly_counts = 5
+edge/wrong-part/status/production_ticks_pending = 0
+edge/wrong-part/status/production_ticks_oldest_unsent_age_ms = 0
+edge/wrong-part/status/outbox_depth = 0
+# day4 at 2026-03-06T00:00:00Z
+edge/day4/seat/C-A = bin=111 count=32 epoch=1 held=0 held_part="" active_pull=true
+edge/day4/seat/C-B = bin=none count=0 epoch=1 held=0 held_part="" active_pull=false
+edge/day4/production/CELL-C/total = 129
+edge/day4/production/CELL-C/STYLE-1 = 106
+edge/day4/production/CELL-C/STYLE-2 = 23
+edge/day4/production/CELL-C/2026-03-02/06 = 30
+edge/day4/production/CELL-C/2026-03-02/07 = 10
+edge/day4/production/CELL-C/2026-03-03/06 = 20
+edge/day4/production/CELL-C/2026-03-04/06 = 15
+edge/day4/production/CELL-C/2026-03-04/14 = 7
+edge/day4/production/CELL-C/2026-03-05/09 = 19
+edge/day4/production/CELL-C/2026-03-05/10 = 5
+edge/day4/production/CELL-C/2026-03-05/13 = 20
+edge/day4/production/CELL-C/2026-03-05/15 = 3
+edge/day4/catid-health/CELL-C/items = 0
+edge/day4/slot-watch/CELL-C/1 = catid=1002 count=5129 counted=true rising=true rose=2026-03-06T00:00:00Z not_recorded_since=none
+edge/day4/slot-watch/CELL-C/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day4/slot-watch/CELL-C/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day4/slot-watch/CELL-C/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day4/slot-watch/CELL-C/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day4/record/CELL-C/last_counted = 2026-03-05T15:03:00Z
+edge/day4/record/CELL-C/snapshots = rows=119 strokes=129
+edge/day4/point/MES_CellC.Prod_Counter_01 = 5129
+edge/day4/style-impact/STYLE-1 = claims=2 points=0 snapshots=0 parts=106 changeovers_to=0 changeovers_from=1
+edge/day4/style-impact/STYLE-1/hourly_counts = 7
+edge/day4/style-impact/STYLE-2 = claims=2 points=1 snapshots=119 parts=23 changeovers_to=1 changeovers_from=0
+edge/day4/style-impact/STYLE-2/hourly_counts = 2
+edge/day4/station-counter/CELL-C/load station = {"last_count":129,"tag_name":"LoadStation_C.Count"}
+edge/day4/seat/P-1 = bin=203 count=19 epoch=1 held=0 held_part="" active_pull=true
+edge/day4/production/CELL-P/total = 57
+edge/day4/production/CELL-P/STYLE-P = 57
+edge/day4/production/CELL-P/2026-03-02/06 = 28
+edge/day4/production/CELL-P/2026-03-03/06 = 14
+edge/day4/production/CELL-P/2026-03-04/06 = 1
+edge/day4/production/CELL-P/2026-03-04/07 = 6
+edge/day4/production/CELL-P/2026-03-05/09 = 8
+edge/day4/catid-health/CELL-P/items = 0
+edge/day4/slot-watch/CELL-P/1 = catid=2001 count=7043 counted=false rising=false rose=none not_recorded_since=none
+edge/day4/slot-watch/CELL-P/2 = catid=2001 count=14 counted=true rising=false rose=2026-03-05T09:50:30Z not_recorded_since=none
+edge/day4/slot-watch/CELL-P/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day4/slot-watch/CELL-P/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day4/slot-watch/CELL-P/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/day4/record/CELL-P/last_counted = 2026-03-05T09:37:00Z
+edge/day4/record/CELL-P/snapshots = rows=52 strokes=57
+edge/day4/point/MES_CellP.Prod_Counter_02 = 14
+edge/day4/style-impact/STYLE-P = claims=1 points=1 snapshots=52 parts=57 changeovers_to=0 changeovers_from=0
+edge/day4/style-impact/STYLE-P/hourly_counts = 5
+edge/day4/status/production_ticks_pending = 0
+edge/day4/status/production_ticks_oldest_unsent_age_ms = 0
+edge/day4/status/outbox_depth = 0
+# counted at 2026-03-06T06:16:00Z
+edge/counted/seat/C-A = bin=111 count=25 epoch=1 held=0 held_part="" active_pull=true
+edge/counted/seat/C-B = bin=none count=0 epoch=1 held=0 held_part="" active_pull=false
+edge/counted/production/CELL-C/total = 139
+edge/counted/production/CELL-C/STYLE-1 = 106
+edge/counted/production/CELL-C/STYLE-2 = 33
+edge/counted/production/CELL-C/2026-03-02/06 = 30
+edge/counted/production/CELL-C/2026-03-02/07 = 10
+edge/counted/production/CELL-C/2026-03-03/06 = 20
+edge/counted/production/CELL-C/2026-03-04/06 = 15
+edge/counted/production/CELL-C/2026-03-04/14 = 7
+edge/counted/production/CELL-C/2026-03-05/09 = 19
+edge/counted/production/CELL-C/2026-03-05/10 = 5
+edge/counted/production/CELL-C/2026-03-05/13 = 20
+edge/counted/production/CELL-C/2026-03-05/15 = 3
+edge/counted/production/CELL-C/2026-03-06/06 = 10
+edge/counted/catid-health/CELL-C/items = 0
+edge/counted/slot-watch/CELL-C/1 = catid=1002 count=5139 counted=true rising=true rose=2026-03-06T06:16:00Z not_recorded_since=none
+edge/counted/slot-watch/CELL-C/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/counted/slot-watch/CELL-C/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/counted/slot-watch/CELL-C/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/counted/slot-watch/CELL-C/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/counted/record/CELL-C/last_counted = 2026-03-06T06:15:00Z
+edge/counted/record/CELL-C/snapshots = rows=129 strokes=139
+edge/counted/point/MES_CellC.Prod_Counter_01 = 5139
+edge/counted/style-impact/STYLE-1 = claims=2 points=0 snapshots=0 parts=106 changeovers_to=0 changeovers_from=1
+edge/counted/style-impact/STYLE-1/hourly_counts = 7
+edge/counted/style-impact/STYLE-2 = claims=2 points=1 snapshots=129 parts=33 changeovers_to=1 changeovers_from=0
+edge/counted/style-impact/STYLE-2/hourly_counts = 3
+edge/counted/station-counter/CELL-C/load station = {"last_count":139,"tag_name":"LoadStation_C.Count"}
+edge/counted/seat/P-1 = bin=203 count=20 epoch=1 held=4 held_part="PART-P" active_pull=true
+edge/counted/production/CELL-P/total = 62
+edge/counted/production/CELL-P/STYLE-P = 62
+edge/counted/production/CELL-P/2026-03-02/06 = 28
+edge/counted/production/CELL-P/2026-03-03/06 = 14
+edge/counted/production/CELL-P/2026-03-04/06 = 1
+edge/counted/production/CELL-P/2026-03-04/07 = 6
+edge/counted/production/CELL-P/2026-03-05/09 = 8
+edge/counted/production/CELL-P/2026-03-06/06 = 5
+edge/counted/catid-health/CELL-P/items = 0
+edge/counted/slot-watch/CELL-P/1 = catid=2001 count=7043 counted=false rising=false rose=none not_recorded_since=none
+edge/counted/slot-watch/CELL-P/2 = catid=2001 count=19 counted=true rising=true rose=2026-03-06T06:16:00Z not_recorded_since=none
+edge/counted/slot-watch/CELL-P/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/counted/slot-watch/CELL-P/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/counted/slot-watch/CELL-P/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/counted/record/CELL-P/last_counted = 2026-03-06T06:04:30Z
+edge/counted/record/CELL-P/snapshots = rows=57 strokes=62
+edge/counted/point/MES_CellP.Prod_Counter_02 = 19
+edge/counted/style-impact/STYLE-P = claims=1 points=1 snapshots=57 parts=62 changeovers_to=0 changeovers_from=0
+edge/counted/style-impact/STYLE-P/hourly_counts = 6
+edge/counted/status/production_ticks_pending = 0
+edge/counted/status/production_ticks_oldest_unsent_age_ms = 0
+edge/counted/status/outbox_depth = 0
+# released at 2026-03-06T06:30:00Z
+edge/released/seat/C-A = bin=none count=0 epoch=1 held=0 held_part="" active_pull=true
+edge/released/seat/C-B = bin=none count=0 epoch=1 held=0 held_part="" active_pull=false
+edge/released/production/CELL-C/total = 139
+edge/released/production/CELL-C/STYLE-1 = 106
+edge/released/production/CELL-C/STYLE-2 = 33
+edge/released/production/CELL-C/2026-03-02/06 = 30
+edge/released/production/CELL-C/2026-03-02/07 = 10
+edge/released/production/CELL-C/2026-03-03/06 = 20
+edge/released/production/CELL-C/2026-03-04/06 = 15
+edge/released/production/CELL-C/2026-03-04/14 = 7
+edge/released/production/CELL-C/2026-03-05/09 = 19
+edge/released/production/CELL-C/2026-03-05/10 = 5
+edge/released/production/CELL-C/2026-03-05/13 = 20
+edge/released/production/CELL-C/2026-03-05/15 = 3
+edge/released/production/CELL-C/2026-03-06/06 = 10
+edge/released/catid-health/CELL-C/items = 0
+edge/released/slot-watch/CELL-C/1 = catid=1002 count=5139 counted=true rising=false rose=2026-03-06T06:16:00Z not_recorded_since=none
+edge/released/slot-watch/CELL-C/2 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/released/slot-watch/CELL-C/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/released/slot-watch/CELL-C/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/released/slot-watch/CELL-C/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/released/record/CELL-C/last_counted = 2026-03-06T06:15:00Z
+edge/released/record/CELL-C/snapshots = rows=129 strokes=139
+edge/released/point/MES_CellC.Prod_Counter_01 = 5139
+edge/released/style-impact/STYLE-1 = claims=2 points=0 snapshots=0 parts=106 changeovers_to=0 changeovers_from=1
+edge/released/style-impact/STYLE-1/hourly_counts = 7
+edge/released/style-impact/STYLE-2 = claims=2 points=1 snapshots=129 parts=33 changeovers_to=1 changeovers_from=0
+edge/released/style-impact/STYLE-2/hourly_counts = 3
+edge/released/station-counter/CELL-C/load station = {"last_count":139,"tag_name":"LoadStation_C.Count"}
+edge/released/seat/P-1 = bin=none count=0 epoch=1 held=4 held_part="PART-P" active_pull=true
+edge/released/production/CELL-P/total = 62
+edge/released/production/CELL-P/STYLE-P = 62
+edge/released/production/CELL-P/2026-03-02/06 = 28
+edge/released/production/CELL-P/2026-03-03/06 = 14
+edge/released/production/CELL-P/2026-03-04/06 = 1
+edge/released/production/CELL-P/2026-03-04/07 = 6
+edge/released/production/CELL-P/2026-03-05/09 = 8
+edge/released/production/CELL-P/2026-03-06/06 = 5
+edge/released/catid-health/CELL-P/items = 0
+edge/released/slot-watch/CELL-P/1 = catid=2001 count=7043 counted=false rising=false rose=none not_recorded_since=none
+edge/released/slot-watch/CELL-P/2 = catid=2001 count=19 counted=true rising=false rose=2026-03-06T06:16:00Z not_recorded_since=none
+edge/released/slot-watch/CELL-P/3 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/released/slot-watch/CELL-P/4 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/released/slot-watch/CELL-P/5 = catid=-1 count=0 counted=false rising=false rose=none not_recorded_since=none
+edge/released/record/CELL-P/last_counted = 2026-03-06T06:04:30Z
+edge/released/record/CELL-P/snapshots = rows=57 strokes=62
+edge/released/point/MES_CellP.Prod_Counter_02 = 19
+edge/released/style-impact/STYLE-P = claims=1 points=1 snapshots=57 parts=62 changeovers_to=0 changeovers_from=0
+edge/released/style-impact/STYLE-P/hourly_counts = 6
+edge/released/status/production_ticks_pending = 0
+edge/released/status/production_ticks_oldest_unsent_age_ms = 0
+edge/released/status/outbox_depth = 0

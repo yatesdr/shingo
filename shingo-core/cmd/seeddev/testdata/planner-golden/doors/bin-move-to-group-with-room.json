@@ -12,7 +12,7 @@
         "external": "order 1 of this case",
         "blocks": [
           "PLN_001 JackLoad",
-          "Lane_02-WAIT Wait"
+          "Lane_01-WAIT Wait"
         ]
       }
     ],
@@ -26,7 +26,7 @@
         "bin": "BIN-ACT-P1F",
         "steps": [
           "pickup PLN_001",
-          "wait Lane_02-WAIT",
+          "wait Lane_01-WAIT",
           "dropoff SMN_024"
         ],
         "hard_bins": [

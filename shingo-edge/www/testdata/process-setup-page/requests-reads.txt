@@ -11,7 +11,6 @@
   8  GET /api/plcs
   9  GET /api/processes/1/presets
  10  GET /api/processes/1/auto-reorder
- 11  GET /api/core-nodes
 -- sheet closed
 
 ## the presets tab clicked
@@ -25,7 +24,6 @@
   8  GET /api/plcs
   9  GET /api/processes/1/presets
  10  GET /api/processes/1/auto-reorder
- 11  GET /api/core-nodes
 -- sheet closed
 
 ## window focus on the Styles tab (refreshRail)

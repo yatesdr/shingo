@@ -1,6 +1,6 @@
 ## Templates and composition
 
-Verified against: c5e85be2
+Verified against: 3aa05909
 
 The three surfaces use three different Go template composition models, and
 that's fine. Don't migrate.

@@ -86,35 +86,34 @@ type Engine struct {
 	// onDeckMu serializes the on-deck door (orderCarriedBinDown) across the
 	// button and both hosts of the watch, so one caller's chosen slot is
 	// reserved before the next caller chooses. See the door.
-	onDeckMu              lockcheck.Mutex[lockorder.OnDeck]
-	dropObsMu             lockcheck.Mutex[lockorder.DropObs]
-	reconciliation        *ReconciliationService
-	recovery              *RecoveryService
-	fulfillment           *fulfillment.Scanner
-	binManifest           *service.BinManifestService
-	binService            *service.BinService
-	orderService          *service.OrderService
-	nodeService           *service.NodeService
-	auditService          *service.AuditService
-	demandEpisodeService  *service.DemandEpisodeService
-	loaderService         *service.LoaderService
-	calculatorService     *service.ThresholdCalculatorService
-	payloadService        *service.PayloadService
-	missionService        *service.MissionService
-	testCmdService        *service.TestCommandService
-	cmsTxnService         *service.CMSTransactionService
-	cmsPostingService     *service.CMSPostingService
-	inventoryService      *service.InventoryService
-	adminService          *service.AdminService
-	healthService         *service.HealthService
-	inventoryDeltaService *service.InventoryDeltaService
-	dashboardService      *service.DashboardService
-	footprintService      *service.FootprintService
-	deviceConfigService   *service.DeviceConfigService
-	globalParamsService   *service.GlobalParamsService
-	heartbeatService      *service.HeartbeatService
-	thresholdMonitor      *ThresholdMonitor
-	sourceabilityMonitor  *SourceabilityMonitor
+	onDeckMu             lockcheck.Mutex[lockorder.OnDeck]
+	dropObsMu            lockcheck.Mutex[lockorder.DropObs]
+	reconciliation       *ReconciliationService
+	recovery             *RecoveryService
+	fulfillment          *fulfillment.Scanner
+	binManifest          *service.BinManifestService
+	binService           *service.BinService
+	orderService         *service.OrderService
+	nodeService          *service.NodeService
+	auditService         *service.AuditService
+	demandEpisodeService *service.DemandEpisodeService
+	loaderService        *service.LoaderService
+	calculatorService    *service.ThresholdCalculatorService
+	payloadService       *service.PayloadService
+	missionService       *service.MissionService
+	testCmdService       *service.TestCommandService
+	cmsTxnService        *service.CMSTransactionService
+	cmsPostingService    *service.CMSPostingService
+	inventoryService     *service.InventoryService
+	adminService         *service.AdminService
+	healthService        *service.HealthService
+	dashboardService     *service.DashboardService
+	footprintService     *service.FootprintService
+	deviceConfigService  *service.DeviceConfigService
+	globalParamsService  *service.GlobalParamsService
+	heartbeatService     *service.HeartbeatService
+	thresholdMonitor     *ThresholdMonitor
+	sourceabilityMonitor *SourceabilityMonitor
 	// cmsPoster is nil unless cms.base_url is configured; the subscriber that
 	// would feed it checks for nil. Written once, in New, before any reader
 	// exists, so the event subscriber and the HTTP handlers read it with no
@@ -343,7 +342,6 @@ func New(c Config) *Engine {
 	e.inventoryService = service.NewInventoryService(e.db)
 	e.adminService = service.NewAdminService(e.db)
 	e.healthService = service.NewHealthService(e.db)
-	e.inventoryDeltaService = service.NewInventoryDeltaService(e.db, e.binManifest, epochAnnounce)
 	e.dashboardService = service.NewDashboardService(e.db)
 	e.footprintService = service.NewFootprintService(e.db)
 	e.deviceConfigService = service.NewDeviceConfigService(e.db)
@@ -355,6 +353,7 @@ func New(c Config) *Engine {
 	e.notifier = notify.New(&c.AppConfig.Notifications)
 	// Loader CRUD re-derives demand_registry + nudges the monitor on each edit.
 	e.loaderService = service.NewLoaderService(e.db, e.thresholdMonitor)
+	e.loaderService.SetHoldsReleasedFunc(e.emitHoldsReleased)
 	e.calculatorService = service.NewThresholdCalculatorService(e.db)
 	e.etaCache = eta.NewCache(e.db.DB)
 	return e

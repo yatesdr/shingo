@@ -63,8 +63,8 @@ func IsParentCycle(err error) bool {
 }
 
 // CheckParentage refuses a parent assignment that would create a loop. Update
-// and SetParent call it, the two writes that set a non-null parent_id on an
-// existing node (Reparent goes through SetParent; Create cannot cycle, since a
+// and Reparent call it, the two writes that set a non-null parent_id on an
+// existing node (SetParent goes through Reparent; Create cannot cycle, since a
 // new node's id is nobody's ancestor yet). It asks whether the proposed parent
 // is already below the node by walking UP from the parent: one bounded chain,
 // ending at the root when there is no cycle, where walking down would list a

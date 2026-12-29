@@ -3,9 +3,12 @@ package dispatch
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
+	"shingo/protocol"
 	"shingocore/dispatch/binresolver"
+	"shingocore/service"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 )
@@ -206,5 +209,39 @@ func TestClassifyResolutionError_CarriesGroupAndStep(t *testing.T) {
 				t.Errorf("Step = %d, want %d", d.Step, c.wantStep)
 			}
 		})
+	}
+}
+
+// TestLogRowFence_TheRowItNamesWithNoStreamPosition: a release with no AsOf
+// that names its RELEASE's row is fenced at that row under the envelope's
+// sender, with no stream position; one with an AsOf, with no row or with no
+// envelope has no such fence, and keeps the stream's fence or the bump.
+func TestLogRowFence_TheRowItNamesWithNoStreamPosition(t *testing.T) {
+	t.Parallel()
+	show := func(f *service.ReleaseFence) string {
+		if f == nil || f.Log == nil {
+			return fmt.Sprintf("%+v", f)
+		}
+		return fmt.Sprintf("%+v at row %+v", *f, *f.Log)
+	}
+	env := &protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: "edge-a.line"}}
+	row := &protocol.UOPDisposition{Kind: protocol.DispositionReleasePartial, Count: 10, LogEra: 2, LogID: 7}
+	got := logRowFence(env, &protocol.OrderRelease{Disposition: row})
+	want := &service.ReleaseFence{Station: "edge-a.line", Log: &service.LogAnchor{Station: "edge-a.line", Era: 2, ID: 7}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("a release at row 7 of era 2 with no AsOf: fence %s, want %s", show(got), show(want))
+	}
+	for name, c := range map[string]struct {
+		env *protocol.Envelope
+		p   *protocol.OrderRelease
+	}{
+		"an AsOf":        {env, &protocol.OrderRelease{Disposition: row, AsOf: &protocol.ReleaseFence{BinID: 1, Epoch: 1}}},
+		"no row":         {env, &protocol.OrderRelease{Disposition: &protocol.UOPDisposition{Kind: protocol.DispositionReleasePartial, Count: 10}}},
+		"no disposition": {env, &protocol.OrderRelease{}},
+		"no envelope":    {nil, &protocol.OrderRelease{Disposition: row}},
+	} {
+		if f := logRowFence(c.env, c.p); f != nil {
+			t.Errorf("%s: fence %s, want none", name, show(f))
+		}
 	}
 }

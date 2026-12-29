@@ -290,7 +290,7 @@ var coreKafkaReads = map[string]int{
 // site (Subscribe does not refuse a topic it already reads), nor a
 // re-configure's new reader starting while a handler past Close's limit still
 // runs (messaging Client.Close). The inbox dedup (middleware.NewInboxDedup)
-// and the delta apply (uop readBinScope) both stand on it.
+// and a pile level's dedup claim (uop claimBucketSequence) stand on it.
 //
 // MUTATION: a second msgClient.Subscribe of the orders topic in main, or a
 // second go c.readLoop in Subscribe, fails here.
@@ -315,11 +315,9 @@ func TestCoreReadsTheOrdersTopicOnOneReader(t *testing.T) {
 	if len(diffs) > 0 {
 		t.Fatalf("Core should read the orders topic on one reader, one message at a time, and the source now reads "+
 			"Kafka another way:\n  %s\n\n"+
-			"Two designs stand on one reader. The inbox dedup reads its row before the handler and writes it after "+
-			"(middleware.NewInboxDedup, docket B11), so two readers given one envelope would both run its handler; "+
-			"the delta apply reads its cursor before the bin lock (uop readBinScope, docket B18, the skipped case of "+
-			"TestRelease_ADeltaWaitingBehindAFencedRelease). A second reader of the orders topic needs both changed "+
-			"first: the dedup claims the envelope before its handler, and the apply reads its cursor after the lock. "+
+			"A design stands on one reader. The inbox dedup reads its row before the handler and writes it after "+
+			"(middleware.NewInboxDedup, docket B11), so two readers given one envelope would both run its handler. "+
+			"A second reader of the orders topic needs it changed first: the dedup claims the envelope before its handler. "+
 			"Another topic's reader, or a reader moved, takes its line in coreKafkaReads with what it reads.",
 			strings.Join(diffs, "\n  "))
 	}

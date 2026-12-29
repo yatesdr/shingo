@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"database/sql"
 	"errors"
 	"log"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"shingoedge/domain"
 	ordermgr "shingoedge/orders"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 func (e *Engine) CancelProcessChangeover(processID int64) error {
@@ -151,59 +153,64 @@ func (e *Engine) cancelProcessChangeoverInternal(processID int64, nextStyleID *i
 }
 
 // reconcileActiveBinAfterCancel re-seats a node after a changeover cancel or a
-// plain abort, so a stale active-bin pointer (an evac whose bin left with no
-// pickup event reaching the Edge, or an operator's material swap) cannot keep
-// absorbing consume ticks. It asks Core to reseat the node (protocol.AskReseat)
-// and binds nothing itself; the answer is applied by its kind
-// (askAppliersByKind), so nothing here waits on Core:
-//   - a carrier at the node → Core re-announces it through the landing verb,
-//     ahead of its answer, and the seat binds on the landing (HandleBinLanded):
-//     the same carrier at an equal or newer generation keeps the seat's count,
-//     and the identity is the landing's;
-//   - none there → the carrier left (applyReseat);
-//   - Core not answering the kind, a refusal (a node Core does not know), or
-//     no answer → the seat is left as it is (a transient blip must not zero a
-//     live lineside).
-//
-// Every error is logged, not returned: a reconcile failure must not block the
-// cancel.
-// PIN: TestRegression_ChangeoverCancelReconcilesActiveBinFromPhysical, TestCancelReconcile_RecordsTheReboundCarriersIdentity
+// plain abort, so a stale pointer (an evac whose bin left unseen, an
+// operator's material swap) cannot keep absorbing ticks. It asks Core about
+// the node with what the seat holds (seatSawOf): the seat repair when Core
+// answers it and the seat may need it (cancelAsksSeatRepair), else the reseat
+// (an older Core). Nothing waits: the answer applies by its kind
+// (applySeatRepair, applyReseat). Core answering neither, an ask already out,
+// a refusal or no answer leaves the seat as it is. Errors are logged: a
+// reconcile failure must not block the cancel.
+// PIN: TestRegression_ChangeoverCancelReconcilesActiveBinFromPhysical, TestCancelReconcile_RecordsTheReboundCarriersIdentity, TestReseatAnswer_ALateNoneClearsOnlyWhatTheAskSaw, TestCancelReconcile_AsksTheSeatRepairOfACoreThatAnswersIt
+// PIN: TestSeatRepair_ARepairThatCannotHealIsAskedOnce
 func (e *Engine) reconcileActiveBinAfterCancel(processNodeID int64) {
 	node, err := e.db.GetProcessNode(processNodeID)
 	if err != nil || node == nil {
 		return
 	}
-	if !e.CoreAnswers(protocol.AskReseat) {
+	repair := e.CoreAnswers(protocol.AskSeatRepair)
+	if !repair && !e.CoreAnswers(protocol.AskReseat) {
 		log.Printf("changeover cancel: active-bin reconcile skipped for node %s (Core does not answer %s)",
 			node.Name, protocol.AskReseat)
 		return
 	}
-	if _, err := e.Ask(protocol.AskReseat, protocol.ReseatRequest{Node: node.CoreNodeName}, 0); err != nil &&
-		!errors.Is(err, ErrAskPending) {
+	rt, err := e.db.GetProcessNodeRuntime(processNodeID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Printf("changeover cancel: active-bin reconcile skipped for node %s: read the seat: %v", node.Name, err)
+		return
+	}
+	seat := &seatAsk{nodeID: node.ID, node: node.CoreNodeName, saw: seatSawOf(rt)}
+	if repair {
+		if !e.cancelAsksSeatRepair(seat) {
+			return
+		}
+		_, err = e.ask(protocol.AskSeatRepair, protocol.SeatRepairRequest{Node: seat.node, Saw: seat.saw}, 0, nil, seat)
+	} else {
+		_, err = e.ask(protocol.AskReseat, protocol.ReseatRequest{Node: seat.node}, 0, nil, seat)
+	}
+	if err != nil && !errors.Is(err, ErrAskPending) {
 		log.Printf("changeover cancel: active-bin reconcile skipped for node %s: %v", node.Name, err)
 	}
 }
 
 // applyReseat is the reseat answer's applier: with no carrier at the node, the
-// seat's carrier left (carrierLeftLocked: pointer, count and identity through
-// the one verb). A carrier there was bound by its landing, which reached this
-// Edge ahead of the answer, so a landed answer changes nothing; a refusal
-// leaves the seat as it is.
-func applyReseat(e *Engine, a *protocol.EdgeAnswer) {
+// cart the held ask saw left (carrierLeftAsSeen: pointer, count and identity
+// through the one verb, only while the seat still holds what the ask saw). A
+// carrier there was bound by its landing, which reached this Edge ahead of the
+// answer, so a landed answer changes nothing; a refusal, or an answer for an
+// ask this Edge does not hold (seat nil), leaves every seat as it is.
+// PIN: TestReseatAnswer_ALateNoneClearsOnlyWhatTheAskSaw
+func applyReseat(e *Engine, a *protocol.EdgeAnswer, seat *seatAsk) {
 	r, err := askInto[protocol.ReseatAnswer](a)
 	if err != nil {
 		log.Printf("changeover cancel: reseat refused: %v — the seat is left as it is", err)
 		return
 	}
-	if r.Landed || r.Node == "" {
+	if r.Landed || seat == nil {
 		return
 	}
-	node, err := e.db.GetProcessNodeByCoreNodeName(r.Node)
-	if err != nil || node == nil {
-		return
-	}
-	if err := e.carrierLeftLocked(node.ID, node.CoreNodeName); err != nil {
-		log.Printf("changeover cancel: clear active bin for node %s: %v", node.Name, err)
+	if err := e.carrierLeftAsSeen(seat.nodeID, seat.node, seat.saw, 0, stationlog.WordReseat); err != nil {
+		log.Printf("changeover cancel: clear active bin for node %s: %v", seat.node, err)
 	}
 }
 

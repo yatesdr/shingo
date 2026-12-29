@@ -54,9 +54,7 @@ func TestSourceabilityEventsHasAUIConsumer(t *testing.T) {
 // inside the {{range}} over processes; a missing one is invisible (the fetch
 // and the grouping succeed and the loop writes to zero elements). It also pins
 // WHERE the panel lives: sourceability_events is keyed by (process_key,
-// style_id), this page's rail-and-pane key, so the pane IS the filter; the
-// ledger-exceptions panel is keyed by bin and carrier and would make the
-// reader re-supply a process context.
+// style_id), this page's rail-and-pane key, so the pane IS the filter.
 func TestSourcingPaneCarriesAVerdictHistoryContainer(t *testing.T) {
 	body, err := fs.ReadFile(templateFS, "templates/sourcing.html")
 	testutil.MustNoErr(t, err, "read sourcing.html")

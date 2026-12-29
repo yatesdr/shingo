@@ -123,12 +123,12 @@ func TestComplexIntake_RefusesASetDownThatNamesNoNode(t *testing.T) {
 		steps            []protocol.ComplexOrderStep
 	}{
 		{name: "a 1-Robot leg, outgoing blank (the test-orders page's before 2026-11-28)", uuid: "nonode-single-robot",
-			want: "step 10 of 10 sets the cart down but names no node",
+			want: "step 10 of 10 sets the bin down but names no node",
 			steps: []protocol.ComplexOrderStep{prPick(storage.Name), prDropExcl(in.Name), prDrop(line.Name),
 				{Action: protocol.ActionWait}, prPick(line.Name), prDropExcl(out.Name), prPick(in.Name),
 				prDrop(line.Name), prPick(out.Name), {Action: protocol.ActionDropoff}}},
 		{name: "the Edge's complex-order API by hand, no wait", uuid: "nonode-hand-post",
-			want:  "step 2 of 2 sets the cart down but names no node",
+			want:  "step 2 of 2 sets the bin down but names no node",
 			steps: []protocol.ComplexOrderStep{prPick(storage.Name), {Action: protocol.ActionDropoff}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

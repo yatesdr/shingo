@@ -34,9 +34,8 @@ var releaseSurfacesWithStatedOrdering = map[string]string{
 // tension to state: thin wrappers, or paths whose every validation already
 // precedes their single side effect.
 var releaseSurfacesWithoutGates = map[string]string{
-	"ReleaseNodeEmpty":             "wrapper around ReleaseNodePartial",
-	"ReleaseNodePartial":           "wrapper around releaseNodeInternal",
-	"ReleaseNodeWithRemainingUOP":  "wrapper around releaseNodeInternal",
+	"ReleaseNodePartial":           "wrapper around releaseNodeWithClaim",
+	"ReleaseNodeWithRemainingUOP":  "wrapper around releaseNodeWithClaim",
 	"ReleaseChangeoverWait":        "fans out to ReleaseChangeoverWaitForNode",
 	"ReleaseChangeoverWaitForNode": "validates, then releases; no side effect precedes a refusal",
 	"ReleaseChangeoverWaitFor":     "the same act as ReleaseChangeoverWaitForNode, its purpose named",

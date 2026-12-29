@@ -223,8 +223,6 @@ func TestNodeReparent(t *testing.T) {
 	testutil.MustNoErr(t, nodes.Create(sdb, lane), "nodes.Create lane")
 	slot := &nodes.Node{Name: "S", Enabled: true}
 	testutil.MustNoErr(t, nodes.Create(sdb, slot), "nodes.Create slot")
-	// Seed role property — orphaning should clear it.
-	testutil.MustNoErr(t, nodes.SetProperty(sdb, slot.ID, "role", "store"), "nodes.SetProperty role")
 
 	// Adopt with a position -> depth set.
 	testutil.MustNoErr(t, nodes.Reparent(sdb, slot.ID, &lane.ID, 3), "nodes.Reparent adopt")
@@ -237,7 +235,7 @@ func TestNodeReparent(t *testing.T) {
 		t.Errorf("Depth after adopt = %v, want 3", got.Depth)
 	}
 
-	// Orphan: parent cleared, depth cleared, role property cleared.
+	// Orphan: parent cleared, depth cleared.
 	testutil.MustNoErr(t, nodes.Reparent(sdb, slot.ID, nil, 0), "nodes.Reparent orphan")
 	got2, err := nodes.Get(sdb, slot.ID)
 	testutil.MustNoErr(t, err, "nodes.Get after nodes.Reparent orphan")
@@ -246,41 +244,6 @@ func TestNodeReparent(t *testing.T) {
 	}
 	if got2.Depth != nil {
 		t.Errorf("Depth after orphan = %v, want nil", got2.Depth)
-	}
-	if role := nodes.GetProperty(sdb, slot.ID, "role"); role != "" {
-		t.Errorf("role after orphan = %q, want \"\"", role)
-	}
-}
-
-func TestReorderLaneSlots(t *testing.T) {
-	t.Parallel()
-	db := testdb.Open(t)
-	sdb := db.DB
-
-	lane := &nodes.Node{Name: "LANE-X", Enabled: true}
-	testutil.MustNoErr(t, nodes.Create(sdb, lane), "nodes.Create lane")
-	d1, d2, d3 := 1, 2, 3
-	s1 := &nodes.Node{Name: "S1", Enabled: true, ParentID: &lane.ID, Depth: &d1}
-	s2 := &nodes.Node{Name: "S2", Enabled: true, ParentID: &lane.ID, Depth: &d2}
-	s3 := &nodes.Node{Name: "S3", Enabled: true, ParentID: &lane.ID, Depth: &d3}
-	for _, s := range []*nodes.Node{s1, s2, s3} {
-		if err := nodes.Create(sdb, s); err != nil {
-			t.Fatalf("nodes.Create slot %q: %v", s.Name, err)
-		}
-	}
-
-	// Reverse the order: s3 -> depth 1, s2 -> depth 2, s1 -> depth 3.
-	testutil.MustNoErr(t, nodes.ReorderLaneSlots(sdb, lane.ID, []int64{s3.ID, s2.ID, s1.ID}), "nodes.ReorderLaneSlots")
-
-	cases := map[int64]int{s3.ID: 1, s2.ID: 2, s1.ID: 3}
-	for id, want := range cases {
-		got, err := nodes.GetSlotDepth(sdb, id)
-		if err != nil {
-			t.Fatalf("nodes.GetSlotDepth %d: %v", id, err)
-		}
-		if got != want {
-			t.Errorf("slot %d depth = %d, want %d", id, got, want)
-		}
 	}
 }
 
@@ -470,9 +433,7 @@ func TestDeleteGroupHierarchy(t *testing.T) {
 	// Physical slot under the lane: should survive nodes.DeleteGroup but be unparented.
 	physical := &nodes.Node{Name: "PHYS-1", Enabled: true, ParentID: &laneID}
 	testutil.MustNoErr(t, nodes.Create(sdb, physical), "nodes.Create physical")
-	// Give it a "role" property so we can verify nodes.DeleteGroup clears it.
-	testutil.MustNoErr(t, nodes.SetProperty(sdb, physical.ID, "role", "store"), "nodes.SetProperty role")
-	// And an unrelated property that must NOT be cleared.
+	// A property of its own, which the delete must not clear.
 	testutil.MustNoErr(t, nodes.SetProperty(sdb, physical.ID, "notes", "keep-me"), "nodes.SetProperty notes")
 
 	testutil.MustNoErr(t, nodes.DeleteGroup(sdb, grpID), "nodes.DeleteGroup")
@@ -492,9 +453,6 @@ func TestDeleteGroupHierarchy(t *testing.T) {
 		t.Errorf("physical.ParentID after nodes.DeleteGroup = %v, want nil", gotPhys.ParentID)
 	}
 
-	if role := nodes.GetProperty(sdb, physical.ID, "role"); role != "" {
-		t.Errorf("role after nodes.DeleteGroup = %q, want \"\"", role)
-	}
 	if notes := nodes.GetProperty(sdb, physical.ID, "notes"); notes != "keep-me" {
 		t.Errorf("notes after nodes.DeleteGroup = %q, want %q", notes, "keep-me")
 	}
@@ -914,25 +872,6 @@ func TestPayloadAssignments(t *testing.T) {
 	if got := countNodePayloads(t, sdb, n.ID); got != 2 {
 		t.Errorf("node_payloads count after assigns = %d, want 2", got)
 	}
-
-	// A payload leaves a node the way the node's edit takes it off: the node's
-	// set is replaced (SetPayloads, the product's door).
-	testutil.MustNoErr(t, nodes.SetPayloads(sdb, n.ID, []int64{pl2ID}), "nodes.SetPayloads without pl1")
-	if got := countNodePayloads(t, sdb, n.ID); got != 1 {
-		t.Errorf("node_payloads count after unassign = %d, want 1", got)
-	}
-
-	// nodes.SetPayloads replaces the set entirely.
-	testutil.MustNoErr(t, nodes.SetPayloads(sdb, n.ID, []int64{pl1ID, pl2ID}), "nodes.SetPayloads")
-	if got := countNodePayloads(t, sdb, n.ID); got != 2 {
-		t.Errorf("node_payloads count after nodes.SetPayloads = %d, want 2", got)
-	}
-
-	// nodes.SetPayloads nil clears.
-	testutil.MustNoErr(t, nodes.SetPayloads(sdb, n.ID, nil), "nodes.SetPayloads nil")
-	if got := countNodePayloads(t, sdb, n.ID); got != 0 {
-		t.Errorf("node_payloads count after nodes.SetPayloads(nil) = %d, want 0", got)
-	}
 }
 
 // ── The parentage guard ────────────────────────────────────────────────────
@@ -940,8 +879,8 @@ func TestPayloadAssignments(t *testing.T) {
 // A node tree cannot be made into a node graph (the guard's reasons are on
 // CheckParentage). These test the store, where the guard lives because every
 // write path crosses it: Update sets parent_id directly (the node form posts
-// into it) and SetParent carries the reparent endpoint and the lane-slot
-// reorder. A guard at a caller is a guard the next caller forgets.
+// into it) and Reparent carries the Loaders page's group (SetParent is Reparent
+// with no position). A guard at a caller is a guard the next caller forgets.
 
 // A node may not be its own parent. The trivial case, and the one a mistyped
 // form actually produces.

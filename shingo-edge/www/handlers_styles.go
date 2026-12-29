@@ -68,57 +68,6 @@ func (h *Handlers) apiAddStyleCATID(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"status": "ok"})
 }
 
-// apiChargeCatidHold and apiWriteOffCatidHold release a hold: the Charge draws
-// it from the carts under the CATID's style, the Write off charges nothing.
-// Both are latched; a second release is a conflict. The Charge's mode
-// "preview" writes nothing: it names the style, the nodes, the carts and the
-// quantities the Charge would draw, and why it would be refused; mode
-// "charge" (or none) charges.
-func (h *Handlers) apiChargeCatidHold(w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Query().Get("mode") {
-	case "", "charge":
-		h.releaseCatidHold(w, r, h.orchestration.ChargeCatidHold)
-		return
-	case "preview":
-	default:
-		writeError(w, http.StatusBadRequest, "mode is preview or charge")
-		return
-	}
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid hold id")
-		return
-	}
-	p, err := h.orchestration.PreviewCatidHold(id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
-	writeJSON(w, p)
-}
-
-func (h *Handlers) apiWriteOffCatidHold(w http.ResponseWriter, r *http.Request) {
-	h.releaseCatidHold(w, r, h.orchestration.WriteOffCatidHold)
-}
-
-func (h *Handlers) releaseCatidHold(w http.ResponseWriter, r *http.Request, release func(int64, string) error) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid hold id")
-		return
-	}
-	if err := release(id, "engineer"); err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, engine.ErrHoldResolved) {
-			status = http.StatusConflict
-		}
-		writeError(w, status, err.Error())
-		return
-	}
-	h.requestBackup("catid-hold-released")
-	writeJSON(w, map[string]string{"status": "ok"})
-}
-
 func (h *Handlers) apiCreateStyle(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name          string `json:"name"`
@@ -294,14 +243,22 @@ func (h *Handlers) styleInUse(styleID int64) (string, error) {
 }
 
 // apiRestoreStyle un-retires a style. Soft delete without an undo is just a
-// slower delete.
+// slower delete. A claim of the style naming a node another station claims is
+// a 409 with the flow save's sentence (domain.ClaimedElsewhereError), and the
+// style stays retired.
+// PIN: TestRestoreStyle_ANodeAnotherStationClaimsIsRefusedByName.
 func (h *Handlers) apiRestoreStyle(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid ID")
 		return
 	}
-	if err := h.engine.StyleService().Restore(id); err != nil {
+	if err := h.engine.StyleService().Restore(h.coreNodeKinds(), id); err != nil {
+		var held *domain.ClaimedElsewhereError
+		if errors.As(err, &held) {
+			writeError(w, http.StatusConflict, held.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

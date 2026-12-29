@@ -49,6 +49,12 @@ func (db *DB) FindEmptyBinOfTypesInGroup(binTypeCodes []string, groupNodeID, exc
 	return bins.FindEmptyOfTypesInGroup(db.DB, binTypeCodes, groupNodeID, excludeNodeID, asker, want)
 }
 
+// EmptyFinderFirst is which of the carts ids the empty finders take first for
+// want. See bins.EmptyFinderFirst.
+func (db *DB) EmptyFinderFirst(want domain.Height, ids ...int64) (int64, error) {
+	return bins.EmptyFinderFirst(db.DB, want, ids...)
+}
+
 // CountEmptyBinsOfTypeInGroup counts exactly what FindEmptyBinOfTypeInGroup can
 // see — the same WHERE, interpolated by both. The level keeper's "resident"
 // tally. See bins.CountEmptyOfTypeInGroup.

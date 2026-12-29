@@ -6,13 +6,13 @@ import (
 	"strings"
 )
 
-// ErrOrderEnded is what a backend answers when the order it is asked to
-// release is unknown to it or already terminal: no mission holds anyone, so a
-// release of it is moot and the caller may carry on (a maintenance release
-// still closes the call). A transport failure is NOT this - nothing answered,
-// and the order may still hold its robot, so the caller must refuse. The
-// backends wrap it (%w), so callers find it with errors.Is.
-var ErrOrderEnded = errors.New("the order is not open at the vendor")
+// ErrNoSuchOrder is the fleet answering a read of one order that it holds no
+// such order: it never had it, or forgot it. It is an answer, not a failed
+// read, so a caller may take the order as over: nothing the fleet does not
+// hold can hold a robot. A read that fails is not this. Backends wrap it, so
+// callers find it with errors.Is.
+// PIN: TestGetVendorOrderDetail_NoSuchOrderIsItsOwnAnswer
+var ErrNoSuchOrder = errors.New("the fleet holds no such order")
 
 // VendorError is a refusal the fleet answered with: its own code and text. A
 // transport failure (a timeout, a refused connection) is not one, because

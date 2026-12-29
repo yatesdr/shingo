@@ -69,7 +69,6 @@ type (
 	BurialShadow struct{}
 	FolderShadow struct{}
 	StationNames struct{}
-	UOPRepaired  struct{}
 	QueryCount   struct{}
 	CMSPoster    struct{}
 
@@ -138,7 +137,6 @@ func (TableTurns) Rank() int      { return 157 }
 func (BurialShadow) Rank() int { return 160 }
 func (FolderShadow) Rank() int { return 161 }
 func (StationNames) Rank() int { return 162 }
-func (UOPRepaired) Rank() int  { return 163 }
 func (QueryCount) Rank() int   { return 990 }
 func (CMSPoster) Rank() int    { return 165 }
 
@@ -206,7 +204,6 @@ func (TableTurns) Name() string      { return "dispatch.Dispatcher.turnMu" }
 func (BurialShadow) Name() string { return "service.burialShadow.mu" }
 func (FolderShadow) Name() string { return "service.folderShadow.mu" }
 func (StationNames) Name() string { return "service.stationNames.mu" }
-func (UOPRepaired) Name() string  { return "uop.Applier.repairedMu" }
 func (QueryCount) Name() string   { return "store.queryCount.mu" }
 func (CMSPoster) Name() string    { return "poster.Poster.mu" }
 

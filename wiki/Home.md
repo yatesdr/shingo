@@ -16,6 +16,7 @@ that do the moving, and the steps to take when something stalls.
 - [[Core/Recovery - Stuck Orders]] - reading and repairing a wedged order
 - [[Core/Demand Episodes]] - the why behind every order
 - [[Core/Nodes and Loaders]] - the plant map, the loaders, the + Station flow
+- [[Core/Stations]] - the Edges Core knows, and replacing one without losing its history
 - [[Core/Robots and the Fleet]] - the AMRs, the controls, the map
 - [[Core/Inventory and Counts]] - the bins, the counts, the cycle counts
 - [[Core/Config Reference - Notifications]] - the email alerts and the test buttons

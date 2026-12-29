@@ -480,6 +480,16 @@ func failBinWrites(t *testing.T, db *store.DB, binID int64, column string) {
 	testutil.MustNoErr(t, err, "the fault")
 }
 
+// loadOfZero and noStandardPack are the sentences both LOAD doors answer with
+// (the bin.load door here, the Bins page's Load Payload in
+// handlers_bins_test.go): a declared 0, and no count for a part with no
+// standard pack. They are the service's, spelled once and held to
+// shared/testdata/load-refusals.json (TestLoadRefusalSentences).
+var (
+	loadOfZero     = service.ErrLoadOfZero.Error()
+	noStandardPack = service.ErrNoStandardPack.Error()
+)
+
 // loadBody is a LOAD of PART-A at STORAGE-A1 with one manifest line, and the
 // fields given.
 func loadBody(f *doorFix, fields map[string]any) map[string]any {
@@ -539,6 +549,11 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 			sort.Strings(cols)
 			return map[int64][]string{binIDOf(f, label): cols}, map[string]int{"bin_uop_ledger": 2}
 		}
+	}
+	// noPack makes LD-NOPACK, a part with no standard pack: uop_capacity 0,
+	// which the payload importer admits.
+	noPack := func(t *testing.T, f *doorFix) {
+		testutil.MustNoErr(t, f.db.CreatePayload(&payloads.Payload{Code: "LD-NOPACK"}), "a part with no standard pack")
 	}
 	const foreign = "PART-A may not ride a DEFAULT carrier (allowed: LD-FITS). Nothing was loaded."
 	runDoorArms(t, func(h *Handlers) http.HandlerFunc { return h.apiBinLoad }, "/api/telemetry/bin-load", []doorArm{
@@ -627,6 +642,29 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				return loadBody(f, map[string]any{"payload_code": "LD-NEVER-SEEN", "uop_count": 5}), []int64{b.ID}
 			},
 			answer: refusedAt(storage, http.StatusBadRequest, `unknown payload: payload template "LD-NEVER-SEEN" not found`)},
+		{name: "a declared 0 is refused",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := onStorage(t, f, "LD-A-ZERO")
+				return loadBody(f, map[string]any{"uop_count": 0}), []int64{b.ID}
+			},
+			answer: refusedAt(storage, http.StatusBadRequest, loadOfZero)},
+		// A part with no standard pack: no count would load the carrier at 0,
+		// so the person is told to type the count, and nothing is written.
+		{name: "no count for a part with no standard pack is refused",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				noPack(t, f)
+				b := onStorage(t, f, "LD-A-NOPACK")
+				return loadBody(f, map[string]any{"payload_code": "LD-NOPACK"}), []int64{b.ID}
+			},
+			answer: refusedAt(storage, http.StatusBadRequest, noStandardPack)},
+		{name: "a typed count of a part with no standard pack loads",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				noPack(t, f)
+				b := onStorage(t, f, "LD-A-NOPACK-OK")
+				return loadBody(f, map[string]any{"payload_code": "LD-NOPACK", "uop_count": 40}), []int64{b.ID}
+			},
+			answer: loaded("LD-A-NOPACK-OK", "LD-NOPACK", 40),
+			wrote:  wroteLoad("LD-A-NOPACK-OK")},
 		{name: "a write the database refuses is a server failure",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-FAULT")
@@ -776,6 +814,22 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 			answer: func(t *testing.T, f *doorFix) (int, string) {
 				return refusalAt(t, f, storage(f), http.StatusConflict, heldRefusalSentence(f.holder))
 			}},
+		// The replace's sentence is the LOAD's: the carrier at the window is a
+		// partial of the part, and a count of 0 says it holds none, which is
+		// what CLEAR records.
+		{name: "a replace declaring 0 is refused, its clear with it",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.StorageNode.ID, "LD-R-DECLZERO")
+				return loadBody(f, map[string]any{"uop_count": 0, "epoch": b.DeltaEpoch, "expect": "replace"}), []int64{b.ID}
+			},
+			answer: refusedAt(storage, http.StatusBadRequest, loadOfZero)},
+		{name: "a replace with no count of a part with no standard pack is refused, its clear with it",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				noPack(t, f)
+				b := testdb.CreateBinAtNode(t, f.db, "LD-NOPACK", f.sd.StorageNode.ID, "LD-R-NOPACK")
+				return loadBody(f, map[string]any{"payload_code": "LD-NOPACK", "epoch": b.DeltaEpoch, "expect": "replace"}), []int64{b.ID}
+			},
+			answer: refusedAt(storage, http.StatusBadRequest, noStandardPack)},
 		{name: "a replace clears the old tote and loads the new with a fresh date",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				// 100 of PART-A, confirmed with an old date through the service,
@@ -800,11 +854,14 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 				var got []string
 				for _, r := range rows[len(rows)-3:] {
-					before := "nil"
+					before, after := "nil", "nil"
 					if r.BeforeUOP != nil {
 						before = fmt.Sprint(*r.BeforeUOP)
 					}
-					got = append(got, fmt.Sprintf("%s %s->%d", r.Op, before, r.AfterUOP))
+					if r.AfterUOP != nil {
+						after = fmt.Sprint(*r.AfterUOP)
+					}
+					got = append(got, fmt.Sprintf("%s %s->%s", r.Op, before, after))
 				}
 				want := []string{audit.OpClearForReuse + " 100->0", audit.OpSetForProduction + " 0->800",
 					audit.OpManifestConfirmed + " 800->800"}

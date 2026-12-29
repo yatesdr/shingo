@@ -238,7 +238,7 @@ func (s *ProcessService) DeleteRoutingNode(processID, id int64) (domain.RoutingR
 	if err != nil {
 		return domain.RoutingRemoval{}, err
 	}
-	positions, err := s.db.ListProcessNodesByProcess(processID)
+	positions, err := s.db.ListProcessPositionsByProcess(processID)
 	if err != nil {
 		return domain.RoutingRemoval{}, err
 	}
@@ -289,7 +289,7 @@ func (s *ProcessService) PutRoutingNodes(kinds domain.CoreNodeKinds, processID i
 	if err != nil {
 		return nil, err
 	}
-	positions, err := s.db.ListProcessNodesByProcess(processID)
+	positions, err := s.db.ListProcessPositionsByProcess(processID)
 	if err != nil {
 		return nil, err
 	}
@@ -374,14 +374,17 @@ func (s *ProcessService) CountGroupMembers(id int64) (int, error) {
 
 // ── Process nodes ──────────────────────────────────────────────────
 
-// ListNodes returns every process_nodes row.
+// ListNodes returns every live position, the derived seats left out
+// (processes.ListPositions): its readers are pages and pickers.
+// PIN: TestBoard_AClaimOnlyBackPosition
 func (s *ProcessService) ListNodes() ([]processes.Node, error) {
-	return s.db.ListProcessNodes()
+	return s.db.ListProcessPositions()
 }
 
-// ListNodesByProcess returns nodes owned by a single process.
+// ListNodesByProcess returns one process's live positions, the derived seats
+// left out, as ListNodes.
 func (s *ProcessService) ListNodesByProcess(processID int64) ([]processes.Node, error) {
-	return s.db.ListProcessNodesByProcess(processID)
+	return s.db.ListProcessPositionsByProcess(processID)
 }
 
 // ListNodesByStation returns nodes assigned to an operator station.
@@ -394,8 +397,15 @@ func (s *ProcessService) GetNode(id int64) (*processes.Node, error) {
 	return s.db.GetProcessNode(id)
 }
 
-// CreateNode inserts a new process_node and returns the new row id.
+// CreateNode inserts a new process_node and returns the new row id: the API's
+// create (POST /api/process-nodes). A derived seat of the process at the node
+// is adopted, its mark cleared, rather than refused by the one live row per
+// process and node (processes.AdoptDerivedNode).
+// PIN: TestCreateNode_AdoptsADerivedSeat
 func (s *ProcessService) CreateNode(in processes.NodeInput) (int64, error) {
+	if id, adopted, err := processes.AdoptDerivedNode(s.db.DB, in); err != nil || adopted {
+		return id, err
+	}
 	return s.db.CreateProcessNode(in)
 }
 

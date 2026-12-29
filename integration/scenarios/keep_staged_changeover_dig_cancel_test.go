@@ -20,9 +20,9 @@ import (
 // the parent's Edge UUID). The Edge applies Core's word to its row
 // (orders.Manager.ApplyCoreUpdate), and its orders page shows the row's status.
 // The bins feed naming that order on its inbound row (NodeBinsInbound.OrderUUID)
-// does not stand in for the tell. The dig's lane reads unheld: the demand's own
-// dig takes the soft hold on the bin it digs for one pass early
-// (digLaneTake.inTx, handOffDugLane).
+// does not stand in for the tell. The dig's lane is logged, not asserted
+// (ksrDigMomentOf): it should read held, the dig row kept for its order until
+// the bin it uncovers leaves the lane (digLaneTake.inTx).
 func TestScenario_KeepStagedChangeover_WhileItsOwnFetchDigsTheStationReadsReshuffling(t *testing.T) {
 	t.Parallel()
 	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, buriedB: true, claimC: true})

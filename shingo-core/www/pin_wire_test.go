@@ -179,16 +179,14 @@ func TestPinWire_W4_DashboardActiveOrdersLive(t *testing.T) {
 }
 
 // TestPinWire_W5_EnterSubmitsMappedAndMapResolved: Enter in "New Node Group"
-// (nodes.html ngrp-name) and "Add Lane" (lane-name) submits:
-// nodes-supermarket.js maps enterSubmits, and enterSubmits finds its target in
-// the page's delegateActions map instead of on window, where no module
-// function lives. The behaviour is run by
+// (nodes.html ngrp-name) submits: nodes-supermarket.js maps enterSubmits, and
+// enterSubmits finds its target in the page's delegateActions map instead of
+// on window, where no module function lives. The behaviour is run by
 // testdata/static/app.entersubmits.test.js (a case of TestJSUnits).
 func TestPinWire_W5_EnterSubmitsMappedAndMapResolved(t *testing.T) {
 	tmpl := pinReadFile(t, "templates/nodes.html")
 	for _, want := range []string{
 		`id="ngrp-name" placeholder="e.g. GRP-ZONE-A" data-action-keydown="enterSubmits:createNodeGroup"`,
-		`id="lane-name" class="form-input" autocomplete="off" placeholder="e.g. LAN-01" data-action-keydown="enterSubmits:submitAddLane"`,
 	} {
 		if !strings.Contains(tmpl, want) {
 			t.Fatalf("nodes.html lost %q; repoint this pin", want)
@@ -222,7 +220,7 @@ func TestPinWire_W5_EnterSubmitsMappedAndMapResolved(t *testing.T) {
 		t.Errorf("W5: enterSubmits is mapped in %v, want [static/pages/nodes-supermarket.js]", mapped)
 	}
 	smkt := pinReadFile(t, "static/pages/nodes-supermarket.js")
-	for _, fn := range []string{"createNodeGroup", "submitAddLane"} {
+	for _, fn := range []string{"createNodeGroup"} {
 		if !regexp.MustCompile(`(?m)^    ` + fn + `,?$`).MatchString(smkt) {
 			t.Errorf("W5: %s is not in nodes-supermarket.js's map; enterSubmits has nothing to call", fn)
 		}

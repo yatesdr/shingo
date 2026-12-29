@@ -3,12 +3,12 @@ package uop
 import "shingo/protocol"
 
 // TickEvent carries a tick the engine has already resolved to the tick verbs
-// (Consumed, Produced, Fallthrough), each of which names its own delta reason.
-// The verbs write no row: the engine drains the piles (drainLinesideFirst
-// writes them), resolves the bin (binAtNode), and holds a tick with no bin
-// bound in pending_uop_delta for the next carrier of the part. A drain is
-// consumption: the pile's level goes out on the next flush, with the window's
-// drains in LinesideBucketLevel.Drained for Core's drain ledger.
+// (Consumed, Produced, Fallthrough). The verbs write no row and send no bin
+// delta: a stroke reaches Core as its draw row in the station log. The engine
+// drains the piles (drainLinesideFirst writes them) and resolves the bin
+// (binAtNode). A drain is consumption: the pile's level goes out on the next
+// flush, with the window's drains in LinesideBucketLevel.Drained for Core's
+// drain ledger.
 type TickEvent struct {
 	NodeID int64
 
@@ -16,14 +16,12 @@ type TickEvent struct {
 	// node row the tick drives.
 	CoreNodeName string
 
-	// BinID and PayloadCode are the bin at the slot (engine binAtNode). BinID
-	// 0 means no bin is bound: the bin delta is skipped and the pile drains
-	// still go out, since the parts left the bench either way.
+	// BinID and PayloadCode are the bin at the slot (engine binAtNode); BinID
+	// 0 means no bin is bound. The pile drains go out either way.
 	BinID       int64
 	PayloadCode string
 
-	// BinEpoch is the bin's load-lifecycle epoch, stamped on the outgoing
-	// BinUOPDelta; 0 when unknown.
+	// BinEpoch is the bin's load-lifecycle epoch; 0 when unknown.
 	BinEpoch int64
 
 	// Drains is the per-part qty engine.drainLinesideFirst took from the
@@ -32,7 +30,7 @@ type TickEvent struct {
 	Drains map[string]int
 
 	// BinRemainder is the portion of the tick delta that flows to the
-	// bin counter after lineside drain. Emits one bin delta when > 0.
+	// bin counter after lineside drain.
 	BinRemainder int
 }
 
@@ -45,38 +43,24 @@ func (m *Mutator) markDrains(ev TickEvent) {
 	}
 }
 
-// Consumed marks the tick's pile drains and records BinRemainder against the
-// bin as a negative consume_tick delta. Callers: the engine's consume tick
-// (emitConsumeTickDeltas) and the ticks counted after a lift, drained from the
-// piles at the pickup (handler_bin_picked_up.go). No bin (BinID 0): only the
-// drains. It returns nil.
+// Consumed marks the tick's pile drains. Its caller is the engine's consume
+// tick (emitConsumeTickDeltas). It returns nil.
 func (m *Mutator) Consumed(ev TickEvent) error {
 	m.markDrains(ev)
-	if ev.BinRemainder > 0 && ev.BinID > 0 {
-		m.acc.recordBin(ev.BinID, ev.PayloadCode, -ev.BinRemainder, protocol.ReasonConsumeTick, ev.BinEpoch)
-	}
 	return nil
 }
 
-// Produced records BinRemainder, the parts the tick added, as a positive
-// produce_tick delta. A produce node has no pile, so Drains is not read.
-// Callers: the engine's produce tick (handleProduceTick) and a hold carried to
-// the partner at a release flip (produce_hold.go). Nothing is recorded for
-// BinID 0 or a remainder of 0. It returns nil.
-func (m *Mutator) Produced(ev TickEvent) error {
-	if ev.BinRemainder > 0 && ev.BinID > 0 {
-		m.acc.recordBin(ev.BinID, ev.PayloadCode, ev.BinRemainder, protocol.ReasonProduceTick, ev.BinEpoch)
-	}
+// Produced records nothing: a produce node has no pile, and the parts the
+// tick added reach Core as its draw row. Callers: the engine's produce tick
+// (handleProduceTick) and a hold carried to the partner at a release flip
+// (produce_hold.go). It returns nil.
+func (m *Mutator) Produced(TickEvent) error {
 	return nil
 }
 
 // Fallthrough is Consumed for a tick with no active-pull consume node visible
-// (the engine's emitFallthroughDeltas): the same drains, and the bin delta
-// tagged ab_fallthrough so Core can tell that condition from a consume tick.
+// (the engine's emitFallthroughDeltas): the same drains.
 func (m *Mutator) Fallthrough(ev TickEvent) error {
 	m.markDrains(ev)
-	if ev.BinRemainder > 0 && ev.BinID > 0 {
-		m.acc.recordBin(ev.BinID, ev.PayloadCode, -ev.BinRemainder, protocol.ReasonABFallthrough, ev.BinEpoch)
-	}
 	return nil
 }

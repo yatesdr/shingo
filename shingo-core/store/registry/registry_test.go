@@ -10,6 +10,7 @@ import (
 
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
+	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/registry"
 )
@@ -56,7 +57,7 @@ func TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing(t *tes
 	t.Parallel()
 	db := testdb.Open(t)
 
-	_, found, err := registry.UpdateHeartbeat(db.DB, "stn-never-enrolled-hb", "", registry.TickLag{}, nil)
+	_, found, err := registry.UpdateHeartbeat(db.DB, "stn-never-enrolled-hb", "", nil, 0, nil)
 	testutil.MustNoErr(t, err, "UpdateHeartbeat")
 	if found {
 		t.Error("UpdateHeartbeat reported found=true for a station that was never enrolled")
@@ -459,7 +460,7 @@ func TestCoverage_UpdateHeartbeat_FoundThenNewer(t *testing.T) {
 	db := testdb.Open(t)
 	enrolled(t, db, "stn-fresh")
 
-	name, found, err := registry.UpdateHeartbeat(db.DB, "stn-fresh", "", registry.TickLag{}, nil)
+	name, found, err := registry.UpdateHeartbeat(db.DB, "stn-fresh", "", nil, 0, nil)
 	testutil.MustNoErr(t, err, "UpdateHeartbeat first")
 	if !found {
 		t.Fatal("heartbeat for an ENROLLED station reported found=false")
@@ -475,7 +476,7 @@ func TestCoverage_UpdateHeartbeat_FoundThenNewer(t *testing.T) {
 	firstBeat := e.LastHeartbeat
 	// The second heartbeat must record a later timestamp.
 	time.Sleep(10 * time.Millisecond)
-	if _, _, err := registry.UpdateHeartbeat(db.DB, "stn-fresh", "", registry.TickLag{}, nil); err != nil {
+	if _, _, err := registry.UpdateHeartbeat(db.DB, "stn-fresh", "", nil, 0, nil); err != nil {
 		t.Fatalf("UpdateHeartbeat second: %v", err)
 	}
 	e2, _ := registry.GetByUID(db.DB, "stn-fresh")
@@ -500,9 +501,9 @@ func TestCoverage_MarkStaleEdges(t *testing.T) {
 	enrolled(t, db, "stn-stale-1")
 	enrolled(t, db, "stn-stale-2")
 	registry.Register(db.DB, "stn-stale-1", "h1", "i1", "v", "", sql.NullInt64{}) //nolint:errcheck // fixture
-	registry.UpdateHeartbeat(db.DB, "stn-stale-1", "", registry.TickLag{}, nil)   //nolint:errcheck // fixture
+	registry.UpdateHeartbeat(db.DB, "stn-stale-1", "", nil, 0, nil)               //nolint:errcheck // fixture
 	registry.Register(db.DB, "stn-stale-2", "h2", "i2", "v", "", sql.NullInt64{}) //nolint:errcheck // fixture
-	registry.UpdateHeartbeat(db.DB, "stn-stale-2", "", registry.TickLag{}, nil)   //nolint:errcheck // fixture
+	registry.UpdateHeartbeat(db.DB, "stn-stale-2", "", nil, 0, nil)               //nolint:errcheck // fixture
 	stale, err := registry.MarkStale(db.DB, 0)
 	testutil.MustNoErr(t, err, "MarkStale")
 	if len(stale) != 2 {
@@ -586,5 +587,46 @@ func TestCoverage_MarkStaleEdges_ThresholdIsHonoured(t *testing.T) {
 		if e.Status != want {
 			t.Errorf("edge %s status = %q, want %q", uid, e.Status, want)
 		}
+	}
+}
+
+// TestPlacementSeq_ABootMovesItAboveEveryStationsToldStamp: a Core restored to
+// placement stamp 10 whose registry holds the told stamps 500 and 80 of two
+// stations (edge_registry.placed_seq_high, as their heartbeats left it; a
+// third named none) moves the sequence to 500 at boot, before any heartbeat,
+// so its first move draws 501: above every told stamp Core has stored. A
+// second boot moves nothing. A heartbeat keeps the highest stamp it names and
+// never lowers it.
+func TestPlacementSeq_ABootMovesItAboveEveryStationsToldStamp(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	storage, line, bp := testdb.SetupTestData(t, db)
+	bin := testdb.CreateBinAtNode(t, db, bp.Code, storage.ID, "BIN-TOLD-STAMP")
+	for _, uid := range []string{"stn-told-a", "stn-told-b", "stn-told-none"} {
+		enrolled(t, db, uid)
+	}
+	for uid, told := range map[string]int64{"stn-told-a": 500, "stn-told-b": 80} {
+		_, _, err := registry.UpdateHeartbeat(db.DB, uid, "", nil, told, nil)
+		testutil.MustNoErr(t, err, "a heartbeat naming a told stamp")
+	}
+	_, _, err := registry.UpdateHeartbeat(db.DB, "stn-told-a", "", nil, 70, nil)
+	testutil.MustNoErr(t, err, "a heartbeat naming a lower stamp")
+	_, err = db.Exec(`SELECT setval('bin_placement_seq', 10)`)
+	testutil.MustNoErr(t, err, "a Core restored to stamp 10")
+
+	high, from, moved, err := db.CatchUpPlacementSeqToStations()
+	testutil.MustNoErr(t, err, "the boot's catch-up")
+	if high != 500 || from != 10 || !moved {
+		t.Errorf("the boot's catch-up: highest told stamp %d, from %d, moved %v; want 500, from 10, moved", high, from, moved)
+	}
+	_, err = service.NewBinService(db, nil).Move(bin, line.ID)
+	testutil.MustNoErr(t, err, "the first move")
+	var drawn int64
+	testutil.MustNoErr(t, db.QueryRow(`SELECT last_value FROM bin_placement_seq`).Scan(&drawn), "the stamp drawn")
+	if drawn != 501 {
+		t.Errorf("the first move after the boot drew stamp %d, want 501, above the told stamp 500", drawn)
+	}
+	if _, _, moved, err := db.CatchUpPlacementSeqToStations(); err != nil || moved {
+		t.Errorf("a second boot moved the sequence (%v, %v), want nothing moved", moved, err)
 	}
 }

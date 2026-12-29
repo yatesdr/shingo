@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"shingoedge/config"
 	"shingoedge/engine"
@@ -29,8 +28,8 @@ var updateCatidHealthGolden = flag.Bool("update-catid-health-golden", false,
 // kind a stored row raises and the summary, at 0, 1 and 3 listed rows (the
 // CATID monitor's live-part kinds are engine/catid_health_test.go's):
 //
-//	n0  CELL-QUIET (no items: no row) and CELL-HELD (two info items: a row
-//	    the list leaves out, worst "info")
+//	n0  CELL-QUIET (no items: no row) and CELL-HELD (no items: a position
+//	    whose held strokes left no row the routes read)
 //	n1  + CELL-SHARED (one amber item: a CATID two styles hold)
 //	n3  + CELL-IDENT (red worst: an unmapped CATID with counts held on it, a
 //	    failed post-cutover check, an unmapped CATID with a suggestion, a
@@ -38,7 +37,7 @@ var updateCatidHealthGolden = flag.Bool("update-catid-health-golden", false,
 //	    monitored) and CELL-PAIR (amber: a one-way A/B pair)
 //
 // item5-*.txt pins, as served, a shared-CATID item naming two styles whose
-// names differ by a trailing space. Store-stamped times read <now> and <age>.
+// names differ by a trailing space. Store-stamped times read <now>.
 // Regenerate this, then TestCatidHealthPagePins:
 //
 //	go test ./www -run TestCatidHealthBodiesPins -update-catid-health-golden
@@ -50,7 +49,7 @@ func TestCatidHealthBodiesPins(t *testing.T) {
 	seedQuiet(t, rig)
 	seedHeld(t, rig)
 	got["summary-n0.txt"] = rig.get(t, "/api/catid-health",
-		"the summary with no process the list shows: CELL-HELD's two info items are a row, worst info")
+		"the summary with no process the list shows: CELL-HELD's held strokes are no item")
 	seedShared(t, rig)
 	got["summary-n1.txt"] = rig.get(t, "/api/catid-health", "the summary with one process the list shows")
 	seedIdent(t, rig)
@@ -118,14 +117,7 @@ func newCatidHealthRig(t *testing.T) *catidHealthRig {
 	return &catidHealthRig{db: db, mux: r, ids: map[string]int64{}}
 }
 
-// catidHealthFirstStroke is every seeded hold's first stroke, fixed so the
-// item's since reads the same on every run.
-var catidHealthFirstStroke = time.Date(2026, 11, 2, 6, 0, 0, 0, time.UTC)
-
-var (
-	catidHealthSQLiteNow = regexp.MustCompile(`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}`)
-	catidHealthHoldAge   = regexp.MustCompile(`strokes over (?:\d+h)?(?:\d+m)?\d+s \(`)
-)
+var catidHealthSQLiteNow = regexp.MustCompile(`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}`)
 
 // get serves path and returns it as a golden: what it is, the request, the
 // status and content type, and the body indented (as served, the body is the
@@ -145,7 +137,6 @@ func (r *catidHealthRig) get(t *testing.T, path, what string) string {
 		out.Write(body)
 	}
 	text := catidHealthSQLiteNow.ReplaceAllString(out.String(), "<now>")
-	text = catidHealthHoldAge.ReplaceAllString(text, "strokes over <age> (")
 	return "# " + what + "\nGET " + path + "\n" + fmt.Sprint(rec.Code) + " " + rec.Header().Get("Content-Type") + "\n" +
 		strings.TrimRight(text, "\n") + "\n"
 }
@@ -185,17 +176,15 @@ func seedQuiet(t *testing.T, r *catidHealthRig) {
 	mustDo(t, r.db.SetActiveStyle(pid, &a), "active QUIET-ONE")
 }
 
-// CELL-HELD: a held share at a position and a "no cart" row there, both
-// ledger rows (info), no counter.
+// CELL-HELD: a position, no counter. Its held and no-cart strokes were rows
+// of the hold ledger (catid_holds), which the routes never read and Edge
+// migration v73 dropped; each such stroke's record is now its draw row in the
+// station log, which no item reads either. No item.
 func seedHeld(t *testing.T, r *catidHealthRig) {
 	pid := r.process(t, "CELL-HELD", "", "")
 	a := r.style(t, pid, "HELD-ONE", "4001")
 	mustDo(t, r.db.SetActiveStyle(pid, &a), "active HELD-ONE")
-	n := r.node(t, pid, "HELD-POS")
-	_, err := r.db.HoldCatidDraw(pid, "4002", n, "PART-H", "held", 3, catidHealthFirstStroke)
-	mustDo(t, err, "hold a share")
-	_, err = r.db.HoldCatidDraw(pid, "", n, "PART-H", "no-cart", 2, catidHealthFirstStroke)
-	mustDo(t, err, "log a no-cart row")
+	r.node(t, pid, "HELD-POS")
 }
 
 // CELL-SHARED: CATID 2001 in two styles' pins (the store's setter takes it;
@@ -210,9 +199,9 @@ func seedShared(t *testing.T, r *catidHealthRig) {
 // CELL-IDENT: a counter on an MES-style struct, so its identity tag is
 // derived (MES_CELL.CATID_01) and the identity items run, with no monitor.
 // IDENT-RUN runs with no CATIDs and IDENT-NEXT is the open target with none;
-// IDENT-OLD pins 3001. The PLC sent 3003 (counts held on it) and 3004 (a
-// completed changeover to IDENT-NEXT ended on it: the suggestion); a later
-// changeover's post-cutover check failed on 3005.
+// IDENT-OLD pins 3001. The PLC sent 3003 and 3004 (a completed changeover
+// to IDENT-NEXT ended on it: the suggestion); a later changeover's
+// post-cutover check failed on 3005.
 func seedIdent(t *testing.T, r *catidHealthRig) {
 	pid := r.process(t, "CELL-IDENT", "PLC-1", "MES_CELL.Prod_Counter_01")
 	run := r.style(t, pid, "IDENT-RUN", "")
@@ -222,8 +211,13 @@ func seedIdent(t *testing.T, r *catidHealthRig) {
 	mustDo(t, r.db.SetTargetStyle(pid, &next), "target IDENT-NEXT")
 	mustDo(t, r.db.RecordPLCCATIDObservation(pid, "PLC-1", "3003"), "observe 3003")
 	mustDo(t, r.db.RecordPLCCATIDObservation(pid, "PLC-1", "3004"), "observe 3004")
-	_, err := r.db.HoldCatidDraw(pid, "3003", 0, "", "held", 5, catidHealthFirstStroke)
-	mustDo(t, err, "hold the whole draw on 3003")
+	// Both seen in one second, as the golden lists them: the strip lists a
+	// process's observations newest first, then by CATID
+	// (store ListPLCCATIDObservationsForProcess), and two calls either side of
+	// a second boundary list 3004 first.
+	_, err := r.db.Exec(`UPDATE plc_catid_observations SET last_seen =
+		(SELECT MAX(last_seen) FROM plc_catid_observations WHERE process_id = ?1) WHERE process_id = ?1`, pid)
+	mustDo(t, err, "one second for both observations")
 	co, err := r.db.InsertCompletedChangeover(pid, &old, next, "test", "", "")
 	mustDo(t, err, "a completed changeover to IDENT-NEXT")
 	mustDo(t, r.db.SetChangeoverStartCATID(co, "3001"), "its start CATID")

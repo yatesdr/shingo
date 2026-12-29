@@ -395,7 +395,7 @@ const DRAIN_BOXES = [
   ['unverified', 'Drain tote bins with an unverified count'],
 ];
 const DRAIN_FIELD = 'drain-';
-const DRAIN_HELP = "Drains carts that land in this unloader's inbound source. Point it at a line's outbound, not a stock group.";
+const DRAIN_HELP = "Drains bins that land in this unloader's inbound source. Point it at a line's outbound, not a stock group.";
 const DRAIN_EMPTY_HELP = 'Tote bins nobody counted are drained by the unverified box.';
 const CLEAR_PARTIALS_HELP = 'Off: the board never asks to pull a full so a buffer partial can go home.';
 const EDGE_NONE = 'No Edge picked';
@@ -942,26 +942,26 @@ function settingsHtml(item, s2) {
   // saves stage 2; a stage 1 sends its carts on to stage 2.
   if (pair) first += settingCheck(Number(s2.loader.id), 'pulledDirectly', !!s2.loader.pulled_directly, 'Pulled directly by the process');
   else first += settingCheck(lid, 'pulledDirectly', !!state.pulledDirectly, 'Pulled directly by the process');
-  // THE STAGE-2 HOLD: the toggle and its dwell, on the stage-2's own panel -
+  // THE BIN HOLD: the toggle and its dwell, on a produce loader's own panel -
   // not every loader holds, so the toggle is the loader's choice, and the
   // dwell is the safety net's length. The dwell's input shows only when the
   // toggle is on. On a pair it rides stage 2's settings - stage 1's fulls
   // get unloaded, not sourced, so the hold is stage 2's alone.
   if (pair) {
     const s2Hold = !!s2.loader.hold_loaded;
-    first += settingCheck(Number(s2.loader.id), 'holdLoaded', s2Hold, 'Hold loaded carts until the operator pushes them');
+    first += settingCheck(Number(s2.loader.id), 'holdLoaded', s2Hold, 'Hold loaded bins until the operator pushes them');
     if (s2Hold) {
       first += h`<div class="form-group loader-setting"><label for="loader-set-${Number(s2.loader.id)}-dwellMinutes">Dwell minutes <span class="loader-setting-aside">${'the auto-release when nobody pushes'}</span></label><input type="number" id="loader-set-${Number(s2.loader.id)}-dwellMinutes" min="1" max="720" data-action-change="saveStationSetting" data-loader-id="${Number(s2.loader.id)}" data-field="dwellMinutes" value="${s2.loader.dwell_minutes || 5}"></div>`;
     }
   } else if (state.role !== 'consume') {
-    first += settingCheck(lid, 'holdLoaded', state.holdLoaded, 'Hold loaded carts until the operator pushes them');
+    first += settingCheck(lid, 'holdLoaded', state.holdLoaded, 'Hold loaded bins until the operator pushes them');
     if (state.holdLoaded) {
       first += h`<div class="form-group loader-setting"><label for="loader-set-${lid}-dwellMinutes">Dwell minutes <span class="loader-setting-aside">${'the auto-release when nobody pushes'}</span></label><input type="number" id="loader-set-${lid}-dwellMinutes" min="1" max="720" data-action-change="saveStationSetting" data-loader-id="${lid}" data-field="dwellMinutes" value="${state.dwellMinutes || 5}"></div>`;
     }
   }
-  // "Cart" is the operator's word for a two-stage unloader's carrier
-  // (docs/terminology.md); every other station says carrier.
-  const noun = pair ? 'cart' : 'carrier';
+  // What a window takes is a bin type: a two-stage unloader's editors say bin,
+  // every other station's say carrier.
+  const noun = pair ? 'bin' : 'carrier';
   let win = '';
   if (shape.dedicated) win += settingCheck(lid, 'dedicated', state.dedicated, 'One spot per part (each window takes one part only)');
   if (shape.funnel) win += settingCheck(lid, 'funnel', state.funnel, 'Fill one window at a time');

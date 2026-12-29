@@ -52,6 +52,9 @@ func (h *Handlers) handleOrders(w http.ResponseWriter, r *http.Request) {
 		"BinReturns": h.engine.OrderService().BinReturnLines(orders),
 		// Why each ended order ended — Core's reason, one line.
 		"EndReasons": h.engine.OrderService().EndReasons(orders),
+		// What each staged order's Release asks: a count only where its offer
+		// shows the count keypad, else the offer's one button (orders-body.html).
+		"ReleaseOffers": h.engine.StationService().OrderReleaseOffers(orders),
 	}
 
 	h.renderTemplate(w, r, "orders.html", data)
@@ -73,9 +76,10 @@ func (h *Handlers) handleOrdersPartial(w http.ResponseWriter, r *http.Request) {
 		"Pager":        pager,
 		// Same map the page builds — the partial IS the page's rows, and a
 		// refresh that dropped the clock would blank it every three seconds.
-		"WaitSince":  h.engine.OrderService().WaitSince(orders),
-		"BinReturns": h.engine.OrderService().BinReturnLines(orders),
-		"EndReasons": h.engine.OrderService().EndReasons(orders),
+		"WaitSince":     h.engine.OrderService().WaitSince(orders),
+		"BinReturns":    h.engine.OrderService().BinReturnLines(orders),
+		"EndReasons":    h.engine.OrderService().EndReasons(orders),
+		"ReleaseOffers": h.engine.StationService().OrderReleaseOffers(orders),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.tmpl.ExecuteTemplate(w, "orders-body", data); err != nil {

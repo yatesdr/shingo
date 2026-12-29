@@ -139,7 +139,7 @@ func TestReleaseOrderWithLineside_ProduceRole_LogsSkip(t *testing.T) {
 // test is belt-and-suspenders coverage.
 //
 // Setup: a process node with a node entry but no active claim — so
-// resolveReleaseClaim returns nil. The release should still succeed, log
+// service.OfferClaimAt returns nil. The release should still succeed, log
 // the disposition, and call orderMgr.ReleaseOrder with nil remaining_uop.
 func TestReleaseOrderWithLineside_NoActiveClaim_LogsSkip(t *testing.T) {
 	t.Parallel()
@@ -147,7 +147,7 @@ func TestReleaseOrderWithLineside_NoActiveClaim_LogsSkip(t *testing.T) {
 
 	// Process + node with no claim. Mirrors a misconfigured-station
 	// scenario: the node row exists but no claim row points at it, so
-	// runtime.ActiveClaimID is nil and resolveReleaseClaim returns nil.
+	// runtime.ActiveClaimID is nil and service.OfferClaimAt returns nil.
 	processID, err := db.CreateProcess("ORPHAN-PROC", "orphan", "", "", false)
 	testutil.MustNoErr(t, err, "create process")
 	nodeID, err := db.CreateProcessNode(processes.NodeInput{

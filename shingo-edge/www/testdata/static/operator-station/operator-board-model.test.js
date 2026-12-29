@@ -546,8 +546,8 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     w.cards.forEach(c => { by[c.spot] = c.reason; });
     eq(by.SMN_D1, 'Change to KD-1 · for ZONE-45', 'a source\'s type: the note names the group');
     eq(by.SMN_D2, 'Send it · for ZONE-45', 'a cart already of the source\'s type: the note still names the group');
-    eq(by.SMN_D3, 'No group is short of this cart', 'nothing short: the card says so');
-    eq(by.SMN_D4, 'No group is short of this cart', 'a full with nothing short says so (where it stands is the spot of the card; changed: "at SMN_D4 · " led it)');
+    eq(by.SMN_D3, 'No group is short of this bin', 'nothing short: the card says so');
+    eq(by.SMN_D4, 'No group is short of this bin', 'a full with nothing short says so (where it stands is the spot of the card; changed: "at SMN_D4 · " led it)');
 }
 
 // ── a window card's state: ARRIVED, CLEARED (a robot coming, or waiting), or none ──
@@ -640,7 +640,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
         ['Partial · held for P400 · since 10:00', 'unload-held', 'P400', 120, 'plain', true],
         'a held partial on a stage-2 window: the held card, its act PARTIAL OFF · EMPTY ON');
     const none =B({ station: {}, nodes: [windows[3]], serves: [] });
-    eq([zone(none, 'windows').count, zone(none, 'windows').empty, none.words], [0, 'No cart at any window.', ['nothing at the windows']],
+    eq([zone(none, 'windows').count, zone(none, 'windows').empty, none.words], [0, 'No bin at any window.', ['nothing at the windows']],
         'no cart at any window: one quiet line');
 }
 

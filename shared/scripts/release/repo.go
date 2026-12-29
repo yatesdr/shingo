@@ -106,20 +106,23 @@ func (v Version) Next(b Bump) Version {
 // tag made out of order answer the same way. A v-name that does not parse (a
 // suffix, a leading zero) is not a release and is skipped.
 func LastTag(root string) (string, error) {
-	out, err := git(root, "tag", "--merged", "HEAD", "--list", "v*")
-	if err != nil {
+	tags, err := releaseTags(root)
+	if err != nil || len(tags) == 0 {
 		return "", err
 	}
-	best, found := Version{}, false
-	for _, name := range strings.Fields(string(out)) {
-		if v, ok := ParseVersion(name); ok && (!found || best.Less(v)) {
-			best, found = v, true
+	best := tags[0]
+	for _, v := range tags[1:] {
+		if best.Less(v) {
+			best = v
 		}
 	}
-	if !found {
-		return "", nil
-	}
 	return best.String(), nil
+}
+
+// releaseTags are the vMAJOR.MINOR.PATCH tags merged into HEAD, in git's
+// order; a v-name that does not parse is skipped.
+func releaseTags(root string) ([]Version, error) {
+	return tagsOf(root, "--merged", "HEAD")
 }
 
 // ChangedPaths lists every path that differs between tag and the working

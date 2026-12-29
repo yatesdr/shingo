@@ -8,6 +8,7 @@ import (
 	"shingo/protocol"
 	"shingocore/kanban"
 	"shingocore/store/internal/helpers"
+	"shingocore/store/internal/nodetree"
 )
 
 // kanban_picture.go — the one statement that says what a kanban is right now.
@@ -26,7 +27,8 @@ type KanbanPictureRow struct {
 	KanbanName   string
 	BinTypeID    int64
 	BinTypeCode  string
-	// Slots is the kanban's enabled children.
+	// Slots is the kanban's enabled slots, its lanes' included (nodetree.SlotsBelow).
+	// PIN: TestKanbanLane_ThePicturesSlots
 	Slots int
 	// Supports are the process nodes it serves, by name.
 	Supports []KanbanRef
@@ -87,16 +89,16 @@ type KanbanPictureRow struct {
 //     over the processes, and the family's declared levels.
 //
 // Everything is one statement over the mirror; no read is per kanban or per level.
-const KanbanPictureSQL = `
-WITH scope AS (
+var KanbanPictureSQL = `
+WITH RECURSIVE scope AS (
 	SELECT k.node_id FROM kanbans k
 	 WHERE $1::bigint[] IS NULL OR k.node_id = ANY($1::bigint[])
 ),` + kanbanPictureCTEs + kanbanPictureSelect
 
 // kanbanPictureWithSourcesSQL is the picture of the named kanbans and of their
 // sources, in one statement. Rows as the picture's.
-const kanbanPictureWithSourcesSQL = `
-WITH scope AS (
+var kanbanPictureWithSourcesSQL = `
+WITH RECURSIVE scope AS (
 	SELECT k.node_id FROM kanbans k
 	 WHERE k.node_id = ANY($1::bigint[])
 	    OR k.node_id IN (SELECT s.source_node_id FROM kanban_sources s WHERE s.kanban_node_id = ANY($1::bigint[]))
@@ -104,7 +106,7 @@ WITH scope AS (
 
 // kanbanPictureCTEs is everything the picture composes from its scope CTE. A door
 // reading one type's want reads it through this (store.DB.ReadKanbanDoor).
-const kanbanPictureCTEs = `
+var kanbanPictureCTEs = `
 positions AS (
 	SELECT s.kanban_node_id, pn.name AS node_name
 	  FROM kanban_supports s
@@ -223,12 +225,13 @@ fallen AS (
 	 WHERE e.fell_back
 	 GROUP BY pos.kanban_node_id
 ),
+` + nodetree.SlotsBelow("pic_slot", "SELECT node_id FROM scope") + `,
 slots AS (
-	SELECT c.parent_id AS kanban_node_id, COUNT(*) AS slots
-	  FROM nodes c
-	  JOIN scope ON scope.node_id = c.parent_id
+	SELECT ps.root AS kanban_node_id, COUNT(*) AS slots
+	  FROM pic_slot ps
+	  JOIN nodes c ON c.id = ps.id
 	 WHERE c.enabled
-	 GROUP BY c.parent_id
+	 GROUP BY ps.root
 ),
 supports AS (
 	SELECT s.kanban_node_id, json_agg(json_build_object('id', pn.id, 'name', pn.name) ORDER BY pn.name) AS refs
@@ -357,8 +360,8 @@ func (m KanbanMinimum) Minimum() int { return m.Mix + m.Line }
 
 // kanbanMinimumsSQL is the one statement of the minimum pool, for the save, the census and
 // the card: every family the kanban levels or a style of its supports runs.
-const kanbanMinimumsSQL = `
-WITH scope AS (SELECT k.node_id FROM kanbans k WHERE k.node_id = ANY($1::bigint[])),` + kanbanPictureCTEs + `
+var kanbanMinimumsSQL = `
+WITH RECURSIVE scope AS (SELECT k.node_id FROM kanbans k WHERE k.node_id = ANY($1::bigint[])),` + kanbanPictureCTEs + `
 SELECT COALESCE(m.kanban_node_id, l.kanban_node_id), f.id, f.code, COALESCE(m.mix, 0), COALESCE(l.positions, 0)
   FROM mix_family m
   FULL JOIN line_family l ON l.kanban_node_id = m.kanban_node_id AND l.family_id = m.family_id

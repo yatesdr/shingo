@@ -227,7 +227,7 @@ func fullOrder() domain.Order {
 		QueueReason: "r", QueueCode: "c", FaultSince: &at, FaultDeadline: &at, FaultNoticeAfterS: 1,
 		AuthoredBy: "a", OriginID: "o", OriginClass: "c", LaneHeld: true, StationWait: &wait, WaitKind: "k",
 		ReleaseHeld: "h", DepartedAt: &at, Departed: true, CreatedAt: at, UpdatedAt: at, RobotID: "r", ReleaseSent: true,
-		CancelSent: true, CancelRefused: "c",
+		ReleaseUnsettled: true, CancelSent: true, CancelRefused: "c",
 		ProcessName: "p", ProcessNodeName: "pn", StationName: "sn"}
 }
 
@@ -244,7 +244,7 @@ var stationOrderKeys = []string{
 	"auto_confirm", "cancel_refused", "cancel_sent", "created_at",
 	"delivers_empty", "delivers_here", "delivery_node", "departed", "destination", "eta", "fault_line", "id",
 	"lane_held", "order_type",
-	"payload_code", "queue_code", "queue_reason", "release_sent", "robot_id", "sibling_order_id", "source", "source_node", "status",
+"payload_code", "queue_code", "queue_reason", "release_sent", "release_unsettled", "robot_id", "sibling_order_id", "source", "source_node", "status",
 }
 
 // TestStationView_OrderRowsCarryTheKeysTheGlassReads: a tile's order on the

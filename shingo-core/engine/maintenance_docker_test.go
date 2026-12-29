@@ -4,12 +4,17 @@ package engine
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"shingo/protocol/testutil"
+	"shingocore/dispatch"
 	"shingocore/fleet"
+	"shingocore/fleet/seerrds"
 	"shingocore/fleet/simulator"
 	"shingocore/store"
 	"shingocore/store/maintenance"
@@ -144,6 +149,119 @@ func TestCallOver_Refusals(t *testing.T) {
 	if err := eng.CallOver("AMR-NOT-THERE", "AP102", "test"); err == nil ||
 		err.Error() != "not in the fleet's latest report" {
 		t.Errorf("unknown robot: err = %v, want refused by name", err)
+	}
+}
+
+// rdsAnswer is how the test's RDS answers one request.
+type rdsAnswer func(w http.ResponseWriter)
+
+func rdsReplies(body string) rdsAnswer {
+	return func(w http.ResponseWriter) { w.Write([]byte(body)) }
+}
+
+// rdsHangsUp drops the connection unanswered: a transport failure.
+func rdsHangsUp(w http.ResponseWriter) {
+	if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+		conn.Close()
+	}
+}
+
+// TestReleaseMaintenance_TheCallClosesOnlyWhenTheOrderIsOver pins Release's
+// rule: the call closes when the release completed the order, or when the
+// fleet, asked after a failed release, says the order is over (a terminal
+// state, or no such order). A live order and a read that fails refuse with the
+// fleet's words, and the call stays open for a retry. The SEER cases run the
+// real adapter against an RDS the test answers, so the release's error and the
+// read are the vendor's own shapes; the last case asks the simulator, which
+// never issued the call's order.
+func TestReleaseMaintenance_TheCallClosesOnlyWhenTheOrderIsOver(t *testing.T) {
+	t.Parallel()
+	const vid = "sg-maint-rel"
+	ok := rdsReplies(`{"code":0,"msg":"ok"}`)
+	detail := func(state string) rdsAnswer {
+		return rdsReplies(`{"code":0,"msg":"ok","id":"` + vid + `","state":"` + state + `","vehicle":"AMR-01"}`)
+	}
+	down := func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte("upstream unavailable"))
+	}
+	refused := rdsReplies(`{"code":50001,"msg":"order is not open"}`)
+	cases := []struct {
+		name       string
+		markDone   rdsAnswer // /markComplete: the release's complete
+		read       rdsAnswer // /orderDetails: nil when the release must not read
+		wantClosed bool
+	}{
+		{"the release completes: closed, nothing read", ok, nil, true},
+		{"RDS 503, the order WAITING: refused", down, detail("WAITING"), false},
+		{"RDS 503, the order RUNNING: refused", down, detail("RUNNING"), false},
+		{"refused, the order FINISHED: closed", refused, detail("FINISHED"), true},
+		{"no answer, the order STOPPED: closed", rdsHangsUp, detail("STOPPED"), true},
+		{"refused, RDS holds no such order: closed", refused, ok, true},
+		{"RDS 503, the read fails too: refused", down, down, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var reads atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/markComplete":
+					c.markDone(w)
+				case r.URL.Path == "/orderDetails/"+vid && c.read != nil:
+					reads.Add(1)
+					c.read(w)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			db := testDB(t)
+			eng := newUnstartedEngine(t, db, seerrds.New(seerrds.Config{BaseURL: srv.URL, Timeout: 2 * time.Second}))
+			releaseAndCheck(t, eng, db, vid, c.wantClosed)
+			if c.read != nil && reads.Load() == 0 {
+				t.Error("a failed release must ask the fleet for the order's state")
+			}
+		})
+	}
+	t.Run("the simulator holds no such mission: closed", func(t *testing.T) {
+		t.Parallel()
+		db := testDB(t)
+		releaseAndCheck(t, newUnstartedEngine(t, db, simulator.New()), db, "sg-maint-gone", true)
+	})
+}
+
+// releaseAndCheck seeds AMR-01's open call on order vid, presses Release, and
+// checks the call and its audit row against wantClosed. A refusal must carry
+// the fleet's words (dispatch.FleetAnswer).
+func releaseAndCheck(t *testing.T, eng *Engine, db *store.DB, vid string, wantClosed bool) {
+	t.Helper()
+	if _, recorded, err := maintenance.RecordCall(db.DB, "AMR-01", "AP102", vid, "stephen", time.Now().UTC()); err != nil || !recorded {
+		t.Fatalf("seed the call: recorded=%v err=%v", recorded, err)
+	}
+	err := eng.ReleaseMaintenance("AMR-01", "stephen")
+	open, oerr := maintenance.InMaintenance(db.DB, "AMR-01")
+	testutil.MustNoErr(t, oerr, "read the call")
+	rows, aerr := db.ListEntityAudit("maintenance", 0)
+	testutil.MustNoErr(t, aerr, "read the audit")
+	released := 0
+	for _, r := range rows {
+		if r.Action == "release" {
+			released++
+		}
+	}
+	if wantClosed {
+		if err != nil || open || released != 1 {
+			t.Fatalf("release: err=%v, call open=%v, release audit rows=%d; want closed and audited once", err, open, released)
+		}
+		return
+	}
+	if err == nil || !open || released != 0 {
+		t.Fatalf("release: err=%v, call open=%v, release audit rows=%d; want refused, the call open for a retry", err, open, released)
+	}
+	if dispatch.FleetAnswer(err) == "" {
+		t.Errorf("the refusal %q must carry the fleet's own words", err)
 	}
 }
 

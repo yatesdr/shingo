@@ -12,13 +12,13 @@ import (
 // TestCatid4x2_S9_HandPlacedCart: RUN runs on carts whose seats at the two
 // mirror positions could not say their part (placed by hand: Core knows each as
 // MIRROR-L, the Edge's bind assumed RUN's claim's part). The PLC is then forced
-// onto ALT's part with no changeover open: the off-plan ALT counts are held at
-// the mirror positions and charged at the common ones, nothing moves (no
-// switch, changeover row or order), and the red wrong-part item offers the
-// changeover to ALT. Untapped, the seats stay as they were and the holds grow.
+// onto ALT's part with no changeover open: the off-plan ALT counts are left on
+// no cart at the mirror positions and charged at the common ones, nothing moves
+// (no switch, changeover row or order), and the red wrong-part item offers the
+// changeover to ALT. Untapped, the seats stay as they were and the shares grow.
 // Tapped, MIRROR-R carts are swapped in, the monitor completes the changeover,
-// the completion charges no held share, and the ledger is exact. Core refuses
-// nothing in either half (no payload_mismatch_dropped row).
+// and the ledger is exact. Core refuses nothing in either half (no
+// payload_mismatch_dropped row).
 func TestCatid4x2_S9_HandPlacedCart(t *testing.T) {
 	t.Parallel()
 	for _, half := range []string{"untapped", "tapped"} {
@@ -36,7 +36,7 @@ func TestCatid4x2_S9_HandPlacedCart(t *testing.T) {
 			run := c.counted()
 			before := c.lastID()
 			c.force(catALT)
-			c.cycle(6) // ALT's first counts, off-plan: the mirror shares held, the common positions charged
+			c.cycle(6) // ALT's first counts, off-plan: the mirror shares on no cart, the common positions charged
 			c.wantMirrorShares("S9 the jump", c.counted()-run)
 			item := c.asksAndMovesNothing("S9 "+half, before)
 			if half == "untapped" {
@@ -50,7 +50,7 @@ func TestCatid4x2_S9_HandPlacedCart(t *testing.T) {
 					}
 				}
 			} else {
-				c.tapped("S9", item, run, true)
+				c.tapped("S9", item, run)
 			}
 			if n := c.refusedAtCore(); n != 0 {
 				t.Errorf("Core's ledger has %d payload_mismatch_dropped row(s) for the run, want none", n)

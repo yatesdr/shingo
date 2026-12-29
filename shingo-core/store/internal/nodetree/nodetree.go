@@ -18,15 +18,16 @@ import (
 //	DescendantsOf           everything BELOW a node.         Self EXCLUDED.
 //	NonKanbanDescendantsOf  the same, stopping at a group
 //	                        that declares a level.           Self EXCLUDED.
+//	SlotsBelow              the non-synthetic nodes below
+//	                        each of many roots.              Roots EXCLUDED.
 //	AncestorsOf             a node and its parent chain.     Self INCLUDED, carries depth.
 //	AncestorsWithinDepth    AncestorsOf, bounded.            Self INCLUDED, carries hops.
 //
 // Below-a-node and a-node-and-below differ: the group-scoped empty finders
-// leave the synthetic group node out. The parameter is an index, not a string,
-// so nothing but a positional placeholder reaches the SQL. Each returns the
-// whole WITH RECURSIVE clause, ready to prefix a SELECT. Only
-// AncestorsWithinDepth is cycle-safe; nodes.CheckParentage refuses a cycle on
-// every parent write.
+// leave the synthetic group node out. But SlotsBelow, each takes an index, so
+// nothing but a placeholder reaches the SQL, and returns a whole WITH RECURSIVE
+// clause. Only AncestorsWithinDepth is cycle-safe; nodes.CheckParentage refuses
+// a cycle on every parent write.
 
 // DescendantsOf names every node BELOW the one at the given parameter index.
 // THE NODE ITSELF IS EXCLUDED.
@@ -47,14 +48,32 @@ func DescendantsOf(nodeParam int) string {
 // it declares a level is its caller's question. The CTE is `plain`, one
 // column, `id`. Its reader is the drain's population (bins.ListDrainableInGroup):
 // an unloader does not drain a kanban, and a group inside its inbound source
-// that declares a level is one. A kanban is flat (the level save refuses lanes
-// and nested groups), but the walk does not lean on it.
+// that declares a level is one. A kanban's lanes and their slots go with it.
 func NonKanbanDescendantsOf(nodeParam int) string {
 	return fmt.Sprintf(`WITH RECURSIVE plain(id) AS (
 			SELECT n1.id FROM nodes n1 WHERE n1.parent_id = $%d AND NOT %s
 			UNION ALL
 			SELECT n2.id FROM nodes n2 JOIN plain u ON n2.parent_id = u.id WHERE NOT %s
 		)`, nodeParam, helpers.DeclaresLevelSQL("n1.id"), helpers.DeclaresLevelSQL("n2.id"))
+}
+
+// SlotsBelow renders two entries of a CTE list, name_walk and name(root, id):
+// for each root rootsSQL selects (one column), its slots, every non-synthetic
+// node below it at any depth. A position of the root's own is one, and so is a
+// slot of one of its lanes; a LANE or a nested group is no slot, its slots are.
+// The root is not its own slot. The statement composing it opens WITH
+// RECURSIVE. It is what "a slot of this kanban" means to every reader: the
+// door, the picture, the fence's above-pool exception, the card's room, the
+// guards and the level check.
+// PIN: TestKanbanLane_ThePicturesSlots, TestKanbanLane_TheDoorsFreeSlots,
+// TestKanban_ALaneKanbansLevelCheck
+func SlotsBelow(name, rootsSQL string) string {
+	return fmt.Sprintf(`%[1]s_walk(root, id, synthetic) AS (
+			SELECT r.root, c.id, c.is_synthetic FROM (%[2]s) r(root) JOIN nodes c ON c.parent_id = r.root
+			UNION ALL
+			SELECT w.root, n2.id, n2.is_synthetic FROM nodes n2 JOIN %[1]s_walk w ON n2.parent_id = w.id
+		),
+		%[1]s(root, id) AS (SELECT root, id FROM %[1]s_walk WHERE NOT synthetic)`, name, rootsSQL)
 }
 
 // AncestorsOf names the node at the given parameter index and its parent chain

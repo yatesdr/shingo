@@ -25,6 +25,7 @@ import (
 	"shingoedge/engine"
 	"shingoedge/engine/changeover"
 	"shingoedge/internal/testdb"
+	"shingoedge/logship"
 	"shingoedge/orders"
 	ordertestutil "shingoedge/orders/testutil"
 	"shingoedge/plc"
@@ -75,6 +76,9 @@ type stubEngine struct {
 	// them named after the method that writes to them so the assertion
 	// site is easy to find.
 	lastReleaseOrderDisposition *engine.ReleaseDisposition
+	// lastReleaseNodeWithRemainingUOPActor is who the Material page's
+	// RELEASE with a count named, as the handler decoded it.
+	lastReleaseNodeWithRemainingUOPActor string
 	// lastUpdateStationCounter is UpdateStationCounter's arguments, as the
 	// handler decoded them: [label, tag, second tag or "<nil>"].
 	lastUpdateStationCounter []string
@@ -111,6 +115,7 @@ type stubEngine struct {
 	statusLastPublishAt    time.Time
 	statusLastPublishEver  bool
 	statusFrozen           []string
+	statusStationLog       *logship.Status
 	statusTickPending      int64
 	statusTickOldestMS     int64
 	// statusCoreLink is what the Core-link reads answer (core_link_status_test.go).
@@ -203,12 +208,11 @@ func (s *stubEngine) EnsureTagPublished(int64, string, string) {}
 func (s *stubEngine) RequestNodeMaterial(int64, int64) (*engine.NodeOrderResult, error) {
 	return nil, nil
 }
-func (s *stubEngine) RefuseSupply(int64, string, string) error                    { return nil }
-func (s *stubEngine) UndoSupplyRefusal(int64, string) error                       { return nil }
-func (s *stubEngine) AckSupplyRefusal(int64, string, string, string) error        { return nil }
-func (s *stubEngine) ReleaseNodeEmpty(int64) (*storeorders.Order, error)          { return nil, nil }
-func (s *stubEngine) ReleaseNodePartial(int64, int64) (*storeorders.Order, error) { return nil, nil }
-func (s *stubEngine) ReleaseNodeWithRemainingUOP(int64, int64, int) (*storeorders.Order, error) {
+func (s *stubEngine) RefuseSupply(int64, string, string) error             { return nil }
+func (s *stubEngine) UndoSupplyRefusal(int64, string) error                { return nil }
+func (s *stubEngine) AckSupplyRefusal(int64, string, string, string) error { return nil }
+func (s *stubEngine) ReleaseNodeWithRemainingUOP(_, _ int64, _ int, actor string) (*storeorders.Order, error) {
+	s.lastReleaseNodeWithRemainingUOPActor = actor
 	return nil, nil
 }
 
@@ -412,24 +416,6 @@ func (s *stubEngine) AddStyleCATID(_, styleID int64, catid, _, _ string) error {
 	return s.db.SetStyleExpectedCATID(styleID, catid)
 }
 func (s *stubEngine) StyleCATIDPinSaved(int64) { s.pinSavedCalls++ }
-
-// The holds verbs: canned. Hold 1 is open and charges cleanly; any other
-// is already released. The rules are tested on the real engine
-// (engine/catid_holds_test.go).
-func (s *stubEngine) PreviewCatidHold(id int64) (*engine.CatidHoldPreview, error) {
-	p := &engine.CatidHoldPreview{StyleID: 1, StyleName: "S1"}
-	if id != 1 {
-		p.Refusal = engine.ErrHoldResolved.Error()
-	}
-	return p, nil
-}
-func (s *stubEngine) ChargeCatidHold(id int64, _ string) error {
-	if id != 1 {
-		return engine.ErrHoldResolved
-	}
-	return nil
-}
-func (s *stubEngine) WriteOffCatidHold(id int64, by string) error { return s.ChargeCatidHold(id, by) }
 
 func (s *stubEngine) ChangeoverGateStatus(int64) (bool, []domain.Blocker, error) {
 	return s.gateCanComplete, s.gateBlockers, s.gateErr
@@ -836,6 +822,15 @@ func (s *stubEngine) StationID() string { return "test.station" }
 
 // Frozen is the freeze alarm's read (frozenReporter).
 func (s *stubEngine) Frozen() []string { return s.statusFrozen }
+
+// StationLogStatus is the log shipper's read (stationLogReporter): none
+// unless a test sets one.
+func (s *stubEngine) StationLogStatus() (logship.Status, bool) {
+	if s.statusStationLog == nil {
+		return logship.Status{}, false
+	}
+	return *s.statusStationLog, true
+}
 
 func (s *stubEngine) StartedAt() time.Time {
 	return time.Date(2026, 8, 22, 12, 0, 0, 0, time.UTC)

@@ -5,15 +5,20 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingoedge/backup"
 	"shingoedge/config"
 	"shingoedge/engine"
 	"shingoedge/plc"
 	"shingoedge/plc/simwarlink"
+	"shingoedge/simrig"
 )
 
 // simClock holds the clock constructed for sim mode, shared between
@@ -34,7 +39,10 @@ func simGuard() {
 // simWarlinkClient builds the fake WarLink client injected into the PLC manager
 // in sim mode, or nil when sim is disabled, so engine.Config.Warlink stays nil
 // and NewManager builds the real HTTP client. The fake's counter tickers run on
-// context.Background(): they live for the process, like Core's sim driver.
+// context.Background(): they live for the process, like Core's sim driver. The
+// fake itself outlives the process: it is kept in sim-plc.json beside the
+// database (simwarlink.NewKeptFakeClient), so a restarted Edge finds its PLC
+// counted on across the stop, as a plant's does; a down -v starts it fresh.
 // It builds the sim clock, which simClock shares with startSimSubsystems.
 func simWarlinkClient(cfg *config.Config) plc.WarlinkClient {
 	if !cfg.Sim.Enabled {
@@ -55,24 +63,8 @@ func simWarlinkClient(cfg *config.Config) plc.WarlinkClient {
 			clock.AnchorEnv, simAnchor.Format(time.RFC3339))
 	}
 	clk, mode := clock.BuildSimClock(simEpoch, simAnchor, cfg.Sim.Speed, cfg.Sim.MaxSpeed)
-	switch mode {
-	case clock.SimRunning:
-		log.Printf("[sim] live clock: running %.1f× wall, per-process anchor (set sim.anchor_wall in BOTH "+
-			"core+edge to stop clock drift; set sim.speed in every process's config, never via POST /api/sim/speed)", clk.Speed())
-	case clock.SimSyncedRunning:
-		log.Printf("[sim] synced running clock: %.0f× wall, sustained (epoch=%s anchor=%s; no wall clamp, "+
-			"so Now() and every ticker run at the same speed) — must match core",
-			clk.Speed(), simEpoch.Format(time.RFC3339), simAnchor.Format(time.RFC3339))
-	case clock.SimSyncedFastForward:
-		// The banner names the catch-up window, because that is the only time this
-		// clock is faster than wall — see the matching sentence in core's.
-		log.Printf("[sim] fast-forward clock (synced): epoch=%s anchor=%s speed=%.0f× while catching up "+
-			"to wall, then Now() clamps to 1× (tickers stay at %.0f×) — must match core",
-			simEpoch.Format(time.RFC3339), simAnchor.Format(time.RFC3339), clk.Speed(), clk.Speed())
-	case clock.SimUnsyncedFastForward:
-		log.Printf("[sim] fast-forward clock (UNSYNCED — set sim.anchor_wall in BOTH core+edge to stop clock drift): "+
-			"epoch=%s speed=%.0f× while catching up to wall, then Now() clamps to 1× (tickers stay at %.0f×)",
-			simEpoch.Format(time.RFC3339), clk.Speed(), clk.Speed())
+	if banner := simClockBanner(mode, clk, simEpoch, simAnchor); banner != "" {
+		log.Print(banner)
 	}
 	if clk.RequestedSpeed() > clk.Speed() {
 		log.Printf("[sim] REQUESTED %.0f x BUT RUNNING %.0f x - capped at sim.max_speed (<= 0: clock.DefaultSimMaxSpeed).\n"+
@@ -85,7 +77,37 @@ func simWarlinkClient(cfg *config.Config) plc.WarlinkClient {
 	}
 	clock.SetDefault(clk) // wire the global now-provider so all clock.Now() use sim time
 	simClock = clk
-	return simwarlink.NewFakeClient(context.Background(), cfg.Sim, clk)
+	kept := filepath.Join(filepath.Dir(cfg.DatabasePath), "sim-plc.json")
+	log.Printf("[sim] the fake PLC is kept in %s: it counts on across an Edge stop", kept)
+	return simwarlink.NewKeptFakeClient(context.Background(), cfg.Sim, clk, kept)
+}
+
+// simClockBanner is the line simWarlinkClient logs naming the sim clock's mode
+// and speed. Core's (shingocore simClockBanner) says the same of a
+// fast-forward clock: past the catch-up, Now() and every ticker run at 1×
+// (clock.SimClock.effectiveNowRate, pin TestClampedClockSlowsItsWaitsToo).
+// PIN: TestSimClockBanner_TheClampSlowsTheTickersToo
+func simClockBanner(mode clock.SimMode, clk *clock.SimClock, epoch, anchor time.Time) string {
+	switch mode {
+	case clock.SimRunning:
+		return fmt.Sprintf("[sim] live clock: running %.1f× wall, per-process anchor (set sim.anchor_wall in BOTH "+
+			"core+edge to stop clock drift; set sim.speed in every process's config, never via POST /api/sim/speed)", clk.Speed())
+	case clock.SimSyncedRunning:
+		return fmt.Sprintf("[sim] synced running clock: %.0f× wall, sustained (epoch=%s anchor=%s; no wall clamp, "+
+			"so Now() and every ticker run at the same speed) — must match core",
+			clk.Speed(), epoch.Format(time.RFC3339), anchor.Format(time.RFC3339))
+	case clock.SimSyncedFastForward:
+		// The banner names the catch-up window, because that is the only time this
+		// clock is faster than wall — see the matching sentence in core's.
+		return fmt.Sprintf("[sim] fast-forward clock (synced): epoch=%s anchor=%s speed=%.0f× while catching up "+
+			"to wall, then Now() and every ticker clamp to 1× — must match core",
+			epoch.Format(time.RFC3339), anchor.Format(time.RFC3339), clk.Speed())
+	case clock.SimUnsyncedFastForward:
+		return fmt.Sprintf("[sim] fast-forward clock (UNSYNCED — set sim.anchor_wall in BOTH core+edge to stop clock drift): "+
+			"epoch=%s speed=%.0f× while catching up to wall, then Now() and every ticker clamp to 1×",
+			epoch.Format(time.RFC3339), clk.Speed())
+	}
+	return ""
 }
 
 // startSimSubsystems runs the sim-only edge startup after eng.Start(), behind
@@ -177,6 +199,30 @@ func makeReadinessGate(db *sql.DB, overrun func(plcName string) bool) simwarlink
 		// boundary deadlocks the rig. See engine.SimMachineReady.
 		return engine.SimMachineReady(db, processID, styleID, overrun(plcName))
 	}
+}
+
+// simInboundHook puts the receive-side rigs (simrig.Default) between the
+// ingestor and the router when sim is on, so a rig armed through POST
+// /api/sim/rig acts on a word from Core after it was read and before it is
+// handled. With sim off it is next itself, as in a production build.
+func simInboundHook(cfg *config.Config, next func(*protocol.Envelope)) func(*protocol.Envelope) {
+	if !cfg.Sim.Enabled {
+		return next
+	}
+	log.Printf("[sim] the words from Core pass the receive-side rigs first (simrig; POST /api/sim/rig arms one)")
+	return simrig.Default.Wrap(next)
+}
+
+// simBackupStorage keeps the Edge's backups in sim-backups beside its database
+// when sim is on, as the dev stack runs no S3, for the backup and restore rig
+// (POST /api/sim/rig/edge-backup and /api/sim/rig/edge-restore).
+func simBackupStorage(svc *backup.Service, cfg *config.Config) {
+	if !cfg.Sim.Enabled {
+		return
+	}
+	dir := filepath.Join(filepath.Dir(cfg.DatabasePath), "sim-backups")
+	svc.UseDirStorage(dir)
+	log.Printf("[sim] backups are kept in %s, not on S3 (POST /api/sim/rig/edge-backup takes one)", dir)
 }
 
 // convertShifts adapts config shift types to calendar shift types.

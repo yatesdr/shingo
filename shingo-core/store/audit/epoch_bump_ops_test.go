@@ -23,7 +23,8 @@ import (
 // It cannot prove that each site writes an op in the set — that would need to
 // follow control flow — but it can make a new site impossible to add quietly.
 // The failure lands on the person adding the bump, in a diff, with this comment
-// in view.
+// in view. The set's one op written with no bump, lifted, is the seat lift's
+// (TestLift_ASeatLiftWritesLiftedBumpedOrNot).
 func TestEpochBumpOpsCoversEveryBumpSite(t *testing.T) {
 	path := filepath.Join("..", "..", "service", "bin_manifest.go")
 	src, err := os.ReadFile(path)
@@ -39,12 +40,12 @@ func TestEpochBumpOpsCoversEveryBumpSite(t *testing.T) {
 	sites := regexp.MustCompile(`(?m)^\s*(?:if\s+)?(?:_|\w+)?(?:,\s*\w+)?\s*(?::?=\s*)?s\.bumpEpoch\(tx,`).
 		FindAllIndex(src, -1)
 
-	// Seven sites: set_for_production, clear_and_claim, the clear site (its op a
-	// parameter: clear_for_reuse, released_capture_empty), sync_uop_and_claim,
-	// edge_rollback's rebase, and the two release arms, which bump only for a
-	// release without a matching fence (their ops left the set). The lift's bump
-	// is no such site (TestTheLiftIsTheOneUnannouncedBump). A NEW SITE is counted.
-	const wantSites = 7
+	// Six sites: set_for_production, clear_and_claim, the clear site (clear_for_reuse,
+	// released_capture_empty), sync_uop_and_claim, and the two unfenced release arms.
+	// edge_rollback's rebase went with the delta applier; its op stays in the set for
+	// its rows on disk. The lift bumps nothing (TestEveryBumpIsBumpEpochRaws).
+	// A NEW SITE is counted.
+	const wantSites = 6
 	if len(sites) != wantSites {
 		t.Errorf("service/bin_manifest.go has %d s.bumpEpoch(tx, …) call sites; this test is "+
 			"pinned at %d.\n\nIf a site was ADDED, find which audit op its function writes "+
@@ -127,7 +128,8 @@ func TestEpochBumpOpsIsASupersetOfTheReleaseFamily(t *testing.T) {
 
 	// The ops that are in this set and NOT in the release family, named
 	// explicitly so the difference between the sets stays deliberate. lifted
-	// is where a released carrier's generation ends.
+	// is where a released carrier's binding ends, at a seat lift whether or
+	// not it bumps.
 	for _, op := range []string{OpSetForProduction, OpClearAndClaim, OpSyncUOPAndClaim, OpLifted} {
 		if !bump[op] {
 			t.Errorf("%q is missing from EpochBumpOps. It is not an unload — which is why "+
@@ -141,10 +143,10 @@ func TestEpochBumpOpsIsASupersetOfTheReleaseFamily(t *testing.T) {
 		OpCycleCount, OpManifestConfirmed, OpManifestUnconfirmed, OpStaleEpochDropped, OpPayloadMismatchDropped,
 		OpPayloadBoundFirstDelta, OpPayloadReboundWithInventory,
 		OpOperatorOverrideReleasePartial, OpOperatorOverridePullParts, OpAfterLift, OpReleaseDeclaredFull,
-		OpTotesDeclared, OpTotesEdited,
+		OpTotesDeclared, OpTotesEdited, OpCatchUpAbsorbed, OpCreated,
 	} {
 		if bump[op] {
-			t.Errorf("%q is in EpochBumpOps and does not bump the epoch. A non-boundary op "+
+			t.Errorf("%q is in EpochBumpOps and is no binding boundary. A non-boundary op "+
 				"treated as a boundary SHORTENS every binding it appears in, which hides "+
 				"real stale bindings — the failure that points the reassuring way.", op)
 		}
@@ -181,20 +183,15 @@ func TestReleaseDeclaredFullIsNeitherBumpNorUnload(t *testing.T) {
 	}
 }
 
-// TestTheLiftIsTheOneUnannouncedBump holds the named exception to "bump and
-// announce are inseparable". Every generation bump in Core is one SQL fragment,
-// delta_epoch=delta_epoch+1, carried by two statements: bumpEpochRaw, behind the
-// announcing wrapper, and the lift's own UPDATE (bins.LiftToTransitTx). The
-// lift sends no uop_adjustment: the bin is at _TRANSIT, which no station
-// models, and the pickup message, written in the same transaction with the new
-// Epoch, is the announcement. A third statement is a bump nobody hears of. The
-// scan reads every non-test Go file of the module, comments included. When the
-// lift announces through bumpEpoch, or its bump leaves the lift, this table
-// changes in the same commit.
-func TestTheLiftIsTheOneUnannouncedBump(t *testing.T) {
+// TestEveryBumpIsBumpEpochRaws holds "bump and announce are inseparable" over
+// the whole module. Every generation bump in Core is one SQL fragment,
+// delta_epoch=delta_epoch+1, carried by one statement: bumpEpochRaw, behind the
+// announcing wrapper. The lift ends no generation (bins.LiftToTransitTx), so
+// its UPDATE carries none. A second statement is a bump nobody hears of. The
+// scan reads every non-test Go file of the module, comments included.
+func TestEveryBumpIsBumpEpochRaws(t *testing.T) {
 	want := map[string]int{
 		"service/bin_manifest.go": 1, // bumpEpochRaw, behind the announcing wrapper
-		"store/bins/bins.go":      1, // LiftToTransitTx: the pickup message is the announcement
 	}
 	bumpRE := regexp.MustCompile(`delta_epoch\s*=\s*delta_epoch\s*\+`)
 	root := filepath.Join("..", "..")
@@ -229,8 +226,8 @@ func TestTheLiftIsTheOneUnannouncedBump(t *testing.T) {
 	for f, n := range got {
 		if want[f] != n {
 			t.Errorf("%s carries %d generation bump(s) (delta_epoch=delta_epoch+…), want %d. A bump outside "+
-				"bumpEpoch tells no station; the lift is the one named exception (its pickup message is the "+
-				"announcement). Route a new bump through s.bumpEpoch.", f, n, want[f])
+				"bumpEpoch tells no station, and a lift ends no generation. Route a new bump through s.bumpEpoch.",
+				f, n, want[f])
 		}
 	}
 	for f, n := range want {

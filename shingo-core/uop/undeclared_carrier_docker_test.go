@@ -18,20 +18,22 @@ import (
 	"shingocore/uop"
 )
 
-// undeclared_carrier_docker_test.go — the watcher, and the produce-tick rebind.
+// undeclared_carrier_docker_test.go — a produce stroke's rebind, counted from a
+// station's log (effectsArm).
 //
 // The produce door records a carrier holding a payload its bin type is not
 // declared to carry (bins.undeclared_carrier_at) rather than refusing it, the
-// parts being in it already, so this count and the /material-flags list beside
-// it are what tell anyone the bin cannot be fetched. The produce-tick rebind is
+// parts being in it already, so the /material-flags list is what tells anyone
+// the bin cannot be fetched. The produce stroke's rebind is
 // a payload write and can land on an undeclared payload, so it recomputes the
-// flag in the UPDATE it already makes: no statement added on the delta path.
+// flag in the UPDATE it already makes (bins.RecordProducedTx).
 
 type undeclaredFixture struct {
 	db        *store.DB
 	fitsID    int64
 	foreignID int64
 	nodeID    int64
+	nodeName  string
 	declared  string // payload WITH payload_bin_types rows
 	sparse    string // payload with NONE — the Springfield shape
 }
@@ -55,7 +57,7 @@ func setupUndeclaredFixture(t *testing.T) undeclaredFixture {
 	testutil.MustNoErr(t, payloads.Create(db.DB, sparse), "create sparse payload")
 
 	return undeclaredFixture{
-		db: db, fitsID: fits.ID, foreignID: foreign.ID, nodeID: sd.StorageNode.ID,
+		db: db, fitsID: fits.ID, foreignID: foreign.ID, nodeID: sd.StorageNode.ID, nodeName: sd.StorageNode.Name,
 		declared: declared.Code, sparse: sparse.Code,
 	}
 }
@@ -80,55 +82,6 @@ func (f undeclaredFixture) flaggedAt(t *testing.T, binID int64) *time.Time {
 	return &at.Time
 }
 
-// TestAnomalySummary_CountsCarriersTheRuleRefuses is the watcher on the
-// inventory page.
-//
-// It also pins the sparse arm quiet: a carrier holding a payload with no
-// declared bin types is not counted, since a plant that declares few types
-// would otherwise read every carrier as a finding.
-func TestAnomalySummary_CountsCarriersTheRuleRefuses(t *testing.T) {
-	t.Parallel()
-	f := setupUndeclaredFixture(t)
-	manifest := service.NewBinManifestService(f.db, service.EpochAnnounce{})
-	svc := uop.NewInventoryDeltaService(f.db, manifest, service.EpochAnnounce{})
-
-	base, err := svc.AnomalySummary()
-	testutil.MustNoErr(t, err, "baseline summary")
-	if base.UndeclaredCarrierBins != 0 {
-		t.Fatalf("baseline UndeclaredCarrierBins = %d, want 0", base.UndeclaredCarrierBins)
-	}
-
-	// One carrier the rule refuses, one it admits, one carrying a payload with
-	// no rule at all. Only the first is a finding.
-	wrong := f.binOfType(t, "UC-WRONG", f.foreignID)
-	right := f.binOfType(t, "UC-RIGHT", f.fitsID)
-	sparse := f.binOfType(t, "UC-SPARSE-BIN", f.foreignID)
-	testutil.MustNoErr(t, manifest.RecordProducedBinFromTemplate(wrong, f.declared, nil, "", nil), "finalize wrong")
-	testutil.MustNoErr(t, manifest.RecordProducedBinFromTemplate(right, f.declared, nil, "", nil), "finalize right")
-	testutil.MustNoErr(t, manifest.RecordProducedBinFromTemplate(sparse, f.sparse, nil, "", nil), "finalize sparse")
-
-	got, err := svc.AnomalySummary()
-	testutil.MustNoErr(t, err, "summary")
-	if got.UndeclaredCarrierBins != 1 {
-		t.Errorf("UndeclaredCarrierBins = %d, want 1.\n"+
-			"Exactly one carrier here holds a payload its type is not declared for. "+
-			"A 3 means the sparse arm is flagging payloads nobody has described, which "+
-			"is 127 of Springfield's 128 payloads and makes the number unreadable; a 0 "+
-			"means the produce door landed a bin nothing will ever fetch and said nothing.",
-			got.UndeclaredCarrierBins)
-	}
-
-	// Clearing the carrier clears the finding, and the count follows.
-	_, cErr := manifest.ClearForReuse(wrong, nil, protocol.DeclaredByLifecycle)
-	testutil.MustNoErr(t, cErr, "clear for reuse")
-	after, err := svc.AnomalySummary()
-	testutil.MustNoErr(t, err, "summary after clear")
-	if after.UndeclaredCarrierBins != 0 {
-		t.Errorf("UndeclaredCarrierBins = %d after the carrier was emptied, want 0 — "+
-			"the count would only ever rise", after.UndeclaredCarrierBins)
-	}
-}
-
 // TestProduceTickRebind_FlagsAnUndeclaredCarrier. The identity binding writes
 // the payload a press is physically filling the carrier with, which is stronger
 // evidence than any label typed at a load screen — and can be a payload the
@@ -141,19 +94,18 @@ func TestProduceTickRebind_FlagsAnUndeclaredCarrier(t *testing.T) {
 	t.Parallel()
 	f := setupUndeclaredFixture(t)
 	manifest := service.NewBinManifestService(f.db, service.EpochAnnounce{})
-	svc := uop.NewInventoryDeltaService(f.db, manifest, service.EpochAnnounce{})
+	svc := uop.NewInventoryDeltaService(f.db, manifest)
 
 	// A carrier of the WRONG type, labelled with the sparse payload (so it
 	// starts unflagged — no rule to break), then rebound by a produce tick onto
 	// the declared payload, which its type is not among.
 	binID := f.binOfType(t, "UC-REBIND", f.foreignID)
-	testutil.MustNoErr(t, manifest.RecordProducedBinFromTemplate(binID, f.sparse, nil, "", nil), "seed load")
+	testutil.MustNoErr(t, manifest.RecordProducedBinFromTemplate(binID, f.sparse, nil, "", nil, nil), "seed load")
 	if at := f.flaggedAt(t, binID); at != nil {
 		t.Fatalf("seed carrier is already flagged at %v — the sparse payload has no rule", *at)
 	}
 
-	d := makeBinDelta(binID, f.declared, 5, 1, protocol.ReasonProduceTick)
-	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation, d), "apply produce tick")
+	countedAt(t, f.db, svc, binID, f.nodeID, f.nodeName).stroke(effectStroke{protocol.ReasonProduceTick, f.declared, 5})
 
 	got, err := f.db.GetBin(binID)
 	testutil.MustNoErr(t, err, "re-read bin")
@@ -175,19 +127,18 @@ func TestProduceTickRebind_ClearsAStaleFinding(t *testing.T) {
 	t.Parallel()
 	f := setupUndeclaredFixture(t)
 	manifest := service.NewBinManifestService(f.db, service.EpochAnnounce{})
-	svc := uop.NewInventoryDeltaService(f.db, manifest, service.EpochAnnounce{})
+	svc := uop.NewInventoryDeltaService(f.db, manifest)
 
 	// Start flagged: a wrong-type carrier loaded with the declared payload.
 	// Then a produce tick rebinds it onto the sparse payload, which constrains
 	// nothing — so the carrier is correct and the finding must go.
 	binID := f.binOfType(t, "UC-REBIND-HEAL", f.foreignID)
-	testutil.MustNoErr(t, manifest.RecordProducedBinFromTemplate(binID, f.declared, nil, "", nil), "seed load")
+	testutil.MustNoErr(t, manifest.RecordProducedBinFromTemplate(binID, f.declared, nil, "", nil, nil), "seed load")
 	if f.flaggedAt(t, binID) == nil {
 		t.Fatal("seed load did not flag")
 	}
 
-	d := makeBinDelta(binID, f.sparse, 5, 1, protocol.ReasonProduceTick)
-	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation, d), "apply produce tick")
+	countedAt(t, f.db, svc, binID, f.nodeID, f.nodeName).stroke(effectStroke{protocol.ReasonProduceTick, f.sparse, 5})
 
 	if at := f.flaggedAt(t, binID); at != nil {
 		t.Errorf("the finding survived a rebind onto a payload with no declared "+

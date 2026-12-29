@@ -24,7 +24,7 @@ import (
 // (claim_exchange.go); nothing was parked and the demand is acquired again.
 func (d *Dispatcher) handleComplexBurial(order *orders.Order, payloadCode string, buried *BuriedError, announce func()) (exchanged bool) {
 	park := func(code protocol.QueueCode, cause QueueCause, params QueueParams) {
-		d.setQueueReason(order, code, cause, params)
+		d.setQueueReason(order, code, cause, buriedIn(d.db, params))
 		if announce != nil {
 			announce()
 		}
@@ -50,7 +50,7 @@ func (d *Dispatcher) handleComplexBurial(order *orders.Order, payloadCode string
 	// demand's row flipped between two causes twice a pass.
 	buriedHere := func() {
 		d.setQueueReason(order, protocol.QueueStorageRearranging, CauseIntakeBuried,
-			QueueParams{Lane: lane.Name, Payload: payloadCode})
+			buriedIn(d.db, QueueParams{Lane: lane.Name, Payload: payloadCode}))
 	}
 
 	// The demand becomes the dig: a dig is owned by the demand that caused

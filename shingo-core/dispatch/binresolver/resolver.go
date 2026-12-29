@@ -20,6 +20,9 @@ import (
 type ResolveResult struct {
 	Node *nodes.Node
 	Bin  *bins.Bin // set when resolver identified a specific bin
+	// PassedOver is the bin FIFO would have taken, when LiftFrom took another
+	// from a loader's group; nil otherwise (plan.Plan.PassedOver reads it).
+	PassedOver *bins.Bin
 }
 
 // ResolveMode says which direction material moves relative to the synthetic

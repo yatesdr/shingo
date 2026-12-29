@@ -3,6 +3,7 @@
 package uop_test
 
 import (
+	"database/sql"
 	"testing"
 
 	"shingo/protocol"
@@ -13,11 +14,10 @@ import (
 	"shingocore/uop"
 )
 
-// These pin the exceptions ledger's apply-time half: every exception the
-// applier produces lands on bin_uop_exception beside its raw-stream row (in the
-// apply's transaction, or after its rollback for a payload mismatch:
-// recordRejectedDelta). The raw bin_uop_delta rows age out (docs/data-model.md)
-// and these do not, so a missing writer here is a row missing for good.
+// These pin the exceptions ledger's apply-time half: every exception the count
+// from a station's log produces (CountedTx) lands on bin_uop_exception in the
+// page's transaction. The log's rows age out (docs/data-model.md) and these do
+// not, so a missing writer here is a row missing for good.
 
 // TestExceptionLedger_CrossingAndRecoveryLifecycle drives one bin through a
 // crossing, a continuation, and a recovery, and pins what each stage writes:
@@ -27,12 +27,13 @@ func TestExceptionLedger_CrossingAndRecoveryLifecycle(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)
-	svc := uop.NewInventoryDeltaService(db, service.NewBinManifestService(db, service.EpochAnnounce{}), service.EpochAnnounce{})
+	svc := uop.NewInventoryDeltaService(db, service.NewBinManifestService(db, service.EpochAnnounce{}))
 
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-EXC-CROSS", "PART-X", 10)
+	arm := countedAt(t, db, svc, bin.ID, sd.StorageNode.ID, sd.StorageNode.Name)
 
 	// Crossing: 10 → -4.
-	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation, makeBinDelta(bin.ID, "PART-X", -14, 1, protocol.ReasonConsumeTick)), "crossing apply")
+	arm.stroke(effectStroke{protocol.ReasonConsumeTick, "PART-X", -14})
 	var n, before, after int
 	var recoveredNull bool
 	var deepestNull *int // deepest_uop stays NULL until the recovery folds it
@@ -53,7 +54,7 @@ func TestExceptionLedger_CrossingAndRecoveryLifecycle(t *testing.T) {
 	}
 
 	// Continuation: -4 → -20. Same excursion — no new row, deepest still open.
-	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation, makeBinDelta(bin.ID, "PART-X", -16, 2, protocol.ReasonConsumeTick)), "continuation apply")
+	arm.stroke(effectStroke{protocol.ReasonConsumeTick, "PART-X", -16})
 	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM bin_uop_exception
 		WHERE bin_id=$1 AND kind='negative_crossing'`, bin.ID).Scan(&n), "count after continuation")
 	if n != 1 {
@@ -61,7 +62,7 @@ func TestExceptionLedger_CrossingAndRecoveryLifecycle(t *testing.T) {
 	}
 
 	// Recovery: a produce tick -20 → +5 closes the excursion, deepest folds -20.
-	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation, makeBinDelta(bin.ID, "PART-X", 25, 3, protocol.ReasonProduceTick)), "recovery apply")
+	arm.stroke(effectStroke{protocol.ReasonProduceTick, "PART-X", 25})
 	var deepest int // at recovery this is folded and non-NULL
 	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*), min(deepest_uop), bool_and(recovered_at IS NOT NULL)
 		FROM bin_uop_exception WHERE bin_id=$1 AND kind='negative_crossing'`,
@@ -77,50 +78,28 @@ func TestExceptionLedger_CrossingAndRecoveryLifecycle(t *testing.T) {
 	}
 }
 
-// TestExceptionLedger_StaleEpochDropWritesException: the stale-epoch branch
-// writes its permanent row on the same transaction as the raw observation.
-func TestExceptionLedger_StaleEpochDropWritesException(t *testing.T) {
+// TestExceptionLedger_DeepestIsTheCrossingsOwnWhereTheExcursionRises: a
+// crossing 1 -> -3, a continuation that rises to -1, then a recovery: the
+// excursion's deepest is the crossing's own -3, which the window over the
+// strokes since the crossing does not hold (the crossing's stroke is stamped
+// before it).
+func TestExceptionLedger_DeepestIsTheCrossingsOwnWhereTheExcursionRises(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)
-	svc := uop.NewInventoryDeltaService(db, service.NewBinManifestService(db, service.EpochAnnounce{}), service.EpochAnnounce{})
+	svc := uop.NewInventoryDeltaService(db, service.NewBinManifestService(db, service.EpochAnnounce{}))
 
-	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-EXC-STALE", "PART-S", 100)
-	_, err := db.Exec(`UPDATE bins SET delta_epoch=2 WHERE id=$1`, bin.ID)
-	testutil.MustNoErr(t, err, "advance epoch")
-
-	d := makeBinDelta(bin.ID, "PART-S", -7, 1, protocol.ReasonConsumeTick)
-	d.Epoch = 1
-	if err := svc.ApplyBinUOPDelta(testStation, d); err == nil {
-		t.Fatal("stale-epoch delta must not apply cleanly")
+	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-EXC-RISE", "PART-X", 1)
+	arm := countedAt(t, db, svc, bin.ID, sd.StorageNode.ID, sd.StorageNode.Name)
+	for _, s := range []effectStroke{{protocol.ReasonConsumeTick, "PART-X", -4}, {protocol.ReasonProduceTick, "PART-X", 2},
+		{protocol.ReasonProduceTick, "PART-X", 3}} {
+		arm.stroke(s)
 	}
-
-	var n int
-	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM bin_uop_exception
-		WHERE bin_id=$1 AND kind='stale_epoch'`, bin.ID).Scan(&n), "read exception")
-	if n != 1 {
-		t.Fatalf("stale_epoch exception rows = %d, want 1", n)
-	}
-}
-
-// TestExceptionLedger_PayloadMismatchDropWritesException: the reject path
-// writes its permanent row best-effort on s.db, beside the raw observation.
-func TestExceptionLedger_PayloadMismatchDropWritesException(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	sd := testdb.SetupStandardData(t, db)
-	svc := uop.NewInventoryDeltaService(db, service.NewBinManifestService(db, service.EpochAnnounce{}), service.EpochAnnounce{})
-
-	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-EXC-MM", "PART-REAL", 50)
-	if err := svc.ApplyBinUOPDelta(testStation, makeBinDelta(bin.ID, "PART-OTHER", -3, 1, protocol.ReasonConsumeTick)); err == nil {
-		t.Fatal("mismatched delta must be rejected")
-	}
-
-	var n int
-	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM bin_uop_exception
-		WHERE bin_id=$1 AND kind='payload_mismatch'`, bin.ID).Scan(&n), "read exception")
-	if n != 1 {
-		t.Fatalf("payload_mismatch exception rows = %d, want 1", n)
+	var deepest sql.NullInt64
+	testutil.MustNoErr(t, db.QueryRow(`SELECT deepest_uop FROM bin_uop_exception
+		WHERE bin_id=$1 AND kind='negative_crossing' AND recovered_at IS NOT NULL`, bin.ID).Scan(&deepest), "read the recovered crossing")
+	if !deepest.Valid || deepest.Int64 != -3 {
+		t.Errorf("deepest = %v, want -3: the crossing's own count, below the continuation's -1", deepest)
 	}
 }
 

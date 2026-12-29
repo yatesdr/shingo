@@ -16,12 +16,15 @@
 
 # Kept on purpose.
 door shingo-core/store/orders UpdateStatusFrom the store package's own tests reach the product's CAS statement (UpdateStatusFromWithReasonTx) through it, outside a transaction and with no outbox; production runs the Tx form through store.DB.UpdateOrderStatusFromWithReason. D27 moved the deleted id-only writer's tests here, so they pin the statement a plant runs
+door shingo-core/store DB.CheckOneLaneOneType the one-lane-one-type rule (a group whose only storage is one lane holds one bin type) on the stored state; neither group door calls it (the settings door asks CheckOneLaneOneTypeWith, the layout write OneLaneOneTypeTx), and the store's tests pin the rule's words through it (TestOneLaneOneType_TheRuleAndItsWords); the line goes when they ask OneLaneOneTypeTx instead
+door shingo-core/store DB.ConfirmSlotReservation docker tests confirm a slot an order already claims, directly and through dispatch's confirmDropoffSlot helper, which moved to a test file when it was found to have no product caller; a product order confirms its slot in its hand (acquireHand), at the gate release (ConfirmReleaseDrop) or at a release's re-point by contents (repointAtRelease, through ConfirmSlotClaim)
+door shingo-core/store DB.DueLogCorrections the due read alone; the sender (messaging.LogCorrectionSender) takes it inside its send, through DB.SendLogCorrections (stationlog.SendCorrections); its docker tests pin what a send gets: a disagreement due once, never a listed row, none at or above an era close
+door shingo-core/store DB.MarkLogCorrectionsSent the mark alone; the sender writes it inside its send, through DB.SendLogCorrections (stationlog.SendCorrections); its docker tests pin that a row marked is not due again, however its later draws move it, and that one moved between the read and the mark stays due
 
 # Test-only when the rule came in (2026-11-25), nothing more established.
 door shingo-core/store DB.AssignNodeToStation UNAUDITED: 6 test reference(s), no product caller, at the rule's start
 door shingo-core/store DB.BinQualityHold UNAUDITED: 5 test reference(s), no product caller, at the rule's start
 door shingo-core/store DB.ClaimBin UNAUDITED: 9 test reference(s), no product caller, at the rule's start
-door shingo-core/store DB.CountActiveOrdersByDeliveryNode UNAUDITED: 1 test reference(s), no product caller, at the rule's start
 door shingo-core/store DB.CountEmptyBinsOfTypeInGroupByTotes UNAUDITED: 2 test reference(s), no product caller, at the rule's start
 door shingo-core/store DB.FailOrderAtomic UNAUDITED: 6 test reference(s), no product caller, at the rule's start
 door shingo-core/store DB.ListNodeTypes UNAUDITED: 2 test reference(s), no product caller, at the rule's start
@@ -40,13 +43,11 @@ door shingo-core/store/audit List UNAUDITED: 1 test reference(s), no product cal
 door shingo-core/store/bins GetManifest UNAUDITED: 2 test reference(s), no product caller, at the rule's start
 door shingo-core/store/cms GetPosting UNAUDITED: 1 test reference(s), no product caller, at the rule's start
 door shingo-core/store/demands ListRegistry UNAUDITED: 3 test reference(s), no product caller, at the rule's start
-door shingo-core/store/inventory BinDeltaCursor UNAUDITED: 6 test reference(s), no product caller, at the rule's start
 door shingo-core/store/nodes DeleteType UNAUDITED: 1 test reference(s), no product caller, at the rule's start
 door shingo-core/store/nodes GetType UNAUDITED: 3 test reference(s), no product caller, at the rule's start
 door shingo-core/store/nodes ResolveDotNameID UNAUDITED: 1 test reference(s), no product caller, at the rule's start
 door shingo-core/store/nodes UpdateType UNAUDITED: 1 test reference(s), no product caller, at the rule's start
 door shingo-core/store/orders CountInFlightByDeliveryNode UNAUDITED: 7 test reference(s), no product caller, at the rule's start
-door shingo-core/store/orders CountLiveByDeliveryNode UNAUDITED: 2 test reference(s), no product caller, at the rule's start
 door shingo-core/store/orders DwellStats UNAUDITED: 6 test reference(s), no product caller, at the rule's start
 door shingo-core/store/orders SetQueueDetail UNAUDITED: 13 test reference(s), no product caller, at the rule's start
 door shingo-core/store/orders UpdateRobotID UNAUDITED: 1 test reference(s), no product caller, at the rule's start
@@ -54,7 +55,6 @@ door shingo-core/store/orders UpdateVendor UNAUDITED: 3 test reference(s), no pr
 door shingo-core/store/reservations AcquireLanes UNAUDITED: 56 test reference(s), no product caller, at the rule's start
 door shingo-core/store/reservations ReleaseByNode UNAUDITED: 1 test reference(s), no product caller, at the rule's start
 door shingo-core/store/reservations ReleaseOccupancy UNAUDITED: 2 test reference(s), no product caller, at the rule's start
-door shingo-core/store/schema IndexAbsent UNAUDITED: 1 test reference(s), no product caller, at the rule's start
 door shingo-core/store/sourceability AggregateTTEScores UNAUDITED: 6 test reference(s), no product caller, at the rule's start
 door shingo-core/store/sourceability ScoreTTE UNAUDITED: 9 test reference(s), no product caller, at the rule's start
 door shingo-edge/store DB.BindLandingAt UNAUDITED: 8 test reference(s), no product caller, at the rule's start

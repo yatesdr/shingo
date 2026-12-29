@@ -45,7 +45,6 @@ func newOperatorStationsRouter(t *testing.T) (*Handlers, *chi.Mux) {
 
 		r.Post("/process-nodes/{id}/request", h.apiRequestNodeMaterial)
 		r.Post("/process-nodes/{id}/release-empty", h.apiReleaseNodeEmpty)
-		r.Post("/process-nodes/{id}/release-partial", h.apiReleaseNodePartial)
 		r.Post("/process-nodes/{id}/release-staged", h.apiReleaseNodeStagedOrders)
 		r.Post("/process-nodes/{id}/finalize", h.apiRequestProduceSwap)
 		r.Post("/process-nodes/{id}/load-bin", h.apiLoadBin)
@@ -525,6 +524,37 @@ func TestOperatorStations_SetStationClaimedNodes_Success(t *testing.T) {
 	if len(names) != 3 {
 		t.Errorf("expected 3 nodes after set, got %d (%v)", len(names), names)
 	}
+}
+
+// TestOperatorStations_APositionsSaveRequestsItsProcesssReport: a position is
+// a claim at Core (the report's Positions), so a screen's positions save and
+// the process's loose positions save each ask for that process's claims
+// report once, and a seat the save made asks Core's seat repair behind it
+// (engine awaitClaimsReport); a refused save asks for none.
+func TestOperatorStations_APositionsSaveRequestsItsProcesssReport(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	cookie := authCookie(t, h)
+	rec := recordSpecChangePublishes(t, h)
+	other := seedProcess(t, db, "SYN-PUB-OTHER")
+	seedProcessNode(t, db, other, 0, "SYN-PUB-HELD")
+	pid := seedProcess(t, db, "SYN-PUB-LINE")
+	sid := seedOperatorStation(t, db, pid, "OS-PUB-1", "SYN-PUB-SCREEN")
+	screen := "/api/operator-stations/" + itoa(sid) + "/claimed-nodes"
+
+	resp := doRequest(t, router, "PUT", screen, map[string]any{"nodes": []string{"SYN-PUB-HELD"}}, cookie)
+	assertStatus(t, resp, http.StatusBadRequest)
+	if got := rec.calls(); len(got) != 0 {
+		t.Fatalf("a refused positions save asked for %v, want no report: it wrote nothing", got)
+	}
+	resp = doRequest(t, router, "PUT", screen, map[string]any{"nodes": []string{"SYN-PUB-A"}}, cookie)
+	assertStatus(t, resp, http.StatusOK)
+	rec.waitFor(t, []int64{pid})
+	resp = doRequest(t, router, "PUT", "/api/processes/"+itoa(pid)+"/positions",
+		map[string]any{"nodes": []string{"SYN-PUB-B"}}, cookie)
+	assertStatus(t, resp, http.StatusOK)
+	rec.waitFor(t, []int64{pid, pid})
 }
 
 // The impact read writes nothing and answers in one field: a list that takes
@@ -1154,31 +1184,41 @@ func TestOperatorStations_RequestProduceSwap_ArmedChangeoverOffersExit(t *testin
 	}
 }
 
-func TestOperatorStations_ReleaseNodeEmpty_Success(t *testing.T) {
+// TestOperatorStations_ReleaseNodeEmpty_APostWithNoCountIsRefused: a release
+// declares its count, so the route refuses a body with no partial_count (none
+// at all, empty, or an actor alone) and releases nothing.
+func TestOperatorStations_ReleaseNodeEmpty_APostWithNoCountIsRefused(t *testing.T) {
 	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	resp := doRequest(t, router, "POST", "/api/process-nodes/1/release-empty", nil, nil)
-	assertStatus(t, resp, http.StatusOK)
+	for _, body := range []any{nil, map[string]any{}, map[string]any{"actor": "pat"}} {
+		h, router := newOperatorStationsRouter(t)
+		resp := doRequest(t, router, "POST", "/api/process-nodes/1/release-empty", body, nil)
+		assertStatus(t, resp, http.StatusBadRequest)
+		if got := h.engine.(*stubEngine).lastReleaseNodeWithRemainingUOPActor; got != "" {
+			t.Errorf("body %v: released with a count by %q, want nothing released", body, got)
+		}
+	}
 }
 
-func TestOperatorStations_ReleaseNodePartial_Success(t *testing.T) {
+// TestOperatorStations_ReleaseNodeEmpty_ACountNamesItsActor: the Material
+// page's RELEASE with a count is a person's count by the body's actor, and by
+// "operator" when the body names none (the page sends none), as the count
+// door's (apiRecordCount).
+func TestOperatorStations_ReleaseNodeEmpty_ACountNamesItsActor(t *testing.T) {
 	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	body := map[string]int64{"qty": 5}
-	resp := doRequest(t, router, "POST", "/api/process-nodes/1/release-partial", body, nil)
-	assertStatus(t, resp, http.StatusOK)
-}
-
-func TestOperatorStations_ReleaseNodePartial_InvalidJSON(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	// qty must be int64; sending a string triggers a decode error.
-	body := map[string]any{"qty": "nope"}
-	resp := doRequest(t, router, "POST", "/api/process-nodes/1/release-partial", body, nil)
-	assertStatus(t, resp, http.StatusBadRequest)
+	for _, c := range []struct {
+		body map[string]any
+		want string
+	}{
+		{map[string]any{"partial_count": 3}, "operator"},
+		{map[string]any{"partial_count": 3, "actor": "pat"}, "pat"},
+	} {
+		h, router := newOperatorStationsRouter(t)
+		resp := doRequest(t, router, "POST", "/api/process-nodes/1/release-empty", c.body, nil)
+		assertStatus(t, resp, http.StatusOK)
+		if got := h.engine.(*stubEngine).lastReleaseNodeWithRemainingUOPActor; got != c.want {
+			t.Errorf("body %v: the count's actor %q, want %q", c.body, got, c.want)
+		}
+	}
 }
 
 func TestOperatorStations_ReleaseStagedOrders_Success(t *testing.T) {

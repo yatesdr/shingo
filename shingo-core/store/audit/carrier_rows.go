@@ -22,11 +22,12 @@ type CarrierRow struct {
 }
 
 // partsOnlyOps are the rows about parts alone: an applied or refused count, a
-// person's count, a tote count. They say nothing about what the carrier holds
-// or where it stands, so the FIFO-date rule reads past them; every other op
-// ends the sequence it looks for.
+// person's count, a tote count, the parts a catch-up's split took as used.
+// They say nothing about what the carrier holds or where it stands, so the
+// FIFO-date rule reads past them; every other op ends the sequence it looks
+// for.
 var partsOnlyOps = []string{OpBinUOPDelta, OpCycleCount, OpCycleCountOverCapacity,
-	OpPayloadMismatchDropped, OpStaleEpochDropped, OpTotesDeclared, OpTotesEdited}
+	OpPayloadMismatchDropped, OpStaleEpochDropped, OpTotesDeclared, OpTotesEdited, OpCatchUpAbsorbed}
 
 // RecentCarrierRows returns a bin's newest ledger rows past the parts-only ones,
 // newest first, at most limit of them, on the caller's transaction.

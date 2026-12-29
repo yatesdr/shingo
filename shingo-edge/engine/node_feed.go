@@ -41,7 +41,8 @@ func (e *Engine) ApplyNodeList(resp *protocol.NodeListResponse) {
 		e.holdFeed(protocol.FeedScene, e.SceneRevision(), "")
 	}
 	// The groups and loaders this reply carried may move the bins watch list;
-	// reading it rebuilds it, and a moved list is published at once.
+	// reading it rebuilds it, and a moved list is published at once, or, at a
+	// boot, where this reply comes before Core's first ack, on that ack.
 	if e.binWatchSource != nil {
 		e.binWatchSource()
 	}

@@ -3,9 +3,7 @@
 package service
 
 import (
-	"errors"
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -36,37 +34,16 @@ func binRemaining(t *testing.T, db *store.DB, binID int64) int {
 	return n
 }
 
-func consumeDelta(binID, epoch, seq int64, delta int) *protocol.BinUOPDelta {
-	now := time.Now().UTC()
-	return &protocol.BinUOPDelta{
-		BinID:       binID,
-		PayloadCode: "PART-A",
-		Delta:       delta,
-		Reason:      protocol.ReasonConsumeTick,
-		SequenceID:  seq,
-		Epoch:       epoch,
-		WindowStart: now.Add(-5 * time.Second),
-		WindowEnd:   now,
-	}
-}
-
-// TestRecordCount_SameEpochDeltaAfterTheCountAppliesOnTop pins the Core half
-// of the in-flight-delta race (the Edge half is shingo-edge engine
-// TestP0f_EdgeRebasesOnCoresCursor; what Core tells the station between is
-// www TestAdminCount_BroadcastsCoresNumberFenced). The Edge has a -5 delta in
-// flight when an operator counts N at Core: RecordCount writes N absolutely
-// and does not bump delta_epoch, so the delta is not stale and applies on top,
-// and Core ends at N-5, right, since the -5 happened after the count was read.
-// RecordCount enqueues one UOPAdjustment in its transaction, carrying the
-// applied_net and last_seq Core held when it wrote N, which moves the Edge to
-// Core's number.
-func TestRecordCount_SameEpochDeltaAfterTheCountAppliesOnTop(t *testing.T) {
+// TestRecordCount_WritesTheCountInItsGenerationAndAnnouncesIt: an operator
+// counts N at Core: RecordCount writes N absolutely, does not bump
+// delta_epoch, and enqueues one UOPAdjustment in its transaction. What Core
+// tells the station is www TestAdminCount_BroadcastsCoresNumberFenced.
+func TestRecordCount_WritesTheCountInItsGenerationAndAnnouncesIt(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	testdb.SetupStandardData(t, db)
 	manifest := announcingService(db)
 	bins := NewBinService(db, manifest)
-	deltas := NewInventoryDeltaService(db, manifest, EpochAnnounce{Topic: announceTopic, CoreStation: "core.test"})
 
 	// A storage node is not sent an announcement, so the bin stands at a seat
 	// pinStation claims.
@@ -74,10 +51,6 @@ func TestRecordCount_SameEpochDeltaAfterTheCountAppliesOnTop(t *testing.T) {
 	bin := createTestBin(t, db, seat.ID, "BIN-P0F", "PART-A", 100)
 	epoch := binEpoch(t, db, bin.ID)
 
-	// The Edge's first window lands normally: 100 -> 90.
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(pinStation, consumeDelta(bin.ID, epoch, 1, -10)), "apply seq 1")
-
-	// The operator counts 50 at Core while seq 2 (-5) is still in flight.
 	fresh, err := db.GetBin(bin.ID)
 	testutil.MustNoErr(t, err, "read bin")
 	if _, err := bins.RecordCount(fresh, 50, "operator-under-test"); err != nil {
@@ -89,18 +62,10 @@ func TestRecordCount_SameEpochDeltaAfterTheCountAppliesOnTop(t *testing.T) {
 	if got := binEpoch(t, db, bin.ID); got != epoch {
 		t.Fatalf("RecordCount moved delta_epoch %d -> %d; the pin is that it does not bump", epoch, got)
 	}
-	// The count announces itself, in its transaction. These deltas carry no
-	// net, so the cursor is unanchored and the fence is nil
-	// (record_count_fence_test.go covers the fenced case).
+	// The count announces itself, in its transaction
+	// (record_count_fence_test.go covers the fence it carries).
 	if adj := outboxAdjustments(t, db, bin.ID); len(adj) != 1 {
 		t.Errorf("RecordCount enqueued %d UOPAdjustment rows, want 1 from inside its transaction", len(adj))
-	}
-
-	// The in-flight delta arrives after the count, same epoch.
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(pinStation, consumeDelta(bin.ID, epoch, 2, -5)), "apply seq 2")
-	if got := binRemaining(t, db, bin.ID); got != 45 {
-		t.Errorf("after the in-flight delta uop_remaining = %d, want 45 (N-5): the delta is "+
-			"same-epoch, so it applies on top of the count", got)
 	}
 }
 
@@ -113,8 +78,6 @@ func TestRecordCount_SameEpochDeltaAfterTheCountAppliesOnTop(t *testing.T) {
 //   - one UOPAdjustment carrying the synced count, the new epoch and the node is
 //     enqueued, with a lifecycle actor so an Edge with an empty slot does not
 //     bind to it;
-//   - a delta stamped with the old epoch is stale-dropped and the count stays at
-//     the synced number;
 //   - the ledger row is a binding boundary (audit.EpochBumpOps), so a boundary
 //     exception row is written with it.
 func TestSyncUOPAndClaim_StartsANewGenerationAndAnnouncesIt(t *testing.T) {
@@ -122,7 +85,6 @@ func TestSyncUOPAndClaim_StartsANewGenerationAndAnnouncesIt(t *testing.T) {
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)
 	manifest := announcingService(db)
-	deltas := NewInventoryDeltaService(db, manifest, EpochAnnounce{Topic: announceTopic, CoreStation: "core.test"})
 
 	// A storage node is not sent an announcement, so the bin stands at a seat
 	// pinStation claims.
@@ -153,16 +115,6 @@ func TestSyncUOPAndClaim_StartsANewGenerationAndAnnouncesIt(t *testing.T) {
 	if !protocol.IsLifecycleActor(adj[0].Actor) {
 		t.Errorf("announcement actor = %q, want a lifecycle actor: a dispatch claim is nobody "+
 			"declaring a count, so an empty slot must not bind to it", adj[0].Actor)
-	}
-
-	// A late delta from the station, stamped with the epoch it held before.
-	err := deltas.ApplyBinUOPDelta(pinStation, consumeDelta(bin.ID, epoch, 1, -2))
-	if !errors.Is(err, ErrInventoryDeltaSkipped) {
-		t.Errorf("old-epoch delta after the sync: err = %v, want ErrInventoryDeltaSkipped (stale-dropped)", err)
-	}
-	if got := binRemaining(t, db, bin.ID); got != 37 {
-		t.Errorf("after the old-epoch delta uop_remaining = %d, want 37: a delta from the "+
-			"retired generation must not land on the synced count", got)
 	}
 
 	var boundaries int

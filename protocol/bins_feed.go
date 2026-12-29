@@ -81,6 +81,11 @@ type NodeBinsRow struct {
 	ManifestConfirmed bool     `json:"manifest_confirmed"`
 	// Epoch is the resident carrier's generation (bins.delta_epoch).
 	Epoch int64 `json:"epoch,omitempty"`
+	// PlacedSeq is the stamp of the node's latest placement but an upgrade's or
+	// a claim's (Core's bin_placements, a cart set down at or taken off the node), which
+	// the Edge compares with a seat's told stamp; 0 for none, for a group or an
+	// unknown node, and from an older Core.
+	PlacedSeq int64 `json:"placed_seq,omitempty"`
 	// Stocked is the bin's count above zero. A count at or below zero is not
 	// stocked; a count that moves and stays above zero changes nothing here.
 	Stocked bool `json:"stocked"`

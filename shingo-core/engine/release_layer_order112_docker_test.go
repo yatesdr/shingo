@@ -153,3 +153,90 @@ func TestReleaseLayer_Order112_EveryStationWaitStages(t *testing.T) {
 		})
 	}
 }
+
+// lastStagedWait is the station wait the last OrderStaged queued for uuid
+// names, -1 for none, -2 when there is no such envelope.
+func lastStagedWait(t *testing.T, db *store.DB, uuid string) int {
+	t.Helper()
+	msgs, err := db.ListPendingOutbox(500)
+	testutil.MustNoErr(t, err, "outbox")
+	last := -2
+	for _, m := range msgs {
+		if m.MsgType != protocol.TypeOrderStaged {
+			continue
+		}
+		var env protocol.Envelope
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "envelope")
+		var p protocol.OrderStaged
+		testutil.MustNoErr(t, json.Unmarshal(env.Payload, &p), "order.staged")
+		if p.OrderUUID != uuid {
+			continue
+		}
+		last = -1
+		if p.StationWait != nil {
+			last = *p.StationWait
+		}
+	}
+	return last
+}
+
+// TestSettle_TheEdgeIsToldTheWaitTheRobotIsAt: the fleet took the release and
+// Core's write after it was lost, so the row is one wait behind the robot. When
+// the robot reports parked at the next wait, the row is settled against the
+// fleet first, and the Edge is told the wait the robot is at, not the one it
+// left (where a press would re-send a segment the fleet holds).
+func TestSettle_TheEdgeIsToldTheWaitTheRobotIsAt(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	_, lineNode, bp := testdb.SetupTestData(t, db)
+	storageNode := &nodes.Node{Name: "SETTLE-STORE", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(storageNode), "the store")
+	createTestBinAtNode(t, db, bp.Code, storageNode.ID, "BIN-SETTLE-S1")
+	createTestBinAtNode(t, db, bp.Code, storageNode.ID, "BIN-SETTLE-S2")
+	createTestBinAtNode(t, db, bp.Code, lineNode.ID, "BIN-SETTLE-L1")
+
+	sim := simulator.New()
+	eng := newTestEngine(t, db, sim)
+	d := eng.Dispatcher()
+	const uuid = "settle-edge-wait"
+	d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+		OrderUUID: uuid, PayloadCode: bp.Code, Quantity: 1,
+		Steps: []protocol.ComplexOrderStep{
+			{Action: protocol.ActionPickup, Node: storageNode.Name},
+			{Action: protocol.ActionDropoff, Node: lineNode.Name},
+			{Action: protocol.ActionWait, Node: lineNode.Name, WaitKind: dispatch.WaitKindStation},
+			{Action: protocol.ActionPickup, Node: lineNode.Name},
+			{Action: protocol.ActionDropoff, Node: storageNode.Name},
+			{Action: protocol.ActionWait, Node: storageNode.Name, WaitKind: dispatch.WaitKindStation},
+			{Action: protocol.ActionPickup, Node: storageNode.Name},
+			{Action: protocol.ActionDropoff, Node: lineNode.Name},
+		},
+	})
+	order, err := db.GetOrderByUUID(uuid)
+	testutil.MustNoErr(t, err, "load order")
+	if order == nil || order.VendorOrderID == "" {
+		t.Fatalf("order %s was not dispatched", uuid)
+	}
+	vid := order.VendorOrderID
+	sim.DriveState(vid, "RUNNING")
+	sim.DriveState(vid, "WAITING")
+	if w := lastStagedWait(t, db, uuid); w != 0 {
+		t.Fatalf("fixture: the Edge was told station wait %d at the first wait, want 0", w)
+	}
+
+	d.HandleOrderRelease(testEnvelope(), &protocol.OrderRelease{OrderUUID: uuid})
+	// Core's write after the fleet took the segment is lost: the row stays at
+	// the first wait, staged.
+	_, err = db.Exec(`UPDATE orders SET wait_index=0, status='staged' WHERE id=$1`, order.ID)
+	testutil.MustNoErr(t, err, "lose the write")
+
+	sim.DriveState(vid, "RUNNING")
+	sim.DriveState(vid, "WAITING")
+
+	fresh, err := db.GetOrder(order.ID)
+	testutil.MustNoErr(t, err, "reload")
+	if w := lastStagedWait(t, db, uuid); w != 1 || fresh.WaitIndex != 1 {
+		t.Fatalf("the robot parked at the second station wait: the Edge was told %d and the row is at wait "+
+			"index %d, want 1 and 1", w, fresh.WaitIndex)
+	}
+}

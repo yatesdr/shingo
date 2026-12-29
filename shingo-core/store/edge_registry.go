@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"time"
 
+	"shingocore/store/bins"
 	"shingocore/store/registry"
 )
 
@@ -46,10 +47,29 @@ func (db *DB) RenameEdge(uid, displayName string) (bool, error) {
 // The timezone is the zone the edge process reports being on — written from
 // the wire on every heartbeat so the /edges table tracks a restart even when
 // no register follows it. clockOffsetMS is the edge's clock minus Core's as
-// the heartbeat implied it (nil leaves the last reading). displayName is the
-// row's display_name, read back by the same statement for the ack.
-func (db *DB) UpdateHeartbeat(uid, timezone string, lag TickLag, clockOffsetMS *int64) (displayName string, found bool, err error) {
-	return registry.UpdateHeartbeat(db.DB, uid, timezone, lag, clockOffsetMS)
+// the heartbeat implied it (nil leaves the last reading). placedSeqHigh is the
+// highest placement stamp the heartbeat named (0 for none), kept if above the
+// row's. displayName is the row's display_name, read back by the same
+// statement for the ack. lb is the station's log and Core's answer to it, nil
+// for the old stream.
+func (db *DB) UpdateHeartbeat(uid, timezone string, clockOffsetMS *int64, placedSeqHigh int64,
+	lb *LogBeat) (displayName string, found bool, err error) {
+	return registry.UpdateHeartbeat(db.DB, uid, timezone, clockOffsetMS, placedSeqHigh, lb)
+}
+
+// CatchUpPlacementSeqToStations moves the placement sequence up to the highest
+// stamp any station's heartbeat has named (edge_registry.placed_seq_high),
+// when the sequence is behind it: the boot's step, before its first move,
+// beside the heartbeat's own catch-up (bins.CatchUpPlacementSeq). high is that
+// stamp (0 for none); from and moved are as bins.CatchUpPlacementSeq's. Two
+// statements.
+// PIN: TestPlacementSeq_ABootMovesItAboveEveryStationsToldStamp
+func (db *DB) CatchUpPlacementSeqToStations() (high, from int64, moved bool, err error) {
+	if high, err = registry.HighestPlacedSeq(db.DB); err != nil || high == 0 {
+		return high, 0, false, err
+	}
+	from, moved, err = bins.CatchUpPlacementSeq(db.DB, high)
+	return high, from, moved, err
 }
 
 func (db *DB) ListEdges() ([]registry.Edge, error) { return registry.List(db.DB) }
@@ -75,11 +95,5 @@ func (db *DB) ClaimEdge(uid, displayName string) (bool, error) {
 	return registry.Claim(db.DB, uid, displayName)
 }
 
-// TickLag is the production tick shipper's lag an edge reports on its
-// heartbeat; see registry.TickLag.
-type TickLag = registry.TickLag
-
-// AddTickRejected counts production ticks Core refused for a station.
-func (db *DB) AddTickRejected(uid string, n int) error {
-	return registry.AddTickRejected(db.DB, uid, n)
-}
+// LogBeat is a station's log on its heartbeat and Core's answer to it.
+type LogBeat = registry.LogBeat

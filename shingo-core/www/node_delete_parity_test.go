@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -16,7 +15,8 @@ import (
 
 // node_delete_parity_test.go — the nodes page's delete door answers like the
 // node-group door: an NGRP that active orders still source from is
-// refused, and deleting an NGRP tells the Edge its node structure changed.
+// refused, in words, and deleting an NGRP tells the Edge its node structure
+// changed.
 //
 // The form door has no force option, so the group door's force cascade is not
 // mirrored here: failing the blocked orders is that door's explicit choice.
@@ -35,8 +35,8 @@ func TestHandleNodeDelete_NGRPWithActiveOrdersIsRefused(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status: got %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "active order") {
-		t.Errorf("refusal does not say why: %q", rec.Body.String())
+	if got, want := rec.Body.String(), "1 order waiting to take from GRP-NDEL-BLOCK: let it finish or cancel it, then delete the group.\n"; got != want {
+		t.Errorf("refusal = %q, want %q", got, want)
 	}
 	if _, err := db.GetNode(grpID); err != nil {
 		t.Errorf("group was deleted despite 409: %v", err)

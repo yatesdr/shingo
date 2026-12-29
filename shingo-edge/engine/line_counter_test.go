@@ -67,8 +67,9 @@ func TestLineTick_IncomingOnlyNodeChargedOnceThePLCRunsTheIncomingPart(t *testin
 
 // TestStation_NoIdentityKeepsTheActiveStyle: with no part read (no style in
 // the attribution: no monitor, identity none, a stale read), or today's part, a
-// station stroke is charged under the active style; it opens no hold. (An
-// off-plan or held stroke holds its share: station_holds_test.go.)
+// station stroke is charged under the active style; no draw goes uncharged.
+// (An off-plan or held stroke draws its share from no cart:
+// station_holds_test.go.)
 func TestStation_NoIdentityKeepsTheActiveStyle(t *testing.T) {
 	t.Parallel()
 	r := newPairRig(t)
@@ -84,10 +85,8 @@ func TestStation_NoIdentityKeepsTheActiveStyle(t *testing.T) {
 			t.Errorf("stroke %d (%v) = %d, want %d", i, id.Kind, got, 49-i)
 		}
 	}
-	hs, err := r.db.ListOpenCatidHolds(r.pid)
-	testutil.MustNoErr(t, err, "holds")
-	if len(hs) != 0 {
-		t.Errorf("holds = %+v, want none from a station", hs)
+	if got := ledgerLines(t, r.db); len(got) != 0 {
+		t.Errorf("draws no cart took = %+v, want none from a station", got)
 	}
 }
 
@@ -144,7 +143,7 @@ func TestLineTick_GapTickIsLogged(t *testing.T) {
 	}
 	testutil.MustNoErr(t, eng.carrierLeft(nodeID, runOutNode), "the lift")
 	stationTick(eng, lc, pid, today, 3)
-	if s := readSeat55(t, eng, pid, nodeID); s.hold != 0 || s.logged != 3 {
+	if s := seatDrawn(t, eng, nodeID); s.hold != 0 || s.logged != 3 {
 		t.Errorf("seat after the gap = hold %d, logged %d; want no hold, 3 logged", s.hold, s.logged)
 	}
 }
@@ -166,7 +165,7 @@ func TestStation_PileDrainsUnderTheTicksStyle(t *testing.T) {
 		t.Errorf("cart after 3 on today's part = %d, want 17: the pile pays first", got)
 	}
 	stationTick(eng, lc, pid, plc.TickIdentity{StyleID: to, Kind: plc.TickTarget}, 2)
-	if s := readSeat55(t, eng, pid, nodeID); s.cart != 17 || s.hold != 0 || s.logged != 2 {
+	if s := seatDrawn(t, eng, nodeID); s.cart != 17 || s.hold != 0 || s.logged != 2 {
 		t.Errorf("cart after 2 on the incoming part = %d, hold %d, logged %d; want 17, none and 2 logged: the outgoing "+
 			"pile is not the target's, nor is the outgoing cart", s.cart, s.hold, s.logged)
 	}

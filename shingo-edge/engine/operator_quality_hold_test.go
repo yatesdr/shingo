@@ -311,3 +311,57 @@ func TestRecallContainedPayload_EachMoveNamesItsBinAndHold(t *testing.T) {
 		t.Errorf("recall moves = %+v, want one to CONT-1 naming bin 43 held by quality-lead", moves)
 	}
 }
+
+// TestQualityHold_TheMovesAreTheLiveNodes: the containment release and the
+// recall key their move on the live process node of the name they act at
+// (GetProcessNodeByCoreNodeName), never on a retired row that carried the name
+// before it. Neither node is on a screen: a seat derived from the claims
+// resolves as a person's does.
+func TestQualityHold_TheMovesAreTheLiveNodes(t *testing.T) {
+	t.Parallel()
+	eng := newCoverageEngine(t)
+	stub := &holdStubCore{}
+	srv := stub.server()
+	t.Cleanup(srv.Close)
+	bridgeCore(t, eng, srv.URL)
+
+	parent, err := eng.db.GetProcessNode(seedHoldNode(t, eng.db, "PLN-LIVE"))
+	testutil.MustNoErr(t, err, "read seeded node")
+	// liveAfterRetired retires a row at name and makes its live successor.
+	liveAfterRetired := func(name, code string) int64 {
+		old, err := eng.db.CreateProcessNode(processes.NodeInput{ProcessID: parent.ProcessID, CoreNodeName: name,
+			Code: code + "0", Name: name + " old", Sequence: 2, Enabled: true})
+		testutil.MustNoErr(t, err, "create the row retired")
+		testutil.MustNoErr(t, eng.db.DeleteProcessNode(old), "retire it")
+		live, err := eng.db.CreateProcessNode(processes.NodeInput{ProcessID: parent.ProcessID, CoreNodeName: name,
+			Code: code + "1", Name: name, Sequence: 3, Enabled: true})
+		testutil.MustNoErr(t, err, "create the live row")
+		_, err = eng.db.EnsureProcessNodeRuntime(live)
+		testutil.MustNoErr(t, err, "ensure runtime")
+		return live
+	}
+	cont, fg := liveAfterRetired("CONT-1", "CN"), liveAfterRetired("FG-1", "FG")
+
+	holdActableContainment(t, eng, protocol.ContainmentDestination{Node: "CONT-1", Children: []string{},
+		Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 42, PayloadCode: "PART-HOLD"}}})
+	order, err := eng.ReleaseFromContainment("CONT-1", 42, "quality")
+	testutil.MustNoErr(t, err, "ReleaseFromContainment")
+	if order.ProcessNodeID == nil || *order.ProcessNodeID != cont {
+		t.Errorf("release move's process node = %s, want the live CONT-1 row %d", orderRef(order.ProcessNodeID), cont)
+	}
+	if rt := runtimeOf(t, eng, cont); rt.ActiveOrderID == nil || *rt.ActiveOrderID != order.ID {
+		t.Errorf("live CONT-1 active order = %s, want the release move %d", orderRef(rt.ActiveOrderID), order.ID)
+	}
+
+	holdActableBins(t, eng, protocol.NodeBinsRow{Node: "FG-1", BinID: 43, PayloadCode: "PART-HOLD", Occupied: true})
+	created, refusals, err := eng.RecallContainedPayload("PART-HOLD", "quality-lead")
+	testutil.MustNoErr(t, err, "RecallContainedPayload")
+	if created != 1 || len(refusals) != 0 {
+		t.Fatalf("recall = %d created, refusals %v, want one", created, refusals)
+	}
+	moves, err := eng.db.ListActiveOrdersByProcessNodeAndType(fg, protocol.OrderTypeMove)
+	testutil.MustNoErr(t, err, "list the live FG-1 row's moves")
+	if len(moves) != 1 {
+		t.Errorf("live FG-1 row's moves = %d, want the recall's one", len(moves))
+	}
+}

@@ -98,9 +98,7 @@ type EngineOrchestration interface {
 	RefuseSupply(processNodeID int64, payloadCode, refusedBy string) error
 	UndoSupplyRefusal(processNodeID int64, payloadCode string) error
 	AckSupplyRefusal(processNodeID int64, loaderNode, payloadCode, choice string) error
-	ReleaseNodeEmpty(nodeID int64) (*domain.Order, error)
-	ReleaseNodePartial(nodeID int64, qty int64) (*domain.Order, error)
-	ReleaseNodeWithRemainingUOP(nodeID int64, qty int64, remainingUOP int) (*domain.Order, error)
+	ReleaseNodeWithRemainingUOP(nodeID int64, qty int64, remainingUOP int, actor string) (*domain.Order, error)
 	ReleaseOrderWithLineside(orderID int64, disp engine.ReleaseDisposition) error
 	ReleaseStagedOrders(nodeID int64, disp engine.ReleaseDisposition) error
 	ResumeKeepStaged(nodeID int64) error
@@ -195,12 +193,6 @@ type EngineOrchestration interface {
 	// StyleCATIDPinSaved tells the CATID monitor the style save changed a
 	// typed pin, so a value it already decided is decided again.
 	StyleCATIDPinSaved(processID int64)
-	// The holds ledger's verbs: what a Charge would draw (the Charge route's
-	// preview mode), the Charge (under the one style that runs the CATID), and
-	// the Write off (nothing charged).
-	PreviewCatidHold(id int64) (*engine.CatidHoldPreview, error)
-	ChargeCatidHold(id int64, by string) error
-	WriteOffCatidHold(id int64, by string) error
 	// PostCutoverFlag returns the process's active post-cutover verification flag
 	// (the press's live part disagrees with the style the cutover was set to), or
 	// (nil, false) when none.

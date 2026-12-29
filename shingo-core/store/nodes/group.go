@@ -82,6 +82,10 @@ func keptBy(db *sql.DB, err error, id int64) error {
 	return fmt.Errorf("%w (%v)", kept, err)
 }
 
+// KeptBy is keptBy for a delete refused inside a caller's transaction, asked
+// after it rolled back (store.WriteGroupLayout's removed lane).
+func KeptBy(db *sql.DB, err error, id int64) error { return keptBy(db, err, id) }
+
 // CreateGroup creates an empty NGRP node with the given name.
 // Lanes and direct children are added separately via AddLane and reparenting.
 func CreateGroup(db *sql.DB, name string) (int64, error) {
@@ -125,8 +129,8 @@ func AddLane(db *sql.DB, groupID int64, name string) (int64, error) {
 }
 
 // DeleteGroup deletes a node group hierarchy, two levels deep. Physical
-// (non-synthetic) children and lane slots are unparented, with no depth or
-// role, and returned to the flat grid. Synthetic nodes (the NGRP, LANE
+// (non-synthetic) children and lane slots are unparented, with no depth, and
+// returned to the flat grid. Synthetic nodes (the NGRP, LANE
 // containers) are deleted. A root a kept row names is refused (keptBy).
 func DeleteGroup(db *sql.DB, grpID int64) error {
 	type nodeInfo struct {
@@ -188,9 +192,6 @@ func DeleteGroup(db *sql.DB, grpID int64) error {
 			}
 		} else {
 			if err := exec("unparent physical node", `UPDATE nodes SET parent_id=NULL, depth=NULL, updated_at=NOW() WHERE id=$1`, d.id); err != nil {
-				return err
-			}
-			if err := exec("clear physical node depth/role", `DELETE FROM node_properties WHERE node_id=$1 AND key IN ('depth','role')`, d.id); err != nil {
 				return err
 			}
 		}

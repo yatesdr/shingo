@@ -20,7 +20,6 @@ import (
 
 	"shingo/protocol/clock"
 	"shingoedge/plc"
-	"shingoedge/store"
 	"shingoedge/store/processes"
 )
 
@@ -40,7 +39,6 @@ const (
 	catidKindNoCATIDs        = "style_no_catids"
 	catidKindIdentity        = "identity"
 	catidKindPostCutover     = "post_cutover_failed"
-	catidKindHeld            = "held"
 	// catidKindAssumed: the PLC's part taken as the unpinned style's
 	// (withAssumed), its pin asked for.
 	catidKindAssumed = "assumed_catid"
@@ -96,7 +94,6 @@ func (e *Engine) CatidHealth(processID int64) ([]CatidHealthItem, error) {
 	}
 	now := clock.Now()
 	sets := e.processStyleCATIDSets(processID)
-	holds, _ := e.db.ListOpenCatidHolds(processID)
 	var items []CatidHealthItem
 	if tag := identityTagOf(proc); tag != "" {
 		var facts catidFacts
@@ -113,7 +110,7 @@ func (e *Engine) CatidHealth(processID int64) ([]CatidHealthItem, error) {
 		// The items that say what is configured (no CATIDs, unmapped and its
 		// pin verbs, the pin suggestion) read the pins as they are.
 		assumed := withAssumed(sets, facts.value)
-		parts := e.partItems(proc, facts, assumed, holds)
+		parts := e.partItems(proc, facts, assumed)
 		items = append(items, parts...)
 		items = append(items, assumedItems(assumed, facts.value, parts)...)
 		items = append(items, noCATIDItems(sets)...)
@@ -121,8 +118,6 @@ func (e *Engine) CatidHealth(processID int64) ([]CatidHealthItem, error) {
 	}
 	items = append(items, e.oneWayPairItems(processID)...)
 	items = append(items, e.stationHealthItems(processID)...)
-	items = append(items, e.heldItems(processID, holds, now)...)
-	items = markUnmappedHeld(items, holds)
 	items = append(items, sharedItems(sets)...)
 	if flag, ok := e.PostCutoverFlag(processID); ok {
 		items = append(items, CatidHealthItem{Kind: catidKindPostCutover, Severity: CatidHealthRed,
@@ -203,8 +198,14 @@ func identityItems(proc *processes.Process, tag string, f catidFacts, now time.T
 // target's (the program changed ahead of the cutover: plannedChangeoverTo), or
 // nobody's. The wrong-part item offers the changeover to the one style that
 // runs the part when changeoverOffer names it, and says what to do; nothing
-// moves until a person starts it.
-func (e *Engine) partItems(proc *processes.Process, f catidFacts, sets []styleCATIDEntry, holds []store.CatidHold) []CatidHealthItem {
+// moves until a person starts it. The wrong-part item stands on the standing
+// wrong part (catidFacts.standing) until the PLC reads a part the running
+// style runs, or a person's changeover to the part's style opens (its own
+// item, on a live read) or lands. Its detail says where its parts are counted
+// from: the confirm, the restart, or a relit part's run or log (countFrom).
+func (e *Engine) partItems(proc *processes.Process, f catidFacts, sets []styleCATIDEntry) []CatidHealthItem {
+	live := f.value
+	f = f.standing()
 	v := f.value
 	if !isIdentity(v) {
 		return nil
@@ -219,6 +220,9 @@ func (e *Engine) partItems(proc *processes.Process, f catidFacts, sets []styleCA
 		return nil
 	}
 	if co, waiting := e.plannedChangeoverTo(proc.ID, v, sets); co != nil {
+		if live != v {
+			return nil
+		}
 		detail := "the gate is green; it cuts over on the declaration"
 		if len(waiting) > 0 {
 			detail = "waiting on " + strings.Join(waiting, "; ")
@@ -230,16 +234,23 @@ func (e *Engine) partItems(proc *processes.Process, f catidFacts, sets []styleCA
 	if len(active.Set) == 0 {
 		return nil
 	}
+	// The parts on v since the confirm: the log's point readings, the
+	// readings history included (store.DB.SumCounterDeltaSince).
 	n, _ := e.db.SumCounterDeltaSince(proc.ID, v, f.confirmedAt.UnixMilli())
 	since := "since restart"
 	countedAs := e.countedAs(proc, v, sets)
 	item := CatidHealthItem{Kind: catidKindWrongPart, Severity: CatidHealthAmber,
 		Headline: fmt.Sprintf("Wrong part: the PLC is on %s; %s runs %s", v, active.Name, formatCATIDSet(active.Set)),
 		Data:     map[string]any{"catid": v, "parts": n, "counting_as": countedAs}}
-	if !f.baseline && !f.confirmedAt.IsZero() {
+	switch {
+	case !f.baseline && !f.confirmedAt.IsZero():
 		t := f.confirmedAt
 		item.Since = &t
 		since = "since " + t.Format("2006-01-02 15:04")
+	case f.from == fromLogStart:
+		since = "since the log's first count"
+	case f.from == fromRun:
+		since = "since " + f.confirmedAt.Format("2006-01-02 15:04")
 	}
 	if n > 0 {
 		item.Severity = CatidHealthRed
@@ -261,8 +272,8 @@ func (e *Engine) partItems(proc *processes.Process, f catidFacts, sets []styleCA
 		item.Headline = fmt.Sprintf("The PLC is on %s; the style that runs it, %s, is not pinned — pin it to offer the changeover.",
 			v, to.Name)
 	case to != nil:
-		item.Headline = fmt.Sprintf("The PLC is on %s (%s); %s is active. Start a changeover to %s%s.", v, to.Name,
-			active.Name, to.Name, e.heldAtPositions(proc.ID, v, holds))
+		item.Headline = fmt.Sprintf("The PLC is on %s (%s); %s is active. Start a changeover to %s.", v, to.Name,
+			active.Name, to.Name)
 		item.Action = &CatidHealthAction{Kind: catidActionStartChangeover, ToStyleID: to.ID, ToStyleName: to.Name}
 	}
 	return []CatidHealthItem{item}
@@ -298,8 +309,9 @@ func assumedItems(sets []styleCATIDEntry, v string, parts []CatidHealthItem) []C
 // after the process's latest landing (a part standing from before it is the
 // run-out of the style the landing left), a stroke has been counted on it off
 // another style's plan, that style is the only live one whose set holds it,
-// and no changeover is open (the start would refuse it). A read that fails
-// offers nothing. The item offers the one-tap when the style's set is a
+// and no changeover is open (the start would refuse it). f is the standing
+// facts (catidFacts.standing), so a read that fails keeps the offer the
+// standing part earned. The item offers the one-tap when the style's set is a
 // person's pin (to.Pinned is set), or the part is taken as its (to.Assumed);
 // else its headline names the style to pin.
 func (e *Engine) changeoverOffer(proc *processes.Process, f catidFacts, sets []styleCATIDEntry) *styleCATIDEntry {
@@ -315,53 +327,6 @@ func (e *Engine) changeoverOffer(proc *processes.Process, f catidFacts, sets []s
 		return nil
 	}
 	return to
-}
-
-// heldAtPositions is the offer's clause on what waits for it: " — N strokes
-// held at A and B", the open holds of CATID v at the positions whose part
-// differs (an off-plan stroke's share there; N the most strokes one holds);
-// "" when none is open.
-func (e *Engine) heldAtPositions(processID int64, v string, holds []store.CatidHold) string {
-	var at []int64
-	strokes := int64(0)
-	for _, h := range holds {
-		if h.CATID != v || h.ProcessNodeID == 0 {
-			continue
-		}
-		at = append(at, h.ProcessNodeID)
-		strokes = max(strokes, h.Strokes)
-	}
-	if len(at) == 0 {
-		return ""
-	}
-	nodes, err := e.db.ListProcessNodesByProcess(processID)
-	if err != nil {
-		return ""
-	}
-	names := map[int64]string{}
-	for _, n := range nodes {
-		names[n.ID] = n.Name
-	}
-	var where []string
-	for _, id := range at {
-		if names[id] != "" {
-			where = append(where, names[id])
-		}
-	}
-	sort.Strings(where)
-	noun := "strokes"
-	if strokes == 1 {
-		noun = "stroke"
-	}
-	return fmt.Sprintf(" — %d %s held at %s", strokes, noun, joinAnd(where))
-}
-
-// joinAnd is a list as a sentence names it: "A", "A and B", "A, B and C".
-func joinAnd(xs []string) string {
-	if len(xs) <= 1 {
-		return strings.Join(xs, "")
-	}
-	return strings.Join(xs[:len(xs)-1], ", ") + " and " + xs[len(xs)-1]
 }
 
 // countedAs names the style a stroke on v is counted under, as the poll
@@ -485,101 +450,6 @@ func (e *Engine) oneWayPairItems(processID int64) []CatidHealthItem {
 			Headline: fmt.Sprintf("%s names %s as its A/B partner; %s does not name it back", p.Node, p.Partner, p.Partner),
 			Detail:   fmt.Sprintf("style %s: not a pair, so it has no fallthrough — set both sides to name each other", p.StyleName),
 			Data:     map[string]any{"style_id": p.StyleID, "node": p.Node, "partner": p.Partner}})
-	}
-	return items
-}
-
-// heldItems: each open row of the ledger. A held or off-plan row is red, with
-// its quantity and its age; a "no cart" row (a stroke with no cart of its part
-// at the position) is a count, not an alarm — info, in the words a person reads
-// it by (noCartItem). Charge and Write off act on its id either way. The node
-// names are read once, only when a "no cart" row is open.
-func (e *Engine) heldItems(processID int64, holds []store.CatidHold, now time.Time) []CatidHealthItem {
-	items := make([]CatidHealthItem, 0, len(holds))
-	var names map[int64]string
-	for _, h := range holds {
-		if h.Reason == holdReasonNoCart {
-			if names == nil {
-				names = e.nodeNames(processID)
-			}
-			items = append(items, noCartItem(h, names[h.ProcessNodeID], ReportingLocation(e.cfg.Timezone)))
-			continue
-		}
-		where := "the whole draw"
-		if h.ProcessNodeID != 0 {
-			where = fmt.Sprintf("node %d's share of %s", h.ProcessNodeID, h.PayloadCode)
-		}
-		// A share is a ledger row like a no-cart row: a count a person
-		// clears (Charge or Write off), info. Red is the wrong-part item's.
-		t := h.FirstTickAt
-		items = append(items, CatidHealthItem{Kind: catidKindHeld, Severity: CatidHealthInfo,
-			Headline: fmt.Sprintf("%d held on CATID %s", h.Qty, h.CATID),
-			Detail: fmt.Sprintf("%s, %d strokes over %s (%s)", where, h.Strokes,
-				now.Sub(t).Round(time.Minute), h.Reason),
-			Since: &t,
-			Data: map[string]any{"hold_id": h.ID, "catid": h.CATID, "qty": h.Qty, "strokes": h.Strokes,
-				"process_node_id": h.ProcessNodeID, "payload_code": h.PayloadCode, "reason": h.Reason}})
-	}
-	return items
-}
-
-// noCartItem is a "no cart" row as the strip says it: "N pieces of P at NODE
-// with no P cart — last cart off: bin B at D, HH:MM", or "— no cart released
-// there yet" when none was, the times in the plant's zone. N is the row's
-// quantity, the pieces the cart did not give (chargeOrLog logs the draw left
-// after the pile, the step times the part's pieces per cycle), so it is not
-// the strokes, which the detail counts. Severity info: a line that ran
-// off-system for a shift is a row, not an alarm.
-func noCartItem(h store.CatidHold, node string, loc *time.Location) CatidHealthItem {
-	if node == "" {
-		node = fmt.Sprintf("node %d", h.ProcessNodeID)
-	}
-	noun := "pieces"
-	if h.Qty == 1 {
-		noun = "piece"
-	}
-	last := "no cart released there yet"
-	if h.LastBinID != 0 && h.LastLeftAt != nil {
-		last = fmt.Sprintf("last cart off: bin %d at %d, %s", h.LastBinID, h.LastDeclared, h.LastLeftAt.In(loc).Format("15:04"))
-	}
-	catid := "no CATID"
-	if h.CATID != "" {
-		catid = "CATID " + h.CATID
-	}
-	t := h.FirstTickAt
-	return CatidHealthItem{Kind: catidKindHeld, Severity: CatidHealthInfo,
-		Headline: fmt.Sprintf("%d %s of %s at %s with no %s cart — %s", h.Qty, noun, h.PayloadCode, node, h.PayloadCode, last),
-		Detail: fmt.Sprintf("logged from %s to %s, %d strokes (%s); Charge it to a cart of %s, or write it off",
-			h.FirstTickAt.In(loc).Format("2006-01-02 15:04"), h.LastTickAt.In(loc).Format("15:04"), h.Strokes, catid, h.PayloadCode),
-		Since: &t,
-		Data: map[string]any{"hold_id": h.ID, "catid": h.CATID, "qty": h.Qty, "strokes": h.Strokes,
-			"process_node_id": h.ProcessNodeID, "payload_code": h.PayloadCode, "reason": h.Reason,
-			"last_bin_id": h.LastBinID, "last_declared": h.LastDeclared}}
-}
-
-// nodeNames is a process's positions by id, {} on a failed read.
-func (e *Engine) nodeNames(processID int64) map[int64]string {
-	out := map[int64]string{}
-	nodes, err := e.db.ListProcessNodesByProcess(processID)
-	if err != nil {
-		return out
-	}
-	for _, n := range nodes {
-		out[n.ID] = n.Name
-	}
-	return out
-}
-
-// markUnmappedHeld turns an unmapped CATID red while counts are held on it.
-func markUnmappedHeld(items []CatidHealthItem, holds []store.CatidHold) []CatidHealthItem {
-	held := map[string]bool{}
-	for _, h := range holds {
-		held[h.CATID] = true
-	}
-	for i := range items {
-		if items[i].Kind == catidKindUnmapped && held[fmt.Sprint(items[i].Data["catid"])] {
-			items[i].Severity = CatidHealthRed
-		}
 	}
 	return items
 }

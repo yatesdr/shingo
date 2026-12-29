@@ -503,8 +503,9 @@ func unplannedPositions(planned, diffs []ChangeoverNodeDiff, binTypes map[string
 // DrainState is what the runtime can say about the bin at a position: drained,
 // not drained, or unknown, the zero value. An unwired press counter reads 0
 // forever, so a bool would say drained at every position of that press; a
-// caller with no reader, or a case that falls through, answers unknown, and the
-// shortcut never skips on unknown.
+// caller with no reader, or a case that falls through, answers unknown, never
+// drained (drainOf).
+// PIN: TestBinDrainState_UnwiredCounterIsUnknownNotDrained
 type DrainState int
 
 const (
@@ -517,47 +518,6 @@ const (
 	// NotDrained: a wired counter says parts remain.
 	NotDrained
 )
-
-// ApplyReuseCompatibleBinsShortcut rewrites Swap and Evacuate diffs to
-// Unchanged when the from-claim is press-index, both claims are produce, the
-// to-claim shares the payload, and the bin at the node is drained (drainState):
-// the press keeps the same bin, with no robot trip. It is a post-processor over
-// DiffStyleClaims, so the planner stays pure, with no opt-in. Unknown never
-// skips, and a nil drainState makes no shortcut. Drained is not Core's empty
-// (binDrainedAtCoreNode).
-// PIN: TestApplyReuseCompatibleBinsShortcut_SkipsWhenAllConditionsMet, TestApplyReuseCompatibleBinsShortcut_SkipsWithoutAnOptIn, TestApplyReuseCompatibleBinsShortcut_UnknownDrainStateNeverSkips
-func ApplyReuseCompatibleBinsShortcut(diffs []ChangeoverNodeDiff, drainState func(coreNodeName string) DrainState) []ChangeoverNodeDiff {
-	if drainState == nil {
-		return diffs
-	}
-	for i := range diffs {
-		d := &diffs[i]
-		if d.FromClaim == nil || d.ToClaim == nil {
-			continue
-		}
-		if d.Situation != SituationSwap && d.Situation != SituationEvacuate {
-			continue
-		}
-		if !d.FromClaim.IsPressIndex() {
-			continue
-		}
-		// Produce only: a drained produce bin is one the next style goes on
-		// filling, a drained consume bin is a starved line that the
-		// changeover's swap is there to feed.
-		// PIN: TestApplyReuseCompatibleBinsShortcut_ConsumeNeverSkips
-		if d.FromClaim.Role != protocol.ClaimRoleProduce || d.ToClaim.Role != protocol.ClaimRoleProduce {
-			continue
-		}
-		if d.FromClaim.PayloadCode != d.ToClaim.PayloadCode {
-			continue
-		}
-		if drainState(d.CoreNodeName) != Drained {
-			continue
-		}
-		d.Situation = SituationUnchanged
-	}
-	return diffs
-}
 
 // NodeState is what the changeover planner reads about a node before it
 // plans it: the seat (a bin bound, none, or unknown), the part the carrier on

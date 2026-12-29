@@ -65,7 +65,9 @@ func (e *Engine) Start() {
 		}
 	}
 
-	// Load active vendor orders into tracker
+	// Settle what the fleet took while Core was down, then load the active
+	// vendor orders into the tracker: the re-arm reads the settled rows.
+	e.settleOwedSegments()
 	e.loadActiveOrders()
 
 	// One-shot: cancel any leftover reshuffle_restore housekeeping orders from
@@ -466,6 +468,22 @@ func (e *Engine) joinWithin(what string, wait func()) {
 	case <-done:
 	case <-t.C:
 		e.logFn("engine: stop gave up waiting for %s after %s; shutting down without it", what, limit)
+	}
+}
+
+// settleOwedSegments settles every open order with a fleet order and a plan
+// against what the fleet holds (dispatch.Dispatcher.SettleAtBoot): a segment
+// the fleet took before the restart, whose row write was lost, advances the row
+// instead of being sent again. One fleet read per order whose owed segment the
+// row records as claimed, at boot only.
+func (e *Engine) settleOwedSegments() {
+	ids, err := e.db.ListOpenPlannedOrderIDs()
+	if err != nil {
+		e.logFn("engine: list open planned orders to settle: %v", err)
+		return
+	}
+	for _, id := range ids {
+		e.dispatcher.SettleAtBoot(id)
 	}
 }
 

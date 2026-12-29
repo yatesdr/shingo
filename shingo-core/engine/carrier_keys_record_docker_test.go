@@ -325,7 +325,7 @@ func TestCarrierKeysWire_ACarryingWaitSendsWait(t *testing.T) {
 			"store create b3 CKRGS-S1 JackUnload",
 			"store finish b1 LINE1-IN jackload_4548 -> lift A | steps_done 1 | A@_TRANSIT[store]",
 			"store finish b2 CKRGS-GRP-WAIT Wait -> none | steps_done 2 | A@_TRANSIT[store]",
-			"store finish b3 CKRGS-S1 JackUnload -> none | steps_done 3 | A@_TRANSIT[store]",
+			"store finish b3 CKRGS-S1 JackUnload -> none | steps_done 3 | A@CKRGS-S1",
 			"store finished -> delivered | steps_done 3 | A@CKRGS-S1",
 		)},
 		{name: "the dig dwell", run: ckrDig, want: pinLines(

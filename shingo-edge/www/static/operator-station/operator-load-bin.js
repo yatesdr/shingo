@@ -290,7 +290,10 @@ async function submitLoadBin() {
     // Core's standard-pack arm is not reached from it; the absence case comes
     // from the Production page, whose field is optional.
     if (state.uopCount <= 0) {
-        // A LOAD of 0 is refused.
+        // A LOAD of 0 is refused. The count is 0 until one is typed (PARTIAL
+        // ON, and a part with no standard pack: applyTemplate), so the toast
+        // asks for it.
+        // PIN: TestJSUnits/operator-loader-station.test.js (STATION_LOAD_REFUSAL)
         toast('Type the count first: a LOAD needs 1 or more', 'warning', STATION_TOASTS);
         return;
     }

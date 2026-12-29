@@ -110,9 +110,9 @@ func (d *Dispatcher) laneEntryOriginFor(order *orders.Order) (string, error) {
 }
 
 // laneEntryCause runs the tiered classifier for `order` entering `lane` at
-// destNode and returns its park cause ("" = admit). It is the POLICY half,
-// shared verbatim by both arms: the tiered arm turns a cause into a pre-dispatch
-// park, the gate arm turns the same cause into "dwell at the wait point".
+// destNode and returns its verdict: admitted, or the cause and the order it
+// waits behind. It is the POLICY half; its one caller, the group's pass
+// (gateEntryVerdict), turns a refusal into "dwell at the wait point".
 //
 // Callers must have already established that Core owns this lane's mouth.
 func (d *Dispatcher) laneEntryCause(lane *nodes.Node, order *orders.Order, destNode *nodes.Node) (GateVerdict, error) {
@@ -164,9 +164,15 @@ func (d *Dispatcher) laneEntryCause(lane *nodes.Node, order *orders.Order, destN
 //   - gate-staged at a wait on this lane (IsGateStaged, WaitLane).
 //
 // Anything else has placed or is elsewhere. Keeping more parks an entrant it
-// need not; keeping fewer walks it into a lane someone is still in.
+// need not; keeping fewer walks it into a lane someone is still in. An order
+// the lane's dig row excludes is not kept: it cannot enter while the row stands
+// (one already inside holds an entrant by its occupancy row, which admission
+// reads before the tiers).
 // PIN: TestLaneEntry_DwellingCandidateStillBlocks
+// PIN: TestOwnDig_TheDiggerIsNotHeldBehindAStoreItsRowExcludes
+// PIN: TestOwnDig_ThePassReleasesTheDiggerIntoTheChoosersSlot
 func (d *Dispatcher) stillComingToLane(laneID int64, active []*orders.Order) ([]*orders.Order, error) {
+	digOwner := d.laneLock.LockedBy(laneID)
 	occupied, err := reservations.OccupantsOf(d.db.DB, laneID)
 	if err != nil {
 		return nil, err
@@ -196,9 +202,14 @@ func (d *Dispatcher) stillComingToLane(laneID int64, active []*orders.Order) ([]
 
 	kept := make([]*orders.Order, 0, len(active))
 	for _, o := range active {
-		// The one narrowing, before the keep-arms: a never-dispatched witness
-		// past the bound is dropped as a blocker. Logged here, since the drop
-		// causes the admission and no refusal line would run.
+		// The narrowings, before the keep-arms: an order the lane's dig row keeps
+		// out, and a never-dispatched witness that is a plan or past the bound.
+		// Logged here, since a drop causes the admission and no refusal line runs.
+		if digAskerFor(o).ExcludedBy(digOwner) {
+			d.dbg("lane entry: order %d is not a witness in lane %d — the lane's dig row, held by order %d, "+
+				"keeps it out", o.ID, laneID, digOwner)
+			continue
+		}
 		if o.VendorOrderID == "" && planned[o.ID] {
 			d.dbg("lane entry: order %d is not a witness in lane %d — never dispatched and holding no slot "+
 				"there: it names one, which is a plan, not a presence", o.ID, laneID)

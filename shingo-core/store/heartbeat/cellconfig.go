@@ -1,8 +1,8 @@
 package heartbeat
 
 // The cell shape. A cell is one primary production Process
-// plus optional sub-Processes; process ids match cell_part_events.process_id
-// (the Process grain the PLC counters tick at). Every cell is derived from the
+// plus optional sub-Processes; process ids match a reading's process (the
+// Process grain the PLC counters tick at). Every cell is derived from the
 // catalog an Edge reported (edge_cells, service.deriveCellConfig): since v189
 // nothing stores one. The analytical split over a cell's event stream is the
 // pure ComputeResolvedCellState in cellstate.go.
@@ -23,7 +23,7 @@ type CellConfig struct {
 }
 
 // AllProcessIDs returns the primary plus every sub process id — the full set a
-// cell's state query filters cell_part_events to.
+// cell's state query filters the readings to.
 func (c CellConfig) AllProcessIDs() []int64 {
 	out := make([]int64, 0, 1+len(c.SubProcessIDs))
 	out = append(out, c.PrimaryProcessID)

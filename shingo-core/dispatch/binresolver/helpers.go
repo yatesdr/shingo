@@ -231,7 +231,7 @@ type storageCandidate struct {
 	rung     int
 	hasMatch bool
 	count    int
-	depth    int // lane/slot depth; higher = further back. Packs deepest-first.
+	depth    int // a flat slot's depth (1; none reads 0); a lane's candidate is 0. Higher wins.
 	// laneCompatible is the resolve-around hint: the lane's mouth is currently
 	// free of a conflicting hold. It is set only where the group enables the
 	// arm, and false leaves the ranking unchanged (candidateBetter).
@@ -280,8 +280,9 @@ func candidateBetter(c, best storageCandidate) bool {
 	return c.count < best.count // emptiest as a final tiebreak
 }
 
-// nodeDepth returns a node's configured depth, treating unset (nil) as 0
-// (front-most), so depth-ordered lanes pack ahead of undepthed ones.
+// nodeDepth returns a flat slot's depth, unset (nil) as 0, so a slot with no
+// depth ranks behind one at 1 (TestLKND_AFlatSlotWithNoDepthRanksLast).
+// A LANE's own depth is not read (TestLKND_ALanesOwnDepthRanksNothing).
 func nodeDepth(n *nodes.Node) int {
 	if n != nil && n.Depth != nil {
 		return *n.Depth

@@ -43,13 +43,15 @@ func TestGateAppend_ACancelledLegGetsNoTail(t *testing.T) {
 		t.Fatalf("fixture: the leg must stage behind the blocker (wait=%d)", leg.WaitIndex)
 	}
 	markStaged(t, db, leg.ID)
-	stale, err := db.GetOrder(leg.ID)
-	testutil.MustNoErr(t, err, "the row as the valve read it")
+	// The valve's claim, its row read before the cancel.
+	claim, err := d.claimWait(leg.ID, leg.WaitIndex)
+	testutil.MustNoErr(t, err, "the valve's claim")
 
 	cancelLeg(t, d, leg.ID)
 	placeDeeperBlocker(t, db, d, blocker.ID, s1.Name)
 
-	_ = d.appendGateTail(stale, "lane gate open")
+	_ = d.appendGateTail(claim, "lane gate open")
+	claim.release()
 	d.EvaluateLaneReleases(laneID)
 
 	if n := appendsTo(backend, leg.VendorOrderID); n != 0 {

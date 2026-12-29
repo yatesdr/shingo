@@ -3,6 +3,7 @@
 package messaging
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -10,93 +11,61 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/domain"
-	"shingocore/service"
 	"shingocore/store/audit"
 )
 
-// The delta-integrity panel against the running net. It lives here for the
-// divergence rig, which applies deltas through the real applier.
-
-// TestCloseout_3_RefusedThenLandedDeltaIsRecovered pins that a refused, then
-// landed delta is recovered, not lost. Seq 1 (-10) names the wrong part and is
-// refused: a payload_mismatch_dropped row of -10. Seq 2 (-5) names the right
-// part and carries the scope's net -15; nothing was applied before, so Core
-// applies all -15 and its ledger row says healed -10. The panel shows the -10
-// as recovered, and 0 lost.
-func TestCloseout_3_RefusedThenLandedDeltaIsRecovered(t *testing.T) {
-	t.Parallel()
-	r := newDivergenceRig(t, "HEALDROP")
-	bin, epoch := r.carrier(r.seat.ID, "BIN-DV-HEALDROP", "PART-A", 150)
-	svc := service.NewInventoryDeltaService(r.db, service.NewBinManifestService(r.db, service.EpochAnnounce{}), service.EpochAnnounce{})
-	apply := func(seq int64, payload string, d int, net int64) error {
-		n := net
-		return svc.ApplyBinUOPDelta(r.station, &protocol.BinUOPDelta{
-			BinID: bin, PayloadCode: payload, Delta: d,
-			Reason: protocol.ReasonConsumeTick, SequenceID: seq, Epoch: epoch, Net: &n,
-			WindowStart: r.at, WindowEnd: r.at,
-		})
-	}
-	if err := apply(1, "PART-WRONG", -10, -10); err == nil {
-		t.Fatal("seq 1 under the wrong part was applied; the case needs it refused")
-	}
-	testutil.MustNoErr(t, apply(2, "PART-A", -5, -15), "apply seq 2")
-	if got := r.coreCount(bin); got != 135 {
-		t.Fatalf("Core reads %d, want 135: the net must have landed the refused -10", got)
-	}
-
-	rows, err := r.db.DeltaIntegrityByPayload(r.at.AddDate(0, 0, -1))
-	testutil.MustNoErr(t, err, "delta integrity")
-	var got *domain.DeltaIntegrity
-	for i := range rows {
-		if rows[i].PayloadCode == "PART-WRONG" {
-			got = &rows[i]
-		}
-	}
-	if got == nil {
-		t.Fatalf("no delta-integrity row for the refused part: %+v", rows)
-	}
-	if got.UOPLost != 0 || got.UOPRecovered != -10 {
-		t.Errorf("uop_lost = %d, uop_recovered = %d; want 0 lost and -10 recovered", got.UOPLost, got.UOPRecovered)
-	}
-	if got.DropRows != 1 || got.PayloadMismatchRows != 1 {
-		t.Errorf("drop_rows = %d, payload_mismatch_rows = %d; the drop itself still happened and is still counted",
-			got.DropRows, got.PayloadMismatchRows)
-	}
-}
+// Cycle time's attribution of a stroke, through the divergence rig, the
+// strokes counted from each station's log through the real door
+// (HandleLogPage).
 
 // TestCycleTime_PinACycleIsTheSendingStations pins the station the cycle-time
-// page attributes each applied tick to (audit.ListCycleEvents, the read
-// AuditService makes, keyed by domain.BuildCycleSeries): the station on the
-// count message's envelope, taken through the real door (HandleBinUOPDelta);
-// the body names no station. Two Edges tick two carriers at one seat. Red
-// when a tick is attributed to anything but its envelope's station (the read
-// taking a column the station has left), or when a station's ticks are lost.
+// page attributes each stroke to (audit.ListCycleEvents, the read
+// AuditService makes, keyed by domain.BuildCycleSeries): the station of the
+// log page's envelope, taken through the real door (HandleLogPage); the rows
+// name no station. Two Edges tick two carriers at one seat. Red when a stroke
+// is attributed to anything but its envelope's station (the read taking a
+// column the station has left), or when a station's strokes are lost.
 func TestCycleTime_PinACycleIsTheSendingStations(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "CYCLE")
 	since := time.Now().Add(-time.Hour)
 	first, second := r.station, "stn-bbbb2222"
-	binA, epochA := r.carrier(r.seat.ID, "BIN-DV-CYCLE-A", "PART-A", 150)
-	binB, epochB := r.carrier(r.seat.ID, "BIN-DV-CYCLE-B", "PART-A", 150)
-	tick := func(station string, bin, epoch, seq int64) {
+	binA, _ := r.carrier(r.seat.ID, "BIN-DV-CYCLE-A", "PART-A", 150)
+	binB, _ := r.carrier(r.seat.ID, "BIN-DV-CYCLE-B", "PART-A", 150)
+	landed := map[int64]int64{binA: 700, binB: 701}
+	// land puts bin at the seat for station: a later landing at the seat is
+	// the cart the seat's strokes count on, so each station's strokes follow
+	// its own carrier's landing.
+	land := func(station string, bin int64) {
 		t.Helper()
-		net := -seq
-		r.svc.HandleBinUOPDelta(linesideEnvelope(station), &protocol.BinUOPDelta{
-			BinID: bin, PayloadCode: "PART-A", Delta: -1,
-			Reason: protocol.ReasonConsumeTick, SequenceID: seq, Epoch: epoch, Net: &net,
-			WindowStart: r.at, WindowEnd: r.at,
-		})
+		_, err := r.db.Exec(`INSERT INTO station_log_applied (station_uid, era, applied_id) VALUES ($1, 1, 0)`, station)
+		testutil.MustNoErr(t, err, "the station at era 1")
+		_, err = r.db.Exec(`INSERT INTO bin_placements (seq, bin_id, source, to_node_id, to_station_uid, to_era, to_applied)
+			VALUES ($1, $2, 'arrival', $3, $4, 1, 0)`, landed[bin], bin, r.seat.ID, station)
+		testutil.MustNoErr(t, err, "the carrier's landing")
 	}
-	for seq := int64(1); seq <= 3; seq++ {
-		tick(first, binA, epochA, seq)
+	tick := func(station string, bin, id int64) {
+		t.Helper()
+		in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+			Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true}
+		body, err := json.Marshal(map[string]any{"seat": 1, "node": r.seat.Name, "rule": protocol.CountRuleVersion,
+			"in": in, "out": protocol.Stroke(in), "cart": bin, "told": landed[bin]})
+		testutil.MustNoErr(t, err, "a row body")
+		row, err := json.Marshal(protocol.LogRow{ID: id, Kind: "draw", Body: body})
+		testutil.MustNoErr(t, err, "a row")
+		r.svc.HandleLogPage(linesideEnvelope(station), &protocol.LogPage{Era: 1, First: id, Rows: []json.RawMessage{row}})
 	}
-	for seq := int64(1); seq <= 2; seq++ {
-		tick(second, binB, epochB, seq)
+	land(first, binA)
+	for id := int64(1); id <= 3; id++ {
+		tick(first, binA, id)
+	}
+	land(second, binB)
+	for id := int64(1); id <= 2; id++ {
+		tick(second, binB, id)
 	}
 	if got := r.coreCount(binA) + r.coreCount(binB); got != 295 {
-		t.Fatalf("fixture: Core reads %d on the two carriers, want 295 (every tick applied)", got)
+		t.Fatalf("fixture: Core reads %d on the two carriers, want 295 (every stroke counted)", got)
 	}
-
 	events, _, err := audit.ListCycleEvents(r.db.DB, since, 500)
 	testutil.MustNoErr(t, err, "list cycle events")
 	got := map[string]int{}

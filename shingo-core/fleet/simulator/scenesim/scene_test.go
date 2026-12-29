@@ -1,12 +1,14 @@
 package scenesim
 
 import (
+	"slices"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/fleet"
+	"shingocore/scenerow"
 )
 
 // idPtr and depthPtr keep the fixture readable.
@@ -51,6 +53,45 @@ func TestLoadScene_LaneGeometry(t *testing.T) {
 	}
 	if d, ok := sc.SlotDepth("A1-S1"); !ok || d != 1 {
 		t.Errorf("SlotDepth(A1-S1) = %d,%v, want 1,true", d, ok)
+	}
+}
+
+// TestScene_TheMapReadsTheLaneTheSimPlays: the group map's derivation (scenerow:
+// is the group a row, its way in, the slot order, the lane's path), read off the
+// scene edges wideLaneScene's lane stands on, agrees with the lane the sim plays:
+// one row entered from LM-MOUTH, front to back in LoadScene's slot order, its
+// path every slot's action point; GATE is a waiting spot the map accepts, the
+// way in and a point on the path are refused.
+func TestScene_TheMapReadsTheLaneTheSimPlays(t *testing.T) {
+	nodes, points, edges := wideLane(4)
+	sc, err := LoadScene(nodes)
+	testutil.MustNoErr(t, err, "LoadScene")
+	played := sc.Lane("LANE").Slots
+
+	all := make([]*domain.Node, len(nodes))
+	for i := range nodes {
+		all[i] = &nodes[i]
+	}
+	m := scenerow.New(points, edges)
+	gm := m.ReadGroup(scenerow.Groups(all, map[int64][]string{1: {"GATE"}})[1])
+	if len(gm.Lanes) != 1 {
+		t.Fatalf("the map reads %d lanes in GRP, want 1: %+v", len(gm.Lanes), gm)
+	}
+	wantPath := []string{"AP-S0", "AP-S1", "AP-S2", "AP-S3"}
+	if l := gm.Lanes[0]; l.WayIn != "LM-MOUTH" || !slices.Equal(l.Path, wantPath) || l.Differs ||
+		gm.Mark != "" || gm.Line != "Entered from LM-MOUTH." {
+		t.Errorf("the map reads LANE as %+v, mark %q, %q; want entered from LM-MOUTH along %v, agreeing, no mark",
+			l, gm.Mark, gm.Line, wantPath)
+	}
+	shuffled := []string{played[2], played[0], played[3], played[1]}
+	if r := m.Read(shuffled); r.Shape != scenerow.Row || !slices.Equal(r.Order, played) {
+		t.Errorf("the map orders the slots %v (%s), the sim plays them %v: front to back is one order",
+			r.Order, r.Shape, played)
+	}
+	for spot, refused := range map[string]bool{"GATE": false, "LM-MOUTH": true, "AP-S1": true} {
+		if got := m.Check(gm.Mouths(), []string{spot}); (len(got) > 0) != refused {
+			t.Errorf("waiting spot %s: refusals %+v, want refused = %v", spot, got, refused)
+		}
 	}
 }
 

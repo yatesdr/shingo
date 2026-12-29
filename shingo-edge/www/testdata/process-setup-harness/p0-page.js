@@ -312,17 +312,10 @@ const CATID_ITEMS = [
     { kind: 'unmapped_catid', severity: 'amber', headline: 'CAT-Q runs on no style',
         data: { catid: 'CAT-Q', suggestion: { style_id: 2, style_name: 'Style B' }, styles: [{ id: 1, name: 'Style A' }, { id: 2, name: 'Style B' }] } },
     { kind: 'counter_slot_idle', severity: 'amber', headline: 'The PLC counts on Slot2', data: { tag: 'MES.Slot2' } },
-    { kind: 'held', severity: 'red', headline: '12 held on CAT-Q', data: { hold_id: 41 } },
 ];
 const CATID_ROUTES = route([
     ['GET', /^\/api\/catid-health$/, () => [{ process_id: 1, name: 'Press A', worst: 'red', count: 4, red: 2, amber: 2, headline: 'The PLC is on CAT-B' }]],
     ['GET', /^\/api\/processes\/1\/catid-health$/, () => ({ items: CATID_ITEMS })],
-    ['POST', /^\/api\/catid-holds\/41\/charge\?mode=preview$/, () => ({
-        hold: { qty: 12, catid: 'CAT-Q' }, style_name: 'Style B',
-        rows: [{ node: 'POS_A1', qty: 12, bin_id: 77, carrier_part: 'PART-1' }],
-    })],
-    ['POST', /^\/api\/catid-holds\/41\/charge\?mode=charge$/, OK],
-    ['POST', /^\/api\/catid-holds\/41\/write-off$/, OK],
     ['POST', /^\/api\/processes\/1\/styles\/\d+\/catid$/, OK],
     ['POST', /^\/api\/processes\/1\/counter$/, OK],
     ['POST', /^\/api\/processes\/1\/changeover\/start$/, () => ({ id: 61 })],
@@ -381,10 +374,7 @@ const D = {
         T.pickerRow(page, 'pd-stpop', '1');
         await pressOK(page);
     } }, ON_SETTINGS),
-    chChargeAsk: Object.assign({ drive: strip('ch-charge') }, ON_SETTINGS),
     chRepoint: Object.assign({ drive: async page => { await strip('ch-repoint')(page); await pressOK(page); } }, ON_SETTINGS),
-    chCharge: Object.assign({ drive: async page => { await strip('ch-charge')(page); await pressOK(page); } }, ON_SETTINGS),
-    chWriteOff: Object.assign({ drive: async page => { await strip('ch-writeoff')(page); await pressOK(page); } }, ON_SETTINGS),
 };
 // The style row's ⋯, then one of its items, as the menu drew it.
 const styleMenu = (style, item, typed) => async page => {
@@ -623,8 +613,6 @@ function requestPins() {
             ['Pin to Style B (the suggestion), then the sheet\'s Pin', D.chPin],
             ['the chooser\'s Pin, on its first option (Style A), then the sheet\'s Pin', D.chPinPick],
             ['Count Slot2, then the sheet\'s Count', D.chRepoint],
-            ['Charge: its preview, then the sheet\'s Charge', D.chCharge],
-            ['Write off, then the sheet\'s Write off', D.chWriteOff],
         ], ['Press A\'s Settings tab, its Health section drawn from /api/processes/1/catid-health: one item of each',
             'kind that carries a verb (S4: the items open inside the process). Each act on a fresh tab.']],
         ['requests-style-menu.txt', [
@@ -759,9 +747,6 @@ function refusalPins() {
             specOf('Pin to Style B', D.chPin, { again: true }),
             specOf('the chooser\'s Pin (Style A)', D.chPinPick, { again: true }),
             specOf('Count Slot2', D.chRepoint, { again: true }),
-            specOf('Charge: the sheet its preview opens', D.chChargeAsk),
-            specOf('Charge: the sheet\'s Charge', D.chCharge, { again: true, refuse: /mode=charge/ }),
-            specOf('Write off', D.chWriteOff, { again: true }),
         ]],
         ['refusals-style-menu.txt', () => [
             specOf('Rename Style B', D.styleRename, { again: true }),

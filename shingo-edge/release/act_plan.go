@@ -115,18 +115,6 @@ type ActLeg struct {
 	Press string
 }
 
-// Wake is what re-plans a held leg.
-type Wake string
-
-const (
-	WakeStaged  Wake = "staged"  // the leg's OrderStaged
-	WakeLift    Wake = "lift"    // the lifter's BinPickedUp (any location)
-	WakeCurtain Wake = "curtain" // the 15 s floor; nothing wakes on the tag's change
-	WakeCore    Wake = "core"    // the 15 s floor; nothing wakes on Core's return
-	WakeClick   Wake = "click"   // an operator's next act
-	WakePartner Wake = "partner" // the partner's release
-)
-
 // Decision is the act's verdict for one leg.
 type Decision struct {
 	OrderID  int64
@@ -134,7 +122,6 @@ type Decision struct {
 	Verdict  Verdict
 	Gate     string
 	Sentence string // the hold's or refusal's words, for the chip
-	Wake     Wake
 	Trunk    LegPlan
 	Point    StaticPoint
 	Logs     []Log
@@ -147,7 +134,8 @@ type Decision struct {
 const Out Verdict = 10
 
 // Hold is "not yet": the intent is recorded, the reason shows on the board,
-// and a named wake re-evaluates it.
+// and the node's next wake re-plans it (engine wakeIntents: a staged report, a
+// lift, a sibling's end, the 15 s floor), whatever the hold.
 const Hold Verdict = 11
 
 // HeldError is an operator act that released nothing and held at least one
@@ -223,7 +211,9 @@ func PurposeOrder() []Purpose { return append([]Purpose(nil), purposeOrder...) }
 //  2. the trunk's gates per covered leg (G4, G5, G1 releasable);
 //  3. G1: a leg not yet moving holds when another leg goes on the same act
 //     (remembered for the other robot of the same press), and is otherwise
-//     the per-order click's refusal or a pending leg;
+//     the per-order click's refusal or a pending leg; G2: a leg at a wait
+//     Core releases is held the same way by the pair's press (for its next
+//     station wait), refused by the per-order click, and left out otherwise;
 //  4. G3: no point from Core holds every leg that would go;
 //  5. G6: a curtained node on the point holds (the press is remembered);
 //  6. G7: a lift dependency holds unless its lifter goes in this act and Core
@@ -254,6 +244,13 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 					l.Leg.OrderID)}
 			}
 			d.Verdict, d.Gate = Out, G2
+			if a.Origin == OriginStationPair && !a.Reevaluation && covered(a, purpose, explicit, l) {
+				// The pair's one RELEASE covers it: pending at Core's wait, it
+				// holds for its next station wait as a leg not yet moving does
+				// (holdForThePress), and stays out when nothing of the press goes.
+				// PIN: TestReleaseS5Pins, TestScenario_TwoRobotSupplyDiggingAtThePress_GoesOnThatPress (integration)
+				d.Verdict, d.Trunk = Skip, LegPlan{Verdict: Skip, Gate: G2, Skip: SkipNotReleasable}
+			}
 			decisions[i] = d
 			continue
 		}
@@ -281,7 +278,7 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 			d.Verdict, d.Gate = Skip, G1
 		case Refuse:
 			if !operator {
-				d.Verdict, d.Gate, d.Wake = Hold, trunk.Gate, WakeClick
+				d.Verdict, d.Gate = Hold, trunk.Gate
 				d.Sentence = trunk.Refusal.Error()
 				break
 			}
@@ -295,14 +292,20 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 		return *need
 	}
 	liftDependencies(f, legs, decisions)
+	pressCountsNotApplied(legs, decisions)
 
 	plan.Decisions = commitOrder(f, decisions)
 	return plan
 }
 
-// holdForThePress is G1's remembering: a leg not yet at its wait, whose
-// partner on the same press goes on this act, holds; a re-evaluation keeps
-// holding it.
+// holdForThePress is G1's remembering: a leg not yet moving, whose partner on
+// the same press goes on this act, holds, and a re-evaluation keeps holding it
+// while it is not releasable. A pair's leg at a wait Core releases is
+// remembered the same way, and stays out (G2) when nothing of its press goes.
+// The held intent goes on the node's first re-plan once the leg is moving:
+// Core posts the blocks past the station wait to its order, so the robot goes
+// to its wait and drives in.
+// PIN: TestScenario_TwoRobotSupplyDiggingAtThePress_GoesOnThatPress (integration)
 func holdForThePress(a Act, legs []ActLeg, decisions []Decision) {
 	pressGoes := map[string]bool{}
 	for i, d := range decisions {
@@ -315,9 +318,12 @@ func holdForThePress(a Act, legs []ActLeg, decisions []Decision) {
 		if d.Verdict != Skip || d.Trunk.Skip != SkipNotReleasable {
 			continue
 		}
-		if pressGoes[legs[i].Press] || a.Reevaluation {
-			d.Verdict, d.Wake = Hold, WakeStaged
-			d.Sentence = "waiting for its robot to reach its wait"
+		switch {
+		case pressGoes[legs[i].Press] || a.Reevaluation:
+			d.Verdict = Hold
+			d.Sentence = "its robot goes to its wait and drives in by itself"
+		case legs[i].Point.CoreHeld:
+			d.Verdict = Out
 		}
 	}
 }
@@ -335,7 +341,7 @@ func gatesOnThePoint(a Act, f ActFacts, legs []ActLeg, decisions []Decision) *Ac
 			continue
 		}
 		if f.PointErr != nil {
-			d.Verdict, d.Gate, d.Wake = Hold, G3, WakeCore
+			d.Verdict, d.Gate = Hold, G3
 			d.Sentence = "waiting for Core"
 			continue
 		}
@@ -343,12 +349,12 @@ func gatesOnThePoint(a Act, f ActFacts, legs []ActLeg, decisions []Decision) *Ac
 			return &ActPlan{Need: NeedCurtain, NeedLeg: i}
 		}
 		if c := legs[i].Leg.Curtain; c != nil {
-			d.Verdict, d.Gate, d.Wake = Hold, G6, WakeCurtain
+			d.Verdict, d.Gate = Hold, G6
 			d.Sentence = curtainHoldSentence(c)
 			// A system-created hold has no press to remember. It is dropped,
 			// and the chip asks for one in the curtain's own words.
 			if in := legs[i].Leg.Intent; a.Reevaluation && in != nil && in.System {
-				d.DropIntent, d.Wake = true, WakeClick
+				d.DropIntent = true
 				d.Sentence = c.Error()
 			}
 			d.Logs = append(d.Logs, Log{SinkRelease, fmt.Sprintf("order=%d disposition=%q - curtain held the release: %v",
@@ -363,14 +369,18 @@ func gatesOnThePoint(a Act, f ActFacts, legs []ActLeg, decisions []Decision) *Ac
 // button) takes its purpose from the legs at a wait or not yet released past
 // one, and covers only those: a leg released past a wait and driving to a
 // later one is covered only by an act naming that wait's purpose, not by a
-// second press of the first.
+// second press of the first. A re-evaluation covers a leg at its intent's wait
+// when that wait still carries the decision the intent was written for; an
+// intent or a wait with no purpose (written before purposes) is not compared.
+// PIN: TestPlanGolden ("the intent's wait number now carries another decision")
 func covered(a Act, purpose Purpose, explicit bool, l ActLeg) bool {
 	if protocol.IsTerminal(l.Leg.Status) {
 		return false
 	}
 	if a.Reevaluation {
 		in := l.Leg.Intent
-		return in != nil && l.Point.Ordinal == in.StationWait
+		return in != nil && l.Point.Ordinal == in.StationWait &&
+			(in.Purpose == "" || l.Point.Purpose == "" || l.Point.Purpose == in.Purpose)
 	}
 	if l.Point.NoWaits {
 		// A plan with no station wait: the station's own doors cover it as they
@@ -441,6 +451,33 @@ func curtainHoldSentence(err error) string {
 	return err.Error()
 }
 
+// pressCountsNotApplied: a press that stated a count (Leg.PressCount) applies
+// it on the leg that takes it, a going leg whose own disposition states it
+// and whose offer takes it (a produce leg's disposition is the produce arm's).
+// When no going leg of the press takes it (the leg handed it is not
+// releasable, or the act handed it to none), every going leg of the press
+// that resets a lineside count records it as not applied (CountNotApplied),
+// so it is never dropped in silence.
+func pressCountsNotApplied(legs []ActLeg, ds []Decision) {
+	taken, stated := map[string]bool{}, map[string]bool{}
+	for i, d := range ds {
+		l := legs[i].Leg
+		stated[legs[i].Press] = stated[legs[i].Press] || l.PressCount
+		if d.Verdict == Go && (d.Trunk.Arm == ArmProduce || (legStatesCount(l) && d.Trunk.CountNotApplied == "")) {
+			taken[legs[i].Press] = true
+		}
+	}
+	for i := range ds {
+		d, press := &ds[i], legs[i].Press
+		if !stated[press] || taken[press] || d.Verdict != Go || d.Trunk.CountNotApplied != "" ||
+			(d.Trunk.Arm != ArmLineside && d.Trunk.Arm != ArmDrop) {
+			continue
+		}
+		d.Trunk = withNote(legs[i].Leg, d.Trunk, countNotApplied)
+		d.Logs = d.Trunk.Logs
+	}
+}
+
 // liftDependencies is G7: a leg that would go, whose next
 // segment sets a bin down on a node its sibling must lift from first, goes
 // only when the lifter goes in this act and Core says they co-release. A
@@ -464,7 +501,7 @@ func liftDependencies(f ActFacts, legs []ActLeg, ds []Decision) {
 				if inAct && ds[j].Verdict == Go && dep.CoRelease {
 					continue
 				}
-				d.Verdict, d.Gate, d.Wake = Hold, G7, WakeLift
+				d.Verdict, d.Gate = Hold, G7
 				d.Sentence = fmt.Sprintf("waiting for the bin on %s to be lifted", dep.Node)
 				changed = true
 				break

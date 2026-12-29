@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"shingocore/dispatch/binresolver"
+	"strings"
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
@@ -561,6 +563,125 @@ func TestCOSTSelection_FallsToBuriedWhenNoneAccessible(t *testing.T) {
 	}
 	if buriedErr.Bin.ID != buried.ID {
 		t.Errorf("buried bin ID = %d, want %d", buriedErr.Bin.ID, buried.ID)
+	}
+}
+
+// TestOneLaneGroup_AFullPullTakesTheFrontCart: a group whose only storage is one
+// lane of two slots, holding two full carts of one part loaded as a lane fills,
+// the deep one first, so the oldest is the deepest; a plain pull of the part
+// through intake and the scanner. A one-lane group with FIFO stored, or none,
+// takes the front cart, COST's rule: FIFO's dig for the deep cart has nowhere to
+// park. A group with a second lane, or a direct slot beside its lane, is not one
+// lane and keeps FIFO's answer, the dig, parking the front cart there. A
+// one-lane group storing FAVL keeps FAVL: its part behind another part's cart
+// waits for material, as FAVL never digs.
+func TestOneLaneGroup_AFullPullTakesTheFrontCart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, prefix, rule string // rule "" stores none: the default, FIFO
+		lanes              int
+		direct             bool       // a direct slot in the group beside its lanes
+		otherFront         bool       // the front cart carries another part
+		wantFront          bool       // the pull carries the front cart
+		wantWait           QueueCause // the pull waits for material under it; "" digs or carries
+	}{
+		{"one lane, no rule stored", "OLNONE", "", 1, false, false, true, ""},
+		{"one lane, FIFO stored", "OLFIFO", binresolver.RetrieveFIFO, 1, false, false, true, ""},
+		{"two lanes, FIFO stored", "OLTWO", binresolver.RetrieveFIFO, 2, false, false, false, ""},
+		{"one lane and a direct slot, FIFO stored", "OLDIR", binresolver.RetrieveFIFO, 1, true, false, false, ""},
+		{"one lane, FAVL stored, the part behind another part's cart", "OLFAVL", binresolver.RetrieveFAVL, 1, false,
+			true, false, CauseFinderGroupEmpty},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			d, _ := newTestDispatcherWithResolver(t, db)
+			line := lineNode(t, db, tc.prefix+"-LINE")
+			part := tc.prefix + "-P"
+			testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: part}), "payload")
+			grpID, err := nodes.CreateGroup(db.DB, tc.prefix+"-GRP")
+			testutil.MustNoErr(t, err, "CreateGroup")
+			testdb.MarkGroup(t, db, grpID)
+			if tc.rule != "" {
+				testutil.MustNoErr(t, db.SetNodeProperty(grpID, binresolver.PropRetrieveAlgorithm, tc.rule),
+					"the group's retrieve rule")
+			}
+			var slots []*nodes.Node // the first lane's, front to back
+			for l := 1; l <= tc.lanes; l++ {
+				laneID, err := nodes.AddLane(db.DB, grpID, fmt.Sprintf("%s-L%d", tc.prefix, l))
+				testutil.MustNoErr(t, err, "AddLane")
+				for depth := 1; depth <= 2; depth++ {
+					depth := depth
+					s := &nodes.Node{Name: fmt.Sprintf("%s-L%d-S%d", tc.prefix, l, depth), Enabled: true,
+						ParentID: &laneID, Depth: &depth}
+					testutil.MustNoErr(t, db.CreateNode(s), "create slot")
+					if l == 1 {
+						slots = append(slots, s)
+					}
+				}
+			}
+			if tc.direct {
+				one := 1
+				testutil.MustNoErr(t, db.CreateNode(&nodes.Node{Name: tc.prefix + "-D1", Enabled: true,
+					ParentID: &grpID, Depth: &one}), "create the direct slot")
+			}
+			loaded := time.Now().Add(-2 * time.Hour)
+			deep := createTestBinAtNode(t, db, part, slots[1].ID, tc.prefix+"-DEEP")
+			setBinLoadedAt(t, db, deep.ID, loaded)
+			frontPart := part
+			if tc.otherFront {
+				frontPart = tc.prefix + "-OTHER"
+				testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: frontPart}), "the other payload")
+			}
+			front := createTestBinAtNode(t, db, frontPart, slots[0].ID, tc.prefix+"-FRONT")
+			setBinLoadedAt(t, db, front.ID, loaded.Add(time.Hour))
+
+			// The scanner's pass over the pending pull (fulfillment's tryFulfill):
+			// a found cart is claimed and sent, a buried one has its dig planned,
+			// a dig short of parking waits under the cause it names, and so does a
+			// pull the finder parks.
+			uuid := strings.ToLower(tc.prefix) + "-pull"
+			d.HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{
+				OrderUUID: uuid, OrderType: OrderTypeRetrieve, PayloadCode: part,
+				SourceNode: tc.prefix + "-GRP", DeliveryNode: line.Name, Quantity: 1,
+			})
+			o := testdb.RequireOrder(t, db, uuid)
+			switch res := d.finder.FindSource(o, IntentFull); res.Outcome {
+			case OutcomeReshuffle:
+				if err := d.PlanBuriedReshuffle(o, res.Buried); errors.Is(err, ErrReshuffleWait) {
+					d.SetQueueReason(o, protocol.QueueStorageRearranging, ReshuffleWaitCause(err),
+						ReshuffleWaitParams(err, o.PayloadCode))
+				} else {
+					testutil.MustNoErr(t, err, "plan the dig")
+				}
+				o = testdb.RequireOrder(t, db, uuid)
+			case OutcomeWait:
+				d.SetQueueReason(o, res.QueueCode, res.QueueCause, res.QueueParams)
+				o = testdb.RequireOrder(t, db, uuid)
+			default:
+				o = dispatchSimpleViaScanner(t, d, db, uuid)
+			}
+			got := testdb.OnlyCart(t, o)
+			if onFront := got != nil && *got == front.ID; onFront != tc.wantFront {
+				t.Fatalf("the pull carries cart %s (front %d, deep %d), want the front cart %v: a group whose "+
+					"only storage is one lane takes the front cart, any other keeps its rule (status %s, cause %q)",
+					ptrText(got), front.ID, deep.ID, tc.wantFront, o.Status, o.QueueCause)
+			}
+			if stored := db.GetNodeProperty(grpID, binresolver.PropRetrieveAlgorithm); stored != tc.rule {
+				t.Errorf("the group's stored rule reads %q, want %q: the stored value is kept", stored, tc.rule)
+			}
+			switch {
+			case tc.wantWait != "":
+				if o.QueueCode != string(protocol.QueueWaitingForMaterial) || o.QueueCause != string(tc.wantWait) {
+					t.Errorf("the pull waits under %s / %q, want %s / %q: FAVL never digs, so the part behind "+
+						"another part's cart waits for material, not for a dig with nowhere to park",
+						o.QueueCode, o.QueueCause, protocol.QueueWaitingForMaterial, tc.wantWait)
+				}
+			case !tc.wantFront && o.Status != StatusReshuffling:
+				t.Errorf("the pull is %s (cause %q), want %s: FIFO digs for the older deep cart",
+					o.Status, o.QueueCause, StatusReshuffling)
+			}
+		})
 	}
 }
 

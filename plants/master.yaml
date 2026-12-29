@@ -57,6 +57,14 @@
 #               with its own home, so a part change runs. Nothing in it counts, reorders or
 #               asks the loader (threshold 0): a person's REQUEST and START are its only
 #               triggers (the home-run kit presses them), so it stands still until pressed.
+#   [lane-kanban] A KANBAN IN ONE LANE, PULLED TWO AT ONCE. LK1-KANBAN and LK2-KANBAN, each
+#               one lane of six slots holding one carrier type at a level, each supporting a
+#               two-off line (LK1-PRESS, LK2-PRESS: a left and a right position calling an
+#               empty each from the lane at once) and topped up by its keeper from its own
+#               plain supermarket (LK1-SM, LK2-SM). LK1 has one waiting spot, LK2 two. Nothing
+#               counts or reorders: scripts/kanban-rig.sh L1 and L2 press both REQUESTs at once
+#               and carry the delivered empties by hand, through a hold (LK1-HOLD, LK2-HOLD) to
+#               the supermarket, so it stands still until pressed.
 #
 # EVERY SECTION IS A CLOSED LOOP: fed from a market or a press, its empties back to the
 # pool they came from, its output to an unloader or its consumer. Each section rides
@@ -103,8 +111,9 @@ headroom:
 # or loader draws from the corridor. [kanban] the 45x48 family and CART-32 (kanban-press
 # carried them first). [window] STANDARD-L2 is line 2's own, for the reason it always was
 # (TestEdge2Fixture_LineTwoCarriesItsOwnCarrierType). [one-node] STANDARD-1N is its own,
-# and [two-robot-home] STANDARD-2H. Every bin outside [demo] names its type.
-bin_types: [STANDARD, STANDARD-SM, CORRIDOR, SMALL-45, BIG-45, TOTES-45, CART-32, STANDARD-L2, STANDARD-1N, STANDARD-2H]
+# and [two-robot-home] STANDARD-2H. [lane-kanban] LK1-CART and LK2-CART, one per lane: a
+# group whose only storage is one lane holds one type. Every bin outside [demo] names its type.
+bin_types: [STANDARD, STANDARD-SM, CORRIDOR, SMALL-45, BIG-45, TOTES-45, CART-32, STANDARD-L2, STANDARD-1N, STANDARD-2H, LK1-CART, LK2-CART]
 
 # carrier_robot_groups names the group REQUIRED to move a carrier, which refuses
 # the near-empty relaxation below rather than overriding a loaded bin's group.
@@ -209,6 +218,13 @@ payloads:
   # ══ [two-robot-home] a two-robot line through its loader home ═════════════════════════════════
   - {code: PART-2H-A, uop_capacity: 40, bin_type: STANDARD-2H}
   - {code: PART-2H-B, uop_capacity: 40, bin_type: STANDARD-2H}
+  # ══ [lane-kanban] a kanban in one lane, pulled two at once ═════════════════════════════════════
+  # The line's left and right parts. Nothing fills them: the rig carries each delivered
+  # empty to the supermarket as it stands.
+  - {code: LK1-L, uop_capacity: 30, bin_type: LK1-CART}
+  - {code: LK1-R, uop_capacity: 30, bin_type: LK1-CART}
+  - {code: LK2-L, uop_capacity: 30, bin_type: LK2-CART}
+  - {code: LK2-R, uop_capacity: 30, bin_type: LK2-CART}
 
 # [demo] the note below is the demo loop's.
 #
@@ -247,9 +263,7 @@ payloads:
 #
 # THE SPOTS BELONG TO THE ZONE, not to each lane, and that move is what lets the
 # release re-ask the whole group: a robot at one of them owns nothing, so it has
-# not committed to a lane by standing there. `gate_point` on a lane still works
-# and still wins, logged as legacy and counted per group by the startup census —
-# it is scheduled for deletion and no new spec should set it.
+# not committed to a lane by standing there. A lane has no spot of its own.
 #
 # Wait-point VALUES are RDS map point names, handed to the fleet verbatim and
 # never resolved against nodes; under the simulator nothing resolves them, which
@@ -939,6 +953,80 @@ zones:
       - {name: SMN_1N_007, depth: 1}
       - {name: SMN_1N_008, depth: 1}
 
+  # ══ [lane-kanban] a kanban in one lane, pulled two at once ═════════════════════════════════════
+  # A permanent sim fixture, not a model of a plant, every name synthetic. Each kanban is one
+  # lane of six slots, front (depth 1) to back, holding one carrier type: what a group whose
+  # only storage is one lane may hold (the layout save refuses a second type). Its level is
+  # 4 and its cover the line's two positions, so it wants 6 and is born full, all six in the
+  # lane. A two-off call pulls the two front carts; the keeper tops the lane back up from
+  # its own supermarket once the carts are carried there. One lane in a group has nowhere to
+  # park a blocker, and with one type nothing of the type stands behind another, so no dig.
+  # The runs, what each catches and how to drive them: docs/dev-env/kanban-rig.md (L1, L2).
+  #
+  # LK1 has ONE waiting spot: both pulls of a call are sent to it. LK2 has TWO.
+  - name: LK1-KANBAN
+    retrieve_algorithm: FIFO
+    store_algorithm: LKND
+    wait_points: [LK1-WAIT]
+    lanes:
+      - name: LK1_L1
+        slots: [{name: LK1N_001, depth: 1}, {name: LK1N_002, depth: 2}, {name: LK1N_003, depth: 3}, {name: LK1N_004, depth: 4}, {name: LK1N_005, depth: 5}, {name: LK1N_006, depth: 6}]
+  - name: LK2-KANBAN
+    retrieve_algorithm: FIFO
+    store_algorithm: LKND
+    wait_points: [LK2-WAIT-1, LK2-WAIT-2]
+    lanes:
+      - name: LK2_L1
+        slots: [{name: LK2N_001, depth: 1}, {name: LK2N_002, depth: 2}, {name: LK2N_003, depth: 3}, {name: LK2N_004, depth: 4}, {name: LK2N_005, depth: 5}, {name: LK2N_006, depth: 6}]
+  # Each line's outbound: one unloader window. Nothing fills on these lines, so nothing is
+  # sent there; it is where a full would go, and it closes the parts' producer and consumer.
+  - name: LK1-UNLOAD
+    retrieve_algorithm: FIFO
+    store_algorithm: LKND
+    positions:
+      - {name: LK1U_01, depth: 1}
+  - name: LK2-UNLOAD
+    retrieve_algorithm: FIFO
+    store_algorithm: LKND
+    positions:
+      - {name: LK2U_01, depth: 1}
+  # Where a person parks the line's delivered empties before carrying them on to the
+  # supermarket: no kanban, no claim, nobody's source, so a cart here is nobody's supply until
+  # it moves. The rig times that second carry against a call (docs/dev-env/kanban-rig.md, L1).
+  - name: LK1-HOLD
+    retrieve_algorithm: FIFO
+    store_algorithm: LKND
+    positions:
+      - {name: LK1H_01, depth: 1}
+      - {name: LK1H_02, depth: 1}
+  - name: LK2-HOLD
+    retrieve_algorithm: FIFO
+    store_algorithm: LKND
+    positions:
+      - {name: LK2H_01, depth: 1}
+      - {name: LK2H_02, depth: 1}
+  # The supermarkets the keepers top up from, flat: room for every cart of the loop.
+  - name: LK1-SM
+    retrieve_algorithm: FIFO
+    store_algorithm: LKND
+    positions:
+      - {name: LK1S_001, depth: 1}
+      - {name: LK1S_002, depth: 1}
+      - {name: LK1S_003, depth: 1}
+      - {name: LK1S_004, depth: 1}
+      - {name: LK1S_005, depth: 1}
+      - {name: LK1S_006, depth: 1}
+  - name: LK2-SM
+    retrieve_algorithm: FIFO
+    store_algorithm: LKND
+    positions:
+      - {name: LK2S_001, depth: 1}
+      - {name: LK2S_002, depth: 1}
+      - {name: LK2S_003, depth: 1}
+      - {name: LK2S_004, depth: 1}
+      - {name: LK2S_005, depth: 1}
+      - {name: LK2S_006, depth: 1}
+
 stations:
 
   # ══ [demo] the demo loop ═════════════════════════════════════════════════════════════════════
@@ -949,8 +1037,9 @@ stations:
   # PRESS-1's RELOCATED placement — the DISJOINT-NODE tooling changeover. The
   # incoming style runs the same press on different nodes, so no node appears in
   # both styles: the marked positions become Drops and the new positions become Adds.
-  # Round 3's staged fan-out required both claims on one diff and so contributed
-  # nothing to this shape at all; the tooling decorator is what makes it work.
+  # The planner plans it: PlanPressPositions names every position either style
+  # stands on, and each is planned reading its tool change before its swap type
+  # (planNodeActionIn).
   - {name: PLN_005, kind: press}     # PRESS-1-MOVED front
   - {name: PLN_006, kind: press}     # PRESS-1-MOVED back / paired index position
   - {name: PLN_003, kind: press}     # PRESS-2 A (active)  produce PANEL-B
@@ -1206,6 +1295,11 @@ stations:
   - {name: PLK_2H_HA, kind: loader}   # PLK_2H home — PART-2H-A's one pinned home
   - {name: PLK_2H_HB, kind: loader}   # PLK_2H home — PART-2H-B's one pinned home
   - {name: PLK_2H_BUF, kind: loader}  # PLK_2H buffer — no payload, free at birth
+  # ══ [lane-kanban] a kanban in one lane, pulled two at once ═════════════════════════════════════
+  - {name: LK1P_L, kind: press}   # LK1-PRESS left
+  - {name: LK1P_R, kind: press}   # LK1-PRESS right
+  - {name: LK2P_L, kind: press}   # LK2-PRESS left
+  - {name: LK2P_R, kind: press}   # LK2-PRESS right
 
 # [demo] the note below is the demo loop's.
 #
@@ -1559,6 +1653,21 @@ bins:
   - {name: L2H-A-01, slot: PLK_2H_HA, payload: PART-2H-A, uop: 40, bin_type: STANDARD-2H}
   - {name: L2H-B-01, slot: PLK_2H_HB, payload: PART-2H-B, uop: 40, bin_type: STANDARD-2H}
 
+  # ══ [lane-kanban] a kanban in one lane, pulled two at once ═════════════════════════════════════
+  # Each lane full at its want (level 4 and the line's 2), the lines and supermarkets empty.
+  - {name: LK1-C1, slot: LK1N_001, payload: "", uop: 0, bin_type: LK1-CART}
+  - {name: LK1-C2, slot: LK1N_002, payload: "", uop: 0, bin_type: LK1-CART}
+  - {name: LK1-C3, slot: LK1N_003, payload: "", uop: 0, bin_type: LK1-CART}
+  - {name: LK1-C4, slot: LK1N_004, payload: "", uop: 0, bin_type: LK1-CART}
+  - {name: LK1-C5, slot: LK1N_005, payload: "", uop: 0, bin_type: LK1-CART}
+  - {name: LK1-C6, slot: LK1N_006, payload: "", uop: 0, bin_type: LK1-CART}
+  - {name: LK2-C1, slot: LK2N_001, payload: "", uop: 0, bin_type: LK2-CART}
+  - {name: LK2-C2, slot: LK2N_002, payload: "", uop: 0, bin_type: LK2-CART}
+  - {name: LK2-C3, slot: LK2N_003, payload: "", uop: 0, bin_type: LK2-CART}
+  - {name: LK2-C4, slot: LK2N_004, payload: "", uop: 0, bin_type: LK2-CART}
+  - {name: LK2-C5, slot: LK2N_005, payload: "", uop: 0, bin_type: LK2-CART}
+  - {name: LK2-C6, slot: LK2N_006, payload: "", uop: 0, bin_type: LK2-CART}
+
 processes:
 
   # ══ [demo] the demo loop ═════════════════════════════════════════════════════════════════════
@@ -1621,6 +1730,13 @@ processes:
   # The loader whose homes the line swaps through: one process, its three positions on one
   # station (L2H-LOAD-OPS), which is the loader's board on EDGE 1.
   - {name: L2H-LOAD, active_style: L2H-LOAD-RUN}
+
+  # ══ [lane-kanban] a kanban in one lane, pulled two at once, on EDGE 1 ══════════════════════════
+  # No reporting point: neither line counts, so neither runs down or asks by itself.
+  - {name: LK1-PRESS, active_style: LK1-RUN}
+  - {name: LK2-PRESS, active_style: LK2-RUN}
+  - {name: LK1-UNLOAD, active_style: LK1-UNLOAD-RUN}
+  - {name: LK2-UNLOAD, active_style: LK2-UNLOAD-RUN}
 
 # [demo] the note below is the demo loop's.
 #
@@ -1748,6 +1864,12 @@ styles:
   # The loader's one style: its claims name each home's own part (as PLK_HOMES's do).
   - {name: L2H-LOAD-RUN, process: L2H-LOAD, payload: PART-2H-A}
 
+  # ══ [lane-kanban] a kanban in one lane, pulled two at once ═════════════════════════════════════
+  - {name: LK1-RUN, process: LK1-PRESS, payload: LK1-L}
+  - {name: LK2-RUN, process: LK2-PRESS, payload: LK2-L}
+  - {name: LK1-UNLOAD-RUN, process: LK1-UNLOAD, payload: LK1-L}
+  - {name: LK2-UNLOAD-RUN, process: LK2-UNLOAD, payload: LK2-L}
+
 operator_stations:
   # [demo] the demo loop
   - PRESS-1-OPS
@@ -1797,6 +1919,11 @@ operator_stations:
   # [two-robot-home] a two-robot line through its loader home
   - LINE-2H-OPS
   - L2H-LOAD-OPS
+  # [lane-kanban] a kanban in one lane, pulled two at once
+  - LK1-PRESS-OPS
+  - LK2-PRESS-OPS
+  - LK1-UNLOAD-OPS
+  - LK2-UNLOAD-OPS
 
 claims:
 
@@ -2684,6 +2811,19 @@ claims:
   - {core_node: PLK_2H_HB, style: L2H-LOAD-RUN, role: produce, swap_mode: manual_swap, payload: PART-2H-B, uop_capacity: 40, reorder_point: 2, auto_reorder: false, home_of: PLK_2H}
   - {core_node: PLK_2H_BUF, style: L2H-LOAD-RUN, role: produce, swap_mode: manual_swap, payload: PART-2H-A, uop_capacity: 40, reorder_point: 2, auto_reorder: false, home_of: PLK_2H, home_kind: buffer}
 
+  # ══ [lane-kanban] a kanban in one lane, pulled two at once ═════════════════════════════════════
+  # Two-off: a left and a right position, each a produce line on its own node with no
+  # partner. Each starts empty, so its REQUEST is the empty line's one order: a plain
+  # retrieve of an empty from the inbound source, the lane's group. auto_reorder off and no
+  # counter: the rig's two REQUESTs, pressed back to back, are the only asks.
+  - {core_node: LK1P_L, style: LK1-RUN, role: produce, swap_mode: sequential, payload: LK1-L, uop_capacity: 30, auto_reorder: false, inbound_source: LK1-KANBAN, outbound_destination: LK1-UNLOAD, operator_station: LK1-PRESS-OPS}
+  - {core_node: LK1P_R, style: LK1-RUN, role: produce, swap_mode: sequential, payload: LK1-R, uop_capacity: 30, auto_reorder: false, inbound_source: LK1-KANBAN, outbound_destination: LK1-UNLOAD, operator_station: LK1-PRESS-OPS}
+  - {core_node: LK2P_L, style: LK2-RUN, role: produce, swap_mode: sequential, payload: LK2-L, uop_capacity: 30, auto_reorder: false, inbound_source: LK2-KANBAN, outbound_destination: LK2-UNLOAD, operator_station: LK2-PRESS-OPS}
+  - {core_node: LK2P_R, style: LK2-RUN, role: produce, swap_mode: sequential, payload: LK2-R, uop_capacity: 30, auto_reorder: false, inbound_source: LK2-KANBAN, outbound_destination: LK2-UNLOAD, operator_station: LK2-PRESS-OPS}
+  # The unloader window each line's fulls would go to, emptied into the supermarket.
+  - {core_node: LK1U_01, style: LK1-UNLOAD-RUN, role: consume, swap_mode: manual_swap, allowed_payloads: [LK1-L, LK1-R], outbound_destination: LK1-SM, window_of: LK1-UNLOADER, operator_station: LK1-UNLOAD-OPS}
+  - {core_node: LK2U_01, style: LK2-UNLOAD-RUN, role: consume, swap_mode: manual_swap, allowed_payloads: [LK2-L, LK2-R], outbound_destination: LK2-SM, window_of: LK2-UNLOADER, operator_station: LK2-UNLOAD-OPS}
+
 # [demo] the note below is the demo loop's.
 #
 # Core's loader switches (plantspec LoaderSettings). A loader claim seeds no Edge
@@ -2876,6 +3016,11 @@ cell_configs:
   # ══ [two-robot-home] a two-robot line through its loader home ═════════════════════════════════
   - {process: LINE-2H, station: LINE-2H-OPS}
   - {process: L2H-LOAD, station: L2H-LOAD-OPS}
+  # ══ [lane-kanban] a kanban in one lane, pulled two at once ═════════════════════════════════════
+  - {process: LK1-PRESS, station: LK1-PRESS-OPS}
+  - {process: LK2-PRESS, station: LK2-PRESS-OPS}
+  - {process: LK1-UNLOAD, station: LK1-UNLOAD-OPS}
+  - {process: LK2-UNLOAD, station: LK2-UNLOAD-OPS}
 
 # [demo] the note below is the demo loop's.
 #
@@ -2946,3 +3091,21 @@ kanbans:
       - {bin_type: TOTES-45, want: 2}
       - {bin_type: CART-32, want: 2}
     supports: [P5-PRESS-1, P5-PRESS-2, P5-PRESS-3, P5-PRESS-4, P5-PRESS-5]
+
+  # ══ [lane-kanban] one lane each, its keeper fed from its own supermarket ═══════════════════════
+  # Level 4 and cover 2 (the line's two positions): born at its want, all six in the lane. Its
+  # keeper's sources are its supermarket only, where the rig carries each delivered empty.
+  - group: LK1-KANBAN
+    station: edge1.line1
+    strict: false
+    sources: [LK1-SM]
+    levels:
+      - {bin_type: LK1-CART, want: 4}
+    supports: [LK1-PRESS]
+  - group: LK2-KANBAN
+    station: edge1.line1
+    strict: false
+    sources: [LK2-SM]
+    levels:
+      - {bin_type: LK2-CART, want: 4}
+    supports: [LK2-PRESS]

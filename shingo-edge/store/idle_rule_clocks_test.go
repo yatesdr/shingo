@@ -7,6 +7,8 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	"shingoedge/store/counters"
+	"shingoedge/store/stationlog"
 )
 
 // idle_rule_clocks_test.go — the two clocks the idle rule reads (v54), each
@@ -30,7 +32,7 @@ func TestReportingPoints_TheCountedReadStampsTheLastPart(t *testing.T) {
 		t.Fatalf("after a read with no part: last_poll_at %v, last_part_at %v; want set and nil", rp.LastPollAt, rp.LastPartAt)
 	}
 
-	_, err = db.UpdateReportingPointCounted(id, "PLC", "TAG", 12, true) // two parts
+	_, err = counters.UpdateReportingPointCounted(db.DB, id, "PLC", "TAG", 12, true, stationlog.Ref{}) // two parts
 	testutil.MustNoErr(t, err, "counted read")
 	rp, err = db.GetReportingPoint(id)
 	testutil.MustNoErr(t, err, "read the point")
@@ -42,7 +44,7 @@ func TestReportingPoints_TheCountedReadStampsTheLastPart(t *testing.T) {
 	_, err = db.DB.Exec(`UPDATE reporting_points SET last_part_at=?, last_poll_at=? WHERE id=?`,
 		part.Add(-time.Hour).Format("2006-01-02 15:04:05"), part.Add(-time.Hour).Format("2006-01-02 15:04:05"), id)
 	testutil.MustNoErr(t, err, "age the clocks")
-	_, err = db.UpdateReportingPointCounted(id, "PLC", "TAG", 0, false) // a reset to 0
+	_, err = counters.UpdateReportingPointCounted(db.DB, id, "PLC", "TAG", 0, false, stationlog.Ref{}) // a reset to 0
 	testutil.MustNoErr(t, err, "reset read")
 	rp, err = db.GetReportingPoint(id)
 	testutil.MustNoErr(t, err, "read the point")

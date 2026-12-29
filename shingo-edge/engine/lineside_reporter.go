@@ -42,16 +42,15 @@ func (e *Engine) runLinesideReporter() {
 	}
 }
 
-// reportLinesideLevels sends one lineside report, each row's count as of its
-// FlushedSeq: the runtime count minus what the accumulator holds unflushed for
-// that carrier, and the active pile as the last level the accumulator sent,
-// which is what Core holds once it has applied every seq up to FlushedSeq (a
-// raw count would show a divergence on every running seat). The unflushed
-// snapshot, the level SELECT and the enqueue happen in one instant: under the
-// accumulator's flush lock (WithPending), so no flush lands between them, and
-// under countMu, which every path that writes a seat's count and records the
-// change holds across both, so no tick does.
-// PIN: TestReportLinesideLevels_CountIsAsOfFlushedSeqWithoutFlushing, TestReportLinesideLevels_TicksRacingReportsNeverMoveTheStatedCount, TestReportLinesideLevels_FlushesRacingReportsStateTheNetAtFlushedSeq
+// reportLinesideLevels sends one lineside report, each row's count as of the
+// station log's head the level read names (LogEra, LogID): the runtime count,
+// which Core holds once it has applied the log to that row, and the active
+// pile as the last level the accumulator sent. The pile snapshot, the level
+// SELECT and the enqueue happen in one instant: under the accumulator's flush
+// lock (WithPending), so no level flush lands between them, and under countMu,
+// which every path that writes a seat's count and its log row holds across
+// both, so no tick does.
+// PIN: TestReportLinesideLevels_StatesTheCountAsOfTheLogHead, TestReportLinesideLevels_TicksRacingReportsNeverMoveTheStatedCount
 func (e *Engine) reportLinesideLevels() {
 	e.countMu.Lock()
 	defer e.countMu.Unlock()
@@ -67,9 +66,9 @@ func (e *Engine) reportLinesideLevels() {
 	}
 }
 
-// buildAndEnqueueLinesideReport reads the levels, states each as of its
-// FlushedSeq, and enqueues the report. Runs under countMu and, when there is an
-// accumulator, its flush lock.
+// buildAndEnqueueLinesideReport reads the levels, states each as of the log
+// head they were read at, and enqueues the report. Runs under countMu and,
+// when there is an accumulator, its flush lock.
 func (e *Engine) buildAndEnqueueLinesideReport(pending uop.Pending) error {
 	levels, err := e.db.ListLinesideLevels()
 	if err != nil {
@@ -93,10 +92,6 @@ func (e *Engine) buildAndEnqueueLinesideReport(pending uop.Pending) error {
 		if !l.PayloadKnown {
 			payload = ""
 		}
-		binUOP := l.BinUOP
-		if l.BinID != nil {
-			binUOP -= pending.Bin(*l.BinID, l.BinEpoch)
-		}
 		// The seat's active pile level as Core holds it: the last level the
 		// accumulator enqueued for it, when it has one; otherwise the table,
 		// which nothing has changed unsent.
@@ -108,11 +103,13 @@ func (e *Engine) buildAndEnqueueLinesideReport(pending uop.Pending) error {
 			CoreNodeName: l.CoreNodeName,
 			PayloadCode:  payload,
 			BinCount:     l.BinCount,
-			BinUOP:       binUOP,
+			BinUOP:       l.BinUOP,
 			BucketQty:    bucketQty,
 			BinID:        l.BinID,
 			BinEpoch:     l.BinEpoch,
 			FlushedSeq:   l.FlushedSeq,
+			LogEra:       l.LogEra,
+			LogID:        l.LogID,
 		})
 	}
 	// Loud, because a node dropping out of the report is a seat Core can no

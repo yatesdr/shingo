@@ -2,23 +2,11 @@ package protocol
 
 import "time"
 
-// SubjectHoldDropped is the Edge's message to Core, a subject on shingo.orders,
-// that one produce seat's hold (pending_uop_delta / pending_uop_payload) was
-// dropped, in part or whole, without replaying onto a bin. Core writes one
-// hold_dropped row (no bin) per message and lists it on /inventory beside the
-// declared-full stamps, among them the next bin's, which the drop made short.
-//
-// An older Core drops it on the SubjectRouter's unknown-subject path without
-// holding back what follows, so what it was sent is lost: deploy Core first.
-// PIN: TestUnknownSubjectIsDroppedAndTheNextIsHandled (protocol/router)
-// It neither expires nor dead-letters, and a redelivery writes nothing (its
-// MustArriveTable row).
-const SubjectHoldDropped = "inventory.hold_dropped"
-
 // Why a produce seat's hold was dropped. The Edge names one of these on each
-// hold_dropped row (shingo-edge/engine/produce_hold.go says when each is
-// written); Core stores it verbatim in the row's detail and the /inventory
-// list prints it. Stable strings: historical rows carry them.
+// hold_dropped row of its station log (shingo-edge/engine/produce_hold.go says
+// when each is written), and the count rule on each drop it returns
+// (StrokeOutcome.Drops). Stable strings: historical rows carry them, the Edge's
+// and Core's own from before the station log.
 const (
 	// HoldDropNoCarrier: a seat's standing hold that no coming carrier will
 	// take: found at a tick on an unbound seat with no live order placing a
@@ -29,12 +17,15 @@ const (
 	// HoldDropBackstop: a hold larger than the pack found at replay onto a
 	// bound bin; the tick's own input is charged and the hold is dropped.
 	HoldDropBackstop = "backstop"
-	// HoldDropHoldCap: a produce seat's pile that a stroke would take past one
-	// pack (the Edge's NodeClaim.HoldCap), bound or not, carrier coming or not;
-	// the pile is dropped whole, Qty the pile before the stroke, and the seat
-	// sets nothing aside until another cart binds there or a person enters a
-	// count. An older Edge sent the excess over one pack, from a bound seat at
-	// its pack.
+	// HoldDropHoldCap: a produce seat's pile that a stroke, or a sequential
+	// flip's carry onto the seat, would take past one pack (the Edge's
+	// NodeClaim.HoldCap), bound or not, carrier coming or not; the pile is
+	// dropped whole and the seat sets nothing aside until another cart binds
+	// there or a person enters a count. Qty is the pile less what the seat's
+	// bin took of it at that stroke; from a flip, the seat's pile with the
+	// carried parts its bin had no room for.
+	// An older Edge sent the excess over one pack, from a bound seat at its
+	// pack.
 	HoldDropHoldCap = "hold_cap"
 	// HoldDropCutover: the process's active style flipped to a part the hold
 	// is not of; the departing part's hold is cleared at the flip.
@@ -47,18 +38,23 @@ const (
 	// with no live order placing a carrier at the node.
 	HoldDropSweep = "sweep"
 	// HoldDropFlipCarryOverflow: a sequential flip carried the departing
-	// seat's hold to its partner and part of it fit nowhere.
+	// seat's hold to a partner holding another part's ticks; what the
+	// partner's bin did not take is dropped, and that other hold stays. An
+	// older Edge also sent the excess over one pack of a carry onto a hold of
+	// the same part.
 	HoldDropFlipCarryOverflow = "flip_carry_overflow"
 	// HoldDropNoBin: strokes no cart takes, counted while nothing was set to
 	// take them (a fork-truck-fed seat between bins, a seat stopped past one
-	// pack). They were not held, so this is no hold on the seat: a no-cart
-	// stretch goes as one row per run of one part when it ends, Qty that run's
-	// strokes of PayloadCode.
+	// pack, and a sequential flip's carry onto a stopped seat). The seat holds
+	// none of them, so this is no hold on it: a no-cart stretch goes as one row
+	// per run of one part when it ends, Qty that run's strokes of PayloadCode.
 	HoldDropNoBin = "no_bin"
 )
 
-// HoldDropped is one dropped produce hold, sent on SubjectHoldDropped. The
-// station is the envelope's source; the body does not repeat it.
+// HoldDropped is one dropped produce hold: a drop the count rule returns
+// (StrokeOutcome.Drops) or the Edge makes. The Edge stamps a copy with Node,
+// CalledBy and OccurredAt and writes it as a hold_dropped row of its station
+// log (shingo-edge engine stampDrops, holdDropRow).
 type HoldDropped struct {
 	// Node is the Core node name of the produce seat whose hold was dropped.
 	Node string `json:"node"`
@@ -75,7 +71,4 @@ type HoldDropped struct {
 	CalledBy string `json:"called_by,omitempty"`
 	// OccurredAt is when the Edge dropped it, on the Edge's clock.
 	OccurredAt time.Time `json:"occurred_at"`
-	// OrderID is the Edge UUID of the order a sequential flip's drop names
-	// (the order whose release made the flip), "" on any other drop.
-	OrderID string `json:"order_id,omitempty"`
 }

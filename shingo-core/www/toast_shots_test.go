@@ -23,6 +23,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/domain"
+	"shingocore/store/stationlog"
 )
 
 // TestTestOrdersToastShots — Core's Test Orders page with an order that failed: the
@@ -422,4 +423,203 @@ func testOrdersShotsServer(t *testing.T, mount ...func(h *Handlers, r chi.Router
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// TestEdgesRefusalShots — Core's Edges page (/edges) at 1360x900 with two
+// stations, Line A and Line B, after Line B's Edge saved a claim on the node
+// Line A claims. EDGES_SHOTS_TAG says which Core answered it:
+//
+//	before: Core mirrored both claims and flagged the node on both rows
+//	        (nodeFlags' line, the words this Core still gives a double claim
+//	        made before the rule)
+//	after:  Core refused Line B's claim and flags the node on Line B's row,
+//	        naming Line A (refusalFlags' line,
+//	        TestEdgeFeedFlags_ANodeTwoStationsName)
+//
+//	core-edges-refusal-<tag>-1360.png       light theme
+//	core-edges-refusal-<tag>-dark-1360.png  dark theme
+//
+// The real page and template on the config shots' stub engine; /edges is the
+// harness's, rendered with the data handleEdgesAdmin builds. Run:
+//
+//	cd shingo-core && EDGES_SHOTS_OUT=<dir> EDGES_SHOTS_TAG=after go test -tags shots -count=1 \
+//	    -run '^TestEdgesRefusalShots$' -v ./www/
+func TestEdgesRefusalShots(t *testing.T) {
+	out := os.Getenv("EDGES_SHOTS_OUT")
+	if out == "" {
+		t.Skip("EDGES_SHOTS_OUT not set")
+	}
+	tag := os.Getenv("EDGES_SHOTS_TAG")
+	flags := map[string]map[string][]string{
+		"before": {
+			"syn.line-a": {"node SYN-LINE-01 claimed by Line A and Line B"},
+			"syn.line-b": {"node SYN-LINE-01 claimed by Line A and Line B"},
+		},
+		"after": {"syn.line-b": {"node SYN-LINE-01 refused: held by Line A; a node is one station's"}},
+	}[tag]
+	if flags == nil {
+		t.Fatalf("EDGES_SHOTS_TAG=%q: want before or after", tag)
+	}
+	chrome := coreChromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	testutil.MustNoErr(t, os.MkdirAll(out, 0o755), "")
+	seen := time.Date(2026, 12, 10, 9, 40, 0, 0, time.UTC)
+	edges := []domain.RegistryEdge{
+		{StationUID: "syn.line-a", DisplayName: "Line A", Status: "active", Hostname: "edge-a.test", LastHeartbeat: &seen,
+			ClaimedAt: &seen},
+		{StationUID: "syn.line-b", DisplayName: "Line B", Status: "active", Hostname: "edge-b.test", LastHeartbeat: &seen,
+			ClaimedAt: &seen},
+	}
+	srv := testOrdersShotsServer(t, func(h *Handlers, r chi.Router) {
+		base := template.Must(template.New("").Funcs(templateFuncs(nil)).ParseFS(templateFS, "templates/layout.html", "templates/partials/*.html"))
+		h.tmpls["edges.html"] = template.Must(template.Must(base.Clone()).ParseFS(templateFS, "templates/edges.html"))
+		r.Get("/edges", func(w http.ResponseWriter, r *http.Request) {
+			versions, logs := map[string]edgeVersion{}, map[string]edgeLog{}
+			for _, e := range edges {
+				versions[e.StationUID] = edgeVersionFor(e.Version)
+				logs[e.StationUID] = edgeLogFor(e, true, nil)
+			}
+			rec := httptest.NewRecorder()
+			h.render(rec, r, "edges.html", map[string]any{"Page": "edges", "CoreSchemaVersion": 202, "Edges": edges,
+				"FeedFlags": flags, "Clocks": map[string]*edgeClock{}, "Versions": versions, "Logs": logs,
+				"EdgeFloor": protocol.FloorEdge, "FlushWindow": protocol.InventoryDeltaFlushWindow.String()})
+			for k, v := range rec.Header() {
+				w.Header()[k] = v
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write([]byte(strings.Replace(rec.Body.String(), "</body>", edgesShotStream+"</body>", 1)))
+		})
+	})
+	for _, s := range []struct {
+		file, theme string
+		scheme      int // Blink preferredColorScheme: 0 dark, 1 light
+	}{
+		{"core-edges-refusal-" + tag + "-1360.png", "light", 1},
+		{"core-edges-refusal-" + tag + "-dark-1360.png", "dark", 0},
+	} {
+		target := filepath.Join(out, s.file)
+		_ = os.Remove(target)
+		u := srv.URL + "/__shots/theme?t=" + s.theme + "&to=%2Fedges"
+		testOrdersChrome(t, chrome, s.scheme, u, "--screenshot="+target)
+		if info, err := os.Stat(target); err != nil || info.Size() < 10_000 {
+			t.Fatalf("%s missing or blank: %v", target, err)
+		}
+		dom := testOrdersChrome(t, chrome, s.scheme, u, "--dump-dom")
+		for _, lines := range flags {
+			for _, line := range lines {
+				if !strings.Contains(dom, line) {
+					t.Errorf("%s: the page does not show %q", s.file, line)
+				}
+			}
+		}
+		t.Logf("wrote %s", target)
+	}
+}
+
+// edgesShotStream is a stand-in EventSource that says connected and nothing
+// else, put in the page before its modules run.
+const edgesShotStream = `<script>(function () {
+  function Stream() { var s = this; this.l = {};
+    setTimeout(function () { (s.l.connected || []).forEach(function (fn) { fn({ type: 'connected', data: '{}' }); }); }, 50); }
+  Stream.prototype.addEventListener = function (t, fn) { (this.l[t] = this.l[t] || []).push(fn); };
+  Stream.prototype.removeEventListener = function () {};
+  Stream.prototype.close = function () {};
+  window.EventSource = Stream;
+})();</script>`
+
+// TestEdgesLogShots — Core's Edges page (/edges) at 1360x900, four stations'
+// log line: Line A in era 1, 3 behind; Line B in era 2 under a Core restored
+// to era 1, which holds era 1 open at row 40; Line C, a log Edge whose last
+// heartbeat named no log, as one does while it starts; Line D, an older Edge
+// on the old stream. EDGES_SHOTS_TAG names the tree that drew them:
+//
+//	core-edges-log-<tag>-1360.png       light theme
+//	core-edges-log-<tag>-dark-1360.png  dark theme
+//
+// The real page and template on the config shots' stub engine; /edges is the
+// harness's, rendered with the data handleEdgesAdmin builds. Run:
+//
+//	cd shingo-core && EDGES_SHOTS_OUT=<dir> EDGES_SHOTS_TAG=after go test -tags shots -count=1 \
+//	    -run '^TestEdgesLogShots$' -v ./www/
+func TestEdgesLogShots(t *testing.T) {
+	out := os.Getenv("EDGES_SHOTS_OUT")
+	if out == "" {
+		t.Skip("EDGES_SHOTS_OUT not set")
+	}
+	tag := os.Getenv("EDGES_SHOTS_TAG")
+	if tag == "" {
+		tag = "shot"
+	}
+	chrome := coreChromeBinary()
+	if chrome == "" {
+		t.Fatal("no Chrome binary: set COMPOSER_SHOTS_CHROME")
+	}
+	testutil.MustNoErr(t, os.MkdirAll(out, 0o755), "")
+	seen := time.Date(2026, 12, 10, 9, 40, 0, 0, time.UTC)
+	n := func(v int64) *int64 { return &v }
+	schema, oldSchema := 71, 65
+	station := func(uid, name, version string, schema *int) domain.RegistryEdge {
+		return domain.RegistryEdge{StationUID: uid, DisplayName: name, Status: "active", Hostname: uid[4:] + ".test",
+			Version: version, LastHeartbeat: &seen, ClaimedAt: &seen, SchemaVersion: schema,
+			Timezone: "America/Chicago", ClockOffsetMS: n(120)}
+	}
+	a, b := station("syn.line-a", "Line A", "v0.22.0", &schema), station("syn.line-b", "Line B", "v0.22.0", &schema)
+	a.LogEra, a.LogHead, a.LogCoreEra, a.LogApplied = n(1), n(12), n(1), n(9)
+	b.LogEra, b.LogHead, b.LogCoreEra, b.LogApplied = n(2), n(7), n(2), n(7)
+	edges := []domain.RegistryEdge{a, b, station("syn.line-c", "Line C", "v0.22.0", &schema),
+		station("syn.line-d", "Line D", "v0.21.1", &oldSchema)}
+	held := map[string][]protocol.LogEraApplied{"syn.line-a": nil, "syn.line-b": {{Era: 1, Applied: 40}}, "syn.line-c": nil}
+	words := map[string]string{"syn.line-b": "+ era 1</div>", "syn.line-c": ">not in last heartbeat</span>",
+		"syn.line-d": ">old stream</span>"}
+	srv := testOrdersShotsServer(t, func(h *Handlers, r chi.Router) {
+		base := template.Must(template.New("").Funcs(templateFuncs(nil)).ParseFS(templateFS, "templates/layout.html", "templates/partials/*.html"))
+		h.tmpls["edges.html"] = template.Must(template.Must(base.Clone()).ParseFS(templateFS, "templates/edges.html"))
+		r.Get("/edges", func(w http.ResponseWriter, r *http.Request) {
+			versions, logs, clocks := map[string]edgeVersion{}, map[string]edgeLog{}, map[string]*edgeClock{}
+			for _, e := range edges {
+				versions[e.StationUID] = edgeVersionFor(e.Version)
+				open, live := held[e.StationUID]
+				logs[e.StationUID] = edgeLogFor(e, !live, open)
+				if c, ok := edgeClockFor(e); ok {
+					clocks[e.StationUID] = &c
+				}
+			}
+			rec := httptest.NewRecorder()
+			h.render(rec, r, "edges.html", map[string]any{"Page": "edges", "CoreSchemaVersion": 202, "Edges": edges,
+				"FeedFlags": map[string][]string{}, "Clocks": clocks, "Versions": versions, "Logs": logs,
+				"Verdicts": map[string]stationlog.VerdictCounts{}, "EdgeFloor": protocol.FloorEdge,
+				"FlushWindow": protocol.InventoryDeltaFlushWindow.String()})
+			for k, v := range rec.Header() {
+				w.Header()[k] = v
+			}
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write([]byte(strings.Replace(rec.Body.String(), "</body>", edgesShotStream+"</body>", 1)))
+		})
+	})
+	for _, s := range []struct {
+		file, theme string
+		scheme      int // Blink preferredColorScheme: 0 dark, 1 light
+	}{
+		{"core-edges-log-" + tag + "-1360.png", "light", 1},
+		{"core-edges-log-" + tag + "-dark-1360.png", "dark", 0},
+	} {
+		target := filepath.Join(out, s.file)
+		_ = os.Remove(target)
+		u := srv.URL + "/__shots/theme?t=" + s.theme + "&to=%2Fedges"
+		testOrdersChrome(t, chrome, s.scheme, u, "--screenshot="+target)
+		if info, err := os.Stat(target); err != nil || info.Size() < 10_000 {
+			t.Fatalf("%s missing or blank: %v", target, err)
+		}
+		dom := testOrdersChrome(t, chrome, s.scheme, u, "--dump-dom")
+		for uid, w := range words {
+			start := strings.Index(dom, `data-uid="`+uid+`"`)
+			end := strings.Index(dom[max(start, 0):], "</tr>")
+			if start < 0 || end < 0 || !strings.Contains(dom[start:start+end], w) {
+				t.Errorf("%s: %s's row does not show %q", s.file, uid, w)
+			}
+		}
+		t.Logf("wrote %s", target)
+	}
 }

@@ -6,13 +6,26 @@ package engine
 // event.
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"html/template"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"sync"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/release"
+	storeorders "shingoedge/store/orders"
 	"shingoedge/uop"
 )
 
@@ -78,6 +91,16 @@ func picks(leg string) func(h *relHarness) error {
 	return func(h *relHarness) error { h.pickedUp(leg); return nil }
 }
 
+// lands delivers Core's landing of the cart leg brings at the front node:
+// bin fxBin+100 of the incoming part, with count as Core's record holds it.
+func lands(leg string, count int) func(h *relHarness) error {
+	return func(h *relHarness) error {
+		h.eng.HandleBinLanded(protocol.BinLanded{BinID: fxBin + 100, CoreNodeName: fxPress, Count: count, Epoch: 1,
+			PayloadCode: fxPartNext, PayloadKnown: true, OrderUUID: h.order(leg).UUID, PlacedSeq: testPlacedSeq.Add(1)})
+		return nil
+	}
+}
+
 func restarts() func(h *relHarness) error {
 	return func(h *relHarness) error { h.restart(); return nil }
 }
@@ -137,19 +160,9 @@ func pMoves(h *relHarness) []string {
 // materialTap is the Material page's RELEASE with the count the operator typed.
 func materialTap(remaining int) func(h *relHarness) error {
 	return func(h *relHarness) error {
-		_, err := h.eng.ReleaseNodeWithRemainingUOP(h.nodeID, 1, remaining)
+		_, err := h.eng.ReleaseNodeWithRemainingUOP(h.nodeID, 1, remaining, "operator")
 		return err
 	}
-}
-
-// positionEvac is door 4's building block: releaseNodeWithClaim with a
-// fallback claim (a fanned-out press position that has no claim row under its
-// own name). No door sends it; this drives it directly.
-func positionEvac(h *relHarness) error {
-	node, err := h.db.GetProcessNode(h.nodeID)
-	testutil.MustNoErr(h.t, err, "node")
-	_, err = h.eng.releaseNodeWithClaim(h.nodeID, 1, nil, requestedClaimAtNode(h.db, node))
-	return err
 }
 
 // deliverBack puts the back position's changeover order in delivered — the
@@ -170,6 +183,303 @@ func deliverBack(h *relHarness) {
 func TestReleasePins(t *testing.T) {
 	t.Parallel()
 	runRelCells(t, releasePinCells())
+}
+
+// TestReleaseOffers_TheViewOffersWhatTheDoorDecides: a leg's own RELEASE
+// offers on the station's tile (service.ReleaseOffers, through BuildView),
+// through NodeReleaseOffers and on the Orders page (OrderReleaseOffers) what
+// the door decides from the rows its loader reads (doorLoad); the claim the
+// release resets against is the one that offer reads (service.OfferClaim);
+// and the Orders page's Release asks a count only where the station shows the
+// keypad, else posts the one button (ordersPageRelease). The cells: the offer
+// golden's shapes (release/testdata/offer.golden) in both roles at a count and
+// at 0, a changeover lift at 0, a first cycle, a Switch off the node, no claim,
+// RELEASE SHORT, a loader's window, a fanned-out position, a pre-Releases row.
+func TestReleaseOffers_TheViewOffersWhatTheDoorDecides(t *testing.T) {
+	t.Parallel()
+	S := protocol.StatusStaged
+	type cell struct {
+		name  string
+		build func(h *relHarness)
+		legs  []string
+		// door says what the cell's door offer must be, so a fixture that built
+		// something else cannot pass by agreeing with itself.
+		door func(o release.Offer) bool
+	}
+	var cells []cell
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		heldOne := coSpec{mode: protocol.SwapModeSingleRobot, role: role, heldPart: true}
+		heldTwo := coSpec{mode: protocol.SwapModeTwoRobot, role: role, heldPart: true}
+		for _, sh := range []cell{
+			{name: "steady swap", build: func(h *relHarness) { h.singleRobot(role); statuses(h, "swap", S) }, legs: []string{"swap"}},
+			{name: "steady two_robot", build: pairAt(pairSpec{mode: protocol.SwapModeTwoRobot, role: role}, "evac", S, "supply", S),
+				legs: []string{"evac", "supply"}},
+			{name: "part change one_robot", build: coAt(coSpec{mode: protocol.SwapModeSingleRobot, role: role}, "evac", S), legs: []string{"evac"}},
+			{name: "part change two_robot", build: coAt(coSpec{mode: protocol.SwapModeTwoRobot, role: role}, "evac", S, "supply", S),
+				legs: []string{"evac", "supply"}},
+			{name: "carry-over", build: coAt(coSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: role, carryover: true}, "supply", S),
+				legs: []string{"supply"}},
+			{name: "tool change", build: func(h *relHarness) {
+				coAt(coSpec{mode: protocol.SwapModeSingleRobot, role: role, tooling: true}, "supply", S)(h)
+				h.coreStagesAt("supply", 0)
+			}, legs: []string{"supply"}},
+			{name: "held one_robot at READY", build: coAt(heldOne, "evac", S), legs: []string{"evac"}},
+			{name: "held one_robot at TOOLING DONE", build: heldAtToolingDone(heldOne, "evac"), legs: []string{"evac"}},
+			{name: "held two_robot at READY", build: coAt(heldTwo, "evac", S, "supply", S), legs: []string{"evac", "supply"}},
+			{name: "held two_robot at TOOLING DONE", build: heldAtToolingDone(heldTwo, "supply"), legs: []string{"supply"}},
+			{name: "drop", build: coAt(coSpec{mode: protocol.SwapModeTwoRobot, role: role, drop: true}, "evac", S), legs: []string{"evac"}},
+		} {
+			for _, n := range []int{fxCount, 0} {
+				cells = append(cells, cell{name: fmt.Sprintf("%s, %s, count %d", sh.name, role, n), build: atCount(n, sh.build), legs: sh.legs})
+			}
+		}
+	}
+	const storedBefore = "held one_robot at TOOLING DONE, facts stored before Releases"
+	consume := protocol.ClaimRoleConsume
+	cells = append(cells,
+		cell{name: "a changeover lift, consume, count 0", build: atCount(0, coAt(coSpec{mode: protocol.SwapModeSingleRobot, role: consume}, "evac", S)),
+			legs: []string{"evac"}, door: func(o release.Offer) bool {
+				return o.Header == release.HeaderReturns && !o.Asks && slices.Equal(o.Buttons, []release.Button{release.ButtonReleaseEmpty})
+			}},
+		cell{name: "steady two_robot, consume, first cycle", build: firstCycle(pairAt(pairSpec{mode: protocol.SwapModeTwoRobot, role: consume}, "evac", S, "supply", S)),
+			legs: []string{"evac", "supply"}},
+		cell{name: "steady two_robot, produce, first cycle", build: firstCycle(pairAt(pairSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S)),
+			legs: []string{"evac", "supply"}},
+		cell{name: "steady swap, Switch to a style not claiming the node", build: switchedOff(consumeSwap),
+			legs: []string{"swap"}, door: func(o release.Offer) bool { return o.Count && slices.Equal(o.Parts, []string{fxPart}) }},
+		cell{name: "steady swap, no claim, count 42", build: func(h *relHarness) {
+			switchedOff(consumeSwap)(h)
+			testutil.MustNoErr(h.t, h.db.SetProcessNodeRuntime(h.nodeID, nil, fxCount), "no pointer either")
+		}, legs: []string{"swap"}, door: func(o release.Offer) bool { return o.Count && len(o.Parts) == 0 }},
+		cell{name: "steady swap, produce, count 20, RELEASE SHORT",
+			build: strictPackAt(100, true, atCount(20, func(h *relHarness) { h.singleRobot(protocol.ClaimRoleProduce); statuses(h, "swap", S) })),
+			legs:  []string{"swap"}, door: func(o release.Offer) bool { return o.Asks && !o.Count }},
+		cell{name: storedBefore, build: func(h *relHarness) {
+			heldAtToolingDone(coSpec{mode: protocol.SwapModeSingleRobot, role: consume, heldPart: true}, "evac")(h)
+			factsStoredBeforeReleases(h, "evac")
+			if w := h.order("evac").StationWait; w == nil || *w != 1 {
+				h.t.Fatalf("fixture: the leg stands at station wait %v, want ordinal 1", w)
+			}
+		}, legs: []string{"evac"}, door: func(o release.Offer) bool { return o.Header == release.HeaderSetsDown }},
+		cell{name: "a Core loader's window", build: atLoaderWindow, legs: []string{"call"}},
+		cell{name: "a fanned-out press position", build: func(h *relHarness) {
+			coAt(coSpec{mode: protocol.SwapModeTwoRobotPressIndex, perPosition: true})(h)
+			atPressPosition(h, fxPressB)
+		}, legs: []string{"position"}},
+	)
+	for _, c := range cells {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			c.build(h)
+			view, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
+			testutil.MustNoErr(t, err, "BuildView")
+			var tile map[string]release.Offer
+			for i := range view.Nodes {
+				if view.Nodes[i].Node.ID == h.nodeID {
+					tile = view.Nodes[i].ReleaseOffers
+				}
+			}
+			_, node, err := h.eng.stationService.NodeReleaseOffers(h.nodeID)
+			testutil.MustNoErr(t, err, "NodeReleaseOffers")
+			var rows []storeorders.Order
+			for _, leg := range c.legs {
+				rows = append(rows, *h.order(leg))
+			}
+			page := h.eng.stationService.OrderReleaseOffers(rows)
+			onPage := ordersPageRelease(t, rows, page)
+			for _, leg := range c.legs {
+				ll := doorLoad(t, h, h.leg(leg))
+				door := release.OfferFor(ll.snap.Offer)
+				var role protocol.ClaimRole
+				var payloads []string
+				if ll.toClaim != nil {
+					role, payloads = ll.toClaim.Role, ll.toClaim.AllowedPayloads()
+				}
+				// A drop resets against no claim (release.ArmDrop), so only its offer
+				// is compared.
+				if !ll.snap.Drop && (role != ll.snap.Offer.Role || !slices.Equal(payloads, ll.snap.Offer.Payloads)) {
+					t.Errorf("%s: the release resets against a %q claim of %v, its offer is decided against a %q claim of %v",
+						leg, role, payloads, ll.snap.Offer.Role, ll.snap.Offer.Payloads)
+				}
+				if c.door != nil && !c.door(door) {
+					t.Errorf("%s: the door decides %+v, not the offer this cell builds", leg, door)
+				}
+				if a := onPage[h.leg(leg)]; (a["keypad"] != "no") != door.Count || (!door.Count && a["button"] != string(door.Buttons[0])) {
+					t.Errorf("%s: the Orders page's Release carries %v; the station's keypad is %v, its buttons %v", leg, a, door.Count, door.Buttons)
+				}
+				key := strconv.FormatInt(h.leg(leg), 10)
+				var pageOffer release.Offer
+				if o := page[h.leg(leg)]; o != nil {
+					pageOffer = *o
+				}
+				for src, got := range map[string]release.Offer{"the tile": tile[key], "NodeReleaseOffers": node[key], "the Orders page": pageOffer} {
+					if !reflect.DeepEqual(got, door) {
+						t.Errorf("%s: %s offers %+v, the door decides %+v", leg, src, got, door)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestNodeSwapReady_AnswersAsTheTile: a reader with no board (the sim
+// operator) reads a node's swap_ready through StationService.NodeSwapReady,
+// and it answers what BuildView's tile shows, from the same claim, runtime and
+// task. Each cell names its answer, so a fixture that built something else
+// cannot pass by agreeing with itself.
+func TestNodeSwapReady_AnswersAsTheTile(t *testing.T) {
+	t.Parallel()
+	S, T := protocol.StatusStaged, protocol.StatusInTransit
+	two := pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume}
+	index := pairSpec{mode: protocol.SwapModeTwoRobotPressIndex, role: protocol.ClaimRoleConsume}
+	for _, c := range []struct {
+		name  string
+		build func(h *relHarness)
+		want  bool
+	}{
+		{"steady two_robot, both legs parked", pairAt(two, "evac", S, "supply", S), true},
+		{"steady two_robot, only the supply parked", pairAt(two, "evac", T, "supply", S), false},
+		{"steady two_robot, only the evac parked", pairAt(two, "evac", S, "supply", T), true},
+		{"steady press-index, only the supply parked", pairAt(index, "evac", T, "supply", S), true},
+		{"steady swap, one robot", consumeSwap, false},
+		{"part change two_robot, both legs parked", coAt(coSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S), true},
+		{"a Core loader's window", atLoaderWindow, false},
+		// The loader's claim wins over the stored two_robot one (tileClaim).
+		{"a parked two_robot pair at a node a Core loader names", func(h *relHarness) {
+			pairAt(two, "evac", S, "supply", S)(h)
+			seedCoreLoader(h.t, h.eng, sharedLoaderInfo(fxPress, "consume", "operator", fxPart, 0, 0))
+		}, false},
+		{"a fanned-out press position", func(h *relHarness) {
+			coAt(coSpec{mode: protocol.SwapModeTwoRobotPressIndex, perPosition: true})(h)
+			atPressPosition(h, fxPressB)
+		}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			c.build(h)
+			view, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
+			testutil.MustNoErr(t, err, "BuildView")
+			tile, found := false, false
+			for i := range view.Nodes {
+				if view.Nodes[i].Node.ID == h.nodeID {
+					tile, found = view.Nodes[i].SwapReady, true
+				}
+			}
+			if !found {
+				t.Fatalf("fixture: node %d has no tile on station %d", h.nodeID, h.stationID)
+			}
+			got, err := h.eng.stationService.NodeSwapReady(h.nodeID)
+			testutil.MustNoErr(t, err, "NodeSwapReady")
+			if tile != c.want {
+				t.Errorf("fixture: the tile shows swap_ready %v, want %v", tile, c.want)
+			}
+			if got != tile {
+				t.Errorf("NodeSwapReady answers %v, the tile shows %v: the sim operator would press a pair the screen does not offer, or miss one it does",
+					got, tile)
+			}
+		})
+	}
+}
+
+// atLoaderWindow is a produce loader's window on a board of its own: Core's
+// loader names the node, which has no stored claim, and an empty Core sent
+// there ("call") stands at it.
+func atLoaderWindow(h *relHarness) {
+	h.t.Helper()
+	const window = "SYN-LDR"
+	sid, ids := loaderStation(h.t, h.db, "SYN-LDR-PROC", window)
+	h.stationID, h.nodeID = sid, ids[window]
+	seedCoreLoader(h.t, h.eng, sharedLoaderInfo(window, "produce", "operator", fxPart, 0, 0))
+	_, err := h.db.EnsureProcessNodeRuntime(h.nodeID)
+	testutil.MustNoErr(h.t, err, "the window's runtime")
+	h.addLeg("call", loaderOrder(h.t, h.db, "syn-ldr-call", protocol.OrderTypeRetrieve, h.nodeID,
+		window, "EMPTY-SUPER", "", string(protocol.StatusStaged)))
+}
+
+// atPressPosition points the cell at a press position the changeover fanned
+// out, which has no claim row of its own: its node, and its task's leg
+// ("position"), staged at its wait.
+func atPressPosition(h *relHarness, coreNode string) {
+	h.t.Helper()
+	node, err := h.db.GetProcessNodeByCoreNodeName(coreNode)
+	testutil.MustNoErr(h.t, err, "the position's node")
+	co, err := h.db.GetActiveProcessChangeover(h.processID)
+	testutil.MustNoErr(h.t, err, "the changeover")
+	task, err := h.db.GetChangeoverNodeTaskByNode(co.ID, node.ID)
+	testutil.MustNoErr(h.t, err, "the position's task")
+	leg := task.NextMaterialOrderID
+	if leg == nil {
+		leg = task.OldMaterialReleaseOrderID
+	}
+	if leg == nil {
+		h.t.Fatalf("fixture: the position %s's task carries no order", coreNode)
+	}
+	h.nodeID = node.ID
+	h.addLeg("position", *leg)
+	statuses(h, "position", protocol.StatusStaged)
+}
+
+// firstCycle runs b, then clears the front node's claim pointer, as on a
+// node's first cycle (runtime.active_claim_id never written).
+func firstCycle(b func(h *relHarness)) func(h *relHarness) {
+	return func(h *relHarness) {
+		b(h)
+		testutil.MustNoErr(h.t, h.db.SetProcessNodeRuntime(h.nodeID, nil, fxCount), "unstamp")
+	}
+}
+
+// ordersBody is the Orders page's rows template, its two helpers stubbed:
+// neither touches the Release button.
+var ordersBody = sync.OnceValues(func() (*template.Template, error) {
+	return template.New("").Funcs(template.FuncMap{
+		"formatTime": func(time.Time) template.HTML { return "" },
+		"faultLine":  func(domain.Order) template.HTML { return "" },
+	}).ParseFiles(filepath.Join("..", "www", "templates", "partials", "orders-body.html"))
+})
+
+var (
+	releaseButtonTag = regexp.MustCompile(`data-action="releaseOrder:(\d+)"[^>]*>`)
+	releaseAttr      = regexp.MustCompile(`data-release-(keypad|button)="([^"]*)"`)
+)
+
+// ordersPageRelease is what each row's Release on the Orders page carries of
+// its offer (orders-body.html), by order id: "keypad" and "button", the
+// attributes orders.js reads. No "keypad": the page asks the count.
+func ordersPageRelease(t *testing.T, rows []storeorders.Order, offers map[int64]*release.Offer) map[int64]map[string]string {
+	t.Helper()
+	tmpl, err := ordersBody()
+	testutil.MustNoErr(t, err, "parse orders-body.html")
+	var buf bytes.Buffer
+	testutil.MustNoErr(t, tmpl.ExecuteTemplate(&buf, "orders-body", map[string]any{
+		"ActiveOrders": rows, "WaitSince": map[int64]string{}, "ReleaseOffers": offers,
+	}), "render orders-body")
+	out := map[int64]map[string]string{}
+	for _, m := range releaseButtonTag.FindAllStringSubmatch(buf.String(), -1) {
+		id, err := strconv.ParseInt(m[1], 10, 64)
+		testutil.MustNoErr(t, err, "the Orders row's order id "+m[1])
+		out[id] = map[string]string{}
+		for _, a := range releaseAttr.FindAllStringSubmatch(m[0], -1) {
+			out[id][a[1]] = a[2]
+		}
+	}
+	return out
+}
+
+// doorLoad is what the door reads of a leg's own release: its loader's steps
+// up to the offer (loadLeg: the row, node, runtime, kind, then offerFacts).
+func doorLoad(t *testing.T, h *relHarness, orderID int64) *legLoad {
+	t.Helper()
+	ll := newLegLoad(orderID, "", "", ReleaseDisposition{})
+	for _, need := range []release.Need{release.NeedOrder, release.NeedNode, release.NeedRuntime, release.NeedKind, release.NeedOffer} {
+		h.eng.loadLeg(nil, ll, need)
+	}
+	s := ll.snap
+	if err := errors.Join(s.ReadErr, s.NodeErr, s.RuntimeErr, s.OfferErr); err != nil {
+		t.Fatalf("the door's load of order %d: %v", orderID, err)
+	}
+	return ll
 }
 
 func releasePinCells() []relCell {
@@ -326,8 +636,10 @@ func releasePinCells() []relCell {
 			act:   orderClick("supply", dispNone), probe: probes(pUOP, pBin)},
 
 		// ── Door 3: the Material page ────────────────────────────────────────
+		// The count typed (0) is a person's count: the seat takes it at the
+		// RELEASE, as the count door's (materialCount).
 		{name: "d3/material release",
-			want:  "ok |  | rel=- | ingest=0 capred=0 | moves=1 | uop=42",
+			want:  "ok |  | rel=- | ingest=0 capred=0 | moves=1 | uop=0",
 			build: func(h *relHarness) { h.seedNode(twoRobot) },
 			act:   materialTap(0), probe: probes(pMoves, pUOP)},
 		{name: "d3/material release tapped twice",
@@ -338,11 +650,6 @@ func releasePinCells() []relCell {
 			want:  "refuse:curtain |  | rel=- | ingest=0 capred=0 | moves=0",
 			build: func(h *relHarness) { h.seedNode(twoRobot); h.armCurtain(curtainLive) },
 			act:   materialTap(0), probe: probes(pMoves)},
-		// ── Door 4: the changeover position evac (fallback claim) ────────────
-		{name: "d4/position evac, curtain live",
-			want:  "refuse:curtain |  | rel=- | ingest=0 capred=0 | moves=0",
-			build: func(h *relHarness) { h.seedNode(twoRobot); h.armCurtain(curtainLive) },
-			act:   positionEvac, probe: probes(pMoves)},
 
 		// ── 15: a refused sequential release moves nothing ─────────────────
 		// The flip is the first side effect and every refusal is above it: a
@@ -434,6 +741,22 @@ func releasePinCells() []relCell {
 				countedOut(h)
 			},
 			act: nodeCOClick(dispNone), probe: probes(pUOP, pEnv)},
+
+		// ── The held part change's TOOLING DONE, to the landing ──────────
+		// One robot: the leg's READY shipped the line's count and Core lifted
+		// the cart; the leg then stands at Tooling done with no carrier bound
+		// at the seat. What the TOOLING DONE release writes on the seat, and
+		// the count the cart it brings is bound with when Core lands it.
+		{name: "co held one_robot TOOLING DONE with a count, then the new cart lands",
+			want:  "ok | evac=in_transit | rel=evac | ingest=0 capred=0 | tile tooling_done released=1 pending=0 deferred=0 flip=[] | uop=77 | env:evac uop=nil kind=- | seat bound=9101 | notes:evac=1",
+			build: heldAtToolingDone(coSpec{mode: protocol.SwapModeSingleRobot, role: protocol.ClaimRoleConsume, heldPart: true}, "evac"),
+			act:   seq(tileClick(release.PurposeToolingDone, dispPartial(30)), lands("evac", 77)),
+			probe: probes(pUOP, pEnv, pSeat, pNotes)},
+		{name: "co held one_robot TOOLING DONE with no count, then the new cart lands",
+			want:  "ok | evac=in_transit | rel=evac | ingest=0 capred=0 | tile tooling_done released=1 pending=0 deferred=0 flip=[] | uop=77 | env:evac uop=nil kind=- | seat bound=9101 | notes=-",
+			build: heldAtToolingDone(coSpec{mode: protocol.SwapModeSingleRobot, role: protocol.ClaimRoleConsume, heldPart: true}, "evac"),
+			act:   seq(tileClick(release.PurposeToolingDone, dispNone), lands("evac", 77)),
+			probe: probes(pUOP, pEnv, pSeat, pNotes)},
 	}
 }
 
@@ -474,5 +797,5 @@ func parkedCOClick(d ReleaseDisposition) func(h *relHarness) error {
 
 // countedOut draws the front position's seat down to nothing.
 func countedOut(h *relHarness) {
-	testutil.MustNoErr(h.t, h.db.UpdateProcessNodeUOP(h.nodeID, 0), "the line's cart counted to 0")
+	testutil.MustNoErr(h.t, seatCount(h.db, h.nodeID, 0), "the line's cart counted to 0")
 }

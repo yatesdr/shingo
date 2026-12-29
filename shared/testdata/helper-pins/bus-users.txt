@@ -5,7 +5,6 @@
 
 core bins.html: opens a stream; topics bin-row,bin-update,order-update,system-status; bus frames build-changed,connected,disconnected
 core config.html: opens a stream; topics system-status; bus frames build-changed,connected,disconnected
-core count-history.html: opens a stream; topics order-update,system-status; bus frames build-changed,connected,disconnected
 core cycle-time.html: opens a stream; topics system-status; bus frames build-changed,connected,disconnected
 core dashboard-display.html: opens a stream; topics order-update; bus frames connected,disconnected
 core dashboard-frame.html: opens a stream; topics system-status; bus frames build-changed,connected,disconnected

@@ -302,9 +302,9 @@ func TestRankedTake_TheParkNamesItsOwnCause(t *testing.T) {
 			"steps: the holder cannot get in to remove the very bin the dig is waiting on.", mouths)
 	}
 	// And it says who is ahead: nothing is moving, so the holder's id is what an
-	// operator can act on.
+	// operator can act on. No dig is planned, so it waits for the carts in front.
 	if want := FormatQueueSentence(protocol.QueueStorageRearranging,
-		QueueParams{Lane: lane.Name, Payload: bp.Code, HolderOrderID: holder.ID}); got.QueueReason != want {
+		QueueParams{Lane: lane.Name, Payload: bp.Code, HolderOrderID: holder.ID, CartsInFront: true}); got.QueueReason != want {
 		t.Errorf("the planner's park reads %q, want %q — the holder is the one fact this wait has "+
 			"that the claimed one does not.", got.QueueReason, want)
 	}

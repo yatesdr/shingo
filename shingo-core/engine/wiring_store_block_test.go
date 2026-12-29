@@ -3,15 +3,20 @@
 package engine
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/dispatch"
+	"shingocore/domain"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
+	"shingocore/store"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/reservations"
 )
 
 // TestHandleStoreBlockCompleted_RecordsIntermediateStore covers the
@@ -206,8 +211,9 @@ func TestHandleStoreBlockCompleted_ASingleCartSetsDownThroughItsRow(t *testing.T
 }
 
 // TestHandleStoreBlockCompleted_SkipsFinalDelivery verifies the final delivery
-// dropoff is NOT recorded early here — it stays on the whole-order FINISHED
-// path (handleOrderDelivered), which also ships the Edge OrderDelivered notice.
+// dropoff at a node outside any lane is NOT recorded early here — it stays on
+// the whole-order FINISHED path (handleOrderDelivered), which also ships the
+// Edge OrderDelivered notice.
 func TestHandleStoreBlockCompleted_SkipsFinalDelivery(t *testing.T) {
 	t.Parallel()
 
@@ -519,5 +525,343 @@ func TestHandleStoreBlockCompleted_AContainedPartAtAnInteriorDropIsHeld(t *testi
 	testutil.MustNoErr(t, err, "read the full back")
 	if !got.QualityHold {
 		t.Errorf("the contained part stands at containment %s with no hold: the sourcing engine can take it", hold.Name)
+	}
+}
+
+// storeIntoLane is an order whose robot carries its one cart into a lane's
+// slot: in transit with the fleet, the cart at `at` under its claim and its row,
+// the lane's occupancy taken as the gate's append takes it. apply sets anything
+// else before the order is written.
+func storeIntoLane(t *testing.T, eng *Engine, uuid string, btID int64, at, slot *nodes.Node,
+	apply ...func(*orders.Order)) (*orders.Order, int64) {
+	t.Helper()
+	db := eng.db
+	cart := landAt(t, db, btID, at.ID, uuid+"-CART")
+	o := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID, o.StationUID, o.OrderType = uuid, "line-1", dispatch.OrderTypeMove
+		o.SourceNode, o.DeliveryNode, o.Status = "STORAGE-A1", slot.Name, dispatch.StatusInTransit
+		for _, f := range apply {
+			f(o)
+		}
+	}, testdb.FleetHas("sg-"+uuid))
+	testdb.ClaimBinForTest(t, db, cart, o.ID)
+	testdb.HoldCart(t, db, o.ID, cart)
+	mustExec(t, db, `UPDATE orders SET block_actions = jsonb_build_object($2::text, 'dropoff') WHERE id = $1`, o.ID, uuid+"-drop")
+	testutil.MustNoErr(t, eng.dispatcher.TakeLaneOccupancy(o.ID, slot), "the robot is in the lane")
+	o, err := db.GetOrder(o.ID)
+	testutil.MustNoErr(t, err, "reload the store")
+	return o, cart
+}
+
+// setDownAt is the fleet's report that order o's dropoff block at location
+// finished, on the engine's bus: every subscriber runs before it returns.
+func setDownAt(eng *Engine, o *orders.Order, location string) {
+	eng.Events.Emit(Event{Type: EventBlockCompleted, Payload: BlockCompletedEvent{
+		OrderID: o.ID, VendorOrderID: o.VendorOrderID, BlockID: o.EdgeUUID + "-drop",
+		Location: location, BinTask: "JackUnload",
+	}})
+}
+
+// laneOccupants is who the lane's occupancy rows say is inside it.
+func laneOccupants(t *testing.T, db *store.DB, laneID int64) []int64 {
+	t.Helper()
+	got, err := reservations.OccupantsOf(db.DB, laneID)
+	testutil.MustNoErr(t, err, "read the lane's occupants")
+	return got
+}
+
+// storeEnding is a way an order ends after its last block: what the fleet, a
+// person or Core does to it, and the status it is left in.
+type storeEnding struct {
+	name string
+	end  func(t *testing.T, eng *Engine, o *orders.Order)
+	want protocol.Status
+}
+
+func storeEndings() []storeEnding {
+	return []storeEnding{
+		{"finished", func(t *testing.T, eng *Engine, o *orders.Order) {
+			eng.handleVendorStatusChange(OrderStatusChangedEvent{OrderID: o.ID, VendorOrderID: o.VendorOrderID,
+				OldStatus: "RUNNING", NewStatus: "FINISHED", RobotID: "AMB-01"})
+		}, dispatch.StatusDelivered},
+		{"cancelled", func(t *testing.T, eng *Engine, o *orders.Order) {
+			eng.dispatcher.Lifecycle().CancelOrder(o, "core", "test: a person cancels the store", dispatch.CancelCause{})
+		}, dispatch.StatusCancelled},
+		{"failed", func(t *testing.T, eng *Engine, o *orders.Order) {
+			testutil.MustNoErr(t, eng.dispatcher.Lifecycle().Fail(o, "core", "fleet_failed", "test: the fleet failed the store"), "fail")
+		}, dispatch.StatusFailed},
+	}
+}
+
+// TestStoreBlock_TheLaneIsFreedOnceItsCartIsRecorded: the dropoff block of a
+// cart set down in a lane's front slot records the cart there, then gives the
+// lane back, so an empty pull waiting for the cart behind is re-aimed at the one
+// in front. Each subtest is a way the order reaches that block or goes from it,
+// and finds the lane given back and the cart where it stands.
+//
+// MUTATIONS: move the release before recordSetDown, or drop landFinalInLane's
+// settle: the lane stays occupied and the pull waits for it.
+func TestStoreBlock_TheLaneIsFreedOnceItsCartIsRecorded(t *testing.T) {
+	t.Parallel()
+	type shape struct {
+		name    string
+		at      func(t *testing.T, db *store.DB) *nodes.Node
+		apply   func(t *testing.T, db *store.DB) func(*orders.Order)
+		between func(t *testing.T, eng *Engine, o *orders.Order) *Engine
+		ends    []storeEnding
+	}
+	node := func(name string) func(*testing.T, *store.DB) *nodes.Node {
+		return func(t *testing.T, db *store.DB) *nodes.Node {
+			n, err := db.GetNodeByDotName(name)
+			testutil.MustNoErr(t, err, "node "+name)
+			return n
+		}
+	}
+	onTransit := node(domain.TransitNodeName)
+	ends := storeEndings()
+	shapes := []shape{
+		{name: "carried", at: onTransit, ends: ends},
+		{name: "lift unseen", at: node("STORAGE-A1"), ends: ends[:1]},
+		{name: "robot swapped", ends: ends[:1],
+			at: func(t *testing.T, db *store.DB) *nodes.Node {
+				n := &nodes.Node{Name: carrierNodeName("AMB-01"), IsSynthetic: true, Enabled: true}
+				testutil.MustNoErr(t, db.CreateNode(n), "the first robot's deck")
+				return n
+			},
+			between: func(t *testing.T, eng *Engine, o *orders.Order) *Engine {
+				testutil.MustNoErr(t, eng.db.UpdateOrderRobotID(o.ID, "AMB-02"), "the fleet gives the order to another robot")
+				return eng
+			}},
+		{name: "restarted between the record and the release", at: onTransit, ends: ends[:1],
+			between: func(t *testing.T, eng *Engine, o *orders.Order) *Engine {
+				eng.recordSetDown(o, BlockCompletedEvent{OrderID: o.ID, Location: o.DeliveryNode}, o.DeliveryNode)
+				eng.Stop()
+				return newTestEngine(t, eng.db, eng.fleet) // the poller reports the finished block again
+			}},
+		{name: "a dig's leg", at: onTransit, ends: ends[:1],
+			apply: func(t *testing.T, db *store.DB) func(*orders.Order) {
+				parent := testdb.CreateOrder(t, db, func(o *orders.Order) {
+					o.EdgeUUID, o.OrderType, o.Status = "leg-parent", dispatch.OrderTypeRetrieve, dispatch.StatusReshuffling
+				})
+				return func(o *orders.Order) { o.ParentOrderID, o.Sequence = &parent.ID, 1 }
+			}},
+	}
+	for _, sh := range shapes {
+		for _, end := range sh.ends {
+			t.Run(sh.name+", "+end.name, func(t *testing.T) {
+				t.Parallel()
+				db := testDB(t)
+				sd := testdb.SetupStandardData(t, db)
+				sim := simulator.New()
+				eng := newTestEngine(t, db, sim)
+				laneID, slots := laneWithTwoSlots(t, db, "SBL")
+				behind := landAt(t, db, sd.BinType.ID, slots[1].ID, "SBL-BEHIND")
+				var apply []func(*orders.Order)
+				if sh.apply != nil {
+					apply = append(apply, sh.apply(t, db))
+				}
+				store, cart := storeIntoLane(t, eng, "sbl-store", sd.BinType.ID, sh.at(t, db), slots[0], apply...)
+				pullEmpty(eng, "sbl-pull", "SBL-GRP", sd.LineNode.Name)
+				pull := testdb.RequireOrder(t, db, "sbl-pull")
+				if !dispatch.IsGateStaged(pull) || pull.SourceNode != slots[1].Name ||
+					pull.QueueCause != string(dispatch.CauseLaneOccupied) {
+					t.Fatalf("fixture: the pull is %s staged=%v for %s (cause %q), want waiting for %s behind the store's robot",
+						pull.Status, dispatch.IsGateStaged(pull), pull.SourceNode, pull.QueueCause, slots[1].Name)
+				}
+				if sh.between != nil {
+					eng = sh.between(t, eng, store)
+				}
+
+				setDownAt(eng, store, slots[0].Name)
+				testdb.RequireBinAtNode(t, db, cart, slots[0].ID)
+				for _, id := range laneOccupants(t, db, laneID) {
+					if id == store.ID {
+						t.Errorf("the store still occupies the lane with its cart recorded at %s", slots[0].Name)
+					}
+				}
+				pull = testdb.RequireOrder(t, db, "sbl-pull")
+				if dispatch.IsGateStaged(pull) || pull.SourceNode != slots[0].Name {
+					t.Errorf("the pull is staged=%v for %s (cause %q), want let in for the cart at %s: the one behind (%d) is walled",
+						dispatch.IsGateStaged(pull), pull.SourceNode, pull.QueueCause, slots[0].Name, behind)
+				}
+
+				fresh, err := db.GetOrder(store.ID)
+				testutil.MustNoErr(t, err, "reload the store")
+				end.end(t, eng, fresh)
+				after, err := db.GetOrder(store.ID)
+				testutil.MustNoErr(t, err, "reload the ended store")
+				want := end.want
+				if after.ParentOrderID != nil {
+					want = dispatch.StatusConfirmed // a leg confirms itself on delivery
+				}
+				if after.Status != want {
+					t.Errorf("the store ended %s (%s), want %s", after.Status, after.ErrorDetail, want)
+				}
+				testdb.RequireBinAtNode(t, db, cart, slots[0].ID)
+				testdb.AssertNoOrphanedHolds(t, db)
+			})
+		}
+	}
+}
+
+// TestStoreBlock_ACartItCouldNotRecordKeepsTheLaneUntilTheSettle: a set-down
+// whose record could not be written keeps the lane, and every way the order ends
+// from there gives it back: the fleet's FINISHED records the cart and releases
+// it, a cancel or a failure releases it with the order's other holds, and a
+// FINISHED whose settle fails too leaves it to the order's confirm. The landing
+// is made to fail by a constraint on the one cart at the one slot.
+//
+// MUTATIONS: drop the release after the settle in applyBinArrivalForOrder: the
+// finished order keeps the lane until it is confirmed. Make the release drop
+// every row: the lane reads free with the cart unrecorded.
+func TestStoreBlock_ACartItCouldNotRecordKeepsTheLaneUntilTheSettle(t *testing.T) {
+	t.Parallel()
+	ends := append(storeEndings(), storeEnding{"finished and confirmed, never recorded",
+		func(t *testing.T, eng *Engine, o *orders.Order) {
+			storeEndings()[0].end(t, eng, o)
+			fresh, err := eng.db.GetOrder(o.ID)
+			testutil.MustNoErr(t, err, "reload the delivered store")
+			_, err = eng.dispatcher.Lifecycle().ConfirmReceipt(fresh, "line-1", "test", 0)
+			testutil.MustNoErr(t, err, "confirm")
+		}, dispatch.StatusConfirmed})
+	for i, end := range ends {
+		t.Run(end.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			sd := testdb.SetupStandardData(t, db)
+			eng := newTestEngine(t, db, simulator.New())
+			laneID, slots := laneWithTwoSlots(t, db, "SBK")
+			transit, err := db.GetNodeByDotName(domain.TransitNodeName)
+			testutil.MustNoErr(t, err, "_TRANSIT")
+			o, cart := storeIntoLane(t, eng, "sbk-store", sd.BinType.ID, transit, slots[0])
+			_, err = db.Exec(fmt.Sprintf(`ALTER TABLE bins ADD CONSTRAINT sbk_no_landing
+				CHECK (NOT (id = %d AND node_id = %d)) NOT VALID`, cart, slots[0].ID))
+			testutil.MustNoErr(t, err, "make the landing fail")
+
+			setDownAt(eng, o, slots[0].Name)
+			testdb.RequireBinAtNode(t, db, cart, transit.ID)
+			if got := laneOccupants(t, db, laneID); len(got) != 1 || got[0] != o.ID {
+				t.Fatalf("occupants with the cart set down and unrecorded = %v, want [%d]", got, o.ID)
+			}
+
+			if i < len(ends)-1 { // the last arm's settle fails as well
+				_, err = db.Exec(`ALTER TABLE bins DROP CONSTRAINT sbk_no_landing`)
+				testutil.MustNoErr(t, err, "let the landing be written")
+			}
+			end.end(t, eng, o)
+			after, err := db.GetOrder(o.ID)
+			testutil.MustNoErr(t, err, "reload the ended store")
+			if after.Status != end.want {
+				t.Errorf("the store ended %s (%s), want %s", after.Status, after.ErrorDetail, end.want)
+			}
+			if got := laneOccupants(t, db, laneID); len(got) != 0 {
+				t.Errorf("occupants after the store %s = %v, want none", end.name, got)
+			}
+			if end.name == "finished" {
+				testdb.RequireBinAtNode(t, db, cart, slots[0].ID)
+			}
+		})
+	}
+}
+
+// TestStoreBlock_ACartTakenAfterItsLandingIsNotDraggedBack: a cart recorded at
+// its slot by the dropoff block is free, and another order may lift it before the
+// fleet's FINISHED for the order that stored it is read. That FINISHED delivers
+// the order and leaves the cart with its new order, for a plain store and for a
+// dig's leg (whose settle asks no claim). A cart another order claimed before the
+// block is the other thing, and still fails the order: it never landed.
+//
+// MUTATION: make takenSinceItsLanding answer false: the plain store fails
+// (cargo_ledger_mismatch) and the leg drags the cart back to its slot.
+func TestStoreBlock_ACartTakenAfterItsLandingIsNotDraggedBack(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name        string
+		leg, before bool
+		want        protocol.Status
+	}{
+		{"a plain store", false, false, dispatch.StatusDelivered},
+		{"a dig's leg", true, false, dispatch.StatusConfirmed},
+		{"claimed before the block", false, true, dispatch.StatusFailed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			sd := testdb.SetupStandardData(t, db)
+			eng := newTestEngine(t, db, simulator.New())
+			laneID, slots := laneWithTwoSlots(t, db, "SBT")
+			transit, err := db.GetNodeByDotName(domain.TransitNodeName)
+			testutil.MustNoErr(t, err, "_TRANSIT")
+			o, cart := storeIntoLane(t, eng, "sbt-store", sd.BinType.ID, transit, slots[0], func(o *orders.Order) {
+				if c.leg {
+					parent := testdb.CreateOrder(t, db, func(p *orders.Order) {
+						p.EdgeUUID, p.Status = "sbt-parent", dispatch.StatusReshuffling
+					})
+					o.ParentOrderID, o.Sequence = &parent.ID, 1
+				}
+			})
+			taker := testdb.CreateOrder(t, db, func(o *orders.Order) {
+				o.EdgeUUID, o.Status = "sbt-taker", dispatch.StatusInTransit
+			})
+			take := func() {
+				_, err := db.Exec(`UPDATE bins SET claimed_by=$2, node_id=$3 WHERE id=$1`, cart, taker.ID, transit.ID)
+				testutil.MustNoErr(t, err, "another order takes the cart and lifts it")
+			}
+			if c.before {
+				take()
+			}
+			setDownAt(eng, o, slots[0].Name)
+			if !c.before {
+				if b, err := db.GetBin(cart); err != nil || b.ClaimedBy != nil {
+					t.Fatalf("the landed cart's claim = %v (err %v), want none: its delivery is a handoff", b.ClaimedBy, err)
+				}
+				take()
+			}
+			storeEndings()[0].end(t, eng, o)
+
+			after, err := db.GetOrder(o.ID)
+			testutil.MustNoErr(t, err, "reload the store")
+			if after.Status != c.want {
+				t.Errorf("the store ended %s (%s), want %s", after.Status, after.ErrorDetail, c.want)
+			}
+			testdb.RequireBinAtNode(t, db, cart, transit.ID)
+			testdb.RequireBinClaimedBy(t, db, cart, taker.ID)
+			if got := laneOccupants(t, db, laneID); len(got) != 0 {
+				t.Errorf("occupants after the store ended = %v, want none", got)
+			}
+		})
+	}
+}
+
+// TestStoreBlock_AStoreItsOrderGoesOnFromFreesTheLaneRecorded: a swap that
+// stores its line's cart in a lane on the way and carries on has that cart
+// recorded at its slot, its claim kept, before the lane is given back.
+//
+// MUTATION: move the release before recordSetDown and make it drop every row:
+// the lane is free as the cart is recorded.
+func TestStoreBlock_AStoreItsOrderGoesOnFromFreesTheLaneRecorded(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	eng := newTestEngine(t, db, simulator.New())
+	laneID, slots := laneWithTwoSlots(t, db, "SBI")
+	transit, err := db.GetNodeByDotName(domain.TransitNodeName)
+	testutil.MustNoErr(t, err, "_TRANSIT")
+	o, cart := storeIntoLane(t, eng, "sbi-swap", sd.BinType.ID, transit, slots[0], func(o *orders.Order) {
+		o.OrderType, o.DeliveryNode, o.ProcessNode = dispatch.OrderTypeComplex, sd.LineNode.Name, sd.LineNode.Name
+		o.StepsJSON = `[{"action":"pickup","node":"` + sd.LineNode.Name + `"},{"action":"dropoff","node":"` + slots[0].Name +
+			`"},{"action":"pickup","node":"EMPTY-SRC"},{"action":"dropoff","node":"` + sd.LineNode.Name + `"}]`
+	})
+	seen := []int64{-1}
+	eng.Events.SubscribeTypes(func(Event) { seen = laneOccupants(t, db, laneID) }, EventBinUpdated)
+
+	setDownAt(eng, o, slots[0].Name)
+	if len(seen) != 1 || seen[0] != o.ID {
+		t.Errorf("occupants as the cart was recorded = %v, want [%d]: the lane went back before the record", seen, o.ID)
+	}
+	testdb.RequireBinAtNode(t, db, cart, slots[0].ID)
+	testdb.RequireBinClaimedBy(t, db, cart, o.ID)
+	if got := laneOccupants(t, db, laneID); len(got) != 0 {
+		t.Errorf("occupants once the cart is recorded = %v, want none", got)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 	"shingocore/store/payloads"
 )
 
@@ -624,6 +625,79 @@ func TestBinService_Move_RejectsOccupiedPhysicalDestination(t *testing.T) {
 	}
 }
 
+// TestRefuseOccupied_ALiveDeliveryHeadingThereIsRefusedAtEveryDoor pins that a
+// person cannot put a bin on a physical node a live order is delivering to: the
+// hand move, create and recovery ask dispatch's own question, the
+// dropoff-capacity gate's (plan.DropoffCapacityAt: no bin on the node and no
+// order holding a claimed bin on its way to it). The refusal names the node and
+// the order. The cart that order claims is not refused its own drop.
+//
+// Scar: on the kanban rig (R6) a hand move onto a slot a delivery was heading to
+// was accepted, and the robot held at its drop behind a cart nothing was
+// scheduled to lift.
+func TestRefuseOccupied_ALiveDeliveryHeadingThereIsRefusedAtEveryDoor(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	bt := ensureDefaultBinType(t, db)
+	transit, err := db.GetNodeByName(domain.TransitNodeName)
+	testutil.MustNoErr(t, err, "lookup _TRANSIT")
+	from := &nodes.Node{Name: "LD-FROM", Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(from), "create from")
+	newBin := func(label string, at int64) *bins.Bin {
+		b := &bins.Bin{BinTypeID: bt.ID, Label: label, NodeID: &at, Status: "available"}
+		testutil.MustNoErr(t, db.CreateBin(b), "create "+label)
+		return b
+	}
+	// delivery is a drop with a live order on its way to it, holding the cart it
+	// claimed: what dispatch's gate counts as in flight.
+	delivery := func(name string) (*nodes.Node, *orders.Order, *bins.Bin) {
+		drop := &nodes.Node{Name: name, Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(drop), "create "+name)
+		coming := newBin(name+"-COMING", transit.ID)
+		order := testdb.CreateOrder(t, db, func(o *orders.Order) {
+			o.Status = protocol.StatusInTransit
+			o.SourceNode, o.DeliveryNode = from.Name, drop.Name
+		})
+		testdb.ClaimBinForTest(t, db, coming.ID, order.ID)
+		return drop, order, coming
+	}
+
+	svc := newBinSvc(db)
+	doors := []struct {
+		name string
+		put  func(drop *nodes.Node) error
+	}{
+		{"the hand move", func(drop *nodes.Node) error {
+			_, err := svc.MoveByHand(newBin(drop.Name+"-CARRIED", from.ID), drop.ID)
+			return err
+		}},
+		{"create", func(drop *nodes.Node) error {
+			return svc.Create(&bins.Bin{BinTypeID: bt.ID, Label: drop.Name + "-NEW", NodeID: &drop.ID, Status: "available"})
+		}},
+		{"recovery", func(drop *nodes.Node) error {
+			return svc.RecoverTransitAnomaly(newBin(drop.Name+"-FOUND", transit.ID).ID, drop.ID, "operator.test")
+		}},
+	}
+	for i, door := range doors {
+		drop, order, _ := delivery(fmt.Sprintf("LD-DROP-%d", i))
+		want := fmt.Sprintf("%s already has order %d on its way to it; put the bin somewhere else, "+
+			"or cancel that order first", drop.Name, order.ID)
+		if err := door.put(drop); err == nil || err.Error() != want {
+			t.Errorf("%s onto %s with order %d delivering there: error = %v, want %q",
+				door.name, drop.Name, order.ID, err, want)
+		}
+		if n, err := db.CountBinsByNode(drop.ID); err != nil || n != 0 {
+			t.Errorf("%s: %s holds %d bins (err %v) after the refusal, want 0", door.name, drop.Name, n, err)
+		}
+	}
+
+	// The order's own cart, found and put on its own drop, is not refused.
+	drop, order, coming := delivery("LD-OWN")
+	if err := svc.RecoverTransitAnomaly(coming.ID, drop.ID, "operator.test"); err != nil {
+		t.Errorf("recovering order %d's own cart onto its own drop was refused: %v", order.ID, err)
+	}
+}
+
 func TestBinService_Move_ClearsStagingOnMoveToStorage(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -1031,7 +1105,8 @@ func TestBinService_Retire_MarksRetiredAndClearsNode(t *testing.T) {
 	if bin.NodeID == nil {
 		t.Fatalf("precondition: created bin should have NodeID set")
 	}
-	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire")
+	_, err := svc.Retire(bin.ID)
+	testutil.MustNoErr(t, err, "Retire")
 
 	got, err := db.GetBin(bin.ID)
 	if err != nil {
@@ -1051,7 +1126,8 @@ func TestBinService_Retire_MarksRetiredAndClearsNode(t *testing.T) {
 	}
 
 	// Idempotent: second call should not error.
-	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire (idempotent)")
+	_, err = svc.Retire(bin.ID)
+	testutil.MustNoErr(t, err, "Retire (idempotent)")
 }
 
 // TestBinService_Retire_ClaimedBin pins Retire's behavior on a bin claimed by
@@ -1068,7 +1144,8 @@ func TestBinService_Retire_ClaimedBin(t *testing.T) {
 	claimer := dispatchedHolder(t, db) // the claimer is a committed robot
 	testdb.ClaimBinForTest(t, db, bin.ID, claimer.ID)
 
-	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire claimed bin")
+	_, err := svc.Retire(bin.ID)
+	testutil.MustNoErr(t, err, "Retire claimed bin")
 
 	got, err := db.GetBin(bin.ID)
 	testutil.MustNoErr(t, err, "GetBin after Retire")
@@ -1092,7 +1169,8 @@ func TestBinService_Retire_LockedBin(t *testing.T) {
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BS-RET-LOCKED", "", 0)
 	testutil.MustNoErr(t, svc.Lock(bin.ID, "admin"), "Lock")
 
-	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire locked bin")
+	_, err := svc.Retire(bin.ID)
+	testutil.MustNoErr(t, err, "Retire locked bin")
 
 	got, err := db.GetBin(bin.ID)
 	testutil.MustNoErr(t, err, "GetBin after Retire")
@@ -1123,7 +1201,7 @@ func TestBinService_Retire_RefusesWhenBinBoundToLiveOrder(t *testing.T) {
 		o.HoldFromBirth(binID)
 	})
 
-	err := svc.Retire(bin.ID)
+	_, err := svc.Retire(bin.ID)
 	if err == nil {
 		t.Fatal("Retire must refuse a bin bound to a live order")
 	}
@@ -1186,7 +1264,8 @@ func TestBinService_Retire_AllowedWhenOnlyTerminalOrders(t *testing.T) {
 		o.HoldFromBirth(binID)
 	})
 
-	testutil.MustNoErr(t, svc.Retire(bin.ID), "Retire with only terminal referencing orders")
+	_, err := svc.Retire(bin.ID)
+	testutil.MustNoErr(t, err, "Retire with only terminal referencing orders")
 
 	got, err := db.GetBin(bin.ID)
 	testutil.MustNoErr(t, err, "GetBin")

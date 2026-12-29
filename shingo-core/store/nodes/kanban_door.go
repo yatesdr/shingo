@@ -24,10 +24,11 @@ type DoorLine struct {
 	// coming. The keeper does not fetch them (docs/terminology.md, "Tops &
 	// Bottoms"), so nothing is asked.
 	TopsWant, TopsResident, TopsComing int
-	// FreeSlots is the group's slots the store resolver's flat arm would take this cart on, its
-	// admits included: at 0 the door passes the group with no statement. A level is held in
-	// direct positions, so a line asked for a fit is flat.
-	// PIN: TestKanbanDoor_ItsFreeSlotsAreTheResolversSlots
+	// FreeSlots is the group's empty, unasked slots that admit this cart, its own positions and
+	// its lanes' slots (nodetree.SlotsBelow): at 0 the door passes the group with no statement.
+	// On a flat group they are the slots the store resolver's flat arm would take; a lane's
+	// count leaves the resolver to choose which one its mouth reaches.
+	// PIN: TestKanbanDoor_ItsFreeSlotsAreTheResolversSlots, TestKanbanLane_TheDoorsFreeSlots
 	FreeSlots int
 }
 

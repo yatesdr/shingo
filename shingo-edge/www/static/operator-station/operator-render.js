@@ -660,9 +660,9 @@ function confirmPushEmpty(nodeID, carriers, bare, lit, stageTwo, cartType) {
 function confirmPush(nodeID, binID, payload, cartType) {
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
-    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Release cart' }));
+    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Release bin' }));
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'Send the loaded cart on its way - the line waiting for it gets the order.' }));
+        textContent: 'Send the loaded bin on its way - the line waiting for it gets the order.' }));
     const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH · ' + (cartType || payload || '') });
     push.addEventListener('click', function() {
         overlay.remove();
@@ -1081,7 +1081,10 @@ function createNodeButton(entry) {
 //   - dispatched                       → the robot's name, "Dispatched" until the
 //     fleet names one (Core tells dispatched before any robot moves)
 //   - in_transit + no bin at this node → ETA countdown ("ETA: ~3 min")
-//   - staged, released here and sent   → "Released — robot leaving" (the robot
+//   - staged, released here, and Core  → "Released, waiting on the robot
+//     holds it until the robot system    system" (release_unsettled)
+//     says whether it took it
+//   - staged, released here and sent   → "Released · sent" (the robot
 //     leaves when Core says so)
 //   - staged                           → "Arrived" (robot at the spot)
 //   - in_transit + bin already at node → skip (the order has reverted
@@ -1108,9 +1111,12 @@ function appendETAPills(btn, inboundOrders, binState) {
             pills.push({ text: 'Not cancelled', overdue: true, title: o.cancel_refused });
         } else if (o.status === 'dispatched') {
             pills.push({ text: o.robot_id || 'Dispatched', overdue: false });
+        } else if (o.status === 'staged' && o.release_unsettled) {
+            // Released here; the robot system has not said whether it took it.
+            pills.push({ text: 'Released, waiting on the robot system', overdue: false });
         } else if (o.status === 'staged' && o.release_sent) {
             // Released here; the robot leaves when Core says so.
-            pills.push({ text: 'Released — robot leaving', overdue: false });
+            pills.push({ text: 'Released · sent', overdue: false });
         } else if (o.status === 'staged') {
             pills.push({ text: 'Arrived', overdue: false });
         } else if (o.status === 'faulted') {
@@ -1137,16 +1143,16 @@ function appendETAPills(btn, inboundOrders, binState) {
 
 // isReleaseReady drives the os-release-ready blue glow.
 // Production: swap_ready (store.ComputeSwapReady), the pair released as one.
-// Changeover: a leg parked at a station wait of a changeover purpose (ready,
-// tooling done), from the server's release_purposes. The act at the click
-// decides what goes and what holds, and a supply that cannot go yet is held
-// with an intent that goes by itself, so the glow does not wait on the supply.
-// A node the changeover leaves unchanged keeps its production glow.
+// Changeover: a leg parked at a station wait of a purpose the server offers a
+// changeover RELEASE of (release_purposes' offer: ready or tooling done, at a
+// node the changeover changes), the button changeoverReleasePurpose draws.
+// The act at the click decides what goes and what holds, and a supply that
+// cannot go yet is held with an intent that goes by itself, so the glow does
+// not wait on the supply. A node the changeover leaves unchanged keeps its
+// production glow.
 function isReleaseReady(entry) {
     if (entry.swap_ready) return true;
-    const task = entry.changeover_task;
-    if (!task || task.situation === 'unchanged') return false;
-    return (entry.release_purposes || []).some(p => p.ready && p.purpose !== 'swap');
+    return (entry.release_purposes || []).some(p => p.ready && p.offer);
 }
 
 function nodeColorClass(entry) {

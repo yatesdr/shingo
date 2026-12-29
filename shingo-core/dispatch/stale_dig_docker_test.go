@@ -5,6 +5,7 @@ package dispatch
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -447,8 +448,9 @@ func TestStaleDig_DeadClaimantObstruction_Dissolves(t *testing.T) {
 }
 
 // TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes: a held bin buried
-// after its hold was taken is found by the gate at the mark, and the order
-// summons its own dig there, keeping `staged` and its lane lock. The dig goes
+// after its hold was taken is found by the gate at the mark (the group's pass
+// the valve runs at create), and the order summons its own dig there, keeping
+// `staged` and its lane lock. The dig goes
 // stale and dissolves; the order keeps its mark and bin and the next pass
 // summons a dig that includes the wall; that dig completes, the tail is
 // appended where the robot stands, the demand confirms, and no lock is left.
@@ -485,14 +487,14 @@ func TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes(t *testing.T) {
 		return o
 	}
 
-	// ── to the mark, and the gate finds it buried ─────────────────────────────
+	// ── to the mark, where the gate finds it buried and summons its dig ───────
 	_, err = d.DispatchHand(order, held.ID, slots[3], line)
 	testutil.MustNoErr(t, err, "dispatch the held-bin order")
-	if o := reload("at the mark"); !IsGateStaged(o) || o.QueueCause != string(CauseLaneTargetBuried) {
-		t.Fatalf("the order is %s (staged=%v, cause %q), want it held at the mark as buried — the rest of "+
-			"this test is about the dig the gate summons for it", o.Status, IsGateStaged(o), o.QueueCause)
+	if o := reload("at the mark"); !IsGateStaged(o) || o.QueueCause != string(CauseStagedOwnDig) {
+		t.Fatalf("the order is %s (staged=%v, cause %q), want it held at the mark digging its own lane — "+
+			"the rest of this test is about the dig the gate summons for it", o.Status, IsGateStaged(o),
+			o.QueueCause)
 	}
-	d.EvaluateLaneReleases(lane.ID)
 	legs := legsOf(t, db, order.ID)
 	if len(legs) != 2 || legs[0].VendorOrderID == "" || legs[1].Status != protocol.StatusPending {
 		t.Fatalf("the own dig is %+v, want two legs with the first sent and the second pending", legs)
@@ -557,10 +559,9 @@ func TestStaleDig_GateOwnDig_DissolvesResummonsAndCompletes(t *testing.T) {
 // TestStaleDig_TheOwnDigResumeReAsksTheDropBeforeItAppends: a store waiting at
 // its mark named its slot before another order claimed the bin behind it; the
 // gate found the slot walled and the store summoned its own dig. When the
-// dig's chapter closes, the resume goes through the gate's own release
-// (releaseAdmittedCandidate): the drop is re-asked against the lane as it
-// stands, with the burial guard, before the tail is sent, so the bin is not
-// put in front of the claimed one.
+// dig's chapter closes, the group's pass releases it (releaseStoreCandidate):
+// the drop is re-asked against the lane as it stands, with the burial guard,
+// before the tail is sent, so the bin is not put in front of the claimed one.
 func TestStaleDig_TheOwnDigResumeReAsksTheDropBeforeItAppends(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -575,7 +576,7 @@ func TestStaleDig_TheOwnDigResumeReAsksTheDropBeforeItAppends(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		p, pErr := db.GetNodeByDotName(fmt.Sprintf("SD-RS-PARK-%d", i))
 		testutil.MustNoErr(t, pErr, "read a parking child")
-		testutil.MustNoErr(t, db.SetNodePayloads(p.ID, []int64{parkOnly.ID}), "the parking child declares it")
+		testutil.MustNoErr(t, db.AssignPayloadToNode(p.ID, parkOnly.ID), "the parking child declares it")
 	}
 	testdb.CreateBinAtNode(t, db, bp.Code, slots[0].ID, "SD-RS-BLK")
 	claimed := testdb.CreateBinAtNode(t, db, bp.Code, slots[2].ID, "SD-RS-CLAIMED")
@@ -630,5 +631,105 @@ func TestStaleDig_TheOwnDigResumeReAsksTheDropBeforeItAppends(t *testing.T) {
 		t.Fatalf("the resume sent the store to %s, in front of bin %d at %s, which order %d claimed while "+
 			"the store waited: the tail it appended was chosen before the claim and never re-asked",
 			drop.Node, claimed.ID, slots[2].Name, collector.ID)
+	}
+}
+
+// TestDigBlocker_ASwapForABinTheDigIsMovingQueuesUntilItIsParked: today's
+// answer to the owner's example. Lane X holds four bins; an order wants the
+// deepest, and its dig parks the first blocker; then a coordinated swap asks
+// for the third bin at a cell. The dig holds the lane, so the swap finds no bin
+// it may take and queues holding nothing, under "Waiting for material". The
+// dig's own leg holds the third bin and parks it in the group; the swap's next
+// try takes it from there to the cell, and the dig's order goes on to its bin.
+// MUTATION: drop the dig-row test from ListChildNodesUnlocked; the swap no
+// longer waits under ngrp-resolve.
+func TestDigBlocker_ASwapForABinTheDigIsMovingQueuesUntilItIsParked(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	d, _ := newTestDispatcherWithResolver(t, db)
+	grp, lane, slots, bp := staleDigLane(t, db, "OWNX")
+	for _, code := range []string{"OWNX-A", "OWNX-C"} {
+		testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: code, UOPCapacity: 100}), "payload")
+	}
+	testdb.CreateBinAtNode(t, db, bp.Code, slots[0].ID, "OWNX-B1")
+	testdb.CreateBinAtNode(t, db, bp.Code, slots[1].ID, "OWNX-B2")
+	third := testdb.CreateBinAtNode(t, db, "OWNX-C", slots[2].ID, "OWNX-B3")
+	deepest := testdb.CreateBinAtNode(t, db, "OWNX-A", slots[3].ID, "OWNX-B4")
+	lineNode(t, db, "OWNX-LINE")
+	cell := lineNode(t, db, "OWNX-CELL")
+
+	dig := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID, o.OrderType, o.PayloadCode = "ownx-dig", OrderTypeRetrieve, "OWNX-A"
+		o.DeliveryNode, o.Status = "OWNX-LINE", protocol.StatusPending
+	})
+	if _, pe := d.planner.planBuriedReshuffle(dig, &BuriedError{Bin: deepest, Slot: slots[3], LaneID: lane.ID}); pe != nil {
+		t.Fatalf("fixture: the dig must plan, got %s: %s", pe.Code, pe.Detail)
+	}
+	legs := legsOf(t, db, dig.ID)
+	if len(legs) != 4 {
+		t.Fatalf("fixture: the dig planned %d legs, want three blockers and the retrieve", len(legs))
+	}
+	legFor := func(bin int64) *orders.Order {
+		for _, l := range legsOf(t, db, dig.ID) {
+			if c := testdb.OnlyCart(t, l); c != nil && *c == bin {
+				return l
+			}
+		}
+		t.Fatalf("no leg of the dig carries bin %d", bin)
+		return nil
+	}
+	landLeg(t, d, db, legs[0])
+	testutil.MustNoErr(t, d.AdvanceCompoundOrder(dig.ID), "the dig's next leg goes")
+
+	// The swap asks for the third bin, at a cell.
+	d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+		OrderUUID: "ownx-swap", PayloadCode: "OWNX-C", Quantity: 1,
+		Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: grp.Name}, {Action: "dropoff", Node: cell.Name}},
+	})
+	swap := testdb.RequireOrder(t, db, "ownx-swap")
+	tryTheSwap := func() *orders.Order {
+		t.Helper()
+		if protocol.IsAcquiring(swap.Status) {
+			_ = d.DispatchPreparedComplex(swap) // the scanner's tick; a wait comes back as an error
+		}
+		swap = testdb.RequireOrder(t, db, "ownx-swap")
+		return swap
+	}
+	const waits = "Step 0: Waiting for material: OWNX-C in OWNX-GRP"
+	for _, phase := range []string{"while the dig moves the second blocker", "while the dig's robot has the third bin"} {
+		swap = tryTheSwap()
+		if !protocol.IsAcquiring(swap.Status) || swap.QueueCause != string(CauseNGRPResolve) ||
+			swap.QueueReason != waits || testdb.OnlyCart(t, swap) != nil {
+			t.Fatalf("%s the swap is %s under %q, %q, holding %s; want it queued under %q, %q, holding nothing",
+				phase, swap.Status, swap.QueueCause, swap.QueueReason, ptrText(testdb.OnlyCart(t, swap)),
+				CauseNGRPResolve, waits)
+		}
+		if leg := legFor(third.ID); protocol.IsTerminal(leg.Status) {
+			t.Fatalf("%s the dig's leg for the third bin is %s, want it still holding the bin", phase, leg.Status)
+		}
+		next := legsOf(t, db, dig.ID)[1]
+		if phase == "while the dig's robot has the third bin" {
+			next = legFor(third.ID)
+		}
+		landLeg(t, d, db, next)
+		testutil.MustNoErr(t, d.AdvanceCompoundOrder(dig.ID), "the dig's next leg goes")
+	}
+
+	// The third bin is parked in the group, out of the lane; the swap takes it.
+	parked, err := db.GetBin(third.ID)
+	testutil.MustNoErr(t, err, "read the third bin")
+	if parked.NodeID == nil || !strings.HasPrefix(parked.NodeName, "OWNX-PARK-") {
+		t.Fatalf("the dig parked the third bin at %s, want one of the group's parking slots", parked.NodeName)
+	}
+	swap = tryTheSwap()
+	if c := testdb.OnlyCart(t, swap); swap.VendorOrderID == "" || c == nil || *c != third.ID ||
+		swap.SourceNode != parked.NodeName || swap.DeliveryNode != cell.Name {
+		t.Fatalf("after the dig parked it the swap is %s (vendor %q) carrying %s from %s to %s, want it sent for "+
+			"bin %d from %s to %s", swap.Status, swap.VendorOrderID, ptrText(c), swap.SourceNode,
+			swap.DeliveryNode, third.ID, parked.NodeName, cell.Name)
+	}
+	if last := legFor(deepest.ID); last.VendorOrderID == "" {
+		t.Errorf("the dig's order did not go on to its own bin (leg %d %s, cause %q)", last.ID, last.Status,
+			last.QueueCause)
 	}
 }

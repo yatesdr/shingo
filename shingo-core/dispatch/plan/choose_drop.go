@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"shingo/protocol"
 	"shingocore/dispatch/binresolver"
 	"shingocore/domain"
 	"shingocore/kanban"
@@ -15,7 +16,7 @@ import (
 // rules first, then the group's configured store algorithm (binresolver's LKND
 // and DPTH), no scoring. It is asked at plan time (intake, asker Anyone), at
 // acquiring (the replay and asIntent's re-made choices) and at release (the
-// group gate pass, the valve, the own-dig resume), so the three agree.
+// group gate pass, which the valve at create runs), so the three agree.
 // PIN: TestC2cPin_EveryDropInAGroupGoesThroughChooseDrop (dispatch)
 //
 //	enabled, payload and carrier allowed, empties-only, the declared level,
@@ -204,6 +205,26 @@ func (p *Planner) ChooseDrop(group *nodes.Node, need DropNeed) (DropChoice, erro
 		return choice, nil
 	}
 	return DropChoice{}, err
+}
+
+// NoRoomFor asks the group pick for the set-down at step i of a plan whose own
+// pass has not made it: nil when a member stands free for the cart, or the
+// refusal is not one emptying a member answers; else the refusal, whose Takers
+// are the members that would take the cart. The payload and the carrier are the
+// ones that pass asks with (reResolveGroupStep), so the two agree. Reads only.
+// PIN: TestSwapThroughBuffer_ChangeoverTakesTheBufferCart (dispatch)
+func (p *Planner) NoRoomFor(group *nodes.Node, steps []Step, i int, orderPayload string,
+	asker domain.DigAsker) *binresolver.NoRoomError {
+	payload := DropPayload(i, steps[i].PayloadCode, orderPayload,
+		func(j int) bool { return steps[j].Action == protocol.ActionPickup },
+		func(j int) bool { return steps[j].Empty })
+	_, err := p.ChooseDrop(group, DropNeed{Payload: payload, Asker: asker,
+		Stated: cartStatement(p.CartBeforeStep(steps, i), orderPayload, payload)})
+	var room *binresolver.NoRoomError
+	if !errors.As(err, &room) {
+		return nil
+	}
+	return room
 }
 
 // tradingResolver is the resolver's NGRP store arm with the swap rung asked

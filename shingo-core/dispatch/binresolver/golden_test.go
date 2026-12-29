@@ -15,8 +15,9 @@ import (
 
 var updateFlag = flag.Bool("update", false, "update golden files")
 
-// The golden scenarios hold each retrieve algorithm's answer, over fixed
-// fakes, to testdata/golden/retrieve_algorithms.json.
+// The golden scenarios hold the answer under each stored retrieve algorithm,
+// over fixed fakes, to testdata/golden/retrieve_algorithms.json. A group whose
+// only storage is one lane runs COST's rule in FIFO's place (retrieveRule).
 //
 // Run with -update to regenerate golden files:
 //
@@ -95,7 +96,9 @@ func TestGolden_RetrieveAlgorithms(t *testing.T) {
 		},
 		// buried_accessible_mismatch: the accessible bin at the front of the
 		// lane carries P2 (wrong payload), while a buried bin deeper in the
-		// lane carries the requested P1. No accessible P1 exists, so:
+		// lane carries the requested P1. A second, empty lane keeps the group
+		// from being one lane, so each stored rule runs. No accessible P1
+		// exists, so:
 		//   - FIFO: FindOldestBuriedBin returns the P1 bin → BuriedError
 		//   - COST: FindBuriedBin returns the P1 bin (shallowest buried) → BuriedError
 		//   - FAVL: skips burial entirely, no accessible P1 → error
@@ -104,7 +107,7 @@ func TestGolden_RetrieveAlgorithms(t *testing.T) {
 			setup: func(f *fakeStore) (*nodes.Node, string) {
 				group := ngrpNode(4, "GRP4")
 				lane := laneChild(40, "L4")
-				f.children[group.ID] = []*nodes.Node{lane}
+				f.children[group.ID] = []*nodes.Node{lane, laneChild(41, "L4B")}
 				frontSlot := slotInLane(400, "front")
 				buriedSlot := slotInLane(401, "buried")
 				f.nodes[frontSlot.ID] = frontSlot
@@ -124,7 +127,8 @@ func TestGolden_RetrieveAlgorithms(t *testing.T) {
 		},
 		// buried_older_behind_accessible: the accessible bin carries the
 		// requested P1 but is newer; a buried bin also carries P1 and is
-		// older. This is the FIFO-vs-COST behavioral split:
+		// older. A second, empty lane keeps the group from being one lane.
+		// This is the FIFO-vs-COST behavioral split:
 		//   - FIFO: buried older bin wins → BuriedError (reshuffle to get oldest)
 		//   - COST: accessible bin wins (avoids reshuffle) → returns accessible
 		//   - FAVL: returns first available (accessible bin) → no reshuffle
@@ -133,7 +137,7 @@ func TestGolden_RetrieveAlgorithms(t *testing.T) {
 			setup: func(f *fakeStore) (*nodes.Node, string) {
 				group := ngrpNode(5, "GRP5")
 				lane := laneChild(50, "L5")
-				f.children[group.ID] = []*nodes.Node{lane}
+				f.children[group.ID] = []*nodes.Node{lane, laneChild(51, "L5B")}
 				accSlot := slotInLane(500, "acc")
 				buriedSlot := slotInLane(501, "buried")
 				f.nodes[accSlot.ID] = accSlot
@@ -151,11 +155,60 @@ func TestGolden_RetrieveAlgorithms(t *testing.T) {
 			},
 			algorithms: []string{RetrieveFIFO, RetrieveCOST, RetrieveFAVL},
 		},
+		// one_lane_older_behind_accessible: buried_older_behind_accessible's
+		// carts in a group whose only storage is that lane, where FIFO stored
+		// runs COST's rule (retrieveRule):
+		//   - FIFO, COST, FAVL: accessible bin → returns accessible, no reshuffle
+		{
+			name: "one_lane_older_behind_accessible",
+			setup: func(f *fakeStore) (*nodes.Node, string) {
+				group := ngrpNode(7, "GRP7")
+				lane := laneChild(70, "L7")
+				f.children[group.ID] = []*nodes.Node{lane}
+				accSlot := slotInLane(700, "acc")
+				buriedSlot := slotInLane(701, "buried")
+				f.nodes[accSlot.ID] = accSlot
+				f.nodes[buriedSlot.ID] = buriedSlot
+				acc := availBin(7001, "P1", now.Add(-10*time.Minute))
+				attachSlot(acc, accSlot)
+				f.sourceInLane[lane.ID] = acc
+				buried := availBin(7002, "P1", now.Add(-2*time.Hour))
+				attachSlot(buried, buriedSlot)
+				f.oldestBuried[lane.ID] = laneBuried{bin: buried, slot: buriedSlot}
+				f.buriedAny[lane.ID] = laneBuried{bin: buried, slot: buriedSlot}
+				return group, "P1"
+			},
+			algorithms: []string{RetrieveFIFO, RetrieveCOST, RetrieveFAVL},
+		},
+		// one_lane_accessible_mismatch: buried_accessible_mismatch's carts in a
+		// group whose only storage is that lane:
+		//   - FIFO (run as COST), COST: the buried P1 bin → BuriedError
+		//   - FAVL: kept, never digs → error (the pull waits for material)
+		{
+			name: "one_lane_accessible_mismatch",
+			setup: func(f *fakeStore) (*nodes.Node, string) {
+				group := ngrpNode(8, "GRP8")
+				lane := laneChild(80, "L8")
+				f.children[group.ID] = []*nodes.Node{lane}
+				frontSlot := slotInLane(800, "front")
+				buriedSlot := slotInLane(801, "buried")
+				f.nodes[frontSlot.ID] = frontSlot
+				f.nodes[buriedSlot.ID] = buriedSlot
+				front := availBin(8001, "P2", now.Add(-1*time.Hour))
+				attachSlot(front, frontSlot)
+				f.sourceInLane[lane.ID] = front
+				buried := availBin(8002, "P1", now.Add(-3*time.Hour))
+				attachSlot(buried, buriedSlot)
+				f.oldestBuried[lane.ID] = laneBuried{bin: buried, slot: buriedSlot}
+				f.buriedAny[lane.ID] = laneBuried{bin: buried, slot: buriedSlot}
+				return group, "P1"
+			},
+			algorithms: []string{RetrieveFIFO, RetrieveCOST, RetrieveFAVL},
+		},
 		// locked_lane_buried_bin: the only lane holds a buried P1 bin and a
 		// dig holds the lane; the candidate query drops it, buried scan too.
-		//   - FIFO: skips locked lane → no accessible, no buried found → error
-		//   - COST: skips locked lane → no accessible, no buried found → error
-		//   - FAVL: skips locked lane → no first match → error
+		// Each stored rule (FIFO as COST, the group being one lane) skips the
+		// locked lane → no accessible, no buried found → error.
 		// The error is transient (classifyEmptyGroup reads the lane).
 		{
 			name: "locked_lane_buried_bin",

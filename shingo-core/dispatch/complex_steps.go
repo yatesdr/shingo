@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"shingocore/dispatch/plan"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -229,13 +230,15 @@ func mintVendorOrderID(orderID int64) string {
 
 // mintBlockID hand-authors a block ID unique within a vendor order:
 // "<vendorOrderID>-b<n>", and the advanced-load-sequence expansion suffixes
-// "-<k>" on the same base. Uniqueness is SEER's only contract on it (a
-// duplicate is rejected 50001), and Core's record of each block
+// "-<k>" on the same base. The vendor's HTTP API documents a repeated blockId
+// on setOrder or addBlocks as refused (code 50001, "already exist"), untested
+// against a plant's RDS; the fleet simulator refuses one too (PIN:
+// TestReleaseOrder_ARepeatedBlockIDIsRefused). Core's record of each block
 // (orders.block_actions) is keyed on it, so the id the fleet reports must be
-// the id Core sent. It must stay deterministic given (vendorOrderID, n): two
-// racing appends of one tail (the valve and the lane-gate evaluator) must
-// compute the same ids, so SEER's duplicate rejection catches the second
-// rather than the robot getting the tail twice. No uuid, timestamp or counter.
+// the id Core sent. Deterministic given (vendorOrderID, n), with no uuid,
+// timestamp or counter: a refused append cut again re-sends the same ids
+// (ClaimAppend's doc). Of two appends of one tail at once, Core turns the
+// second away at the wait's claim (waitClaim).
 func mintBlockID(vendorOrderID string, n int) string {
 	return fmt.Sprintf("%s-b%d", vendorOrderID, n)
 }
@@ -257,11 +260,10 @@ func stepsToBlocks(vendorOrderID string, steps []resolvedStep, names []string, b
 		expand = loadLegAt(steps)
 	}
 	for i, s := range steps {
-		if s.Action == protocol.ActionWait && s.Node == "" {
-			// Bare wait (no node) is a split point only — not an RDS block.
+		base, ok := blockNumber(s, i, blockOffset)
+		if !ok {
 			continue
 		}
-		base := blockOffset + i + 1
 		// Expand the load leg (first pickup) for a configured payload. All four
 		// blocks carry the SAME location (the source); only the binTask differs,
 		// matching the vendor's working same-location Postman order.
@@ -298,6 +300,17 @@ func stepsToBlocks(vendorOrderID string, steps []resolvedStep, names []string, b
 	return blocks
 }
 
+// blockNumber is the n the block of the step at i is minted from
+// (mintBlockID): its position past blockOffset, so an id never depends on what
+// the block sends. ok is false for a bare wait (no node), a split point only,
+// which sends no block.
+func blockNumber(s resolvedStep, i, blockOffset int) (n int, ok bool) {
+	if s.Action == protocol.ActionWait && s.Node == "" {
+		return 0, false
+	}
+	return blockOffset + i + 1, true
+}
+
 // loadLegAt is the step a load sequence expands: the first pickup in steps, -1
 // for none.
 func loadLegAt(steps []resolvedStep) int {
@@ -332,14 +345,14 @@ func blockActions(blocks []fleet.OrderBlock) map[string]string {
 
 // widenSupplyPickups lets a complex supply pickup see the loader pool, not one
 // node: a pool hit rewrites the step to the bin's real node, and a dry pool is
-// returned for the caller to hold under a scoped cause rather than a terminal
-// skip. It widens a pickup that is not Empty and not a removal (an evac stays
-// node-bound and payload-agnostic: it clears whatever sits at the line). The
-// anchor is the step's Group if set, else its Node, re-derived every pass so a
-// widened step survives restarts; synthetic anchors are skipped. A rewrite
-// stamps Group, and changed is set explicitly for a Group-only stamp, since the
-// caller persists on changed. It returns the first non-Found result of a
-// widened need, nil when all resolved. PIN: TestWidenSupplyPickups_ScopeMatrix
+// returned for the caller to hold under a scoped cause. Not widened: an Empty
+// pickup, a removal (it clears whatever sits at the line), and one anchored at a
+// lane. One anchored at a node group is the group pick's, moved only when the
+// swap's return has nowhere to land (returnLiftFrom). The anchor is the step's
+// Group if set, else its Node, re-derived every pass; a rewrite stamps Group, and
+// changed is set for a Group-only stamp too, since the caller persists on it. It
+// returns the first non-Found result of a widened need, nil when all resolved.
+// PIN: TestWidenSupplyPickups_ScopeMatrix, TestSwapThroughBuffer_AWaitingPairPicksAgain
 func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedStep) ([]resolvedStep, bool, *SourceResult) {
 	if d.finder == nil {
 		return steps, false, nil
@@ -406,14 +419,18 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 		if anchor == "" {
 			continue
 		}
-		if n, err := d.db.GetNodeByDotName(anchor); err != nil || n == nil || n.IsSynthetic {
-			continue // unknown or synthetic anchor — not this seam's job
+		n, err := d.db.GetNodeByDotName(anchor)
+		if err != nil || n == nil || (n.IsSynthetic && n.NodeTypeCode != protocol.NodeClassNGRP) {
+			continue // unknown anchor, or a lane's: not this seam's job
 		}
 		// A swap's return is asked first where it can land, once per call and
 		// only for a leg with a sibling (returnLiftFrom).
 		if !liftRead && order.SiblingOrderUUID != "" {
 			liftFrom, liftWhy = d.returnLiftFrom(order)
 			liftRead = true
+		}
+		if n.IsSynthetic && len(liftFrom) == 0 {
+			continue // the group pick's choice stands: the return has room, or there is none
 		}
 		// The STEP's part when it names one: a changeover supply carries the
 		// outgoing part on the order and names the incoming one on its fetch.
@@ -426,6 +443,9 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 			Asker:        digAskerFor(order),
 			LiftFrom:     liftFrom,
 		})
+		if n.IsSynthetic && (MapFinderOutcome(res) != OutcomeFound || !slices.Contains(liftFrom, res.Node.ID)) {
+			continue // no cart to lift where the return could land: the group pick's choice stands, and the return waits
+		}
 		switch MapFinderOutcome(res) {
 		case OutcomeFound:
 			if res.PassedOver != nil {
@@ -465,11 +485,14 @@ func anchorFor(step resolvedStep) string {
 }
 
 // heldNeedUnreachable asks whether a bin this order already holds can still be
-// got. It returns nil when the bin is reachable, or when the hold is not the
-// kind this applies to (a slot row, a stray whose node could not be resolved,
-// a bin outside any lane), else a BuriedError describing the dig that would
-// clear it. A read that fails returns an error and the caller keeps the hold:
-// the opposite would release a live reservation on a database hiccup.
+// got. It returns nil when the bin is in turn (reachable, or behind carts sent
+// orders are collecting: its robot waits its turn at the lane's spot), or when
+// the hold is not the kind this applies to (a slot row, a stray whose node
+// could not be resolved, a bin outside any lane), else a BuriedError
+// describing the dig that would clear it. A read that fails returns an error
+// and the caller keeps the hold: the opposite would release a live reservation
+// on a database hiccup.
+// PIN: TestComplexBurst_TwoOffBringsFromOneLane_BothSentInCartOrder (engine)
 func (d *Dispatcher) heldNeedUnreachable(hb *heldReservation) (*BuriedError, error) {
 	if hb.kind == reservations.KindSlot || hb.binID == 0 || hb.nodeID == 0 {
 		return nil, nil
@@ -481,11 +504,11 @@ func (d *Dispatcher) heldNeedUnreachable(hb *heldReservation) (*BuriedError, err
 	if lane == nil {
 		return nil, nil // not in a lane: nothing can be in front of it
 	}
-	blockers, err := findBuriedBlockers(d.db, hb.nodeID)
+	inTurn, err := d.db.IsSlotInTurn(hb.nodeID)
 	if err != nil {
-		return nil, fmt.Errorf("blockers in front of held bin %d: %w", hb.binID, err)
+		return nil, fmt.Errorf("is held bin %d in turn: %w", hb.binID, err)
 	}
-	if len(blockers) == 0 {
+	if inTurn {
 		return nil, nil
 	}
 	bin, err := d.db.GetBin(hb.binID)
@@ -566,11 +589,12 @@ func (d *Dispatcher) recalcBuriedNeed(order *orders.Order, hb *heldReservation, 
 // to the group it was made from, so this pass makes it again
 // (reResolveComplexStepsFor's group arm): acquiring is where a choice is made,
 // or a slot an earlier pass chose is re-checked forever after another order
-// takes its bin. Kept as chosen: a step the Edge named (no Group); a step the
-// vacated-slot rule stamped (its own arm re-asks it); a step whose Group is a
-// concrete pool anchor (the supply widen re-derives it); and a pickup at a
-// node where the order soft-holds a bin (asIntentKeeping: the hold is the
-// choice, and the owner-blind finders cannot see it).
+// takes its bin. A pickup widened from a concrete pool anchor goes back to that
+// anchor the same way, and the supply widen re-derives it. Kept as chosen: a
+// step the Edge named (no Group); a step the vacated-slot rule stamped (its own
+// arm re-asks it); and a pickup at a node where the order soft-holds a bin
+// (asIntentKeeping: the hold is the choice, and the owner-blind finders cannot
+// see it).
 func asIntent(steps []resolvedStep) []resolvedStep {
 	return asIntentKeeping(steps, nil)
 }

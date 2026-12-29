@@ -121,14 +121,14 @@ func (e *Engine) handleNodeOrderDelivered(delivered OrderDeliveredEvent) {
 			}
 			log.Printf("market_pullback: auto-cleared bin at %s on delivery", node.CoreNodeName)
 			// The stamp and the identity: the auto-clear started this carrier's
-			// next life, and it is known-empty now — the clear is the
-			// operator-visible event the Clear button's shape records. The claim
-			// is the seat's own (the landing does not move it).
-			var claimID *int64
-			if rt, rerr := e.db.GetProcessNodeRuntime(node.ID); rerr == nil && rt != nil {
-				claimID = rt.ActiveClaimID
+			// next life, and it is known-empty now (the Clear button's shape).
+			// The claim is the seat's own, from the read the zero is guarded by.
+			rt, rerr := e.db.GetProcessNodeRuntime(node.ID)
+			if rerr != nil || rt == nil {
+				log.Printf("market_pullback: read the seat at %s to record the clear: %v", node.CoreNodeName, rerr)
+				return
 			}
-			if err := e.carrierClearedInPlace(node.ID, node.CoreNodeName, claimID, cleared.BinID, cleared.DeltaEpoch); err != nil {
+			if err := e.carrierClearedInPlace(processes.CarrierOf(rt), node.CoreNodeName, rt.ActiveClaimID, cleared.BinID, cleared.DeltaEpoch, byMarketClear); err != nil {
 				log.Printf("market_pullback: record the clear at %s: %v", node.CoreNodeName, err)
 			}
 		}
@@ -176,11 +176,13 @@ func (e *Engine) deliveredAtNode(order *storeorders.Order, node *processes.Node,
 
 // checkDeliveredCarrier is the delivered's one check: the order delivered its
 // carrier to this seat, its landing should have bound it, and the seat holds
-// something else (or nothing). It says so once, by name, and writes nothing;
-// the operator's Record Count on the bin tab binds it. A delivered with no
+// something else (or nothing). It says so once, by name, and asks Core the
+// seat repair at once, naming the order (askDeliveredSeat), which binds the
+// cart Core has there, as ours when it is that order's cart (repairsDelivery);
+// the operator's Record Count on the bin tab binds it too. A delivered with no
 // order.delivered behind it is said even where the seat holds the carrier:
 // nothing from the wire says it landed, and the pullback auto-clear does not
-// run for it. One read, the seat's runtime row.
+// run for it. One read, the seat's runtime row, and the ask's outbox row.
 func (e *Engine) checkDeliveredCarrier(node *processes.Node, delivered OrderDeliveredEvent) {
 	rt, err := e.db.GetProcessNodeRuntime(node.ID)
 	if err != nil || rt == nil {
@@ -200,6 +202,7 @@ func (e *Engine) checkDeliveredCarrier(node *processes.Node, delivered OrderDeli
 	}
 	e.raiseDeliveredNotBound(delivered, node.CoreNodeName,
 		fmt.Sprintf("delivered here, but the seat holds %s — its landing has not bound it", bound))
+	e.askDeliveredSeat(node, rt, *delivered.BinID, delivered.OrderUUID)
 }
 
 // handleFallbackDelivered is the delivered of an order with no Edge process

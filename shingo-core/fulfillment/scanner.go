@@ -671,6 +671,10 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 	switch dispatch.MapFinderOutcome(res) {
 	case dispatch.OutcomeWait:
 		s.setQueueReason(order, res.QueueCode, res.QueueCause, res.QueueParams)
+		// Once per wait, not per pass: a busy plant asks a waiting order dozens
+		// of times a second. PIN: TestScanner_AFinderWaitSaysItsLineOncePerWait
+		s.waitLines().Say(s.debugLog, order.ID, dispatch.WaitOf(order),
+			"fulfillment: order %d waits for its source: %s (%s)", order.ID, res.QueueCause, order.QueueReason)
 		return false
 	case dispatch.OutcomeReshuffle:
 		// The scanner is where a plain order's dig is planned, after the capacity gate
@@ -1134,6 +1138,15 @@ func (s *Scanner) logTransition(orderID int64, what string, err error) {
 		return
 	}
 	s.logFn("fulfillment: order %d %s: %v", orderID, what, err)
+}
+
+// waitLines is the dispatcher's once-per-wait sayer, nil (which says every
+// line) when no dispatcher is wired.
+func (s *Scanner) waitLines() *dispatch.WaitLines {
+	if s.dispatcher == nil {
+		return nil
+	}
+	return s.dispatcher.WaitLines()
 }
 
 // setQueueReason is the scanner's door onto the queue-reason columns — the

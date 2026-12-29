@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"shingo/protocol"
 )
 
 // measureEdgeWork is [S.6] EDGE WORK: each Edge's statements and log lines per
@@ -26,12 +28,13 @@ import (
 //     tag (edgeTags), verb, principal table and code path ("entry > reader").
 //     The old two-column "VERB table<TAB>count" still reads, with a note: no
 //     tag, no path, and each statement named by the first table in its text.
-//   - PLC ticks: the Edge's counter_snapshots rows with a positive delta, one
-//     per counter change the PLC manager read, kept longer than any run
-//     (counters.SnapshotRetention). The engine's tick path runs on the event
-//     the manager emits for such a row, which a point with no style linked
-//     does not get. The "counter delta" log line is a debug line the log gate
-//     can switch off, so it is not read.
+//   - PLC ticks: the reading rows of the Edge's station log with a positive
+//     delta, one per counted read of a reporting point or a station counter
+//     (the Edge's Engine.countRead and countLineRead), in every era: the
+//     readings history its v71 made from counter_snapshots, and the live eras.
+//     The log keeps them longer than any run (logship.Keep). The "counter
+//     delta" log line is a debug line the log gate can switch off, so it is
+//     not read.
 //   - Log lines: the Edge's log, by each line's [component] tag; none is
 //     "other".
 //   - Orders: Core's completed orders for the whole run (ORDERS completed).
@@ -61,7 +64,7 @@ type edgeWork struct {
 	stmtTotal int64
 	stmtsRead bool
 
-	ticks     int64 // PLC ticks: counter_snapshots rows with delta > 0
+	ticks     int64 // PLC ticks: the station log's readings with delta > 0
 	ticksRead bool
 
 	logLines  int
@@ -138,7 +141,8 @@ func (w *edgeWork) parseStatements(p, text string) error {
 // readPLCTicks counts the Edge's PLC ticks (measureEdgeWork says which rows).
 func readPLCTicks(db *sql.DB) (int64, error) {
 	var n int64
-	err := db.QueryRow(`SELECT COUNT(*) FROM counter_snapshots WHERE delta > 0`).Scan(&n)
+	err := db.QueryRow(`SELECT COUNT(*) FROM station_log WHERE kind = ? AND json_extract(body, '$.delta') > 0`,
+		protocol.LogKindReading).Scan(&n)
 	return n, err
 }
 
@@ -222,7 +226,7 @@ func printEdgeWork(out io.Writer, edges []*edgeReading, completed reading) {
 		ordersNote = strconv.Itoa(completed.n)
 	}
 	fmt.Fprintf(out, "\n%s  per PLC tick, run total, per completed order (%s); statements from each Edge's sim counter,"+
-		" PLC ticks from its counter_snapshots, log lines from its log\n", measureEdgeWork, ordersNote)
+		" PLC ticks from its station log's readings, log lines from its log\n", measureEdgeWork, ordersNote)
 
 	var stmts, logs, ticks int64
 	stmtsAll, logsAll, ticksAll := true, true, true
@@ -231,9 +235,9 @@ func printEdgeWork(out io.Writer, edges []*edgeReading, completed reading) {
 			continue
 		}
 		w := e.work
-		tk := "n/a (counter_snapshots not read)"
+		tk := "n/a (station_log not read)"
 		if w.ticksRead {
-			tk = fmt.Sprintf("%d (counter_snapshots rows with delta > 0)", w.ticks)
+			tk = fmt.Sprintf("%d (station_log readings with delta > 0)", w.ticks)
 			ticks += w.ticks
 		} else {
 			ticksAll = false

@@ -314,8 +314,8 @@ func ListLiveClaimsByProcess(db *sql.DB, processID int64) ([]NodeClaim, error) {
 	return out, rows.Err()
 }
 
-// GetClaim returns a single claim by id.
-func GetClaim(db *sql.DB, id int64) (*NodeClaim, error) {
+// GetClaim returns a single claim by id, on the store or a transaction.
+func GetClaim(db DBTX, id int64) (*NodeClaim, error) {
 	c, err := scanNodeClaim(db.QueryRow(`SELECT `+claimSelect+`
 		FROM style_node_claims WHERE id=?`, id))
 	if err != nil {
@@ -341,7 +341,7 @@ func GetClaimByNode(db *sql.DB, styleID int64, coreNodeName string) (*NodeClaim,
 // two disagree silently. Same liveClaims predicate, so a retired claim is
 // absent in both, and a style with no live claims is missing from the outer
 // map, which reads as GetClaimByNode's sql.ErrNoRows.
-func ClaimsByNodeForStyles(db *sql.DB, styleIDs []int64) (map[int64]map[string]*NodeClaim, error) {
+func ClaimsByNodeForStyles(db DBTX, styleIDs []int64) (map[int64]map[string]*NodeClaim, error) {
 	out := map[int64]map[string]*NodeClaim{}
 	if len(styleIDs) == 0 {
 		return out, nil
@@ -416,12 +416,11 @@ func IsPairedOnDeckNode(db *sql.DB, processID int64, coreNodeName string) (bool,
 // swap mode outside protocol.ConfigurableSwapModes and a mode's missing or
 // stray fields (modeArmViolation, noStaging), and stores no paired position on
 // a mode that names none (domain.NodeClaimInput.SavedPair). kinds is Core's
-// lane set as the engine holds it: a leg that names a lane is refused whatever
-// door the write came through (domain.CoreNodeKinds.RefuseLegs); a caller with
-// no node list passes the zero value, which refuses nothing. The dedicated-spot
-// check is a property of the whole table, so it is not run here: a door that
-// writes one claim uses UpsertClaimChecked, and the composer runs
-// CheckKeepStagedSpots after its last write.
+// node list as the engine holds it (refuseNodes, whatever door the write came
+// through); a caller with no node list passes the zero value, which refuses
+// nothing. The dedicated-spot check is a property of the whole table, so it is
+// not run here: a door that writes one claim uses UpsertClaimChecked, and the
+// composer runs CheckKeepStagedSpots after its last write.
 func UpsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64, error) {
 	id, _, err := upsertClaim(db, kinds, in)
 	return id, err
@@ -440,6 +439,46 @@ func UpsertClaimChecked(tx DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) 
 	}
 	moved, err := CheckKeepStagedSpots(tx, before)
 	return id, moved, err
+}
+
+// refuseNodes is the claim's refusals on Core's node list: a leg the list
+// refuses (domain.CoreNodeKinds.RefuseLegs) and a position another station
+// claims (refuseClaimedElsewhere). A claim that already names one is refused
+// on its next write of any kind until it is fixed, but for the exemption
+// refuseClaimedElsewhere makes.
+func refuseNodes(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) error {
+	if err := kinds.RefuseLegs(in); err != nil {
+		return err
+	}
+	return refuseClaimedElsewhere(db, kinds, in)
+}
+
+// refuseClaimedElsewhere refuses a claim whose own or paired position Core's
+// list marks as another station's (domain.CoreNodeKinds.ClaimedElsewhere),
+// unless a live claim of a live style on this Edge already names the node as
+// either: a double claim made before the rule, by an admin or by a direct edit
+// stays editable (Core flags it on its Edges page), every save of its flow
+// re-writing it, and another style of this Edge may name the node. One
+// statement for a node Core marks, none otherwise.
+// PIN: TestUpsertClaim_ANodeAnotherStationClaims.
+func refuseClaimedElsewhere(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) error {
+	for _, node := range []string{in.CoreNodeName, in.PairedCoreNode} {
+		holder := kinds.ClaimedElsewhere(node)
+		if holder == "" {
+			continue
+		}
+		var held bool
+		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM style_node_claims c
+			JOIN styles s ON s.id = c.style_id
+			WHERE s.deleted_at IS NULL AND c.retired_at IS NULL
+			  AND (c.core_node_name = ? OR c.paired_core_node = ?))`, node, node).Scan(&held); err != nil {
+			return err
+		}
+		if !held {
+			return &domain.ClaimedElsewhereError{Node: node, Holder: holder}
+		}
+	}
+	return nil
 }
 
 // upsertClaim is UpsertClaim, also returning the spot the row kept before
@@ -497,10 +536,8 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	// (domain.NodeClaimInput.SavedPair). After the arms, so a strict mode's
 	// refusal of the field is still the answer a single_robot claim gets.
 	in.PairedCoreNode = in.SavedPair()
-	// No leg names a lane. Asked of the input, before any statement: a claim
-	// that already names one is refused on its next write of any kind, until
-	// the leg is fixed.
-	if err := kinds.RefuseLegs(in); err != nil {
+	// Core's node list, asked of the input before any write (refuseNodes).
+	if err := refuseNodes(db, kinds, in); err != nil {
 		return 0, nil, err
 	}
 
@@ -980,47 +1017,78 @@ func (s servedScanner) Scan(dest ...any) error {
 	return s.rows.Scan(append(dest, &s.sc.ProcessID, &s.sc.ProcessName, &s.sc.StyleName, &s.sc.Incoming)...)
 }
 
-// ListClaimWatchPlaces returns, per process id, the distinct places its live
-// claims name across every live style that an Edge decision reads from the
-// bins table, sorted, in one statement. Every style, not the running one, so
-// the watch list built from it (StationService.buildBinNodes) does not move
-// with a changeover. The columns and their readers: a produce claim's
-// outbound_destination (a produce loader's pull-back, engine
-// operator_window_pullback.go); keep_staged_node (Engine.spotsCleared,
-// keepSpot, readSpotsAnd); inbound_staging and outbound_staging, where a
-// cancel leaves a carrier (readSpotsAnd, finishParkedTrips, sendCarrierBack,
-// claimOccupancy); paired_core_node, a press's back position (claimOccupancy).
-func ListClaimWatchPlaces(db DBTX) (map[int64][]string, error) {
-	rows, err := db.Query(`SELECT DISTINCT process_id, place FROM (
-		SELECT s.process_id, c.outbound_destination AS place
+// Each place a claim names, by its column: claimPlacesSQL's kind.
+const (
+	placeOwn             = "own"
+	placePaired          = "paired"
+	placeOutboundDest    = "outbound_destination"
+	placeKeepStaged      = "keep_staged"
+	placeInboundStaging  = "inbound_staging"
+	placeOutboundStaging = "outbound_staging"
+)
+
+// claimPlacesSQL is every place a live claim of a live style names, one row per
+// claim and column, as (process_id, place, kind, pair_mode): the one derivation
+// the bins watch list (ListClaimWatchPlaces) and the seat set (SeatWork) both
+// read, each through its own kinds, so the two lists cannot drift. kind is the
+// column (the place* constants); pair_mode is the claim's swap mode on a row
+// that names a pair (the claim's own node when it has a paired_core_node, and
+// the paired node), else blank.
+const claimPlacesSQL = `
+		SELECT s.process_id, c.core_node_name AS place, '` + placeOwn + `' AS kind,
+			CASE WHEN c.paired_core_node <> '' THEN c.swap_mode ELSE '' END AS pair_mode
+		FROM style_node_claims c
+		JOIN styles s ON s.id = c.style_id
+		WHERE s.deleted_at IS NULL AND` + liveClaims + `
+		AND c.core_node_name <> ''
+		UNION ALL
+		SELECT s.process_id, c.paired_core_node, '` + placePaired + `', c.swap_mode
+		FROM style_node_claims c
+		JOIN styles s ON s.id = c.style_id
+		WHERE s.deleted_at IS NULL AND` + liveClaims + `
+		AND c.paired_core_node <> ''
+		UNION ALL
+		SELECT s.process_id, c.outbound_destination, '` + placeOutboundDest + `', ''
 		FROM style_node_claims c
 		JOIN styles s ON s.id = c.style_id
 		WHERE s.deleted_at IS NULL AND` + liveClaims + `
 		AND c.role = 'produce' AND c.outbound_destination <> ''
 		UNION ALL
-		SELECT s.process_id, c.keep_staged_node
+		SELECT s.process_id, c.keep_staged_node, '` + placeKeepStaged + `', ''
 		FROM style_node_claims c
 		JOIN styles s ON s.id = c.style_id
 		WHERE s.deleted_at IS NULL AND` + liveClaims + `
 		AND c.keep_staged_node <> ''
 		UNION ALL
-		SELECT s.process_id, c.inbound_staging
+		SELECT s.process_id, c.inbound_staging, '` + placeInboundStaging + `', ''
 		FROM style_node_claims c
 		JOIN styles s ON s.id = c.style_id
 		WHERE s.deleted_at IS NULL AND` + liveClaims + `
 		AND c.inbound_staging <> ''
 		UNION ALL
-		SELECT s.process_id, c.outbound_staging
+		SELECT s.process_id, c.outbound_staging, '` + placeOutboundStaging + `', ''
 		FROM style_node_claims c
 		JOIN styles s ON s.id = c.style_id
 		WHERE s.deleted_at IS NULL AND` + liveClaims + `
-		AND c.outbound_staging <> ''
-		UNION ALL
-		SELECT s.process_id, c.paired_core_node
-		FROM style_node_claims c
-		JOIN styles s ON s.id = c.style_id
-		WHERE s.deleted_at IS NULL AND` + liveClaims + `
-		AND c.paired_core_node <> '')
+		AND c.outbound_staging <> ''`
+
+// seatKinds is the places that are seats (SeatWork): a claim's own node and
+// its paired_core_node. The other places are watched, not seats.
+const seatKinds = `('` + placeOwn + `', '` + placePaired + `')`
+
+// ListClaimWatchPlaces returns, per process id, the distinct places its live
+// claims name across every live style that an Edge decision reads from the
+// bins table, sorted, in one statement: every style, so the watch list
+// (StationService.heldBinNodes) does not move with a changeover. Its readers:
+// a produce claim's outbound_destination (the produce loader's pull-back);
+// keep_staged_node (Engine.spotsCleared, keepSpot, readSpotsAnd); the inbound
+// and outbound staging, where a cancel leaves a carrier (readSpotsAnd,
+// finishParkedTrips, sendCarrierBack, claimOccupancy); paired_core_node
+// (claimOccupancy). Every kind of claimPlacesSQL but the claim's own node,
+// which its seat's row puts on the list (a position or a SeatWork seat).
+func ListClaimWatchPlaces(db DBTX) (map[int64][]string, error) {
+	rows, err := db.Query(`SELECT DISTINCT process_id, place FROM (` + claimPlacesSQL + `)
+		WHERE kind <> '` + placeOwn + `'
 		ORDER BY process_id, place`)
 	if err != nil {
 		return nil, err

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"testing"
 
 	"shingo/protocol"
@@ -180,13 +181,13 @@ func TestSequentialReleaseFlip_PartnerWithNoBinTakesTheLineAndHoldsItsCount(t *t
 // ── The flip carries A's bucket to B ──
 //
 // A sequential release moves the line from A to B (commitFlip). A's bucket of
-// the part (the strokes a strict bin at its pack held) moves to B in the flip,
-// under countMu and in one transaction guarded on both seats: B's bound bin
-// takes what fits under B's pack (all of it when B's claim is not strict) as
-// one produce_tick, the rest stays in B's bucket capped at one pack (the excess
-// dropped with a flip_carry_overflow row), and A's goes to 0. An unbound B takes
-// it as its hold, replayed when B's bin binds. The pack is 132; A's bin is at
-// the pack with 5 held, unless a pin says otherwise.
+// the part (what a strict bin at its pack held) moves to B in one transaction
+// guarded on both seats: B's bound bin takes what fits under B's pack (all of
+// it when B's claim is not strict) as one produce_tick, the rest joins B's
+// bucket (an unbound B's hold, replayed when its bin binds), and A's goes to 0.
+// Past one pack B's whole pile goes with the carried parts and B stops; a
+// stopped B holds nothing; a B holding another part drops the rest. The pack
+// is 132; A's bin is at the pack with 5 held, unless a pin says otherwise.
 
 // flipCarryPair seeds a sequential produce pair FC-A / FC-B of WIDGET-C (pack
 // 132, strict_pack on A and as strictB says on B, each seat naming its claim),
@@ -303,19 +304,151 @@ func TestFlipCarry_AStrictPartnerTakesOnlyItsRoom(t *testing.T) {
 	assertDrops(t, eng.db)
 }
 
-// TestFlipCarry_PastOnePackTheExcessIsDropped — B's bin at its pack already
-// holds 130: the 5 carried would make 135, so B holds one pack and the 3 over
-// it are dropped with one flip_carry_overflow row.
-func TestFlipCarry_PastOnePackTheExcessIsDropped(t *testing.T) {
+// openUnheldEpisode opens node's once-per-episode note of a tick not held
+// (noteUnheldTick), for a pin that A's episode ends with the carry.
+func openUnheldEpisode(eng *Engine, nodeID int64) {
+	eng.unheldTickLogged = map[int64]string{nodeID: "WIDGET-C|OTHER-PART"}
+}
+
+// assertFlipRows checks the queued hold_dropped rows are exactly want, and
+// that A's unheld episode ended.
+func assertFlipRows(t *testing.T, eng *Engine, a *processes.Node, want ...protocol.HoldDropped) {
+	t.Helper()
+	assertDrops(t, eng.db, want...)
+	if _, open := eng.unheldTickLogged[a.ID]; open {
+		t.Error("A's unheld episode is still open after the carry")
+	}
+}
+
+// tickB binds a new cart on B (a landing, which lifts a stop) and lands one
+// stroke on it: the line is on B after the flip.
+func tickB(t *testing.T, eng *Engine, b *processes.Node) {
+	t.Helper()
+	bindCart(t, eng, b.ID, 7703)
+	proc, err := eng.db.GetProcess(b.ProcessID)
+	testutil.MustNoErr(t, err, "read process")
+	charSPTick(eng, b.ProcessID, *proc.ActiveStyleID, 1)
+}
+
+// TestFlipCarry_PastOnePackThePileIsThrownAwayAndThePartnerStops — B's bin at
+// its pack already holds 130: the 5 carried would make 135, past the pack, so
+// B's whole pile goes with them as one hold_cap row of 135 naming the flip and
+// its order, and B stops, in the transaction that takes A's bucket to 0. B is
+// strict: with no pack its bin would take all 5. The next cart starts clean,
+// and nothing more reaches Core: the carried parts are in the one row, not in
+// a no-cart stretch.
+func TestFlipCarry_PastOnePackThePileIsThrownAwayAndThePartnerStops(t *testing.T) {
 	t.Parallel()
 	eng, sink, a, b := flipCarryPair(t, 5, "WIDGET-C", true, 132, 130, true)
+	openUnheldEpisode(eng, a.ID)
 	testutil.MustNoErr(t, eng.releaseFlipPartner(a), "release A")
 	assertSeat(t, eng, a.ID, 132, 0, "")
-	assertSeat(t, eng, b.ID, 132, 132, "WIDGET-C")
+	assertSeat(t, eng, b.ID, 132, 0, "")
+	if !runtimeOf(t, eng, b.ID).HoldStopped {
+		t.Error("B is not stopped after its pile was thrown away")
+	}
 	if len(sink.binCalls) != 0 {
 		t.Errorf("deltas = %+v, want none: B's bin had no room", sink.binCalls)
 	}
-	assertDrops(t, eng.db, protocol.HoldDropped{Reason: protocol.HoldDropFlipCarryOverflow, Qty: 3,
+	holdCapRow := protocol.HoldDropped{Reason: protocol.HoldDropHoldCap, Qty: 135,
+		PayloadCode: "WIDGET-C", Node: "FC-B", CalledBy: "edge:flip"}
+	assertFlipRows(t, eng, a, holdCapRow)
+
+	tickB(t, eng, b)
+	assertSeat(t, eng, b.ID, 1, 0, "")
+	assertDrops(t, eng.db, holdCapRow)
+}
+
+// TestFlipCarry_AStoppedPartnerHoldsNothing — B threw a pile away and is
+// stopped. What its bin has no room for of the 5 carried is set aside
+// nowhere, as a stroke at a stopped seat is (chargeStrict, chargeOrHold): B
+// holds nothing, stays stopped, and no row is written at the flip, nor when
+// B's next cart takes its first stroke. B bound at its pack (a stopped seat's
+// bin is full) and unbound.
+func TestFlipCarry_AStoppedPartnerHoldsNothing(t *testing.T) {
+	t.Parallel()
+	for _, bound := range []bool{true, false} {
+		t.Run(fmt.Sprintf("bound %t", bound), func(t *testing.T) {
+			t.Parallel()
+			count := 0
+			if bound {
+				count = 132
+			}
+			eng, sink, a, b := flipCarryPair(t, 5, "WIDGET-C", bound, count, 0, true)
+			_, err := eng.db.DB.Exec(`UPDATE process_node_runtime_states SET hold_stopped=1 WHERE process_node_id=?`, b.ID)
+			testutil.MustNoErr(t, err, "stop B")
+			openUnheldEpisode(eng, a.ID)
+			testutil.MustNoErr(t, eng.releaseFlipPartner(a), "release A")
+			assertSeat(t, eng, a.ID, 132, 0, "")
+			assertSeat(t, eng, b.ID, count, 0, "")
+			if !runtimeOf(t, eng, b.ID).HoldStopped {
+				t.Error("B's stop was lifted by the carry")
+			}
+			if len(sink.binCalls) != 0 {
+				t.Errorf("deltas = %+v, want none: nothing on B takes the carry", sink.binCalls)
+			}
+			assertFlipRows(t, eng, a)
+
+			tickB(t, eng, b)
+			assertSeat(t, eng, b.ID, 1, 0, "")
+			assertDrops(t, eng.db)
+		})
+	}
+}
+
+// TestFlipCarry_AnUnboundPartnerPastOnePackFollowsTheStroke — B's bin left
+// through Shingo and B holds 130 when 5 are carried onto it: the pile of 135 is
+// thrown away as one hold_cap row and B stops, as a stroke's throw on an
+// unbound seat does (throwAwayUnbound). With no carrier coming B is between
+// bins and its departure mark goes in the same transaction; with one coming
+// (a live order delivering to FC-B) the mark stays, as the stroke keeps it.
+func TestFlipCarry_AnUnboundPartnerPastOnePackFollowsTheStroke(t *testing.T) {
+	t.Parallel()
+	for _, coming := range []bool{false, true} {
+		t.Run(fmt.Sprintf("carrier coming %t", coming), func(t *testing.T) {
+			t.Parallel()
+			eng, sink, a, b := flipCarryPair(t, 5, "WIDGET-C", false, 0, 130, true)
+			testutil.MustNoErr(t, eng.carrierLeft(b.ID, "FC-B"), "B's carrier departs through Shingo")
+			if coming {
+				p2Order(t, eng.db, protocol.StatusInTransit, "FC-B", nil, false)
+			}
+			assertDeparted(t, eng, b.ID, true)
+			openUnheldEpisode(eng, a.ID)
+			testutil.MustNoErr(t, eng.releaseFlipPartner(a), "release A")
+			assertSeat(t, eng, a.ID, 132, 0, "")
+			assertSeat(t, eng, b.ID, 0, 0, "")
+			if !runtimeOf(t, eng, b.ID).HoldStopped {
+				t.Error("B is not stopped after its pile was thrown away")
+			}
+			if len(sink.binCalls) != 0 {
+				t.Errorf("deltas = %+v, want none: nothing on B to charge", sink.binCalls)
+			}
+			assertFlipRows(t, eng, a, protocol.HoldDropped{Reason: protocol.HoldDropHoldCap, Qty: 135,
+				PayloadCode: "WIDGET-C", Node: "FC-B", CalledBy: "edge:flip"})
+			assertDeparted(t, eng, b.ID, coming)
+		})
+	}
+}
+
+// TestFlipCarry_OntoAnotherPartsHoldTheRestIsDropped — B's bin at its pack
+// holds 7 of another part when 5 are carried: that hold stays as it is, and
+// the 5 no bin takes are dropped as one flip_carry_overflow row naming the
+// flip and its order. B does not stop: no pile of the part passed one pack.
+func TestFlipCarry_OntoAnotherPartsHoldTheRestIsDropped(t *testing.T) {
+	t.Parallel()
+	eng, sink, a, b := flipCarryPair(t, 5, "WIDGET-C", true, 132, 0, true)
+	testutil.MustNoErr(t, processes.AddPendingUOPDelta(eng.db.DB, b.ID, 7, "OTHER-PART"), "B holds another part")
+	openUnheldEpisode(eng, a.ID)
+	testutil.MustNoErr(t, eng.releaseFlipPartner(a), "release A")
+	assertSeat(t, eng, a.ID, 132, 0, "")
+	assertSeat(t, eng, b.ID, 132, 7, "OTHER-PART")
+	if runtimeOf(t, eng, b.ID).HoldStopped {
+		t.Error("B stopped, want it running: its hold of another part did not pass one pack")
+	}
+	if len(sink.binCalls) != 0 {
+		t.Errorf("deltas = %+v, want none: B's bin had no room", sink.binCalls)
+	}
+	assertFlipRows(t, eng, a, protocol.HoldDropped{Reason: protocol.HoldDropFlipCarryOverflow, Qty: 5,
 		PayloadCode: "WIDGET-C", Node: "FC-B", CalledBy: "edge:flip"})
 }
 

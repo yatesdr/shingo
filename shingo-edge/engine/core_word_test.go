@@ -211,7 +211,7 @@ func TestCoreWord_APlainOrderFollowsCoresVersionsEndToEnd(t *testing.T) {
 	bin := int64(77)
 	at := time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)
 	r.h.HandleOrderDelivered(wire, &protocol.OrderDelivered{OrderUUID: uuid, DeliveredAt: at, BinID: &bin,
-		DeliveryNode: "TEST-NODE", LandingSent: true})
+		DeliveryNode: "TEST-NODE"})
 	if o := r.at("order.delivered", id, protocol.StatusInTransit, 3); o.BinID == nil || *o.BinID != bin {
 		t.Errorf("after order.delivered the row's bin is %v, want %d", o.BinID, bin)
 	}
@@ -1056,7 +1056,7 @@ func TestCoreWord_ARefusalWritesOnlyTheSentence(t *testing.T) {
 			r.live("refused-leg", protocol.StatusInTransit, 2)
 			r.askCancelByHand(id, domain.CancelByPerson, "env-1")
 			before := len(r.history(id))
-			const sentence = "Not cancelled: its cart was set down at TEST-NODE on 2026-11-25 at 12:00. Confirm it at the station."
+			const sentence = "Not cancelled: its bin was set down at TEST-NODE on 2026-11-25 at 12:00. Confirm it at the station."
 
 			r.h.HandleOrderError(&protocol.Envelope{CorID: "env-0"}, &protocol.OrderError{OrderUUID: "refused-leg",
 				ErrorCode: code, Detail: "stale"})

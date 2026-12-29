@@ -1,0 +1,1 @@
+{"order_uuid":"00000000-0000-4000-8000-000000000003","payload_code":"SYN-PART-A","bin_label":"SYN-BIN-1","bin_id":31,"bin_epoch":4,"source_node":"SYN-LINE","quantity":47,"manifest":[{"part_number":"SYN-PART-A","quantity":47,"description":"syn part"}],"produced_at":"2026-01-02T03:04:05Z","declared_qty":50,"called_by":"syn-person","order_id":"00000000-0000-4000-8000-000000000004"}

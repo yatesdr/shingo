@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol"
+
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
 	"shingoedge/plc/simwarlink"
@@ -39,12 +41,12 @@ func TestCatid4x2_S4_JumpWithNoChangeover(t *testing.T) {
 // monitor holds the stability window window (w6Opts.window): RUN is active
 // and both styles pinned when the PLC is forced onto ALT's part with no
 // changeover open. The ALT counts are off-plan: the common positions' carts,
-// ALT's parts too, are charged; the mirror positions' shares are held. Past
-// the window nothing moves (the process runs RUN, no changeover row, no order)
-// and the red wrong-part item offers the changeover to ALT. Untapped, the
-// mirror holds grow with every stroke (untapped). Tapped, the item's action
-// starts the changeover and the monitor completes it, which charges none of
-// the held shares; every ledger is exact (tapped).
+// ALT's parts too, are charged; the mirror positions' shares are left on no
+// cart. Past the window nothing moves (the process runs RUN, no changeover
+// row, no order) and the red wrong-part item offers the changeover to ALT.
+// Untapped, the mirror shares grow with every stroke (untapped). Tapped, the
+// item's action starts the changeover and the monitor completes it; every
+// ledger is exact (tapped).
 func s4Jump(t *testing.T, half string, window time.Duration) {
 	c := newW6Cell(t, w6Opts{window: window})
 	c.cycle(14)
@@ -60,22 +62,27 @@ func s4Jump(t *testing.T, half string, window time.Duration) {
 		c.untapped("S4", run, before)
 		return
 	}
-	c.tapped("S4", item, run, false)
+	c.tapped("S4", item, run)
 }
 
-// wantMirrorShares fails unless the holds ledger keeps one open off-plan
-// MIRROR-R share of n at each mirror position, and nothing else.
+// wantMirrorShares fails unless the draw rows left an off-plan MIRROR-R share
+// of n on no cart at each mirror position (the PLC's part other than the
+// cart's), and no other share.
 func (c *w6Cell) wantMirrorShares(label string, n int64) {
 	c.t.Helper()
-	h := c.shares()
-	if len(h.rows) != 2 || h.open != 2*n {
-		c.dump(label)
-		c.t.Fatalf("%s: holds %+v, want one open off-plan MIRROR-R share of %d at each mirror position", label, h.rows, n)
-	}
-	for _, r := range h.rows {
-		if i := c.posOf(r.ProcessNodeID); (i != 3 && i != 4) || r.PayloadCode != "MIRROR-R" || r.Qty != n || r.ResolvedAt != nil {
-			c.t.Fatalf("%s: hold %+v, want MIRROR-R's open share of %d at a mirror position", label, r, n)
+	at := map[int]int64{}
+	for _, r := range c.shareLines() {
+		i := c.posOf(r.node)
+		if (i != 3 && i != 4) || r.part != "MIRROR-R" || r.plc != protocol.PLCPartOther {
+			c.dump(label)
+			c.t.Fatalf("%s: draw %+v, want only MIRROR-R's off-plan shares at the mirror positions", label, r)
 		}
+		at[i] += r.ledger
+	}
+	if at[3] != n || at[4] != n {
+		c.dump(label)
+		c.t.Fatalf("%s: shares %d at %s and %d at %s, want an off-plan MIRROR-R share of %d at each mirror position",
+			label, at[3], w6Pos[3], at[4], w6Pos[4], n)
 	}
 }
 
@@ -83,8 +90,7 @@ func (c *w6Cell) wantMirrorShares(label string, n int64) {
 // logged once the stability window has closed on it, and counts one more part.
 // Then it fails unless nothing moved (the process on RUN, no changeover row,
 // no order made since before) and returns the wrong-part item, which must be
-// red and offer the changeover to ALT, its sentence naming the mirror
-// positions' held strokes.
+// red and offer the changeover to ALT.
 func (c *w6Cell) asksAndMovesNothing(label string, before int64) edgeengine.CatidHealthItem {
 	c.t.Helper()
 	c.waitFor(label+": the window closed on the jumped part", c.declared(), func() bool {
@@ -106,10 +112,9 @@ func (c *w6Cell) asksAndMovesNothing(label string, before int64) edgeengine.Cati
 	}
 	item := c.wrongPart(label)
 	if item.Severity != edgeengine.CatidHealthRed || item.Action == nil || item.Action.Kind != "start_changeover" ||
-		item.Action.ToStyleID != c.alt || !strings.Contains(item.Headline, "Start a changeover to ALT") ||
-		!strings.Contains(item.Headline, "held at W6-P4 and W6-P5") {
-		c.t.Fatalf("%s: the wrong-part item %+v (action %+v), want it red, offering the changeover to ALT with the mirror "+
-			"positions' held strokes named", label, item, item.Action)
+		item.Action.ToStyleID != c.alt || !strings.Contains(item.Headline, "Start a changeover to ALT") {
+		c.t.Fatalf("%s: the wrong-part item %+v (action %+v), want it red, offering the changeover to ALT", label, item,
+			item.Action)
 	}
 	c.t.Logf("ITEM %s: [%s] %s (%s); action %s to %s (style %d)", label, item.Severity, item.Headline, item.Detail,
 		item.Action.Kind, item.Action.ToStyleName, item.Action.ToStyleID)
@@ -162,20 +167,18 @@ func (c *w6Cell) untapped(label string, run, before int64) {
 	}
 	l := c.ledger(label+" untapped", true)
 	c.wantRecord(label+" untapped", l, run, c.counted()-run)
-	if l.holdsOpen != 2*(c.counted()-run) {
-		c.t.Fatalf("%s untapped: %d held open, want every ALT count at both mirror positions (%d)", label, l.holdsOpen,
-			2*(c.counted()-run))
+	if l.shares != 2*(c.counted()-run) {
+		c.t.Fatalf("%s untapped: %d left on no cart as shares, want every ALT count at both mirror positions (%d)",
+			label, l.shares, 2*(c.counted()-run))
 	}
 	c.line(label+" untapped", l)
 }
 
 // tapped is the person's tap on the item: the start verb, as the strip calls
 // it; the line strokes once before the person releases, the changeover's legs
-// land and the monitor completes it. Every ledger is exact, the completion
-// charges no share, every order lands confirmed, and the jump's shares are
-// still open for a person unless overCartsMayStay (S9) waives that check. The
-// lowest cart's count is logged, not asserted.
-func (c *w6Cell) tapped(label string, item edgeengine.CatidHealthItem, run int64, overCartsMayStay bool) {
+// land and the monitor completes it. Every ledger is exact and every order
+// lands confirmed. The lowest cart's count is logged, not asserted.
+func (c *w6Cell) tapped(label string, item edgeengine.CatidHealthItem, run int64) {
 	c.t.Helper()
 	before := c.lastID()
 	if _, err := c.edge.Engine.StartProcessChangeover(c.processID, item.Action.ToStyleID, "engineer",
@@ -209,20 +212,14 @@ func (c *w6Cell) tapped(label string, item edgeengine.CatidHealthItem, run int64
 	c.cycle(5)
 	l := c.ledger(label+" tapped", true)
 	c.wantRecord(label+" tapped", l, run, c.counted()-run)
-	// Nothing lands a row by itself: the shares the jump left and the strokes
-	// logged since stay for a person, and the ledger balances.
-	if h := c.shares(); h.charged != 0 || (l.holdsOpen == 0 && !overCartsMayStay) {
-		c.dump(label)
-		c.t.Fatalf("%s tapped: %d charged, %d open; want nothing charged and the jump's shares still open", label, h.charged, l.holdsOpen)
-	}
 	low := int64(0)
 	for i := range w6Pos {
 		for _, tn := range c.tenures[i] {
 			low = min(low, c.count(tn))
 		}
 	}
-	c.t.Logf("%s tapped: %d of shares and %d with no cart open; the lowest cart reads %d (shown, not refused)", label,
-		l.holdsOpen, l.noCart, low)
+	c.t.Logf("%s tapped: %d of shares and %d with no cart; the lowest cart reads %d (shown, not refused)", label,
+		l.shares, l.noCart, low)
 	c.confirmedAll(label + " tapped")
 	c.line(label+" tapped", l)
 }

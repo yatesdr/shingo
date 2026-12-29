@@ -7,11 +7,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"shingo/protocol"
 	"shingocore/internal/testdb"
 )
 
@@ -91,6 +93,69 @@ func TestCensus_OrdersTableInsertStatements(t *testing.T) {
 	if len(sites) != want {
 		t.Errorf("INSERT INTO orders statements = %d, want %d.\nEvery column on the orders table must be added to ALL of them or deliberately omitted from all.\nSites:\n  %s",
 			len(sites), want, strings.Join(sites, "\n  "))
+	}
+}
+
+// TestCensus_NoOrderTheFleetHasIsStillAPlan: no status holds an order with a
+// fleet order that is neither committed, faulted nor ended, so a dug lane's
+// holder parked at a lane wait is never a plan (the census that retired the
+// dig row's conversion to its holder's outbound row). The id is set into
+// `dispatched` (orders.FleetYesTx) or on an ended row (orders.ChaseEndedAsk),
+// re-written by two writers, never cleared; every status write is checked
+// against protocol's transitions or ends the order. So it stands only at
+// dispatched's closure and the terminal statuses.
+//
+// MUTATION: give `dispatched` an edge back to `queued` (protocol/types.go).
+func TestCensus_NoOrderTheFleetHasIsStillAPlan(t *testing.T) {
+	t.Parallel()
+	setsID := regexp.MustCompile(`(SET\s+|,\s*|^\s*)vendor_order_id\s*=\s*\$`) // an assignment, not a WHERE
+	funcName := regexp.MustCompile(`^func (\([^)]*\) )?(\w+)`)
+	var writers []string
+	for p, src := range scanCoreSources(t) {
+		p = filepath.ToSlash(p)
+		if strings.HasPrefix(p, "internal/testdb/") {
+			continue // fixtures write whatever row a test needs
+		}
+		fn := ""
+		for _, line := range strings.Split(src, "\n") {
+			if m := funcName.FindStringSubmatch(line); m != nil {
+				fn = m[2]
+			}
+			if !strings.HasPrefix(strings.TrimSpace(line), "//") && setsID.MatchString(line) {
+				writers = append(writers, p+": "+fn)
+			}
+		}
+	}
+	slices.Sort(writers)
+	// Two set it (into dispatched; on an ended row) and two re-write the id the
+	// engine's vendor writes pass back from the row.
+	want := []string{"store/orders/ask.go: ChaseEndedAsk", "store/orders/ask.go: FleetYesTx",
+		"store/orders/orders.go: UpdateVendorKeepingRobot", "store/orders/orders.go: UpdateVendorTx"}
+	if !slices.Equal(writers, want) {
+		t.Errorf("the writers of orders.vendor_order_id are\n  %s\nwant\n  %s\nA new writer must not give an "+
+			"order still a plan a fleet order: say what status it writes the id in, then add it here",
+			strings.Join(writers, "\n  "), strings.Join(want, "\n  "))
+	}
+
+	carries := map[protocol.Status]bool{protocol.StatusDispatched: true}
+	for grown := true; grown; {
+		grown = false
+		for _, from := range protocol.AllStatuses() {
+			for _, to := range protocol.AllStatuses() {
+				if carries[from] && !carries[to] && protocol.IsValidTransition(from, to) {
+					carries[to], grown = true, true
+				}
+			}
+		}
+	}
+	committed := map[protocol.Status]bool{protocol.StatusDispatched: true, protocol.StatusInTransit: true,
+		protocol.StatusStaged: true, protocol.StatusDelivered: true, protocol.StatusConfirmed: true}
+	for _, s := range protocol.AllStatuses() {
+		if carries[s] && !committed[s] && s != protocol.StatusFaulted && !protocol.IsTerminal(s) {
+			t.Errorf("an order %s can carry a fleet order (it is reached from dispatched) and is neither "+
+				"committed, faulted nor ended: a holder there is a plan the fleet already has, which no "+
+				"releaser of a dug lane provides for", s)
+		}
 	}
 }
 

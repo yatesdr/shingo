@@ -150,20 +150,18 @@ var ErrNotTheNamedBin = fmt.Errorf("reservations: the order names another bin, o
 // nothing. PIN: TestReservations_NoneWrittenAlongsideAnOpenTerminalize
 //
 // Deadlock rule: in every transaction that uses it, the owner test (a CTE) is in
-// the first statement that takes a row lock. The writers, first lock marked *;
-// why none closes a cycle is docs/reservations.md, "The owner test and lock order":
+// the first statement that takes a row lock, but for a count's share locks on
+// its stations' station_log_applied rows (audit.LockAnchorsTx), which no
+// terminalize takes. The writers, first lock marked *; why none closes a cycle
+// is docs/reservations.md, "The owner test and lock order":
 //
 //	acquire (bin, slot)        *INSERT reservations
 //	AcquireOccupancy           *INSERT reservations
 //	AcquireLanesFor            per lane: advisory lane lock; a plain read, then
 //	                           *UPDATE (promote/upgrade) or *INSERT
-//	HandOffLaneToPicker        advisory lane lock; *DELETE the dig owner's mouth
-//	                           row (the dig owner's, not the picker's); a plain
-//	                           read; INSERT the picker's row with the picker's
-//	                           test. The rows it locks belong to another order,
-//	                           whose terminalize does not wait on the picker.
-//	claimAndConfirm            plain read; *UPDATE bins (claim); epoch, audit,
-//	                           confirm
+//	claimAndConfirm            with a count, its stations FOR SHARE
+//	                           (audit.LockAnchorsTx); a plain read; *UPDATE
+//	                           bins (claim); epoch, audit, confirm
 //	ConfirmSlotClaimWithPartner *UPDATE nodes (ClaimSlotTx); confirm. The partner
 //	                           arm reads the partner's rows without locking them.
 //	ReplaceOrderBins           *DELETE order_bins (test in the same statement);
@@ -180,13 +178,15 @@ var ErrNotTheNamedBin = fmt.Errorf("reservations: the order names another bin, o
 //	ClaimCompoundLegBinTx      inside the leg's hand, after its CAS: *UPDATE bins
 //	                           (claim); the ledger INSERT tests the leg's row.
 //	dispatch.acquireHand       advisory locks on all its lanes (sorted); then
-//	                           *UPDATE orders (the status CAS); then the slot
-//	                           claims, the bin claims, the mouth writers and
+//	                           *UPDATE orders (the status CAS); then its
+//	                           counted bins' stations FOR SHARE
+//	                           (audit.LockAnchorsTx), the slot claims, the bin
+//	                           claims, the mouth writers and
 //	                           AcquireOccupancy, whose tests read the row the CAS
 //	                           holds. Lane lock, then order row: the same order
-//	                           as HandOffLaneToPicker, so a hand and a handoff on
-//	                           one lane and one order wait for each other rather
-//	                           than close a cycle. A pair's hand
+//	                           as dispatch.issueLegsTx, so a hand and a dig's
+//	                           issue on one lane and one order should wait for
+//	                           each other rather than close a cycle. A pair's hand
 //	                           (dispatch.acquireHands) is one transaction for both
 //	                           legs: every lane's lock first, then each leg's CAS
 //	                           and its statements in turn, each testing only its

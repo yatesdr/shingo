@@ -12,7 +12,7 @@ import (
 	"shingocore/uop"
 )
 
-// TestProduceWriters_RecordOntoAHeldCarrier: the produce tick's bind and
+// TestProduceWriters_RecordOntoAHeldCarrier: a produce stroke's bind and
 // produce finalize record what a press already put into a carrier, and that
 // carrier is routinely held by then (the press's swap or removal order claimed
 // it at dispatch). Neither is a LOAD: both write through the produce writer
@@ -25,7 +25,7 @@ func TestProduceWriters_RecordOntoAHeldCarrier(t *testing.T) {
 	db := testdb.Open(t)
 	sd := testdb.SetupStandardData(t, db)
 	mani := service.NewBinManifestService(db, service.EpochAnnounce{})
-	svc := uop.NewInventoryDeltaService(db, mani, service.EpochAnnounce{})
+	svc := uop.NewInventoryDeltaService(db, mani)
 	payloadWithTwoLines(t, db, "HELDPROD")
 
 	held := func(label string) int64 {
@@ -35,10 +35,11 @@ func TestProduceWriters_RecordOntoAHeldCarrier(t *testing.T) {
 		return bin.ID
 	}
 
-	// The produce tick's bind: the first tick on a blank carrier stamps the part.
+	// A produce stroke's bind, counted from the log: the first stroke on a
+	// blank carrier stamps the part.
 	tick := held("BIN-HELD-TICK")
-	testutil.MustNoErr(t, svc.ApplyBinUOPDelta(testStation,
-		makeBinDelta(tick, "HELDPROD", 3, 1, protocol.ReasonProduceTick)), "a produce tick on a held carrier")
+	countedAt(t, db, svc, tick, sd.StorageNode.ID, sd.StorageNode.Name).
+		stroke(effectStroke{protocol.ReasonProduceTick, "HELDPROD", 3})
 	assertManifestMatchesLoadPath(t, db, mani, sd.StorageNode.ID, tick, "HELDPROD")
 	if got := testdb.RequireBin(t, db, tick); got.UOPRemaining != 3 {
 		t.Errorf("produce tick: uop %d, want 3", got.UOPRemaining)
@@ -47,7 +48,7 @@ func TestProduceWriters_RecordOntoAHeldCarrier(t *testing.T) {
 	// Produce finalize: the press's count and the confirm, in one write.
 	fin := held("BIN-HELD-FINAL")
 	testutil.MustNoErr(t, mani.RecordProducedBin(fin, `{"items":[{"part_number":"HELDPROD-PN-Z"}]}`, "HELDPROD", 40,
-		"2026-10-18T06:00:00Z", nil), "produce finalize on a held carrier")
+		"2026-10-18T06:00:00Z", nil, nil), "produce finalize on a held carrier")
 	got := testdb.RequireBin(t, db, fin)
 	if got.PayloadCode != "HELDPROD" || got.UOPRemaining != 40 || !got.ManifestConfirmed {
 		t.Errorf("produce finalize: payload %q uop %d confirmed %v, want HELDPROD 40 true",

@@ -15,8 +15,10 @@ import (
 	"shingo/protocol"
 
 	"shingocore/dispatch"
+	"shingocore/dispatch/binresolver"
 	"shingocore/domain"
 	"shingocore/engine"
+	"shingocore/material"
 	"shingocore/service"
 )
 
@@ -24,6 +26,27 @@ import (
 // the store refuses one (service.IsNodeNameBlank), and a person fixes the
 // request by sending one.
 const nodeNeedsAName = "A node needs a name: the fleet, the stations and every order know a node by it."
+
+// nodeWriteRefusal is what the two node form doors answer a refused create or
+// save with: the store's refusals in a sentence, anything else 500. The form is
+// the path a parentage cycle and a lane-grain refusal can arrive by: 400, as the
+// form is well-formed and the operator fixes it by choosing another parent or
+// switching the lane, and the sentinel's message already says which.
+// PIN: TestLaneWriteRefused_TheStoresLaneRefusalsInWords, TestNodeForms_ARequestWithNoName
+func nodeWriteRefusal(err error) (string, int) {
+	switch {
+	case service.IsLaneUnmarked(err):
+		return "A lane needs a waiting spot: give this group its waiting spots first.", http.StatusBadRequest
+	case service.IsNodeNameBlank(err):
+		return nodeNeedsAName, http.StatusBadRequest
+	case service.IsParentCycle(err), service.IsSlotEnabledFollowsLane(err):
+		return err.Error(), http.StatusBadRequest
+	}
+	if says, status := laneWriteRefused(err); says != "" {
+		return says, status
+	}
+	return err.Error(), http.StatusInternalServerError
+}
 
 // parseNodeAssignments pulls the station + bin-type selections out of
 // an HTTP form into the shape NodeService.ApplyAssignments expects.
@@ -69,80 +92,6 @@ func (h *Handlers) apiNodeState(w http.ResponseWriter, r *http.Request) {
 	h.jsonOK(w, states)
 }
 
-// apiLaneWaiting reports how many robots are dwelling at a lane's waiting point.
-//
-// It exists for one sentence in the UI: clearing a lane's mark while robots are
-// waiting at it has to say how many, because that is the difference between an
-// edit and an interruption. The count comes from the evaluator's own derivation
-// (Dispatcher.GateStagedCount), so the number the human is shown is the number
-// the machine is acting on.
-func (h *Handlers) apiLaneWaiting(w http.ResponseWriter, r *http.Request) {
-	// GROUP FIRST, because the waiting spots are the group's and clearing them
-	// stands down every lane in the block. A confirmation scoped to one lane
-	// would quote a number far smaller than the interruption it is about to
-	// cause, which is worse than not asking: the person reads it and proceeds.
-	if groupID, err := strconv.ParseInt(r.URL.Query().Get("group_id"), 10, 64); err == nil && groupID != 0 {
-		n, cErr := h.engine.Dispatcher().GroupGateStagedCount(groupID)
-		if cErr != nil {
-			h.jsonError(w, cErr.Error(), http.StatusInternalServerError)
-			return
-		}
-		h.jsonOK(w, map[string]any{"waiting": n})
-		return
-	}
-	laneID, err := strconv.ParseInt(r.URL.Query().Get("lane_id"), 10, 64)
-	if err != nil || laneID == 0 {
-		h.jsonError(w, "lane_id or group_id is required", http.StatusBadRequest)
-		return
-	}
-	n, err := h.engine.Dispatcher().GateStagedCount(laneID)
-	if err != nil {
-		h.jsonError(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	h.jsonOK(w, map[string]any{"waiting": n})
-}
-
-// apiLaneGatePoints lists a group's lanes with the waiting point each one has.
-//
-// One call for the whole section. The alternative — the picker fetching each
-// lane's detail to read one property — is fifteen requests on modal open at the
-// seeded plant and more at a real one, for a value that is one column.
-func (h *Handlers) apiLaneGatePoints(w http.ResponseWriter, r *http.Request) {
-	groupID, err := strconv.ParseInt(r.URL.Query().Get("group_id"), 10, 64)
-	if err != nil || groupID == 0 {
-		h.jsonError(w, "group_id is required", http.StatusBadRequest)
-		return
-	}
-	children, err := h.engine.NodeService().ListChildNodes(groupID)
-	if err != nil {
-		h.jsonError(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	type laneGate struct {
-		LaneID int64  `json:"lane_id"`
-		Name   string `json:"name"`
-		Point  string `json:"point"`
-	}
-	out := make([]laneGate, 0, len(children))
-	for _, c := range children {
-		if c == nil || c.NodeTypeCode != protocol.NodeClassLANE {
-			continue
-		}
-		out = append(out, laneGate{
-			LaneID: c.ID,
-			Name:   c.Name,
-			Point:  h.engine.NodeService().GetNodeProperty(c.ID, dispatch.PropLaneGatePoint),
-		})
-	}
-	// THE GROUP'S OWN LIST, in the same call, because it is the primary control
-	// now and the per-lane rows are the legacy override beside it. Two calls
-	// would let the section render the overrides before the thing they override.
-	h.jsonOK(w, map[string]any{
-		"lanes":             out,
-		"group_wait_points": h.engine.NodeService().GetNodeProperty(groupID, dispatch.PropGroupWaitPoints),
-	})
-}
 func (h *Handlers) handleNodes(w http.ResponseWriter, r *http.Request) {
 	pd, err := getNodesPageData(&nodesPageDataAdapter{ns: h.engine.NodeService(), bs: h.engine.BinService(), robots: h.engine.GetAllCachedRobots})
 	if err != nil {
@@ -167,6 +116,8 @@ func (h *Handlers) handleNodes(w http.ResponseWriter, r *http.Request) {
 		"ChildCounts":   pd.ChildCounts,
 		"Depths":        pd.Depths,
 		"WaitingSpots":  pd.WaitingSpots,
+		// One word per group card, rendered as data-map-mark.
+		"GroupMapMarks": pd.MapMarks,
 		"RobotsAt":      pd.RobotsAt,
 		"BinTypesJSON":  string(binTypesJSON),
 		"EdgesJSON":     string(edgesJSON),
@@ -202,15 +153,8 @@ func (h *Handlers) handleNodeCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.engine.NodeService().CreateNode(node); err != nil {
-		if service.IsLaneUnmarked(err) {
-			http.Error(w, "A lane needs a waiting spot: give this group its waiting spots first.", http.StatusBadRequest)
-			return
-		}
-		if service.IsNodeNameBlank(err) {
-			http.Error(w, nodeNeedsAName, http.StatusBadRequest)
-			return
-		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		says, status := nodeWriteRefusal(err)
+		http.Error(w, says, status)
 		return
 	}
 
@@ -276,9 +220,9 @@ func (h *Handlers) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// NodeService.ApplyAssignments always writes the station + bin-type mode,
-	// even when the form posts an empty mode — that matches the pre-refactor
-	// update-path behavior where an empty mode was written through verbatim.
+	// NodeService.ApplyAssignments writes the bin-type mode as posted, an empty
+	// one too, and the station mode likewise except on a slot directly under a
+	// group, which keeps no stations of its own (NodeService.isSlotOfGroup).
 	a := parseNodeAssignments(r)
 
 	// The holds-bins guard, before anything is written: narrowing what a kanban
@@ -303,24 +247,8 @@ func (h *Handlers) handleNodeUpdate(w http.ResponseWriter, r *http.Request) {
 
 	sayRename := h.renameWarning(node, r)
 	if err := h.engine.NodeService().UpdateNode(node); err != nil {
-		// The form is the path a parentage cycle and a lane-grain refusal can
-		// arrive by (the drag-and-drop reparent refuses these shapes for other
-		// reasons). 400, not 500: the form is well-formed and the operator fixes
-		// it by choosing another parent or switching the lane, and the sentinel's
-		// message already says which.
-		code := http.StatusInternalServerError
-		if service.IsParentCycle(err) || service.IsSlotEnabledFollowsLane(err) {
-			code = http.StatusBadRequest
-		}
-		if service.IsLaneUnmarked(err) {
-			http.Error(w, "A lane needs a waiting spot: give this group its waiting spots first.", http.StatusBadRequest)
-			return
-		}
-		if service.IsNodeNameBlank(err) {
-			http.Error(w, nodeNeedsAName, http.StatusBadRequest)
-			return
-		}
-		http.Error(w, err.Error(), code)
+		says, status := nodeWriteRefusal(err)
+		http.Error(w, says, status)
 		return
 	}
 	sayRename()
@@ -407,10 +335,43 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(blocked) > 0 {
-			http.Error(w, fmt.Sprintf("cannot delete group: %d active order(s) reference %q as source",
-				len(blocked), node.Name), http.StatusConflict)
+			// The group pop-up's words for the orders (ordersWaiting); with
+			// no force here, what to do instead of "fails them".
+			waiting, them := ordersWaiting(len(blocked), node.Name)
+			http.Error(w, fmt.Sprintf("%s: let %s finish or cancel %s, then delete the group.", waiting, them, them),
+				http.StatusConflict)
 			return
 		}
+	}
+
+	// A lane that holds slots is kept and says so: the slots' parent key refuses
+	// the bare row delete, and moving the slots out is the person's to choose.
+	// PIN: TestHandleNodeDelete_ALaneThatHoldsSlotsIsKept
+	if node.NodeTypeCode == protocol.NodeClassLANE {
+		slots, err := h.engine.NodeService().ListLaneSlots(id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if len(slots) > 0 {
+			http.Error(w, fmt.Sprintf("%s holds %d slot(s): move them out of the lane, then delete it.",
+				node.Name, len(slots)), http.StatusConflict)
+			return
+		}
+	}
+
+	// A lane the delete removes, the node or one in the group, that a kanban
+	// names as a source is kept, naming the kanbans: this form has no confirm
+	// to carry force back, as for orders above.
+	// PIN: TestGroupDeleteDoors_ALaneAKanbanNamesAsASource
+	held, err := h.engine.NodeService().CheckNodeDeleteChange(id, false)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if held.Blocked != "" {
+		http.Error(w, held.Blocked, http.StatusConflict)
+		return
 	}
 
 	// A group goes through the group door's delete, which gives its slots back
@@ -531,7 +492,42 @@ func (h *Handlers) apiNodeDetail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// apiNodePropertySet upserts a key-value property on a node.
+// propertySetKeys are the keys the property door writes: a node's own settings,
+// each read where it is named: the table turn's side and radius
+// (dispatch/table_turn.go; nodes-detail.js posts them) and the CMS storeroom
+// (docs/cms-integration.md).
+var propertySetKeys = map[string]bool{
+	dispatch.PropTableTurnSide:    true,
+	dispatch.PropTableTurnRad:     true,
+	material.CMSStoreroomProperty: true,
+}
+
+// groupSettingDoors is the door that saves each group key the property door
+// refuses: the waiting spots with the layout they are checked against, the
+// rest with the group's settings; a node's two modes on its form too.
+var groupSettingDoors = map[string]string{
+	dispatch.PropGroupWaitPoints:      "POST /api/nodegroup/layout",
+	binresolver.PropRetrieveAlgorithm: "POST /api/nodegroup/settings",
+	binresolver.PropStoreAlgorithm:    "POST /api/nodegroup/settings",
+	binresolver.PropResolveAround:     "POST /api/nodegroup/settings",
+	"station_mode":                    "POST /api/nodegroup/settings or the node form",
+	"bin_type_mode":                   "POST /api/nodegroup/settings or the node form",
+}
+
+// propertySetRefused is why the property door will not write key, or "": a
+// group key names the door that saves it, and a key not in propertySetKeys is
+// one Core does not read.
+func propertySetRefused(key string) string {
+	if door := groupSettingDoors[key]; door != "" {
+		return fmt.Sprintf("%q is saved by %s.", key, door)
+	}
+	if !propertySetKeys[key] {
+		return fmt.Sprintf("%q is not a node setting Core reads.", key)
+	}
+	return ""
+}
+
+// apiNodePropertySet upserts one of a node's own settings (propertySetKeys).
 func (h *Handlers) apiNodePropertySet(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		NodeID int64  `json:"node_id"`
@@ -545,39 +541,22 @@ func (h *Handlers) apiNodePropertySet(w http.ResponseWriter, r *http.Request) {
 		h.jsonError(w, "node_id and key are required", http.StatusBadRequest)
 		return
 	}
-	// A WAIT POINT MAY NOT BE SHARED BETWEEN GROUPS, and this is one of the two
-	// doors where a person is typing one and can be told. The READ path refuses
-	// nothing on purpose: a config check on the dispatch hot path strands every
-	// robot already standing at that point rather than the person who typed it.
-	// The other door is the seeder; the startup census reports what got through.
-	if req.Key == dispatch.PropGroupWaitPoints {
-		conflicts, err := h.engine.Dispatcher().DuplicateWaitPoints(
-			req.NodeID, dispatch.ParseWaitPoints(req.Value))
-		if err != nil {
-			h.jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if len(conflicts) > 0 {
-			// BOTH GROUPS NAMED. "duplicate wait point" tells the person nothing
-			// they can act on; the second name is the whole of what they need.
-			h.jsonError(w, strings.Join(conflicts, "; ")+" — a wait point is a physical place beside "+
-				"ONE block of lanes, and a robot sent to another block's spot is standing in "+
-				"somebody's aisle", http.StatusBadRequest)
-			return
-		}
+	// A node's own keys only, before anything is written; a group's are
+	// refused naming the door that saves them (propertySetRefused).
+	// PIN: TestApiNodePropertySet_AKeyOrValueNothingReadsIsRefused
+	if why := propertySetRefused(req.Key); why != "" {
+		h.jsonError(w, why, http.StatusBadRequest)
+		return
 	}
 	// A TABLE TURN THAT CANNOT WORK IS REFUSED HERE, where the person typing it
 	// can be told why: a robot held at a node for a turn its fleet cannot make
-	// stands there until someone hard-releases it (dispatch/table_turn.go).
+	// stands there until someone cancels it or clears the node's angle
+	// (dispatch/table_turn_hold.go).
 	if err := h.engine.Dispatcher().CheckTableTurnProperty(req.NodeID, req.Key, req.Value, false); err != nil {
 		h.jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if err := h.setNodePropertyAudited(req.NodeID, req.Key, req.Value); err != nil {
-		if service.IsLaneUnmarked(err) {
-			h.jsonError(w, "This group has lanes, and every lane needs a waiting spot: keep at least one.", http.StatusBadRequest)
-			return
-		}
 		h.jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -627,10 +606,11 @@ func (h *Handlers) apiNodeDisplayNameSet(w http.ResponseWriter, r *http.Request)
 }
 
 // setNodePropertyAudited writes one node property and leaves the old→new trail
-// behind it: anything that writes a node property from the UI goes through
-// here, so there is one place that remembers the audit row. Node properties
-// are configuration (lane_gate_point decides whether a lane stages robots at
-// all). Unconditional, not keyed to the interesting keys: such a list goes stale.
+// behind it. The property door and the group settings save write through here;
+// the layout save writes the waiting spots in its own transaction, and the node
+// form's two modes go through ApplyAssignments with their own audit rows. Node
+// properties are configuration (a table turn's side is which way a robot turns
+// at the node). Unconditional, not keyed to the interesting keys: such a list goes stale.
 func (h *Handlers) setNodePropertyAudited(nodeID int64, key, value string) error {
 	// THE OLD VALUE FIRST, because an audit row that cannot say what changed
 	// records that somebody touched something. Best-effort: a read that fails must

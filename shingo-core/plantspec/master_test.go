@@ -41,7 +41,7 @@ func TestMasterPlant_EverySectionIsMarked(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(masterPath)
 	testutil.MustNoErr(t, err, "")
-	for _, tag := range []string{"[demo]", "[multi-cart]", "[4x2]", "[corridor]", "[kanban]", "[kanban5]", "[window]", "[one-node]", "[two-robot-home]"} {
+	for _, tag := range []string{"[demo]", "[multi-cart]", "[4x2]", "[corridor]", "[kanban]", "[kanban5]", "[window]", "[one-node]", "[two-robot-home]", "[lane-kanban]"} {
 		if !strings.Contains(string(raw), "# ══ "+tag) && !strings.Contains(string(raw), "# "+tag) {
 			t.Errorf("no section marked %s", tag)
 		}
@@ -89,6 +89,7 @@ func TestMasterPlant_EverySectionRidesItsOwnCarriers(t *testing.T) {
 		"window":         {"LINE-2", "SMN-10-W", "SMN-10-X", "DRAIN-10"},
 		"one-node":       {"LINE-1N", "L1N-LOAD-A", "L1N-LOAD-B"},
 		"two-robot-home": {"LINE-2H", "L2H-LOAD"},
+		"lane-kanban":    {"LK1-PRESS", "LK2-PRESS", "LK1-UNLOAD", "LK2-UNLOAD"},
 	}
 	placed := map[string]bool{}
 	owner := map[string]string{}

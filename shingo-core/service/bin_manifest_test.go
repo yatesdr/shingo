@@ -520,7 +520,7 @@ func TestBinManifestService_RecordProducedBin_AtomicCountAndConfirm(t *testing.T
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-RPB-1", "", 0)
 
 	manifest := `{"items":[{"catid":"WIDGET","qty":50}]}`
-	testutil.MustNoErr(t, svc.RecordProducedBin(bin.ID, manifest, "WIDGET-X", 200, "2026-03-30T12:00:00Z", nil), "RecordProducedBin")
+	testutil.MustNoErr(t, svc.RecordProducedBin(bin.ID, manifest, "WIDGET-X", 200, "2026-03-30T12:00:00Z", nil, nil), "RecordProducedBin")
 
 	got, _ := db.GetBin(bin.ID)
 	if got.UOPRemaining != 200 {
@@ -553,7 +553,7 @@ func TestBinManifestService_RecordProducedBin_RollsBackOnError(t *testing.T) {
 	svc := NewBinManifestService(db, EpochAnnounce{})
 
 	const ghostBin int64 = 999999
-	if err := svc.RecordProducedBin(ghostBin, `{"items":[]}`, "WIDGET-X", 200, "", nil); err == nil {
+	if err := svc.RecordProducedBin(ghostBin, `{"items":[]}`, "WIDGET-X", 200, "", nil, nil); err == nil {
 		t.Fatal("RecordProducedBin on a nonexistent bin: want error, got nil")
 	}
 	var n int
@@ -1175,7 +1175,9 @@ func TestBinManifestService_SetFromTemplate(t *testing.T) {
 		t.Errorf("UOPRemaining after override = %d, want 50", got2.UOPRemaining)
 	}
 
-	// An explicit 0 is a declaration ("labeled but empty"), not the standard pack.
+	// An explicit 0 is a declaration, not the standard pack: SetFromTemplate
+	// keeps it as given. Its one caller, LoadPayload, refuses a 0 before it
+	// calls (ErrLoadOfZero).
 	zero := 0
 	if _, err := svc.SetFromTemplate(bin.ID, sd.Payload.Code, &zero, protocol.DeclaredByLifecycle); err != nil {
 		t.Fatalf("SetFromTemplate explicit zero: %v", err)
@@ -1360,7 +1362,7 @@ func TestRecordProducedBin_DeclaredFullStampsInOneTx(t *testing.T) {
 	bin := createTestBin(t, db, sd.StorageNode.ID, "BIN-STAMP-1", "", 0)
 
 	testutil.MustNoErr(t, svc.RecordProducedBin(bin.ID, `{"items":[]}`, sd.Payload.Code, 131, "",
-		&DeclaredFull{Pack: 132, DeclaredQty: 132, CalledBy: "operator-7", Node: "ALN_011"}), "record a stamped produce")
+		&DeclaredFull{Pack: 132, DeclaredQty: 132, CalledBy: "operator-7", Node: "ALN_011"}, nil), "record a stamped produce")
 
 	got, err := db.GetBin(bin.ID)
 	testutil.MustNoErr(t, err, "read bin")
@@ -1410,7 +1412,7 @@ func TestRecordProducedBin_StampFailureRollsBackTheCount(t *testing.T) {
 	testutil.MustNoErr(t, err, "install the refusing trigger")
 
 	if err := svc.RecordProducedBin(bin.ID, `{"items":[]}`, sd.Payload.Code, 131, "",
-		&DeclaredFull{Pack: 132, DeclaredQty: 132, CalledBy: "operator-7"}); err == nil {
+		&DeclaredFull{Pack: 132, DeclaredQty: 132, CalledBy: "operator-7"}, nil); err == nil {
 		t.Fatal("RecordProducedBin with a refused stamp: want an error, got nil")
 	}
 	got, err := db.GetBin(bin.ID)
@@ -1435,7 +1437,7 @@ func TestRecordProducedBin_DeclarationNotAboveTheCountStampsNothing(t *testing.T
 	for i, declared := range []int{131, 100} {
 		bin := createTestBin(t, db, sd.StorageNode.ID, fmt.Sprintf("BIN-STAMP-NO-%d", i), "", 0)
 		testutil.MustNoErr(t, svc.RecordProducedBin(bin.ID, `{"items":[]}`, sd.Payload.Code, 131, "",
-			&DeclaredFull{Pack: declared, DeclaredQty: declared, CalledBy: "operator-7"}), "record")
+			&DeclaredFull{Pack: declared, DeclaredQty: declared, CalledBy: "operator-7"}, nil), "record")
 		got, err := db.GetBin(bin.ID)
 		testutil.MustNoErr(t, err, "read bin")
 		if got.UOPRemaining != 131 {

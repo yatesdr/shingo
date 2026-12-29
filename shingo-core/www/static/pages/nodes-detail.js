@@ -3,7 +3,7 @@ import { confirm as uiConfirm, hideModal, showModal } from '/static/shared/layer
 import { toast } from '/static/shared/notice.js';
 import { countReading } from '/static/shared/count-words.js';
 import { apiGet, apiPost, openFromQuery } from '/static/app.js';
-import { confirmAllowedBinsNarrowing, kanbanLoading, renderKeeperLevels, renderKanbanSection, saveKanban } from '/static/pages/nodes-kanban.js';
+import { confirmAllowedBinsNarrowing, renderKeeperLevels } from '/static/pages/nodes-kanban.js';
 
 // Node detail modal: form fields, the bin-type and station checkbox lists
 // (renderChips), and the inventory list with its editable manifest.
@@ -11,10 +11,16 @@ import { confirmAllowedBinsNarrowing, kanbanLoading, renderKeeperLevels, renderK
 // isAuth is read from #page-data here: each page module reads its own.
 var isAuth = document.getElementById('page-data').dataset.authenticated === 'true';
 
-// THE POP-UP SAVES WHAT IT LOADED AND NOTHING BEFORE. The form opens on
+// THE POP-UP WRITES NOTHING BEFORE THE DETAIL HAS LOADED. The form opens on
 // defaults and the node's stored settings arrive after, so a Save before they
 // arrive, or after they failed to, would write those defaults over the stored
 // ones. PIN: TestJSUnits/nodes-detail.popup-save.test.js
+// What it then writes is NOT only what it loaded: the form posts the name,
+// enabled, type and parent from the tile, and the bin types and stations from
+// the detail read, which answers 200 with an empty list when one of its reads
+// fails (handlers_nodes.go apiNodeDetail logs and goes on). A node group is not
+// this pop-up's: it opens its own (nodes-group.js), which writes only the parts
+// changed.
 //
 // _detailOpen counts the opens; a detail answer carries the count it was asked
 // under, and one asked under an older open is for a node the pop-up no longer
@@ -35,10 +41,18 @@ function showDetailError(text) {
   if (box) box.textContent = text;
 }
 
-// opts.focus 'waiting-spots' opens a group with its waiting spots in view: the
-// problem line a group without any shows in place of "+ Add lane" lands here.
-export function openNodeModal(el, opts) {
+// openNodeModal opens a node's pop-up. A node group opens its own pop-up
+// (#group-modal, nodes-group.js) for an operator who can edit; a viewer
+// without a session sees this one's read-only half. The group's pop-up and
+// the map drawing it uses load the first time a group is opened, so they are
+// not on the page's cold boot (page_static_set_test.go, corePageBudgets).
+export function openNodeModal(el) {
   if (!el || !el.dataset) return;
+  if (isAuth && el.dataset.typeCode === 'NGRP') {
+    import('/static/pages/nodes-group.js').then(function (m) { m.openGroupModal(el); },
+      function () { toast('Could not load the group screen. Reload the page.', 'error'); });
+    return;
+  }
   var inv = document.getElementById('modal-inventory');
 
   var d = el.dataset;
@@ -70,43 +84,17 @@ export function openNodeModal(el, opts) {
   }
   var isDirectChildOfGroup = isLeafChild && parentTypeCode === 'NGRP';
   var isLaneSlot = isLeafChild && parentTypeCode === 'LANE';
-  loadNodeDetail(d.id, d.synthetic === 'true', opts, _detailOpen);
+  loadNodeDetail(d.id, d.synthetic === 'true', _detailOpen);
 
   // Hide associations for lane slots (inherit from lane), show for direct children of NGRP
   var assocDiv = document.getElementById('modal-associations');
   if (assocDiv && isLaneSlot) assocDiv.classList.add('hide');
 
-  // The algorithm dropdowns show for an NGRP node alone, by the `hide` class.
-  // NGRP is the one group type code: Core's v6 migration (migrateNodeTypes)
-  // renamed the older SMKT / SUP codes, and every database has run it.
   var isGroupType = d.typeCode === 'NGRP';
-  var algoDiv = document.getElementById('ngrp-algorithms');
-  if (algoDiv) {
-    algoDiv.classList.toggle('hide', !isGroupType);
-    if (isGroupType) {
-      document.getElementById('nf-retrieve-algo').value = 'FIFO';
-      document.getElementById('nf-store-algo').value = 'LKND';
-      // "Enable ASRS" defaults ON (controls shown); loadNodeDetail flips it
-      // off below if the group has asrs_enabled=off persisted.
-      var asrsBox = document.getElementById('nf-asrs-enabled');
-      if (asrsBox) asrsBox.checked = true;
-      var asrsControls = document.getElementById('nf-asrs-controls');
-      if (asrsControls) asrsControls.classList.remove('hide');
-      // Resolve-around defaults OFF; loadNodeDetail ticks it for a group with
-      // resolve_around=on stored. Without this the box kept the last group's.
-      var raBox = document.getElementById('nf-resolve-around');
-      if (raBox) raBox.checked = false;
-    }
-  }
-
-  // Kanban — the same group-type test the algorithms use, and only
-  // for an operator who can edit: the section lives in the auth-only half of
-  // the modal and has no read-only twin.
-  renderKanbanSection(isAuth && isGroupType, d.id);
   // The table turn: a physical spot, not a group, lane or lane slot.
   renderTableTurn(isAuth && d.synthetic !== 'true' && !isLaneSlot);
-  // The keeper's last tick for a kanban, for every viewer: inside
-  // the kanban section with a session, in the read-only half without.
+  // The keeper's last tick for a kanban, in the read-only half for a viewer
+  // without a session (a session opens a group's own pop-up).
   renderKeeperLevels(isGroupType ? d.name : '', d.id);
 
   if (isAuth) {
@@ -136,12 +124,11 @@ export function openNodeModal(el, opts) {
   _detailLayer = showModal('node-modal');
 }
 
-// loadNodeDetail fills the pop-up from the node's detail. opts is
-// openNodeModal's (its focus is read when the group's waiting spots are drawn);
-// open is the _detailOpen this load was asked under. The form counts as loaded
+// loadNodeDetail fills the pop-up from the node's detail. open is the
+// _detailOpen this load was asked under. The form counts as loaded
 // once the whole answer is in it; anything that throws on the way leaves it
 // failed, with the reason on screen. PIN: TestJSUnits/nodes-detail.popup-save.test.js
-function loadNodeDetail(nodeID, isSynthetic, opts, open) {
+function loadNodeDetail(nodeID, isSynthetic, open) {
   var assocDiv = document.getElementById('modal-associations');
 
   if (assocDiv) assocDiv.classList.add('hide');
@@ -181,34 +168,12 @@ function loadNodeDetail(nodeID, isSynthetic, opts, open) {
         onModeChange('stations');
       }
 
-      // The waiting-points section is built from the group's LANE children.
-      renderLaneGate(
-        data.node && data.node.node_type_code === 'NGRP',
-        data.node ? data.node.id : 0,
-        !!(opts && opts.focus === 'waiting-spots'),
-        open);
-
       var props = data.properties || [];
       props.forEach(function(p) {
-        if (p.key === 'retrieve_algorithm') {
-          var sel = document.getElementById('nf-retrieve-algo');
-          if (sel) sel.value = p.value;
-        } else if (p.key === 'store_algorithm') {
-          var sel = document.getElementById('nf-store-algo');
-          if (sel) sel.value = p.value;
-        } else if (p.key === 'asrs_enabled') {
-          var abox = document.getElementById('nf-asrs-enabled');
-          if (abox) abox.checked = (p.value !== 'off');
-          var actrls = document.getElementById('nf-asrs-controls');
-          if (actrls) actrls.classList.toggle('hide', p.value === 'off');
-        } else if (p.key === 'resolve_around') {
-          var rabox = document.getElementById('nf-resolve-around');
-          if (rabox) rabox.checked = (p.value === 'on');
-        } else if (p.key === 'table_turn_rad' || p.key === 'table_turn_side') {
+        if (p.key === 'table_turn_rad' || p.key === 'table_turn_side') {
           loadTableTurnProperty(p.key, p.value);
         }
       });
-      rememberAlgorithms();
       _detailState = 'loaded';
       if (_detailLayer && _detailLayer.open) _detailLayer.markClean();
     })
@@ -390,65 +355,6 @@ function closeNodeModal() {
   hideModal('node-modal');
 }
 
-// onAsrsToggle shows/hides the algorithm decision controls when the operator
-// flips the "Enable ASRS" checkbox. The actual persistence happens on save.
-function onAsrsToggle() {
-  var box = document.getElementById('nf-asrs-enabled');
-  var ctrls = document.getElementById('nf-asrs-controls');
-  if (box && ctrls) ctrls.classList.toggle('hide', !box.checked);
-}
-
-// A group's four resolver settings, each with the form control that shows it.
-// asrs_enabled 'off' makes the resolver use the default algorithms;
-// resolve_around is the per-group lane-preference arm (default off).
-var ALGORITHM_SETTINGS = [
-  { id: 'nf-asrs-enabled', key: 'asrs_enabled', what: 'the ASRS switch' },
-  { id: 'nf-resolve-around', key: 'resolve_around', what: 'resolve-around' },
-  { id: 'nf-retrieve-algo', key: 'retrieve_algorithm', what: 'the retrieval algorithm' },
-  { id: 'nf-store-algo', key: 'store_algorithm', what: 'the storage algorithm' }
-];
-
-// shownAlgorithm is the value a control shows, as the property stores it.
-function shownAlgorithm(input) {
-  return input.type === 'checkbox' ? (input.checked ? 'on' : 'off') : input.value;
-}
-
-// rememberAlgorithms records what each control shows once the detail has
-// filled it: the stored value, or the default a group with none stored shows.
-// What the control SHOWS, not the stored text, so a stored value the form
-// cannot show is not "changed" into the one it does.
-function rememberAlgorithms() {
-  ALGORITHM_SETTINGS.forEach(function(s) {
-    var input = document.getElementById(s.id);
-    if (input) input.dataset.saved = shownAlgorithm(input);
-  });
-}
-
-// saveAlgorithmProperties writes the settings the person changed, one at a
-// time, and stops the save at the first that fails: the form would reload the
-// page and take the reason with it.
-async function saveAlgorithmProperties() {
-  var algoDiv = document.getElementById('ngrp-algorithms');
-  if (!algoDiv || algoDiv.classList.contains('hide')) return true;
-  var nodeID = parseInt(document.getElementById('nf-id').value, 10);
-  if (!nodeID) return true;
-  for (var i = 0; i < ALGORITHM_SETTINGS.length; i++) {
-    var s = ALGORITHM_SETTINGS[i];
-    var input = document.getElementById(s.id);
-    if (!input) continue;
-    var value = shownAlgorithm(input);
-    if (value === input.dataset.saved) continue; // untouched: no write, no audit row
-    try {
-      await apiPost('/api/nodes/properties/set', {node_id: nodeID, key: s.key, value: value});
-      input.dataset.saved = value;
-    } catch (err) {
-      toast('Could not save ' + s.what + ': ' + err, 'error');
-      return false;
-    }
-  }
-  return true;
-}
-
 async function deleteNode() {
   var id = document.getElementById('nf-id').value;
   var name = document.getElementById('nf-name').value;
@@ -522,14 +428,13 @@ function loadInventory(nodeID) {
 // posts the form. preventDefault IS THE FIRST STATEMENT: delegateActions
 // ignores what a handler returns, so a preventDefault after the first `await`
 // comes once the browser is navigating, abandoning the awaited work and asking
-// its questions (the waiting-point confirm, a refused kanban save) of a page on
-// its way out. form.submit() fires no submit event, so this cannot re-enter.
-// NOTHING IS WRITTEN UNTIL THE DETAIL HAS LOADED, the form post included, and a
-// group's kanban section, which loads on its own, is waited for the same way.
+// its questions (a refused table turn) of a page on its way out. form.submit()
+// fires no submit event, so this cannot re-enter. NOTHING IS WRITTEN UNTIL THE
+// DETAIL HAS LOADED, the form post included.
 // PIN: TestJSUnits/nodes-detail.popup-save.test.js
 async function handleNodeSave(el, evt) {
   if (evt) evt.preventDefault();
-  if (_detailState !== 'loaded' || kanbanLoading()) {
+  if (_detailState !== 'loaded') {
     if (_detailState === 'failed') toast(DETAIL_FAILED, 'error');
     else toast(DETAIL_LOADING, 'warning');
     return;
@@ -554,14 +459,8 @@ async function handleNodeSave(el, evt) {
     if (!ok) return;
   }
 
-  // A group's changed settings; a write that fails stops here, the reason shown.
-  if (await saveAlgorithmProperties() === false) return;
   // Refused when the turn cannot work at this spot; the reason is shown.
   if (await saveTableTurn() === false) return;
-  // This one can ask the human a question (a mark the map does not know).
-  if (await saveLaneGatePoints() === false) return;
-  // A refusal (a group already a loader's staging group, say) stops here.
-  if (await saveKanban() === false) return;
 
   form.submit();
 }
@@ -576,327 +475,12 @@ delegateActions(document.body, {
     closeNodeModal,
     deleteNode,
     handleNodeSave,
-    onAsrsToggle,
     onModeChange,
-    openNodeModal,
-    clearGatePoint,
-    clearGroupWaitPoints,
-    onGatePointSearch,
-    pickGatePoint
+    openNodeModal
 }, { events: ['click', 'change', 'input', 'blur', 'keydown', 'submit'] });
 
 // Escape closes the pop-up through the layer (shared/layer.js), innermost
 // first, asking before it discards what was typed.
-
-// ── Waiting points ─────────────────────────────────────────────────────────
-// ON THE GROUP: one field (group_wait_points) lists the spots a robot with work
-// anywhere in this block may stand at, since a robot at a waiting spot owns
-// nothing and needs no spot of its lane's own; the per-lane rows below it are
-// the older per-lane override (lane_gate_point), still honoured. The group is
-// where the aisles sit side by side, so which are gated is one glance. There is
-// no enable switch: a block with spots stages robots at them, a block without
-// any holds its orders before dispatch, and a switch could disagree with a spot.
-// PIN: TestGroupWaitPointsPostAgainstTheGroupID
-
-var _gateGroupID = 0;          // the group whose section is open, 0 when none
-var _gateMarks = [];           // last search result, for round-trip validation
-var _gateMarksLoaded = false;  // false until a search has answered at least once
-var _gateSearchTimer = null;
-var _gateRowSeq = 0;
-
-// renderLaneGate builds the section for a GROUP. Shown for every group, with or
-// without lanes: a lane cannot be added until the group has a waiting spot, so
-// a new group's spots are set here first. Hidden for anything that is not a
-// group. focus puts the waiting spots in view and the cursor in them.
-//
-// open is the _detailOpen the detail was loaded under. An answer that comes
-// back after another open is for a node no longer on screen, and is dropped:
-// drawn, it would add that group's rows to this one's section, and Save saves
-// the first group row it finds, against the group that row names.
-function renderLaneGate(isGroup, groupID, focus, open) {
-  var box = document.getElementById('lane-gate');
-  var list = document.getElementById('lane-gate-list');
-  if (!box || !list) return;
-
-  list.innerHTML = '';
-  _gateMarks = [];
-  _gateMarksLoaded = false;
-  _gateGroupID = 0;
-  if (!isGroup) { box.classList.add('hide'); return; }
-
-  // ONE call for the whole section — the group's spots and its lanes' overrides
-  // together. Two calls would let the overrides render before the thing they
-  // override.
-  apiGet('/api/nodes/lane-gate-points?group_id=' + groupID)
-    .then(function(data) {
-      if (open !== _detailOpen) return;
-      var lanes = (data && data.lanes) || [];
-      box.classList.remove('hide');
-      _gateGroupID = groupID;
-      var row = groupWaitRow(groupID, (data && data.group_wait_points) || '', lanes.length);
-      list.appendChild(row);
-      lanes.forEach(function(lane) { list.appendChild(gateRow(lane)); });
-      if (focus) {
-        var input = row.querySelector('.group-wait-input');
-        if (input) { input.scrollIntoView({ block: 'center' }); input.focus(); }
-      }
-    })
-    .catch(function(err) {
-      if (open !== _detailOpen) return;
-      console.warn('lane gate: list lanes', err);
-      box.classList.add('hide');
-    });
-}
-
-// groupWaitRow is the PRIMARY control: the block's waiting spots, comma
-// separated. It carries data-group-id rather than data-lane-id so the save walk
-// can tell the two rows apart and post each against the right node.
-//
-// A plain text field rather than the lane rows' mark picker. The picker searches
-// one name at a time and this is a list; a multi-select widget for a value an
-// engineer types once at commissioning is machinery nobody asked for. The save
-// still round-trips against the known marks, one entry at a time.
-function groupWaitRow(groupID, value, laneCount) {
-  var row = document.createElement('div');
-  row.className = 'form-group';
-  row.style.marginBottom = '14px';
-  row.dataset.groupId = groupID;
-  row.dataset.saved = value || '';
-  row.innerHTML =
-    '<label class="text-sm" style="font-weight:600">Waiting spots for this group</label>' +
-    '<input type="text" class="text-sm group-wait-input" style="width:100%"' +
-    ' value="' + escapeHtml(value || '') + '"' +
-    ' placeholder="Comma-separated map points, e.g. AISLE-A-WAIT, AISLE-B-WAIT" autocomplete="off">' +
-    '<div class="flex flex-between" style="margin-top:4px;align-items:center">' +
-      '<span class="text-muted group-wait-state" style="font-size:0.75rem"></span>' +
-      // A group with lanes always keeps a spot (the store refuses the last one
-      // going), so Clear is offered only where it can succeed.
-      (laneCount ? '' : '<button type="button" class="btn btn-sm" data-action="clearGroupWaitPoints">Clear</button>') +
-    '</div>';
-  renderGroupWaitState(row, value || '');
-  return row;
-}
-
-// renderGroupWaitState says what the value MEANS. The count matters on its own:
-// a robot that arrives when every spot is taken queues on the floor, and that is
-// the fleet's business rather than Core's — but a person choosing the number
-// should be told that is the trade they are making.
-function renderGroupWaitState(row, value) {
-  var s = row.querySelector('.group-wait-state');
-  if (!s) return;
-  var pts = String(value || '').split(',').map(function(p) { return p.trim(); })
-              .filter(function(p) { return p.length > 0; });
-  s.textContent = pts.length
-    ? pts.length + ' spot' + (pts.length === 1 ? '' : 's') + ' for every lane in this group. ' +
-      'A robot waits here until its lane is clear, and its slot is chosen when it goes in.'
-    : 'Required before this group can have a lane.';
-}
-
-// clearGroupWaitPoints empties the field. It is offered only for a group with
-// no lanes, so no robot can be waiting at the spots it clears.
-function clearGroupWaitPoints(el) {
-  var row = el.closest('[data-group-id]');
-  if (!row) return;
-  var input = row.querySelector('.group-wait-input');
-  input.value = '';
-  renderGroupWaitState(row, '');
-}
-
-function gateRow(lane) {
-  var id = 'gp-' + (++_gateRowSeq);
-  var row = document.createElement('div');
-  row.className = 'form-group';
-  row.style.marginBottom = '10px';
-  row.dataset.laneId = lane.lane_id;
-  row.dataset.laneName = lane.name;
-  row.dataset.saved = lane.point || '';
-  row.innerHTML =
-    '<label class="text-sm" style="font-weight:600">' + escapeHtml(lane.name) +
-      ' <span class="text-muted" style="font-weight:400">— legacy override</span></label>' +
-    '<div class="tag-field" style="position:relative">' +
-      '<input type="text" class="text-sm gate-point-input" id="' + id + '" style="width:100%"' +
-      ' value="' + escapeHtml(lane.point || '') + '"' +
-      ' placeholder="Search location marks, or type a name…" autocomplete="off"' +
-      ' data-action-input="onGatePointSearch" data-action-focus="onGatePointSearch">' +
-      '<div class="tag-dropdown hide gate-point-dropdown"></div>' +
-    '</div>' +
-    '<div class="flex flex-between" style="margin-top:4px;align-items:center">' +
-      '<span class="text-muted gate-point-state" style="font-size:0.75rem"></span>' +
-      '<button type="button" class="btn btn-sm" data-action="clearGatePoint">Clear</button>' +
-    '</div>';
-  renderGateState(row, lane.point || '');
-  return row;
-}
-
-// renderGateState says what the value MEANS, not what it is. The field already
-// shows the name; what a human needs is which of the two behaviours they have
-// just chosen for that aisle.
-function renderGateState(row, value) {
-  var s = row.querySelector('.gate-point-state');
-  if (!s) return;
-  s.textContent = value
-    ? 'Gated — robots wait at ' + value + '.'
-    : 'Not gated — orders wait before a robot is sent.';
-}
-
-function gateRowOf(el) { return el && el.closest ? el.closest('[data-lane-id]') : null; }
-
-export function onGatePointSearch(el) {
-  var row = gateRowOf(el);
-  if (!row) return;
-  var input = row.querySelector('.gate-point-input');
-  renderGateState(row, input.value.trim());
-  clearTimeout(_gateSearchTimer);
-  // Debounced: a plant scene carries a lot of marks and every keystroke would
-  // otherwise be a query.
-  _gateSearchTimer = setTimeout(function() { fetchGateMarks(row, input.value.trim()); }, 150);
-}
-
-function fetchGateMarks(row, q) {
-  apiGet('/api/map/marks?q=' + encodeURIComponent(q))
-    .then(function(data) {
-      _gateMarks = (data && data.marks) || [];
-      _gateMarksLoaded = true;
-      renderGateDropdown(row, data && data.truncated, (data && data.matched) || 0);
-    })
-    .catch(function(err) {
-      // A scene that cannot be read must not block configuration: the field still
-      // accepts a typed name, which is the sim and emergency path.
-      console.warn('lane gate: mark search', err);
-      _gateMarks = [];
-      _gateMarksLoaded = false;
-      renderGateDropdown(row, false, 0);
-    });
-}
-
-function renderGateDropdown(row, truncated, matched) {
-  var dd = row.querySelector('.gate-point-dropdown');
-  if (!dd) return;
-  if (!_gateMarks.length) {
-    dd.innerHTML = '<div class="text-muted" style="padding:6px 8px;font-size:0.75rem">' +
-      (_gateMarksLoaded
-        ? 'No matching marks in the current map — type a name to use it anyway.'
-        : 'Map not available — type a mark name.') +
-      '</div>';
-    dd.classList.remove('hide');
-    return;
-  }
-  var html = _gateMarks.map(function(m) {
-    var sub = [m.label, m.class, m.area].filter(Boolean).join(' · ');
-    return '<div class="tag-option" data-action="pickGatePoint" data-mark="' + escapeHtml(m.name) + '">' +
-      '<strong>' + escapeHtml(m.name) + '</strong>' +
-      (sub ? '<span class="text-muted" style="margin-left:8px;font-size:0.75rem">' + escapeHtml(sub) + '</span>' : '') +
-      '</div>';
-  }).join('');
-  if (truncated) {
-    html += '<div class="text-muted" style="padding:6px 8px;font-size:0.75rem">' +
-      matched + ' marks match — keep typing to narrow.</div>';
-  }
-  dd.innerHTML = html;
-  dd.classList.remove('hide');
-}
-
-export function pickGatePoint(el) {
-  var row = gateRowOf(el);
-  if (!row || !el.dataset.mark) return;
-  row.querySelector('.gate-point-input').value = el.dataset.mark;
-  row.querySelector('.gate-point-dropdown').classList.add('hide');
-  renderGateState(row, el.dataset.mark);
-}
-
-// clearGatePoint takes a lane out of staging, and asks first when robots are
-// standing at the point it is about to remove.
-export async function clearGatePoint(el) {
-  var row = gateRowOf(el);
-  if (!row) return;
-  var input = row.querySelector('.gate-point-input');
-  if (!input.value.trim()) { renderGateState(row, ''); return; }
-
-  var waiting = 0;
-  try {
-    var data = await apiGet('/api/nodes/lane-waiting?lane_id=' + row.dataset.laneId);
-    waiting = (data && data.waiting) || 0;
-  } catch (e) {
-    console.warn('lane gate: waiting count', e);
-  }
-  if (waiting > 0) {
-    var ok = await uiConfirm(waiting + ' robot' + (waiting === 1 ? ' is' : 's are') +
-      ' waiting at ' + row.dataset.laneName + '. ' + (waiting === 1 ? 'It' : 'They') +
-      ' will complete under the old rules; new orders will wait before dispatch instead. Clear it?');
-    if (!ok) return;
-  }
-  input.value = '';
-  renderGateState(row, '');
-}
-
-// saveLaneGatePoints writes every row whose value CHANGED, and is the last place a
-// typo is cheap to catch. The value goes to the fleet verbatim as a block
-// location: a point that is not on the map kills the waybill at issue time, on the
-// floor, with a robot already committed. A confirm here costs a click.
-async function saveLaneGatePoints() {
-  var box = document.getElementById('lane-gate');
-  if (!box || box.classList.contains('hide')) return;
-
-  // THE GROUP ROW FIRST, and against the GROUP's node id. The per-lane rows post
-  // against laneId; posting the block's spots against a lane id would write the
-  // list onto one lane as a per-lane override — which reads as saved, gates that
-  // one aisle, and leaves the rest of the block ungated with nothing to say so.
-  var groupRow = box.querySelector('[data-group-id]');
-  if (groupRow) {
-    var groupInput = groupRow.querySelector('.group-wait-input');
-    var groupValue = groupInput.value.trim();
-    if (groupValue !== (groupRow.dataset.saved || '')) {
-      var unknown = [];
-      if (_gateMarksLoaded && _gateMarks.length) {
-        groupValue.split(',').forEach(function(p) {
-          var v = p.trim();
-          if (v && !_gateMarks.some(function(m) { return m.name === v; })) unknown.push(v);
-        });
-      }
-      var proceed = true;
-      if (unknown.length) {
-        proceed = await uiConfirm(unknown.join(', ') + (unknown.length === 1 ? ' is' : ' are') +
-          ' not a location mark on the current map. A point the fleet cannot find kills the ' +
-          'waybill when the robot is already committed. Save anyway?');
-      }
-      if (proceed) {
-        try {
-          await apiPost('/api/nodes/properties/set',
-            {node_id: parseInt(groupRow.dataset.groupId, 10), key: 'group_wait_points', value: groupValue});
-          groupRow.dataset.saved = groupValue;
-        } catch (err) {
-          // Stops the save: the form would reload the page and take the reason
-          // with it.
-          toast('Could not save the waiting spots: ' + err, 'error');
-          return false;
-        }
-      }
-    }
-  }
-
-  var rows = box.querySelectorAll('[data-lane-id]');
-  for (var i = 0; i < rows.length; i++) {
-    var row = rows[i];
-    var value = row.querySelector('.gate-point-input').value.trim();
-    if (value === (row.dataset.saved || '')) continue; // untouched: no write, no audit row
-
-    if (value && _gateMarksLoaded && _gateMarks.length) {
-      var known = _gateMarks.some(function(m) { return m.name === value; });
-      if (!known) {
-        var ok = await uiConfirm('"' + value + '" is not in the current map. Robots sent to a point ' +
-          'the fleet does not know will fail at dispatch. Save it for ' + row.dataset.laneName + ' anyway?');
-        if (!ok) continue;
-      }
-    }
-    try {
-      await apiPost('/api/nodes/properties/set',
-        {node_id: parseInt(row.dataset.laneId, 10), key: 'lane_gate_point', value: value});
-      row.dataset.saved = value;
-    } catch (err) {
-      toast('Could not save the waiting point for ' + row.dataset.laneName + ': ' + err, 'error');
-    }
-  }
-}
 
 // ── Table turn ─────────────────────────────────────────────────────────────
 //

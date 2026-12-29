@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"shingocore/store/internal/helpers"
 	"shingocore/store/internal/nodetree"
 )
 
@@ -27,7 +28,7 @@ func SetNodeTypes(db *sql.DB, nodeID int64, binTypeIDs []int64) error {
 }
 
 // ListTypesForNode returns the directly assigned bin types for a node.
-func ListTypesForNode(db *sql.DB, nodeID int64) ([]*BinType, error) {
+func ListTypesForNode(db helpers.RowsQuerier, nodeID int64) ([]*BinType, error) {
 	rows, err := db.Query(fmt.Sprintf(`
 		SELECT %s FROM bin_types
 		WHERE id IN (SELECT bin_type_id FROM node_bin_types WHERE node_id=$1)
@@ -47,7 +48,7 @@ func ListTypesForNode(db *sql.DB, nodeID int64) ([]*BinType, error) {
 // This is the "inherit" case of GetEffectiveBinTypes; the "all" and "specific"
 // branches live at the outer store/ level because they depend on a node
 // property lookup that spans aggregates.
-func ListEffectiveTypesInherited(db *sql.DB, nodeID int64) ([]*BinType, error) {
+func ListEffectiveTypesInherited(db helpers.RowsQuerier, nodeID int64) ([]*BinType, error) {
 	rows, err := db.Query(fmt.Sprintf(nodetree.AncestorsOf(1)+`
 		SELECT %s FROM bin_types
 		WHERE id IN (

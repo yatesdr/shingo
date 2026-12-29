@@ -32,8 +32,6 @@ func TestHandoff_ReadsEachNumberOffTheRealSchema(t *testing.T) {
 	enqueue(protocol.SubjectBinLanded, &protocol.BinLanded{BinID: 2, CoreNodeName: "SLN_009"})
 	enqueue(protocol.SubjectBinLanded, &protocol.BinLanded{BinID: 2, CoreNodeName: "SLN_009"})
 	enqueue(protocol.SubjectUOPAdjustment, &protocol.UOPAdjustment{BinID: 3, CoreNodeName: line, NewRemaining: 5}) // a count, not a placement
-	enqueue(protocol.SubjectBinEpochRefresh, &protocol.BinEpochRefresh{BinID: 3, CoreNodeName: "_TRANSIT", Epoch: 4})
-	enqueue(protocol.SubjectBinEpochRefresh, &protocol.BinEpochRefresh{BinID: 3, CoreNodeName: line, Epoch: 5})
 
 	_, err := db.Exec(`INSERT INTO style_claims (process_id, style_id, core_node_name, role, swap_mode) VALUES ('p1', 's1', $1, 'consume', 'single_robot')`, line)
 	testutil.MustNoErr(t, err, "seed a claim")
@@ -48,11 +46,8 @@ func TestHandoff_ReadsEachNumberOffTheRealSchema(t *testing.T) {
 	over := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.LineNode.ID, "HO-2")
 	_, err = db.Exec(`UPDATE bins SET uop_remaining = -3 WHERE id = $1`, over.ID)
 	testutil.MustNoErr(t, err, "the second carrier is labelled and overpacked")
-	_, err = db.Exec(`INSERT INTO bin_uop_exception (kind, bin_id, station_uid, occurred_at, op, detail)
-		VALUES ($1, $2, 'line-1', NOW(), $3, '{"delta": -3}')`, audit.ExcStaleEpoch, bin.ID, audit.OpStaleEpochDropped)
-	testutil.MustNoErr(t, err, "seed a stale drop")
-	// A tick names its counting station in station_uid, as the delta writer
-	// does (uop/applier.go).
+	// A tick names its counting station in station_uid, as the delta applier
+	// wrote it before it was deleted.
 	ledger := func(op, reason, station string, before, after int) {
 		t.Helper()
 		_, err := db.Exec(`INSERT INTO bin_uop_ledger (bin_id, before_uop, after_uop, op, reason, station_uid)
@@ -74,18 +69,12 @@ func TestHandoff_ReadsEachNumberOffTheRealSchema(t *testing.T) {
 	if !h.claims["line-1"][line] {
 		t.Errorf("claims = %v, want line-1 modelling %s", h.claims, line)
 	}
-	if len(h.stale) != 1 || h.stale[0].station != "line-1" || h.stale[0].n != 1 || h.stale[0].units != 3 {
-		t.Errorf("stale = %+v, want line-1 one drop of 3", h.stale)
-	}
 	changed := 0
 	for _, r := range h.releases {
 		changed += r.changed
 	}
 	if len(h.releases) != 2 || changed != 1 {
 		t.Errorf("releases = %+v, want two ops and one that moved the count", h.releases)
-	}
-	if sumCounts(h.refreshes) != 2 || h.refreshes[0].n != 1 {
-		t.Errorf("refreshes = %+v, want two, one per node", h.refreshes)
 	}
 	if len(h.zeroAtRest) != 1 || h.zeroAtRest[0].node != line || h.zeroAtRest[0].n != 2 {
 		t.Errorf("labelled at 0 = %+v, want the two carriers at %s, the one at 0 and the overpack", h.zeroAtRest, line)

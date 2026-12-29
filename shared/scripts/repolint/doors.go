@@ -45,6 +45,18 @@ type storeDoor struct {
 	line       int
 	prod, test int
 	pos        token.Pos // the declaration's name, which is no reference
+	refs       []doorRef // every reference, for closed-doors
+}
+
+// doorRef is one reference to a door: where it is, the declaration it is in
+// ("<dir> <T.Method | Func>", "" for none) and whether it is a package-qualified
+// selector (pkg.Name), which names no method.
+type doorRef struct {
+	file   string
+	line   int
+	in     string
+	viaPkg bool
+	test   bool
 }
 
 // parsedGo is one parsed file with its file set.
@@ -55,10 +67,12 @@ type parsedGo struct {
 }
 
 // doorIndex is the store doors, looked up the two ways a reference names one,
-// and every function name the modules declare.
+// and every function name the modules declare. methods are the other types'
+// methods a caller indexes as doors (closed-doors: "<dir> T.Method").
 type doorIndex struct {
 	doors    map[string]*storeDoor   // "<dir> <name>"
 	facade   map[string][]*storeDoor // "<module> <Method>"
+	methods  map[string][]*storeDoor // "<module> <Method>", any receiver but DB
 	pkgFunc  map[string]*storeDoor   // "<dir> <Func>"
 	declared map[string]int          // "<module> <name>" -> declarations
 }
@@ -71,7 +85,7 @@ func testOnlyDoors(t *tree) result {
 	}
 	fs = append(fs, newUnauditedDoors(t, listed, shape)...)
 	all, bad := parseDoorFiles(t)
-	ix := indexDoors(all)
+	ix := indexDoors(all, nil)
 	modPath := goModulePaths(t)
 	for _, p := range all {
 		ix.countReferences(p, modPath)
@@ -113,10 +127,11 @@ func parseDoorFiles(t *tree) ([]parsedGo, []Finding) {
 	return all, bad
 }
 
-// indexDoors finds the doors, and counts every function name declared.
-func indexDoors(all []parsedGo) *doorIndex {
+// indexDoors finds the doors, and the methods named "<dir> T.Method", and
+// counts every function name declared.
+func indexDoors(all []parsedGo, methods map[string]bool) *doorIndex {
 	ix := &doorIndex{doors: map[string]*storeDoor{}, facade: map[string][]*storeDoor{},
-		pkgFunc: map[string]*storeDoor{}, declared: map[string]int{}}
+		methods: map[string][]*storeDoor{}, pkgFunc: map[string]*storeDoor{}, declared: map[string]int{}}
 	for _, p := range all {
 		mod, _, _ := strings.Cut(p.f.path, "/")
 		dir := path.Dir(p.f.path)
@@ -132,6 +147,9 @@ func indexDoors(all []parsedGo) *doorIndex {
 			}
 			var sd *storeDoor
 			switch {
+			case methods[dir+" "+declName(fd)] && fd.Recv != nil:
+				sd = &storeDoor{dir: dir, name: declName(fd)}
+				ix.methods[mod+" "+fd.Name.Name] = append(ix.methods[mod+" "+fd.Name.Name], sd)
 			case slices.Contains(doorStores, dir) && fd.Recv != nil && len(fd.Recv.List) == 1 && typeName(fd.Recv.List[0].Type) == "DB":
 				sd = &storeDoor{dir: dir, name: "DB." + fd.Name.Name}
 				ix.facade[mod+" "+fd.Name.Name] = append(ix.facade[mod+" "+fd.Name.Name], sd)
@@ -157,12 +175,15 @@ func (ix *doorIndex) countReferences(p parsedGo, modPath map[string]string) {
 		mods = []string{"shingo-core", "shingo-edge"}
 	}
 	test := mod == "integration" || strings.HasSuffix(p.f.path, "_test.go") || hasPrefixAny(p.f.path, doorTestSupport)
-	count := func(d *storeDoor) {
+	dir := path.Dir(p.f.path)
+	var in string // the declaration being walked
+	count := func(d *storeDoor, at token.Pos, viaPkg bool) {
 		if test {
 			d.test++
 		} else {
 			d.prod++
 		}
+		d.refs = append(d.refs, doorRef{file: p.f.path, line: p.fset.Position(at).Line, in: in, viaPkg: viaPkg, test: test})
 	}
 	imports := map[string]string{} // local name -> directory
 	for _, im := range p.af.Imports {
@@ -180,33 +201,55 @@ func (ix *doorIndex) countReferences(p parsedGo, modPath map[string]string) {
 			}
 		}
 	}
-	dir := path.Dir(p.f.path)
 	// A selector's name is counted as a selector; its X is walked again, and
 	// any other identifier is a bare name (its own declaration excepted).
 	var visit func(n ast.Node) bool
 	visit = func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.SelectorExpr:
+			id, isIdent := x.X.(*ast.Ident)
+			viaPkg := isIdent && imports[id.Name] != ""
 			for _, m := range mods {
 				for _, d := range ix.facade[m+" "+x.Sel.Name] {
-					count(d)
+					count(d, x.Sel.Pos(), viaPkg)
+				}
+				if !viaPkg {
+					for _, d := range ix.methods[m+" "+x.Sel.Name] {
+						count(d, x.Sel.Pos(), false)
+					}
 				}
 			}
-			if id, ok := x.X.(*ast.Ident); ok {
+			if isIdent {
 				if d := ix.pkgFunc[imports[id.Name]+" "+x.Sel.Name]; d != nil {
-					count(d)
+					count(d, x.Sel.Pos(), true)
 				}
 			}
 			ast.Inspect(x.X, visit)
 			return false
 		case *ast.Ident:
 			if d := ix.pkgFunc[dir+" "+x.Name]; d != nil && !(p.f.path == d.file && x.Pos() == d.pos) {
-				count(d)
+				count(d, x.Pos(), false)
 			}
 		}
 		return true
 	}
-	ast.Inspect(p.af, visit)
+	ast.Inspect(p.af.Name, visit)
+	for _, d := range p.af.Decls {
+		in = ""
+		if fd, ok := d.(*ast.FuncDecl); ok {
+			in = dir + " " + declName(fd)
+		}
+		ast.Inspect(d, visit)
+	}
+}
+
+// declName is a function's name as a door list spells it: "T.Method" or
+// "Func".
+func declName(fd *ast.FuncDecl) string {
+	if fd.Recv != nil && len(fd.Recv.List) == 1 {
+		return typeName(fd.Recv.List[0].Type) + "." + fd.Name.Name
+	}
+	return fd.Name.Name
 }
 
 // newUnauditedDoors finds the doorUnaudited lines the list's earlier copy
@@ -287,4 +330,135 @@ func storePrefixes() []string {
 		out[i] = s + "/"
 	}
 	return out
+}
+
+// --- closed-doors ------------------------------------------------------------
+//
+// A closed door is a test-only writer the repo is leaving: it writes a state
+// through no door the product uses. closedList names each one and every file
+// that still calls it, with how many times; no other file may, a product file
+// never, and a count is exact. The list only shrinks: a caller line new since
+// the base, or a count above the base's, fires. A reference inside a closed
+// door's own declaration (a facade over its statement) is no caller, and a DB
+// facade door is not called by pkg.Name, which names a function.
+//
+//	closed shingo-edge/store DB.SetProcessNodeRuntime <why it is closed>
+//	caller shingo-edge/store DB.SetProcessNodeRuntime shingo-edge/engine/x_test.go 3
+const closedList = "shared/scripts/repolint/closed-doors.txt"
+
+func closedDoors(t *tree) result {
+	shape := map[string]listShape{"closed": {2, true}, "caller": {3, true}}
+	listed, fs, found := readList(t, closedList, shape)
+	if !found {
+		return result{findings: fs}
+	}
+	closed, methods := map[string]int{}, map[string]bool{}
+	for _, e := range listed {
+		if e.kind == "closed" {
+			key := e.place[0] + " " + e.place[1]
+			closed[key] = e.line
+			if !strings.HasPrefix(e.place[1], "DB.") && strings.Contains(e.place[1], ".") {
+				methods[key] = true
+			}
+		}
+	}
+	calls, first, called := closedCalls(t, closed, methods)
+	fs = append(fs, called...)
+	base := closedBase(t, shape)
+	var sites int
+	listedCaller := map[string]bool{}
+	for _, e := range listed {
+		if e.kind != "caller" {
+			continue
+		}
+		door := e.place[0] + " " + e.place[1]
+		k := door + " " + e.place[2]
+		listedCaller[k] = true
+		n, err := strconv.Atoi(e.reason)
+		switch {
+		case err != nil:
+			fs = append(fs, Finding{File: closedList, Line: e.line, Why: "a caller line ends in its count of references, not " + strconv.Quote(e.reason)})
+			continue
+		case closed[door] == 0:
+			fs = append(fs, Finding{File: closedList, Line: e.line, Why: "names no closed door: " + door})
+			continue
+		case calls[k] != n:
+			fs = append(fs, Finding{File: closedList, Line: e.line,
+				Why: fmt.Sprintf("%s references %s %d time(s), not %d: write the count it has (0: delete the line)", e.place[2], door, calls[k], n)})
+		}
+		if was, ok := base.calls[k]; base.ok && (!ok || n > was) {
+			fs = append(fs, Finding{File: closedList, Line: e.line,
+				Why: fmt.Sprintf("%s's count of %s is above %s's (%d): a closed door takes no new caller; build the state through the doors", e.place[2], door, base.from, was)})
+		}
+		sites += n
+	}
+	files := map[string]bool{}
+	for k, n := range calls {
+		files[first[k].file] = true
+		if !listedCaller[k] && n > 0 {
+			r := first[k]
+			fs = append(fs, Finding{File: r.file, Line: r.line, Why: "calls closed door " + strings.TrimSuffix(k, " "+r.file) + ", which takes no new caller"})
+		}
+	}
+	return result{fs, fmt.Sprintf("%d closed doors; %d references left in %d test files, the list only shrinking", len(closed), sites, len(files))}
+}
+
+// closedCalls counts each test file's references to each closed door
+// ("<dir> <name> <file>"), with the first of them, and finds a product
+// reference or a closed door that is not declared.
+func closedCalls(t *tree, closed map[string]int, methods map[string]bool) (calls map[string]int, first map[string]doorRef, fs []Finding) {
+	all, bad := parseDoorFiles(t)
+	ix := indexDoors(all, methods)
+	modPath := goModulePaths(t)
+	for _, p := range all {
+		ix.countReferences(p, modPath)
+	}
+	fs = bad
+	calls, first = map[string]int{}, map[string]doorRef{}
+	for key, line := range closed {
+		d := ix.doors[key]
+		if d == nil {
+			fs = append(fs, Finding{File: closedList, Line: line, Why: "door " + key + " is not declared: delete its closed and caller lines"})
+			continue
+		}
+		for _, r := range d.refs {
+			if _, inClosed := closed[r.in]; inClosed || (r.viaPkg && strings.HasPrefix(d.name, "DB.")) {
+				continue
+			}
+			if !r.test {
+				fs = append(fs, Finding{File: r.file, Line: r.line, Why: "a product file calls closed door " + key})
+				continue
+			}
+			k := key + " " + r.file
+			if calls[k] == 0 {
+				first[k] = r
+			}
+			calls[k]++
+		}
+	}
+	return calls, first, fs
+}
+
+// closedBaseCounts is closedList's earlier copy: each caller line's count.
+type closedBaseCounts struct {
+	calls map[string]int
+	from  string
+	ok    bool
+}
+
+// closedBase reads closedList as the base had it; ok false when there is no
+// earlier copy (the list's own first commit has nothing to shrink from).
+func closedBase(t *tree, shape map[string]listShape) closedBaseCounts {
+	ref, from, ok, err := listReference(t, closedList)
+	b := closedBaseCounts{calls: map[string]int{}, from: from, ok: ok && err == nil}
+	if !b.ok {
+		return b
+	}
+	old, _ := parseList(closedList, ref, shape)
+	for _, e := range old {
+		if n, err := strconv.Atoi(e.reason); e.kind == "caller" && err == nil {
+			b.calls[e.place[0]+" "+e.place[1]+" "+e.place[2]] = n
+		}
+	}
+	return b
 }

@@ -13,8 +13,9 @@ import (
 // binNodes is every station's bin list as of one plant state: the bins a board
 // reads, at its tiles' nodes, its dedicated loaders' buffer spots and its
 // unloaders' outbound-group members. The names come from process_nodes, Core's
-// loaders and the node list's groups, so the lists are rebuilt only when one
-// of the three moves: one statement on the first build after a change, none
+// loaders and the node list's groups, so the lists are rebuilt when one of
+// the three moves or a reader drops them (InvalidateBinNodes): two statements
+// on the first build after that (the process nodes, the claims' places), none
 // on the next. The view reads every name's row from the Edge's copy of the
 // bins feed (www stampStationBins), never from Core.
 // PIN: TestStationView_NoCoreReadPerBuild
@@ -23,7 +24,9 @@ type binNodes struct {
 	loaded bool
 	// byStation is each station's list, sorted, each name once.
 	byStation map[int64][]string
-	// all is every station's list together, sorted, each name once.
+	// all is the watch list's plant part (WatchedBinNodes): every station's
+	// list together, with every live seat and the claims' places
+	// (withClaimPlaces), sorted, each name once.
 	all []string
 	// outbound is the members of each listed unloader's outbound group,
 	// by group name, in the group's order.
@@ -63,24 +66,28 @@ func (s *StationService) BinNodes(stationID int64) []string {
 }
 
 // WatchedBinNodes is the plant's part of the bins watch list this Edge
-// publishes to Core: BinNodes over every station, with every process node (a
-// station's or not) and the places the claims name (withClaimPlaces), sorted,
-// each once. The engine adds the names a running style's save asked about
-// that this does not hold (engine watchAlso). Built from the same held lists,
-// so it costs no statement between plant changes and never a call to Core.
+// publishes to Core: BinNodes over every station, with every live seat (a
+// person's position, a station's or not, or a derived seat) and the places
+// the claims name (withClaimPlaces), sorted, each once. The engine adds the
+// names a running style's save asked about that this does not hold (engine
+// watchAlso). Built from the same held lists, so it costs no statement
+// between plant changes and never a call to Core.
 func (s *StationService) WatchedBinNodes() []string {
 	return s.heldBinNodes().all
 }
 
 // SetBinNodesChangedFunc injects what runs when a rebuild of the lists finds
 // the watched names (WatchedBinNodes) different from the last build's: the
-// engine publishes its watch list at once. Called after the lists are held,
-// with no lock held. Optional.
+// engine's (Engine.binWatchChanged) publishes its watch list at once while
+// Core's acks serve it, and before the first that does, on that ack. Called
+// after the lists are held, with no lock held. Optional.
 func (s *StationService) SetBinNodesChangedFunc(fn func()) { s.binNodesChanged = fn }
 
 // heldBinNodes is the lists, rebuilt when the plant has moved since they were
 // built. A failed read is not held: this build gets no lists and the next
-// tries again.
+// tries again. One read of the live process nodes serves both: the boards'
+// lists and nodes from the positions alone, the watch list from every seat
+// (withClaimPlaces). PIN: TestBoot_EverySeatIsOnTheWatchList
 func (s *StationService) heldBinNodes() binNodes {
 	s.binsMu.Lock()
 	key := s.binNodesKeyNow()
@@ -89,7 +96,7 @@ func (s *StationService) heldBinNodes() binNodes {
 		s.binsMu.Unlock()
 		return held
 	}
-	rows, err := s.db.ListProcessNodes()
+	seats, err := s.db.ListProcessNodes()
 	if err != nil {
 		s.binsMu.Unlock()
 		log.Printf("station view: read process nodes for the bin lists: %v", err)
@@ -101,8 +108,9 @@ func (s *StationService) heldBinNodes() binNodes {
 		log.Printf("station view: read the claims' places for the bin lists: %v", err)
 		return binNodes{}
 	}
+	rows := slices.DeleteFunc(slices.Clone(seats), func(n processes.Node) bool { return n.Derived })
 	built := s.buildBinNodes(rows)
-	built.all = withClaimPlaces(built.all, rows, places)
+	built.all = withClaimPlaces(built.all, seats, places)
 	// THE LOADER WINDOWS: every cached loader position's node joins the watch
 	// list, so a loader's windows are tracked from the moment the loader
 	// syncs - not only after a claim references them. Without this, a newly
@@ -591,19 +599,21 @@ func AssignmentAt(groups []protocol.NodeBinsGroup, node string) *domain.TileAssi
 	return nil
 }
 
-// withClaimPlaces adds to the watch list every process node, a station's or
-// not, and the places every live style's claims name that an engine decision
-// reads from the bins table (ListClaimWatchPlaces names each column and its
-// reader): the produce markets (a group row with its members), the keep-staged
-// spots, the staging nodes and the paired positions. No board draws them. A
-// claim edit that adds one is picked up when a reader finds it unwatched
-// (InvalidateBinNodes) or the plant next moves.
-func withClaimPlaces(all []string, rows []processes.Node, places map[int64][]string) []string {
+// withClaimPlaces adds to the watch list every live seat in seats, a person's
+// position (a station's or not) or a derived seat (processes.SeatWork), and,
+// for every process with one, the places every live style's claims name that
+// an engine decision reads from the bins table (ListClaimWatchPlaces names
+// each column and its reader): the produce markets (a group row with its
+// members), the keep-staged spots, the staging nodes and the paired
+// positions. No board draws them. A seat a claim save makes drops the lists
+// (DeriveSeats); another place a claim edit adds is picked up when a reader
+// finds it unwatched (InvalidateBinNodes) or the plant next moves.
+func withClaimPlaces(all []string, seats []processes.Node, places map[int64][]string) []string {
 	set := make(map[string]bool, len(all))
 	for _, n := range all {
 		set[n] = true
 	}
-	for _, n := range rows {
+	for _, n := range seats {
 		if n.CoreNodeName == "" {
 			continue
 		}
@@ -616,8 +626,9 @@ func withClaimPlaces(all []string, rows []processes.Node, places map[int64][]str
 }
 
 // InvalidateBinNodes drops the held lists, so the next read rebuilds them (and,
-// when the watched names moved, the engine publishes its list at once). For a
-// reader that found a name it needs unwatched: a claim edit moves no
+// when the watched names moved, runs the changed hook: SetBinNodesChangedFunc).
+// For a reader that found a name it needs unwatched, and for a seat the
+// derivation made (DeriveSeats): a claim edit and a derived row move no
 // generation the lists are keyed on.
 func (s *StationService) InvalidateBinNodes() {
 	s.binsMu.Lock()

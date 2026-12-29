@@ -46,3 +46,38 @@ func TestKanbanFamilies_TheRowCountsBesideTheLevel(t *testing.T) {
 		t.Errorf("room = %d with a slot disabled, want 3", rows[0].Room)
 	}
 }
+
+// TestKanbanFamilies_ALaneKanbansRoom: the card's room and the save's slot warnings over a
+// kanban whose four slots stand in a lane: the third admits another family only, the back one
+// one type of the levelled family and not the other. The room is the three slots that admit
+// the family, and the warning names the back slot. A read of the group's direct children
+// would see the LANE node alone: a room of 1 and no warning.
+func TestKanbanFamilies_ALaneKanbansRoom(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	svc := NewNodeService(db)
+	grpID, slots := mgLaneGroup(t, db, "LR-GRP", 4)
+	tote := mgBinType(t, db, "LR-TOTE")
+	tall := mgBinType(t, db, "LR-TALL")
+	pallet := mgBinType(t, db, "LR-PALLET")
+	pinFamilyOf(t, db, "LR-FAM", tote, tall)
+	pinFamilyOf(t, db, "LR-PAL", pallet)
+	for i, admits := range map[int]int64{2: pallet, 3: tote} {
+		testutil.MustNoErr(t, db.SetNodeProperty(slots[i].ID, "bin_type_mode", "specific"), "mode")
+		testutil.MustNoErr(t, db.SetNodeBinTypes(slots[i].ID, []int64{admits}), "the slot's type")
+	}
+	want := 2
+	testutil.MustNoErr(t, db.SaveKanban(store.KanbanChange{NodeID: grpID, EnsureRow: true,
+		Levels: []store.KanbanLevelChange{{BinTypeID: tote, Want: &want}}}, "test"), "the kanban")
+
+	rows, err := svc.ListKanbanFamilies(grpID)
+	testutil.MustNoErr(t, err, "the rows")
+	if len(rows) != 1 || rows[0].Room != 3 {
+		t.Errorf("rows = %+v, want a room of 3: the lane's slots that admit the family", rows)
+	}
+	said, err := svc.familyWarnings(grpID, "test")
+	testutil.MustNoErr(t, err, "the warnings")
+	if !strings.Contains(strings.Join(said, "; "), "LR-GRP-S4 admits part of a family this kanban levels: not LR-TALL") {
+		t.Errorf("warnings = %v, want the back slot named for admitting part of the family", said)
+	}
+}

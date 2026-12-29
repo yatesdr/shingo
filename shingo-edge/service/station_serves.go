@@ -47,7 +47,7 @@ func (s *StationService) servedPass(tiles []store.StationNodeView) ([]domain.Ser
 	if len(claims) == 0 {
 		return []domain.ServedRow{}, claims
 	}
-	nodes, err := processes.ListNodes(s.db.DB)
+	nodes, err := processes.ListPositions(s.db.DB)
 	if err != nil {
 		log.Printf("station view: served pass: list nodes: %v", err)
 		return nil, nil

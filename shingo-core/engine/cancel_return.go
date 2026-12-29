@@ -37,6 +37,7 @@ import (
 	"shingo/protocol/eventbus"
 	"shingocore/dispatch"
 	"shingocore/dispatch/binresolver"
+	"shingocore/dispatch/plan"
 	"shingocore/domain"
 	"shingocore/fleet"
 	"shingocore/kanban"
@@ -390,7 +391,8 @@ func (e *Engine) fencedFor(src *nodes.Node, carrier *orders.Order) (bool, string
 // lines name node groups or loader positions, the config checks refuse a lane
 // as a claim's source, and a bin set down in a sibling lane is one its line
 // never finds. A cancelled cart of a kanban's loop goes where a push of it
-// would (plan.Planner.ChoosePush: home first, then its sources).
+// would (plan.Planner.ChoosePush: home first, then its sources); with none, the
+// refusal is cancelledPushRefusal's.
 // PIN: TestCancelReturn_WalkFallsToTheNextSourceAndALaneSourceIsRefused
 // PIN: TestKanbanPin_ALoopCartLandsWithASlotFree
 func (e *Engine) storeInto(src *nodes.Node, bin *bins.Bin, carrier *orders.Order) (*nodes.Node, string) {
@@ -414,7 +416,7 @@ func (e *Engine) storeInto(src *nodes.Node, bin *bins.Bin, carrier *orders.Order
 	if carrier != nil {
 		if c := e.dispatcher.ChooseCancelledPush(cartPickNode(carrier, bin.ID), group, stated); c.Applies {
 			if c.Slot == nil {
-				return nil, "no slot of " + group.Name + " admits it, and no source is short of it"
+				return nil, cancelledPushRefusal(group.Name, c)
 			}
 			return c.Slot, c.Why
 		}
@@ -442,6 +444,23 @@ func (e *Engine) storeInto(src *nodes.Node, bin *bins.Bin, carrier *orders.Order
 			group.Name, over.Name, refusalText(err, "no slot"))
 	}
 	return res.Node, group.Name + " at its declared level, overflowed to " + over.Name
+}
+
+// cancelledPushRefusal is storeInto's refusal for a cancelled cart of a kanban's loop that
+// the chooser found no slot for (plan.PushChoice): a door or a slot at it that it could
+// not read (no RoomOnly) says so, a kanban switched off says it is not in use, and only a
+// park for room says no slot of the kanban admits it.
+// PIN: TestKanbanPin_APushWhoseDoorCannotBeReadSaysSo
+// PIN: TestKanbanPin_ACancelReturnToAKanbanNotInUseSaysSo
+// PIN: TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole
+func cancelledPushRefusal(group string, c plan.PushChoice) string {
+	switch {
+	case !c.RoomOnly:
+		return "could not read whether " + group + " or a source of it has a slot for it"
+	case c.NotInUse:
+		return group + " is not in use, and no source short of it has a slot for it"
+	}
+	return "no slot of " + group + " admits it, and no source short of it has a slot for it"
 }
 
 // storeIntoLoader is placeForLoader's reads for a source that is a loader's

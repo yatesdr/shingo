@@ -312,10 +312,10 @@ async function main() {
         };
         const at8 = await open([{ part_number: 'SYN-PL-A', catid: '', parts_per_cycle: 8 }]);
         same('one line at 8: the boxes name parts', at8.words, ['Standard pack (parts)', 'Parts per tote']);
-        same('one line at 8: a full cart says its UoP, then its parts', at8.hint, 'TYPE-1: 50 × 4 × 2 = 50 UoP · 400 parts a full cart');
+        same('one line at 8: a full bin says its UoP, then its parts', at8.hint, 'TYPE-1: 50 × 4 × 2 = 50 UoP · 400 parts a full bin');
         const at1 = await open([{ part_number: 'SYN-PL-A', catid: '', parts_per_cycle: 1 }]);
         same('one line at 1: the boxes keep their words', at1.words, ['UoP Capacity', 'UoP per tote']);
-        same('one line at 1: the cart hint reads as it did', at1.hint, 'TYPE-1: 50 × 4 × 2 = 400 UoP a full cart');
+        same('one line at 1: the cart hint reads as it did', at1.hint, 'TYPE-1: 50 × 4 × 2 = 400 UoP a full bin');
         const kit = await open([
             { part_number: 'SYN-PL-L', catid: '', parts_per_cycle: 2 },
             { part_number: 'SYN-PL-R', catid: '', parts_per_cycle: 1 }]);

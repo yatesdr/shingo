@@ -108,7 +108,8 @@ func TestKeepStagedKeeper_ALegHoldingTheLiftedSpareOrdersNothing(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
 		map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}})
-	steps := buildToolingEvacSteps(ksLine, ksDest, nil, keeperClaimByID(t, db, nodeID), ksSpot)
+	steps := buildToolingEvacSteps(toolChangeTrip{position: ksLine, from: &processes.NodeClaim{CoreNodeName: ksLine, OutboundDestination: ksDest},
+		to: keeperClaimByID(t, db, nodeID), holdAt: ksSpot})
 	if !holdsOnSpot(steps, ksSpot) {
 		t.Fatalf("the tool change's leg %+v does not lift the spare and hold it on the spot: the fixture is wrong", steps)
 	}

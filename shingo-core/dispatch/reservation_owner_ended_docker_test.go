@@ -131,44 +131,33 @@ func TestReservations_NoneWrittenForAnOrderEndedBeforeThePass(t *testing.T) {
 func TestReservations_NoneWrittenAlongsideAnOpenTerminalize(t *testing.T) {
 	t.Parallel()
 	f := seedEndedOwner(t, "ROE2")
-	other := testdb.CreateOrder(t, f.db, func(o *orders.Order) { o.Status = StatusPending })
 	bins, err := f.db.ListBinsByNode(f.src.ID)
 	testutil.MustNoErr(t, err, "bins")
 	binID := bins[0].ID
 
 	// Each form gets its own lane, so a row one form leaks cannot refuse the next.
 	lanes := map[string]*nodes.Node{}
-	for _, name := range []string{"mouth", "occupancy", "hand-off"} {
+	for _, name := range []string{"mouth", "occupancy"} {
 		n := &nodes.Node{Name: "ROE2-LANE-" + name, Enabled: true}
 		testutil.MustNoErr(t, f.db.CreateNode(n), "lane "+name)
 		lanes[name] = n
 	}
 	forms := []struct {
 		name   string
-		setup  func() // before the terminalize opens
 		insert func(owner int64) error
 	}{
-		{"bin", nil, func(owner int64) error { return reservations.Acquire(f.db.DB, owner, owner, binID, "test") }},
-		{"slot", nil, func(owner int64) error { return reservations.AcquireSlot(f.db.DB, owner, f.slot.ID, "test") }},
-		{"mouth", nil, func(owner int64) error {
+		{"bin", func(owner int64) error { return reservations.Acquire(f.db.DB, owner, owner, binID, "test") }},
+		{"slot", func(owner int64) error { return reservations.AcquireSlot(f.db.DB, owner, f.slot.ID, "test") }},
+		{"mouth", func(owner int64) error {
 			return reservations.AcquireLanes(f.db.DB, owner, reservations.ModeOutbound, "test", lanes["mouth"].ID)
 		}},
-		{"occupancy", nil, func(owner int64) error {
+		{"occupancy", func(owner int64) error {
 			_, err := reservations.AcquireOccupancy(f.db.DB, owner, lanes["occupancy"].ID)
-			return err
-		}},
-		{"hand-off", func() {
-			testutil.MustNoErr(t, reservations.AcquireLanes(f.db.DB, other.ID, reservations.ModeDig, "test", lanes["hand-off"].ID), "dig row")
-		}, func(owner int64) error {
-			_, err := reservations.HandOffLaneToPicker(f.db.DB, lanes["hand-off"].ID, other.ID, owner, "test")
 			return err
 		}},
 	}
 	for _, form := range forms {
 		t.Run(form.name, func(t *testing.T) {
-			if form.setup != nil {
-				form.setup()
-			}
 			owner := testdb.CreateOrder(t, f.db, func(o *orders.Order) { o.Status = StatusPending })
 			tx, err := f.db.DB.Begin()
 			testutil.MustNoErr(t, err, "begin the terminalize")
@@ -193,7 +182,6 @@ func TestReservations_NoneWrittenAlongsideAnOpenTerminalize(t *testing.T) {
 			if len(res) != 0 {
 				t.Fatalf("%d reservation(s) left for the order the open terminalize ended: %+v", len(res), res)
 			}
-			testutil.MustNoErr(t, reservations.ReleaseByOrder(f.db.DB, other.ID), "clear the dig row")
 		})
 	}
 }

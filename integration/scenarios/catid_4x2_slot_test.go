@@ -109,8 +109,8 @@ func s8(t *testing.T, label string, o w6Opts) {
 	c.cycle(4)
 	l = c.ledger(label, true)
 	c.wantRecord(label, l, c.counted(), 0)
-	if l.holdsOpen != 0 {
-		t.Fatalf("%s: %d held, want none", label, l.holdsOpen)
+	if l.shares != 0 {
+		t.Fatalf("%s: %d left on no cart as shares, want none", label, l.shares)
 	}
 	if s := c.plc.state().Slots[0]; s != stood {
 		t.Fatalf("%s: Prod_Counter_01 / CATID_01 moved after the count left them: %+v -> %+v", label, stood, s)
@@ -217,16 +217,21 @@ func (c *w6Cell) noSlotItem(label string) {
 	}
 }
 
+// w6RowCols are a counted row's columns as w6Row scans them.
+const w6RowCols = `json_extract(body, '$.point'), json_extract(body, '$.value'), json_extract(body, '$.delta'),
+	COALESCE(json_extract(body, '$.style'), 0), COALESCE(json_extract(body, '$.catid'), '')`
+
 // countedRows is how many counted rows (delta > 0) the record has for the
 // process, and the last one's id.
 func (c *w6Cell) countedRows() (n, last int64) {
 	c.t.Helper()
-	mustNil(c.t, c.edge.DB.QueryRow(`SELECT COUNT(*), COALESCE(MAX(id), 0) FROM counter_snapshots WHERE process_id = ? AND delta > 0`,
-		c.processID).Scan(&n, &last), "counted rows")
+	mustNil(c.t, c.edge.DB.QueryRow(`SELECT COUNT(*), COALESCE(MAX(id), 0) `+w6CountedRows, c.processID).Scan(&n, &last),
+		"counted rows")
 	return n, last
 }
 
-// w6Row is one counted row of the record.
+// w6Row is one counted row of the record: the reporting point, the counter's
+// value read, the parts, the style and the CATID.
 type w6Row struct {
 	rp, count, delta, style int64
 	catid                   string
@@ -236,8 +241,7 @@ type w6Row struct {
 func (c *w6Cell) rowAfter(id int64) w6Row {
 	c.t.Helper()
 	var r w6Row
-	mustNil(c.t, c.edge.DB.QueryRow(`SELECT reporting_point_id, count_value, delta, COALESCE(style_id, 0), COALESCE(catid, '')
-		FROM counter_snapshots WHERE process_id = ? AND delta > 0 AND id > ? ORDER BY id LIMIT 1`, c.processID, id).
+	mustNil(c.t, c.edge.DB.QueryRow(`SELECT `+w6RowCols+` `+w6CountedRows+` AND id > ?2 ORDER BY id LIMIT 1`, c.processID, id).
 		Scan(&r.rp, &r.count, &r.delta, &r.style, &r.catid), "the first counted row after "+fmt.Sprint(id))
 	return r
 }
@@ -245,8 +249,7 @@ func (c *w6Cell) rowAfter(id int64) w6Row {
 // rowsAfter is the process's counted rows after id, and their parts.
 func (c *w6Cell) rowsAfter(id int64) (parts int64, rows []w6Row) {
 	c.t.Helper()
-	q, err := c.edge.DB.Query(`SELECT reporting_point_id, count_value, delta, COALESCE(style_id, 0), COALESCE(catid, '')
-		FROM counter_snapshots WHERE process_id = ? AND delta > 0 AND id > ? ORDER BY id`, c.processID, id)
+	q, err := c.edge.DB.Query(`SELECT `+w6RowCols+` `+w6CountedRows+` AND id > ?2 ORDER BY id`, c.processID, id)
 	mustNil(c.t, err, "the counted rows after "+fmt.Sprint(id))
 	defer q.Close()
 	for q.Next() {

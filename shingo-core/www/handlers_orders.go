@@ -16,6 +16,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingo/shared"
+	"shingocore/dispatch"
 	"shingocore/domain"
 	"shingocore/engine"
 	"shingocore/fleet"
@@ -518,14 +519,16 @@ func (h *Handlers) apiReissueTerminate(w http.ResponseWriter, r *http.Request) {
 	h.jsonSuccess(w)
 }
 
-// apiHardReleaseOrder advances a dwelling order past its wait when the
-// mechanism that should have done it is wedged.
-//
-// It sits in the protected group beside /orders/cancel and
+// apiHardReleaseOrder is the engineer's release: it asks the releaser of a
+// wait Core owns to run now and answers released, or still held with the cause
+// and the releaser's sentence (dispatch.StillHeldError), 200 either way: an
+// answer, not a fault. A failure (no such order, a station's wait) is a 500.
+// It forces nothing. It sits in the protected group beside /orders/cancel and
 // /robots/force-complete, the comparable "an engineer has decided" verbs, and
 // records the actor. The station HMI should never offer it: the board offers
 // Release only for waits the station owns, and this door is for waits Core owns
 // (canHardReleaseOrder).
+// PIN: TestPinOrders_AHeldEngineersReleaseIsAnAnswer
 func (h *Handlers) apiHardReleaseOrder(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		OrderID int64 `json:"order_id"`
@@ -534,11 +537,20 @@ func (h *Handlers) apiHardReleaseOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := h.getUsername(r)
-	if err := h.orchestration.HardReleaseOrder(req.OrderID, actor); err != nil {
+	err := h.orchestration.HardReleaseOrder(req.OrderID, actor)
+	var held dispatch.StillHeldError
+	switch {
+	case errors.As(err, &held):
+		h.jsonOK(w, struct {
+			Released bool   `json:"released"`
+			Cause    string `json:"cause"`
+			Answer   string `json:"answer"`
+		}{false, held.Cause, held.Answer})
+	case err != nil:
 		h.jsonError(w, err.Error(), http.StatusInternalServerError)
-		return
+	default:
+		h.jsonSuccess(w)
 	}
-	h.jsonSuccess(w)
 }
 
 func (h *Handlers) apiListOrders(w http.ResponseWriter, r *http.Request) {
@@ -600,7 +612,7 @@ func (h *Handlers) apiGetOrderEnriched(w http.ResponseWriter, r *http.Request) {
 		// rather than in JS so the client-rendered controls use the same gate
 		// as the server-rendered list rows.
 		CanCancel bool `json:"can_cancel"`
-		// CanHardRelease drives the Hard Release button, computed here for the
+		// CanHardRelease drives the Release If Clear button, computed here for the
 		// same reason: true only for a staged wait Core owns
 		// (canHardReleaseOrder); a station-owned wait belongs to its board.
 		CanHardRelease bool `json:"can_hard_release"`

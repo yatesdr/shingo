@@ -4,6 +4,7 @@
 //
 //	bare-goroutines         a goroutine in Core's engine or dispatch that Stop does not wait for is listed with its reason
 //	bus-subscriptions       every place that subscribes to an engine's event bus is listed with its reason
+//	closed-doors            a closed test-only writer is called only by the test files listed, as often; the list only shrinks
 //	comment-dates           no date in a comment of a held file; elsewhere no more than the base had
 //	comment-length          a held file's comment fits in 10 lines outside a function body and 5 inside
 //	comment-outside-refs    no reference a reader of the repo cannot open (a working document, a sha), held as dates are
@@ -117,6 +118,7 @@ var rules = []rule{
 	{ruleDates, "Say what is true now: history goes in the commit message. An example date is Go's reference date, 2006-01-02. A file at the base may hold no more than it held there.", byRule(ruleDates)},
 	{ruleLength, "Say it in 10 lines outside a function body and 5 inside: a story goes to the test that pins it (one Scar: paragraph of at most 6 lines in its doc) or to docs/scars.md, a design fact to its docs/ page. Indented lines, a PIN: paragraph, a Deprecated: paragraph and directives are not counted. A block the lead rules earns its length goes in comment-long.txt: file, symbol, reason.", byRule(ruleLength)},
 	{ruleRefs, "State the rule the brief, round, ruling or docket made, in the code's own terms: a working document, a section sign or a commit sha is nothing a reader of the repo can open. A file at the base may hold no more than it held there.", byRule(ruleRefs)},
+	{"closed-doors", "Build the state through the doors the product uses (the seat fixtures in shingo-edge/engine/carrier_handoff_pins_test.go; Core's BinService.Lift and ApplyMultiBinArrival), not the closed door. A file that stops calling it lowers or deletes its caller line in shared/scripts/repolint/closed-doors.txt.", closedDoors},
 	{"comment-references", "Cite the SYMBOL that holds the claim (its function, type, const, test or CSS rule) with its file, not the line: a line number drifts with every edit above it, and nothing fails when it does.", commentReferences},
 	{"conflict-markers", "Resolve the merge: a marker line that is not Go source builds and ships silently.", conflictMarkers},
 	{rulePlace, "A doc comment sits on the declaration it names: move it there, and give this one its own, opening with its name.", byRule(rulePlace)},

@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"shingo/protocol"
 )
 
 // The LINES table: each line's last PLC tick, where a line is a process with a
-// counter on an Edge. The clock is the counter's own (counter_snapshots'
-// recorded_ms, which a sim build stamps on the sim clock), so every line on
+// counter on an Edge. The clock is the reading's own (its at, which the PLC
+// manager stamps on its clock, the sim clock in a sim build), so every line on
 // every Edge reads on one clock, and the end is the last tick on any line
-// read. report.addEdges makes a stopped line a violation at the top of the
+// read. A tick is a reading row of the Edge's station log with a positive
+// delta (measureEdgeWork says which rows). report.addEdges makes a stopped line a violation at the top of the
 // report, since a tick count alone reads a stopped line as a running one. A
 // line stopped when its last tick is more than strandedQuiet sim-minutes
 // before the end.
@@ -30,17 +33,16 @@ type stoppedLine struct {
 	before        time.Duration
 }
 
-// readLineTicks reads each process's PLC ticks and its last one. A row with no
-// process (process_id unset, or its process gone) folds under its reporting
-// point's PLC name.
+// readLineTicks reads each process's PLC ticks and its last one. A reading
+// with no process (0, or its process gone) folds under its reporting point's
+// PLC name; one with neither under "".
 func readLineTicks(db *sql.DB) ([]lineTick, error) {
-	rows, err := db.Query(`SELECT COALESCE(p.name, rp.plc_name, ''), COUNT(*),
-		       MAX(COALESCE(cs.recorded_ms, CAST(strftime('%s', cs.recorded_at) AS INTEGER) * 1000))
-		FROM counter_snapshots cs
-		JOIN reporting_points rp ON rp.id = cs.reporting_point_id
-		LEFT JOIN processes p ON p.id = cs.process_id
-		WHERE cs.delta > 0
-		GROUP BY 1 ORDER BY 1`)
+	rows, err := db.Query(`SELECT COALESCE(p.name, rp.plc_name, ''), COUNT(*), MAX(json_extract(l.body, '$.at'))
+		FROM station_log l
+		LEFT JOIN reporting_points rp ON rp.id = json_extract(l.body, '$.point')
+		LEFT JOIN processes p ON p.id = json_extract(l.body, '$.process')
+		WHERE l.kind = ? AND json_extract(l.body, '$.delta') > 0
+		GROUP BY 1 ORDER BY 1`, protocol.LogKindReading)
 	if err != nil {
 		return nil, err
 	}
@@ -48,11 +50,13 @@ func readLineTicks(db *sql.DB) ([]lineTick, error) {
 	var out []lineTick
 	for rows.Next() {
 		var l lineTick
-		var ms int64
-		if err := rows.Scan(&l.line, &l.ticks, &ms); err != nil {
+		var at string
+		if err := rows.Scan(&l.line, &l.ticks, &at); err != nil {
 			return nil, err
 		}
-		l.last = time.UnixMilli(ms).UTC()
+		if l.last, err = time.Parse(protocol.LogTimeLayout, at); err != nil {
+			return nil, fmt.Errorf("line %q: its last reading's at: %w", l.line, err)
+		}
 		out = append(out, l)
 	}
 	return out, rows.Err()

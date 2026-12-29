@@ -277,6 +277,11 @@ func (c *countingFinderDB) IsSlotAccessible(id int64) (bool, error) {
 	return c.fakeFinderDB.IsSlotAccessible(id)
 }
 
+func (c *countingFinderDB) IsSlotInTurn(id int64) (bool, error) {
+	c.reads++
+	return c.fakeFinderDB.IsSlotInTurn(id)
+}
+
 // The NGRP-sourced drain-window need asks the drain-window question once
 // (three reads), not at tier 1 and again at the seatbelt.
 func TestFinderReads_NGRPDrainWindowAsksOnce(t *testing.T) {

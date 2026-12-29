@@ -4,6 +4,8 @@ package simwarlink
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -517,5 +519,156 @@ func TestFakeCountingSlot_TheSiblingTicksReadByTheStructUntilEnabled(t *testing.
 	}
 	if err := f.WriteTagValue(ctx, "WELD-6", c1, CountingSlot(6)); err == nil {
 		t.Error("a move to slot 6 of a five-slot struct was taken; want refused")
+	}
+}
+
+// TestFakeKept_ACounterCountsOnAcrossAnEdgeStop: a kept fake (the Edge's,
+// NewKeptFakeClient) keeps its lines, identities and switches in its file, and
+// a fake booted on that file after the Edge was down has counted, at its boot,
+// the ticks its line made meanwhile at the pace it ticked at the stop: a
+// plant's PLC counts on while its Edge is stopped. A tick a second, down 5 s,
+// is 5 ticks. A line the readiness gate stalled at the stop stands across it.
+// A boot on a file that is not JSON, and one with no file, start fresh. RED
+// before: the booted fake read 0, so the Edge's first read after a restart was
+// a reset with no parts (k12simA's sim 6).
+func TestFakeKept_ACounterCountsOnAcrossAnEdgeStop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sim-plc.json")
+	var wallNs atomic.Int64 // the wall clock the fakes stamp their ticks with, read on their tickers
+	wallNs.Store(fakeStart.UnixNano())
+	at := func() time.Time { return time.Unix(0, wallNs.Load()).UTC() }
+	cfg := lineCfg(1)
+	cfg.Processes = append(cfg.Processes, config.SimProcessConfig{PLCName: "PRESS-1", TagName: "PRESS-1_COUNTER", TickInterval: time.Second, UOPPerTick: 1})
+	m := clock.NewManual(fakeStart)
+	ctx, stop := context.WithCancel(context.Background())
+	f := newKeptFakeClient(ctx, cfg, m, path, at)
+	f.SetReadinessFunc(func(plcName string) bool { // PRESS-1 stalls from its third tick
+		return plcName != "PRESS-1" || wallNs.Load() < fakeStart.Add(3*time.Second).UnixNano()
+	})
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "WELD-6", "WELD-6_CATID", Identity(1001)), "identity")
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "WELD-6", "FG_CURTAIN", true), "curtain")
+	for k := int64(1); k <= 4; k++ {
+		wallNs.Add(int64(time.Second))
+		m.Advance(time.Second)
+		waitForCounter(t, f, "WELD-6", "WELD-6_STATION", k)
+		if !waitFor(2*time.Second, func() bool { return tickedAt(f, "PRESS-1").Equal(at()) }) {
+			t.Fatalf("PRESS-1 never took tick %d", k)
+		}
+	}
+	stop() // the Edge stops: its fake's tickers end with it
+	if c := readInt(f, "PRESS-1", "PRESS-1_COUNTER"); c != 2 {
+		t.Fatalf("PRESS-1 at the stop = %d; want 2 (stalled from its third tick)", c)
+	}
+
+	wallNs.Add(int64(5 * time.Second))
+	m2 := clock.NewManual(at())
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	g := newKeptFakeClient(ctx2, cfg, m2, path, at)
+	if st := lineOf(t, g, "WELD-6"); st.Counter != 8 || st.ByIdentity[1001] != 9 || st.InFlight != 1 || st.Identity != 1001 {
+		t.Fatalf("booted on the kept file = %+v; want 4 loads + 5 made while down, all under 1001, counter 8, one in flight", st.LineState)
+	}
+	if s := readInt(g, "WELD-6", "WELD-6_STATION"); s != 9 {
+		t.Errorf("the station at the boot = %d; want 9", s)
+	}
+	if c := readInt(g, "PRESS-1", "PRESS-1_COUNTER"); c != 2 {
+		t.Errorf("PRESS-1, stalled at the stop, at the boot = %d; want 2, standing", c)
+	}
+	if v, err := g.ReadTagValue(ctx2, "WELD-6", "FG_CURTAIN"); err != nil || v != true {
+		t.Errorf("the curtain after the boot = %v, %v; want true, kept", v, err)
+	}
+	wallNs.Add(int64(time.Second))
+	m2.Advance(time.Second)
+	waitForCounter(t, g, "WELD-6", "WELD-6_STATION", 10)
+	if c := readInt(g, "WELD-6", "WELD-6_COUNTER"); c != 9 {
+		t.Errorf("after the first tick the counter reads %d; want 9", c)
+	}
+
+	testutil.MustNoErr(t, os.WriteFile(path, []byte("not json"), 0o644), "spoil the file")
+	h := newKeptFakeClient(ctx2, cfg, clock.NewManual(at()), path, at)
+	if c := readInt(h, "WELD-6", "WELD-6_COUNTER"); c != 0 {
+		t.Errorf("booted on a spoilt file: counter %d; want 0, a fresh PLC", c)
+	}
+	n := newKeptFakeClient(ctx2, cfg, clock.NewManual(at()), filepath.Join(t.TempDir(), "none.json"), at)
+	if c := readInt(n, "WELD-6", "WELD-6_COUNTER"); c != 0 {
+		t.Errorf("booted with no file: counter %d; want 0", c)
+	}
+}
+
+// tickedAt is when a PLC's first line last ticked, by its fake's wall clock.
+func tickedAt(f *FakeClient, plcName string) time.Time {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.lines[plcName][0].ticks.at
+}
+
+// TestFakeUnreadable_ATagErrorsWhileItsLineCounts: an Unreadable written on a
+// published tag makes the poll's ListTags carry an error for it (not a
+// connection error, so the PLC stays connected) and a direct read fail, while
+// its line counts on; written false, the tag reads again with every stroke
+// made meanwhile. A name the PLC does not publish is refused. RED before: an
+// Unreadable write was discarded as an ordinary write and the tag read on.
+func TestFakeUnreadable_ATagErrorsWhileItsLineCounts(t *testing.T) {
+	m := clock.NewManual(fakeStart)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := NewFakeClient(ctx, twoProcessCfg(), m)
+	m.Advance(time.Second)
+	waitForCounter(t, f, "PRESS-1", "PRESS-1_COUNTER", 2)
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "PRESS-1", "PRESS-1_COUNTER", Unreadable(true)), "unreadable")
+	tags, err := f.ListTags(ctx, "PRESS-1")
+	testutil.MustNoErr(t, err, "ListTags")
+	if tag := tags["PRESS-1.PRESS-1_COUNTER"]; tag.Error == "" || tag.Value != nil {
+		t.Fatalf("the poll sees %+v; want the tag with an error and no value", tag)
+	}
+	if v, err := f.ReadTagValue(ctx, "PRESS-1", "PRESS-1_COUNTER"); err == nil {
+		t.Fatalf("a direct read = %v; want an error", v)
+	}
+	for k := int64(2); k <= 4; k++ {
+		m.Advance(time.Second)
+		if !waitFor(2*time.Second, func() bool { return lineOf(t, f, "PRESS-1").Loads == k }) {
+			t.Fatalf("the line never took load %d while its counter was unreadable", k)
+		}
+	}
+	if st := lineOf(t, f, "PRESS-1"); st.Counter != 8 {
+		t.Fatalf("the line while unreadable = %+v; want it counting on to 8", st.LineState)
+	}
+	if v, err := f.ReadTagValue(ctx, "LINE1-IN", "LINE1-IN_COUNTER"); err != nil || v != int64(4) {
+		t.Errorf("another PLC's counter = %v, %v; want 4, readable", v, err)
+	}
+	testutil.MustNoErr(t, f.WriteTagValue(ctx, "PRESS-1", "PRESS-1_COUNTER", Unreadable(false)), "readable")
+	if v, err := f.ReadTagValue(ctx, "PRESS-1", "PRESS-1_COUNTER"); err != nil || v != int64(8) {
+		t.Errorf("readable again = %v, %v; want 8, every stroke made meanwhile", v, err)
+	}
+	if err := f.WriteTagValue(ctx, "PRESS-1", "NO_SUCH_TAG", Unreadable(true)); err == nil {
+		t.Error("an Unreadable on a tag the PLC does not publish was taken; want refused")
+	}
+}
+
+// TestFakeUnreadable_TheManagerReadsAnErrorAndStaysConnected: through the real
+// plc.Manager, an unreadable counter is a tag error (ReadTag fails, the poll's
+// CatchUpFailed stop) on a PLC that stays Connected.
+func TestFakeUnreadable_TheManagerReadsAnErrorAndStaysConnected(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.WarLink.Mode = "poll"
+	cfg.WarLink.PollRate = 20 * time.Millisecond
+	cfg.Sim = config.SimConfig{Enabled: true, Processes: []config.SimProcessConfig{
+		{PLCName: "PRESS-1", TagName: "PRESS-1_COUNTER", TickInterval: time.Second, UOPPerTick: 1},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fake := NewFakeClient(ctx, cfg.Sim, clock.NewManual(fakeStart))
+	mgr := plc.NewManager(nil, cfg.WarLink, cfg.PollRate, cfg.Counter.JumpThreshold, nopEmitter{}, fake)
+	mgr.StartWarLinkPoller()
+	defer mgr.StopWarLinkPoller()
+	if !waitFor(2*time.Second, func() bool { _, err := mgr.ReadTag("PRESS-1", "PRESS-1_COUNTER"); return err == nil }) {
+		t.Fatal("the manager never read the counter")
+	}
+	testutil.MustNoErr(t, fake.WriteTagValue(ctx, "PRESS-1", "PRESS-1_COUNTER", Unreadable(true)), "unreadable")
+	var err error
+	if !waitFor(2*time.Second, func() bool { _, err = mgr.ReadTag("PRESS-1", "PRESS-1_COUNTER"); return err != nil }) {
+		t.Fatal("the manager's ReadTag never failed on the unreadable counter")
+	}
+	if !mgr.IsConnected("PRESS-1") {
+		t.Errorf("PRESS-1 not connected with its counter unreadable (%v); want a tag error, not a disconnect", err)
 	}
 }

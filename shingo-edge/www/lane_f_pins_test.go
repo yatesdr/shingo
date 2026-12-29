@@ -34,7 +34,7 @@ func TestPinEdgeLogs_ReplaySentRowAnswersConflict(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestHandlers(t)
 	db := dbOf(h)
-	id := seedReplayRow(t, db, protocol.SubjectBinUOPDelta, time.Duration(0))
+	id := seedReplayRow(t, db, protocol.SubjectLinesideBucketLevel, time.Duration(0))
 	if _, err := db.Exec(`UPDATE outbox SET sent_at = datetime('now') WHERE id = ?`, id); err != nil {
 		t.Fatalf("mark sent: %v", err)
 	}

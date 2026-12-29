@@ -12,6 +12,35 @@ import (
 	"shingocore/store/reservations"
 )
 
+// The group's algorithm keys as the resolver reads them: an asrs_enabled of
+// any value, or none, sets nothing aside; the keys are read.
+func TestGroupAlgorithm_TheASRSSwitch(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		asrs                    string
+		wantRetrieve, wantStore string
+	}{
+		{"off", RetrieveCOST, StoreDPTH},
+		{"on", RetrieveCOST, StoreDPTH},
+		{"", RetrieveCOST, StoreDPTH},
+	} {
+		f := newFakeStore()
+		group := ngrpNode(1, "grp")
+		f.setProp(group.ID, PropRetrieveAlgorithm, RetrieveCOST)
+		f.setProp(group.ID, PropStoreAlgorithm, StoreDPTH)
+		if c.asrs != "" {
+			f.setProp(group.ID, "asrs_enabled", c.asrs)
+		}
+		gr := &GroupResolver{DB: f}
+		if got := gr.getGroupAlgorithm(group.ID, PropRetrieveAlgorithm, RetrieveFIFO); got != c.wantRetrieve {
+			t.Errorf("asrs_enabled=%q: retrieve algorithm = %s, want %s", c.asrs, got, c.wantRetrieve)
+		}
+		if got := gr.getGroupAlgorithm(group.ID, PropStoreAlgorithm, StoreLKND); got != c.wantStore {
+			t.Errorf("asrs_enabled=%q: store algorithm = %s, want %s", c.asrs, got, c.wantStore)
+		}
+	}
+}
+
 // --- FIFO ------------------------------------------------------------------
 
 // FIFO picks the globally oldest accessible bin across all lanes.
@@ -46,13 +75,15 @@ func TestFIFO_PicksOldestAcrossLanes(t *testing.T) {
 	}
 }
 
-// FIFO returns BuriedError when a buried bin is older than any accessible bin.
-func TestFIFO_BuriedOlderThanAccessibleTriggersReshuffle(t *testing.T) {
-	t.Parallel()
-	f := newFakeStore()
-	group := ngrpNode(1, "grp")
-	lane := laneChild(10, "L")
-	f.children[group.ID] = []*nodes.Node{lane}
+// olderBuriedBehindAccessible is group 1 whose lane 10 holds an accessible bin
+// 10 minutes old at its mouth and a buried bin 2 hours old behind it, with
+// more lanes (empty) beside it in the group. The store answers the buried bin
+// to FindOldestBuriedBin and FindBuriedBin alike, as Postgres would.
+func olderBuriedBehindAccessible(more ...*nodes.Node) (f *fakeStore, group, lane *nodes.Node, acc, buried *bins.Bin) {
+	f = newFakeStore()
+	group = ngrpNode(1, "grp")
+	lane = laneChild(10, "L")
+	f.children[group.ID] = append([]*nodes.Node{lane}, more...)
 
 	accSlot := slotInLane(100, "acc")
 	buriedSlot := slotInLane(101, "buried")
@@ -60,14 +91,23 @@ func TestFIFO_BuriedOlderThanAccessibleTriggersReshuffle(t *testing.T) {
 	f.nodes[buriedSlot.ID] = buriedSlot
 
 	now := time.Now()
-	// Accessible bin is 10 minutes old; buried bin is 2 hours old.
-	acc := availBin(1000, "P1", now.Add(-10*time.Minute))
+	acc = availBin(1000, "P1", now.Add(-10*time.Minute))
 	attachSlot(acc, accSlot)
-	buried := availBin(1001, "P1", now.Add(-2*time.Hour))
+	buried = availBin(1001, "P1", now.Add(-2*time.Hour))
 	attachSlot(buried, buriedSlot)
 
 	f.sourceInLane[lane.ID] = acc
 	f.oldestBuried[lane.ID] = laneBuried{bin: buried, slot: buriedSlot}
+	f.buriedAny[lane.ID] = laneBuried{bin: buried, slot: buriedSlot}
+	return f, group, lane, acc, buried
+}
+
+// FIFO returns BuriedError when a buried bin is older than any accessible bin.
+// The group has a second, empty lane, so it is not one lane and runs the rule
+// it stores.
+func TestFIFO_BuriedOlderThanAccessibleTriggersReshuffle(t *testing.T) {
+	t.Parallel()
+	f, group, lane, _, buried := olderBuriedBehindAccessible(laneChild(11, "L2"))
 
 	gr := &GroupResolver{DB: f}
 	_, err := gr.ResolveRetrieve(group, "P1", reservations.Anyone, nil)
@@ -77,6 +117,18 @@ func TestFIFO_BuriedOlderThanAccessibleTriggersReshuffle(t *testing.T) {
 	}
 	if bErr.Bin != buried || bErr.LaneID != lane.ID {
 		t.Fatalf("BuriedError points to wrong bin/lane: %+v", bErr)
+	}
+}
+
+// The same carts in a group whose only storage is that lane: FIFO is stored
+// (the default), and the group takes the accessible cart, COST's answer.
+func TestOneLaneGroup_FIFOStoredTakesTheAccessibleCart(t *testing.T) {
+	t.Parallel()
+	f, group, _, acc, _ := olderBuriedBehindAccessible()
+
+	got, err := (&GroupResolver{DB: f}).ResolveRetrieve(group, "P1", reservations.Anyone, nil)
+	if err != nil || got == nil || got.Bin != acc {
+		t.Fatalf("got %+v, err %v: want the accessible bin %d from a one-lane group", got, err, acc.ID)
 	}
 }
 
@@ -273,12 +325,10 @@ func TestLKND_EmptiestWhenNoMatch(t *testing.T) {
 	}
 }
 
-// LKND packs to the back: among equal-consolidation lanes it prefers the
-// deeper (further-back) lane — even when that lane is NOT the emptiest. This
-// is the "packing happens even on LKND" rule: depth wins ahead of the
-// emptiest-lane tiebreak. (Lanes with no configured depth stay at 0 and rank
-// emptiest-first: TestLKND_EmptiestWhenNoMatch.)
-func TestLKND_PacksDeepestLaneAheadOfEmptiest(t *testing.T) {
+// A LANE's own depth ranks nothing: two lanes stored with depths 1 and 5 tie,
+// and the emptier wins. A resolver that ranks lanes by their own depth takes
+// the deeper, fuller lane and fails it.
+func TestLKND_ALanesOwnDepthRanksNothing(t *testing.T) {
 	t.Parallel()
 	f := newFakeStore()
 	group := ngrpNode(1, "grp")
@@ -290,16 +340,78 @@ func TestLKND_PacksDeepestLaneAheadOfEmptiest(t *testing.T) {
 	f.children[group.ID] = []*nodes.Node{front, back}
 	f.storeSlot[front.ID] = slotInLane(100, "front-slot")
 	f.storeSlot[back.ID] = slotInLane(101, "back-slot")
-	// front is emptier than back, which wins on count alone. Depth packing
-	// overrides: the deeper (back) lane wins despite holding more bins.
+	// front is emptier than back.
 	f.laneBinCounts[front.ID] = 0
 	f.laneBinCounts[back.ID] = 2
 
 	gr := &GroupResolver{DB: f}
 	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
 	testutil.MustNoErr(t, err, "unexpected error")
-	if got.Node.Name != "back-slot" {
-		t.Fatalf("LKND should pack the deeper lane (back-slot); got %s", got.Node.Name)
+	if got.Node.Name != "front-slot" {
+		t.Fatalf("LKND should take the emptier lane (front-slot), its depth unread; got %s", got.Node.Name)
+	}
+}
+
+// A separate spot fills before a lane: a flat slot stands at depth 1, a LANE
+// node's own depth is unset (0), and LKND packs the deeper first.
+func TestLKND_AFlatSpotFillsBeforeALane(t *testing.T) {
+	t.Parallel()
+	f := newFakeStore()
+	group := ngrpNode(1, "grp")
+	lane := laneChild(10, "lane")
+	flat := directChild(11, "flat")
+	one := 1
+	flat.Depth = &one
+	f.children[group.ID] = []*nodes.Node{lane, flat}
+	f.storeSlot[lane.ID] = slotInLane(100, "lane-slot")
+	f.laneBinCounts[lane.ID] = 0
+	f.binCounts[flat.ID] = 0
+
+	gr := &GroupResolver{DB: f}
+	got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
+	testutil.MustNoErr(t, err, "unexpected error")
+	if got.Node != flat {
+		t.Fatalf("LKND should fill the flat spot before the lane; got %s", got.Node.Name)
+	}
+}
+
+// In a group mixing flat slots with no depth and at depth 1, a put-away ranks
+// the one with no depth last: it reads as 0 and LKND packs the deeper first.
+// With both at 1 they tie, and the first listed stays (a flat slot holding a
+// cart is no candidate, so the emptiest tie-break never splits them).
+// Migration v214 gives every flat slot of a group depth 1, so a migrated
+// database meets only the tie.
+func TestLKND_AFlatSlotWithNoDepthRanksLast(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name      string
+		noDepthAt bool
+		want      string
+	}{
+		{"one has no depth", true, "at-1"},
+		{"both at 1", false, "no-depth"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFakeStore()
+			group := ngrpNode(1, "grp")
+			noDepth := directChild(10, "no-depth")
+			atOne := directChild(11, "at-1")
+			one := 1
+			atOne.Depth = &one
+			if !c.noDepthAt {
+				noDepth.Depth = &one
+			}
+			f.children[group.ID] = []*nodes.Node{noDepth, atOne}
+			f.binCounts[noDepth.ID] = 0
+			f.binCounts[atOne.ID] = 0
+
+			gr := &GroupResolver{DB: f}
+			got, err := gr.ResolveStore(group, "P1", UnknownBinType("test: caller names no carrier"), reservations.Anyone)
+			testutil.MustNoErr(t, err, "unexpected error")
+			if got.Node.Name != c.want {
+				t.Fatalf("put-away = %s, want %s", got.Node.Name, c.want)
+			}
+		})
 	}
 }
 

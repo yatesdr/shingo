@@ -27,9 +27,8 @@ const tickIdentityFresh = 5 * time.Second
 // read, an outage and a stalled monitor all fail it the same way. Every reader
 // of the confirmed value asks it: the tick's attribution (attributeTick), the
 // request guard and the changeover's start CATID (catidMonitor.liveCATID), the
-// post-lift log (confirmedCATID), the health strip (identityItems), and the
-// tracker itself, which forgets a value it has been blind to for longer
-// (applyCatidEdge).
+// health strip (identityItems), and the tracker itself, which forgets a value
+// it has been blind to for longer (applyCatidEdge).
 func identityFresh(lastOK, now time.Time) bool {
 	return !lastOK.IsZero() && now.Sub(lastOK) <= tickIdentityFresh
 }

@@ -2219,7 +2219,8 @@
               "Steps": [
                 {
                   "action": "pickup",
-                  "node": "LINE"
+                  "node": "LINE",
+                  "empty": true
                 },
                 {
                   "action": "dropoff",
@@ -2243,7 +2244,7 @@
                 }
               ],
               "AutoConfirm": true,
-              "PayloadCode": "P-FROM",
+              "PayloadCode": "",
               "CurtainWaits": true
             },
             "Retrieve": null

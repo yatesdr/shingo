@@ -4,13 +4,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/logship"
 	"shingoedge/store"
+	"shingoedge/store/stationlog"
 )
 
 // seedOutboxRow enqueues one row and, when exhausted is true, drives it past
@@ -123,5 +127,44 @@ func TestStatus_NoPublishYetOmitsTimestamp(t *testing.T) {
 	}
 	if got := body["kafka_last_publish_ok"].(bool); got {
 		t.Error("kafka_last_publish_ok = true before any publish attempt")
+	}
+}
+
+// TestStatus_SaysWhetherCountsReachCore pins /status's station_log, read from
+// a real shipper over a one-row log: a Core that answers the heartbeat without
+// the log gets the words "counts are not reaching Core"; a Core that names it
+// reads as shipping, with its applied row and how far behind. With no shipper
+// the key is absent (TestStatus_Keys_FeedsPin).
+func TestStatus_SaysWhetherCountsReachCore(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		answer *protocol.LogAnswer
+		state  logship.State
+		says   string
+	}{
+		{"an older Core", nil, logship.StateNotNamed, "counts are not reaching Core: "},
+		{"a Core naming the log", &protocol.LogAnswer{Capability: protocol.LogCapability, Era: 1, Applied: 1},
+			logship.StateShipping, "shipping: Core holds the log through row 1, 0 behind"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h, r := newTestHandlers(t)
+			eng := h.orchestration.(*stubEngine)
+			_, err := stationlog.Append(eng.db.DB, protocol.LogKindStart, protocol.LogStartBody{Mark: "m", At: "x"})
+			testutil.MustNoErr(t, err, "a start row")
+			sh := logship.New(eng.db.DB, func([]byte) error { return nil }, "test.station")
+			testutil.MustNoErr(t, sh.ShipPending(), "the walk")
+			sh.Head()
+			sh.TakeAnswer(c.answer)
+			st := sh.Status()
+			eng.statusStationLog = &st
+
+			got, _ := getStatus(t, h, r)["station_log"].(map[string]any)
+			says, _ := got["says"].(string)
+			if got["state"] != string(c.state) || !strings.HasPrefix(says, c.says) || got["head"] != float64(1) {
+				t.Errorf("/status station_log = %v, want state %s, head 1, words opening %q", got, c.state, c.says)
+			}
+		})
 	}
 }

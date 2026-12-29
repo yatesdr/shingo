@@ -27,8 +27,10 @@ const (
 	costSetDownResolve = 1
 	// costFinished: handleOrderDelivered for the two-cart swap with A set down
 	// and B in hand, the landing's row included (this fixture's station
-	// registered no schema). order.delivered does not read the bin.
-	costFinished = 24
+	// registered no schema), and the arrival's read of its nodes and pin of its
+	// bin (helpers.LockMovesTx, Moves.PinTx; no station claims those nodes, so
+	// no lock and no placement row). order.delivered does not read the bin.
+	costFinished = 26
 	// costTerminalize: TerminalizeOrder on a live order that wins (BEGIN, the
 	// status, the history row, the anomaly stamp, the claim release, the slot
 	// release, the reservations, the station's tell, COMMIT).

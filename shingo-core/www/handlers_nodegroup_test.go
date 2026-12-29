@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +18,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/dispatch/binresolver"
 	"shingocore/engine"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -71,44 +74,9 @@ func setupNodeGroupFixture(t *testing.T, db *store.DB, prefix string, slotCount 
 	return &nodeGroupFixture{Grp: grp, Lane: lane, Slots: slots}
 }
 
-// reparentFixture is the layout required by apiReparentNode's block-check
-// path: a physical (non-synthetic) node sitting directly under a source NGRP,
-// plus a destination NGRP to move it into. Synthetic nodes (NGRP, LANE) are
-// rejected by the handler's synthetic guard (apiReparentNode, handlers_nodegroup.go) —
-// only physical direct-children-of-NGRP (the "shuffle slot" shape used in
-// testdb/compound.go) exercise the order-block guard.
-type reparentFixture struct {
-	SrcGrp      *nodes.Node
-	DstGrpID    int64
-	DirectChild *nodes.Node
-}
-
-// setupReparentFixture builds a src NGRP + dst NGRP + a non-synthetic node
-// whose parent is the src NGRP. prefix disambiguates names across tests.
-func setupReparentFixture(t *testing.T, db *store.DB, prefix string) *reparentFixture {
-	t.Helper()
-	srcID, err := db.CreateNodeGroup("GRP-" + prefix + "-SRC")
-	testutil.MustNoErr(t, err, "create src group")
-	testdb.MarkGroup(t, db, srcID)
-	dstID, err := db.CreateNodeGroup("GRP-" + prefix + "-DST")
-	testutil.MustNoErr(t, err, "create dst group")
-	testdb.MarkGroup(t, db, dstID)
-	child := &nodes.Node{
-		Name:     "NODE-" + prefix + "-CHILD",
-		ParentID: &srcID,
-		Enabled:  true,
-	}
-	testutil.MustNoErr(t, db.CreateNode(child), "create direct child")
-	srcGrp, err := db.GetNode(srcID)
-	testutil.MustNoErr(t, err, "get src group")
-	child, err = db.GetNode(child.ID)
-	testutil.MustNoErr(t, err, "get direct child")
-	return &reparentFixture{SrcGrp: srcGrp, DstGrpID: dstID, DirectChild: child}
-}
-
 // createActiveOrderRefSource inserts a pending order whose source_node matches
-// the given group name, so the reparent/delete guards' call to
-// ListActiveOrdersBySourceRef returns it.
+// the given group name, so the group delete's guard (ListActiveBySourceRef)
+// returns it; the layout save does not count it as bound to a slot of the group.
 func createActiveOrderRefSource(t *testing.T, db *store.DB, uuid, station, sourceName string) *orders.Order {
 	t.Helper()
 	o := &orders.Order{
@@ -266,9 +234,9 @@ func TestApiCreateNodeGroup_MissingName(t *testing.T) {
 	}
 }
 
-// TestNodeGroupDoors_ANameOfSpaces: the group and lane doors refuse a name that
-// is only spaces as they refuse "" (400), by the one rule the store holds
-// (nodes.NameIsBlank), and save nothing.
+// TestNodeGroupDoors_ANameOfSpaces: the group door and the layout door refuse
+// a name that is only spaces as they refuse "" (400), by the one rule the store
+// holds (nodes.NameIsBlank), and save nothing.
 func TestNodeGroupDoors_ANameOfSpaces(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -284,8 +252,11 @@ func TestNodeGroupDoors_ANameOfSpaces(t *testing.T) {
 	grpID, err := db.CreateNodeGroup("GRP-SPACES")
 	testutil.MustNoErr(t, err, "create the lane's group")
 	testdb.MarkGroup(t, db, grpID)
-	rec = postJSON(t, h.apiAddLane, "/api/node-group/add-lane",
-		map[string]any{"group_id": grpID, "name": "  "})
+	was, err := db.GroupLayoutVersion(grpID)
+	testutil.MustNoErr(t, err, "the group's version")
+	rec = postJSON(t, h.apiWriteGroupLayout, "/api/nodegroup/layout", map[string]any{"group_id": grpID, "was": was,
+		"lanes":       []map[string]any{{"id": 0, "name": "  ", "slots": []int64{}}},
+		"wait_points": nodes.ParseWaitPoints(db.GetNodeProperty(grpID, nodes.PropGroupWaitPoints))})
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("a lane named with spaces: %d, want 400; body=%s", rec.Code, rec.Body.String())
 	}
@@ -298,284 +269,399 @@ func TestNodeGroupDoors_ANameOfSpaces(t *testing.T) {
 	}
 }
 
-// --- apiAddLane -------------------------------------------------------------
-
-// A lane needs a waiting spot: adding one to a group without any is a 400 that
-// tells the person what to do, and so is clearing the last spot of a group that
-// has lanes. Both are the store's refusal (nodes.ErrLaneUnmarked) answered at
-// the door.
-func TestApiAddLane_AGroupWithoutWaitingSpotsIsTold(t *testing.T) {
+// TestLaneWriteRefused_TheStoresLaneRefusalsInWords: two slots of a lane at one
+// depth, as a node save receives it wrapped, answers 409 in the database's
+// words, not 500 with the error chain; with no words, a sentence of its own.
+// Any other error is not a lane refusal.
+func TestLaneWriteRefused_TheStoresLaneRefusalsInWords(t *testing.T) {
 	t.Parallel()
-	h, db := testHandlers(t)
-
-	grpID, err := db.CreateNodeGroup("GRP-NOSPOTS")
-	testutil.MustNoErr(t, err, "create group")
-	rec := postJSON(t, h.apiAddLane, "/api/node-group/add-lane",
-		map[string]any{"group_id": grpID, "name": "GRP-NOSPOTS-L1"})
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "waiting spot") {
-		t.Fatalf("add lane to a group without waiting spots: %d %s, want 400 naming the waiting spots",
-			rec.Code, rec.Body.String())
-	}
-
-	testdb.MarkGroup(t, db, grpID)
-	rec = postJSON(t, h.apiAddLane, "/api/node-group/add-lane",
-		map[string]any{"group_id": grpID, "name": "GRP-NOSPOTS-L1"})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("add lane once the group has a waiting spot: %d %s", rec.Code, rec.Body.String())
-	}
-	rec = postJSON(t, h.apiNodePropertyDelete, "/api/nodes/properties/delete",
-		map[string]any{"node_id": grpID, "key": "group_wait_points"})
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "waiting spot") {
-		t.Fatalf("clear the last waiting spot of a group with a lane: %d %s, want 400", rec.Code, rec.Body.String())
-	}
-}
-
-func TestApiAddLane_HappyPath(t *testing.T) {
-	t.Parallel()
-	h, db := testHandlers(t)
-	snap := captureNodeUpdated(t, h.engine.EventBus())
-
-	grpID, err := db.CreateNodeGroup("GRP-ADDLANE")
-	testutil.MustNoErr(t, err, "create group")
-	testdb.MarkGroup(t, db, grpID)
-
-	rec := postJSON(t, h.apiAddLane, "/api/node-group/add-lane",
-		map[string]any{"group_id": grpID, "name": "GRP-ADDLANE-L1"})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-	var resp struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
-	}
-	testutil.MustNoErr(t, json.NewDecoder(rec.Body).Decode(&resp), "decode response")
-	if resp.ID == 0 {
-		t.Fatalf("lane ID missing in response: %+v", resp)
-	}
-
-	lane, err := db.GetNode(resp.ID)
-	testutil.MustNoErr(t, err, "get lane")
-	if lane.NodeTypeCode != "LANE" {
-		t.Errorf("lane type: got %q, want LANE", lane.NodeTypeCode)
-	}
-	if lane.ParentID == nil || *lane.ParentID != grpID {
-		t.Errorf("lane parent: got %v, want %d", lane.ParentID, grpID)
-	}
-
-	var matched bool
-	for _, e := range snap() {
-		if e.NodeID == resp.ID && e.Action == "created" {
-			matched = true
-			break
-		}
-	}
-	if !matched {
-		t.Errorf("expected NodeUpdated(created) for lane %d, got %+v", resp.ID, snap())
-	}
-}
-
-func TestApiAddLane_MissingFields(t *testing.T) {
-	t.Parallel()
-	h, _ := testHandlers(t)
-	rec := postJSON(t, h.apiAddLane, "/api/node-group/add-lane",
-		map[string]any{"group_id": 0, "name": ""})
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("status: got %d, want 400; body=%s", rec.Code, rec.Body.String())
-	}
-}
-
-// --- apiReorderLaneSlots ----------------------------------------------------
-
-func TestApiReorderLaneSlots_HappyPath(t *testing.T) {
-	t.Parallel()
-	h, db := testHandlers(t)
-	fx := setupNodeGroupFixture(t, db, "REORDER", 3)
-	snap := captureNodeUpdated(t, h.engine.EventBus())
-
-	reversed := []int64{fx.Slots[2].ID, fx.Slots[1].ID, fx.Slots[0].ID}
-	rec := postJSON(t, h.apiReorderLaneSlots, "/api/node-group/reorder-lane-slots",
-		map[string]any{"lane_id": fx.Lane.ID, "ordered_ids": reversed})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-
-	slots, err := db.ListLaneSlots(fx.Lane.ID)
-	testutil.MustNoErr(t, err, "list lane slots")
-	if len(slots) != 3 {
-		t.Fatalf("slot count: got %d, want 3", len(slots))
-	}
-	for i, s := range slots {
-		if s.ID != reversed[i] {
-			t.Errorf("slot[%d]: got node %d, want %d", i, s.ID, reversed[i])
-		}
-	}
-
-	var matched bool
-	for _, e := range snap() {
-		if e.NodeID == fx.Lane.ID && e.Action == "reordered" {
-			matched = true
-			break
-		}
-	}
-	if !matched {
-		t.Errorf("expected NodeUpdated(reordered) for lane %d, got %+v", fx.Lane.ID, snap())
-	}
-}
-
-func TestApiReorderLaneSlots_NotALane(t *testing.T) {
-	t.Parallel()
-	h, db := testHandlers(t)
-	fx := setupNodeGroupFixture(t, db, "NOLANE", 1)
-
-	// Pass the NGRP ID (not a LANE) — handler must reject.
-	rec := postJSON(t, h.apiReorderLaneSlots, "/api/node-group/reorder-lane-slots",
-		map[string]any{"lane_id": fx.Grp.ID, "ordered_ids": []int64{fx.Slots[0].ID}})
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("status: got %d, want 400; body=%s", rec.Code, rec.Body.String())
-	}
-}
-
-// --- apiReparentNode --------------------------------------------------------
-
-// TestApiReparentNode_NonForceBlocked asserts the reparent guard returns 409
-// with blocked order IDs and performs zero writes when force=false. Uses a
-// physical direct-child-of-NGRP; synthetic nodes (LANE, NGRP) are rejected
-// earlier by the synthetic guard and never reach the block check.
-func TestApiReparentNode_NonForceBlocked(t *testing.T) {
-	t.Parallel()
-	h, db := testHandlers(t)
-	fx := setupReparentFixture(t, db, "RP-BLOCK")
-
-	blockingOrder := createActiveOrderRefSource(t, db, "rp-block-1", "line-1", fx.SrcGrp.Name)
-
-	rec := postJSON(t, h.apiReparentNode, "/api/node-group/reparent-node",
-		map[string]any{
-			"node_id":   fx.DirectChild.ID,
-			"parent_id": fx.DstGrpID,
-			"force":     false,
-		})
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("status: got %d, want 409; body=%s", rec.Code, rec.Body.String())
-	}
-
-	var resp struct {
-		Error    string  `json:"error"`
-		OrderIDs []int64 `json:"order_ids"`
-	}
-	testutil.MustNoErr(t, json.NewDecoder(rec.Body).Decode(&resp), "decode")
-	if len(resp.OrderIDs) != 1 || resp.OrderIDs[0] != blockingOrder.ID {
-		t.Errorf("order_ids: got %v, want [%d]", resp.OrderIDs, blockingOrder.ID)
-	}
-
-	// Zero writes: child parent unchanged, order still pending.
-	child, err := db.GetNode(fx.DirectChild.ID)
-	testutil.MustNoErr(t, err, "get direct child")
-	if child.ParentID == nil || *child.ParentID != fx.SrcGrp.ID {
-		t.Errorf("child parent after 409: got %v, want unchanged %d", child.ParentID, fx.SrcGrp.ID)
-	}
-	order := testdb.RequireOrder(t, db, blockingOrder.EdgeUUID)
-	if order.Status != "pending" {
-		t.Errorf("order status after 409: got %q, want pending", order.Status)
-	}
-}
-
-// TestApiReparentNode_ForceFailsBlockedOrdersEmitsEvents pins the force-mode
-// contract: each blocked order is moved to "failed" (FailOrderAtomic) AND an
-// EventOrderFailed is emitted with EdgeUUID/StationID populated — the fields
-// the engine's notification gate requires to route the failure to Edge. The
-// reparent then succeeds.
-func TestApiReparentNode_ForceFailsBlockedOrdersEmitsEvents(t *testing.T) {
-	t.Parallel()
-	h, db := testHandlers(t)
-	fx := setupReparentFixture(t, db, "RP-FORCE")
-
-	ord1 := createActiveOrderRefSource(t, db, "rp-force-1", "line-a", fx.SrcGrp.Name)
-	ord2 := createActiveOrderRefSource(t, db, "rp-force-2", "line-b", fx.SrcGrp.Name)
-
-	failedSnap := captureOrderFailed(t, h.engine.EventBus())
-
-	rec := postJSON(t, h.apiReparentNode, "/api/node-group/reparent-node",
-		map[string]any{
-			"node_id":   fx.DirectChild.ID,
-			"parent_id": fx.DstGrpID,
-			"force":     true,
-		})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d, want 200; body=%s", rec.Code, rec.Body.String())
-	}
-
-	// Orders moved to "failed".
-	if got := testdb.RequireOrder(t, db, ord1.EdgeUUID); got.Status != "failed" {
-		t.Errorf("order1 status: got %q, want failed", got.Status)
-	}
-	if got := testdb.RequireOrder(t, db, ord2.EdgeUUID); got.Status != "failed" {
-		t.Errorf("order2 status: got %q, want failed", got.Status)
-	}
-
-	// Child moved to new parent.
-	child, err := db.GetNode(fx.DirectChild.ID)
-	testutil.MustNoErr(t, err, "get direct child")
-	if child.ParentID == nil || *child.ParentID != fx.DstGrpID {
-		t.Errorf("child parent: got %v, want %d", child.ParentID, fx.DstGrpID)
-	}
-
-	// EventOrderFailed per blocked order, EdgeUUID and StationID populated (a
-	// missing field silently skips the Edge's notification). One announcement
-	// per ending, by the door that ended it: the scanner can end the payload-less
-	// second order first and announces inside its pass, so the count waits for
-	// a pass of the test's own, which queues on the scanner's lock behind it.
-	waitForScannerPass(t, h)
-	seen := map[int64][]engine.OrderFailedEvent{}
-	for _, e := range failedSnap() {
-		seen[e.OrderID] = append(seen[e.OrderID], e)
-	}
-	for _, o := range []*orders.Order{ord1, ord2} {
-		if len(seen[o.ID]) != 1 {
-			t.Errorf("order %d announced failed %d time(s), want once: %+v", o.ID, len(seen[o.ID]), seen[o.ID])
-			continue
-		}
-		e := seen[o.ID][0]
-		if e.ErrorCode != "group_restructured" {
-			continue // another door ended it first, and announced it
-		}
-		if e.EdgeUUID != o.EdgeUUID {
-			t.Errorf("order %d: EdgeUUID = %q, want %q", o.ID, e.EdgeUUID, o.EdgeUUID)
-		}
-		if e.StationID != o.StationUID {
-			t.Errorf("order %d: StationID = %q, want %q", o.ID, e.StationID, o.StationUID)
+	for _, c := range []struct {
+		err    error
+		says   string
+		status int
+	}{
+		{fmt.Errorf("update node 9: %w", &nodes.LaneDepthTakenError{Detail: "lane L1: two slots at one depth (S1 and S2 at depth 1)"}),
+			"Lane L1: two slots at one depth (S1 and S2 at depth 1).", http.StatusConflict},
+		{fmt.Errorf("update node 9: %w", &nodes.LaneDepthTakenError{}), "Two slots of the lane would stand at one depth.", http.StatusConflict},
+		{fmt.Errorf("update node 9: %w", nodes.ErrNameBlank), "", 0},
+	} {
+		says, status := laneWriteRefused(c.err)
+		if says != c.says || status != c.status {
+			t.Errorf("%v: %d %q, want %d %q", c.err, status, says, c.status, c.says)
 		}
 	}
 }
 
-// TestApiReparentNode_HappyPathEmitsStructureChanged covers the non-blocked
-// path: no orders reference the source group, reparent proceeds, and because
-// the old parent is an NGRP the handler enqueues a protocol.SubjectNodeStructureChanged
-// message via SendDataToEdge → EnqueueOutbox.
-func TestApiReparentNode_HappyPathEmitsStructureChanged(t *testing.T) {
+// TestApiWriteGroupLayout_TheSaveAndItsRefusals (the layout door): one save
+// reorders a lane, takes a slot from another group's lane (renumbered) and
+// makes a lane; it answers the version written and the lane made, and tells
+// the audit and the Edges. Each refusal writes nothing: a stale was (409,
+// changed); an order bound to a moved slot by name, old PARENT.SLOT or a cart
+// there, or to a renamed lane (409, naming it), not one naming only the group;
+// a kanban rule broken (409); a waiting spot the map refuses, another group
+// lists or none, and a lane with no name (400); a lane removed that a kanban
+// names as a source (409 needs_force, naming the kanban), which the same body
+// with force removes, the kanban's source with it.
+func TestApiWriteGroupLayout_TheSaveAndItsRefusals(t *testing.T) {
 	t.Parallel()
-	h, db := testHandlers(t)
-	fx := setupReparentFixture(t, db, "RP-HAPPY")
-
-	rec := postJSON(t, h.apiReparentNode, "/api/node-group/reparent-node",
-		map[string]any{
-			"node_id":   fx.DirectChild.ID,
-			"parent_id": fx.DstGrpID,
-			"force":     false,
-		})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status: got %d, want 200; body=%s", rec.Code, rec.Body.String())
+	type answer struct {
+		OK        bool     `json:"ok"`
+		Version   string   `json:"version"`
+		LanesMade []int64  `json:"lanes_made"`
+		Error     string   `json:"error"`
+		Changed   bool     `json:"changed"`
+		OrderIDs  []int64  `json:"order_ids"`
+		Needs     bool     `json:"needs_force"`
+		Kanbans   []string `json:"kanbans"`
+	}
+	type world struct {
+		h     *Handlers
+		db    *store.DB
+		grp   *nodes.Node
+		lane  *nodes.Node
+		slots []int64
+		other *nodeGroupFixture
+		big   int64
+	}
+	setup := func(t *testing.T) world {
+		t.Helper()
+		h, db := testHandlers(t)
+		grp, lane, slots := rowGroup(t, db, "SYN-LAY")
+		testutil.MustNoErr(t, db.SetNodeProperty(grp.ID, nodes.PropGroupWaitPoints, "LM20"), "waiting spot")
+		big, small := settingsBinTypes(t, db, "LAY")
+		testutil.MustNoErr(t, h.engine.NodeService().ApplyBinTypes(grp.ID, "specific", []int64{small}), "one bin type")
+		w := world{h: h, db: db, grp: grp, lane: lane, other: setupNodeGroupFixture(t, db, "LAYH", 2), big: big}
+		for _, s := range slots {
+			w.slots = append(w.slots, s.ID)
+		}
+		return w
+	}
+	version := func(t *testing.T, w world) string {
+		t.Helper()
+		v, err := w.db.GroupLayoutVersion(w.grp.ID)
+		testutil.MustNoErr(t, err, "GroupLayoutVersion")
+		return v
+	}
+	post := func(t *testing.T, w world, was string, lanes []map[string]any, direct []int64, spots ...string) (int, answer) {
+		t.Helper()
+		if len(spots) == 0 {
+			spots = []string{"LM20"}
+		}
+		rec := postJSON(t, w.h.apiWriteGroupLayout, "/api/nodegroup/layout", map[string]any{
+			"group_id": w.grp.ID, "was": was, "direct": direct, "lanes": lanes, "wait_points": spots})
+		var a answer
+		testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &a), "decode "+rec.Body.String())
+		return rec.Code, a
+	}
+	lane := func(w world, name string, slots ...int64) []map[string]any {
+		return []map[string]any{{"id": w.lane.ID, "name": name, "slots": slots}}
+	}
+	refused := func(t *testing.T, w world, code, wantCode int, a answer, says string) {
+		t.Helper()
+		if code != wantCode || !strings.Contains(a.Error, says) || a.OK {
+			t.Errorf("%d %+v, want %d saying %q", code, a, wantCode, says)
+		}
 	}
 
-	child, err := db.GetNode(fx.DirectChild.ID)
-	testutil.MustNoErr(t, err, "get direct child")
-	if child.ParentID == nil || *child.ParentID != fx.DstGrpID {
-		t.Errorf("child parent: got %v, want %d", child.ParentID, fx.DstGrpID)
-	}
+	t.Run("saves", func(t *testing.T) {
+		t.Parallel()
+		w := setup(t)
+		seen := captureNodeUpdated(t, w.h.engine.EventBus())
+		x, y := w.other.Slots[0], w.other.Slots[1]
+		lanes := append(lane(w, w.lane.Name, w.slots[3], w.slots[2], w.slots[1], w.slots[0], x.ID),
+			map[string]any{"id": 0, "name": "SYN-LAY-L2", "slots": []int64{}})
+		code, a := post(t, w, version(t, w), lanes, nil)
+		made, err := w.db.GetNodeByName("SYN-LAY-L2")
+		testutil.MustNoErr(t, err, "the made lane")
+		if code != http.StatusOK || !a.OK || a.Version != version(t, w) || len(a.LanesMade) != 1 || a.LanesMade[0] != made.ID {
+			t.Fatalf("%d %+v, want 200 with the version written and lane %d made", code, a, made.ID)
+		}
+		for _, c := range []struct {
+			id    int64
+			depth int
+		}{{x.ID, 5}, {w.slots[3], 1}, {w.slots[0], 4}, {y.ID, 1}} {
+			if got := depthOfNode(t, w.db, c.id); got != c.depth {
+				t.Errorf("node %d at depth %d, want %d", c.id, got, c.depth)
+			}
+		}
+		actions := map[int64]string{}
+		for _, e := range seen() {
+			actions[e.NodeID] = e.Action
+		}
+		if actions[w.grp.ID] != "layout saved" || actions[x.ID] != "reparented" || actions[w.slots[3]] != "reordered" ||
+			actions[made.ID] != "created" {
+			t.Errorf("node events %v, want the group saved, %d reparented, %d reordered, %d created",
+				actions, x.ID, w.slots[3], made.ID)
+		}
+		requireOutboxSubject(t, w.db, protocol.SubjectNodeStructureChanged)
+	})
 
-	requireOutboxSubject(t, db, protocol.SubjectNodeStructureChanged)
+	t.Run("refuses", func(t *testing.T) {
+		t.Parallel()
+		w := setup(t)
+		was := version(t, w)
+		x := w.other.Slots[0]
+		all := lane(w, w.lane.Name, w.slots...)
+
+		code, a := post(t, w, "stale", all, nil)
+		refused(t, w, code, http.StatusConflict, a, "Changed since you opened it.")
+		if !a.Changed {
+			t.Errorf("a stale was is not marked changed: %+v", a)
+		}
+
+		o := createActiveOrderRefSource(t, w.db, "lay-old-spelling", "LAY-STATION", w.other.Lane.Name+"."+x.Name)
+		code, a = post(t, w, was, lane(w, w.lane.Name, append(w.slots, x.ID)...), nil)
+		refused(t, w, code, http.StatusConflict, a, x.Name)
+		if len(a.OrderIDs) != 1 || a.OrderIDs[0] != o.ID {
+			t.Errorf("order ids %v, want [%d]", a.OrderIDs, o.ID)
+		}
+		_, err := w.db.TerminalizeOrder(o.ID, protocol.StatusCancelled, "test")
+		testutil.MustNoErr(t, err, "end the order")
+
+		renamed := createActiveOrderRefSource(t, w.db, "lay-renamed", "LAY-STATION", w.lane.Name+".ROW_2")
+		code, a = post(t, w, was, lane(w, "SYN-LAY-ROW", w.slots...), nil)
+		refused(t, w, code, http.StatusConflict, a, w.lane.Name+".ROW_2")
+		if len(a.OrderIDs) != 1 || a.OrderIDs[0] != renamed.ID {
+			t.Errorf("order ids %v, want [%d]", a.OrderIDs, renamed.ID)
+		}
+
+		for _, c := range []struct {
+			spots []string
+			says  string
+		}{
+			{[]string{"LM10"}, "LM10 is the lane's way in."},
+			{[]string{"AP12"}, "AP12 is on the lane's path."},
+			{[]string{"LM999"}, "LM999 is not a point on the map."},
+			{[]string{"LM20", "LM30"}, "LM20 and LM30 close every way out of " + w.lane.Name + "."},
+		} {
+			code, a = post(t, w, was, all, nil, c.spots...)
+			refused(t, w, code, http.StatusBadRequest, a, c.says)
+		}
+		code, a = post(t, w, was, lane(w, "", w.slots...), nil)
+		refused(t, w, code, http.StatusBadRequest, a, "A lane needs a name.")
+		testutil.MustNoErr(t, w.db.SetNodeProperty(w.other.Grp.ID, nodes.PropGroupWaitPoints, "LM50"), "the other group's spot")
+		code, a = post(t, w, was, all, nil, "LM50")
+		refused(t, w, code, http.StatusBadRequest, a, `"LM50" already belongs to group `+w.other.Grp.Name)
+		rec := postJSON(t, w.h.apiWriteGroupLayout, "/api/nodegroup/layout", map[string]any{
+			"group_id": w.grp.ID, "was": was, "lanes": all, "wait_points": []string{}})
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "A group with lanes needs a waiting spot") {
+			t.Errorf("no waiting spot: %d %s, want 400 saying a group with lanes needs one", rec.Code, rec.Body.String())
+		}
+
+		if got := version(t, w); got != was || depthOfNode(t, w.db, x.ID) != 1 {
+			t.Errorf("a refused save wrote: version %s (was %s), %s at depth %d", got, was, x.Name, depthOfNode(t, w.db, x.ID))
+		}
+	})
+
+	t.Run("bound", func(t *testing.T) {
+		t.Parallel()
+		w := setup(t)
+		was := version(t, w)
+		x := w.other.Slots[0]
+		all := lane(w, w.lane.Name, w.slots...)
+		end := func(o *orders.Order) {
+			t.Helper()
+			_, err := w.db.TerminalizeOrder(o.ID, protocol.StatusCancelled, "test")
+			testutil.MustNoErr(t, err, "end the order")
+		}
+		boundTo := func(o *orders.Order) {
+			t.Helper()
+			code, a := post(t, w, was, all, []int64{x.ID})
+			refused(t, w, code, http.StatusConflict, a, fmt.Sprintf("Order %d at %s", o.ID, x.Name))
+			if len(a.OrderIDs) != 1 || a.OrderIDs[0] != o.ID {
+				t.Errorf("order ids %v, want [%d]", a.OrderIDs, o.ID)
+			}
+		}
+
+		bare := createActiveOrderRefSource(t, w.db, "lay-bare", "LAY-STATION", x.Name)
+		boundTo(bare)
+		end(bare)
+
+		holder := createActiveOrderRefSource(t, w.db, "lay-holder", "LAY-STATION", w.other.Grp.Name)
+		cart := testdb.CreateBinAtNode(t, w.db, "LAY-P", x.ID, "LAY-CART")
+		testdb.ClaimBinForTest(t, w.db, cart.ID, holder.ID)
+		boundTo(holder)
+		if n, err := w.db.GetNode(x.ID); err != nil || n.ParentID == nil || *n.ParentID != w.other.Lane.ID {
+			t.Errorf("a refused save moved %s (err %v)", x.Name, err)
+		}
+		end(holder)
+
+		y := w.other.Slots[1]
+		rest := createActiveOrderRefSource(t, w.db, "lay-rest", "LAY-STATION", w.other.Grp.Name)
+		code, a := post(t, w, was, all, []int64{y.ID})
+		if code != http.StatusOK || !a.OK {
+			t.Fatalf("%d %+v, want 200: an order naming only the slot's group is bound to no slot", code, a)
+		}
+		if n, err := w.db.GetNode(y.ID); err != nil || n.ParentID == nil || *n.ParentID != w.grp.ID {
+			t.Errorf("%s not moved into %s (err %v)", y.Name, w.grp.Name, err)
+		}
+		if got := testdb.RequireOrder(t, w.db, rest.EdgeUUID); got.Status != rest.Status {
+			t.Errorf("the save ended order %d: status %q, want %q", rest.ID, got.Status, rest.Status)
+		}
+	})
+
+	t.Run("kanban", func(t *testing.T) {
+		t.Parallel()
+		w := setup(t)
+		depth := 1
+		d := &nodes.Node{Name: "SYN-LAY-D", ParentID: &w.grp.ID, Enabled: true, Depth: &depth}
+		testutil.MustNoErr(t, w.db.CreateNode(d), "a direct node")
+		testutil.MustNoErr(t, w.db.SetNodeProperty(w.slots[3], "bin_type_mode", "all"), "the back slot takes any type")
+		testutil.MustNoErr(t, w.db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: w.grp.ID, BinTypeID: w.big,
+			BinTypeCode: "LAY-BIG", Want: 1}), "a level of the big type")
+		code, a := post(t, w, version(t, w), lane(w, w.lane.Name, w.slots[:3]...), []int64{d.ID})
+		refused(t, w, code, http.StatusConflict, a, "LAY-BIG")
+		if depthOfNode(t, w.db, w.slots[3]) != 4 {
+			t.Errorf("the refused save moved the back slot")
+		}
+	})
+
+	t.Run("sourced", func(t *testing.T) {
+		t.Parallel()
+		w := setup(t)
+		testdb.KanbanSources(t, w.db, w.other.Grp.ID, w.lane.ID)
+		sources := func() int {
+			t.Helper()
+			srcs, err := w.db.ListKanbanSources(w.other.Grp.ID)
+			testutil.MustNoErr(t, err, "the kanban's sources")
+			return len(srcs)
+		}
+		was := version(t, w)
+		code, a := post(t, w, was, []map[string]any{}, w.slots)
+		says := "Lane " + w.lane.Name + " is a source of kanban " + w.other.Grp.Name + ": removing it drops that source."
+		if code != http.StatusConflict || !a.Needs || a.Error != says || len(a.Kanbans) != 1 ||
+			a.Kanbans[0] != w.other.Grp.Name || a.OK {
+			t.Errorf("%d %+v, want 409 needs_force saying %q, kanbans [%s]", code, a, says, w.other.Grp.Name)
+		}
+		slot, err := w.db.GetNode(w.slots[0])
+		testutil.MustNoErr(t, err, "the front slot")
+		if got := version(t, w); got != was || sources() != 1 || slot.ParentID == nil || *slot.ParentID != w.lane.ID {
+			t.Errorf("the held save wrote: version %s (was %s), %d sources, front slot under %s", got, was, sources(),
+				idOf(slot.ParentID))
+		}
+
+		rec := postJSON(t, w.h.apiWriteGroupLayout, "/api/nodegroup/layout", map[string]any{
+			"group_id": w.grp.ID, "was": was, "direct": w.slots, "lanes": []map[string]any{},
+			"wait_points": []string{"LM20"}, "force": true})
+		if rec.Code != http.StatusOK || sources() != 0 {
+			t.Errorf("forced: %d %s, %d sources; want 200, the lane removed and its source with it",
+				rec.Code, rec.Body.String(), sources())
+		}
+		if n, err := w.db.GetNode(w.lane.ID); err == nil && n != nil {
+			t.Errorf("forced: lane %s still stands", n.Name)
+		}
+	})
+
+	t.Run("one lane, two bin types", func(t *testing.T) {
+		t.Parallel()
+		w := setup(t)
+		var small int64
+		testutil.MustNoErr(t, w.db.QueryRow(`SELECT id FROM bin_types WHERE code = 'LAY-SMALL'`).Scan(&small), "the small type")
+		testutil.MustNoErr(t, w.h.engine.NodeService().ApplyBinTypes(w.grp.ID, "specific", []int64{w.big, small}),
+			"two bin types")
+		was := version(t, w)
+		code, a := post(t, w, was, lane(w, w.lane.Name, w.slots...), nil)
+		says := "Lane " + w.lane.Name + " takes LAY-BIG, LAY-SMALL: a group that is one lane holds one bin type; " +
+			"set the group to one bin type first."
+		if code != http.StatusConflict || a.Error != says || a.OK {
+			t.Errorf("%d %+v, want 409 saying %q: the refusal names its fix", code, a, says)
+		}
+	})
+}
+
+// depthOfNode reads a node's depth, 0 when it has none.
+func depthOfNode(t *testing.T, db *store.DB, id int64) int {
+	t.Helper()
+	n, err := db.GetNode(id)
+	testutil.MustNoErr(t, err, "get node")
+	if n.Depth == nil {
+		return 0
+	}
+	return *n.Depth
 }
 
 // --- apiDeleteNodeGroup -----------------------------------------------------
+
+// TestGroupDeleteDoors_ALaneAKanbanNamesAsASource: a delete that would remove
+// a lane a kanban names as a source writes nothing and names the kanban. The
+// group door holds it (409 needs_force, kanbans) and deletes with force, the
+// source going with the lane; the node form, with no confirm, keeps a lane
+// and a group holding one (409).
+func TestGroupDeleteDoors_ALaneAKanbanNamesAsASource(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	kanban := func(t *testing.T, name string, laneID int64) int64 {
+		t.Helper()
+		id, err := db.CreateNodeGroup(name)
+		testutil.MustNoErr(t, err, "the kanban")
+		testdb.KanbanSources(t, db, id, laneID)
+		return id
+	}
+	sources := func(t *testing.T, k int64) int {
+		t.Helper()
+		srcs, err := db.ListKanbanSources(k)
+		testutil.MustNoErr(t, err, "the kanban's sources")
+		return len(srcs)
+	}
+	gone := func(id int64) bool {
+		n, err := db.GetNode(id)
+		return err != nil || n == nil
+	}
+	formDelete := func(id int64) *httptest.ResponseRecorder {
+		form := url.Values{}
+		form.Set("id", strconv.FormatInt(id, 10))
+		return postForm(t, h.handleNodeDelete, "/nodes/delete", form)
+	}
+	says := func(lane, k string) string {
+		return "Lane " + lane + " is a source of kanban " + k + ": removing it drops that source."
+	}
+
+	t.Run("group door", func(t *testing.T) {
+		fx := setupNodeGroupFixture(t, db, "SRCDEL-G", 1)
+		k := kanban(t, "SYN-K-SRCDEL-G", fx.Lane.ID)
+		rec := postJSON(t, h.apiDeleteNodeGroup, "/api/nodegroup/delete", map[string]any{"id": fx.Grp.ID})
+		var held struct {
+			Error   string   `json:"error"`
+			Needs   bool     `json:"needs_force"`
+			Kanbans []string `json:"kanbans"`
+		}
+		testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &held), "decode "+rec.Body.String())
+		if rec.Code != http.StatusConflict || !held.Needs || held.Error != says(fx.Lane.Name, "SYN-K-SRCDEL-G") ||
+			len(held.Kanbans) != 1 || held.Kanbans[0] != "SYN-K-SRCDEL-G" {
+			t.Errorf("%d %s, want 409 needs_force naming the kanban", rec.Code, rec.Body.String())
+		}
+		if gone(fx.Grp.ID) || gone(fx.Lane.ID) || sources(t, k) != 1 {
+			t.Errorf("the held delete wrote: group gone %v, lane gone %v, %d sources", gone(fx.Grp.ID), gone(fx.Lane.ID), sources(t, k))
+		}
+		rec = postJSON(t, h.apiDeleteNodeGroup, "/api/nodegroup/delete", map[string]any{"id": fx.Grp.ID, "force": true})
+		if rec.Code != http.StatusOK || !gone(fx.Lane.ID) || sources(t, k) != 0 {
+			t.Errorf("forced: %d %s, lane gone %v, %d sources; want 200, the lane gone and its source dropped",
+				rec.Code, rec.Body.String(), gone(fx.Lane.ID), sources(t, k))
+		}
+	})
+
+	t.Run("node form, a lane", func(t *testing.T) {
+		fx := setupNodeGroupFixture(t, db, "SRCDEL-L", 0)
+		k := kanban(t, "SYN-K-SRCDEL-L", fx.Lane.ID)
+		rec := formDelete(fx.Lane.ID)
+		if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != says(fx.Lane.Name, "SYN-K-SRCDEL-L") ||
+			gone(fx.Lane.ID) || sources(t, k) != 1 {
+			t.Errorf("%d %q, lane gone %v, %d sources; want 409 naming the kanban, the lane and its source kept",
+				rec.Code, rec.Body.String(), gone(fx.Lane.ID), sources(t, k))
+		}
+	})
+
+	t.Run("node form, a group", func(t *testing.T) {
+		fx := setupNodeGroupFixture(t, db, "SRCDEL-F", 1)
+		k := kanban(t, "SYN-K-SRCDEL-F", fx.Lane.ID)
+		rec := formDelete(fx.Grp.ID)
+		if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != says(fx.Lane.Name, "SYN-K-SRCDEL-F") ||
+			gone(fx.Grp.ID) || sources(t, k) != 1 {
+			t.Errorf("%d %q, group gone %v, %d sources; want 409 naming the kanban, the group and the source kept",
+				rec.Code, rec.Body.String(), gone(fx.Grp.ID), sources(t, k))
+		}
+	})
+}
 
 func TestApiDeleteNodeGroup_NonForceBlocked(t *testing.T) {
 	t.Parallel()
@@ -643,8 +729,8 @@ func TestApiDeleteNodeGroup_ForceFailsBlockedOrdersThenDeletes(t *testing.T) {
 	}
 
 	// One EventOrderFailed(group_deleted) per blocked order, EdgeUUID and
-	// StationID populated, announced by the door that ended it (see the
-	// reparent force-fail test above): the count waits for a scanner pass.
+	// StationID populated, announced by the door that ended it: the count waits
+	// for a scanner pass.
 	waitForScannerPass(t, h)
 	seen := map[int64][]engine.OrderFailedEvent{}
 	for _, e := range failedSnap() {
@@ -669,6 +755,155 @@ func TestApiDeleteNodeGroup_ForceFailsBlockedOrdersThenDeletes(t *testing.T) {
 
 	// NGRP-only path: structure-changed notification enqueued for Edge.
 	requireOutboxSubject(t, db, protocol.SubjectNodeStructureChanged)
+}
+
+// TestApiDeleteNodeGroup_OneConfirmNamesWhatForceDoes: without force, the
+// group delete asks once, before it writes or fails anything, naming every
+// thing a forced delete does: the kanban sources its lanes drop and the waiting
+// orders taking from it that it fails. One 409 {error, needs_force, kanbans,
+// order_ids}, each list only when it names any; the forced re-post does both.
+// A group a loader names is kept first, force or not, and nothing is failed.
+func TestApiDeleteNodeGroup_OneConfirmNamesWhatForceDoes(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	type group struct {
+		fx     *nodeGroupFixture
+		kanban string
+		orders []*orders.Order
+	}
+	// newGroup is a group of one lane, which a kanban names as a source when
+	// sourced, and from which ordered waiting orders take.
+	newGroup := func(prefix string, sourced bool, ordered int) group {
+		g := group{fx: setupNodeGroupFixture(t, db, prefix, 1)}
+		if sourced {
+			g.kanban = "SYN-K-" + prefix
+			id, err := db.CreateNodeGroup(g.kanban)
+			testutil.MustNoErr(t, err, "the kanban")
+			testdb.KanbanSources(t, db, id, g.fx.Lane.ID)
+		}
+		for i := range ordered {
+			g.orders = append(g.orders, createActiveOrderRefSource(t, db, fmt.Sprintf("ask-%s-%d", prefix, i), "line-1", g.fx.Grp.Name))
+		}
+		return g
+	}
+	sources := func(g group) int {
+		if g.kanban == "" {
+			return 0
+		}
+		k, err := db.GetNodeByName(g.kanban)
+		testutil.MustNoErr(t, err, "the kanban")
+		srcs, err := db.ListKanbanSources(k.ID)
+		testutil.MustNoErr(t, err, "the kanban's sources")
+		return len(srcs)
+	}
+	// statuses is the group's orders' statuses, one word if they agree.
+	statuses := func(g group) string {
+		seen := map[string]bool{}
+		for _, o := range g.orders {
+			seen[string(testdb.RequireOrder(t, db, o.EdgeUUID).Status)] = true
+		}
+		return strings.Join(slices.Sorted(maps.Keys(seen)), ",")
+	}
+	kept := func(t *testing.T, g group) {
+		t.Helper()
+		if n, err := db.GetNode(g.fx.Grp.ID); err != nil || n == nil {
+			t.Errorf("the asked delete removed the group (err %v)", err)
+		}
+		if n, err := db.GetNode(g.fx.Lane.ID); err != nil || n == nil {
+			t.Errorf("the asked delete removed the lane (err %v)", err)
+		}
+		if g.kanban != "" && sources(g) != 1 {
+			t.Errorf("the asked delete dropped the source: %d left", sources(g))
+		}
+		if len(g.orders) > 0 && statuses(g) != "pending" {
+			t.Errorf("the asked delete failed an order: %s", statuses(g))
+		}
+	}
+	del := func(g group, force bool) (int, map[string]json.RawMessage) {
+		rec := postJSON(t, h.apiDeleteNodeGroup, "/api/nodegroup/delete", map[string]any{"id": g.fx.Grp.ID, "force": force})
+		var ans map[string]json.RawMessage
+		if rec.Code != http.StatusOK {
+			testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &ans), "decode "+rec.Body.String())
+		}
+		return rec.Code, ans
+	}
+	lane := func(g group) string {
+		return "Lane " + g.fx.Lane.Name + " is a source of kanban " + g.kanban + ": removing it drops that source."
+	}
+	ordersLine := func(g group) string {
+		if len(g.orders) == 1 {
+			return "1 order waiting to take from " + g.fx.Grp.Name + ": deleting the group fails it."
+		}
+		return fmt.Sprintf("%d orders waiting to take from %s: deleting the group fails them.", len(g.orders), g.fx.Grp.Name)
+	}
+
+	src, ord, both := newGroup("ASK-S", true, 0), newGroup("ASK-O", false, 1), newGroup("ASK-B", true, 2)
+	// answer is a 409's body, each field as its JSON; a list is left out
+	// when it names nothing.
+	answer := func(says string, needs bool, g group, orderIDs bool) map[string]string {
+		a := map[string]string{"error": strconv.Quote(says)}
+		if needs {
+			a["needs_force"] = "true"
+		}
+		if g.kanban != "" {
+			a["kanbans"] = `["` + g.kanban + `"]`
+		}
+		if orderIDs {
+			ids := make([]string, len(g.orders))
+			for i, o := range g.orders {
+				ids[i] = strconv.FormatInt(o.ID, 10)
+			}
+			a["order_ids"] = "[" + strings.Join(ids, ",") + "]"
+		}
+		return a
+	}
+	for _, c := range []struct {
+		name string
+		g    group
+		want map[string]string
+	}{
+		{"sources only", src, answer(lane(src), true, src, false)},
+		{"orders only", ord, answer(ordersLine(ord), true, ord, true)},
+		{"both", both, answer(lane(both)+" "+ordersLine(both), true, both, true)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			code, ans := del(c.g, false)
+			got := map[string]string{}
+			for k, v := range ans {
+				got[k] = string(v)
+			}
+			if code != http.StatusConflict || fmt.Sprint(got) != fmt.Sprint(c.want) {
+				t.Errorf("%d %v\nwant 409 %v", code, got, c.want)
+			}
+			kept(t, c.g)
+		})
+	}
+
+	t.Run("the forced re-post", func(t *testing.T) {
+		if code, ans := del(both, true); code != http.StatusOK {
+			t.Fatalf("%d %v, want 200", code, ans)
+		}
+		if n, err := db.GetNode(both.fx.Lane.ID); err == nil && n != nil {
+			t.Error("the forced delete kept the lane")
+		}
+		if sources(both) != 0 || statuses(both) != "failed" {
+			t.Errorf("forced: %d sources, orders %s; want the source dropped and the orders failed", sources(both), statuses(both))
+		}
+	})
+
+	t.Run("a group a loader names is kept first", func(t *testing.T) {
+		g := newGroup("ASK-N", true, 1)
+		_, err := db.CreateLoader(loaders.Loader{Name: "SYN-ASK-LOADER", Role: loaders.RoleConsume,
+			Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator, InboundSource: g.fx.Grp.Name})
+		testutil.MustNoErr(t, err, "a loader sources from the group")
+		for _, force := range []bool{false, true} {
+			code, ans := del(g, force)
+			if _, named := ans["named_by"]; code != http.StatusConflict || !named || ans["needs_force"] != nil {
+				t.Errorf("force %v: %d %v, want 409 named_by and no needs_force", force, code, ans)
+			}
+			kept(t, g)
+		}
+	})
 }
 
 // TestDeleteNodeGroup_AGroupAClaimOrALoaderNamesIsKept: neither group delete
@@ -840,5 +1075,383 @@ func TestDeleteNodeGroup_ChildrenAndHistoryAreAnsweredNotA500(t *testing.T) {
 	ledger(slot)
 	if rr := pageDelete(slot); rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "bin ledger") {
 		t.Errorf("the Nodes page's delete of a slot the ledger names: %d %s, want 409 saying why", rr.Code, strings.TrimSpace(rr.Body.String()))
+	}
+}
+
+// settingsAuditCount counts a node's audit rows of one action.
+func settingsAuditCount(t *testing.T, db *store.DB, nodeID int64, action string) int {
+	t.Helper()
+	entries, err := db.ListEntityAudit("node", nodeID)
+	testutil.MustNoErr(t, err, "read the audit")
+	n := 0
+	for _, a := range entries {
+		if a.Action == action {
+			n++
+		}
+	}
+	return n
+}
+
+// settingsBinTypes is two synthetic bin types for the settings door's tests.
+func settingsBinTypes(t *testing.T, db *store.DB, prefix string) (big, small int64) {
+	t.Helper()
+	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_types (code) VALUES ($1) RETURNING id`,
+		prefix+"-BIG").Scan(&big), "big type")
+	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_types (code) VALUES ($1) RETURNING id`,
+		prefix+"-SMALL").Scan(&small), "small type")
+	return big, small
+}
+
+// TestApiNodeGroupSettings_WritesOnlyWhatWasSent: the settings door writes the
+// fields sent and nothing else, so a save that changes the storage order leaves
+// the bin types, the stations and the retrieval order as they were and audits
+// only what moved; an unchanged display name leaves no second row; a list sent
+// without its mode keeps the stored mode.
+func TestApiNodeGroupSettings_WritesOnlyWhatWasSent(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	fx := setupNodeGroupFixture(t, db, "SETONLY", 2)
+	big, small := settingsBinTypes(t, db, "SETONLY")
+	ns := h.engine.NodeService()
+	testutil.MustNoErr(t, ns.ApplyBinTypes(fx.Grp.ID, "specific", []int64{big}), "stored bin types")
+	testutil.MustNoErr(t, db.SetNodeProperty(fx.Grp.ID, "retrieve_algorithm", "COST"), "stored retrieval")
+	post := func(body map[string]any) {
+		t.Helper()
+		body["group_id"] = fx.Grp.ID
+		rec := postJSON(t, h.apiNodeGroupSettings, "/api/nodegroup/settings", body)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok":true`) {
+			t.Fatalf("settings %v: %d %s, want 200 {ok:true}", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	post(map[string]any{"store_algorithm": "DPTH", "display_name": "Front row"})
+	post(map[string]any{"display_name": "Front row"})
+	g, err := db.GetNode(fx.Grp.ID)
+	testutil.MustNoErr(t, err, "read the group")
+	if g.DisplayName != "Front row" || !g.Enabled ||
+		db.GetNodeProperty(g.ID, "store_algorithm") != "DPTH" || db.GetNodeProperty(g.ID, "retrieve_algorithm") != "COST" {
+		t.Errorf("after the save: display %q enabled %v store %q retrieve %q", g.DisplayName, g.Enabled,
+			db.GetNodeProperty(g.ID, "store_algorithm"), db.GetNodeProperty(g.ID, "retrieve_algorithm"))
+	}
+	for action, want := range map[string]int{"display_name_set": 1, "property:store_algorithm": 1,
+		"property:retrieve_algorithm": 0, "bin_types": 0, "bin_type_mode": 0, "station_mode": 0} {
+		if got := settingsAuditCount(t, db, g.ID, action); got != want {
+			t.Errorf("%s audit rows = %d, want %d", action, got, want)
+		}
+	}
+	types, err := ns.ListBinTypesForNode(g.ID)
+	testutil.MustNoErr(t, err, "read the bin types")
+	if len(types) != 1 || types[0].ID != big {
+		t.Errorf("bin types = %v, want the stored one kept", types)
+	}
+
+	post(map[string]any{"bin_type_ids": []int64{small}, "enabled": false})
+	g, err = db.GetNode(fx.Grp.ID)
+	testutil.MustNoErr(t, err, "read the group")
+	types, err = ns.ListBinTypesForNode(g.ID)
+	testutil.MustNoErr(t, err, "read the bin types")
+	if g.Enabled || db.GetNodeProperty(g.ID, "bin_type_mode") != "specific" || len(types) != 1 || types[0].ID != small {
+		t.Errorf("list without its mode: enabled %v mode %q types %v, want off, specific, the small type",
+			g.Enabled, db.GetNodeProperty(g.ID, "bin_type_mode"), types)
+	}
+}
+
+// TestApiNodeGroupSettings_RefusesBeforeWriting: a word a setting's reader
+// does not take, a node that is not a group, and a narrowing of bin types that
+// strands a cart standing in the group each write nothing; the last is the
+// holds-bins confirm, answered by a re-post with force.
+func TestApiNodeGroupSettings_RefusesBeforeWriting(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	fx := setupNodeGroupFixture(t, db, "SETREF", 1)
+	_, small := settingsBinTypes(t, db, "SETREF")
+	direct := &nodes.Node{Name: "GRP-SETREF-D1", ParentID: &fx.Grp.ID, Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(direct), "a direct slot")
+	testdb.CreateBinAtNode(t, db, "SETREF-P", direct.ID, "SETREF-CART")
+
+	for _, c := range []struct {
+		body map[string]any
+		code int
+		says string
+	}{
+		{map[string]any{"group_id": fx.Grp.ID, "retrieve_algorithm": "SYN-NONE", "store_algorithm": "DPTH"},
+			http.StatusBadRequest, `"SYN-NONE" is not a retrieve_algorithm: use FIFO, COST or FAVL.`},
+		{map[string]any{"group_id": fx.Grp.ID, "station_mode": "SYN-MODE", "store_algorithm": "DPTH"},
+			http.StatusBadRequest, `"SYN-MODE" is not a station_mode`},
+		{map[string]any{"group_id": fx.Lane.ID, "store_algorithm": "DPTH"},
+			http.StatusBadRequest, "is not a node group"},
+		{map[string]any{"group_id": fx.Grp.ID, "bin_type_mode": "specific", "bin_type_ids": []int64{small}, "store_algorithm": "DPTH"},
+			http.StatusConflict, "SETREF-CART"},
+	} {
+		rec := postJSON(t, h.apiNodeGroupSettings, "/api/nodegroup/settings", c.body)
+		var ans struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &ans)
+		if rec.Code != c.code || !strings.Contains(ans.Error, c.says) {
+			t.Errorf("%v: %d %s, want %d saying %q", c.body, rec.Code, rec.Body.String(), c.code, c.says)
+		}
+		if c.code == http.StatusConflict && !strings.Contains(rec.Body.String(), `"needs_force":true`) {
+			t.Errorf("the holds-bins refusal carries no needs_force: %s", rec.Body.String())
+		}
+	}
+	if got := db.GetNodeProperty(fx.Grp.ID, "store_algorithm"); got != "" {
+		t.Errorf("a refused save wrote store_algorithm %q", got)
+	}
+	if got := db.GetNodeProperty(fx.Grp.ID, "bin_type_mode"); got != "" {
+		t.Errorf("a refused save wrote bin_type_mode %q", got)
+	}
+
+	rec := postJSON(t, h.apiNodeGroupSettings, "/api/nodegroup/settings", map[string]any{
+		"group_id": fx.Grp.ID, "bin_type_mode": "specific", "bin_type_ids": []int64{small}, "force": true})
+	types, err := h.engine.NodeService().ListBinTypesForNode(fx.Grp.ID)
+	testutil.MustNoErr(t, err, "read the bin types")
+	if rec.Code != http.StatusOK || len(types) != 1 || types[0].ID != small {
+		t.Errorf("forced: %d %s types %v, want 200 and the small type", rec.Code, rec.Body.String(), types)
+	}
+}
+
+// TestApiNodeGroupSettings_AOneLaneGroupKeepsOneBinType: a group that is one
+// lane is refused a bin-type save that leaves it two types or any type, 409 in
+// the rule's words and with no force offered, and writes nothing; one type is
+// saved.
+func TestApiNodeGroupSettings_AOneLaneGroupKeepsOneBinType(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	fx := setupNodeGroupFixture(t, db, "SETONE", 2)
+	big, small := settingsBinTypes(t, db, "SETONE")
+	for _, c := range []struct {
+		body map[string]any
+		says string
+	}{
+		{map[string]any{"bin_type_mode": "specific", "bin_type_ids": []int64{big, small}},
+			"Lane GRP-SETONE-L1 takes SETONE-BIG, SETONE-SMALL: a group that is one lane holds one bin type."},
+		{map[string]any{"bin_type_mode": "all"},
+			"Lane GRP-SETONE-L1 takes any bin type: a group that is one lane holds one bin type."},
+	} {
+		c.body["group_id"] = fx.Grp.ID
+		rec := postJSON(t, h.apiNodeGroupSettings, "/api/nodegroup/settings", c.body)
+		var ans struct {
+			Error      string `json:"error"`
+			NeedsForce bool   `json:"needs_force"`
+		}
+		testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &ans), "decode "+rec.Body.String())
+		if rec.Code != http.StatusConflict || ans.Error != c.says || ans.NeedsForce {
+			t.Errorf("%v: %d %s, want 409 saying %q", c.body, rec.Code, rec.Body.String(), c.says)
+		}
+	}
+	types, err := h.engine.NodeService().ListBinTypesForNode(fx.Grp.ID)
+	testutil.MustNoErr(t, err, "read the bin types")
+	if len(types) != 0 || db.GetNodeProperty(fx.Grp.ID, "bin_type_mode") != "" {
+		t.Errorf("refused saves wrote mode %q types %v", db.GetNodeProperty(fx.Grp.ID, "bin_type_mode"), types)
+	}
+
+	rec := postJSON(t, h.apiNodeGroupSettings, "/api/nodegroup/settings", map[string]any{
+		"group_id": fx.Grp.ID, "bin_type_mode": "specific", "bin_type_ids": []int64{big}})
+	types, err = h.engine.NodeService().ListBinTypesForNode(fx.Grp.ID)
+	testutil.MustNoErr(t, err, "read the bin types")
+	if rec.Code != http.StatusOK || len(types) != 1 || types[0].ID != big {
+		t.Errorf("one type: %d %s types %v, want 200 and the big type", rec.Code, rec.Body.String(), types)
+	}
+}
+
+// TestApiNodeGroupSettings_OverflowIsAPlainGroupsOnly: a plain group's
+// overflow is another group by name, written and audited through the kanban
+// save; "" clears it; itself, a name that is no group, and any overflow on a
+// kanban are refused.
+func TestApiNodeGroupSettings_OverflowIsAPlainGroupsOnly(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	plain := testdb.MarkedGroup(t, db, "GRP-OVF-PLAIN")
+	testdb.MarkedGroup(t, db, "GRP-OVF-SPILL")
+	kanbanID := testdb.MarkedGroup(t, db, "GRP-OVF-KANBAN")
+	testdb.KanbanStrict(t, db, *kanbanID, false)
+	post := func(id int64, overflow string) *httptest.ResponseRecorder {
+		return postJSON(t, h.apiNodeGroupSettings, "/api/nodegroup/settings",
+			map[string]any{"group_id": id, "overflow": overflow})
+	}
+
+	if rec := post(*plain, "GRP-OVF-SPILL"); rec.Code != http.StatusOK {
+		t.Fatalf("overflow to a plain group: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := db.GetNodeProperty(*plain, nodes.PropOverflowDestination); got != "GRP-OVF-SPILL" {
+		t.Errorf("overflow property = %q, want GRP-OVF-SPILL", got)
+	}
+	if n := settingsAuditCount(t, db, *plain, "property:"+nodes.PropOverflowDestination); n != 1 {
+		t.Errorf("%d overflow audit rows, want 1", n)
+	}
+	for _, c := range []struct {
+		id         int64
+		name, says string
+	}{
+		{*plain, "GRP-OVF-PLAIN", "A group cannot overflow into itself."},
+		{*plain, "SYN-NO-SUCH-GROUP", "SYN-NO-SUCH-GROUP is not a node group."},
+		{*kanbanID, "GRP-OVF-SPILL", "A kanban has no overflow."},
+	} {
+		rec := post(c.id, c.name)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.says) {
+			t.Errorf("overflow %q on %d: %d %s, want 400 %q", c.name, c.id, rec.Code, rec.Body.String(), c.says)
+		}
+	}
+	if got := db.GetNodeProperty(*plain, nodes.PropOverflowDestination); got != "GRP-OVF-SPILL" {
+		t.Errorf("a refused overflow changed the property to %q", got)
+	}
+	if rec := post(*plain, ""); rec.Code != http.StatusOK || db.GetNodeProperty(*plain, nodes.PropOverflowDestination) != "" {
+		t.Errorf("clearing the overflow: %d %s, property %q", rec.Code, rec.Body.String(),
+			db.GetNodeProperty(*plain, nodes.PropOverflowDestination))
+	}
+}
+
+// settingsState is everything the settings door can write for a group, as
+// one string: display name, switch, stations, bin types, the settings it
+// writes as properties, the overflow and the audit rows.
+func settingsState(t *testing.T, h *Handlers, db *store.DB, id int64) string {
+	t.Helper()
+	ns := h.engine.NodeService()
+	n, err := db.GetNode(id)
+	testutil.MustNoErr(t, err, "read the group")
+	stations, err := ns.ListStationsForNode(id)
+	testutil.MustNoErr(t, err, "read the stations")
+	types, err := ns.ListBinTypesForNode(id)
+	testutil.MustNoErr(t, err, "read the bin types")
+	var typeIDs []int64
+	for _, bt := range types {
+		typeIDs = append(typeIDs, bt.ID)
+	}
+	props := map[string]string{}
+	for _, k := range []string{"station_mode", "bin_type_mode", binresolver.PropRetrieveAlgorithm,
+		binresolver.PropStoreAlgorithm, binresolver.PropResolveAround, nodes.PropOverflowDestination} {
+		props[k] = db.GetNodeProperty(id, k)
+	}
+	audit, err := db.ListEntityAudit("node", id)
+	testutil.MustNoErr(t, err, "read the audit")
+	return fmt.Sprintf("name %q enabled %v stations %v types %v props %v audit rows %d",
+		n.DisplayName, n.Enabled, stations, typeIDs, props, len(audit))
+}
+
+// TestApiNodeGroupSettings_ARefusalWritesNothing: a save that sends every
+// field the door writes and meets one refusal leaves every one of them as
+// stored, for each kind: a setting's words (400), the overflow (400), the
+// one-lane rule (409) and the holds-bins confirm (409 needs_force).
+func TestApiNodeGroupSettings_ARefusalWritesNothing(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	_, small := settingsBinTypes(t, db, "SETNIL")
+	testdb.MarkedGroup(t, db, "GRP-SETNIL-SPILL")
+	every := func(g *nodes.Node) map[string]any {
+		return map[string]any{"group_id": g.ID, "display_name": "SYN Renamed", "enabled": false,
+			"station_mode": "specific", "stations": []string{"SYN-SETNIL-ST"},
+			"bin_type_mode": "specific", "bin_type_ids": []int64{small},
+			"retrieve_algorithm": "COST", "store_algorithm": "DPTH", "resolve_around": "on",
+			"overflow": "GRP-SETNIL-SPILL"}
+	}
+	// withCart is a group of a lane and a direct slot holding a cart of
+	// another type than small: narrowing its bin types to small strands it.
+	withCart := func(prefix string) *nodes.Node {
+		fx := setupNodeGroupFixture(t, db, prefix, 1)
+		direct := &nodes.Node{Name: "GRP-" + prefix + "-D1", ParentID: &fx.Grp.ID, Enabled: true}
+		testutil.MustNoErr(t, db.CreateNode(direct), "a direct slot")
+		testdb.CreateBinAtNode(t, db, prefix+"-P", direct.ID, prefix+"-CART")
+		return fx.Grp
+	}
+	for _, c := range []struct {
+		kind   string
+		group  *nodes.Node
+		change map[string]any
+		code   int
+		says   string
+		force  bool
+	}{
+		{"a setting's words", setupNodeGroupFixture(t, db, "SETNIL-W", 1).Grp, map[string]any{"retrieve_algorithm": "SYN-NONE"},
+			http.StatusBadRequest, `"SYN-NONE" is not a retrieve_algorithm`, false},
+		{"the overflow", setupNodeGroupFixture(t, db, "SETNIL-O", 1).Grp, map[string]any{"overflow": "GRP-SETNIL-O"},
+			http.StatusBadRequest, "A group cannot overflow into itself.", false},
+		{"the one-lane rule", setupNodeGroupFixture(t, db, "SETNIL-L", 1).Grp,
+			map[string]any{"bin_type_mode": "all", "bin_type_ids": nil},
+			http.StatusConflict, "a group that is one lane holds one bin type", false},
+		{"the holds-bins confirm", withCart("SETNIL-F"), map[string]any{},
+			http.StatusConflict, "SETNIL-F-CART", true},
+	} {
+		t.Run(c.kind, func(t *testing.T) {
+			body := every(c.group)
+			for k, v := range c.change {
+				if v == nil {
+					delete(body, k)
+					continue
+				}
+				body[k] = v
+			}
+			before := settingsState(t, h, db, c.group.ID)
+			rec := postJSON(t, h.apiNodeGroupSettings, "/api/nodegroup/settings", body)
+			var ans struct {
+				Error string `json:"error"`
+				Needs bool   `json:"needs_force"`
+			}
+			testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &ans), "decode "+rec.Body.String())
+			if rec.Code != c.code || !strings.Contains(ans.Error, c.says) || ans.Needs != c.force {
+				t.Errorf("%d %s, want %d saying %q, needs_force %v", rec.Code, rec.Body.String(), c.code, c.says, c.force)
+			}
+			if after := settingsState(t, h, db, c.group.ID); after != before {
+				t.Errorf("the refused save wrote:\n before %s\n after  %s", before, after)
+			}
+		})
+	}
+}
+
+// TestApiNodeGroupSettings_AWriteThatFailsPartWay: a save some of whose parts
+// fail to write answers 500 naming only the parts not saved, one clause each
+// in write order, by the pop-up's word for each and a cause in plain words
+// (the database's own text goes to the log), and writes every other part it
+// was sent; the page shows the door's words alone and reads the group again.
+// A station named twice breaks the stations' key after the station mode is
+// written, and a bin type named twice the bin types' key after their mode;
+// the retrieve setting is written after both.
+func TestApiNodeGroupSettings_AWriteThatFailsPartWay(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	ns := h.engine.NodeService()
+	_, small := settingsBinTypes(t, db, "SETPART")
+	const failed = " not saved: the write to the database failed (Core's log says why)"
+	for _, c := range []struct {
+		name, prefix string
+		types        []int64
+		says         []string // each clause, in order
+	}{
+		{"one part", "SETPART-1", nil, []string{"Stations of GRP-SETPART-1 were" + failed}},
+		{"two parts", "SETPART-2", []int64{small, small}, []string{"Stations of GRP-SETPART-2 were" + failed,
+			"bin types of GRP-SETPART-2 were" + failed}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fx := setupNodeGroupFixture(t, db, c.prefix, 1)
+			body := map[string]any{"group_id": fx.Grp.ID, "display_name": "SYN Part", "station_mode": "specific",
+				"stations": []string{"SYN-ST", "SYN-ST"}, "retrieve_algorithm": "COST"}
+			if c.types != nil {
+				body["bin_type_mode"], body["bin_type_ids"] = "specific", c.types
+			}
+			rec := postJSON(t, h.apiNodeGroupSettings, "/api/nodegroup/settings", body)
+			var ans struct {
+				Error string `json:"error"`
+			}
+			testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &ans), "decode "+rec.Body.String())
+			clauses := strings.Split(ans.Error, "; ")
+			named := rec.Code == http.StatusInternalServerError && len(clauses) == len(c.says)
+			for i := 0; named && i < len(clauses); i++ {
+				named = clauses[i] == c.says[i]
+			}
+			if !named {
+				t.Errorf("%d %s, want 500 naming only %q", rec.Code, rec.Body.String(), c.says)
+			}
+			stations, err := ns.ListStationsForNode(fx.Grp.ID)
+			testutil.MustNoErr(t, err, "read the stations")
+			types, err := ns.ListBinTypesForNode(fx.Grp.ID)
+			testutil.MustNoErr(t, err, "read the bin types")
+			g, err := db.GetNode(fx.Grp.ID)
+			testutil.MustNoErr(t, err, "read the group")
+			mode, retrieve := db.GetNodeProperty(fx.Grp.ID, "station_mode"), db.GetNodeProperty(fx.Grp.ID, binresolver.PropRetrieveAlgorithm)
+			if g.DisplayName != "SYN Part" || mode != "specific" || len(stations) != 0 || len(types) != 0 || retrieve != "COST" {
+				t.Errorf("name %q, station_mode %q, stations %v, %d bin types, retrieve %q; want the name, the mode and the retrieve written, no stations, no bin types",
+					g.DisplayName, mode, stations, len(types), retrieve)
+			}
+		})
 	}
 }

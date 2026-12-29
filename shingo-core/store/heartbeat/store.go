@@ -1,104 +1,63 @@
 package heartbeat
 
-// SQL shell for the production-heartbeat data layer: thin persistence around
-// the cell_part_events projection and the monthly partition lifecycle. All
-// analytical math is in heartbeat.go's pure functions; this file only reads
-// and writes.
+// SQL shell for the production-heartbeat data layer: the reads of Core's copy
+// of each station's log (ListEvents, StoredTicks). All analytical math is in
+// heartbeat.go's pure functions.
 
 import (
 	"database/sql"
-	"fmt"
-	"regexp"
-	"strings"
 	"time"
+
+	"shingo/protocol"
+	"shingocore/store/internal/helpers"
+	"shingocore/store/stationlog"
 )
 
-// partEventCols is the INSERT column list's width; InsertPartEvents binds this
-// many parameters per row.
-const partEventCols = 8
-
-// RejectedTick is a tick the database refused on its own — typically a
-// recorded_at outside every partition, from an Edge with a wrong clock.
-type RejectedTick struct {
-	Event PartEvent
-	Err   error
+// logStamp is t as a reading's at (protocol.LogTimeLayout), at the
+// microsecond a timestamptz holds, so a window's bound compares as the
+// timestamp did.
+func logStamp(t time.Time) string {
+	return t.UTC().Truncate(time.Microsecond).Format(protocol.LogTimeLayout)
 }
 
-// InsertPartEvents projects ticks into cell_part_events in ONE statement and
-// returns the rows it inserted. Only when that statement fails does it retry
-// the page row by row, returning the refused rows as rejected: the Edge moved
-// its cursor when the publish succeeded and will not resend the page. The
-// dedup key is uq_cell_part_events_tick (station_uid, edge_snapshot_id,
-// recorded_at): a re-sent tick carries the recorded_at read back from the
-// Edge's snapshot row and is skipped; a restored Edge reusing an id carries a
-// new recorded_at and is a new row; Edge ids collide across stations. The
-// partition for each recorded_at must exist (EnsurePartitions).
-// PIN: TestCoverage_HeartbeatStore
-func InsertPartEvents(db *sql.DB, events []PartEvent) (inserted []PartEvent, rejected []RejectedTick) {
-	if len(events) == 0 {
+// ListEvents returns a station's readings (cellID is its station_uid) with
+// their at in [since, until], ascending, from Core's copy of its log: the
+// readings history (each tick of a station on the old stream, and v202's 90
+// days) before the station's log start, and its live eras' readings from it,
+// the ticks that count (logTicks), on idx_station_log_reading_at. It backs
+// the analytical queries and the run/stop strip.
+// PIN: TestListEvents_ReadsTheCopyAsTheTicks
+// PIN: TestListEvents_AnEdgeThatStartsShippingCountsEachTickOnce
+func ListEvents(db *sql.DB, cellID string, since, until time.Time) ([]PartEvent, error) {
+	return logTicks(db, `s.station_uid = $1 AND s.body->>'at' >= $2 AND s.body->>'at' <= $3`,
+		cellID, logStamp(since), logStamp(until))
+}
+
+// StoredTicks returns the ticks that count (logTicks) among the rows ids of
+// era that a page of station's log stored (stationlog.Result.Stored): the
+// cells pages' live pulse for a log page, read as ListEvents reads them.
+// PIN: TestHandleLogPage_AStoredTickPulsesTheCells
+func StoredTicks(db *sql.DB, station string, era int64, ids []int64) ([]PartEvent, error) {
+	if len(ids) == 0 {
 		return nil, nil
 	}
-	inserted, err := insertPartEventRows(db, events)
-	if err == nil {
-		return inserted, nil
-	}
-	if len(events) == 1 {
-		return nil, []RejectedTick{{Event: events[0], Err: err}}
-	}
-	for _, e := range events {
-		got, err := insertPartEventRows(db, []PartEvent{e})
-		if err != nil {
-			rejected = append(rejected, RejectedTick{Event: e, Err: err})
-			continue
-		}
-		inserted = append(inserted, got...)
-	}
-	return inserted, rejected
+	return logTicks(db, `s.station_uid = $1 AND s.era = $2 AND s.id = ANY($3::bigint[])`, station, era, ids)
 }
 
-// insertPartEventRows is the one multi-row INSERT ... ON CONFLICT DO NOTHING
-// RETURNING.
-func insertPartEventRows(db *sql.DB, events []PartEvent) ([]PartEvent, error) {
-	var q strings.Builder
-	q.WriteString(`INSERT INTO cell_part_events
-		(station_uid, recorded_at, edge_snapshot_id, count_value, delta, anomaly, process_id, style_id) VALUES `)
-	args := make([]any, 0, len(events)*partEventCols)
-	for i, e := range events {
-		if i > 0 {
-			q.WriteString(",")
-		}
-		n := i * partEventCols
-		fmt.Fprintf(&q, "($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)", n+1, n+2, n+3, n+4, n+5, n+6, n+7, n+8)
-		args = append(args, e.StationUID, e.RecordedAt, e.EdgeSnapshotID, e.CountValue, e.Delta, e.Anomaly, e.ProcessID, e.StyleID)
-	}
-	q.WriteString(` ON CONFLICT (station_uid, edge_snapshot_id, recorded_at) DO NOTHING
-		RETURNING id, station_uid, recorded_at, edge_snapshot_id, count_value, delta, anomaly, process_id, style_id`)
-	rows, err := db.Query(q.String(), args...)
-	if err != nil {
-		return nil, fmt.Errorf("insert cell_part_events: %w", err)
-	}
-	defer rows.Close()
-	var out []PartEvent
-	for rows.Next() {
-		var e PartEvent
-		if err := rows.Scan(&e.ID, &e.StationUID, &e.RecordedAt, &e.EdgeSnapshotID,
-			&e.CountValue, &e.Delta, &e.Anomaly, &e.ProcessID, &e.StyleID); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
-// ListEvents returns a station's events (cellID is its station_uid) in
-// [since, until], ascending, on the (station_uid, recorded_at) index. It backs
-// the analytical queries and the run/stop strip.
-func ListEvents(db *sql.DB, cellID string, since, until time.Time) ([]PartEvent, error) {
+// logTicks is the readings of Core's copy matching where (on alias s, with
+// args) below where Core closed their era, if it did
+// (stationlog.BelowCloseSQL), that are ticks (helpers.StationLogTickSQL),
+// ascending by at. An event's ID and
+// EdgeSnapshotID are its id in the copy.
+func logTicks(db *sql.DB, where string, args ...any) ([]PartEvent, error) {
 	rows, err := db.Query(
-		`SELECT id, station_uid, recorded_at, edge_snapshot_id, count_value, delta, anomaly, process_id, style_id
-		 FROM cell_part_events
-		 WHERE station_uid=$1 AND recorded_at >= $2 AND recorded_at <= $3
-		 ORDER BY recorded_at`, cellID, since, until)
+		`SELECT s.id, s.station_uid, (s.body->>'at')::timestamptz, s.id, (s.body->>'value')::bigint,
+		        (s.body->>'delta')::bigint, COALESCE(s.body->>'anomaly', ''), (s.body->>'process')::bigint,
+		        (s.body->>'style')::bigint
+		 FROM station_log s
+		 WHERE `+where+` AND s.kind = '`+protocol.LogKindReading+`' AND `+stationlog.BelowCloseSQL("s")+`
+		   AND `+helpers.StationLogTickSQL("s")+`
+		 ORDER BY s.body->>'at', s.era, s.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -113,85 +72,4 @@ func ListEvents(db *sql.DB, cellID string, since, until time.Time) ([]PartEvent,
 		out = append(out, e)
 	}
 	return out, rows.Err()
-}
-
-// ── Partition lifecycle: monthly partitions ─────────────────────────────────
-
-// EnsurePartitions creates the partitions for the month of ref and the next
-// month if absent. Run at boot and daily so INSERTs never fail at a month
-// boundary. Idempotent (CREATE TABLE IF NOT EXISTS).
-func EnsurePartitions(db *sql.DB, ref time.Time) error {
-	for _, m := range []time.Time{ref, ref.AddDate(0, 1, 0)} {
-		if err := createMonthPartition(db, m); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func createMonthPartition(db *sql.DB, m time.Time) error {
-	start := time.Date(m.Year(), m.Month(), 1, 0, 0, 0, 0, time.UTC)
-	end := start.AddDate(0, 1, 0)
-	name := partitionName(start)
-	// name + bounds are derived from validated date components, not user input.
-	q := fmt.Sprintf(
-		`CREATE TABLE IF NOT EXISTS %s PARTITION OF cell_part_events FOR VALUES FROM ('%s') TO ('%s')`,
-		name, start.Format("2006-01-02"), end.Format("2006-01-02"))
-	if _, err := db.Exec(q); err != nil {
-		return fmt.Errorf("create partition %s: %w", name, err)
-	}
-	return nil
-}
-
-func partitionName(monthStart time.Time) string {
-	return fmt.Sprintf("cell_part_events_%04d_%02d", monthStart.Year(), int(monthStart.Month()))
-}
-
-var partitionRe = regexp.MustCompile(`^cell_part_events_(\d{4})_(\d{2})$`)
-
-// DropOldPartitions drops cell_part_events partitions whose month ends before
-// now-keepDays and returns the number dropped: dropping a partition is O(1)
-// where a DELETE scans.
-func DropOldPartitions(db *sql.DB, keepDays int, now time.Time) (int, error) {
-	cutoff := now.UTC().AddDate(0, 0, -keepDays)
-	rows, err := db.Query(`SELECT c.relname
-		FROM pg_inherits i
-		JOIN pg_class c ON c.oid = i.inhrelid
-		JOIN pg_class p ON p.oid = i.inhparent
-		WHERE p.relname = 'cell_part_events'`)
-	if err != nil {
-		return 0, err
-	}
-	var names []string
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		names = append(names, n)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-
-	dropped := 0
-	for _, n := range names {
-		m := partitionRe.FindStringSubmatch(n)
-		if m == nil {
-			continue
-		}
-		var y, mo int
-		fmt.Sscanf(m[1], "%d", &y)
-		fmt.Sscanf(m[2], "%d", &mo)
-		monthEnd := time.Date(y, time.Month(mo), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
-		if monthEnd.Before(cutoff) {
-			if _, err := db.Exec(fmt.Sprintf(`DROP TABLE IF EXISTS %s`, n)); err != nil {
-				return dropped, fmt.Errorf("drop partition %s: %w", n, err)
-			}
-			dropped++
-		}
-	}
-	return dropped, nil
 }

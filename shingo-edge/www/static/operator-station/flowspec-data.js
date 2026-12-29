@@ -49,7 +49,7 @@ window.FLOWSPEC = {
     "changeover_evac_nodes": "Tool change",
     "changeover_paired_staging": "Paired inbound staging",
     "curtain_required": "Curtain required",
-    "hold_limit": "Most held off the cart",
+    "hold_limit": "Most held off the bin",
     "inbound_source": "Inbound source",
     "inbound_staging": "Inbound staging",
     "keep_staged_node": "Keep staged node",

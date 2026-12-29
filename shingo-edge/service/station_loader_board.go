@@ -100,13 +100,14 @@ func (s *StationService) LoaderBoardGaps() ([]LoaderBoardGap, error) {
 	return out, nil
 }
 
-// nodeBindings maps every live process_node's core node name to where it sits.
+// nodeBindings maps every live position's core node name to where it sits; a
+// derived seat (processes.Node.Derived) is no position and sits nowhere here.
 func (s *StationService) nodeBindings() (map[string]nodeBinding, error) {
 	rows, err := s.db.Query(`SELECT n.core_node_name, n.process_id, p.name,
 		CASE WHEN n.operator_station_id IS NULL THEN 0 ELSE 1 END
 		FROM process_nodes n
 		JOIN processes p ON p.id = n.process_id
-		WHERE n.deleted_at IS NULL AND n.core_node_name <> ''`)
+		WHERE n.deleted_at IS NULL AND n.derived = 0 AND n.core_node_name <> ''`)
 	if err != nil {
 		return nil, fmt.Errorf("node bindings: %w", err)
 	}

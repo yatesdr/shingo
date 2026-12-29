@@ -259,11 +259,13 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, binID int64,
 	outbound := outbounds[0]
 
 	// The containment node's process node id (the move order is keyed on the
-	// source process node, like every operator move).
-	var nodeID int64
-	if err := e.db.DB.QueryRow(`SELECT id FROM process_nodes WHERE core_node_name = ?`, containmentNodeName).Scan(&nodeID); err != nil {
+	// source process node, like every operator move): the live row of the
+	// name (PIN: TestQualityHold_TheMovesAreTheLiveNodes).
+	cont, err := e.db.GetProcessNodeByCoreNodeName(containmentNodeName)
+	if err != nil {
 		return nil, fmt.Errorf("resolve containment node %s: %w", containmentNodeName, err)
 	}
+	nodeID := cont.ID
 
 	// The move FIRST, the hold clear after it — every refusal above precedes
 	// every side effect, and the marker write is the release's audit tail, not
@@ -321,11 +323,12 @@ func (e *Engine) RecallContainedPayload(payloadCode, actor string) (int, []strin
 		if !b.Occupied || b.PayloadCode != payloadCode {
 			continue
 		}
-		var nodeID int64
-		if qerr := e.db.DB.QueryRow(`SELECT id FROM process_nodes WHERE core_node_name = ?`, claim.OutboundDestination).Scan(&nodeID); qerr != nil {
+		node, qerr := e.db.GetProcessNodeByCoreNodeName(claim.OutboundDestination)
+		if qerr != nil {
 			refusals = append(refusals, fmt.Sprintf("bin %d at %s: node is not a process node", b.BinID, claim.OutboundDestination))
 			continue
 		}
+		nodeID := node.ID
 		// One move at a time per node (the double-tap guard): a bin whose
 		// node already has an active move is either leaving or arriving.
 		if existing, lerr := e.db.ListActiveOrdersByProcessNodeAndType(nodeID, protocol.OrderTypeMove); lerr != nil {

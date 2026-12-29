@@ -16,8 +16,7 @@ import (
 // keeps Core's bin id on it (none for a cart Core could not name), and binds
 // nothing: the carrier Core placed is bound by its landing (transit.bin_landed).
 // It is the one place that knows an order.delivered is behind the delivered
-// event, and says so (fromNotice), whatever landing_sent says: a v0.19.0 Edge
-// reads that key, this one does not. An order not found by UUID (a Core-admin
+// event, and says so (fromNotice). An order not found by UUID (a Core-admin
 // order has no Edge row) raises the fallback event with the delivery node's
 // dot-name, so the engine checks the node by name.
 func (m *Manager) HandleDeliveredNotice(p *protocol.OrderDelivered) error {

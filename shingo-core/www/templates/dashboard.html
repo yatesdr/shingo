@@ -41,8 +41,8 @@
       {{end}}
       <!-- Inventory count anomalies: where an Edge's lineside report and Core's
            count disagree, open now. Ordering reads Core's count, so each one is
-           a carrier to go and recount. Named below the strip; the Inventory
-           page has the same list. Absent when the read failed. -->
+           a carrier to go and recount. Named below the strip. Absent when the
+           read failed. -->
       {{with .CountAnomalies}}<a class="cs-fig" href="/inventory" title="Open inventory count anomalies"><span class="cs-num is-bad">{{len .}}</span><span class="cs-lbl">Count anomalies</span></a>{{end}}
       <!-- Faulted orders past the notice threshold. The tile counts only those:
            most faults are a 20-second replan, and a figure that fires on all of

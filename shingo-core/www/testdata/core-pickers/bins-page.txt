@@ -86,7 +86,8 @@ are greyed with their reason; groups and lanes stay (the server decides those).
 -- Load PART-A, count blank
   POST /api/bins/action {"id":50,"action":"load_payload","params":{"payload_code":"PART-A"}}
 -- Load PART-A, count 0
-  POST /api/bins/action {"id":50,"action":"load_payload","params":{"payload_code":"PART-A","uop_override":0}}
+  (no request)
+  toast warning: a LOAD needs 1 or more; to mark it empty, CLEAR it
 -- Load, nothing picked
   (no request)
   toast warning: Select a payload
@@ -125,6 +126,14 @@ are greyed with their reason; groups and lanes stay (the server decides those).
   POST /api/bins/action {"id":50,"action":"load_payload","params":{"payload_code":"PART-A"}}
   toast error: Error: No answer from the server
 
+== Load payload's count box: its words for the part picked (loadCountWords)
+-- PART-A: label "Count (blank = full)", placeholder "full pack"
+-- PART-N: label "Count (no standard pack)", placeholder "required"
+
+== Record Count, the box blank (recordCount)
+  (no request)
+  toast warning: Type the count: 0 if none are left; CLEAR to empty it
+
 == Create bin: confirmBinCreate, the label checked against PAGE_NODES (every node)
 -- label "LINE-1" x1: checked as ["LINE-1"]; default prevented 1, form.submit() x0
   (no request)
@@ -143,3 +152,9 @@ are greyed with their reason; groups and lanes stay (the server decides those).
 -- label "CART-" x3: checked as ["CART-0001","CART-0002","CART-0003"]; default prevented 1, form.submit() x1
   (no request)
   confirm: "Create 3 carriers labeled CART-0001 … CART-0003?"
+
+== Retire Bin (renderActions), pressed: the bin at GRP-A-L1-S1, the answer carrying a warning
+  data-action doBinAction:retire
+  POST /api/bins/action {"id":50,"action":"retire","params":{}}
+  confirm: "Mark BIN-50 as retired? It will be removed from all production nodes and no longer assigned to orders. Bin history will be preserved."
+  toast warning: Bin is at GRP-A-L1-S1. Remove it from the floor before the next delivery.

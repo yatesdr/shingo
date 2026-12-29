@@ -48,9 +48,10 @@ func TestReleaseLedgerPins(t *testing.T) {
 	twoRobot := pairSpec{mode: protocol.SwapModeTwoRobot}
 	S, D := protocol.StatusStaged, protocol.StatusDispatched
 	runRelCells(t, []relCell{
-		// PULL PARTS 5: the pile gains 5 once, however the first attempt died.
+		// PULL PARTS 5: the pile gains 5 once, and the log carries one capture
+		// of 5, however the first attempt died.
 		{name: "ledger/capture crashes before its record, then the release is retried",
-			want: "ok | evac=in_transit supply=dispatched | rel=evac | ingest=0 capred=0 | pile=5",
+			want: "ok | evac=in_transit supply=dispatched | rel=evac | ingest=0 capred=-5 | pile=5",
 			build: func(h *relHarness) {
 				pairAt(twoRobotConsume, "evac", S, "supply", D)(h)
 				crashLedger("capture")(h)

@@ -43,7 +43,7 @@ func TestIsStorageSlot_ChildOfLane(t *testing.T) {
 	seedLaneNodeType(t, db)
 
 	laneTypeID := mustGetNodeTypeID(t, db, "LANE")
-	lane := &nodes.Node{Name: "LANE-K1", Enabled: true, NodeTypeID: &laneTypeID, ParentID: testdb.MarkedGroup(t, db, "LANE-K1-GRP")}
+	lane := &nodes.Node{Name: "LANE-K1", IsSynthetic: true, Enabled: true, NodeTypeID: &laneTypeID, ParentID: testdb.MarkedGroup(t, db, "LANE-K1-GRP")}
 	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 	slot := &nodes.Node{Name: "LANE-K1-SLOT-1", Enabled: true, ParentID: &lane.ID}
 	testutil.MustNoErr(t, db.CreateNode(slot), "create slot")

@@ -59,3 +59,25 @@ func TestLane_NeverWithoutAMark(t *testing.T) {
 		t.Errorf("UnmarkedLanes = %v, want only the legacy lane", got)
 	}
 }
+
+// TestUnmarkedLanes_ALaneWithItsOwnPoint: a lane in a group with no wait
+// points, carrying its own lane_gate_point. The lane's own key marks nothing:
+// boot names it.
+func TestUnmarkedLanes_ALaneWithItsOwnPoint(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	sdb := db.DB
+	laneType, err := nodes.GetTypeByCode(sdb, "LANE")
+	testutil.MustNoErr(t, err, "LANE type")
+	bare, err := nodes.CreateGroup(sdb, "OWNPT-BARE")
+	testutil.MustNoErr(t, err, "bare group")
+	var lane int64
+	testutil.MustNoErr(t, sdb.QueryRow(`INSERT INTO nodes (name, is_synthetic, enabled, node_type_id, parent_id)
+		VALUES ($1, true, true, $2, $3) RETURNING id`, "OWNPT-LANE", laneType.ID, bare).Scan(&lane), "a lane under it")
+	testutil.MustNoErr(t, nodes.SetProperty(sdb, lane, "lane_gate_point", "OWNPT-MARK"), "its own point, a retired key")
+	got, err := nodes.UnmarkedLanes(sdb)
+	testutil.MustNoErr(t, err, "UnmarkedLanes")
+	if len(got) != 1 || got[0] != "OWNPT-LANE (group OWNPT-BARE)" {
+		t.Errorf("UnmarkedLanes = %v, want the lane: its own point marks nothing", got)
+	}
+}

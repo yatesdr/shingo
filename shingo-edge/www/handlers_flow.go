@@ -71,20 +71,23 @@ type flowSaveBody struct {
 }
 
 // writeFlowRefusal maps the engine's named refusals to statuses shared by
-// preview and save: the seam's gates are 409, a stale fingerprint is
-// 409 with stale:true so the station can tell it from the gates.
-//
-// ErrRunningPositionMove is one of the 409s — it is a conflict with the state
-// of the press, like the other two, and the engineer reads it by name because
-// it says which position is running and which they were trying to move it to.
-// ErrStyleAlreadyRunning is the planner's refusal of a changeover to the
+// preview, save and mint: the seam's gates are 409, a stale fingerprint is 409
+// with stale:true so the station can tell it from the gates. A running
+// position's move (ErrRunningPositionMove) and a position another station
+// claims (domain.ClaimedElsewhereError: its own sentence, without the cell's
+// name the save puts before it) are 409s too, conflicts the engineer reads by
+// name. ErrStyleAlreadyRunning is the planner's refusal of a changeover to the
 // running style (planChangeoverFrom). PreviewFlow answers the running style
 // with Running set and plans nothing, so the composer's doors should not see it.
+// PIN: TestFlowSave_ANodeAnotherStationClaimsIsRefusedByName.
 func writeFlowRefusal(w http.ResponseWriter, err error) bool {
+	var held *domain.ClaimedElsewhereError
 	switch {
 	case errors.Is(err, engine.ErrStyleAlreadyRunning), errors.Is(err, engine.ErrChangeoverActive),
 		errors.Is(err, engine.ErrRunningPositionMove):
 		writeError(w, http.StatusConflict, err.Error())
+	case errors.As(err, &held):
+		writeError(w, http.StatusConflict, held.Error())
 	case errors.Is(err, engine.ErrFlowStale):
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)

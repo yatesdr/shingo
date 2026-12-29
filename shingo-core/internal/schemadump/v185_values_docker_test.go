@@ -89,11 +89,9 @@ var v185Want = []struct {
 		[]string{`1:{"code": "P1", "station_uid": "uid-a"}`, `2:{"station":"uid-a"}`, `3:{"station": "uid-a", broken`}},
 	{"edge_registry: folded, the collision and the both-blank row gone", `SELECT id || ':' || station_uid FROM edge_registry ORDER BY id`,
 		[]string{"1:uid-r1", "2:uid-r2", "3:uid-r4"}},
-	{"bin_uop_delta_daily: actor is station_uid", `SELECT station_uid FROM bin_uop_delta_daily`, []string{"uid-a"}},
-	{"cell_part_events: the partition's row", `SELECT station_uid FROM cell_part_events`, []string{"uid-a"}},
-	{"cell_part_events: the partition's index names, as Postgres names them for the renamed column",
-		`SELECT indexname FROM pg_indexes WHERE tablename = 'cell_part_events_2026_06' ORDER BY indexname`,
-		[]string{"cell_part_events_2026_06_station_uid_edge_snapshot_id_recor_idx", "cell_part_events_2026_06_station_uid_recorded_at_idx"}},
+	{"bin_uop_delta_daily and cell_part_events with its partition: renamed by v185, then dropped with their rows by v211",
+		`SELECT count(*)::text FROM pg_class WHERE relname IN ('bin_uop_delta_daily', 'cell_part_events', 'cell_part_events_2026_06')`,
+		[]string{"0"}},
 }
 
 // TestV185_EveryRowLandsPerTheMoveRules builds a v184 database with
@@ -226,19 +224,19 @@ func captureLog(t *testing.T) func() string {
 // with the documented losses of a round trip through v185 masked: the rows the
 // registry fold deleted (ids 4 and 5) and the uid it gave row 2, row 3's
 // station_id where it was not its uid (down fills the column from station_uid),
-// and audit_log.new_value's spelling (compared as jsonb).
+// and audit_log.new_value's spelling (compared as jsonb). bin_uop_delta_daily
+// and cell_part_events are not read: v211 drops them with their rows, and its
+// down brings them back empty (TestV211_UpAndDown).
 func v184Rows(t *testing.T, db *sql.DB) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	for table, q := range map[string]string{
-		"orders":              `SELECT id || ':' || station_id || ':' || projects_to FROM orders ORDER BY id`,
-		"mission_telemetry":   `SELECT order_id || ':' || station_id FROM mission_telemetry ORDER BY order_id`,
-		"bin_uop_ledger":      `SELECT id || ':' || op || ':' || station || ':' || actor FROM bin_uop_ledger ORDER BY id`,
-		"bin_uop_exception":   `SELECT id || ':' || kind || ':' || op || ':' || actor || ':' || COALESCE(detail::text, '') FROM bin_uop_exception ORDER BY id`,
-		"audit_log":           `SELECT id || ':' || CASE WHEN id = 3 THEN new_value ELSE (new_value::jsonb)::text END FROM audit_log ORDER BY id`,
-		"edge_registry":       `SELECT id || ':' || CASE id WHEN 2 THEN '(folded)' WHEN 3 THEN '(selector restored as the uid)' ELSE station_id || ':' || station_uid END FROM edge_registry WHERE id NOT IN (4, 5) ORDER BY id`,
-		"bin_uop_delta_daily": `SELECT actor FROM bin_uop_delta_daily`,
-		"cell_part_events":    `SELECT cell_id FROM cell_part_events UNION ALL (SELECT indexname FROM pg_indexes WHERE tablename = 'cell_part_events_2026_06' ORDER BY indexname)`,
+		"orders":            `SELECT id || ':' || station_id || ':' || projects_to FROM orders ORDER BY id`,
+		"mission_telemetry": `SELECT order_id || ':' || station_id FROM mission_telemetry ORDER BY order_id`,
+		"bin_uop_ledger":    `SELECT id || ':' || op || ':' || station || ':' || actor FROM bin_uop_ledger ORDER BY id`,
+		"bin_uop_exception": `SELECT id || ':' || kind || ':' || op || ':' || actor || ':' || COALESCE(detail::text, '') FROM bin_uop_exception ORDER BY id`,
+		"audit_log":         `SELECT id || ':' || CASE WHEN id = 3 THEN new_value ELSE (new_value::jsonb)::text END FROM audit_log ORDER BY id`,
+		"edge_registry":     `SELECT id || ':' || CASE id WHEN 2 THEN '(folded)' WHEN 3 THEN '(selector restored as the uid)' ELSE station_id || ':' || station_uid END FROM edge_registry WHERE id NOT IN (4, 5) ORDER BY id`,
 	} {
 		rows, err := db.Query(q)
 		if err != nil {

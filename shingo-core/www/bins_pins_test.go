@@ -35,6 +35,8 @@ import (
 //   - apiBinRows: the rows the live table repaints from (TestPinBins_Rows).
 //   - record_count: a typed value, a stale value (the count moved after the page
 //     loaded) and a refused bin.
+//   - retire: one door, through the real router, that writes the audit row and
+//     tells open pages.
 
 // pinBinPost drives apiBinAction and returns the status code, the decoded body
 // and the raw body.
@@ -708,4 +710,69 @@ func TestPinBins_RecordCount(t *testing.T) {
 			t.Errorf("stored uop = %d, want 100 unchanged", got.UOPRemaining)
 		}
 	})
+}
+
+// TestPinBins_RetireHasOneDoorThatAuditsAndTellsOpenPages: the bins page
+// retires a bin through one door, POST /api/bins/action, as the Retire Bin
+// button and the status group's Retire send it (bins-page.txt,
+// TestCorePickerPins), and that retire writes the bin's status audit row (to
+// retired) and tells open pages (EventBinUpdated). POST /bins/retire is no
+// door: it retired a bin with neither. Both requests go through the real
+// router, signed in.
+func TestPinBins_RetireHasOneDoorThatAuditsAndTellsOpenPages(t *testing.T) {
+	t.Parallel()
+	h, db, sd, _ := setupBinForAction(t)
+	router := realRouterFor(t, h)
+	login := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("username=admin&password=admin"))
+	login.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, login)
+	var cookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionName {
+			cookie = c
+		}
+	}
+	if cookie == nil {
+		t.Fatalf("login through the router set no session cookie (status %d)", rec.Code)
+	}
+
+	for _, door := range []struct {
+		name, path, contentType string
+		body                    func(id int64) string
+		isDoor                  bool
+	}{
+		{name: "POST /api/bins/action", path: "/api/bins/action", contentType: "application/json", isDoor: true,
+			body: func(id int64) string { return fmt.Sprintf(`{"id":%d,"action":"retire"}`, id) }},
+		{name: "POST /bins/retire", path: "/bins/retire", contentType: "application/x-www-form-urlencoded",
+			body: func(id int64) string { return "id=" + strconv.FormatInt(id, 10) }},
+	} {
+		b := pinEmptyBin(t, db, sd.StorageNode.ID, "PIN-RETIRE-"+strings.ReplaceAll(door.path, "/", "-"))
+		code := 0
+		updates := pinCountBinUpdates(h, b.ID, func() {
+			req := httptest.NewRequest(http.MethodPost, door.path, strings.NewReader(door.body(b.ID)))
+			req.Header.Set("Content-Type", door.contentType)
+			req.AddCookie(cookie)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			code = rec.Code
+		})
+		retired := testdb.RequireBin(t, db, b.ID).Status == "retired"
+		entries, err := db.ListEntityAudit("bin", b.ID)
+		testutil.MustNoErr(t, err, "the bin's audit rows")
+		audited := false
+		for _, e := range entries {
+			if e.Action == "status" && e.NewValue == "retired" {
+				audited = true
+			}
+		}
+		switch {
+		case !door.isDoor && retired:
+			t.Errorf("%s answered %d and retired the bin (status audit row %v, %d bin updates): a second retire door; "+
+				"the bins page retires through POST /api/bins/action", door.name, code, audited, updates)
+		case door.isDoor && (!retired || !audited || updates == 0):
+			t.Errorf("%s answered %d: retired %v, status audit row to retired %v (rows %v), %d bin updates; "+
+				"want retired, the row and at least one update", door.name, code, retired, audited, auditActions(entries), updates)
+		}
+	}
 }

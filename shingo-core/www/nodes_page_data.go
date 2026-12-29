@@ -37,6 +37,9 @@ func (a *nodesPageDataAdapter) GroupsWithWaitingSpots() (map[int64]bool, error) 
 	return a.ns.GroupsWithWaitingSpots()
 }
 func (a *nodesPageDataAdapter) ListEdges() ([]domain.RegistryEdge, error) { return a.ns.ListEdges() }
+func (a *nodesPageDataAdapter) GroupMapMarks(all []*domain.Node, points []*domain.ScenePoint) (map[int64]string, error) {
+	return a.ns.GroupMapMarks(all, points)
+}
 func (a *nodesPageDataAdapter) CachedRobots() []fleet.RobotStatus {
 	if a.robots == nil {
 		return nil
@@ -56,6 +59,7 @@ type nodesPageDataStore interface {
 	ListBinTypes() ([]*domain.BinType, error)
 	ListEdges() ([]domain.RegistryEdge, error)
 	GroupsWithWaitingSpots() (map[int64]bool, error)
+	GroupMapMarks(all []*domain.Node, points []*domain.ScenePoint) (map[int64]string, error)
 	CachedRobots() []fleet.RobotStatus
 }
 
@@ -91,6 +95,9 @@ type nodesPageData struct {
 	ChildCounts  map[int64]int
 	Depths       map[int64]int
 	RobotsAt     map[int64]nodeRobots
+	// MapMarks is each group card's map mark (service.GroupMapMarks): "row",
+	// "differs" or "spot-missing"; a group with none is absent.
+	MapMarks map[int64]string
 }
 
 // getNodesPageData assembles all data for the nodes page.
@@ -206,6 +213,7 @@ func getNodesPageData(db nodesPageDataStore) (*nodesPageData, error) {
 		ChildCounts:  childCounts,
 		Depths:       depths,
 		RobotsAt:     robotsAtNodes(db.CachedRobots(), nodes, scenePoints),
+		MapMarks:     loadMapMarks(db, all, scenePoints),
 	}, nil
 }
 
@@ -335,4 +343,18 @@ func loadWaitingSpots(db nodesPageDataStore) map[int64]bool {
 		log.Printf("nodes page: groups with waiting spots: %v", err)
 	}
 	return spots
+}
+
+// loadMapMarks is each group card's map mark, read on every page load (a scene
+// sync redirects here, so a sync's marks show at once). A failed read leaves
+// every card unmarked: the pop-up still reads the map when opened.
+func loadMapMarks(db nodesPageDataStore, all []*domain.Node, points []*domain.ScenePoint) map[int64]string {
+	marks, err := db.GroupMapMarks(all, points)
+	if err != nil {
+		log.Printf("nodes page: group map marks: %v", err)
+	}
+	if marks == nil {
+		marks = map[int64]string{}
+	}
+	return marks
 }

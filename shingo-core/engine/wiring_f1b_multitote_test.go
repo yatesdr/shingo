@@ -141,9 +141,4 @@ func TestF1b_MultiToteDelivered_ShipsConsumingBin(t *testing.T) {
 	if delivered.BinDestNode != lineNodeName {
 		t.Errorf("delivered.BinDestNode = %q, want the consuming node %q", delivered.BinDestNode, lineNodeName)
 	}
-	// landing_sent stays on the wire while a v0.19.0 Edge is at the floor:
-	// without it that Edge binds from order.delivered.
-	if !delivered.LandingSent {
-		t.Errorf("delivered.LandingSent = false: a v0.19.0 Edge would bind from this message")
-	}
 }

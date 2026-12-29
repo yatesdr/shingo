@@ -1,28 +1,27 @@
 // handler_bin_picked_up.go: the Edge handler for SubjectBinPickedUp, which Core
 // sends when a robot has physically lifted a bin (its fleet poller's per-block
-// FINISHED, wiring_block_completed.go on Core). SEND PARTIAL BACK is the flow
-// it exists for: after RELEASE PARTIAL the cell keeps cycling and every tick
-// still charges the released bin (runtime.ActiveBinID points at it) until the
-// robot lifts it; at the pickup the Edge flushes the bin's deltas, then clears
-// ActiveBinID, and later ticks hold until the next carrier binds. An Edge crash
-// in the pickup window can charge a tick or two to a bin already gone; no
-// reconciler heals it, and Core records any delta it then refuses on its ledger.
+// FINISHED, wiring_block_completed.go on Core). After SEND PARTIAL BACK the
+// cell keeps cycling and every tick still charges the released bin until the
+// robot lifts it; at the pickup the Edge clears ActiveBinID, and later ticks
+// are held (produce) or logged as no cart (consume) until the next carrier
+// binds. A produce RELEASE cleared it already and kept the cart closed
+// (RuntimeState.ClosedBinID), which the lift ends. A tick counted before the
+// pickup reaches the Edge is charged to the cart the seat still holds, and its
+// draw row names that cart.
 
 package engine
 
 import (
-	"log"
 	"strings"
 
 	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
-	"shingoedge/uop"
+	"shingoedge/store/stationlog"
 )
 
 // HandleBinPickedUp processes a Core BinPickedUp notification. Best-effort:
-// failures log and continue rather than rejecting the envelope, and
-// attribution that goes wrong shows at Core as refused-delta ledger rows.
+// failures log and continue rather than rejecting the envelope.
 //
 // location is the Core node name where the pickup occurred (BinPickedUp.Location
 // on the wire envelope). It decides which seat the carrier left: the seat at
@@ -34,17 +33,24 @@ func (e *Engine) HandleBinPickedUp(orderUUID string, binID int64, location strin
 }
 
 // HandleBinPickedUpMessage is HandleBinPickedUp with the whole message: the
-// lift's generation (Epoch) and time (PickedUpAt) that the late-lift rule
-// (takeTicksAfterLift) and the departed carrier's generation
-// (carrierLeftAtPickup) read. A message without an Epoch (from a Core that
-// predates it) takes nothing out after the lift.
+// cart's generation (Epoch, which a lift does not change), which
+// processes.Leave.PickupEpoch reads, and its
+// stamp (PlacedSeq), which ends the stay. Core tells every station
+// claiming the seat a cart left: one that does not hold the order does the
+// seat's work alone, and with no stamp (an older Core tells the order's station
+// alone) nothing, as before. For an order held here the seat's work comes last,
+// as it always has: the departure stamp reads the seat (cellPlacementOutstanding).
+// PIN: TestBinPickedUp_AClaimantWithoutTheOrderLeavesItsSeatByPlace
 func (e *Engine) HandleBinPickedUpMessage(bp protocol.BinPickedUp) {
 	orderUUID, location := bp.OrderUUID, bp.Location
 	order, err := e.db.GetOrderByUUID(orderUUID)
 	if err != nil || order == nil {
-		// Unknown order — Edge may have GC'd a terminal order, or the
-		// envelope is for a different station. Log and move on.
+		// Not an order of this station's (another station's, a terminal one
+		// purged here, or none): the seat's work alone, on a stamped pickup.
 		e.logFn("bin_picked_up: order uuid=%s not found", orderUUID)
+		if bp.PlacedSeq != 0 {
+			e.leaveSeatsAtLift(nil, bp)
+		}
 		return
 	}
 	// A lift anywhere is a held placer's wake (G7), before every filter below.
@@ -113,144 +119,129 @@ func (e *Engine) advanceEvacDropOnPickup(order *domain.Order, location string) {
 }
 
 // leaveSeatsAtLift is the pickup's seat work: the carrier Core lifted leaves
-// every seat at the place of the lift that holds it (leaveSeatAtLift). The seat
-// is found by place and carrier, as the landing binds one, whichever order
-// lifted it, so a carrier set down at a stop on its way is let go at the stop.
-// A seat holding another carrier is never written, so a supply leg's pickup at
-// the supermarket leaves the line's seat alone; the same carrier recorded
-// elsewhere is ended by the lift at that place (Core's BinService.Lift). Cost:
-// one read for the seats holding the carrier, then per seat the runtime read,
-// flush and leave.
+// every seat at the place of the lift that holds it, found by place and
+// carrier whichever order lifted it (order nil: not held here), and the lift's
+// stamp is told to every seat at the place, in one transaction under countMu
+// (inWord). A seat holding another carrier keeps it (a supply leg's pickup at
+// the supermarket). Each seat is read under the lock (liftAt); the flush ships
+// the pile levels before the transaction begins, as the accumulator's lock
+// ranks below it.
+// Cost: one read for the seats holding the carrier, a runtime read per seat,
+// the flush, then one transaction: the leaves or closed ends and the stamp.
 // PIN: TestBinPickedUp_LeavesTheSeatWhereTheCarrierWasLifted, TestRegression_ASwapsStopAtTheBackPositionLeavesItEmpty, TestRegression_TwoRobotSupplyLegSupermarketPickupDoesNotFreezeCache
+// PIN: TestToldStamp_APickupAndARetireOfAnotherCartMoveIt, TestCartWord_AKillBetweenAnyTwoStatementsLosesNothing
 func (e *Engine) leaveSeatsAtLift(order *domain.Order, bp protocol.BinPickedUp) {
 	if e.deltaSink() == nil {
 		// Nothing wired to flush or leave through (test contexts).
 		return
 	}
-	if strings.TrimSpace(bp.Location) == "" {
+	place := strings.TrimSpace(bp.Location)
+	if place == "" {
 		e.logFn("bin_picked_up: order=%s bin=%d — empty Location from Core; no seat left (fails closed: "+
-			"Springfield-class regression path)", order.UUID, bp.BinID)
+			"Springfield-class regression path)", bp.OrderUUID, bp.BinID)
 		return
 	}
 	seats, err := e.db.ProcessNodesHoldingBin(bp.BinID)
 	if err != nil {
-		e.logFn("bin_picked_up: order=%s — seats holding bin %d unreadable, none left: %v", order.UUID, bp.BinID, err)
-		return
+		e.logFn("bin_picked_up: order=%s — seats holding bin %d unreadable, none left: %v", bp.OrderUUID, bp.BinID, err)
+		seats = nil
 	}
+	var at []*processes.Node
 	for i := range seats {
 		if pickupLocationIs(bp.Location, seats[i].CoreNodeName) {
-			e.leaveSeatAtLift(&seats[i], order, bp)
+			at = append(at, &seats[i])
 		}
 	}
-}
-
-// leaveSeatAtLift lets one seat's carrier go at the lift, gated on bin identity
-// under countMu: the seat is re-read under the lock, and one that let the
-// carrier go since is left alone (an evac is usually the staged order, and a
-// changeover abort nils the active-order ref before its pickup lands). Under
-// countMu from the read to the leave (then the flush lock): takeTicksAfterLift
-// takes out the windows counted after the lift, the flush ships what the
-// carrier was charged, and carrierLeftAtPickup moves pointer, count and
-// identity together in one statement. ActiveOrderID is left alone: it is the
-// cell-busy pointer, freed at terminal or departure (orderWorksTheCell).
-// PIN: TestRegression_AbortedEvacPickupClearsActiveBinByIdentity
-func (e *Engine) leaveSeatAtLift(node *processes.Node, order *domain.Order, bp protocol.BinPickedUp) {
+	if len(at) == 0 && bp.PlacedSeq <= 0 {
+		return
+	}
 	e.countMu.Lock()
 	defer e.countMu.Unlock()
-	rt, err := e.db.GetProcessNodeRuntime(node.ID)
-	if err != nil || rt == nil || rt.ActiveBinID == nil || *rt.ActiveBinID != bp.BinID {
+	lifts := make([]seatLift, 0, len(at))
+	for _, node := range at {
+		rt, err := e.db.GetProcessNodeRuntime(node.ID)
+		if err != nil {
+			continue
+		}
+		lift := e.liftAt(node, rt, bp)
+		if lift.open {
+			if err := e.deltaSink().OnBinPickedUp(&node.ID); err != nil {
+				e.logFn("bin_picked_up: flush failed: %v", err)
+			}
+		}
+		lifts = append(lifts, lift)
+	}
+	err = e.inWord(stationlog.WordPickup, func() error {
+		for i := range lifts {
+			if err := e.leaveSeatAtLift(&lifts[i], bp); err != nil {
+				return err
+			}
+		}
+		e.tellSeats(place, bp.PlacedSeq, stationlog.WordPickup, bp.BinID)
+		return nil
+	})
+	if err != nil {
+		e.logFn("bin_picked_up: bin %d leaving %s: %v", bp.BinID, place, err)
 		return
 	}
-	hold, holdPart := e.takeTicksAfterLift(node, rt, bp)
-	if err := e.deltaSink().OnBinPickedUp(&node.ID); err != nil {
-		e.logFn("bin_picked_up: flush failed: %v", err)
+	for _, lift := range lifts {
+		switch {
+		case !lift.left:
+		case order == nil:
+			e.logFn("bin_picked_up: bin %d left %s — flushed and cleared (order=%s, not held here)",
+				bp.BinID, lift.node.CoreNodeName, bp.OrderUUID)
+		default:
+			e.logFn("bin_picked_up: bin %d left %s — flushed and cleared (order=%s status=%s)",
+				bp.BinID, lift.node.CoreNodeName, order.UUID, order.Status)
+		}
 	}
-	if err := e.carrierLeftAtPickup(node.ID, node.CoreNodeName, bp.Epoch, hold, holdPart); err != nil {
-		e.logFn("bin_picked_up: bin %d leaving %s: %v", bp.BinID, node.CoreNodeName, err)
-		return
-	}
-	e.logFn("bin_picked_up: bin %d left %s — flushed and cleared (order=%s status=%s)",
-		bp.BinID, node.CoreNodeName, order.UUID, order.Status)
 }
 
-// takeTicksAfterLift is the Edge half of the late-lift rule. Core ended the
-// carrier's generation at the lift (T = bp.PickedUpAt) and refuses every window
-// of it that started at or after T as after_lift; the same windows come out of
-// the Edge's books here, before the pickup's flush (uop.Mutator.TakeAfterLift),
-// summing m, in the carrier's own unit (pieces on a consume seat). They go back
-// as a tick with no carrier goes: on a consume seat to the pile, then the
-// ledger (logNoCart); on a produce seat to the hold, which rides the leave's
-// statement. Only for a lift Core bumped (bp.Epoch above the seat's
-// generation). Caller holds countMu. It returns the hold to add and its part.
-// PIN: TestScenario_H_R4_ALateLiftsTicksAreLoggedTheNextBinLandsFresh, TestTakeTicksAfterLift_AProduceHoldCarriesTheClaimsPart
-func (e *Engine) takeTicksAfterLift(node *processes.Node, rt *processes.RuntimeState, bp protocol.BinPickedUp) (int, string) {
-	if bp.Epoch <= rt.ActiveBinEpoch || bp.PickedUpAt.IsZero() {
-		return 0, ""
+// seatLift is one seat's part of a pickup, as liftAt read it under the lock:
+// the seat, its runtime row, whether it holds the lifted cart closed or open,
+// and whether the leave landed (leaveSeatAtLift).
+type seatLift struct {
+	node   *processes.Node
+	rt     *processes.RuntimeState
+	closed bool
+	open   bool
+	left   bool
+}
+
+// liftAt reads what the lift does at one seat, under countMu before the
+// pickup's flush: a seat holding the cart closed ends it; one holding it open
+// lets it go. A seat that let the carrier go since (a changeover abort nils the
+// active-order ref before its pickup lands) does nothing.
+func (e *Engine) liftAt(node *processes.Node, rt *processes.RuntimeState, bp protocol.BinPickedUp) seatLift {
+	lift := seatLift{node: node, rt: rt, closed: holdsClosed(rt, bp.BinID)}
+	if lift.closed || rt == nil || rt.ActiveBinID == nil || *rt.ActiveBinID != bp.BinID {
+		return lift
 	}
-	sum, err := e.deltaSink().TakeAfterLift(bp.BinID, rt.ActiveBinEpoch, bp.PickedUpAt)
-	if err != nil {
-		log.Printf("bin_picked_up: windows after the lift of bin %d: %v", bp.BinID, err)
+	lift.open = true
+	return lift
+}
+
+// leaveSeatAtLift is one seat's write in the pickup's transaction, gated on
+// bin identity: a seat holding the cart closed ends that (closedCartLeft); one
+// holding it open lets it go (leaveSeat), remembering the cart at the
+// generation the pickup names (bp.Epoch), unless the seat was bound at a newer
+// placement stamp than the lift's (bp.PlacedSeq: the cart landed again; 0, an
+// older Core's, leaves by the cart alone). ActiveOrderID stays: the cell-busy
+// pointer, freed at terminal or departure (orderWorksTheCell). Caller holds
+// countMu, in the pickup's word.
+// PIN: TestRegression_AbortedEvacPickupClearsActiveBinByIdentity, TestBinPickedUp_ALatePickupDoesNotClearAReturnedCart
+// PIN: TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves
+func (e *Engine) leaveSeatAtLift(lift *seatLift, bp protocol.BinPickedUp) error {
+	node := lift.node
+	if lift.closed {
+		e.closedCartLeft(node.ID, node.CoreNodeName, "pickup's end of a closed cart", stationlog.WordPickup, lift.rt, bp.BinID, bp.PlacedSeq)
+		return nil
 	}
-	if sum == 0 {
-		return 0, ""
+	if !lift.open {
+		return nil
 	}
-	var claim *processes.NodeClaim
-	if rt.ActiveClaimID != nil {
-		claim, _ = e.db.GetStyleNodeClaim(*rt.ActiveClaimID)
-	}
-	part := string(rt.LinesidePayloadCode)
-	if !rt.PartRecorded() && claim != nil {
-		part = claim.PayloadCode
-	}
-	held := -sum // a draw: the ticks consumed after the lift
-	if claim != nil && claim.Role == protocol.ClaimRoleProduce {
-		// A fill: the parts made after the lift, of the part the press makes
-		// (producedPayload). The carrier's resident payload is "" for the
-		// whole fill, and a "" hold replays onto any part.
-		held, part = sum, producedPayload(claim)
-	} else if held > 0 {
-		drains, rest := e.drainLinesideFirst(node.ID, claim, held)
-		if len(drains) > 0 {
-			_ = e.deltaSink().Consumed(uop.TickEvent{NodeID: node.ID, CoreNodeName: node.CoreNodeName, Drains: drains})
-		}
-		if rest > 0 && claim != nil {
-			catid := e.confirmedCATID(node.ProcessID)
-			if _, err := e.logNoCart(node.ProcessID, catid, node, claim.PayloadCode, rest, processes.SeatAsReadOf(rt), "after the lift"); err != nil {
-				log.Printf("bin_picked_up: %d counted after the lift of bin %d not logged: %v", rest, bp.BinID, err)
-			}
-		} else if rest > 0 {
-			log.Printf("bin_picked_up: %d counted after the lift of bin %d not logged: the seat names no claim", rest, bp.BinID)
-		}
-		return 0, ""
-	}
-	if held <= 0 {
-		return 0, ""
-	}
-	if rt.PendingUOPDelta != 0 && !holdIsOf(rt.PendingUOPPayload, part) {
-		// D12: the seat holds another part's ticks, which keep their hold.
-		log.Printf("bin_picked_up: %d of part %s counted after the lift of bin %d not held -- the seat holds %d of part %s (D12)",
-			held, part, bp.BinID, rt.PendingUOPDelta, rt.PendingUOPPayload)
-		return 0, ""
-	}
-	if rt.HoldStopped {
-		// D3: a stopped seat sets nothing aside; they join the no-cart stretch.
-		e.noteNoBinStroke(node.ID, part, held)
-		return 0, ""
-	}
-	if capN := holdCap(claim); capN > 0 && int(rt.PendingUOPDelta)+held > capN {
-		// D2: past one pack, the pile is thrown away whole and the seat stops,
-		// in the throw-away's own transaction before the leave; the ticks join
-		// the no-cart stretch.
-		seat := processes.SeatAsReadOf(rt)
-		if committed, _ := e.throwAwayPile(node, int(rt.PendingUOPDelta), rt.PendingUOPPayload, part, held, nil, func(ex processes.DBTX) (bool, error) {
-			return processes.SetSeatHold(ex, node.ID, 0, "", seat)
-		}); !committed {
-			log.Printf("bin_picked_up: %d of part %s counted after the lift of bin %d not held -- the throw-away "+
-				"past one pack did not land", held, part, bp.BinID)
-		}
-		return 0, ""
-	}
-	log.Printf("bin_picked_up: bin %d lifted at %s (generation %d -> %d): %d counted after the lift held for the next carrier of %s",
-		bp.BinID, bp.PickedUpAt.Format("15:04:05.000"), rt.ActiveBinEpoch, bp.Epoch, held, part)
-	return held, part
+	left, err := e.leaveSeat(node.ID, node.CoreNodeName, "pickup's leave", processes.Leave{
+		BinID: &bp.BinID, EndedSeq: bp.PlacedSeq, PickupEpoch: bp.Epoch, By: stationlog.WordPickup})
+	lift.left = left
+	return err
 }

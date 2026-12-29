@@ -1,6 +1,10 @@
 package rds
 
-import "fmt"
+import (
+	"fmt"
+
+	"shingocore/fleet"
+)
 
 // CreateOrder creates a multi-block order.
 func (c *Client) CreateOrder(req *SetOrderRequest) error {
@@ -20,7 +24,10 @@ func (c *Client) TerminateOrder(req *TerminateRequest) error {
 	return checkResponse(&resp)
 }
 
-// GetOrderDetails retrieves details for a single order by ID.
+// GetOrderDetails retrieves details for a single order by ID. RDS answering
+// code 0 with no order in the data, its shape for an order it does not hold,
+// is fleet.ErrNoSuchOrder (noSuchOrderError), not a failed read.
+// PIN: TestGetVendorOrderDetail_NoSuchOrderIsItsOwnAnswer
 func (c *Client) GetOrderDetails(id string) (*OrderDetail, error) {
 	var resp OrderDetailsResponse
 	if err := c.get(fmt.Sprintf("/orderDetails/%s", id), &resp); err != nil {
@@ -31,10 +38,17 @@ func (c *Client) GetOrderDetails(id string) (*OrderDetail, error) {
 	}
 	if resp.Detail.ID == "" {
 		c.dbg("!! orderDetails/%s returned code=0 but no order ID in response", id)
-		return nil, fmt.Errorf("order %s: empty response data", id)
+		return nil, noSuchOrderError{id: id}
 	}
 	return &resp.Detail, nil
 }
+
+// noSuchOrderError is RDS holding no such order: fleet.ErrNoSuchOrder, with
+// the text this read has always given.
+type noSuchOrderError struct{ id string }
+
+func (e noSuchOrderError) Error() string { return fmt.Sprintf("order %s: empty response data", e.id) }
+func (e noSuchOrderError) Unwrap() error { return fleet.ErrNoSuchOrder }
 
 // SetPriority changes the priority of a pending order.
 func (c *Client) SetPriority(id string, priority int) error {

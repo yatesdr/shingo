@@ -1,6 +1,6 @@
 ## Status indicators
 
-Verified against: c5e85be2
+Verified against: 3aa05909
 
 ### Signal theme
 

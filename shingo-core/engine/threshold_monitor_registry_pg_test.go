@@ -665,7 +665,7 @@ func TestThresholdMonitor_AFlaggedCarrierAtTheLoaderDoesNotHoldOffTheRefill(t *t
 	// The wrong carrier at the loader, finished by the press: lands, flagged.
 	b := &bins.Bin{BinTypeID: foreign.ID, Label: "BIN-FC-WRONG", NodeID: &sd.LineNode.ID, Status: "available"}
 	testutil.MustNoErr(t, db.CreateBin(b), "the carrier at the loader")
-	testutil.MustNoErr(t, eng.binManifest.RecordProducedBinFromTemplate(b.ID, payload, nil, "", nil),
+	testutil.MustNoErr(t, eng.binManifest.RecordProducedBinFromTemplate(b.ID, payload, nil, "", nil, nil),
 		"the press finishes the part onto it")
 	var flagged bool
 	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT undeclared_carrier_at IS NOT NULL FROM bins WHERE id=$1`, b.ID).Scan(&flagged),
@@ -698,8 +698,8 @@ func TestThresholdMonitor_AFlaggedCarrierAtTheLoaderDoesNotHoldOffTheRefill(t *t
 }
 
 // TestCountHandlers_ReturnWhileTheScanLockIsHeld: the inbound reader runs both
-// count handlers, and neither waits for the scan lock, though the refill the
-// count makes due acquires under it. The refill is real: the monitor, the
+// count handlers, a station's log page and a pile level, and neither waits for
+// the scan lock, though the refill the count makes due acquires under it. The refill is real: the monitor, the
 // loader's decision, the order and its acquire. The order is born while the
 // lock is still held, and acquired once it is let go.
 //
@@ -712,14 +712,27 @@ func TestCountHandlers_ReturnWhileTheScanLockIsHeld(t *testing.T) {
 		name  string
 		stock int // in bins, above the threshold of 100 with the pile
 		pile  int
-		count func(svc *messaging.CoreDataService, env *protocol.Envelope, part, seat string, binID, epoch int64)
+		count func(t *testing.T, db *store.DB, svc *messaging.CoreDataService, env *protocol.Envelope, part, seat string, binID int64)
 	}{
-		{"bin uop delta", 101, 0, func(svc *messaging.CoreDataService, env *protocol.Envelope, part, _ string, binID, epoch int64) {
-			net, now := int64(-5), time.Now().UTC()
-			svc.HandleBinUOPDelta(env, &protocol.BinUOPDelta{BinID: binID, PayloadCode: part, Delta: -5,
-				Reason: protocol.ReasonConsumeTick, SequenceID: 1, Epoch: epoch, Net: &net, WindowStart: now, WindowEnd: now})
+		{"log page", 101, 0, func(t *testing.T, db *store.DB, svc *messaging.CoreDataService, env *protocol.Envelope, part, seat string, binID int64) {
+			// The station on era 1, the cart landed at the seat at stamp 700,
+			// and one stroke drawing 5 parts from it.
+			in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: part,
+				Parts: 5, CartPresent: true, CartPart: part, CartPartRecorded: true}
+			body, err := json.Marshal(map[string]any{"seat": 1, "node": seat, "rule": protocol.CountRuleVersion,
+				"in": in, "out": protocol.Stroke(in), "cart": binID, "told": 700})
+			if err != nil {
+				t.Errorf("a row body: %v", err)
+				return
+			}
+			row, err := json.Marshal(protocol.LogRow{ID: 1, Kind: "draw", Body: body})
+			if err != nil {
+				t.Errorf("a row: %v", err)
+				return
+			}
+			svc.HandleLogPage(env, &protocol.LogPage{Era: 1, First: 1, Rows: []json.RawMessage{row}})
 		}},
-		{"lineside bucket level", 40, 80, func(svc *messaging.CoreDataService, env *protocol.Envelope, part, seat string, _, _ int64) {
+		{"lineside bucket level", 40, 80, func(_ *testing.T, _ *store.DB, svc *messaging.CoreDataService, env *protocol.Envelope, part, seat string, _ int64) {
 			svc.HandleLinesideBucketLevel(env, &protocol.LinesideBucketLevel{CoreNodeName: seat, PayloadCode: part,
 				State: protocol.LinesideBucketActive, Qty: 50, SequenceID: 1, WindowEnd: time.Now().UTC()})
 		}},
@@ -743,8 +756,11 @@ func TestCountHandlers_ReturnWhileTheScanLockIsHeld(t *testing.T) {
 					VALUES ($1, $2, $3, $4, $5)`, station, sd.LineNode.Name, part, string(protocol.LinesideBucketActive), c.pile)
 				testutil.MustNoErr(t, err, "pile")
 			}
-			var epoch int64
-			testutil.MustNoErr(t, db.QueryRow(`SELECT delta_epoch FROM bins WHERE id=$1`, bin.ID).Scan(&epoch), "epoch")
+			_, err = db.Exec(`INSERT INTO station_log_applied (station_uid, era, applied_id) VALUES ($1, 1, 0)`, station)
+			testutil.MustNoErr(t, err, "the station at era 1")
+			_, err = db.Exec(`INSERT INTO bin_placements (seq, bin_id, source, to_node_id, to_station_uid, to_era, to_applied)
+				VALUES (700, $1, 'arrival', $2, $3, 1, 0)`, bin.ID, sd.LineNode.ID, station)
+			testutil.MustNoErr(t, err, "the cart's landing")
 			ls := service.NewLoaderService(db, nil)
 			loader, err := ls.CreateLoader(service.LoaderCreate{Name: "COUNT-LOCK-LOADER", Role: loaders.RoleProduce,
 				InboundSource: market.Name, PulledDirectly: true})
@@ -767,7 +783,7 @@ func TestCountHandlers_ReturnWhileTheScanLockIsHeld(t *testing.T) {
 
 			returned := make(chan struct{})
 			go func() {
-				c.count(svc, env, part, sd.LineNode.Name, bin.ID, epoch)
+				c.count(t, db, svc, env, part, sd.LineNode.Name, bin.ID)
 				close(returned)
 			}()
 			refill := func() (n, acquired int) {

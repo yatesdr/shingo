@@ -13,7 +13,6 @@ import (
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
-	"shingocore/store/payloads"
 	"shingocore/store/scene"
 )
 
@@ -274,31 +273,6 @@ func TestNodeService_CreateNodeGroup(t *testing.T) {
 	}
 }
 
-func TestNodeService_AddLane(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	svc := NewNodeService(db)
-
-	grpID, err := svc.CreateNodeGroup("NGRP-ADDLANE")
-	testutil.MustNoErr(t, err, "CreateNodeGroup")
-	testdb.MarkGroup(t, db, grpID)
-	laneID, err := svc.AddLane(grpID, "NGRP-ADDLANE-L1")
-	testutil.MustNoErr(t, err, "AddLane")
-	if laneID == 0 {
-		t.Fatal("AddLane returned id=0")
-	}
-	lane, err := db.GetNode(laneID)
-	if err != nil {
-		t.Fatalf("GetNode(%d): %v", laneID, err)
-	}
-	if lane.NodeTypeCode != "LANE" {
-		t.Errorf("lane NodeTypeCode = %q, want %q", lane.NodeTypeCode, "LANE")
-	}
-	if lane.ParentID == nil || *lane.ParentID != grpID {
-		t.Errorf("lane ParentID = %v, want %d", lane.ParentID, grpID)
-	}
-}
-
 func TestNodeService_DeleteNodeGroup(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -307,51 +281,13 @@ func TestNodeService_DeleteNodeGroup(t *testing.T) {
 	grpID, err := svc.CreateNodeGroup("NGRP-DELETE")
 	testutil.MustNoErr(t, err, "CreateNodeGroup")
 	testdb.MarkGroup(t, db, grpID)
-	if _, err := svc.AddLane(grpID, "NGRP-DELETE-L1"); err != nil {
+	if _, err := db.AddLane(grpID, "NGRP-DELETE-L1"); err != nil {
 		t.Fatalf("AddLane: %v", err)
 	}
 
 	testutil.MustNoErr(t, svc.DeleteNodeGroup(grpID), "DeleteNodeGroup")
 	if _, err := db.GetNode(grpID); err == nil {
 		t.Errorf("group still exists after DeleteNodeGroup")
-	}
-}
-
-func TestNodeService_GetGroupLayout(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	svc := NewNodeService(db)
-
-	grpID, err := svc.CreateNodeGroup("NGRP-LAYOUT")
-	testutil.MustNoErr(t, err, "CreateNodeGroup")
-	testdb.MarkGroup(t, db, grpID)
-	laneID, err := svc.AddLane(grpID, "NGRP-LAYOUT-L1")
-	testutil.MustNoErr(t, err, "AddLane")
-	// Create two slots and attach to the lane via reparent. (The slot ids aren't
-	// needed afterward — this test asserts on the derived group layout below.)
-	for i := 1; i <= 2; i++ {
-		slot := &nodes.Node{Name: "NGRP-LAYOUT-S" + string(rune('0'+i)), Enabled: true}
-		if err := db.CreateNode(slot); err != nil {
-			t.Fatalf("create slot %d: %v", i, err)
-		}
-		if err := db.ReparentNode(slot.ID, &laneID, i); err != nil {
-			t.Fatalf("reparent slot %d: %v", i, err)
-		}
-	}
-
-	layout, err := svc.GetGroupLayout(grpID)
-	testutil.MustNoErr(t, err, "GetGroupLayout")
-	if layout == nil {
-		t.Fatal("GetGroupLayout returned nil layout")
-	}
-	if len(layout.Lanes) != 1 {
-		t.Fatalf("len(layout.Lanes) = %d, want 1", len(layout.Lanes))
-	}
-	if len(layout.Lanes[0].Slots) != 2 {
-		t.Errorf("len(Lanes[0].Slots) = %d, want 2", len(layout.Lanes[0].Slots))
-	}
-	if layout.Stats.Total != 2 {
-		t.Errorf("Stats.Total = %d, want 2", layout.Stats.Total)
 	}
 }
 
@@ -363,7 +299,7 @@ func TestNodeService_ListLaneSlots(t *testing.T) {
 	grpID, err := svc.CreateNodeGroup("NGRP-LISTSLOTS")
 	testutil.MustNoErr(t, err, "CreateNodeGroup")
 	testdb.MarkGroup(t, db, grpID)
-	laneID, err := svc.AddLane(grpID, "NGRP-LISTSLOTS-L1")
+	laneID, err := db.AddLane(grpID, "NGRP-LISTSLOTS-L1")
 	testutil.MustNoErr(t, err, "AddLane")
 	for i := 1; i <= 3; i++ {
 		slot := &nodes.Node{Name: "SLOT-LIST-" + string(rune('0'+i)), Enabled: true}
@@ -379,107 +315,6 @@ func TestNodeService_ListLaneSlots(t *testing.T) {
 	testutil.MustNoErr(t, err, "ListLaneSlots")
 	if len(got) != 3 {
 		t.Errorf("len(got) = %d, want 3", len(got))
-	}
-}
-
-func TestNodeService_ReorderLaneSlots(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	svc := NewNodeService(db)
-
-	grpID, err := svc.CreateNodeGroup("NGRP-REORDER")
-	testutil.MustNoErr(t, err, "CreateNodeGroup")
-	testdb.MarkGroup(t, db, grpID)
-	laneID, err := svc.AddLane(grpID, "NGRP-REORDER-L1")
-	testutil.MustNoErr(t, err, "AddLane")
-	var slotIDs []int64
-	for i := 1; i <= 3; i++ {
-		slot := &nodes.Node{Name: "SLOT-REORDER-" + string(rune('0'+i)), Enabled: true}
-		if err := db.CreateNode(slot); err != nil {
-			t.Fatalf("create slot %d: %v", i, err)
-		}
-		if err := db.ReparentNode(slot.ID, &laneID, i); err != nil {
-			t.Fatalf("reparent slot %d: %v", i, err)
-		}
-		slotIDs = append(slotIDs, slot.ID)
-	}
-
-	// Reverse the order.
-	reversed := []int64{slotIDs[2], slotIDs[1], slotIDs[0]}
-	testutil.MustNoErr(t, svc.ReorderLaneSlots(laneID, reversed), "ReorderLaneSlots")
-
-	got, err := svc.ListLaneSlots(laneID)
-	testutil.MustNoErr(t, err, "ListLaneSlots")
-	if len(got) != 3 {
-		t.Fatalf("len(got) = %d, want 3", len(got))
-	}
-	for i, want := range reversed {
-		if got[i].ID != want {
-			t.Errorf("slot[%d].ID = %d, want %d", i, got[i].ID, want)
-		}
-	}
-}
-
-func TestNodeService_SetNodePayloads(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	sd := testdb.SetupStandardData(t, db)
-	svc := NewNodeService(db)
-
-	// Create a second payload to verify replacement semantics.
-	p2 := &payloads.Payload{Code: "PART-B", Description: "Second payload"}
-	testutil.MustNoErr(t, db.CreatePayload(p2), "create p2")
-
-	testutil.MustNoErr(t, svc.SetNodePayloads(sd.StorageNode.ID, []int64{sd.Payload.ID, p2.ID}), "SetNodePayloads")
-	nodes, err := db.ListNodesForPayload(sd.Payload.ID)
-	testutil.MustNoErr(t, err, "ListNodesForPayload")
-	found := false
-	for _, n := range nodes {
-		if n.ID == sd.StorageNode.ID {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Errorf("storage node not in payload assignment list")
-	}
-
-	// Clearing with nil should wipe.
-	testutil.MustNoErr(t, svc.SetNodePayloads(sd.StorageNode.ID, nil), "SetNodePayloads(nil)")
-	nodes, _ = db.ListNodesForPayload(sd.Payload.ID)
-	for _, n := range nodes {
-		if n.ID == sd.StorageNode.ID {
-			t.Errorf("payload assignment not cleared")
-		}
-	}
-}
-
-func TestNodeService_SetNodeStations(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	svc := NewNodeService(db)
-	n := makeNode(t, db, "NODE-SETSTATIONS")
-
-	testutil.MustNoErr(t, svc.SetNodeStations(n.ID, []string{"s1", "s2"}), "SetNodeStations")
-	got, err := db.ListStationsForNode(n.ID)
-	testutil.MustNoErr(t, err, "ListStationsForNode")
-	sort.Strings(got)
-	if !equalStrings(got, []string{"s1", "s2"}) {
-		t.Errorf("stations = %v, want [s1 s2]", got)
-	}
-
-	// Replace with a different set.
-	testutil.MustNoErr(t, svc.SetNodeStations(n.ID, []string{"s9"}), "SetNodeStations (replace)")
-	got, _ = db.ListStationsForNode(n.ID)
-	if !equalStrings(got, []string{"s9"}) {
-		t.Errorf("stations after replace = %v, want [s9]", got)
-	}
-
-	// Clear with nil.
-	testutil.MustNoErr(t, svc.SetNodeStations(n.ID, nil), "SetNodeStations(nil)")
-	got, _ = db.ListStationsForNode(n.ID)
-	if len(got) != 0 {
-		t.Errorf("stations after clear = %v, want empty", got)
 	}
 }
 
@@ -813,29 +648,6 @@ func TestNodeService_SetNodeBinTypes_ReplacesAssignments(t *testing.T) {
 	}
 }
 
-func TestNodeService_ReparentNode_MovesUnderNewParent(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	svc := NewNodeService(db)
-
-	// Build a group + lane to act as the new parent.
-	grpID, err := svc.CreateNodeGroup("NGRP-REPARENT-PR3A1B")
-	testutil.MustNoErr(t, err, "CreateNodeGroup")
-	testdb.MarkGroup(t, db, grpID)
-	laneID, err := svc.AddLane(grpID, "NGRP-REPARENT-PR3A1B-L1")
-	testutil.MustNoErr(t, err, "AddLane")
-
-	slot := &nodes.Node{Name: "REPARENT-SLOT-1", Enabled: true}
-	testutil.MustNoErr(t, db.CreateNode(slot), "create slot")
-
-	testutil.MustNoErr(t, svc.ReparentNode(slot.ID, &laneID, 1), "ReparentNode")
-	got, err := db.GetNode(slot.ID)
-	testutil.MustNoErr(t, err, "GetNode")
-	if got.ParentID == nil || *got.ParentID != laneID {
-		t.Errorf("after reparent, ParentID = %v, want %d", got.ParentID, laneID)
-	}
-}
-
 // ── Scene and counts ──
 
 func TestNodeService_NodeTileStates_IncludesNodeWithBin(t *testing.T) {
@@ -960,8 +772,8 @@ func TestNodeService_SetDisplayName(t *testing.T) {
 }
 
 // TestNodeService_EveryWriteGoesThroughADoor: each node write the service makes
-// goes through a change door once, after it succeeded: a node, a group,
-// a reparent and an Edge's name through the plant-wide door, a node's stations
+// goes through a change door once, after it succeeded: a node, a group, a
+// layout save and an Edge's name through the plant-wide door, a node's stations
 // through the per-station door for the stations it had and has, a set that
 // names none on a node that had none through neither. A refused write calls
 // nothing.
@@ -985,12 +797,22 @@ func TestNodeService_EveryWriteGoesThroughADoor(t *testing.T) {
 	}{
 		{"create a node", func() error { return svc.CreateNode(n) }, plant},
 		{"update it", func() error { n.Enabled = false; return svc.UpdateNode(n) }, plant},
-		{"give it stations", func() error { return svc.SetNodeStations(n.ID, []string{"stn-door-b", "stn-door-a"}) }, []string{"stn-door-a", "stn-door-b"}},
-		{"move it to another", func() error { return svc.SetNodeStations(n.ID, []string{"stn-door-c"}) }, []string{"stn-door-a", "stn-door-b", "stn-door-c"}},
+		{"give it stations", func() error {
+			return svc.ApplyStations(n.ID, "specific", []string{"stn-door-b", "stn-door-a"})
+		}, []string{"stn-door-a", "stn-door-b"}},
+		{"move it to another", func() error { return svc.ApplyStations(n.ID, "specific", []string{"stn-door-c"}) },
+			[]string{"stn-door-a", "stn-door-b", "stn-door-c"}},
 		{"its assignments, none", func() error { return svc.ApplyAssignments(n.ID, NodeAssignments{StationMode: "all"}) }, []string{"stn-door-c"}},
-		{"none again", func() error { return svc.SetNodeStations(n.ID, nil) }, nil},
+		{"none again", func() error { return svc.ApplyStations(n.ID, "none", nil) }, nil},
 		{"a group", func() error { var err error; groupID, err = svc.CreateNodeGroup("SYN-DOOR-G"); return err }, plant},
-		{"reparent the node into the group", func() error { return svc.ReparentNode(n.ID, &groupID, 0) }, plant},
+		{"lay the node into the group", func() error {
+			was, err := db.GroupLayoutVersion(groupID)
+			if err != nil {
+				return err
+			}
+			_, err = svc.WriteGroupLayout(GroupLayoutWrite{GroupID: groupID, Was: was, Direct: []int64{n.ID}}, false)
+			return err
+		}, plant},
 		{"delete the group", func() error { return svc.DeleteNodeGroup(groupID) }, plant},
 		{"enroll an Edge", func() error { _, err := svc.EnrollEdge("SYN DOOR EDGE"); return err }, plant},
 		{"delete the node", func() error { return svc.DeleteNode(n.ID) }, plant},
@@ -1006,8 +828,8 @@ func TestNodeService_EveryWriteGoesThroughADoor(t *testing.T) {
 		}
 	}
 	before := len(calls)
-	if _, err := svc.AddLane(-1, "SYN-DOOR-L2"); err == nil {
-		t.Error("a lane was added under a group that is not there")
+	if _, err := svc.CreateNodeGroup("   "); err == nil {
+		t.Error("a group named with spaces was made")
 	}
 	if got := calls[before:]; len(got) != 0 {
 		t.Errorf("a refused write went through the doors %v, want none", got)

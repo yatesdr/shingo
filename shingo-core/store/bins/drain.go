@@ -40,7 +40,7 @@ func ListDrainableInGroup(db *sql.DB, groupNodeID int64, ticked []string) ([]*Bi
 	q := nodetree.NonKanbanDescendantsOf(1) + " " + BinJoinQuery + EmptyCarrierWhereInGroup(2, 1) + `
 	  AND (b.node_id = $1 OR b.node_id IN (SELECT id FROM plain))
 	  AND ` + helpers.CarrierStateSQL("b", "bt") + ` = ANY($3)
-	  AND (n.parent_id IS NULL OR n.depth IS NULL OR ` + helpers.ReachableSQL("n") + `)` +
+	  AND ` + liftableSQL("n") +
 		NotForeignDugArm(a.add(string(reservations.ModeDig)),
 			a.add(reservations.Anyone.OrderID), a.add(reservations.Anyone.LaneOwner)) + `
 	ORDER BY ` + accessibleEmptyTerms

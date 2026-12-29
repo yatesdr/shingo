@@ -3,14 +3,27 @@ package store
 import "shingoedge/store/processes"
 
 // ListProcessNodes returns every live process_nodes row, retired ones
-// skipped (processes.ListNodes).
+// skipped and derived seats included (processes.ListNodes).
 func (db *DB) ListProcessNodes() ([]processes.Node, error) {
 	return processes.ListNodes(db.DB)
 }
 
-// ListProcessNodesByProcess returns one process's live process_nodes rows.
+// ListProcessNodesByProcess returns one process's live process_nodes rows,
+// derived seats included.
 func (db *DB) ListProcessNodesByProcess(processID int64) ([]processes.Node, error) {
 	return processes.ListNodesByProcess(db.DB, processID)
+}
+
+// ListProcessPositions returns every live position, the derived seats left
+// out (processes.ListPositions).
+func (db *DB) ListProcessPositions() ([]processes.Node, error) {
+	return processes.ListPositions(db.DB)
+}
+
+// ListProcessPositionsByProcess returns one process's live positions, the
+// derived seats left out (processes.ListPositionsByProcess).
+func (db *DB) ListProcessPositionsByProcess(processID int64) ([]processes.Node, error) {
+	return processes.ListPositionsByProcess(db.DB, processID)
 }
 
 // ListProcessNodesByStation returns one operator_station's live
@@ -37,8 +50,8 @@ func (db *DB) GetProcessNodeByCoreNodeNameForOrder(coreNodeName, orderUUID strin
 	return processes.GetNodeByCoreNodeNameForOrder(db.DB, coreNodeName, orderUUID)
 }
 
-// ProcessNodesHoldingBin returns the process_node rows whose seat holds binID
-// as its active bin. See processes.NodesHoldingBin.
+// ProcessNodesHoldingBin returns the process_node rows whose seat holds binID,
+// open or closed. See processes.NodesHoldingBin.
 func (db *DB) ProcessNodesHoldingBin(binID int64) ([]processes.Node, error) {
 	return processes.NodesHoldingBin(db.DB, binID)
 }

@@ -5,7 +5,9 @@
 // derives everything from live state). Nothing here decides anything, so a
 // duplicate event is harmless, a dropped one costs latency until the next
 // firing, and the set can be generous without its subscribers agreeing on
-// ordering.
+// ordering. Two events on two goroutines can still ask for one order's tail at
+// once; the append lets one through per order and wait (dispatch's
+// errAppendInFlight turns the other away).
 
 package engine
 
@@ -129,8 +131,8 @@ func (e *Engine) wireLaneGateHandlers() {
 	// Vacate holds (PopVacateHeld, dispatch/vacate_hold.go): the lift is the
 	// event, narrowed to holds naming the lifted bin and to the lifter when its
 	// plan holds after its lift; terminal events re-ask every hold. Each reads
-	// the lift's own column, so a replayed pickup releases nothing, and the CAS
-	// under the append refuses a second release.
+	// the lift's own column, so a replayed pickup releases nothing; a second
+	// re-ask is refused at the append (dispatch's errAppendInFlight, the claim).
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, BinEnteredTransitEvent]) {
 		e.dispatcher.RedriveVacateOnLift(evt.Payload.BinID, evt.Payload.OrderID)
 	}, EventBinEnteredTransit)

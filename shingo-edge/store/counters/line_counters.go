@@ -155,7 +155,7 @@ func ListPolledLineCounters(db *sql.DB) ([]LineCounter, error) {
 // the counter's first tag (second false) or its second: that tag's count and
 // poll time, only while the row still reads that tag where the pass listed it.
 // Reports whether it wrote; no write, no emit.
-func UpdateLineCounterRead(db *sql.DB, id int64, plcName, tagName string, second bool, count int64, at time.Time) (bool, error) {
+func UpdateLineCounterRead(db DBTX, id int64, plcName, tagName string, second bool, count int64, at time.Time) (bool, error) {
 	q := `UPDATE line_counters SET last_count = ?, last_poll_at = ?
 		WHERE id = ? AND plc_name = ? AND tag_name = ?`
 	if second {

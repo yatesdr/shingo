@@ -14,9 +14,9 @@ import (
 
 // TestFloorWire_AnEdgesBodiesNeedNoStationCopy: a register, a heartbeat and a
 // lineside report with the station only in the envelope do all they do with a
-// copy in the body; the two replies still carry the station_id a v0.19.0 Edge
-// logs. Raw JSON, as TestFloorWire_* on the Edge: green at v0.19.0 itself, so
-// a v0.19.0 Core takes the bodies of an Edge that dropped the copies.
+// copy in the body, each answered. Raw JSON, as TestFloorWire_* on the Edge:
+// green at v0.19.0 itself, so a v0.19.0 Core takes the bodies of an Edge that
+// dropped the copies.
 func TestFloorWire_AnEdgesBodiesNeedNoStationCopy(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -39,7 +39,6 @@ func TestFloorWire_AnEdgesBodiesNeedNoStationCopy(t *testing.T) {
 		t.Fatalf("no such reply in %v", resp.trace())
 		return nil
 	}
-	quoted := `"` + st + `"`
 
 	var reg protocol.EdgeRegister
 	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"hostname":"syn-edge","version":"v0.19.0","schema_version":59}`), &reg), "decode the register")
@@ -49,19 +48,13 @@ func TestFloorWire_AnEdgesBodiesNeedNoStationCopy(t *testing.T) {
 	if schema != 59 {
 		t.Errorf("schema_version = %d, want the register's 59", schema)
 	}
-	registered := replyKeys(func(p any) bool { _, ok := p.(*protocol.EdgeRegistered); return ok })
-	if got := string(registered["station_id"]); got != quoted {
-		t.Errorf("edge.registered station_id = %s, want %s", got, quoted)
-	}
+	replyKeys(func(p any) bool { _, ok := p.(*protocol.EdgeRegistered); return ok })
 
 	resp.events = nil
 	var hb protocol.EdgeHeartbeat
 	testutil.MustNoErr(t, json.Unmarshal([]byte(`{"feeds":{"bins":""},"owned":{"claims":"stale"}}`), &hb), "decode the heartbeat")
 	svc.HandleEdgeHeartbeat(feedsPinEnv(st), &hb)
 	ack := replyKeys(func(p any) bool { _, ok := p.(*protocol.EdgeHeartbeatAck); return ok })
-	if got := string(ack["station_id"]); got != quoted {
-		t.Errorf("ack station_id = %s, want %s", got, quoted)
-	}
 	var owned map[string]protocol.OwnedAnswer
 	testutil.MustNoErr(t, json.Unmarshal(ack["owned"], &owned), "decode the ack owned map")
 	if _, ok := owned[protocol.OwnedClaims]; !ok || string(ack["asks"]) != `["bin.count"]` {

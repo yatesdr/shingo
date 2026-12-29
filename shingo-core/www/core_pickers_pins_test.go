@@ -23,6 +23,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/dispatch/binresolver"
 	"shingocore/domain"
 	"shingocore/service"
 )
@@ -136,6 +137,38 @@ func TestCorePickerPins(t *testing.T) {
 	}
 	if stderr.Len() > 0 {
 		t.Logf("harness stderr:\n%s", stderr.String())
+	}
+}
+
+// TestCorePickerPins_LoadOfZeroIsTheLoadRefusal holds the Bins page's own
+// refusal of a typed 0 (bins.js loadPayload), as bins-page.txt pins the page
+// running it, to shared/testdata/load-refusals.json's load_of_zero, the one
+// spelling every copy of the sentence is held to. No node is needed: it reads
+// the golden TestCorePickerPins holds to the page.
+func TestCorePickerPins_LoadOfZeroIsTheLoadRefusal(t *testing.T) {
+	t.Parallel()
+	const file = "shared/testdata/load-refusals.json"
+	raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(file)))
+	testutil.MustNoErr(t, err, "read "+file)
+	var f struct {
+		LoadOfZero string `json:"load_of_zero"`
+	}
+	testutil.MustNoErr(t, json.Unmarshal(raw, &f), "parse "+file)
+	if f.LoadOfZero == "" {
+		t.Fatalf("%s has no load_of_zero: nothing was checked", file)
+	}
+	golden := filepath.Join("testdata", "core-pickers", "bins-page.txt")
+	page, err := os.ReadFile(golden)
+	testutil.MustNoErr(t, err, "read "+golden)
+	const act = "-- Load PART-A, count 0\n"
+	_, said, ok := strings.Cut(string(page), act)
+	if !ok {
+		t.Fatalf("%s has no %q case: nothing was checked; name the case that types a 0 here", golden, strings.TrimSpace(act))
+	}
+	said, _, _ = strings.Cut(said, "\n-- ")
+	if want := "  (no request)\n  toast warning: " + f.LoadOfZero; strings.TrimRight(said, "\n") != want {
+		t.Errorf("%s: a typed 0 on the Bins page shows\n%s\nwant\n%s\nchange bins.js loadPayload's sentence or %s's load_of_zero, and the copies its about names",
+			golden, said, want, file)
 	}
 }
 
@@ -291,6 +324,27 @@ func corePickerTake(rec *httptest.ResponseRecorder, from string) corePickerAnswe
 	return corePickerAnswer{Status: rec.Code, ContentType: rec.Header().Get("Content-Type"), Body: rec.Body.String(), From: from}
 }
 
+// layoutRefusing is an orchestration whose layout save refuses as told.
+type layoutRefusing struct {
+	EngineOrchestration
+	refusal *service.LayoutRefusal
+}
+
+func (o layoutRefusing) WriteGroupLayout(service.GroupLayoutWrite, bool) (*service.LayoutSaved, error) {
+	return nil, o.refusal
+}
+
+// layoutSaving is an orchestration whose layout save writes and answers as
+// told.
+type layoutSaving struct {
+	EngineOrchestration
+	saved *service.LayoutSaved
+}
+
+func (o layoutSaving) WriteGroupLayout(service.GroupLayoutWrite, bool) (*service.LayoutSaved, error) {
+	return o.saved, nil
+}
+
 // corePickerRefusals collects the refusals the pages are fed. A handler that
 // refuses before it reads anything is called as it is, on a zero Handlers; the
 // rest come from the writer the handler calls (jsonError, kanbanRefused,
@@ -310,9 +364,7 @@ func corePickerRefusals(t *testing.T) map[string]corePickerAnswer {
 		"loader.set-payload.400":  corePickerTake(post(h.apiSetLoaderPayload, "/api/loader/set-payload", `{}`), "apiSetLoaderPayload, a missing id"),
 		"orders.spot.400":         corePickerTake(post(h.apiManualOrderSubmit, "/api/orders/spot", `{"order_type":"staged"}`), "apiManualOrderSubmit, staged with no source"),
 		"robots.move.400":         corePickerTake(post(h.apiRobotMoveTo, "/api/robots/move", `{}`), "apiRobotMoveTo, no destination"),
-		"nodes.reparent.400":      corePickerTake(post(h.apiReparentNode, "/api/nodes/reparent", `{}`), "apiReparentNode, no node_id"),
-		"kanban.sources.400":      corePickerTake(post(h.apiKanbanSourcesSet, "/api/nodes/kanban/sources", `{}`), "apiKanbanSourcesSet, no group"),
-		"kanban.settings.400":     corePickerTake(post(h.apiKanbanSettingsSet, "/api/nodes/kanban/settings", `{}`), "apiKanbanSettingsSet, no group"),
+		"kanban.save.400":         corePickerTake(post(h.apiKanbanSave, "/api/nodes/kanban/save", `{}`), "apiKanbanSave, no group or was_supports"),
 		"test-orders.submit.400":  corePickerTake(post(h.apiTestOrderSubmit, "/api/test-orders/submit", `{"order_type":"move"}`), "apiTestOrderSubmit, no payload"),
 		"test-orders.complex.400": corePickerTake(post(h.apiKafkaComplexOrderSubmit, "/api/test-orders/submit/complex", `{}`), "apiKafkaComplexOrderSubmit, no location"),
 		"test-orders.release.400": corePickerTake(post(h.apiTestOrderRelease, "/api/test-orders/release", `{}`), "apiTestOrderRelease, no order"),
@@ -342,15 +394,54 @@ func corePickerRefusals(t *testing.T) map[string]corePickerAnswer {
 	rec = httptest.NewRecorder()
 	h.kanbanHeld(rec, service.KanbanGuard{Blocked: "2 carriers are standing in GRP-A", Drain: []string{"order 41 to LINE-1"}})
 	out["kanban.409.needs_force"] = corePickerTake(rec, "kanbanHeld (the holds-bins guard)")
+	rec = httptest.NewRecorder()
+	h.kanbanSaved(rec, service.ErrKanbanChanged)
+	out["kanban.save.409"] = corePickerTake(rec, "kanbanSaved (was_supports is not what is stored)")
 
-	// The reparent guard writes its 409 inline (apiReparentNode, the
-	// order_ids answer); this is that shape, field for field.
-	reparent := corePickerJSON(t, map[string]any{
-		"error":     fmt.Sprintf("cannot reparent: %d active order(s) reference group %q as source", 1, "GRP-A"),
-		"order_ids": []int64{41},
-	})
-	out["nodes.reparent.409"] = corePickerAnswer{Status: http.StatusConflict, ContentType: "application/json",
-		Body: string(reparent) + "\n", From: "apiReparentNode's inline 409 (built here in its shape)"}
+	// The layout door writes its refusal itself (apiWriteGroupLayout), from
+	// the service's LayoutRefusal: answered here by a stand-in orchestration.
+	layout := func(refusal *service.LayoutRefusal) *httptest.ResponseRecorder {
+		lh := &Handlers{orchestration: layoutRefusing{refusal: refusal}}
+		return post(lh.apiWriteGroupLayout, "/api/nodegroup/layout", `{"group_id":12,"was":"v1"}`)
+	}
+	out["layout.400"] = corePickerTake(post(h.apiWriteGroupLayout, "/api/nodegroup/layout", `{}`), "apiWriteGroupLayout, no group")
+	out["layout.400.spot"] = corePickerTake(layout(&service.LayoutRefusal{Says: "P-IN is lane LAN-01's way in", Invalid: true}),
+		"apiWriteGroupLayout, a layout the rules refuse: here its waiting spot")
+	out["layout.409.changed"] = corePickerTake(layout(&service.LayoutRefusal{Says: "Changed since you opened it.", Changed: true}),
+		"apiWriteGroupLayout, was is not the stored version")
+	out["layout.409.bound"] = corePickerTake(layout(&service.LayoutRefusal{
+		Says: "Order 41 at SPOT-2: let them finish or cancel them, then move the slot.", OrderIDs: []int64{41}}),
+		"apiWriteGroupLayout, an order bound to what moves")
+	held := service.KanbanGuard{Blocked: "Lane LAN-01 is a source of kanban KAN-A: removing it drops that source.",
+		Kanbans: []string{"KAN-A"}}
+	out["layout.409.needs_force"] = corePickerTake(layout(&service.LayoutRefusal{Says: held.Blocked, Held: &held}),
+		"apiWriteGroupLayout, a lane it removes that a kanban names as a source (kanbanHeld)")
+	// A save that wrote, with the line naming an order its check did not see
+	// (LayoutSaved.IssuedWhileSaving): not a refusal, but the one save answer
+	// that carries words for the page.
+	saving := func(saved *service.LayoutSaved) *httptest.ResponseRecorder {
+		lh := &Handlers{orchestration: layoutSaving{saved: saved}}
+		return post(lh.apiWriteGroupLayout, "/api/nodegroup/layout", `{"group_id":12,"was":"v1"}`)
+	}
+	out["layout.200.issued"] = corePickerTake(saving(&service.LayoutSaved{Version: "v2",
+		Issued: []service.BoundOrder{{ID: 41, Slot: "SPOT-2"}}}),
+		"apiWriteGroupLayout, saved; an order bound to what moved was issued while it saved")
+	out["layout.200.issued.many"] = corePickerTake(saving(&service.LayoutSaved{Version: "v2",
+		Issued: []service.BoundOrder{{ID: 41, Slot: "SPOT-2"}, {ID: 42, Slot: "SPOT-3"}}}),
+		"apiWriteGroupLayout, saved; two orders, at two slots")
+	out["layout.200.unchecked"] = corePickerTake(saving(&service.LayoutSaved{Version: "v2",
+		Unchecked: errors.New("the store's error")}),
+		"apiWriteGroupLayout, saved; the read after the commit failed (the error goes to the log)")
+	// The group settings save that wrote some parts and failed one: its
+	// clause for the retrieve setting, as writeGroupSettings words it.
+	rec = httptest.NewRecorder()
+	h.jsonError(rec, notSavedSentence([]string{notSavedClause("the "+settingLabels[binresolver.PropRetrieveAlgorithm]+" setting", "GRP-A", "was")}),
+		http.StatusInternalServerError)
+	out["nodegroup.settings.500.partway"] = corePickerTake(rec, "apiNodeGroupSettings, a part whose write failed (writeGroupSettings, notSavedSentence)")
+	rec = httptest.NewRecorder()
+	h.deleteAsked(rec, "GRP-A", held, []int64{41})
+	out["nodegroup.delete.409.needs_force"] = corePickerTake(rec,
+		"apiDeleteNodeGroup, a lane a kanban names as a source and an order waiting to take from the group (deleteAsked)")
 
 	// Create bin is a form post: http.Error text, read by the browser, not
 	// by a script.
@@ -369,7 +460,7 @@ func corePickerRefusals(t *testing.T) map[string]corePickerAnswer {
 
 func corePickerRefusalGolden(r map[string]corePickerAnswer) string {
 	var b strings.Builder
-	b.WriteString("# What the handlers behind the Core pickers write when they refuse.\n")
+	b.WriteString("# What the handlers behind the Core pickers write when they refuse, and the layout\n# save's answer when it carries a line for the page.\n")
 	b.WriteString("# Read from the handlers (zero Handlers, before any store read) or the writers\n")
 	b.WriteString("# they call; the harness feeds these to the pages' fetch.\n\n")
 	keys := make([]string, 0, len(r))

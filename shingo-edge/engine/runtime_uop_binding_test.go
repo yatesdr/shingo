@@ -235,7 +235,7 @@ func TestRuntimeBinding_PLCTicksWithNoBinAreLoggedTheNextBinStartsFresh(t *testi
 		}})
 	}
 	rt, _ := db.GetProcessNodeRuntime(nodeID)
-	if s := readSeat55(t, eng, processID, nodeID); rt.PendingUOPDelta != 0 || s.logged != 3 {
+	if s := seatDrawn(t, eng, nodeID); rt.PendingUOPDelta != 0 || s.logged != 3 {
 		t.Fatalf("hold %d, logged %d; want no hold, 3 logged (the gap's strokes, durable in the ledger)", rt.PendingUOPDelta, s.logged)
 	}
 	if rt.RemainingUOPCached != 0 {

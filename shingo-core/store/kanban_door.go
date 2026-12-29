@@ -6,6 +6,7 @@ import (
 	"shingo/protocol"
 	"shingocore/store/bins"
 	"shingocore/store/internal/helpers"
+	"shingocore/store/internal/nodetree"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -31,13 +32,16 @@ const (
 
 // kanbanDoorSQL answers no rows at all unless the source is of the kanban's loop and the
 // kanban declares a level. A cart of its loop is one lifted from a window of a live unloader
-// whose outbound is the kanban, one of its supports, or one of its slots (a cancelled leg
-// returns from a slot). Anything else is a stranger's and keeps the cap. $1 kanban, $2 type,
-// $3 the source's name, $4 the asking order (0: none yet), $5 the kanban kind. The asks'
-// episode key is protocol.KanbanEpisodeKey spelled in SQL, per group of the door;
+// whose outbound is the kanban, one of its supports, or one of its slots, a lane's included
+// (a cancelled leg returns from a slot). Anything else is a stranger's and keeps the cap. A
+// group's slots, and the free ones a line counts, are nodetree.SlotsBelow's. $1 kanban, $2
+// type, $3 the source's name, $4 the asking order (0: none yet), $5 the kanban kind. The
+// asks' episode key is protocol.KanbanEpisodeKey spelled in SQL, per group of the door;
 // TestKanbanDoor_AgreesWithTheKeepersCounts holds the two together.
+// PIN: TestKanbanLane_ACartFromALaneSlot, TestKanbanLane_TheDoorsFreeSlots
 var kanbanDoorSQL = `
-WITH RECURSIVE door AS (
+WITH RECURSIVE ` + nodetree.SlotsBelow("own_slot", "SELECT $1::bigint") + `,
+door AS (
 	SELECT $1::bigint AS node_id, ` + fmt.Sprint(doorRoleKanban) + ` AS role, 0 AS rank
 	 WHERE EXISTS (SELECT 1 FROM kanban_levels kl WHERE kl.kanban_node_id = $1)
 	   AND (EXISTS (SELECT 1 FROM bin_loaders ul
@@ -48,7 +52,7 @@ WITH RECURSIVE door AS (
 	                  AND ug.id = $1 AND uw.name = $3)
 	        OR EXISTS (SELECT 1 FROM kanban_supports ks JOIN nodes kp ON kp.id = ks.process_node_id
 	                    WHERE ks.kanban_node_id = $1 AND kp.name = $3)
-	        OR EXISTS (SELECT 1 FROM nodes ko WHERE ko.parent_id = $1 AND ko.name = $3))
+	        OR EXISTS (SELECT 1 FROM own_slot os JOIN nodes ko ON ko.id = os.id WHERE ko.name = $3))
 ),
 door_all AS (
 	SELECT node_id, role, rank FROM door
@@ -66,12 +70,12 @@ kanban_tree(kanban, id) AS (
 ),
 door_residents AS (` + bins.KanbanResidentsOfTypeSQL("$2") + `),
 door_coming AS (` + orders.KanbanComingOfTypeSQL("$2", "$4", "$5") + `),
-` + bins.EffectiveTypesCTE("door_types", "n.parent_id IN (SELECT node_id FROM door_all)") + `,
+` + nodetree.SlotsBelow("door_slot", "SELECT DISTINCT node_id FROM door_all") + `,
+` + bins.EffectiveTypesCTE("door_types", "n.id IN (SELECT id FROM door_slot)") + `,
 door_free AS (
-	SELECT c.parent_id AS node_id, COUNT(*) AS free
-	  FROM nodes c
-	 WHERE c.parent_id IN (SELECT node_id FROM door_all)
-	   AND c.enabled AND NOT c.is_synthetic AND c.claimed_by IS NULL
+	SELECT ds.root AS node_id, COUNT(*) AS free
+	  FROM door_slot ds JOIN nodes c ON c.id = ds.id
+	 WHERE c.enabled AND c.claimed_by IS NULL
 	   AND NOT EXISTS (SELECT 1 FROM bins fb WHERE fb.node_id = c.id)
 	   AND NOT EXISTS (SELECT 1 FROM orders fo WHERE fo.delivery_node = c.name AND fo.id <> $4
 	                    AND fo.status NOT IN (` + protocol.TerminalStatusSQLList() + `))
@@ -79,7 +83,7 @@ door_free AS (
 	   AND (NOT EXISTS (SELECT 1 FROM door_types ft WHERE ft.child = c.id)
 	        OR EXISTS (SELECT 1 FROM door_types ft JOIN node_bin_types fbt ON fbt.node_id = ft.at
 	                    WHERE ft.child = c.id AND fbt.bin_type_id = $2))
-	 GROUP BY c.parent_id
+	 GROUP BY ds.root
 ),
 door_asked AS (
 	SELECT a.node_id, COUNT(o.id) FILTER (WHERE o.status NOT IN (` + protocol.TerminalStatusSQLList() + `)

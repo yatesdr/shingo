@@ -65,37 +65,21 @@ func (m MustArrive) OutboxKey() string {
 }
 
 var mustArrive = []MustArrive{
-	// The sequenced inventory counts are increments nothing else resupplies,
-	// not snapshots a successor repeats: a dropped one is a permanently wrong
-	// count. A late one is not always harmless (Core skips a delta behind a
-	// higher seq of its scope with no ledger row, and audits one from a
-	// superseded epoch), but expiring them loses more: a dropped delta leaves
-	// no record at all.
-	// PIN: TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry
-	{
-		Name: SubjectBinUOPDelta, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
-		Lost: "parts counted that Core never hears of: a permanently wrong count, with no record of it",
-		Late: "Core dedups on the scope's high-water sequence; a delta from an ended generation goes to the discrepancy audit, not the count",
-	},
 	// The lineside bucket level is a snapshot, but of one row, and its successor
 	// comes only when the pile next changes, which for a stranded row is never.
+	// PIN: TestNewDataEnvelope_DeltaSubjectsCarryNoExpiry
 	{
 		Name: SubjectLinesideBucketLevel, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "Core's mirror of the pile is wrong until the pile next changes, which for a stranded pile is never",
 		Late: "Core applies a level only above the row's high-water sequence",
 	},
-	// Shipped direct by a cursor over counter_snapshots, not through the
-	// outbox, so it has no outbox row to exempt.
+	// Shipped direct from the Edge's log table with no outbox row, so there is
+	// no dead letter to exempt. Expiry would gain nothing: a stale page writes
+	// nothing anyway, and on a skewed Edge clock every page could expire.
 	{
-		Name: SubjectProductionTicks, Sender: SentByEdge, NeverExpires: true,
-		Lost: "a fake stop in the cell's MTBF and lost time",
-		Late: "Core keys each tick on (cell, edge snapshot id, recorded at), so a late or repeated copy is a no-op",
-	},
-	// A dropped hold's row is the only record that those parts left the count.
-	{
-		Name: SubjectHoldDropped, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
-		Lost: "parts that left the count with no row anywhere saying so",
-		Late: "Core keys the row on the envelope id, so a late copy writes it late and a redelivered one writes nothing",
+		Name: SubjectLogPage, Sender: SentByEdge, NeverExpires: true,
+		Lost: "the rows behind it arrive late: Core refuses every later page until the Edge, told the applied row on the heartbeat ack, sends again from it",
+		Late: "Core applies a page only from its applied row plus one, skipping the rows it already holds, and keys each row on (station, era, id), so a late or repeated page writes no row twice",
 	},
 	// Core's count announcements to the Edge. One dropped after an outage
 	// longer than TypeData's 5 minutes leaves the station holding a carrier
@@ -104,14 +88,14 @@ var mustArrive = []MustArrive{
 	// store's epochAssignOnBind moves a bound carrier's stamp forward, and a
 	// bind into an empty slot refuses the carrier that last left it at an older
 	// stamp (BindEmptySlotUnlessDeparted). A late UOPAdjustment's count is safe
-	// when fenced, as every count this Core states is (the station rebases it
-	// on its own stream: Engine.fencedCount); an older Core's unfenced copy
-	// writes its count as sent over the ticks counted since.
+	// when it names its row of the station's log, as this Core's copy to that
+	// station does (the Edge rebases it by its seat's rows since:
+	// Engine.countAtRow); one naming none is written as stated.
 	// PIN: TestLateAnnouncementReachesTheEdge
 	{
 		Name: SubjectUOPAdjustment, Sender: SentByCore, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "a reset's number never reaches the station, and a person's count is never recovered on it",
-		Late: "a count Core states is fenced per addressed station and rebased on its stream; a Released clears only a seat still bound to its bin by a landing the move ended (PlacedSeq)",
+		Late: "a count Core states names its row of the station's log and is rebased by the seat's rows since; one naming none is written as stated; a Released clears only a seat still bound to its bin by a landing the move ended (PlacedSeq)",
 	},
 	{
 		Name: SubjectBinEpochRefresh, Sender: SentByCore, NeverExpires: true, NeverDeadLetters: true,
@@ -125,8 +109,9 @@ var mustArrive = []MustArrive{
 	// flush and line-cleared advance are idempotent; the deferred supply goes
 	// if it was never released past a wait and Core still takes it; the re-pull
 	// asks Core's occupancy first; Order B's intent is taken once; the clear is
-	// gated on the bin still bound at the slot. A late copy can still hurt the
-	// same bin brought back to the same slot (a carryover) before it lands.
+	// gated on the bin bound at the slot at a stamp not newer than the lift's
+	// (BinPickedUp.PlacedSeq), so a late copy spares the bin brought back (a
+	// carryover), but not from an older Core, which sends no stamp.
 	// PIN: TestNewDataEnvelope_BinPickedUpCarriesNoExpiry
 	{
 		Name: SubjectBinPickedUp, Sender: SentByCore, NeverExpires: true, NeverDeadLetters: true,
@@ -136,8 +121,10 @@ var mustArrive = []MustArrive{
 	// The drop of a bin: the door that binds a carrier Core placed. The seat
 	// keeps the placement stamp of the landing it last bound (placed_seq), and
 	// the bind's WHERE refuses one not newer, so a redelivered or overtaken
-	// landing binds nothing; the same bin at an equal or newer generation
-	// keeps its count.
+	// landing binds nothing; a landing of the bin the seat holds takes Core's
+	// count only when its placement stamp is above the seat's told stamp and
+	// its load is not older than the seat's, else the seat keeps its own
+	// (shingo-edge processes.takesCoresCount).
 	{
 		Name: SubjectBinLanded, Sender: SentByCore, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "a seat left empty while a carrier stands on it, and every tick there held",
@@ -148,6 +135,14 @@ var mustArrive = []MustArrive{
 		Name: SubjectEdgeAnswer, Sender: SentByCoreReply, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "the asking Edge's table and seat stay wrong until something else heals them",
 		Late: "an answer is a fact already true at Core",
+	},
+	// Core's corrections of a station's seats (log_correction.go). Core's
+	// sender marks one sent in the transaction that writes its outbox row
+	// (shingocore stationlog.SendCorrections), and sends it once.
+	{
+		Name: SubjectLogCorrection, Sender: SentByCore, NeverExpires: true, NeverDeadLetters: true,
+		Lost: "the station keeps a count or a cart Core corrected, and nothing sends the correction again",
+		Late: "the station keeps each correction it took as a row of its log, so a copy writes nothing; a count applies as of its row, re-applying the station's own rows after it, and one older than a count the seat took since applies nothing",
 	},
 	// The demand episodes the Edge owns, as whole state (SubjectDemandOrigin).
 	// Sent once per change on the outbox; the Edge re-sends one the outbox

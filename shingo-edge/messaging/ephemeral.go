@@ -57,7 +57,7 @@ func newEphemeralReader(brokers []string, topic string) *kafkago.Reader {
 // Only the run's sender drives it, never a publisher: kafka-go looks up the
 // topic's partitions inside WriteMessages, which against a broker that does
 // not answer holds its caller for the transport's timeout. RequiredAcks is set
-// because its zero value is RequireNone (client.go's writer says why that
+// because its zero value is RequireNone (newDurableWriter says why that
 // matters).
 func newEphemeralWriter(brokers []string) *kafkago.Writer {
 	return &kafkago.Writer{

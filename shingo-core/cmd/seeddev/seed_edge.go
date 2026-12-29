@@ -155,12 +155,23 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 	}
 
 	// process_nodes: one per distinct (process, core_node) drawn from claims,
-	// the claimed node and the positions paired with it. A press-index back
+	// the claimed node and the position paired with it. A press-index back
 	// slot has no claim of its own, but it is a position of the cell, as at a
 	// plant: a recipe names it, and a preset may name only positions and
 	// routing-set members. It takes the claim's station.
 	pnIDByNode := make(map[string]int64) // core_node → process_node id (for runtime seeding)
 	seenPN := make(map[string]bool)
+	// A process with UnseededPairedNodes gets no row for a paired position no
+	// claim names as its own node.
+	unseeded := map[string]bool{}
+	claimedNode := map[string]bool{}  // "process|core_node" a claim names as its own
+	leftUnseeded := map[string]bool{} // "process|core_node" logged as left unmade
+	for _, pr := range p.Processes {
+		unseeded[pr.Name] = pr.UnseededPairedNodes
+	}
+	for _, c := range p.Claims {
+		claimedNode[styleProc[c.Style]+"|"+c.CoreNode] = true
+	}
 	for _, c := range p.Claims {
 		proc := styleProc[c.Style]
 		pid, ok := procIDs[proc]
@@ -173,8 +184,8 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 		} else if sid, ok := procStation[proc]; ok {
 			opStation = sql.NullInt64{Int64: sid, Valid: true}
 		}
-		// One node at a time, by its field: the claimed node, then the two
-		// positions paired with it.
+		// One node at a time, by its field: the claimed node, then the
+		// position paired with it.
 		addNode := func(node string) error {
 			key := proc + "|" + node
 			if node == "" || seenPN[key] {
@@ -193,6 +204,13 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 		}
 		if err := addNode(c.CoreNode); err != nil {
 			return err
+		}
+		if unseeded[proc] && c.PairedCoreNode != "" && !claimedNode[proc+"|"+c.PairedCoreNode] {
+			if key := proc + "|" + c.PairedCoreNode; !leftUnseeded[key] {
+				leftUnseeded[key] = true
+				log.Printf("edge: %s: no process_nodes row for paired position %s (unseeded_paired_nodes)", proc, c.PairedCoreNode)
+			}
+			continue
 		}
 		if err := addNode(c.PairedCoreNode); err != nil {
 			return err

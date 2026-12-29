@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,9 +16,11 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol/clock"
+	"shingoedge/backup"
 	"shingoedge/config"
 	"shingoedge/plc"
 	"shingoedge/plc/simwarlink"
+	"shingoedge/simrig"
 )
 
 // TestSimOverrun_RouteSetsListsAndClears pins POST/GET /api/sim/overrun over
@@ -278,5 +282,152 @@ func TestSimPauseLoading_RoutePausesAndResumesTheLine(t *testing.T) {
 	}
 	if code, _ := call(http.MethodPost, post, `{"plc_name":"WELD-6","tag_name":"NO_SUCH_COUNTER","paused":true}`); code != http.StatusBadGateway {
 		t.Errorf("a tag no process counts on = %d; want 502 (refused by the fake)", code)
+	}
+}
+
+// TestSimUnreadable_RouteMakesATagUnreadableAndReadable pins POST
+// /api/sim/unreadable over the fake WarLink: on, the named tag reads with an
+// error while its line counts on; off, it reads again. A malformed body (400)
+// and a tag the PLC does not publish (502, refused by the fake) are refused.
+func TestSimUnreadable_RouteMakesATagUnreadableAndReadable(t *testing.T) {
+	t.Parallel()
+	h, r := newTestHandlers(t)
+	cfg := config.SimConfig{Enabled: true, Processes: []config.SimProcessConfig{
+		{PLCName: "WELD-6", TagName: "WELD-6_COUNTER", TickInterval: time.Second},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fake := simwarlink.NewFakeClient(ctx, cfg, clock.NewManual(time.Unix(0, 0)))
+	mgr := plc.NewManager(nil, config.Defaults().WarLink, config.Defaults().PollRate, config.Defaults().Counter.JumpThreshold, nil, fake)
+	mgr.SetTagValueForTest("WELD-6", "WELD-6_COUNTER", int64(0))
+	h.engine.(*stubEngine).plcMgr = mgr
+	r.Route("/api", func(r chi.Router) { h.registerSimRoutes(r) })
+
+	call := func(body string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/sim/unreadable", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	readable := func() bool {
+		_, err := fake.ReadTagValue(ctx, "WELD-6", "WELD-6_COUNTER")
+		return err == nil
+	}
+
+	if code, body := call(`{"plc_name":"WELD-6","tag_name":"WELD-6_COUNTER","on":true}`); code != http.StatusOK {
+		t.Fatalf("on = %d %s", code, body)
+	}
+	if readable() {
+		t.Fatal("the counter reads after the route made it unreadable")
+	}
+	if code, body := call(`{"plc_name":"WELD-6","tag_name":"WELD-6_COUNTER","on":false}`); code != http.StatusOK {
+		t.Fatalf("off = %d %s", code, body)
+	}
+	if !readable() {
+		t.Error("the counter does not read after the route made it readable")
+	}
+	for _, bad := range []string{
+		`{"plc_name":"WELD-6","tag_name":"WELD-6_COUNTER"}`,
+		`{"tag_name":"WELD-6_COUNTER","on":true}`,
+		`{"plc_name":"WELD-6","on":true}`,
+		`not json`,
+	} {
+		if code, _ := call(bad); code != http.StatusBadRequest {
+			t.Errorf("body %s = %d; want 400", bad, code)
+		}
+	}
+	if code, _ := call(`{"plc_name":"WELD-6","tag_name":"NO_SUCH_TAG","on":true}`); code != http.StatusBadGateway {
+		t.Errorf("a tag the PLC does not publish = %d; want 502 (refused by the fake)", code)
+	}
+}
+
+// TestSimRig_RouteArmsListsAndDisarms pins /api/sim/rig over simrig.Default: a
+// POST arms a rig (a delay given as a Go duration), the GET lists it unfired,
+// a spec that cannot fire as named is refused, and the DELETE answers the rigs
+// as they stood and leaves none.
+// serial: simrig.Default, the process's one rig
+func TestSimRig_RouteArmsListsAndDisarms(t *testing.T) {
+	h, r := newTestHandlers(t)
+	r.Route("/api", func(r chi.Router) { h.registerSimRoutes(r) })
+	t.Cleanup(func() { simrig.Default.Disarm() })
+
+	call := func(method, body string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/sim/rig", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	if code, body := call(http.MethodPost, `{"action":"delay","kind":"transit.bin_picked_up","node":"N1","delay":"2s"}`); code != http.StatusOK {
+		t.Fatalf("arm = %d %s", code, body)
+	}
+	for _, bad := range []string{
+		`{"action":"delay","kind":"transit.bin_picked_up"}`,
+		`{"action":"drop","kind":"transit.bin_landed","delay":"soon"}`,
+		`{"action":"kill"}`,
+		`not json`,
+	} {
+		if code, body := call(http.MethodPost, bad); code != http.StatusBadRequest {
+			t.Errorf("arm %s = %d %s; want 400", bad, code, body)
+		}
+	}
+	var listed struct {
+		Rigs []simrig.Status `json:"rigs"`
+	}
+	code, body := call(http.MethodGet, "")
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &listed) != nil {
+		t.Fatalf("GET = %d %s", code, body)
+	}
+	if len(listed.Rigs) != 1 || listed.Rigs[0].Spec.Node != "N1" || listed.Rigs[0].DelayMS != 2000 || listed.Rigs[0].Fired != 0 {
+		t.Fatalf("listed %+v; want the one delay rig at N1, 2000 ms, unfired", listed.Rigs)
+	}
+	code, body = call(http.MethodDelete, "")
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &listed) != nil || len(listed.Rigs) != 1 {
+		t.Fatalf("DELETE = %d %s; want the one rig as it stood", code, body)
+	}
+	if n := len(simrig.Default.Status()); n != 0 {
+		t.Fatalf("%d rigs armed after DELETE", n)
+	}
+}
+
+// TestSimRig_EdgeBackupRouteTakesAndStagesANamedBackup pins
+// /api/sim/rig/edge-backup and /edge-restore over the Edge's own backup
+// service on the sim's directory storage: a name is backed up and staged for
+// the next boot, a name never taken is refused, and a body with no name is
+// refused.
+func TestSimRig_EdgeBackupRouteTakesAndStagesANamedBackup(t *testing.T) {
+	t.Parallel()
+	h, r := newTestHandlers(t)
+	eng := h.engine.(*stubEngine)
+	// The config file a backup carries, at the path the service reads.
+	if err := os.WriteFile(eng.cfgPath, []byte("station_uid: "+eng.cfg.StationID()+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.backup = backup.NewService(eng.db, eng.cfg, eng.cfgPath, "test", t.Logf)
+	h.backup.UseDirStorage(filepath.Join(t.TempDir(), "sim-backups"))
+	r.Route("/api", func(r chi.Router) { h.registerSimRoutes(r) })
+	call := func(path, body string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec.Code, rec.Body.String()
+	}
+	code, body := call("/api/sim/rig/edge-backup", `{"name":"quiet"}`)
+	if code != http.StatusOK || !strings.Contains(body, `"key":"`+h.backup.SimBackupKey("quiet")+`"`) {
+		t.Fatalf("backup = %d %s; want the key of quiet", code, body)
+	}
+	if code, body := call("/api/sim/rig/edge-restore", `{"name":"quiet"}`); code != http.StatusOK {
+		t.Fatalf("restore = %d %s", code, body)
+	}
+	if marker, err := backup.PendingRestore(eng.cfgPath); err != nil || marker == nil || marker.Key != h.backup.SimBackupKey("quiet") {
+		t.Fatalf("staged %+v, err %v; want quiet staged for the next boot", marker, err)
+	}
+	if code, body := call("/api/sim/rig/edge-restore", `{"name":"never-taken"}`); code != http.StatusBadRequest {
+		t.Errorf("restore of a name never taken = %d %s; want 400", code, body)
+	}
+	if code, body := call("/api/sim/rig/edge-backup", `{}`); code != http.StatusBadRequest {
+		t.Errorf("backup with no name = %d %s; want 400", code, body)
 	}
 }

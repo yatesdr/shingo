@@ -101,15 +101,15 @@ func s2LateCutover(t *testing.T, v s2Gate, window time.Duration) {
 	}
 	l := c.ledger("S2 "+v.name, true)
 	c.wantRecord("S2 "+v.name, l, run, c.counted()-run)
-	if l.holdsOpen != 0 {
-		t.Fatalf("%s: %d held, want none", v.name, l.holdsOpen)
+	if l.shares != 0 {
+		t.Fatalf("%s: %d left on no cart as shares, want none", v.name, l.shares)
 	}
 	c.confirmedAll("S2 " + v.name)
 	c.line("S2 "+v.name, l)
 }
 
 // loggedBeside fails unless the cart of RUN's part standing at position i
-// reads at, its count at the program change, and the ledger has logged n of
+// reads at, its count at the program change, and its draw rows logged n of
 // ALT's part there: every ALT stroke since, none drawn from that cart and none
 // held at the seat. It logs the read and returns n.
 func (c *w6Cell) loggedBeside(label string, i int, at, n int64) int64 {
@@ -121,11 +121,11 @@ func (c *w6Cell) loggedBeside(label string, i int, at, n int64) int64 {
 	if tn == nil || tn.part != w6RunParts[i] {
 		c.t.Fatalf("%s: %s holds %+v, want the %s cart its legs kept", label, w6Pos[i], tn, w6RunParts[i])
 	}
-	logged := c.loggedAt(c.holds(), i)
+	logged := c.loggedAt(c.lines(), i)
 	if got := c.count(tn); got != at || rt.PendingUOPDelta != 0 || logged != n {
 		c.dump(label)
 		c.t.Fatalf("%s: %s: cart %s reads %d (at the program change %d: %d of ALT's strokes drawn from it), the seat holds "+
-			"%d, the ledger logged %d; want it standing at %d, nothing held and %d logged", label, w6Pos[i], tn.label, got, at,
+			"%d, the draw rows logged %d; want it standing at %d, nothing held and %d logged", label, w6Pos[i], tn.label, got, at,
 			at-got, rt.PendingUOPDelta, logged, at, n)
 	}
 	c.t.Logf("LOGGED %s: %s logged %d of %s beside cart %s, which stands at %d from the program change", label, w6Pos[i], n,
@@ -135,7 +135,7 @@ func (c *w6Cell) loggedBeside(label string, i int, at, n int64) int64 {
 
 // landedFresh fails unless position i's RUN-part cart left at at (no ALT
 // stroke drawn from it) and the ALT-part cart standing there now drew its own
-// strokes alone, the n logged still in the ledger.
+// strokes alone, the n logged still in its draw rows.
 func (c *w6Cell) landedFresh(label string, i int, at, n int64) {
 	c.t.Helper()
 	c.flush()
@@ -153,8 +153,8 @@ func (c *w6Cell) landedFresh(label string, i int, at, n int64) {
 		c.dump(label)
 		c.t.Fatalf("%s: cart %s drew %d, want its own %d (the %d logged are no cart's)", label, cur.label, drew, own, n)
 	}
-	if logged := c.loggedAt(c.holds(), i); logged < n {
-		c.t.Fatalf("%s: %s: the ledger logged %d, want the %d from before the cart landed still there", label, w6Pos[i], logged, n)
+	if logged := c.loggedAt(c.lines(), i); logged < n {
+		c.t.Fatalf("%s: %s: the draw rows logged %d, want the %d from before the cart landed still there", label, w6Pos[i], logged, n)
 	}
 	c.t.Logf("FRESH %s: cart %s left at %d; cart %s drew %d of its own; %d logged", label, old.label, at, cur.label, drew, n)
 }

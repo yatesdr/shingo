@@ -17,6 +17,20 @@ import (
 // (S0..S{n-1}), a lineside source, and an aisle — for the soak's random streams.
 func wideLaneScene(t *testing.T, slotCount int) *Scene {
 	t.Helper()
+	nodes, _, _ := wideLane(slotCount)
+	sc, err := LoadScene(nodes)
+	testutil.MustNoErr(t, err, "LoadScene")
+	return sc
+}
+
+// wideLane is wideLaneScene's nodes and the map they stand on (scene points and
+// edges, area AREA-SIM), which the group map reads
+// (TestScene_TheMapReadsTheLaneTheSimPlays). The way in, LM-MOUTH, is at the
+// origin; slot Si's action point AP-Si is i+1 m behind it in one line, each
+// reached by its own leg from LM-MOUTH, so the leg to a deeper slot passes every
+// shallower one. A two-way ring, LM-MOUTH, AISLE, GATE, LM-RING, with LINE's
+// action point off AISLE, gives the way in two ways out.
+func wideLane(slotCount int) ([]domain.Node, []*domain.ScenePoint, []*domain.SceneEdge) {
 	nodes := []domain.Node{
 		{ID: 1, Name: "GRP", NodeTypeCode: "NGRP"},
 		{ID: 2, Name: "LANE", NodeTypeCode: "LANE", ParentID: idPtr(1)},
@@ -29,14 +43,43 @@ func wideLaneScene(t *testing.T, slotCount int) *Scene {
 		// non-gate scenario.
 		{ID: 102, Name: "GATE"},
 	}
+	type pt struct {
+		name, class, ap string
+		x, y            float64
+	}
+	pts := []pt{
+		{"LM-MOUTH", "LocationMark", "", 0, 0},
+		{"AISLE", "LocationMark", "", 3, 0},
+		{"GATE", "LocationMark", "", 3, 3},
+		{"LM-RING", "LocationMark", "", 0, 3},
+		{"AP-LINE", "ActionPoint", "", 6, 0},
+		{"LINE", "GeneralLocation", "AP-LINE", 6, -0.6},
+	}
+	legs := [][2]string{{"LM-MOUTH", "AISLE"}, {"AISLE", "GATE"}, {"GATE", "LM-RING"}, {"LM-RING", "LM-MOUTH"}, {"AISLE", "AP-LINE"}}
 	for i := range slotCount {
 		nodes = append(nodes, domain.Node{
 			ID: int64(10 + i), Name: fmt.Sprintf("S%d", i), ParentID: idPtr(2), Depth: depthPtr(i),
 		})
+		ap, y := fmt.Sprintf("AP-S%d", i), -float64(i+1)
+		pts = append(pts, pt{ap, "ActionPoint", "", 0, y}, pt{fmt.Sprintf("S%d", i), "GeneralLocation", ap, 0.6, y})
+		legs = append(legs, [2]string{"LM-MOUTH", ap})
 	}
-	sc, err := LoadScene(nodes)
-	testutil.MustNoErr(t, err, "LoadScene")
-	return sc
+	at := map[string][2]float64{}
+	points := make([]*domain.ScenePoint, 0, len(pts))
+	for _, p := range pts {
+		at[p.name] = [2]float64{p.x, p.y}
+		points = append(points, &domain.ScenePoint{AreaName: "AREA-SIM", InstanceName: p.name,
+			ClassName: p.class, PointName: p.ap, PosX: p.x, PosY: p.y, PropertiesJSON: "{}"})
+	}
+	edges := make([]*domain.SceneEdge, 0, 2*len(legs))
+	for _, l := range legs {
+		for _, way := range [][2]string{{l[0], l[1]}, {l[1], l[0]}} {
+			a, b := at[way[0]], at[way[1]]
+			edges = append(edges, &domain.SceneEdge{AreaName: "AREA-SIM", InstanceName: way[0] + "-" + way[1],
+				ClassName: "StraightPath", FromName: way[0], ToName: way[1], FromX: a[0], FromY: a[1], ToX: b[0], ToY: b[1]})
+		}
+	}
+	return nodes, points, edges
 }
 
 // TestS2_HeadOnGreenWithMouthGate: the Hopkinsville head-on (a swap parked in

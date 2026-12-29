@@ -29,6 +29,29 @@ type QueryCounter struct {
 
 	mu    lockcheck.Mutex[lockorder.QueryCount]
 	stmts []string // the SQL of each counted statement, for a breakdown by kind
+
+	fault atomic.Pointer[func(query string) error]
+}
+
+// SetFault makes fn the counter's fault (nil: none). It is asked before each
+// statement is sent and before each commit (query "COMMIT"), on the goroutine
+// that sends it: an error fails that statement or commit unsent (a commit
+// refused rolls the transaction back), and a panic is the sender's. A test
+// kills a pass with it between any two statements, or panics one.
+func (c *QueryCounter) SetFault(fn func(query string) error) {
+	if fn == nil {
+		c.fault.Store(nil)
+		return
+	}
+	c.fault.Store(&fn)
+}
+
+// faulted is the fault's answer for query, nil with none set.
+func (c *QueryCounter) faulted(query string) error {
+	if fn := c.fault.Load(); fn != nil {
+		return (*fn)(query)
+	}
+	return nil
 }
 
 // statementObserver, when set, sees every statement a counting store sends,
@@ -37,8 +60,9 @@ type QueryCounter struct {
 // untagged package keeps its file set, and a production binary its bytes.
 var statementObserver atomic.Pointer[func(query string)]
 
-// record counts one statement and keeps its text.
-func (c *QueryCounter) record(query string) {
+// record counts one statement and keeps its text, and returns the fault's
+// answer for it (SetFault): an error is the statement's, unsent.
+func (c *QueryCounter) record(query string) error {
 	if fn := statementObserver.Load(); fn != nil {
 		(*fn)(query)
 	}
@@ -46,6 +70,7 @@ func (c *QueryCounter) record(query string) {
 	c.n.Add(1)
 	c.stmts = append(c.stmts, query)
 	c.mu.Unlock()
+	return c.faulted(query)
 }
 
 // Statements returns the SQL of every statement counted since the last Reset,
@@ -162,10 +187,33 @@ var (
 )
 
 func (c *countingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	var (
+		tx  driver.Tx
+		err error
+	)
 	if b, ok := c.Conn.(driver.ConnBeginTx); ok {
-		return b.BeginTx(ctx, opts)
+		tx, err = b.BeginTx(ctx, opts)
+	} else {
+		tx, err = c.Conn.Begin() //nolint:staticcheck // fallback path for drivers without ConnBeginTx
 	}
-	return c.Conn.Begin() //nolint:staticcheck // fallback path for drivers without ConnBeginTx
+	if err != nil {
+		return nil, err
+	}
+	return &countingTx{Tx: tx, counter: c.counter}, nil
+}
+
+// countingTx asks the counter's fault before it commits (SetFault).
+type countingTx struct {
+	driver.Tx
+	counter *QueryCounter
+}
+
+func (t *countingTx) Commit() error {
+	if err := t.counter.faulted("COMMIT"); err != nil {
+		_ = t.Tx.Rollback()
+		return err
+	}
+	return t.Tx.Commit()
 }
 
 func (c *countingConn) Prepare(query string) (driver.Stmt, error) {
@@ -197,7 +245,9 @@ func (c *countingConn) ExecContext(ctx context.Context, query string, args []dri
 	if !ok {
 		return nil, driver.ErrSkip // database/sql falls back to Prepare, counted there
 	}
-	c.counter.record(query)
+	if err := c.counter.record(query); err != nil {
+		return nil, err
+	}
 	return e.ExecContext(ctx, query, args)
 }
 
@@ -207,7 +257,9 @@ func (c *countingConn) QueryContext(ctx context.Context, query string, args []dr
 		return nil, driver.ErrSkip
 	}
 	c.counter.q.Add(1)
-	c.counter.record(query)
+	if err := c.counter.record(query); err != nil {
+		return nil, err
+	}
 	return q.QueryContext(ctx, query, args)
 }
 
@@ -245,18 +297,24 @@ var (
 )
 
 func (s *countingStmt) Exec(args []driver.Value) (driver.Result, error) {
-	s.counter.record(s.query)
+	if err := s.counter.record(s.query); err != nil {
+		return nil, err
+	}
 	return s.Stmt.Exec(args) //nolint:staticcheck // fallback path for drivers without StmtExecContext
 }
 
 func (s *countingStmt) Query(args []driver.Value) (driver.Rows, error) {
 	s.counter.q.Add(1)
-	s.counter.record(s.query)
+	if err := s.counter.record(s.query); err != nil {
+		return nil, err
+	}
 	return s.Stmt.Query(args) //nolint:staticcheck // fallback path for drivers without StmtQueryContext
 }
 
 func (s *countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
-	s.counter.record(s.query)
+	if err := s.counter.record(s.query); err != nil {
+		return nil, err
+	}
 	if e, ok := s.Stmt.(driver.StmtExecContext); ok {
 		return e.ExecContext(ctx, args)
 	}
@@ -265,7 +323,9 @@ func (s *countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue
 
 func (s *countingStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
 	s.counter.q.Add(1)
-	s.counter.record(s.query)
+	if err := s.counter.record(s.query); err != nil {
+		return nil, err
+	}
 	if q, ok := s.Stmt.(driver.StmtQueryContext); ok {
 		return q.QueryContext(ctx, args)
 	}

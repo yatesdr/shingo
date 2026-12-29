@@ -41,7 +41,7 @@ function note(tile) {
 }
 
 const cart = { occupied: true, payload_code: '' };
-eq(note({ loader: { pulled_directly: true }, bin_state: cart }), 'The cart waits here for the line',
+eq(note({ loader: { pulled_directly: true }, bin_state: cart }), 'The bin waits here for the line',
     'a finished cart on a pulled-directly window waits for the line');
 eq(note({ loader: { pulled_directly: false }, bin_state: cart }), '',
     'the option off: no sentence, the window sends its cart on as today');

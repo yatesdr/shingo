@@ -51,7 +51,8 @@ func (h *Handlers) apiAuditBinTimeline(w http.ResponseWriter, r *http.Request) {
 
 // apiAuditDiscrepancies returns the discrepancy ledger: bin_uop_ledger
 // rows where the tracked count diverged from reality — dropped stale ticks,
-// negative remaining, and release-empties that still carried counted parts.
+// negative remaining, and release-empties that still carried counted parts,
+// less those a catch-up's split took as used (audit.ListBinUOPDiscrepancies).
 // A read-only view over bin_uop_ledger, not a separate ledger table.
 //
 //	GET /api/audit/discrepancies[?limit=N&offset=M]

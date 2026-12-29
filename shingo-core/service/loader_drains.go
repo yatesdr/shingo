@@ -21,18 +21,18 @@ import (
 // ErrDrainProduce refuses a drain box on a produce loader, as Accept partials
 // is refused there: a loader is fed empties, it clears no carts, and the box
 // would be stored, shown and do nothing.
-var ErrDrainProduce = errors.New("only an unloader drains carts from its inbound source: a loader is fed empties and clears none")
+var ErrDrainProduce = errors.New("only an unloader drains bins from its inbound source: a loader is fed empties and clears none")
 
 // ErrDrainNoSource refuses a drain box on an unloader with no inbound source:
 // fed directly, or none named. The boxes drain what lands in the source, so
 // there is nothing for them to drain.
-var ErrDrainNoSource = errors.New("an unloader drains the carts that land in its inbound source, and this one has none (it is fed directly, or no source is named): name an inbound source or untick the drain boxes")
+var ErrDrainNoSource = errors.New("an unloader drains the bins that land in its inbound source, and this one has none (it is fed directly, or no source is named): name an inbound source or untick the drain boxes")
 
 // ErrDrainDedicatedLayout refuses a drain box on an unloader with one spot per
 // part: a drain moves carts into an unloader's shared windows, and the drain
 // reads the layout off the row (dispatch.drainsAt), so a box stored here would
 // be shown and pull nothing.
-var ErrDrainDedicatedLayout = errors.New("an unloader drains carts into its shared windows, and this one has one spot per part: drains need the shared-window layout")
+var ErrDrainDedicatedLayout = errors.New("an unloader drains bins into its shared windows, and this one has one spot per part: drains need the shared-window layout")
 
 // ErrDrainTwoStage refuses a drain box on either half of a two-stage unloader:
 // stage 2's windows are its own pull's (dispatch PullStage2), and stage 1's CLEAR
@@ -45,7 +45,7 @@ var ErrDrainTwoStage = errors.New("a two-stage unloader drains nothing: stage 2'
 // where it would land back in the source and be drained again, for ever. The
 // refusal names both nodes. A longer cycle through other unloaders is not
 // seen.
-var ErrDrainIntoItsSource = errors.New("a drained cart's CLEAR would send it back to be drained")
+var ErrDrainIntoItsSource = errors.New("a drained bin's CLEAR would send it back to be drained")
 
 // ErrNotDrainable refuses a state no box drains. It is loaders.ErrNotDrainable
 // under the name www can reach: www may not import a store package

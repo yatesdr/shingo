@@ -4,6 +4,7 @@ package sourceability_test
 
 import (
 	"database/sql"
+	"reflect"
 	"testing"
 	"time"
 
@@ -20,20 +21,25 @@ import (
 // tte_samples.
 //
 // Every fixture uses a 30-minute window (1800s), the configured default, and
-// seeds the ledger directly (uop/applier_test.go holds the applier's
-// apply-path behaviour); what matters here is what the rate makes of the rows.
+// seeds the ledger directly; what matters here is what the rate makes of the
+// rows.
 
-// seedRateDelta writes one bin_uop_delta ledger row: reason on the column and
-// in metadata, node_id nullable (a carrier standing nowhere writes NULL).
+// seedRateDelta writes one bin_uop_delta ledger row, as the deleted delta
+// applier wrote it, with its copy in the draws history
+// (testdb.CopyDrawToHistory): reason on the
+// column and in metadata, node_id nullable (a carrier standing nowhere writes
+// NULL).
 func seedRateDelta(t *testing.T, db *sql.DB, binID int64, nodeID any, payload, reason string, before, after int) {
 	t.Helper()
-	_, err := db.Exec(`INSERT INTO bin_uop_ledger
-		(bin_id, before_uop, after_uop, op, source, payload_code, actor, metadata, node_id, reason, applied_at)
-		VALUES ($1, $2, $3, 'bin_uop_delta', 'test', $4, 'test',
+	var id int64
+	err := db.QueryRow(`INSERT INTO bin_uop_ledger
+		(bin_id, before_uop, after_uop, op, source, payload_code, actor, station_uid, metadata, node_id, reason, applied_at)
+		VALUES ($1, $2, $3, 'bin_uop_delta', 'test', $4, 'test', 'RATE-STN',
 			jsonb_build_object('reason', $5::text, 'delta', $6::int, 'sequence_id', 1),
-			$7, $5, NOW() - make_interval(secs => 60))`,
-		binID, before, after, payload, reason, after-before, nodeID)
+			$7, $5, NOW() - make_interval(secs => 60)) RETURNING id`,
+		binID, before, after, payload, reason, after-before, nodeID).Scan(&id)
 	testutil.MustNoErr(t, err, "seed delta row")
+	testdb.CopyDrawToHistory(t, db, id)
 }
 
 // rateWorld is one test's plant: standard data, a second line node, one bin
@@ -279,5 +285,148 @@ func TestRates_ProduceTicksAreTheirOwnRate(t *testing.T) {
 	}
 	if got := sourceability.LineRate(line, in); got != 0.5 {
 		t.Errorf("consumption at the producing line = %v, want the payload's 0.5 (no consumption rows at the node)", got)
+	}
+}
+
+// ledgerRatesBefore is the rates' statement as it read the ledger before
+// v202 (bin_uop_ledger's bin_uop_delta rows by their reason column), folded
+// as consumptionRates folds: the agreement pin's old answer, keyed
+// "consume|payload", "consume|node|payload", "produce|payload" and
+// "produce|node|payload".
+func ledgerRatesBefore(t *testing.T, db *sql.DB, window time.Duration) map[string]float64 {
+	t.Helper()
+	secs := window.Seconds()
+	rows, err := db.Query(`
+		SELECT l.payload_code, COALESCE(n.name, ''), l.reason, COALESCE(SUM(l.before_uop - l.after_uop), 0)
+		FROM bin_uop_ledger l LEFT JOIN nodes n ON n.id = l.node_id
+		WHERE l.op = 'bin_uop_delta' AND l.reason IN ('consume_tick','ab_fallthrough') AND l.after_uop < l.before_uop
+		  AND l.payload_code <> '' AND l.applied_at >= NOW() - make_interval(secs => $1)
+		GROUP BY l.payload_code, n.name, l.reason
+		UNION ALL
+		SELECT l.payload_code, COALESCE(n.name, ''), l.reason, COALESCE(SUM(l.after_uop - l.before_uop), 0)
+		FROM bin_uop_ledger l LEFT JOIN nodes n ON n.id = l.node_id
+		WHERE l.op = 'bin_uop_delta' AND l.reason = 'produce_tick' AND l.after_uop > l.before_uop
+		  AND l.payload_code <> '' AND l.applied_at >= NOW() - make_interval(secs => $1)
+		GROUP BY l.payload_code, n.name, l.reason`, secs)
+	testutil.MustNoErr(t, err, "the old rates statement")
+	defer rows.Close()
+	out := map[string]float64{}
+	for rows.Next() {
+		var payload, node, reason string
+		var units int64
+		testutil.MustNoErr(t, rows.Scan(&payload, &node, &reason, &units), "scan")
+		if units <= 0 {
+			continue
+		}
+		kind := "consume"
+		if reason == "produce_tick" {
+			kind = "produce"
+		}
+		out[kind+"|"+payload] += float64(units) / secs
+		if node != "" && reason != "ab_fallthrough" {
+			out[kind+"|"+node+"|"+payload] += float64(units) / secs
+		}
+	}
+	testutil.MustNoErr(t, rows.Err(), "rows")
+	return out
+}
+
+// sourcingRates is the four rate maps sourcing reads (BuildInputs), keyed as
+// ledgerRatesBefore keys them.
+func sourcingRates(t *testing.T, db *sql.DB, window time.Duration) map[string]float64 {
+	t.Helper()
+	in, err := sourceability.BuildInputs(db, window)
+	testutil.MustNoErr(t, err, "build inputs")
+	out := map[string]float64{}
+	for p, r := range in.RatePerSec {
+		out["consume|"+p] = r
+	}
+	for k, r := range in.RatePerNode {
+		out["consume|"+k.Node+"|"+k.Payload] = r
+	}
+	for p, r := range in.ProduceRatePerSec {
+		out["produce|"+p] = r
+	}
+	for k, r := range in.ProduceRatePerNode {
+		out["produce|"+k.Node+"|"+k.Payload] = r
+	}
+	return out
+}
+
+// TestRate_TheDayAfterAnInPlaceUpgradeAnswersAsTheDayBefore: the rates
+// sourcing reads answer from the draws history as the old statement answered
+// from the ledger: the day before the upgrade (v201), after v202 copies it,
+// and after a day more through the delta applier's dual write, which this
+// release deletes (testdb.CopyDrawToHistory). The day the station's Edge starts shipping its
+// log, each copy is marked before_log false, a stroke the log holds and is
+// read from (stationlog.DrawsSQL; the log's side is
+// TestDraws_TheReadersReadTheSameBeforeAndAfterTheFlip), so the rates stand.
+// Each day has rows at 1, 5, 10, 25 and 50% of the window inside it and
+// outside it, every reason, a node and none, and a row with no part.
+func TestRate_TheDayAfterAnInPlaceUpgradeAnswersAsTheDayBefore(t *testing.T) {
+	t.Parallel()
+	sdb, cfg := testdb.OpenWithConfig(t)
+	db := sdb.DB
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 202), "the day before: v201")
+	line := map[string]int64{}
+	for _, name := range []string{"UPG-A", "UPG-B"} {
+		var id int64
+		testutil.MustNoErr(t, db.QueryRow(`INSERT INTO nodes (name, enabled, is_synthetic) VALUES ($1, true, false)
+			RETURNING id`, name).Scan(&id), "a line node")
+		line[name] = id
+	}
+	const window = 30 * time.Minute
+	seed := func(ago time.Duration, node any, payload, reason string, before, after int, dual bool) {
+		var id int64
+		testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_uop_ledger (bin_id, before_uop, after_uop, op, source,
+			payload_code, station_uid, metadata, node_id, reason, applied_at)
+			VALUES (7, $1, $2, 'bin_uop_delta', 'test', $3, 'UPG-STN', jsonb_build_object('reason', $4::text), $5, $4,
+			NOW() - make_interval(secs => $6)) RETURNING id`, before, after, payload, reason, node, ago.Seconds()).
+			Scan(&id), "a delta")
+		if dual {
+			testdb.CopyDrawToHistory(t, db, id)
+		}
+	}
+	day := func(scale int, dual bool) {
+		for i, pct := range []int{1, 5, 10, 25, 50} {
+			in, out := window*time.Duration(100-pct)/100, window*time.Duration(100+pct)/100
+			n := (i + 1) * scale
+			seed(in, line["UPG-A"], "UPG-P1", "consume_tick", 100, 100-n, dual)
+			seed(out, line["UPG-A"], "UPG-P1", "consume_tick", 100, 50, dual)
+			seed(in, line["UPG-B"], "UPG-P1", "ab_fallthrough", 50, 50-n, dual)
+			seed(in, line["UPG-B"], "UPG-P2", "produce_tick", 0, n, dual)
+			seed(out, line["UPG-B"], "UPG-P2", "produce_tick", 0, 40, dual)
+			seed(in, nil, "UPG-P2", "consume_tick", 90, 90-n, dual)
+			seed(in, line["UPG-A"], "UPG-P1", "operator_correction", 100, 90, dual)
+			seed(in, line["UPG-A"], "", "consume_tick", 10, 5, dual)
+		}
+	}
+	day(1, false)
+	before := ledgerRatesBefore(t, db, window)
+	if len(before) != 5 {
+		t.Fatalf("the day before the old statement reads %d rates, want 5 (an input this pin needs): %v", len(before), before)
+	}
+	up, err := store.Open(cfg)
+	testutil.MustNoErr(t, err, "the upgrade: v202")
+	t.Cleanup(func() { up.Close() })
+	for _, d := range []string{"after the upgrade", "a day after it", "the day its Edge starts shipping"} {
+		want := ledgerRatesBefore(t, db, window)
+		switch d {
+		case "a day after it":
+			day(2, true)
+			want = ledgerRatesBefore(t, db, window)
+		case "the day its Edge starts shipping":
+			_, err := db.Exec(`INSERT INTO station_log_applied (station_uid, era) VALUES ('UPG-STN', 1)`)
+			testutil.MustNoErr(t, err, "Core holds a live era for the station")
+			day(3, true)
+			if reflect.DeepEqual(ledgerRatesBefore(t, db, window), want) {
+				t.Fatalf("the ledger's rates did not move with the day's deltas (an input this pin needs)")
+			}
+		}
+		got := sourcingRates(t, db, window)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s sourcing reads the rates\n  %v\nwhere the old statement reads, over the deltas Core "+
+				"applied on the old stream,\n  %v", d, got, want)
+		}
 	}
 }

@@ -82,6 +82,12 @@ type Step struct {
 	// NOT "held_at": the vacate hold's population query matches that string
 	// (orders.VacateWaitCandidates), and a turn-held order is not a vacate hold.
 	TurnHeldAt *time.Time `json:"turn_held_at,omitempty"`
+	// Settle is set on a STATION wait when the station's release of it went to
+	// the fleet and the fleet did not answer whether it took the segment
+	// (dispatch/settle_hold.go): Core holds the release and asks the fleet
+	// again. From then the wait is Core's (dispatch.coreOwnsWait), reported as
+	// WaitKindSettle, and it keeps its own kind, as a turn-held wait does.
+	Settle *SettleHold `json:"settle,omitempty"`
 
 	// Vacate is set on a DROPOFF the vacated-slot rule admitted: a drop that
 	// would otherwise have waited, onto a node whose only bin a committed lift
@@ -123,6 +129,24 @@ const WaitKindVacate = protocol.WaitKindVacate
 // node's turn angle (protocol.WaitKindTurn, dispatch/table_turn.go). Inserted
 // only by Core, in front of a lift or a set-down at a turn node.
 const WaitKindTurn = protocol.WaitKindTurn
+
+// WaitKindSettle is the kind Core reports for a station wait whose release it
+// holds while it settles (protocol.WaitKindSettle, Step.Settle). Never stored.
+const WaitKindSettle = protocol.WaitKindSettle
+
+// SettleHold is the mark of a station release Core holds while it settles
+// (Step.Settle).
+type SettleHold struct {
+	// PressedAt is when Core took the station's release.
+	PressedAt time.Time `json:"pressed_at"`
+	// AskedAt is when the last fleet call for the segment failed: Core sends
+	// it again only once that call is old enough that the fleet cannot still be
+	// applying it.
+	AskedAt time.Time `json:"asked_at"`
+	// Station and Env are the press's station and envelope id.
+	Station string `json:"station"`
+	Env     string `json:"env,omitempty"`
+}
 
 // TransportLegs expresses a single-bin transport (retrieve, retrieve_empty or
 // move) as the canonical two-step plan: pick the already-resolved source bin

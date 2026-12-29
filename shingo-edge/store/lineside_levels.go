@@ -38,11 +38,16 @@ type LinesideLevel struct {
 	// allocation returns 1); 0 when none was allocated for the generation or
 	// no carrier is bound. See protocol.LinesideLevelEntry.FlushedSeq.
 	FlushedSeq int64
+	// LogEra and LogID are the station log's head (stationlog.Head) as the
+	// counts were read, the same on every row; 0, 0 for a log with no live
+	// row. See protocol.LinesideLevelEntry.LogEra.
+	LogEra, LogID int64
 }
 
 // ListLinesideLevels returns one LinesideLevel per consume seat (a live node
 // the running style's live consume claim names), in one statement: the flushed
-// seq is a LEFT JOIN on inventory_delta_seq's key, with the bin id as text.
+// seq is a LEFT JOIN on inventory_delta_seq's key, with the bin id as text, and
+// the log head is stationlog.Head's read joined onto every row.
 //
 // Whether a seat reports is configuration and what it holds is the carrier
 // (lineside_payload_code); neither reads active_claim_id. An empty seat is a
@@ -56,6 +61,7 @@ type LinesideLevel struct {
 // PIN: TestListLinesideLevels_BucketOfAnotherPartIsNotSummedIn
 // PIN: TestListLinesideLevels_StrandedPileIsNotSummedIn
 // PIN: TestClaimReads_CarryTheLivePredicate (a retired claim is not live)
+// PIN: TestListLinesideLevels_StatesTheLogHead
 func (db *DB) ListLinesideLevels() ([]LinesideLevel, error) {
 	rows, err := db.Query(`
 		SELECT pn.id, pn.core_node_name,
@@ -66,7 +72,8 @@ func (db *DB) ListLinesideLevels() ([]LinesideLevel, error) {
 		       COALESCE(bk.qty, 0) AS bucket_qty,
 		       r.active_bin_id,
 		       COALESCE(r.active_bin_epoch, 0),
-		       COALESCE(sq.next_seq, 0) AS flushed_seq
+		       COALESCE(sq.next_seq, 0) AS flushed_seq,
+		       COALESCE(hd.era, 0), COALESCE(hd.id, 0)
 		FROM process_nodes pn
 		JOIN processes p ON p.id = pn.process_id
 		JOIN style_node_claims c
@@ -82,6 +89,9 @@ func (db *DB) ListLinesideLevels() ([]LinesideLevel, error) {
 		LEFT JOIN inventory_delta_seq sq
 		  ON sq.scope_kind = ? AND sq.scope_key = CAST(r.active_bin_id AS TEXT)
 		 AND sq.epoch = r.active_bin_epoch
+		LEFT JOIN (
+			SELECT era, id FROM station_log WHERE era > 0 ORDER BY era DESC, id DESC LIMIT 1
+		) hd ON 1 = 1
 		WHERE c.role = 'consume'
 		  AND pn.deleted_at IS NULL
 		  AND pn.core_node_name != ''`, protocol.InvDeltaScopeBin)
@@ -94,7 +104,7 @@ func (db *DB) ListLinesideLevels() ([]LinesideLevel, error) {
 		var l LinesideLevel
 		var binID sql.NullInt64
 		if err := rows.Scan(&l.NodeID, &l.CoreNodeName, &l.PayloadCode, &l.PayloadKnown, &l.BinCount, &l.BinUOP, &l.BucketQty,
-			&binID, &l.BinEpoch, &l.FlushedSeq); err != nil {
+			&binID, &l.BinEpoch, &l.FlushedSeq, &l.LogEra, &l.LogID); err != nil {
 			return nil, fmt.Errorf("scan lineside level: %w", err)
 		}
 		if binID.Valid {

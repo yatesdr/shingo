@@ -133,10 +133,27 @@ func actCases() []actCase {
 			[]ActLeg{evac(StaticPoint{NoWaits: true}, nil)}},
 		{"terminal leg: out", pair, ActFacts{},
 			[]ActLeg{leg(11, "evac", protocol.StatusConfirmed, StaticPoint{}, nil)}},
+		{"pair: the evac takes the press's count, the supply records nothing", pair,
+			points(map[int64]Point{11: found, 12: found}),
+			[]ActLeg{evac(swap, func(l *Leg) { l.PressCount = true }), supply(swap, func(l *Leg) { l.PressCount = true })}},
+		{"pair at a held TOOLING DONE: the evac is gone, the count is recorded on the supply", pair,
+			points(map[int64]Point{12: found}),
+			[]ActLeg{leg(11, "evac", protocol.StatusInTransit, StaticPoint{Ordinal: 1, HasWait: true, Purpose: PurposeToolingDone}, func(l *Leg) {
+				l.PressCount, l.Mode, l.Offer = true, "send_partial_back", OfferFacts{Changeover: true, Lifts: true}
+			}), supply(at(PurposeToolingDone, 1, coWaitsFor()), func(l *Leg) {
+				l.PressCount, l.Offer = true, OfferFacts{Changeover: true, SetsDown: true}
+			})}},
 		{"re-evaluation: a leg at its intent's wait goes", intent, points(map[int64]Point{12: found}),
 			[]ActLeg{supply(swap, func(l *Leg) { l.Intent = &Intent{StationWait: 0} })}},
 		{"re-evaluation: a refusal holds for the next click", intent, ActFacts{},
 			[]ActLeg{supply(swap, func(l *Leg) { l.Intent = &Intent{StationWait: 0}; l.NodeErr = errRead })}},
+		{"re-evaluation: a leg at its intent's wait, the same decision, goes", intent, points(map[int64]Point{12: found}),
+			[]ActLeg{supply(swap, func(l *Leg) { l.Intent = &Intent{StationWait: 0, Purpose: PurposeSwap} })}},
+		{"re-evaluation: the intent's wait number now carries another decision: out", intent,
+			points(map[int64]Point{12: found}),
+			[]ActLeg{supply(at(PurposeToolingDone, 0, coWaitsFor()), func(l *Leg) {
+				l.Intent = &Intent{StationWait: 0, Purpose: PurposeReady}
+			})}},
 	}
 }
 
@@ -157,7 +174,7 @@ func renderAct(p ActPlan) string {
 		case Go:
 			fmt.Fprintf(&b, "  order %d: %s\n", d.OrderID, renderLeg(d.Trunk))
 		case Hold:
-			fmt.Fprintf(&b, "  order %d: hold %s wake=%s: %s%s\n", d.OrderID, d.Gate, d.Wake, d.Sentence, renderLog(d.Logs))
+			fmt.Fprintf(&b, "  order %d: hold %s: %s%s\n", d.OrderID, d.Gate, d.Sentence, renderLog(d.Logs))
 		case Out:
 			fmt.Fprintf(&b, "  order %d: out %s%s\n", d.OrderID, d.Gate, renderLog(d.Logs))
 		default:

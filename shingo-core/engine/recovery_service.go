@@ -55,8 +55,8 @@ func (s *RecoveryService) ReapplyOrderCompletion(orderID int64, actor string) er
 	}
 	finals := order.FinalDrops()
 	if len(finals) == 0 {
-		return fmt.Errorf("order %d ended before its carts were recorded with their steps, so where its "+
-			"plan set them down is not known — move its cart by hand to where it is", orderID)
+		return fmt.Errorf("order %d ended before its bins were recorded with their steps, so where its "+
+			"plan set them down is not known — move its bin by hand to where it is", orderID)
 	}
 
 	type moved struct {
@@ -68,11 +68,11 @@ func (s *RecoveryService) ReapplyOrderCompletion(orderID int64, actor string) er
 	for _, c := range finals {
 		dest, err := s.db.GetNodeByDotName(domain.StepNode(order, *c.DropStep))
 		if err != nil || dest == nil {
-			return fmt.Errorf("load the drop of order %d's cart %d: %v", orderID, c.BinID, err)
+			return fmt.Errorf("load the drop of order %d's bin %d: %v", orderID, c.BinID, err)
 		}
 		bin, err := s.db.GetBin(c.BinID)
 		if err != nil || bin == nil {
-			return fmt.Errorf("read order %d's cart %d: %v", orderID, c.BinID, err)
+			return fmt.Errorf("read order %d's bin %d: %v", orderID, c.BinID, err)
 		}
 		if binAlreadyAt(bin, dest.ID) {
 			continue

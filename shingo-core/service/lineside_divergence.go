@@ -30,7 +30,10 @@ import (
 //     Either way the count is undecided: an open count episode is neither
 //     opened nor closed on it. An epoch-0 row that has flushed nothing is
 //     undecided too: its FlushedSeq and last_seq both read the empty epoch-0
-//     scope, so their equality says nothing.
+//     scope, so their equality says nothing. A row stating its count at the
+//     Edge's log head (LogEra, LogID) is judged only when Core's applied row
+//     for the station is that row, with no FlushedSeq test, and is undecided
+//     at any other, agreeing counts included.
 //   - epoch: the Edge counts the carrier under a generation other than Core's.
 //     Core drops every delta of a retired generation, so the counts cannot
 //     converge. No seq test applies: the dropped deltas never advance last_seq,
@@ -147,8 +150,8 @@ func (s *LinesideDivergenceService) CheckReport(station string, entries []protoc
 
 // ClassifyLinesideReport is the comparison, pure: the divergences one report
 // shows against Core's side, and the keys of count episodes it cannot decide
-// because deltas are still in flight (an open one is neither closed nor
-// re-opened on them).
+// because deltas are still in flight or Core's applied log row is not the one
+// the count is stated at (an open one is neither closed nor re-opened on them).
 func ClassifyLinesideReport(entries []protocol.LinesideLevelEntry, core store.LinesideCoreSide) (divs []store.ReportDivergence, undecided map[string]bool) {
 	undecided = map[string]bool{}
 	byID := make(map[int64]store.LinesideCoreCarrier, len(core.Carriers))
@@ -182,7 +185,7 @@ func ClassifyLinesideReport(entries []protocol.LinesideLevelEntry, core store.Li
 		}
 		if e.BinCount > 0 && e.BinID != nil {
 			bound[*e.BinID] = true
-			d, inFlight := classifyCarrier(e, byID)
+			d, inFlight := classifyCarrier(e, byID, core.AppliedEra, core.AppliedID)
 			if d != nil {
 				add(*d)
 			}
@@ -223,8 +226,11 @@ func ClassifyLinesideReport(entries []protocol.LinesideLevelEntry, core store.Li
 }
 
 // classifyCarrier compares one bound row against Core's bin. It returns the
-// divergence, if any, and the count key when the gap is a delta in flight.
-func classifyCarrier(e protocol.LinesideLevelEntry, byID map[int64]store.LinesideCoreCarrier) (*store.ReportDivergence, string) {
+// divergence, if any, and the count key when the count is undecided: a delta in
+// flight, or a row stating its count at a log head other than Core's applied
+// row for the station (appliedEra, appliedID).
+// PIN: TestClassifyLinesideReport_ACountAtTheLogHeadIsJudgedAtCoresAppliedRow
+func classifyCarrier(e protocol.LinesideLevelEntry, byID map[int64]store.LinesideCoreCarrier, appliedEra, appliedID int64) (*store.ReportDivergence, string) {
 	id := *e.BinID
 	edgeCount, edgeEpoch := e.BinUOP, e.BinEpoch
 	d := store.ReportDivergence{
@@ -241,6 +247,11 @@ func classifyCarrier(e protocol.LinesideLevelEntry, byID map[int64]store.Linesid
 		d.Class = ReportDivergenceNotAtSeat
 	case e.BinEpoch > 0 && e.BinEpoch != c.Epoch:
 		d.Class = ReportDivergenceEpoch
+	case e.LogEra > 0 && (e.LogEra != appliedEra || e.LogID != appliedID):
+		// Agreeing counts are no finding either: the comparison was not made.
+		return nil, divergenceKey(ReportDivergenceCount, e.CoreNodeName, e.PayloadCode, &id)
+	case e.BinUOP != c.UOP && e.LogEra > 0:
+		d.Class = ReportDivergenceCount
 	case e.BinUOP != c.UOP:
 		key := divergenceKey(ReportDivergenceCount, e.CoreNodeName, e.PayloadCode, &id)
 		if c.LastSeq != e.FlushedSeq || (e.BinEpoch == 0 && e.FlushedSeq == 0) {

@@ -271,7 +271,7 @@ func TestPin_ReplayIsDeterministic(t *testing.T) {
 	}
 	if first.Bin == nil || second.Bin == nil || first.Bin.ID != second.Bin.ID {
 		t.Fatalf("bins = %v / %v — unchanged state must select the same carrier. A cascade "+
-			"that rotated would mask the source-lock loop as a retry that eventually wins",
+			"that rotated would mask the dug-lane loop as a retry that eventually wins",
 			first.Bin, second.Bin)
 	}
 }

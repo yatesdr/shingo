@@ -9,6 +9,7 @@ package scenarios
 
 import (
 	"database/sql"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -235,12 +236,22 @@ func TestScenario_RemovedStationIsAddressedByNothing(t *testing.T) {
 	mustNil(t, err, "bin")
 	_, err = core.eng.BinService().RecordCount(fresh, 8, "clerk")
 	mustNil(t, err, "the count")
-	fresh, err = db.GetBin(b.ID)
-	mustNil(t, err, "bin")
-	now := time.Now().UTC()
-	svc.HandleBinUOPDelta(&protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: live}},
-		&protocol.BinUOPDelta{BinID: b.ID, PayloadCode: part, Delta: -1, Reason: protocol.ReasonConsumeTick,
-			SequenceID: 1, Epoch: fresh.DeltaEpoch, WindowStart: now.Add(-time.Second), WindowEnd: now})
+	// The live station on its log at era 1, the cart landed at the seat in it,
+	// and one stroke drawing a part from it.
+	_, err = db.Exec(`INSERT INTO station_log_applied (station_uid, era, applied_id) VALUES ($1, 1, 0)`, live)
+	mustNil(t, err, "the live station at era 1")
+	_, err = db.Exec(`INSERT INTO bin_placements (seq, bin_id, source, to_node_id, to_station_uid, to_era, to_applied)
+		VALUES (900000, $1, 'arrival', $2, $3, 1, 0)`, b.ID, seat.ID, live)
+	mustNil(t, err, "the cart's landing")
+	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: part,
+		Parts: 1, CartPresent: true, CartPart: part, CartPartRecorded: true}
+	body, err := json.Marshal(map[string]any{"seat": 1, "node": seat.Name, "rule": protocol.CountRuleVersion,
+		"in": in, "out": protocol.Stroke(in), "cart": b.ID, "told": 900000})
+	mustNil(t, err, "a row body")
+	row, err := json.Marshal(protocol.LogRow{ID: 1, Kind: "draw", Body: body})
+	mustNil(t, err, "a row")
+	svc.HandleLogPage(&protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: live}},
+		&protocol.LogPage{Era: 1, First: 1, Rows: []json.RawMessage{row}})
 
 	refills := func() (to map[string]int) {
 		rows, err := db.Query(`SELECT station_uid FROM orders WHERE delivery_node = $1 OR source_node = $1`, window.Name)

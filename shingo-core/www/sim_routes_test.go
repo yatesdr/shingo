@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"shingocore/config"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
+	"shingocore/simrig"
 )
 
 // simOnlyEngine is a ServiceAccess whose only working method is Fleet — the
@@ -125,5 +127,47 @@ func TestSimInjectionRoutesWithoutSimulator(t *testing.T) {
 	r := simRouter(nil)
 	if rec := doSim(t, r, http.MethodGet, "/api/sim/robots"); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("want 503, got %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestSimPageRig_RouteArmsListsAndDisarms: POST arms a page rig from its JSON
+// body and refuses one it could not fire as named, GET lists it, and DELETE
+// disarms it and answers it as it stood, unfired.
+// serial: simrig.Pages, the process's one page rig
+func TestSimPageRig_RouteArmsListsAndDisarms(t *testing.T) {
+	r := simRouter(nil)
+	do := func(method, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(method, "/api/sim/rig/log-page", strings.NewReader(body)))
+		return rec
+	}
+	defer simrig.Pages.Disarm()
+	if rec := do(http.MethodPost, `{"nth":2}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a rig with no station: %d %s; want 400", rec.Code, rec.Body)
+	}
+	if rec := do(http.MethodPost, `{"station":"stn-a","nth":2}`); rec.Code != http.StatusOK {
+		t.Fatalf("arm: %d %s", rec.Code, rec.Body)
+	}
+	var list struct {
+		Rigs []simrig.PageStatus `json:"rigs"`
+	}
+	rec := do(http.MethodGet, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &list), "the list")
+	if len(list.Rigs) != 1 || list.Rigs[0].Spec.Station != "stn-a" || list.Rigs[0].Spec.Nth != 2 {
+		t.Fatalf("listed %+v; want the one rig on stn-a, nth 2", list.Rigs)
+	}
+	rec = do(http.MethodDelete, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disarm: %d %s", rec.Code, rec.Body)
+	}
+	testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &list), "the disarm")
+	if len(list.Rigs) != 1 || list.Rigs[0].Done {
+		t.Fatalf("disarm answered %+v; want the one rig, not done", list.Rigs)
+	}
+	if st := simrig.Pages.Status(); len(st) != 0 {
+		t.Fatalf("after DELETE the rig holds %+v", st)
 	}
 }

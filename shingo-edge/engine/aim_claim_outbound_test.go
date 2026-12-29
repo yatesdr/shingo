@@ -97,7 +97,7 @@ func TestReleaseNodeWithClaim_AimsAtTheClaimsOutbound(t *testing.T) {
 	nodeID, oldClaimID, newClaimID := residentClaimFixture(t, db)
 	runIncomingWithOutgoingCarrier(t, e, db, nodeID, oldClaimID, newClaimID)
 
-	order, err := e.releaseNodeWithClaim(nodeID, 1, nil, nil)
+	order, err := e.releaseNodeWithClaim(nodeID, 1, nil, "")
 	testutil.MustNoErr(t, err, "release")
 	if order.DeliveryNode != "HOME-NEW" || order.PayloadCode != "PART-OLD" {
 		t.Errorf("the release is a move to %q carrying %q, want HOME-NEW carrying PART-OLD",
@@ -120,7 +120,7 @@ func TestReleaseNodeWithClaim_SameStyleResidentIsUnchanged(t *testing.T) {
 	testutil.MustNoErr(t, db.SetActiveStyle(node.ProcessID, &newClaim.StyleID), "set active style")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &newClaimID, nil, 0), "seat the matching carrier")
 
-	order, err := e.releaseNodeWithClaim(nodeID, 1, nil, nil)
+	order, err := e.releaseNodeWithClaim(nodeID, 1, nil, "")
 	testutil.MustNoErr(t, err, "release")
 	if order.DeliveryNode != "HOME-NEW" {
 		t.Errorf("release sent the carrier to %q, want HOME-NEW, the claim's own outbound", order.DeliveryNode)

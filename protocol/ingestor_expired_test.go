@@ -80,14 +80,14 @@ func TestIngestor_ExpiredDropIsCounted(t *testing.T) {
 
 // TestSubjectOf pins the part that makes the log line useful. The subject is
 // the only field that says whether a dropped message mattered — a lineside
-// snapshot is superseded within 60s, a bin_uop_delta is a permanently wrong
-// count — and it is NOT on RawHeader, so it takes a second decode.
+// snapshot is superseded within 60s, a pile level only by the pile's next
+// change — and it is NOT on RawHeader, so it takes a second decode.
 func TestSubjectOf(t *testing.T) {
 	t.Parallel()
 
-	raw := expiredRawEnvelope(t, SubjectBinUOPDelta, time.Minute)
-	if got := subjectOf(raw); got != SubjectBinUOPDelta {
-		t.Errorf("subjectOf = %q, want %q", got, SubjectBinUOPDelta)
+	raw := expiredRawEnvelope(t, SubjectLinesideBucketLevel, time.Minute)
+	if got := subjectOf(raw); got != SubjectLinesideBucketLevel {
+		t.Errorf("subjectOf = %q, want %q", got, SubjectLinesideBucketLevel)
 	}
 
 	// Undecodable and non-data envelopes degrade to "" rather than failing the
@@ -109,10 +109,10 @@ func TestIngestor_ExpiredDropLogsSubject(t *testing.T) {
 	defer captureLog(t, &buf)()
 
 	ing := NewIngestor(nil)
-	ing.HandleRaw(expiredRawEnvelope(t, SubjectBinUOPDelta, 90*time.Minute))
+	ing.HandleRaw(expiredRawEnvelope(t, SubjectLinesideBucketLevel, 90*time.Minute))
 
 	line := buf.String()
-	if !strings.Contains(line, "subject="+SubjectBinUOPDelta) {
+	if !strings.Contains(line, "subject="+SubjectLinesideBucketLevel) {
 		t.Errorf("drop line does not name the subject: %q", line)
 	}
 	if !strings.Contains(line, "expired") || !strings.Contains(line, "ago") {

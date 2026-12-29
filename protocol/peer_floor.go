@@ -15,13 +15,20 @@ import (
 // so does a subject it sends; a key it sends that nothing here reads is ignored
 // (the decoders refuse no unknown field). PIN: TestPeerWire_*.
 
-// The floor, by binary: the Core and Edge releases deployed at every plant
-// when this build was cut. Raise one only when no plant runs anything older.
+// The floor, by binary: the oldest Core and Edge releases this build supports.
+// FloorCore is the Core every plant ran when this build was cut; raise it only
+// when no plant runs an older one. FloorEdge may lead the plants: Core Health
+// and /edges name each older Edge, and nothing refuses one. A floor set while
+// no release reached it names the release that carries it, which must be the
+// version the next cut makes (CheckFloors in shared/scripts/release, run by
+// scripts/check-release-floor.sh). FloorEdge is the first release whose Edge
+// writes the station log: an older Edge sends the old count stream, which
+// this Core no longer counts.
 const (
 	// FloorCore is the oldest Core this build's Edge supports.
 	FloorCore = "v0.19.0"
 	// FloorEdge is the oldest Edge this build's Core supports.
-	FloorEdge = "v0.19.0"
+	FloorEdge = "v0.24.0"
 )
 
 // FloorStanding is where a peer's version stands against a floor.

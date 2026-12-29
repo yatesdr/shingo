@@ -351,6 +351,43 @@ func TestApiUpdateLoader_TheListNamesAPositionItsGroupLeavesOut(t *testing.T) {
 	}
 }
 
+// TestApiDeleteLoader_ALaneAKanbanNamesAsASource: a loader whose group holds
+// a lane a kanban names as a source is kept (409, naming the kanban), with
+// nothing written: the loader is live and the source stands. The door has no
+// confirm; the source is taken off the kanban first.
+func TestApiDeleteLoader_ALaneAKanbanNamesAsASource(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlers(t)
+	rr := postJSON(t, h.apiCreateLoader, "/api/loader/create", map[string]any{
+		"name": "SYN-LSRC", "role": "produce", "layout": "dedicated_positions", "replenishment": "operator"})
+	var made struct {
+		ID int64 `json:"id"`
+	}
+	testutil.MustNoErr(t, json.Unmarshal(rr.Body.Bytes(), &made), "decode "+rr.Body.String())
+	l, err := db.GetLoader(made.ID)
+	testutil.MustNoErr(t, err, "read the loader")
+	if l.GroupNodeID == nil {
+		t.Fatalf("loader %s keeps no group", l.Name)
+	}
+	testdb.MarkGroup(t, db, *l.GroupNodeID)
+	lane, err := db.AddLane(*l.GroupNodeID, "SYN-LSRC-L1")
+	testutil.MustNoErr(t, err, "a lane in the loader's group")
+	k, err := db.CreateNodeGroup("SYN-LSRC-K")
+	testutil.MustNoErr(t, err, "the kanban")
+	testdb.KanbanSources(t, db, k, lane)
+
+	rr = postJSON(t, h.apiDeleteLoader, "/api/loader/delete", map[string]any{"id": made.ID})
+	srcs, err := db.ListKanbanSources(k)
+	testutil.MustNoErr(t, err, "the kanban's sources")
+	says := "Lane SYN-LSRC-L1 is a source of kanban SYN-LSRC-K: removing it drops that source."
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), says) || len(srcs) != 1 {
+		t.Errorf("%d %s, sources %+v; want 409 saying %q and the source kept", rr.Code, rr.Body.String(), srcs, says)
+	}
+	if l, err := db.GetLoader(made.ID); err != nil || l.ArchivedAt != nil {
+		t.Errorf("the refused delete archived the loader (err %v)", err)
+	}
+}
+
 // TestApiDeleteLoader_ItsGroupGoesWithItUnlessSomethingNamesIt, through the
 // loaders page's doors: a
 // loader's delete drops the groups Core kept for it, found by the column, and

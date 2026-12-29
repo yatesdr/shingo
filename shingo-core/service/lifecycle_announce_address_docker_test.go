@@ -4,13 +4,16 @@ package service
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store"
+	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/plantclaims"
 )
@@ -55,6 +58,20 @@ func claimSeat(t *testing.T, db *store.DB, process, station, node string) {
 		[]plantclaims.ClaimRow{{ProcessID: process, StyleID: process + "-RUN", CoreNodeName: node,
 			Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSequential, PayloadCode: "PART-A", UOPCapacity: 100}}, nil, 0)
 	testutil.MustNoErr(t, err, "mirror: "+station+" claims "+node)
+}
+
+// claimSeatBeforeOneStation is claimSeat for a second station at a node one
+// other station claims, mirrored as Core mirrored it before one node, one
+// station: the double claim a plant upgraded with one carries, which Core
+// keeps (testdb.MirrorBeforeOneStation).
+func claimSeatBeforeOneStation(t *testing.T, db *store.DB, process, station, node string) {
+	t.Helper()
+	holders, err := db.StationsClaimingNode(node)
+	testutil.MustNoErr(t, err, "who claims "+node)
+	if len(holders) != 1 {
+		t.Fatalf("setup: %s is claimed by %v, want one station before the second", node, holders)
+	}
+	testdb.MirrorBeforeOneStation(t, db, holders[0], func() { claimSeat(t, db, process, station, node) })
 }
 
 // ownedSeat creates a seat node that station claims: where a lifecycle
@@ -188,7 +205,7 @@ func TestLifecycleAnnounce_ASeatTwoStationsClaimGoesToBoth(t *testing.T) {
 	twoEdges(t, db, a, b)
 	seat := unclaimedSeat(t, db, "ALN-L2-01")
 	claimSeat(t, db, "WELD-L2A", a, seat.Name)
-	claimSeat(t, db, "WELD-L2B", b, seat.Name)
+	claimSeatBeforeOneStation(t, db, "WELD-L2B", b, seat.Name)
 
 	bin := createTestBin(t, db, seat.ID, "BIN-L2-CLEAR", "PART-A", 30)
 	_, err := svc.ClearForReuse(bin.ID, nil, protocol.DeclaredByLifecycle)
@@ -230,15 +247,19 @@ func TestLifecycleAnnounce_ALoadAtAPublishedLoaderWindowGoesToItsStation(t *test
 // person's count on a bin at a group's child a station publishes is announced
 // to that station alone (bins.LifecycleAddressSQL reads the landing's
 // not-a-seat judgement); at the child nobody claims it is told to nobody, not
-// the last arm (the storage-slot guard). Budgets, exact: 9 statements at the
-// published child (the count's 8 and the outbox row), 8 at the other.
+// the last arm (the storage-slot guard). Budgets, exact: 14 statements at the
+// published child (the count's 8, the stations its count anchors at locked
+// first (audit.LockAnchorsTx, two), the count it declares in bin_declarations,
+// its seat's count correction as of before any row of the station's log, which
+// has sent no page (its state read and its write, two), and the outbox row), 10
+// at the other (one to lock no station).
 func TestLifecycleAnnounce_ACountInAGroupGoesToTheStationPublishingTheChild(t *testing.T) {
 	t.Parallel()
 	g := newGroupSeats(t, "syn-seat-count")
 	svc := NewBinService(g.cdb, announcingService(g.cdb))
 	for _, c := range []groupChild{
-		{name: "published child", node: g.published, seat: true, budget: 9},
-		{name: "child nobody claims", node: g.unclaimed, seat: false, budget: 8},
+		{name: "published child", node: g.published, seat: true, budget: 14},
+		{name: "child nobody claims", node: g.unclaimed, seat: false, budget: 10},
 	} {
 		bin := createTestBin(t, g.db, c.node.ID, c.node.Name+"-BIN", "PART-A", 60)
 		b, err := g.db.GetBin(bin.ID)
@@ -267,23 +288,21 @@ func twoClaimSeat(t *testing.T, label, a, b string) (*BinService, int64, int64) 
 	db := testDB(t)
 	testdb.SetupStandardData(t, db)
 	manifest := announcingService(db)
-	deltas := NewInventoryDeltaService(db, manifest, EpochAnnounce{Topic: announceTopic, CoreStation: "core.test"})
 	twoEdges(t, db, a, b)
 	seat := unclaimedSeat(t, db, "SEAT-"+label)
 	claimSeat(t, db, "PROC-A-"+label, a, seat.Name)
-	claimSeat(t, db, "PROC-B-"+label, b, seat.Name)
+	claimSeatBeforeOneStation(t, db, "PROC-B-"+label, b, seat.Name)
 	bin := createTestBin(t, db, seat.ID, label, "PART-A", 100)
 	epoch := binEpoch(t, db, bin.ID)
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(a, netDelta(bin.ID, epoch, 1, -4, -4)), "station a counts")
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(a, netDelta(bin.ID, epoch, 2, -2, -6)), "station a counts again")
+	cursorAt(t, db, a, bin.ID, epoch, 2, netOf(-6))
 	return NewBinService(db, manifest), bin.ID, epoch
 }
 
-// TestLifecycleAnnounce_EveryCorrectionAtATwoClaimSeat: the other three
+// TestLifecycleAnnounce_EveryCorrectionAtATwoClaimSeat: the other two
 // corrections of TestLifecycleAnnounce_ASeatTwoStationsClaimGoesToBoth's
-// rule, at a seat two stations claim: a person's count, a person's reset and a
-// late draw. Each goes to both as Core's own, so it binds neither, and each
-// copy is fenced at its own station's stream.
+// rule, at a seat two stations claim: a person's count and a person's reset.
+// Each goes to both as Core's own, so it binds neither, and each copy is
+// fenced at its own station's stream.
 func TestLifecycleAnnounce_EveryCorrectionAtATwoClaimSeat(t *testing.T) {
 	t.Parallel()
 	const a, b = "edge-tc-a.line", "edge-tc-b.line"
@@ -324,21 +343,6 @@ func TestLifecycleAnnounce_EveryCorrectionAtATwoClaimSeat(t *testing.T) {
 				t.Errorf("the reset to %s names no part: a person's reset says what the carrier holds", st)
 			}
 		}
-	})
-
-	t.Run("a late draw", func(t *testing.T) {
-		t.Parallel()
-		svc, binID, epoch := twoClaimSeat(t, "BIN-TC-LATE", a, b)
-		tx, err := svc.db.Begin()
-		testutil.MustNoErr(t, err, "begin")
-		defer func() { _ = tx.Rollback() }()
-		atSeat, err := svc.manifest.AnnounceLateDrawTx(tx, binID, epoch, 90)
-		testutil.MustNoErr(t, err, "the late draw")
-		testutil.MustNoErr(t, tx.Commit(), "commit")
-		if !atSeat {
-			t.Fatal("the late draw found no seat")
-		}
-		wantBoth(t, "the late draw", svc.db, binID, 90, epoch, -6, 2)
 	})
 }
 
@@ -381,7 +385,7 @@ func TestClaimingStations_AStaleStationsClaimsCount(t *testing.T) {
 	shared, alone := unclaimedSeat(t, db, "ALN-ST-01"), unclaimedSeat(t, db, "ALN-ST-02")
 	claimSeat(t, db, "WELD-ST-OLD-1", old, shared.Name)
 	claimSeat(t, db, "WELD-ST-OLD-2", old, alone.Name)
-	claimSeat(t, db, "WELD-ST-LIVE", live, shared.Name)
+	claimSeatBeforeOneStation(t, db, "WELD-ST-LIVE", live, shared.Name)
 	_, err := db.Exec(`UPDATE edge_registry SET status = 'stale' WHERE station_uid = $1`, old)
 	testutil.MustNoErr(t, err, "the old station goes stale")
 
@@ -398,4 +402,146 @@ func TestClaimingStations_AStaleStationsClaimsCount(t *testing.T) {
 	if got := adjustmentDsts(t, db, bin.ID); !slices.Equal(got, []string{old}) {
 		t.Errorf("a clear at the stale station's seat went to %q, want it alone (%q)", got, old)
 	}
+}
+
+// TestAnnouncement_EveryCountMadeAtCoreNamesItsDeclarationsRow: every door
+// that announces a count it made for a cart at a seat one station on the log
+// claims (Core has applied its log to row 7 of era 1) names, in that
+// station's copy, the row the count was declared at (row 7 for a count made at
+// Core, the line's own row 9 for the line count at its row), with no stream
+// fence (CS41). A copy names no row, and keeps the fence an older Edge's
+// fencedCount reads, where the count stands at no row the wire carries: a seat
+// two stations claim, a station Core has not seen on the log (declared at era
+// 0, row 0), and the line count at a row Core does not count the station from
+// its log at (below its cutover row), which is written as stated.
+func TestAnnouncement_EveryCountMadeAtCoreNamesItsDeclarationsRow(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	manifest := announcingService(db)
+	binSvc := NewBinService(db, manifest)
+	const loaded = `{"items":[{"catid":"PART-A","qty":40}]}`
+	release := func(n int) func(t *testing.T, bin *bins.Bin, station string) error {
+		return func(t *testing.T, bin *bins.Bin, _ string) error {
+			order := createTestOrder(t, db, sd.StorageNode.ID)
+			claimBinForTest(t, db, bin.ID, order.ID)
+			return manifest.SyncOrClearForReleased(bin.ID, order.ID, &n, protocol.DispositionReleasePartial, "operator")
+		}
+	}
+	claim := func(sync bool) func(t *testing.T, bin *bins.Bin, station string) error {
+		return func(t *testing.T, bin *bins.Bin, _ string) error {
+			order := createAskingTestOrder(t, db, sd.LineNode.ID)
+			testdb.ReserveBin(t, db, order.ID, bin.ID)
+			if sync {
+				return manifest.SyncUOPAndClaim(bin.ID, order.ID, 12)
+			}
+			return manifest.ClearAndClaim(bin.ID, order.ID)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		door func(t *testing.T, bin *bins.Bin, station string) error
+		row  int64 // the row the station's copy names
+	}{
+		{"a person's count at the bins page", func(t *testing.T, bin *bins.Bin, _ string) error {
+			_, err := binSvc.RecordCount(bin, 25, "operator-under-test")
+			return err
+		}, 7},
+		{"a person's load", func(t *testing.T, bin *bins.Bin, _ string) error {
+			_, err := manifest.SetForProduction(bin.ID, loaded, "PART-A", 40, protocol.DeclaredByPerson)
+			return err
+		}, 7},
+		{"a press finishing the cart", func(t *testing.T, bin *bins.Bin, _ string) error {
+			return manifest.RecordProducedBin(bin.ID, loaded, "PART-A", 40, "", nil, nil)
+		}, 7},
+		{"a person's clear", func(t *testing.T, bin *bins.Bin, _ string) error {
+			_, err := manifest.ClearForReuse(bin.ID, nil, protocol.DeclaredByPerson)
+			return err
+		}, 7},
+		{"a dispatch claim that sets the count", claim(true), 7},
+		{"a dispatch claim that clears the cart", claim(false), 7},
+		{"a release of part of the cart", release(10), 7},
+		{"a release of the whole cart", release(0), 7},
+		{"the line count at its row", func(t *testing.T, bin *bins.Bin, station string) error {
+			_, err := binSvc.RecordCountAtLogRow(bin, 30, "edge-operator", &LogAnchor{Station: station, Era: 1, ID: 9})
+			return err
+		}, 9},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			label := strings.ToUpper(strings.NewReplacer("'", "", " ", "-").Replace(c.name))
+			station := "edge-row-" + strings.ToLower(label) + ".line"
+			seat := ownedSeat(t, db, "ROW-"+label, station)
+			setApplied(t, db, station, 1, 7)
+			bin := createTestBin(t, db, seat.ID, "BIN-ROW-"+label, "PART-A", 30)
+			testutil.MustNoErr(t, c.door(t, placedBinAt(t, db, bin.ID), station), c.name)
+			if got := declaredAt(t, db, bin.ID, station, c.row); len(got) == 0 {
+				t.Fatalf("%s was not declared at %s's row 1/%d: %v declared", c.name, station, c.row,
+					declaredAt(t, db, bin.ID, station, 0))
+			}
+			copies := fencedTo(t, db, bin.ID)
+			adj, ok := copies[station]
+			if len(copies) != 1 || !ok {
+				t.Fatalf("%s was announced to %v, want %s alone", c.name, slices.Sorted(maps.Keys(copies)), station)
+			}
+			if adj.LogEra != 1 || adj.LogID != c.row {
+				t.Errorf("%s's copy to %s names row %d/%d, want 1/%d: its declaration's row",
+					c.name, station, adj.LogEra, adj.LogID, c.row)
+			}
+			if adj.AsOfNet != nil || adj.AsOfSeq != nil || adj.AsOfStation != "" {
+				t.Errorf("%s's copy to %s carries a stream fence (station %q), want none: a copy naming its row "+
+					"is applied at it", c.name, station, adj.AsOfStation)
+			}
+		})
+	}
+	// noRowFenced fails unless adj, the copy to station, names no row and
+	// carries station's fence.
+	noRowFenced := func(t *testing.T, station string, adj protocol.UOPAdjustment) {
+		t.Helper()
+		if adj.LogEra != 0 || adj.LogID != 0 {
+			t.Errorf("the copy to %s names row %d/%d, want none", station, adj.LogEra, adj.LogID)
+		}
+		if adj.AsOfNet == nil || adj.AsOfSeq == nil || adj.AsOfStation != station {
+			t.Errorf("the copy to %s carries no fence of its stream (station %q), want one: it names no row",
+				station, adj.AsOfStation)
+		}
+	}
+
+	t.Run("a seat two stations on the log claim", func(t *testing.T) {
+		const a, b = "edge-row-two-a.line", "edge-row-two-b.line"
+		seat := ownedSeat(t, db, "ROW-TWO", a)
+		claimSeatBeforeOneStation(t, db, "PROC-ROW-TWO-B", b, seat.Name)
+		setApplied(t, db, a, 1, 7)
+		setApplied(t, db, b, 1, 7)
+		bin := createTestBin(t, db, seat.ID, "BIN-ROW-TWO", "PART-A", 30)
+		_, err := binSvc.RecordCount(placedBinAt(t, db, bin.ID), 25, "operator-under-test")
+		testutil.MustNoErr(t, err, "the count")
+		copies := fencedTo(t, db, bin.ID)
+		if len(copies) != 2 {
+			t.Fatalf("the count was announced to %v, want both claimants", slices.Sorted(maps.Keys(copies)))
+		}
+		for st, adj := range copies {
+			noRowFenced(t, st, adj)
+		}
+	})
+
+	t.Run("a station Core has not seen on the log", func(t *testing.T) {
+		const station = "edge-row-off.line"
+		seat := ownedSeat(t, db, "ROW-OFF", station)
+		bin := createTestBin(t, db, seat.ID, "BIN-ROW-OFF", "PART-A", 30)
+		_, err := binSvc.RecordCount(placedBinAt(t, db, bin.ID), 25, "operator-under-test")
+		testutil.MustNoErr(t, err, "the count")
+		noRowFenced(t, station, fencedTo(t, db, bin.ID)[station])
+	})
+
+	t.Run("the line count at a row Core does not count the station from its log at", func(t *testing.T) {
+		station, a := d35Station(t, db, binSvc, sd, "row-below-cutover", true,
+			[]string{"draw", "draw", "draw", "draw", "cutover"}, 3, -1)
+		_, err := binSvc.RecordCountAtLogRow(a, 30, "edge-operator", &LogAnchor{Station: station, Era: 1, ID: 3})
+		testutil.MustNoErr(t, err, "the count")
+		adj := fencedTo(t, db, a.ID)[station]
+		if adj.NewRemaining != 30 {
+			t.Errorf("the copy to %s says %d, want 30: the count is written as stated", station, adj.NewRemaining)
+		}
+		noRowFenced(t, station, adj)
+	})
 }

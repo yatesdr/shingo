@@ -38,17 +38,24 @@ func buildSubjectRouter(svc *messaging.CoreDataService, askServer *asks.Server) 
 	router.RegisterSubject(r, protocol.SubjectNodeListRequest, svc.HandleNodeListRequest)
 	router.RegisterSubjectBare(r, protocol.SubjectCatalogPayloadsRequest, svc.HandleCatalogPayloadsRequest)
 	router.RegisterSubject(r, protocol.SubjectOrderStatusRequest, svc.HandleOrderStatusRequest)
-	router.RegisterSubject(r, protocol.SubjectBinUOPDelta, svc.HandleBinUOPDelta)
 	router.RegisterSubject(r, protocol.SubjectLinesideBucketLevel, svc.HandleLinesideBucketLevel)
-	router.RegisterSubject(r, protocol.SubjectProductionTicks, svc.HandleProductionTicks)
+	router.RegisterSubject(r, protocol.SubjectLogPage, svc.HandleLogPage)
 	router.RegisterSubject(r, protocol.SubjectPlantClaims, svc.HandlePlantClaims)
 	router.RegisterSubject(r, protocol.SubjectLinesideLevelReport, svc.HandleLinesideLevelReport)
 	router.RegisterSubject(r, protocol.SubjectDemandOrigin, svc.HandleDemandOrigin)
 	router.RegisterSubject(r, protocol.SubjectSupplyRefusal, svc.HandleSupplyRefusal)
-	router.RegisterSubject(r, protocol.SubjectHoldDropped, svc.HandleHoldDropped)
 	router.RegisterSubject(r, protocol.SubjectBinsWatch, svc.HandleBinWatch)
 	router.RegisterSubject(r, protocol.SubjectEdgeAsk, askServer.Handle)
 	router.RegisterSubject(r, protocol.SubjectEdgeCells, svc.HandleEdgeCells)
+	// The old count stream, which protocol declares no longer: an Edge below
+	// the floor (FloorEdge; v0.23.1 and older) still sends all three, so Core
+	// drops each without a word. A bin's count moves on the
+	// station's log, and the cells pages read its readings (HandleLogPage); a
+	// dropped hold is a row of that log.
+	// PIN: TestSubjectRouter_TheFloorsOldStreamIsDroppedSilently
+	router.RegisterSubjectBare(r, "inventory.bin_uop_delta", func(*protocol.Envelope) {})
+	router.RegisterSubjectBare(r, "production.ticks", func(*protocol.Envelope) {})
+	router.RegisterSubjectBare(r, "inventory.hold_dropped", func(*protocol.Envelope) {})
 
 	for _, s := range protocol.CoreInboundSubjects() {
 		if !r.Has(s) {

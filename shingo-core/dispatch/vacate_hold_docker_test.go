@@ -4,6 +4,8 @@ package dispatch
 
 import (
 	"database/sql"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
+	"shingocore/rds"
 	"shingocore/store"
 	"shingocore/store/orders"
 )
@@ -27,14 +30,13 @@ func vhLift(t *testing.T, db *store.DB, binID int64) {
 	tx, err := db.Begin()
 	testutil.MustNoErr(t, err, "begin lift")
 	defer func(tx *sql.Tx) { _ = tx.Rollback() }(tx)
-	_, err = db.LiftBinToTransitTx(tx, binID, transit.ID, "", time.Now().UTC())
+	_, err = db.LiftBinToTransitTx(tx, binID, transit.ID, time.Now().UTC())
 	testutil.MustNoErr(t, err, "lift")
 	testutil.MustNoErr(t, tx.Commit(), "commit lift")
 }
 
 // vhPlace is an arrival through THE ONE PLACEMENT (PlaceBinTx), which evicts a
-// ghost recorded on the node — and never touches last_lift_at (nor lifted_at,
-// decision 44b).
+// ghost recorded on the node — and never touches last_lift_at.
 func vhPlace(t *testing.T, db *store.DB, binID int64, node string) {
 	t.Helper()
 	n, err := db.GetNodeByDotName(node)
@@ -137,6 +139,49 @@ func TestVacate_HeldAtTheTapReleasedOnTheLift(t *testing.T) {
 	if fresh := prReload(t, r.db, z); fresh.WaitIndex != 1 || fresh.Status != StatusInTransit {
 		t.Errorf("after the release: wait_index %d status %s, want 1 in_transit", fresh.WaitIndex, fresh.Status)
 	}
+}
+
+// TestVacate_TheLiftsAppendMeetsTheFleet: the append after the lift meets the
+// fleet. A refusal the fleet answered goes on the row in its words, under the
+// hold's code and cause, and the hold stands for the next event; an append that
+// landed, Core's own write after it failing, counts as released: the robot has
+// the segment.
+func TestVacate_TheLiftsAppendMeetsTheFleet(t *testing.T) {
+	t.Parallel()
+	t.Run("refused", func(t *testing.T) {
+		t.Parallel()
+		r := newReleaseRig(t)
+		z, partial := vhHeldReturn(t, r, "VHRF")
+		vhLift(t, r.db, partial)
+		r.backend.SetReleaseError(fmt.Errorf("append: %w", &rds.APIError{Code: 60009, Msg: "Cannot find path"}))
+		if got := r.d.RedriveVacateWaits(partial); len(got) != 0 {
+			t.Fatalf("released %v on a refused append", got)
+		}
+		o := prReload(t, r.db, z)
+		const want = "Fleet refused: RDS error 60009: Cannot find path — retrying"
+		if QueueCause(o.QueueCause) != CauseVacateWaitingLift || o.QueueReason != want {
+			t.Errorf("the row reads %q under %q, want %q under %q", o.QueueReason, o.QueueCause, want, CauseVacateWaitingLift)
+		}
+		if o.WaitIndex != 0 || o.Status != StatusStaged {
+			t.Errorf("wait_index %d status %s, want 0 staged: nothing went", o.WaitIndex, o.Status)
+		}
+	})
+	t.Run("landed", func(t *testing.T) {
+		t.Parallel()
+		r := newReleaseRig(t)
+		z, partial := vhHeldReturn(t, r, "VHLD")
+		vhLift(t, r.db, partial)
+		before := r.appends()
+		r.backend.SetOnRelease(func() {
+			mustExecDispatch(t, r.db, `UPDATE orders SET status=$1 WHERE id=$2`, string(StatusFaulted), z)
+		})
+		if got := r.d.RedriveVacateWaits(partial); len(got) != 1 || got[0] != z {
+			t.Fatalf("released %v, want [%d]: the fleet took the segment", got, z)
+		}
+		if n := r.appends() - before; n != 1 {
+			t.Errorf("%d appends, want 1", n)
+		}
+	})
 }
 
 // TestVacate_FloorReleasesAfterTheBinLandsElsewhere: the floor reads the lift,
@@ -304,16 +349,151 @@ func TestVacate_CancelledPartnerDoesNotRelease(t *testing.T) {
 	}
 }
 
-// TestVacate_HardReleaseOverridesAHold: the Core hard release is the hatch for
-// a hold whose lift will not come, and it says what it bypassed.
-func TestVacate_HardReleaseOverridesAHold(t *testing.T) {
+// TestVacate_TheEngineersReleaseLeavesAHoldHeldAndSaysWhy: the engineer's
+// release of a leg held for a bin that has not left asks the vacate re-driver
+// and appends nothing: the leg stays held, and the engineer is told the hold's
+// cause and the bin it waits on. Once the bin has lifted, the same release
+// sends the leg, once.
+func TestVacate_TheEngineersReleaseLeavesAHoldHeldAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	r := newReleaseRig(t)
-	z, _ := vhHeldReturn(t, r, "VHH")
+	z, partial := vhHeldReturn(t, r, "VHH")
+	bin, err := r.db.GetBin(partial)
+	testutil.MustNoErr(t, err, "read the stamped bin")
 	before := r.appends()
-	testutil.MustNoErr(t, r.d.HardReleaseStagedOrder(z, "test-engineer"), "hard release of a held leg")
+	held := r.d.HardReleaseStagedOrder(z, "test-engineer")
+	var answer StillHeldError
+	if !errors.As(held, &answer) || answer.Cause != string(CauseVacateWaitingLift) ||
+		!strings.Contains(answer.Answer, "still held ("+string(CauseVacateWaitingLift)+")") ||
+		!strings.Contains(answer.Answer, bin.Label) || r.appends() != before {
+		t.Fatalf("the engineer's release before the lift: err %v (%+v), %d appends; want a StillHeldError under %s "+
+			"naming %s, nothing appended", held, answer, r.appends()-before, CauseVacateWaitingLift, bin.Label)
+	}
+
+	vhLift(t, r.db, partial)
+	testutil.MustNoErr(t, r.d.HardReleaseStagedOrder(z, "test-engineer"), "the engineer's release after the lift")
+	if again := r.d.HardReleaseStagedOrder(z, "test-engineer"); again == nil {
+		t.Errorf("a second press after the leg went answered nil, want it told the order is past its wait")
+	}
 	if n := r.appends() - before; n != 1 {
-		t.Errorf("%d appends, want 1", n)
+		t.Errorf("%d appends after the lift, want the leg once", n)
+	}
+}
+
+// TestHardRelease_TheAuditRowSaysWhoAskedAndWhatTheReleaserAnswered: the
+// engineer's release writes one audit row naming who asked and what the
+// wait's releaser answered: still held in the hold's words, the fleet's
+// refusal in its own, turned away while another release of the order is at
+// the fleet, and released, Core's own status write after it failing included.
+func TestHardRelease_TheAuditRowSaysWhoAskedAndWhatTheReleaserAnswered(t *testing.T) {
+	t.Parallel()
+	rows := func(t *testing.T, r releaseRig, id int64) []string {
+		t.Helper()
+		all, err := r.db.ListEntityAudit("order", id)
+		testutil.MustNoErr(t, err, "audit")
+		var out []string
+		for _, a := range all {
+			if a.Action == "hard_release" {
+				out = append(out, a.NewValue)
+			}
+		}
+		return out
+	}
+	asked := func(row, actor, answer string) bool {
+		return strings.HasPrefix(row, "HARD RELEASE asked by "+actor+" at a vacate-owned wait") &&
+			strings.Contains(row, "its releaser answered: "+answer)
+	}
+
+	t.Run("held", func(t *testing.T) {
+		t.Parallel()
+		r := newReleaseRig(t)
+		z, _ := vhHeldReturn(t, r, "HRH")
+		if err := r.d.HardReleaseStagedOrder(z, "test-engineer"); err == nil {
+			t.Fatal("the engineer's release of a hold not met reported released")
+		}
+		if got := rows(t, r, z); len(got) != 1 ||
+			!asked(got[0], "test-engineer", "still held ("+string(CauseVacateWaitingLift)+")") {
+			t.Errorf("hard_release rows = %q, want one saying who asked and that the hold still holds", got)
+		}
+	})
+
+	t.Run("the fleet refuses", func(t *testing.T) {
+		t.Parallel()
+		r := newReleaseRig(t)
+		z, partial := vhHeldReturn(t, r, "HRF")
+		vhLift(t, r.db, partial)
+		r.backend.SetReleaseError(fmt.Errorf("append: %w", &rds.APIError{Code: 60009, Msg: "Cannot find path"}))
+		if err := r.d.HardReleaseStagedOrder(z, "test-engineer"); err == nil {
+			t.Fatal("an engineer's release the fleet refused reported released")
+		}
+		if got := rows(t, r, z); len(got) != 1 || !asked(got[0], "test-engineer", "still held (") ||
+			!strings.Contains(got[0], "Cannot find path") {
+			t.Errorf("hard_release rows = %q, want one saying still held with the fleet's reason", got)
+		}
+	})
+
+	t.Run("a second release at the wait is turned away", func(t *testing.T) {
+		t.Parallel()
+		r := newReleaseRig(t)
+		z, partial := vhHeldReturn(t, r, "HRT")
+		vhLift(t, r.db, partial)
+		var inner error
+		fired := false
+		r.backend.SetOnRelease(func() {
+			if !fired {
+				fired = true
+				inner = r.d.HardReleaseStagedOrder(z, "second-engineer")
+			}
+		})
+		testutil.MustNoErr(t, r.d.HardReleaseStagedOrder(z, "test-engineer"), "the first engineer's release")
+		if !errors.Is(inner, errAppendInFlight) {
+			t.Fatalf("the second engineer's release error = %v, want errAppendInFlight", inner)
+		}
+		got := rows(t, r, z)
+		by := func(actor string) string {
+			for _, row := range got {
+				if strings.HasPrefix(row, "HARD RELEASE asked by "+actor+" ") {
+					return row
+				}
+			}
+			return ""
+		}
+		if len(got) != 2 ||
+			!asked(by("second-engineer"), "second-engineer", "turned away: another release of this order at this wait is at the fleet now") ||
+			!asked(by("test-engineer"), "test-engineer", "released: the robot has the segment") {
+			t.Errorf("hard_release rows = %q, want the second turned away and the first released", got)
+		}
+	})
+
+	t.Run("the fleet took it and Core's status write after it failed", func(t *testing.T) {
+		t.Parallel()
+		r := newReleaseRig(t)
+		z, partial := vhHeldReturn(t, r, "HRL")
+		vhLift(t, r.db, partial)
+		r.backend.SetOnRelease(func() { concurrentWriter(t, r.db, r.d.lifecycle, z, protocol.StatusCancelled) })
+		testutil.MustNoErr(t, r.d.HardReleaseStagedOrder(z, "test-engineer"), "an engineer's release the fleet took")
+		if got := rows(t, r, z); len(got) != 1 ||
+			!asked(got[0], "test-engineer", "released: the robot has the segment") {
+			t.Errorf("hard_release rows = %q, want one saying released: the robot has the segment", got)
+		}
+	})
+}
+
+// TestHardRelease_AnEmptySegmentIsRefused: a dig leg dwelling in its lane with
+// no destination yet ([pickup, wait]) has nothing after its wait. The
+// engineer's release there sends nothing (it appends nothing of its own, and
+// the dweller's release gives it a destination first, releaseDwellingDigLeg):
+// an empty final append would seal the fleet order with the robot in the lane.
+func TestHardRelease_AnEmptySegmentIsRefused(t *testing.T) {
+	t.Parallel()
+	r := newReleaseRig(t)
+	o := vsStagedLeg(t, r.db, "hre-dwell", "", "", StatusInTransit, []resolvedStep{vsPick("HRE-S0"), vsLane("HRE-S0")})
+	before := r.appends()
+	err := r.d.HardReleaseStagedOrder(o.ID, "test-engineer")
+	after := prReload(t, r.db, o.ID)
+	if err == nil || r.appends() != before || after.WaitIndex != 0 {
+		t.Fatalf("a hard release with nothing after the wait: err %v, %d appends, wait_index %d; want it "+
+			"refused, nothing sent, the row at wait_index 0", err, r.appends()-before, after.WaitIndex)
 	}
 }
 

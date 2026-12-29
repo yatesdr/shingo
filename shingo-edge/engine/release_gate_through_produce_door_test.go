@@ -15,7 +15,7 @@ import (
 // that writes Active = R1 and Staged = R2 (for press-index, the evac in the
 // active slot). An unflipped R1 is staged and would set a carrier on the
 // backfill position while R2, which lifts the on-deck carrier off it, is
-// queued: the release is held. The classifySwapLegsBySteps re-label is not
+// queued: the release is held. The classifyLegs re-label is not
 // pinned: the guard holds either arrangement.
 //
 // MUTATION: drop the refusePlacingLegWhileSiblingPending call from

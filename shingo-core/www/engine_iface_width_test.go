@@ -40,7 +40,7 @@ func assertInterfaceWidth(t *testing.T, name string, rt reflect.Type, want []str
 	}
 }
 
-// TestServiceAccessWidth pins Core's narrow surface at 48 methods. The
+// TestServiceAccessWidth pins Core's narrow surface at 44 methods. The
 // interface's own doc comment states the same number; keep them together.
 func TestServiceAccessWidth(t *testing.T) {
 	t.Parallel()
@@ -55,7 +55,6 @@ func TestServiceAccessWidth(t *testing.T) {
 		"CarrierBindings",
 		"ConfigPath",
 		"DashboardService",
-		"DeltaIntegrityByPayload",
 		"DemandEpisodeService",
 		"DeviceConfigService",
 		"Dispatcher",
@@ -72,17 +71,13 @@ func TestServiceAccessWidth(t *testing.T) {
 		"GlobalParamsService",
 		"HealthService",
 		"HeartbeatService",
-		"InventoryDeltaService",
 		"InventoryService",
 		"LoaderService",
 		"KanbanFamilyStates",
 		"KanbanLineStates",
 		"MissionService",
 		"MsgClient",
-		"NegativeLedgerExcursions",
-		"NegativeLedgerPayloads",
 		"NodeService",
-		"OpenNegativeBins",
 		"OrderService",
 		"PayloadService",
 		"Reconciliation",
@@ -99,8 +94,8 @@ func TestServiceAccessWidth(t *testing.T) {
 	assertInterfaceWidth(t, "ServiceAccess", reflect.TypeOf(&iface).Elem(), want)
 }
 
-// TestEngineOrchestrationWidth pins Core's wide surface at 66 methods:
-// ServiceAccess's 48 embedded, plus 17 orchestration verbs of its own. Each
+// TestEngineOrchestrationWidth pins Core's wide surface at 63 methods:
+// ServiceAccess's 44 embedded, plus 19 orchestration verbs of its own. Each
 // verb's reason for being on the wide surface (process state, or a transaction
 // across aggregates no one service owns) is its comment in engine_iface.go.
 func TestEngineOrchestrationWidth(t *testing.T) {
@@ -122,7 +117,6 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"ConfigPath",
 		"CreateBinMove",
 		"DashboardService",
-		"DeltaIntegrityByPayload",
 		"DemandEpisodeService",
 		"DeviceConfigService",
 		"Dispatcher",
@@ -140,17 +134,13 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"HardReleaseOrder",
 		"HealthService",
 		"HeartbeatService",
-		"InventoryDeltaService",
 		"InventoryService",
 		"LoaderService",
 		"KanbanFamilyStates",
 		"KanbanLineStates",
 		"MissionService",
 		"MsgClient",
-		"NegativeLedgerExcursions",
-		"NegativeLedgerPayloads",
 		"NodeService",
-		"OpenNegativeBins",
 		"OrderService",
 		"PayloadService",
 		"Reconciliation",
@@ -173,6 +163,7 @@ func TestEngineOrchestrationWidth(t *testing.T) {
 		"Tracker",
 		"UpdateNodeZones",
 		"ValidateAdvancedLoadSequence",
+		"WriteGroupLayout",
 	}
 	var iface EngineOrchestration
 	assertInterfaceWidth(t, "EngineOrchestration", reflect.TypeOf(&iface).Elem(), want)

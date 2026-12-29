@@ -177,7 +177,7 @@ func (o *Order) HoldFromBirth(cart int64) {
 
 // ErrSeveralCarts is OnlyBin refusing an order whose rows name more than one
 // cart: the caller asked "the order's cart" of an order that has several.
-var ErrSeveralCarts = errors.New("the order carries more than one cart")
+var ErrSeveralCarts = errors.New("the order carries more than one bin")
 
 // OnlyBin is the one cart the order carries, nil when it carries none. An order
 // whose rows name more than one cart is refused with ErrSeveralCarts: a site

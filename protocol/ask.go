@@ -44,9 +44,21 @@ const (
 	AskHeldPartials  = "held_partials"    // HeldPartialsRequest → []HeldPartial
 	// AskReseat: ReseatRequest → ReseatAnswer. Core re-announces the carrier at
 	// the node through the landing verb (a transit.bin_landed to the asking
-	// station, on Core's outbox ahead of the answer) and answers whether one
-	// stands there.
+	// station under a fresh placement stamp, on Core's outbox ahead of the
+	// answer) and answers whether one stands there; a cart the landing's rule
+	// does not address to the asker is refused. Kept for Edges that do not
+	// ask AskSeatRepair.
 	AskReseat = "reseat"
+	// AskSeatRepair: SeatRepairRequest → SeatRepairAnswer. The seat repair: the
+	// asker names its seat's node and what the seat held (SeatSaw), and Core
+	// answers with the cart at the node, under a row lock on it. A cart the
+	// landing's rule addresses to the asker goes as a landing carrying the
+	// stamp of the placement that put it there, never a fresh one, naming what
+	// the seat held (BinLanded.Repair), on Core's outbox ahead of the answer;
+	// another station's cart is answered NotYours and sent nowhere. An Edge
+	// asks it only of a Core whose ack names it, so an older Core is never
+	// asked and an older Edge never gets a repair's landing.
+	AskSeatRepair = "seat.repair"
 	// AskLoaderRetrieve: carriers asked for at a loader or an unloader, empties
 	// or fulls (LoaderRetrieveRequest.Direction), by a person or by a release
 	// (Origin); Core sizes and places them (dispatch.ReplenishLoader,
@@ -65,7 +77,7 @@ const (
 // PIN: TestAskKinds_NamesEveryAskConst
 func AskKinds() []string {
 	return []string{AskBinLoad, AskBinPush, AskBinCount, AskBinClear, AskQualityHold, AskClearHome,
-		AskPreflight, AskReleasePoints, AskHeldPartials, AskReseat, AskLoaderRetrieve, AskPartCreate}
+		AskPreflight, AskReleasePoints, AskHeldPartials, AskReseat, AskSeatRepair, AskLoaderRetrieve, AskPartCreate}
 }
 
 // EdgeAsk is one question. Body is the kind's request, encoded.
@@ -119,12 +131,60 @@ type ReseatRequest struct {
 // ReseatAnswer is the reseat ask's answer body: the node asked about, and
 // whether a carrier stands there. Landed true: its landing (BinLanded, with its
 // count, epoch and a fresh placement stamp) left Core's outbox before this
-// answer. Landed false: none stands there, and the station's seat at Node is
-// left by the carrier it held. Node rides the answer so an Edge applies it with
-// no memory of the ask (an answer after a restart).
+// answer. Landed false: none stands there. An Edge that holds the ask leaves
+// its seat's cart only while the seat still holds the cart the ask saw; an
+// answer for an ask it does not hold (one sent before a restart) is dropped.
 type ReseatAnswer struct {
 	Node   string `json:"node"`
 	Landed bool   `json:"landed"`
+}
+
+// SeatSaw is a seat as its Edge read it when it asked the seat repair
+// (AskSeatRepair): its open cart (BinID), its closed cart (ClosedBinID, a
+// produce cart a RELEASE shipped that has not left), each 0 for none, and the
+// placement stamp of the landing it last bound (PlacedSeq, nil for none). Core
+// echoes it on the repair's landing (BinLanded.Repair) and on its answer; the
+// Edge applies either only while the seat still is what it saw, so a cart
+// landed since keeps its seat.
+type SeatSaw struct {
+	BinID       int64  `json:"bin_id,omitempty"`
+	ClosedBinID int64  `json:"closed_bin_id,omitempty"`
+	PlacedSeq   *int64 `json:"placed_seq,omitempty"`
+}
+
+// Same reports whether s and o name the same seat state: the same carts and
+// the same stamp, or both no stamp.
+func (s SeatSaw) Same(o SeatSaw) bool {
+	if s.BinID != o.BinID || s.ClosedBinID != o.ClosedBinID || (s.PlacedSeq == nil) != (o.PlacedSeq == nil) {
+		return false
+	}
+	return s.PlacedSeq == nil || *s.PlacedSeq == *o.PlacedSeq
+}
+
+// SeatRepairRequest is the seat repair's body: the node, as the asking
+// station names it, and what its seat there held.
+type SeatRepairRequest struct {
+	Node string  `json:"node"`
+	Saw  SeatSaw `json:"saw"`
+}
+
+// SeatRepairAnswer is the seat repair's answer body: the node and what the
+// ask saw, echoed, and what Core holds there. BinID is the cart standing at
+// the node (0: none), sent to the asker as a landing ahead of this answer
+// (BinLanded.Repair) unless the seat held it closed. NotYours: another
+// station's cart, or no one's, so nothing was sent and the seat stays as it is.
+// PlacedSeq is the stamp of the placement that made the state answered, the
+// cart or none (its landing carries the same; 0: no such placement, or
+// NotYours), what a leave on an answer of no cart is stamped with: the Edge
+// tells it to the seats at the node (their told stamp); an older Edge ignores
+// the key.
+// PIN: TestSeatRepair_TheLandingCarriesThePlacementsStampAndNamesWhatTheSeatSaw, TestToldStamp_ARepairMovesItByItsStamp
+type SeatRepairAnswer struct {
+	Node      string  `json:"node"`
+	Saw       SeatSaw `json:"saw"`
+	BinID     int64   `json:"bin_id,omitempty"`
+	NotYours  bool    `json:"not_yours,omitempty"`
+	PlacedSeq int64   `json:"placed_seq,omitempty"`
 }
 
 // The values of LoaderRetrieveRequest.Direction: what each carrier is.

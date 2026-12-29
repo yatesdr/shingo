@@ -94,7 +94,7 @@ func seedConsumeNode(t *testing.T, db *store.DB, cfg consumeNodeConfig) (process
 	// emit deltas via binAtNode and decrement the cache without each setting
 	// active_bin_id; gap tests clear the pointer via SetProcessNodeActiveBinID.
 	defaultBin := int64(1)
-	db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &defaultBin, cfg.InitialUOP)
+	seatBind(db, nodeID, &claimID, &defaultBin, cfg.InitialUOP)
 	return processID, nodeID, styleID, claimID
 }
 

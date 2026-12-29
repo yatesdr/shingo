@@ -21,7 +21,7 @@ Open **Robots** on Core (`/robots`). Every AMR on shift reads **available** or
 
 On each Edge's **Production page**, the line's tiles read green on their
 stock: the counted slots show their counts, nothing flashes red. A red tile
-with **NOW** means the line is stopped waiting for that cart - deal with it
+with **NOW** means the line is stopped waiting for that bin - deal with it
 first.
 
 ## 3. The part counters are counting

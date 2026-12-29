@@ -74,6 +74,42 @@ type catidFacts struct {
 	tick        countedTick
 	lastOK      time.Time // the last good read (the snapshot's)
 	lastErr     string    // the last read's failure, "" after a good read
+	wrong       wrongPart // the part standing wrong (catidState.wrong)
+	from        countFrom // where the value's parts are counted from
+}
+
+// wrongPart is a part the PLC was confirmed on that the running style does
+// not run, with its confirm's time, whether that confirm was a baseline, and
+// where its parts are counted from.
+type wrongPart struct {
+	value    string
+	since    time.Time
+	baseline bool
+	from     countFrom
+}
+
+// countFrom is where the wrong-part item's parts are counted from, as its
+// detail words a baseline's: the confirm (since restart), or, for a part relit
+// from the log at start (relitWrongPart), its run's first stroke or the log's
+// first count.
+type countFrom int
+
+const (
+	fromConfirm countFrom = iota
+	fromRun
+	fromLogStart
+)
+
+// standing is f with the standing wrong part in place of the confirmed value
+// when the read names no part (a blind stretch, "0") or names the same part:
+// the item keeps the part, its since and its offer until a read of another
+// part replaces it (catidState.wrong). PIN:
+// TestWrongPartItem_StandsUntilThePartReturnsOrTheConfirm
+func (f catidFacts) standing() catidFacts {
+	if w := f.wrong; isIdentity(w.value) && (!isIdentity(f.value) || f.value == w.value) {
+		f.value, f.confirmedAt, f.baseline, f.from = w.value, w.since, w.baseline, w.from
+	}
+	return f
 }
 
 // forceHolds is the counted-part force's condition on a changeover started at
@@ -143,6 +179,12 @@ type catidState struct {
 	// answered (its log line or the ambiguity prompt): once per confirmed
 	// value, not per poke.
 	raisedFor time.Time
+	// wrong is the wrong part standing: set by a confirmed read of a part the
+	// running style does not run, or at start from the log (relitWrongPart),
+	// kept through reads that fail or name no part, and cleared by a confirmed
+	// read of a part it runs (onConfirmedCATID). The wrong-part item reads it
+	// (catidFacts.standing).
+	wrong wrongPart
 }
 
 // raiseOnce reports whether decideWithNoChangeover's answer on the confirmed
@@ -168,7 +210,7 @@ func (st *catidState) stableAt(now time.Time) bool {
 // caller's (factsOf). Called with cm.mu held.
 func (st *catidState) facts(now time.Time) catidFacts {
 	f := catidFacts{monitored: true, confirmedAt: st.confirmedAt, baseline: st.confirmedBaseline,
-		stable: st.stableAt(now), lastErr: st.lastErr}
+		stable: st.stableAt(now), lastErr: st.lastErr, wrong: st.wrong}
 	if st.seenValue {
 		f.value = st.lastConfirmed
 	}
@@ -293,8 +335,9 @@ func (e *Engine) startCatidMonitor() {
 }
 
 // prime enumerates the processes with an identity tag (identityTagOf), enables
-// WarLink publishing on each, and stores each one's state and first snapshot
-// with every value the process has emitted. Called once, from
+// WarLink publishing on each, and stores each one's state, with the wrong part
+// the log finds standing (relitWrongPart), and first snapshot with every value
+// the process has emitted. Called once, from
 // startCatidMonitor before the goroutine starts: it writes cm.states with no
 // lock. A process with a counter but no derivable tag is skipped and logged;
 // reprime brings an edited process in later. With WarLink off
@@ -333,9 +376,32 @@ func (cm *catidMonitor) prime() {
 		}
 		log.Printf("plc-catid: monitoring process %d (%s) on %s.%s", p.ID, p.Name, p.CounterPLCName, tag)
 		cm.states[p.ID] = &catidState{plcName: p.CounterPLCName, tagName: tag, processName: p.Name,
-			stableWindow: cm.eng.catidStableWindow}
+			stableWindow: cm.eng.catidStableWindow, wrong: cm.relitWrongPart(p.ID)}
 		cm.snapshots.Store(p.ID, &catidSnapshot{tag: tag, observed: observed[p.ID]})
 	}
+}
+
+// relitWrongPart is the wrong part a start finds standing: the part of the
+// process's newest counted reads that drew the wrong part, from the log
+// (store.DB.LatestWrongPartRun), counted from the first of them; a change, not
+// a baseline, when the counted read before them was of another part. None
+// when the newest counted read drew no wrong part or the log cannot be read.
+// PIN: TestWrongPartItem_RelightsAfterARestart
+func (cm *catidMonitor) relitWrongPart(processID int64) wrongPart {
+	run, err := cm.eng.db.LatestWrongPartRun(processID)
+	if err != nil {
+		log.Printf("plc-catid: process %d's wrong part from the log: %v", processID, err)
+		return wrongPart{}
+	}
+	if !isIdentity(run.CATID) {
+		return wrongPart{}
+	}
+	from := fromRun
+	if run.FromLogStart {
+		from = fromLogStart
+	}
+	changed := !run.FromLogStart && isIdentity(run.Before) && run.Before != run.CATID
+	return wrongPart{value: run.CATID, since: run.Since, baseline: !changed, from: from}
 }
 
 // observedByProcess reads every value each process has emitted, from the
@@ -693,6 +759,10 @@ func (cm *catidMonitor) onConfirmedCATID(processID int64, st *catidState, isChan
 	// it closed when it flagged). A baseline read after a restart answers it too.
 	if ok && len(set) > 0 && catidSetHas(set, st.lastConfirmed) {
 		cm.eng.clearAnsweredPostCutoverFlag(processID, styleID, st.lastConfirmed)
+		st.wrong = wrongPart{}
+	}
+	if ok && len(set) > 0 && !catidSetHas(set, st.lastConfirmed) && st.wrong.value != st.lastConfirmed {
+		st.wrong = wrongPart{value: st.lastConfirmed, since: st.confirmedAt, baseline: st.confirmedBaseline}
 	}
 	// Alert when the active style has configured or derived CATIDs and the live
 	// part is NONE of them (not just != a single value: a two-position style runs

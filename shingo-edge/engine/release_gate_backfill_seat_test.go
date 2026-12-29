@@ -18,7 +18,7 @@ import (
 //	R1  wait@front, pickup front, dropoff outbound, pickup inbound, dropoff BACKFILL
 //	R2  wait@paired, pickup paired, dropoff FRONT [, pickup second, dropoff paired]
 //
-// Both legs place a bin on the press. classifySwapLegsBySteps asks about the
+// Both legs place a bin on the press. classifyLegs asks about the
 // front position and labels R2 the supply leg; the guard has to hold R1 too,
 // which would set a bin on the backfill position nothing has lifted the
 // on-deck carrier off while R2 is queued. Under the RefillBy (Robot 2) flip R1

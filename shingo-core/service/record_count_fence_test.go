@@ -18,32 +18,37 @@ import (
 // (station, bin, epoch), read inside the count's transaction and carried on
 // the UOPAdjustment the count enqueues in it.
 
-func netDelta(binID, epoch, seq int64, delta int, net int64) *protocol.BinUOPDelta {
-	d := consumeDelta(binID, epoch, seq, delta)
-	d.Net = &net
-	return d
+// cursorAt writes the cursor the deleted delta applier left for station on
+// binID's generation epoch, as cursorFences reads it: last_seq seq and
+// applied_net net, nil for an Edge built before the running net.
+func cursorAt(t *testing.T, db *store.DB, station string, binID, epoch, seq int64, net *int64) {
+	t.Helper()
+	_, err := db.Exec(`INSERT INTO inventory_delta_dedup (station_uid, scope_kind, scope_key, epoch, last_seq, applied_net, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, NOW())`, station, protocol.InvDeltaScopeBin, strconv.FormatInt(binID, 10), epoch, seq, net)
+	testutil.MustNoErr(t, err, "the station's cursor")
 }
 
-func countWithFenceFixture(t *testing.T, label string) (*BinService, *InventoryDeltaService, int64, int64, string) {
+func netOf(v int64) *int64 { return &v }
+
+func countWithFenceFixture(t *testing.T, label string) (*BinService, int64, int64, string) {
 	t.Helper()
 	db := testDB(t)
 	testdb.SetupStandardData(t, db)
 	manifest := announcingService(db)
 	bins := NewBinService(db, manifest)
-	deltas := NewInventoryDeltaService(db, manifest, EpochAnnounce{Topic: announceTopic, CoreStation: "core.test"})
 	// A storage node is not sent an announcement, so the bin stands at a seat
 	// pinStation claims.
 	seat := ownedSeat(t, db, "SEAT-"+label, pinStation)
 	bin := createTestBin(t, db, seat.ID, label, "PART-A", 100)
-	return bins, deltas, bin.ID, binEpoch(t, db, bin.ID), seat.Name
+	return bins, bin.ID, binEpoch(t, db, bin.ID), seat.Name
 }
 
 func TestRecordCount_AnnouncesTheCountWithTheStationsCursor(t *testing.T) {
 	t.Parallel()
-	svc, deltas, binID, epoch, nodeName := countWithFenceFixture(t, "BIN-FENCE-1")
+	svc, binID, epoch, nodeName := countWithFenceFixture(t, "BIN-FENCE-1")
 	db := svc.db
 
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(pinStation, netDelta(binID, epoch, 1, -10, -10)), "seq 1")
+	cursorAt(t, db, pinStation, binID, epoch, 1, netOf(-10))
 
 	fresh, err := db.GetBin(binID)
 	testutil.MustNoErr(t, err, "read bin")
@@ -76,12 +81,6 @@ func TestRecordCount_AnnouncesTheCountWithTheStationsCursor(t *testing.T) {
 			"asks about no station's stream", net, seq, st)
 	}
 
-	// The window in flight at the count lands on top of it at Core, and the
-	// station, rebasing on AsOfNet, subtracts the same window: both read 45.
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(pinStation, netDelta(binID, epoch, 2, -5, -15)), "seq 2")
-	if got := binRemaining(t, db, binID); got != 45 {
-		t.Errorf("Core after the in-flight window = %d, want 45", got)
-	}
 	if got := binEpoch(t, db, binID); got != epoch {
 		t.Errorf("RecordCount moved delta_epoch %d -> %d; the fence replaces a bump, it does not add one", epoch, got)
 	}
@@ -94,7 +93,7 @@ func TestRecordCount_AnnouncesTheCountWithTheStationsCursor(t *testing.T) {
 // its own. Every count Core states is fenced per addressed station.
 func TestRecordCount_NoCursorFencesAtTheStart(t *testing.T) {
 	t.Parallel()
-	svc, _, binID, _, _ := countWithFenceFixture(t, "BIN-FENCE-2")
+	svc, binID, _, _ := countWithFenceFixture(t, "BIN-FENCE-2")
 	fresh, err := svc.db.GetBin(binID)
 	testutil.MustNoErr(t, err, "read bin")
 	res, err := svc.RecordCount(fresh, 7, "operator-under-test")
@@ -114,9 +113,9 @@ func TestRecordCount_NoCursorFencesAtTheStart(t *testing.T) {
 
 func TestRecordCount_UnanchoredCursorMeansNoFence(t *testing.T) {
 	t.Parallel()
-	svc, deltas, binID, epoch, _ := countWithFenceFixture(t, "BIN-FENCE-3")
+	svc, binID, epoch, _ := countWithFenceFixture(t, "BIN-FENCE-3")
 	// An Edge built before the running net: the row exists, applied_net is NULL.
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(pinStation, consumeDelta(binID, epoch, 1, -4)), "seq 1, no net")
+	cursorAt(t, svc.db, pinStation, binID, epoch, 1, nil)
 	fresh, err := svc.db.GetBin(binID)
 	testutil.MustNoErr(t, err, "read bin")
 	_, err = svc.RecordCount(fresh, 7, "operator-under-test")
@@ -133,10 +132,9 @@ func TestRecordCount_UnanchoredCursorMeansNoFence(t *testing.T) {
 // other's: one net cannot fence two streams, but each copy measures one.
 func TestRecordCount_TwoCountingStationsEachIsFencedAtItsOwn(t *testing.T) {
 	t.Parallel()
-	svc, deltas, binID, epoch, _ := countWithFenceFixture(t, "BIN-FENCE-4")
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(pinStation, netDelta(binID, epoch, 1, -3, -3)), "station 1")
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta("stn-other", netDelta(binID, epoch, 1, -2, -2)), "station 2")
-	testutil.MustNoErr(t, deltas.ApplyBinUOPDelta("stn-other", netDelta(binID, epoch, 2, -2, -4)), "station 2 again")
+	svc, binID, epoch, _ := countWithFenceFixture(t, "BIN-FENCE-4")
+	cursorAt(t, svc.db, pinStation, binID, epoch, 1, netOf(-3))
+	cursorAt(t, svc.db, "stn-other", binID, epoch, 2, netOf(-4))
 	fresh, err := svc.db.GetBin(binID)
 	testutil.MustNoErr(t, err, "read bin")
 	res, err := svc.RecordCount(fresh, 7, "operator-under-test")
@@ -189,31 +187,29 @@ func assertFence(t *testing.T, what, station string, adj protocol.UOPAdjustment,
 
 // TestCountsCoreStates_AreFencedPerAddressedStation: on the last arm (a seat
 // no station claims, two Edges registered) each count Core states goes to both,
-// and each copy is fenced at its own station's stream: a person's count and a
-// late draw at that station's cursor in the generation, net 0 at seq 0 for the
-// station with none; a reset at net 0, seq 0 of the generation it starts for
-// both, whatever they counted in the one it ended.
+// and each copy is fenced at its own station's stream: a person's count at
+// that station's cursor in the generation, net 0 at seq 0 for the station with
+// none; a reset at net 0, seq 0 of the generation it starts for both, whatever
+// they counted in the one it ended.
 func TestCountsCoreStates_AreFencedPerAddressedStation(t *testing.T) {
 	t.Parallel()
 	const a, b = "edge-fp-a.line", "edge-fp-b.line"
-	rig := func(t *testing.T, label string) (*BinService, *InventoryDeltaService, int64, int64) {
+	rig := func(t *testing.T, label string) (*BinService, int64, int64) {
 		t.Helper()
 		db := testDB(t)
 		testdb.SetupStandardData(t, db)
 		manifest := announcingService(db)
-		deltas := NewInventoryDeltaService(db, manifest, EpochAnnounce{Topic: announceTopic, CoreStation: "core.test"})
 		twoEdges(t, db, a, b)
 		seat := unclaimedSeat(t, db, "SEAT-"+label)
 		bin := createTestBin(t, db, seat.ID, label, "PART-A", 100)
 		epoch := binEpoch(t, db, bin.ID)
-		testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(a, netDelta(bin.ID, epoch, 1, -4, -4)), "station a counts")
-		testutil.MustNoErr(t, deltas.ApplyBinUOPDelta(a, netDelta(bin.ID, epoch, 2, -2, -6)), "station a counts again")
-		return NewBinService(db, manifest), deltas, bin.ID, epoch
+		cursorAt(t, db, a, bin.ID, epoch, 2, netOf(-6))
+		return NewBinService(db, manifest), bin.ID, epoch
 	}
 
 	t.Run("a person's count", func(t *testing.T) {
 		t.Parallel()
-		svc, _, binID, _ := rig(t, "BIN-FP-COUNT")
+		svc, binID, _ := rig(t, "BIN-FP-COUNT")
 		fresh, err := svc.db.GetBin(binID)
 		testutil.MustNoErr(t, err, "read bin")
 		_, err = svc.RecordCount(fresh, 50, "operator-under-test")
@@ -228,7 +224,7 @@ func TestCountsCoreStates_AreFencedPerAddressedStation(t *testing.T) {
 
 	t.Run("a reset", func(t *testing.T) {
 		t.Parallel()
-		svc, _, binID, epoch := rig(t, "BIN-FP-RESET")
+		svc, binID, epoch := rig(t, "BIN-FP-RESET")
 		_, err := svc.manifest.ClearForReuse(binID, nil, protocol.DeclaredByLifecycle)
 		testutil.MustNoErr(t, err, "the reset")
 		got := fencedTo(t, svc.db, binID)
@@ -241,25 +237,5 @@ func TestCountsCoreStates_AreFencedPerAddressedStation(t *testing.T) {
 			}
 			assertFence(t, "the reset", st, got[st], 0, 0)
 		}
-	})
-
-	t.Run("a late draw", func(t *testing.T) {
-		t.Parallel()
-		svc, _, binID, epoch := rig(t, "BIN-FP-LATE")
-		tx, err := svc.db.Begin()
-		testutil.MustNoErr(t, err, "begin")
-		defer func() { _ = tx.Rollback() }()
-		atSeat, err := svc.manifest.AnnounceLateDrawTx(tx, binID, epoch, 90)
-		testutil.MustNoErr(t, err, "the late draw's announcement")
-		testutil.MustNoErr(t, tx.Commit(), "commit")
-		if !atSeat {
-			t.Fatal("the late draw found no seat")
-		}
-		got := fencedTo(t, svc.db, binID)
-		if len(got) != 2 {
-			t.Fatalf("the late draw went to %d stations, want both on the last arm", len(got))
-		}
-		assertFence(t, "the late draw", a, got[a], -6, 2)
-		assertFence(t, "the late draw", b, got[b], 0, 0)
 	})
 }

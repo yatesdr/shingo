@@ -102,7 +102,7 @@ func abStrandFixture(t *testing.T, prefix string, v abStrand) *abStrandRun {
 	if v.releaseHolder {
 		steps, _ := decodeSteps(h.StepsJSON)
 		seg, more, off := splitSegment(steps, h.WaitIndex)
-		testutil.MustNoErr(t, d.appendSegmentAndAdvance(h, seg, more, off, "test release"), "release the holder")
+		testutil.MustNoErr(t, d.appendSegmentAndAdvance(mustClaim(t, d, h), seg, more, off, "test release"), "release the holder")
 		h = prReloadUUID(t, db, hUUID)
 	}
 	r.holderSteps, r.holderReadAt = h.StepsJSON, h
@@ -227,11 +227,16 @@ func TestABStrand_ADiggerWithAStationWaitParksUnderTheHonestCause(t *testing.T) 
 
 // TestABStrand_AHolderPastItsWaitIsNotSwapped — the holder's station wait was
 // released and its pickup went to the fleet under the mouth bin: its robot is
-// carrying that bin out, so the wait is the claimed one and nothing moves.
+// carrying that bin out, so nothing moves. The digger's bin behind it is in
+// turn behind a pickup the fleet has, so the digger is sent to wait its turn.
 func TestABStrand_AHolderPastItsWaitIsNotSwapped(t *testing.T) {
 	t.Parallel()
 	r := abStrandFixture(t, "ABS3", abStrand{releaseHolder: true})
-	r.assertNotSwapped(t, CauseDigBlockerClaimed)
+	r.assertNotSwapped(t, CauseLaneOccupied)
+	if r.digger.VendorOrderID == "" || protocol.IsAcquiring(r.digger.Status) {
+		t.Errorf("digger %d is %s (vendor %q), want sent: its bin is in turn behind the holder's",
+			r.digger.ID, r.digger.Status, r.digger.VendorOrderID)
+	}
 }
 
 // TestABStrand_MixedPartsAreNotSwapped — the mouth bin carries another part,
@@ -276,22 +281,24 @@ func TestABStrand_AReleaseThatReadThePlanBeforeTheSwapSendsTheNewPickup(t *testi
 	steps, _ := decodeSteps(stale.StepsJSON)
 	seg, more, off := splitSegment(steps, stale.WaitIndex)
 	before := len(r.backend.ReleaseCalls())
-	probe := stale
-	if err := r.d.appendSegmentAndAdvance(&probe, seg, more, off, "stale probe"); !errors.Is(err, ErrPlanChanged) {
+	// The release's claim read the plan before the exchange: its row is the stale one.
+	probe := mustClaim(t, r.d, &stale)
+	*probe.order = stale
+	if err := r.d.appendSegmentAndAdvance(probe, seg, more, off, "stale probe"); !errors.Is(err, ErrPlanChanged) {
 		t.Fatalf("stale append = %v, want ErrPlanChanged", err)
 	}
 	if n := len(r.backend.ReleaseCalls()) - before; n != 0 {
 		t.Fatalf("the stale append reached the fleet %d time(s)", n)
 	}
 
-	release := stale
-	r.d.dispatchFleetRelease(testEnvelope(), &release, seg, more, off)
+	*probe.order = stale
+	r.d.dispatchFleetRelease(testEnvelope(), probe, seg, more, off)
 	if n := len(r.backend.ReleaseCalls()) - before; n != 1 {
 		t.Fatalf("station release appends = %d, want 1 (re-cut once)", n)
 	}
 	fresh := reloadOrder(t, r.db, r.holder.ID)
 	if IsGateStaged(fresh) {
-		testutil.MustNoErr(t, r.d.appendGateTail(fresh, "test lane release"), "the lane wait's tail")
+		testutil.MustNoErr(t, r.d.appendGateTail(mustClaim(t, r.d, fresh), "test lane release"), "the lane wait's tail")
 	}
 	var locs []string
 	for _, c := range r.backend.ReleaseCalls()[before:] {

@@ -409,6 +409,138 @@ func TestFlowSave_AProcessWithNoScreenSavesItsFirstStyle(t *testing.T) {
 	}
 }
 
+// TestFlowSave_ANodeAnotherStationClaimsIsRefusedByName: a flow save whose
+// cell claims a node Core's list marks as another station's
+// (protocol.NodeInfo.ClaimedBy) is a 409 whose error is the sentence the
+// composer bar shows (desktop-bodies.js saveOutcome), naming the node and the
+// station, once and with nothing before it, and nothing is written. The same
+// cell on a node nobody else claims saves.
+func TestFlowSave_ANodeAnotherStationClaimsIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	pid, err := db.CreateProcess("HELD-PROC", "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	for i, name := range []string{"HELD-A", "FREE-A"} {
+		id, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: name, Name: name, Sequence: i + 1, Enabled: true})
+		testutil.MustNoErr(t, err, "position "+name)
+		_, err = db.EnsureProcessNodeRuntime(id)
+		testutil.MustNoErr(t, err, "runtime "+name)
+	}
+	styleID, err := db.CreateStyle("HELD-STYLE", "", pid)
+	testutil.MustNoErr(t, err, "create style")
+
+	h, router, eng := realFlowRouterEngine(t, db)
+	var list []protocol.NodeInfo
+	for _, name := range []string{"HELD-A", "FREE-A", "HELD-STG", "HELD-SRC", "HELD-DST"} {
+		list = append(list, protocol.NodeInfo{Name: name})
+	}
+	list[0].ClaimedBy = "Line A"
+	eng.SetCoreNodes(list, false)
+	cookie := authCookie(t, h)
+	save := func(node string) *http.Response {
+		cells := []domain.FlowCell{{
+			CoreNodeName: node, Role: "consume", SwapMode: "two_robot", PayloadCode: "PART-HELD",
+			InboundStaging: "HELD-STG", InboundSource: "HELD-SRC", OutboundDestination: "HELD-DST",
+		}}
+		pv := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/flow/preview",
+			map[string]any{"to_style_id": styleID, "cells": cells}, cookie)
+		fingerprint, _ := flowBody(t, pv)["fingerprint"].(string)
+		if fingerprint == "" {
+			t.Fatal("the preview returned no fingerprint; the save below would be refused as stale")
+		}
+		return doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/flow/save",
+			map[string]any{"to_style_id": styleID, "cells": cells, "fingerprint": fingerprint}, cookie)
+	}
+
+	resp := save("HELD-A")
+	assertStatus(t, resp, http.StatusConflict)
+	want := "HELD-A is claimed by Line A. A node may be claimed by one station only: " +
+		"pick another node, or remove the claim on Line A first."
+	if msg, _ := flowBody(t, resp)["error"].(string); msg != want {
+		t.Errorf("the refusal reads %q, want %q", msg, want)
+	}
+	if got, err := db.ListStyleNodeClaims(styleID); err != nil || len(got) != 0 {
+		t.Fatalf("a refused save left claims %v (%v)", got, err)
+	}
+
+	resp = save("FREE-A")
+	assertStatus(t, resp, http.StatusOK)
+	if got, err := db.ListStyleNodeClaims(styleID); err != nil || len(got) != 1 || got[0].CoreNodeName != "FREE-A" {
+		t.Fatalf("the style holds %v (%v), want the one cell on FREE-A", got, err)
+	}
+}
+
+// TestRestoreStyle_ANodeAnotherStationClaimsIsRefusedByName: restoring a
+// retired style brings its claims back live, so a claim naming a node Core's
+// list marks as another station's (protocol.NodeInfo.ClaimedBy) refuses the
+// restore with the flow save's sentence (a 409), and the style stays retired.
+// A style whose claims name nodes nobody else claims is restored, and so is
+// the refused one once a live claim of this Edge names the node (a double
+// claim made before the rule stays restorable).
+func TestRestoreStyle_ANodeAnotherStationClaimsIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	pid, err := db.CreateProcess("RST-PROC", "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	claim := func(style int64, node string) {
+		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+			StyleID: style, CoreNodeName: node, Role: "consume", SwapMode: "two_robot", PayloadCode: "PART-RST",
+			InboundStaging: "RST-STG", InboundSource: "RST-SRC", OutboundDestination: "RST-DST",
+		})
+		testutil.MustNoErr(t, err, "claim "+node)
+	}
+	retiredStyle := func(name, node string) int64 {
+		id, err := db.CreateStyle(name, "", pid)
+		testutil.MustNoErr(t, err, "create style "+name)
+		claim(id, node)
+		testutil.MustNoErr(t, db.DeleteStyle(id), "retire style "+name)
+		return id
+	}
+	held, free := retiredStyle("RST-HELD", "HELD-A"), retiredStyle("RST-FREE", "FREE-A")
+
+	h, router, eng := realFlowRouterEngine(t, db)
+	var list []protocol.NodeInfo
+	for _, name := range []string{"HELD-A", "FREE-A", "RST-STG", "RST-SRC", "RST-DST"} {
+		list = append(list, protocol.NodeInfo{Name: name})
+	}
+	list[0].ClaimedBy = "Line A"
+	eng.SetCoreNodes(list, false)
+	cookie := authCookie(t, h)
+	restore := func(id int64) *http.Response {
+		return doRequest(t, router, "POST", "/api/styles/"+itoa(id)+"/restore", map[string]any{}, cookie)
+	}
+	retired := func(id int64) bool {
+		s, err := db.GetStyle(id)
+		testutil.MustNoErr(t, err, "read style")
+		return s.DeletedAt != nil
+	}
+
+	resp := restore(held)
+	assertStatus(t, resp, http.StatusConflict)
+	want := "HELD-A is claimed by Line A. A node may be claimed by one station only: " +
+		"pick another node, or remove the claim on Line A first."
+	if msg, _ := flowBody(t, resp)["error"].(string); msg != want {
+		t.Errorf("the refusal reads %q, want %q", msg, want)
+	}
+	if !retired(held) {
+		t.Error("a refused restore brought the style back")
+	}
+	assertStatus(t, restore(free), http.StatusOK)
+	if retired(free) {
+		t.Error("the restored style on a node nobody else claims is still retired")
+	}
+
+	// A live style of this Edge claims HELD-A, as a double claim made before
+	// the rule left it: the restore stands.
+	live, err := db.CreateStyle("RST-LIVE", "", pid)
+	testutil.MustNoErr(t, err, "create the live style")
+	claim(live, "HELD-A")
+	assertStatus(t, restore(held), http.StatusOK)
+	if retired(held) {
+		t.Error("the restore of a style on a node this Edge already claims was refused")
+	}
+}
+
 // TestChangeoverStart_FlowFingerprintIsCheckedFirst: a stale flow_fingerprint
 // is 409 stale and StartProcessChangeover (and so ClearPostCutoverFlag, its
 // first step) never runs; a matching one starts; an absent one starts

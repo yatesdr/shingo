@@ -170,3 +170,113 @@ func refusedOr(err error, refused func(string) error) error {
 	}
 	return err
 }
+
+// HeldPickupReaim is a waiting pull re-aimed at the cart in front of its own
+// in the same lane (dispatch.reaimAtFront): nothing holds the front cart, so
+// the pull's cart waits for a dig while the front cart waits for nobody. The
+// pull gives up its cart and takes the front one; its plan is re-pointed by
+// the gate's release (rebindGatedPickup), which resolves the pickup by cart.
+// Every field is what the decision read; the transaction re-checks each under
+// locks.
+type HeldPickupReaim struct {
+	OrderID, LaneOwner int64
+	WaitIndex          int
+	UpdatedAt          time.Time
+	From, To           int64
+	FromNodeID         int64
+	ToNodeID           int64
+	OrderNote          string
+	FromNote, ToNote   string
+}
+
+// ReaimHeldPickup writes a re-aim in ONE transaction, or nothing, as
+// ExchangeHeldPickup does with two orders. It returns false and an error
+// wrapping ErrExchangeRefused when a re-check refuses it: the order is still
+// at the wait index and updated_at the decision read, and non-terminal; its
+// cart is still at its slot, unlocked and claimed by it; the front cart is
+// still at its slot, unlocked, unclaimed, and held by no other order. Then
+// the order's claim, hold and cart row move to the front cart, and one
+// pickup_reaimed audit_log row is written for the order and each bin.
+// PIN: TestReaim_CancellingTheFrontOrderReaimsTheWaitingPullAtTheFrontCart (dispatch)
+func (db *DB) ReaimHeldPickup(r HeldPickupReaim) (bool, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("pickup re-aim: begin: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
+	if err := reaimHeldPickupTx(tx, r); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("pickup re-aim: commit: %w", err)
+	}
+	return true, nil
+}
+
+func reaimHeldPickupTx(tx *sql.Tx, r HeldPickupReaim) error {
+	now := clock.Now().UTC()
+	refused := func(why string) error { return fmt.Errorf("%w: %s", ErrExchangeRefused, why) }
+	res, err := tx.Exec(fmt.Sprintf(`UPDATE orders SET updated_at=$1
+		WHERE id=$2 AND wait_index=$3 AND updated_at=$4 AND status NOT IN (%s)`, protocol.TerminalStatusSQLList()),
+		now, r.OrderID, r.WaitIndex, r.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return refused("the order changed since the decision read it")
+	}
+	var fromOK, toOK bool
+	if err := tx.QueryRow(`SELECT
+		  bool_or(id=$1 AND node_id=$3 AND NOT locked AND claimed_by=$5),
+		  bool_or(id=$2 AND node_id=$4 AND NOT locked AND claimed_by IS NULL)
+		FROM (SELECT id, node_id, locked, claimed_by FROM bins WHERE id IN ($1,$2) ORDER BY id FOR UPDATE) b`,
+		r.From, r.To, r.FromNodeID, r.ToNodeID, r.OrderID).Scan(&fromOK, &toOK); err != nil {
+		return err
+	}
+	if !fromOK || !toOK {
+		return refused("a cart moved, locked or changed hands")
+	}
+	var strangers int
+	if err := tx.QueryRow(`SELECT count(*) FROM reservations
+		WHERE resource_kind=$1 AND `+reservations.ActiveStateSQL("")+` AND bin_id IN ($2,$3) AND order_id<>$4`,
+		string(reservations.KindBin), r.From, r.To, r.OrderID).Scan(&strangers); err != nil {
+		return err
+	}
+	if strangers != 0 {
+		return refused("another order holds one of the carts")
+	}
+	if _, err := tx.Exec(`UPDATE bins SET claimed_by=NULL, updated_at=$3 WHERE id=$1 AND claimed_by=$2`,
+		r.From, r.OrderID, now); err != nil {
+		return err
+	}
+	if err := reservations.ReleaseByBinForOrder(tx, r.From, r.OrderID); err != nil {
+		return err
+	}
+	if err := reservations.Acquire(tx, r.OrderID, r.LaneOwner, r.To, pickupReaimActor); err != nil {
+		return refusedOr(err, refused)
+	}
+	if err := bins.ClaimTx(tx, r.To, r.OrderID); err != nil {
+		return refused(err.Error())
+	}
+	if err := reservations.Confirm(tx, r.OrderID, r.To); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE order_bins SET bin_id=$3 WHERE order_id=$1 AND bin_id=$2`,
+		r.OrderID, r.From, r.To); err != nil {
+		return err
+	}
+	for _, row := range []struct {
+		entity string
+		id     int64
+		note   string
+	}{{"order", r.OrderID, r.OrderNote}, {"bin", r.From, r.FromNote}, {"bin", r.To, r.ToNote}} {
+		if _, err := tx.Exec(`INSERT INTO audit_log (entity_type, entity_id, action, old_value, new_value, actor)
+			VALUES ($1, $2, 'pickup_reaimed', '', $3, $4)`, row.entity, row.id, row.note, pickupReaimActor); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// pickupReaimActor names the re-aim on the reservation rows and the ledger.
+const pickupReaimActor = "pickup-reaim"

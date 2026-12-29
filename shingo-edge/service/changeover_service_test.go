@@ -2,6 +2,7 @@ package service
 
 import (
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -254,5 +255,42 @@ func TestChangeover_NodeAndStationTaskMutations(t *testing.T) {
 	testutil.MustNoErr(t, err, "list by station")
 	if len(byStation) != 1 {
 		t.Errorf("by station = %d, want 1", len(byStation))
+	}
+}
+
+// TestChangeover_CreateMintsOnASwitchedOffLine: Create given a node task at a
+// node the process has no row for, on a line a person switched auto-reorder
+// off for. The row it mints takes the line's switch, as every new runtime
+// row does (processes.EnsureRuntimeRow), and is written as the seat door
+// writes a mint's row (processes.InsertSeat): a position on no screen, its
+// code the node's name.
+//
+// Scar: Create's own insert started the minted row's runtime with no hold, so
+// a switched-off line's new position asked for material.
+func TestChangeover_CreateMintsOnASwitchedOffLine(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	svc := NewChangeoverService(db)
+	pid, fromStyle := testdb.SeedProcessStyle(t, db, "SYN-P", "SYN-FROM")
+	toStyle, err := db.CreateStyle("SYN-TO", "", pid)
+	testutil.MustNoErr(t, err, "to style")
+	_, err = processes.FlipAutoReorder(db.DB, pid, false, "SYN-LEAD", "test", time.Now())
+	testutil.MustNoErr(t, err, "the line switched off")
+
+	_, err = svc.Create(pid, &fromStyle, toStyle, "x", "", nil,
+		[]processes.NodeTaskInput{{ProcessID: pid, CoreNodeName: "SYN-MINTED", Situation: "add", State: "waiting"}},
+		nil, nil)
+	testutil.MustNoErr(t, err, "create changeover")
+	n, err := db.GetProcessNodeByCoreNodeName("SYN-MINTED")
+	testutil.MustNoErr(t, err, "the minted row")
+	if n.Code != "SYN-MINTED" || n.Derived || n.OperatorStationID != nil || !n.Enabled {
+		t.Errorf("minted row: code %q derived %v on screen %v enabled %v; want a position on no screen named "+
+			"for its node", n.Code, n.Derived, n.OperatorStationID != nil, n.Enabled)
+	}
+	rt, err := db.GetProcessNodeRuntime(n.ID)
+	testutil.MustNoErr(t, err, "the minted row's runtime")
+	if rt.ReorderHold != domain.ReorderHoldPersonOff || rt.ReorderHoldNote != "SYN-LEAD" {
+		t.Errorf("the minted row on a switched-off line holds %q by %q, want the line's off by SYN-LEAD",
+			rt.ReorderHold, rt.ReorderHoldNote)
 	}
 }

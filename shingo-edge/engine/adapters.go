@@ -25,6 +25,18 @@ func (e *plcEmitter) AttributeTick(processID, pointStyleID int64) plc.TickIdenti
 	return e.eng.attributeTick(processID, pointStyleID)
 }
 
+// CountRead counts a counted read in one transaction (Engine.countRead). An
+// emitter with no engine counts nothing.
+func (e *plcEmitter) CountRead(r plc.CountedRead) bool {
+	if e.eng == nil {
+		return false
+	}
+	return e.eng.countRead(r)
+}
+
+// EmitCounterDelta puts a tick on the bus uncounted, for the engine's
+// subscriber to count in a count of its own (countTickEvent): the poll counts
+// through CountRead; tests drive a tick here.
 func (e *plcEmitter) EmitCounterDelta(rpID, processID, delta, newCount int64, anomaly string, id plc.TickIdentity) {
 	e.bus.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
 		ReportingPointID: rpID, ProcessID: processID, StyleID: id.StyleID, Delta: delta, NewCount: newCount, Anomaly: anomaly,
@@ -35,11 +47,24 @@ func (e *plcEmitter) EmitCounterDelta(rpID, processID, delta, newCount int64, an
 	}
 }
 
+// EmitLineCounterDelta puts a station counter's strokes on the bus
+// uncounted, for the engine's subscriber to count in a count of its own
+// (handleLineCounterDelta): the poll counts through CountLineRead; tests
+// drive a station's strokes here.
 func (e *plcEmitter) EmitLineCounterDelta(counterID, processID, delta int64, anomaly string, id plc.TickIdentity) {
 	e.bus.Emit(Event{Type: EventLineCounterDelta, Payload: LineCounterDeltaEvent{
 		CounterID: counterID, ProcessID: processID, StyleID: id.StyleID, CATID: id.CATID, Kind: id.Kind,
 		Delta: delta, Anomaly: anomaly,
 	}})
+}
+
+// CountLineRead counts a station counter's read in one transaction
+// (Engine.countLineRead). An emitter with no engine counts nothing.
+func (e *plcEmitter) CountLineRead(r plc.CountedLineRead) bool {
+	if e.eng == nil {
+		return false
+	}
+	return e.eng.countLineRead(r)
 }
 
 func (e *plcEmitter) EmitPLCConnected(plcName string) {
@@ -63,9 +88,20 @@ func (e *plcEmitter) EmitPLCHealthRecover(plcName string) {
 }
 
 func (e *plcEmitter) EmitCounterReadError(rpID int64, plcName, tagName, errMsg string) {
+	if e.eng != nil {
+		e.eng.noteCountStop(plcName, tagName)
+	}
 	e.bus.Emit(Event{Type: EventCounterReadError, Payload: CounterReadErrorEvent{
 		ReportingPointID: rpID, PLCName: plcName, TagName: tagName, Error: errMsg,
 	}})
+}
+
+// EmitCounterSeeded ends the engine's told stamps for plcName/tagName's stop:
+// a seed ends the stop as a counted read does (endCountStop).
+func (e *plcEmitter) EmitCounterSeeded(plcName, tagName string) {
+	if e.eng != nil {
+		e.eng.endCountStop(plcName, tagName)
+	}
 }
 
 func (e *plcEmitter) EmitWarLinkConnected() {

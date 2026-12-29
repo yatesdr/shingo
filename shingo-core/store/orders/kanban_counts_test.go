@@ -82,7 +82,7 @@ func mkGroupWithChild(t *testing.T, db *sql.DB, groupName, childName, typeCode s
 		`INSERT INTO nodes (name, is_synthetic, enabled) VALUES ($1, true, true) RETURNING id`,
 		groupName).Scan(&grpID), "create group")
 	testutil.MustNoErr(t, db.QueryRow(
-		`INSERT INTO nodes (name, is_synthetic, enabled, parent_id) VALUES ($1, false, true, $2) RETURNING id`,
+		`INSERT INTO nodes (name, is_synthetic, enabled, parent_id, depth) VALUES ($1, false, true, $2, 1) RETURNING id`,
 		childName, grpID).Scan(&childID), "create child")
 	testutil.MustNoErr(t, db.QueryRow(
 		`INSERT INTO bin_types (code) VALUES ($1) RETURNING id`, typeCode).Scan(&btID), "create bin type")

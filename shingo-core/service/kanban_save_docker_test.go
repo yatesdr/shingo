@@ -60,7 +60,7 @@ func TestSaveKanban_ThePlainGroupsSaveWritesNoRow(t *testing.T) {
 // TestKanbanSave_APlainGroupsOverflowIsAProperty: the modal's whole flush on a plain
 // group with lanes refuses nothing and makes no row, its overflow going to the
 // property with its audit row. A row with no levels on the same shape (strict only)
-// saves too; a level on it is still refused.
+// saves too, and so does a level.
 func TestKanbanSave_APlainGroupsOverflowIsAProperty(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -120,8 +120,8 @@ func TestKanbanSave_APlainGroupsOverflowIsAProperty(t *testing.T) {
 	want := 1
 	chk, err = svc.SaveKanban(KanbanSave{GroupNodeID: grpID, Levels: []KanbanLevelSave{{BinTypeID: bt, Want: &want}}})
 	testutil.MustNoErr(t, err, "a level")
-	if !mgRefusedBy(chk, "SKL-LANES-L1") {
-		t.Errorf("a level on a lane group: refusals %v, want one naming the lane", chk.Refusals)
+	if chk.Err() != nil {
+		t.Errorf("a level on a lane group: refusals %v, want none: a kanban may hold its level in a lane", chk.Refusals)
 	}
 }
 

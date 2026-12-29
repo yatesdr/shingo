@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/internal/testdb"
 	"shingoedge/store"
+	"shingoedge/store/stationlog"
 )
 
 // Whether Core speaks feeds is read off the ack's Feeds map: nil is an older
@@ -30,7 +32,7 @@ func TestOnCoreAck_CoreSpeaksFeeds(t *testing.T) {
 		{"newer Core again", map[string]string{protocol.FeedCatalog: "c1"}, true},
 	}
 	for _, c := range cases {
-		e.OnCoreAck(&protocol.EdgeHeartbeatAck{StationID: "edge.test", ServerTS: time.Now().UTC(), Feeds: c.feeds})
+		e.OnCoreAck(&protocol.EdgeHeartbeatAck{ServerTS: time.Now().UTC(), Feeds: c.feeds})
 		if got := e.CoreSpeaksFeeds(); got != c.want {
 			t.Errorf("%s: CoreSpeaksFeeds = %v, want %v", c.name, got, c.want)
 		}
@@ -249,6 +251,44 @@ func TestOnCoreAck_TellsTheObserverAfterTheAckMoved(t *testing.T) {
 	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}})
 	if len(seen) != 2 {
 		t.Errorf("a removed observer was told %d more times", len(seen)-2)
+	}
+}
+
+// TestCoreLink_WritesOneRowPerChange: the first ack writes Core heard; acks
+// after it write nothing; a heartbeat tick past FeedAsOfAfter since the last
+// ack writes Core not heard once, naming that ack; the next ack, heard again.
+func TestCoreLink_WritesOneRowPerChange(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	e := testEngine(t, db)
+	at := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
+	e.feeds.now = func() time.Time { return at }
+	kinds := func() []string {
+		var out []string
+		for _, r := range logRows(t, db) {
+			if r.Kind == string(stationlog.KindCoreHeard) || r.Kind == string(stationlog.KindCoreNotHeard) {
+				out = append(out, r.Kind)
+			}
+		}
+		return out
+	}
+	e.ageFeeds()
+	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}})
+	at = at.Add(time.Minute)
+	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}})
+	e.ageFeeds()
+	at = at.Add(FeedAsOfAfter + time.Second)
+	e.ageFeeds()
+	e.ageFeeds()
+	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}})
+	want := "core_heard,core_not_heard,core_heard"
+	if got := strings.Join(kinds(), ","); got != want {
+		t.Errorf("the link's rows: %s, want %s", got, want)
+	}
+	var link stationlog.Link
+	lastOf(t, db, stationlog.KindCoreNotHeard, &link)
+	if link.LastAck != stationlog.Stamp(time.Date(2026, 11, 14, 9, 1, 0, 0, time.UTC)) {
+		t.Errorf("Core not heard names the ack %q, want the last one, 09:01", link.LastAck)
 	}
 }
 

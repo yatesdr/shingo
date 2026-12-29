@@ -5,6 +5,9 @@ package uop
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +22,7 @@ import (
 // named for its plant event (Consumed, Produced, Fallthrough,
 // CaptureToLineside, PilesChanged, ResendLevels), not a raw call with a
 // hand-picked reason. Test files are exempt; so is uop, whose accumulator
-// records through its private recordBin.
+// marks through its private markBucket.
 func TestArch_NoDirectRecordBinOrRecordBucket(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
@@ -29,7 +32,7 @@ func TestArch_NoDirectRecordBinOrRecordBucket(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			// The uop package records through its private recordBin.
+			// The uop package marks through its private markBucket.
 			if filepath.Base(path) == "uop" {
 				return filepath.SkipDir
 			}
@@ -140,16 +143,17 @@ func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 		"SetProcessNodeActiveBinID(",
 		"SetProcessNodeActiveBinIDAndEpoch(",
 		"ClearProcessNodeActiveBinAndCount(",
-		"ClearProcessNodeCarrier(",
-		"ClearProcessNodeCarrierIfBound(",
+		"LeaveProcessNodeSeat(",
 		"SetProcessNodeRuntime(",
 		"SetProcessNodeRuntimeWithBin(",
 		"SetProcessNodeRuntimeWithBinAndEpoch(",
 		"SetProcessNodeRuntimeClaimCountAndEpoch(",
+		"SetProcessNodeCountFromCoreIn(",
+		"RefreshProcessNodeEpoch(",
 		// The landing's bind.
 		".BindLandingAt(",
 		".BindLandingIn(",
-		"SetProcessNodeRuntimeWithBinAndEpochIn(",
+		"SetProcessNodeRuntimeForLoadIn(",
 	}
 
 	var bad []string
@@ -190,9 +194,9 @@ func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 
 // TestArch_ResidentPayloadHasOneDoorway pins the chokepoint: the resident
 // identity is written from one place, so "who last said what this carrier is"
-// has an answer. Two patterns: the store method the doorway calls, and the SQL
+// has an answer. The patterns: the store doors the doorway calls, and the SQL
 // column, assigned only in the doorway's statement
-// (processes.SetRuntimeLinesidePayload).
+// (processes.writeRuntimeLineside).
 //
 // Scar: active_claim_id, which the identity replaced as "what stands here",
 // is written by many paths, most of them stamping the requested style, with
@@ -208,6 +212,14 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 		},
 		"lineside_payload_code=": {
 			filepath.Join("store", "processes", "processes.go"): true,
+		},
+		"SwapRuntimeLinesidePayload": {
+			filepath.Join("engine", "lineside_carrier_doorway.go"): true,
+			filepath.Join("store", "processes", "processes.go"):    true,
+		},
+		"RestoreRuntimeLinesidePayload": {
+			filepath.Join("engine", "lineside_carrier_doorway.go"): true,
+			filepath.Join("store", "processes", "processes.go"):    true,
 		},
 	}
 
@@ -227,7 +239,7 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 		if rel == filepath.Join("store", "processes", "processes.go") {
 			if n := strings.Count(string(data), "lineside_payload_code="); n != 1 {
 				bad = append(bad, fmt.Sprintf("%s assigns lineside_payload_code= in %d statements, want 1 "+
-					"(the doorway's SetRuntimeLinesidePayload)", rel, n))
+					"(the doorway's writeRuntimeLineside)", rel, n))
 			}
 		}
 		for pat, patAllowed := range patterns {
@@ -252,11 +264,11 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 }
 
 // TestArch_CarrierLeavesThroughOneVerb pins "the carrier left" to one verb.
-// Engine.carrierLeft (engine/carrier_left.go) clears the pointer and the count
-// through uop.ClearActiveBin and records the departure through the lineside
-// doorway; no other production file may call ClearActiveBin on the sink, or
-// record a departure on its own: a second caller is a door that nulls
-// active_bin_id and can forget the identity. Tests are exempt. The same file
+// Engine.leaveSeat (engine/carrier_left.go) clears the pointer and the count
+// through uop.LeaveSeat and records the departure through the lineside
+// doorway; no other production file may call LeaveSeat on the sink, or record
+// a departure on its own: a second caller is a door that nulls active_bin_id
+// and can forget the identity. Tests are exempt. The same file
 // is the one door for a count Core made for a bound carrier
 // (Engine.setSeatCountLocked, under countMu): a second caller of the sink's
 // SetClaimCountAndEpoch would write a seat beside the count lock.
@@ -264,16 +276,14 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
 	verb := filepath.Join("engine", "carrier_left.go")
-	// The store's delegates run the statements of the same two names
-	// (processes.ClearActiveBinIfBound, processes.LeaveAtPickup) that the
-	// sink's verbs reach through uop's store surface: not calls on the sink.
+	// The store's delegate runs the statement of the same name
+	// (processes.LeaveSeat) that the sink's verb reaches through uop's store
+	// surface: not a call on the sink.
 	delegates := filepath.Join("store", "process_node_runtime.go")
 	// The sink's methods with no receiver, so a call is caught whatever names
 	// the sink: Engine.deltaSink, a local, a parameter.
 	patterns := []struct{ text, alsoAllowed string }{
-		{".ClearActiveBin(", ""},
-		{".ClearActiveBinIfBound(", delegates}, // one named carrier's form of it (carrierLeftIfBound)
-		{".LeaveAtPickup(", delegates},         // the pickup's form of the same statement
+		{".LeaveSeat(", delegates},
 		{"domain.CarrierDeparted", ""},
 		{".SetClaimCountAndEpoch(", ""}, // a Core-made count, under countMu
 	}
@@ -312,9 +322,86 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	testutil.MustNoErr(t, err, "walk")
 	if len(bad) > 0 {
 		t.Errorf("a carrier departure, or a Core-made seat count, outside carrier_left.go:\n  %s\n\n"+
-			"Call Engine.carrierLeft (carrierLeftLocked or carrierLeftIfBound when countMu is not held) — it clears the "+
-			"pointer and the count and records the departure through the lineside doorway, so the "+
+			"Call Engine.leaveSeat with the cart the act read (carrierLeftAsSeen or carrierLeftIfBound when countMu is not "+
+			"held) — it clears the pointer and the count and records the departure through the lineside doorway, so the "+
 			"identity cannot be left behind; write a count Core made through Engine.setSeatCountLocked.",
+			strings.Join(bad, "\n  "))
+	}
+}
+
+// TestArch_TheClosedCartHasOneReader pins who reads a seat's closed cart, now
+// the log's (stationlog.ClosedCartSQL: the "after" of the seat's latest cart
+// row): the store's statements, the log's own rows and its purge (which keeps
+// that row), the verbs that end it (engine/carrier_left.go, through the
+// field), and nothing else. Every other reader reads ActiveBinID, which a
+// produce RELEASE clears, so it reads the seat empty, as the board shows it.
+// It reads code, not comments: a field read (x.ClosedBinID), a call of
+// ClosedCartSQL, or a string naming the log's closed flag or the dropped
+// column (closed_bin_id, left only in the migrations that made and moved it
+// and the boot's shape check). Tests are exempt.
+func TestArch_TheClosedCartHasOneReader(t *testing.T) {
+	t.Parallel()
+	root := edgeRepoRoot(t)
+	fieldAllowed := map[string]bool{
+		filepath.Join("engine", "carrier_left.go"):          true, // holdsClosed, the verbs that end it
+		filepath.Join("store", "processes", "processes.go"): true, // the scan
+	}
+	readAllowed := map[string]bool{
+		filepath.Join("store", "processes", "processes.go"):   true, // the statements
+		filepath.Join("store", "stationlog", "stationlog.go"): true, // the read, a row's seat after it, the purge's keep
+	}
+	columnAllowed := map[string]bool{
+		filepath.Join("store", "migration_v67.go"): true, // its DDL
+		filepath.Join("store", "migration_v70.go"): true, // the move to the log, and its way back
+		filepath.Join("store", "boot_check.go"):    true, // the pre-merge numbering's shape, read before a start
+	}
+	var bad []string
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, rerr := filepath.Rel(root, path)
+		if rerr != nil {
+			return rerr
+		}
+		f, perr := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if perr != nil {
+			return perr
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.SelectorExpr:
+				if x.Sel.Name == "ClosedBinID" && !fieldAllowed[rel] {
+					bad = append(bad, fmt.Sprintf("%s reads .ClosedBinID", fset.Position(x.Pos())))
+				}
+			case *ast.Ident:
+				if x.Name == "ClosedCartSQL" && !readAllowed[rel] {
+					bad = append(bad, fmt.Sprintf("%s reads the log's closed cart (ClosedCartSQL)", fset.Position(x.Pos())))
+				}
+			case *ast.BasicLit:
+				if x.Kind != token.STRING {
+					break
+				}
+				if strings.Contains(x.Value, "closed_bin_id") && !columnAllowed[rel] {
+					bad = append(bad, fmt.Sprintf("%s names closed_bin_id, the closed cart's old home", fset.Position(x.Pos())))
+				}
+				if strings.Contains(x.Value, "after.closed") && !readAllowed[rel] && !columnAllowed[rel] {
+					bad = append(bad, fmt.Sprintf("%s reads the log's closed flag", fset.Position(x.Pos())))
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	testutil.MustNoErr(t, err, "walk")
+	if len(bad) > 0 {
+		t.Errorf("a reader of the closed cart outside its verbs:\n  %s\n\n"+
+			"Read the seat's open cart (ActiveBinID) to read the seat as every page does, or put the reader beside "+
+			"Engine.closedCartLeft in engine/carrier_left.go and pin what it changes on the board.",
 			strings.Join(bad, "\n  "))
 	}
 }

@@ -65,13 +65,13 @@ func homeClearSentence(arm string) string {
 // ClearLoaderHome asks Core to clear the home at nodeID and returns the
 // board's one sentence for what Core did.
 func (e *Engine) ClearLoaderHome(nodeID int64) (string, error) {
-	node, _, claim, err := e.loadActiveNode(nodeID)
+	node, read, claim, err := e.loadActiveNode(nodeID)
 	if err != nil {
 		return "", err
 	}
 	req := protocol.ClearHomeRequest{HomeNode: node.CoreNodeName}
 	ans, status, err := e.sendHomeClear(req, func(late *protocol.ClearHomeResponse, lateStatus int) {
-		if sentence, lerr := e.afterHomeClear(nodeID, node, claim, late, lateStatus); lerr != nil {
+		if sentence, lerr := e.afterHomeClear(node, read, claim, late, lateStatus); lerr != nil {
 			log.Printf("home_clear: node %s, answered late: %v", node.Name, lerr)
 		} else {
 			log.Printf("home_clear: node %s, answered late: %s", node.Name, sentence)
@@ -80,7 +80,7 @@ func (e *Engine) ClearLoaderHome(nodeID int64) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("clear home %s: %w", node.Name, err)
 	}
-	return e.afterHomeClear(nodeID, node, claim, ans, status)
+	return e.afterHomeClear(node, read, claim, ans, status)
 }
 
 // sendHomeClear is the home clear's one send: an ask (clear_home, which Core
@@ -124,12 +124,14 @@ func homeClearAnswer(a *protocol.EdgeAnswer) (*protocol.ClearHomeResponse, int, 
 
 // afterHomeClear is the home clear's follow-up on Core's answer: the zero
 // recorded on the seat whenever Core made it, a refusal's rows into the bins
-// copy before its sentence, the board's sentence for the arm Core chose.
-func (e *Engine) afterHomeClear(nodeID int64, node *processes.Node, claim *processes.NodeClaim, ans *protocol.ClearHomeResponse, status int) (string, error) {
+// copy before its sentence, the board's sentence for the arm Core chose. read
+// is the seat as the tap read it, which the zero is guarded by.
+func (e *Engine) afterHomeClear(node *processes.Node, read *processes.RuntimeState, claim *processes.NodeClaim, ans *protocol.ClearHomeResponse, status int) (string, error) {
+	nodeID := node.ID
 	// The zero stands whenever Core made it (every confirm past the fence and
 	// its checks, whatever arm): record it.
 	if ans.DeltaEpoch != 0 {
-		if err := e.carrierClearedInPlace(nodeID, node.CoreNodeName, persistedClaimID(claim), ans.BinID, ans.DeltaEpoch); err != nil {
+		if err := e.carrierClearedInPlace(processes.CarrierOf(read), node.CoreNodeName, persistedClaimID(claim), ans.BinID, ans.DeltaEpoch, byHomeClear); err != nil {
 			log.Printf("home_clear: record the zero at node %d: %v", nodeID, err)
 		}
 	}

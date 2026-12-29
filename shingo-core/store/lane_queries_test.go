@@ -3,7 +3,10 @@
 package store_test
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -32,6 +35,28 @@ func TestFindStoreSlot_SkipsReservedSlot(t *testing.T) {
 	if got.ID != slot2ID {
 		t.Fatalf("store slot = %d (depth %v), want slot2=%d — the reserved deepest slot must be skipped",
 			got.ID, got.Depth, slot2ID)
+	}
+}
+
+// TestConfirmReleaseDrop_ASlotAnotherOrderHoldsNamesTheHolder: a release hand
+// on a slot another order holds is refused, and the refusal names that order,
+// so the lane's release (releaseRetrieveCandidate) can say who holds it.
+func TestConfirmReleaseDrop_ASlotAnotherOrderHoldsNamesTheHolder(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	laneID, _, _, slot3ID := laneFixture(t, db, "RDH")
+	holder := testdb.CreateOrder(t, db)
+	taker := testdb.CreateOrder(t, db)
+	testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, holder.ID, slot3ID, "test"), "the holder's slot")
+
+	slot3, err := db.GetNode(slot3ID)
+	testutil.MustNoErr(t, err, "the pass's read of the chosen slot")
+	_, err = db.ConfirmReleaseDrop(laneID, slot3, taker.ID, 0, nil)
+	if err == nil {
+		t.Fatalf("order %d's release hand took slot %d from order %d", taker.ID, slot3ID, holder.ID)
+	}
+	if want := fmt.Sprintf("held by order %d", holder.ID); !strings.Contains(err.Error(), want) {
+		t.Fatalf("the refusal %q does not say %q", err, want)
 	}
 }
 
@@ -212,6 +237,67 @@ func TestFindSourceBinInLane_NoMatch(t *testing.T) {
 	// Should be at depth 3 (deepest empty — back-to-front packing).
 	if storeSlot.Depth == nil || *storeSlot.Depth != 3 {
 		t.Errorf("store slot depth = %v, want 3 (deepest empty)", storeSlot.Depth)
+	}
+}
+
+// TestInTurn_ACartBehindCartsBeingCollectedIsInTurn pins IN TURN: a cart is
+// in turn when every cart in front of it is being collected, hard-claimed by a
+// live order that has its pickup of that cart with the fleet, or whose only
+// wait not passed before that pickup is its own lane wait on this lane. A pull
+// claims a cart in turn (FindSourceBinInLane), and no dig is planned for it
+// (FindBuriedBin). A claimant held at a station, at another lane's wait, or
+// behind two waits is not collecting.
+func TestInTurn_ACartBehindCartsBeingCollectedIsInTurn(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	wait := func(kind string, lane int64) map[string]any {
+		return map[string]any{"action": protocol.ActionWait, "node": "TURN-SPOT", "wait_kind": kind, "wait_lane": lane}
+	}
+	for i, c := range []struct {
+		name   string
+		waits  func(lane int64) []map[string]any
+		at     int
+		inTurn bool
+	}{
+		{"its pickup is with the fleet", func(int64) []map[string]any { return nil }, 0, true},
+		{"it waits at this lane's spot", func(l int64) []map[string]any { return []map[string]any{wait(protocol.WaitKindLane, l)} }, 0, true},
+		{"it is past a station wait and at this lane's spot", func(l int64) []map[string]any {
+			return []map[string]any{wait(protocol.WaitKindStation, 0), wait(protocol.WaitKindLane, l)}
+		}, 1, true},
+		{"it is held at a station", func(int64) []map[string]any { return []map[string]any{wait(protocol.WaitKindStation, 0)} }, 0, false},
+		{"it waits at another lane's spot", func(l int64) []map[string]any { return []map[string]any{wait(protocol.WaitKindLane, l+1000)} }, 0, false},
+		{"a station wait stands before this lane's", func(l int64) []map[string]any {
+			return []map[string]any{wait(protocol.WaitKindStation, 0), wait(protocol.WaitKindLane, l)}
+		}, 0, false},
+	} {
+		prefix := fmt.Sprintf("TURN%d", i)
+		laneID, s1, s2, _ := laneFixture(t, db, prefix)
+		slot1, err := db.GetNode(s1)
+		mustNo(t, err)
+		front := testdb.CreateBinAtNode(t, db, "PAY-TURN", s1, prefix+"-FRONT")
+		behind := testdb.CreateBinAtNode(t, db, "PAY-TURN", s2, prefix+"-BEHIND")
+		steps := append(c.waits(laneID), map[string]any{"action": protocol.ActionPickup, "node": slot1.Name},
+			map[string]any{"action": protocol.ActionDropoff, "node": "TURN-LINE"})
+		raw, err := json.Marshal(steps)
+		mustNo(t, err)
+		claimant := testdb.CreateOrder(t, db, func(o *orders.Order) {
+			o.StepsJSON, o.SourceNode = string(raw), slot1.Name
+			o.Status, o.VendorOrderID = protocol.StatusStaged, prefix+"-V"
+		})
+		for w := 0; w < c.at; w++ {
+			mustNo(t, db.UpdateOrderWaitIndex(claimant.ID, w, w+1))
+		}
+		testdb.ClaimBinForTest(t, db, front.ID, claimant.ID)
+		testdb.HoldCart(t, db, claimant.ID, front.ID)
+
+		found, ferr := db.FindSourceBinInLane(laneID, "PAY-TURN", 0)
+		if got := ferr == nil && found.ID == behind.ID; got != c.inTurn {
+			t.Errorf("%s: the cart behind found by the pull = %v (%v, %v), want %v", c.name, got, found, ferr, c.inTurn)
+		}
+		dug, _, derr := db.FindBuriedBin(laneID, "PAY-TURN")
+		if got := derr == nil && dug.ID == behind.ID; got == c.inTurn {
+			t.Errorf("%s: the cart behind is a dig's = %v (%v), want %v", c.name, got, derr, !c.inTurn)
+		}
 	}
 }
 
@@ -437,7 +523,7 @@ func TestGroupSlotState_AnswersAsTheSelectorsDo(t *testing.T) {
 	// armor and lets go of L1-S2; its drop is its last, so its delivery follows.
 	state, err := nodes.ReadGroupSlotState(db.DB, grp.ID)
 	testutil.MustNoErr(t, err, "")
-	if _, err := db.ConfirmReleaseDrop(l2.ID, s2[0].ID, a.ID, s1[2].ID, nil); err != nil {
+	if _, err := db.ConfirmReleaseDrop(l2.ID, s2[0], a.ID, s1[2].ID, nil); err != nil {
 		t.Fatalf("A's release hand: %v", err)
 	}
 	mustNo(t, db.UpdateOrderDeliveryNode(a.ID, s2[0].Name))

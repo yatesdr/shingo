@@ -33,6 +33,23 @@ async function submitOrder(orderID) {
 }
 
 async function releaseOrder(orderID, el) {
+    // The page asks what the station asks (orders-body.html carries the offer):
+    // the count only where the offer shows the keypad, or could not be read.
+    // Otherwise it confirms and posts the offer's one button as the station
+    // does (releaseButtonBody); RELEASE SHORT's screen is the station's alone,
+    // and its RELEASE PARTIAL is RELEASE's body. Its OK is the primary button.
+    const d = (el && el.dataset) || {};
+    if (d.releaseKeypad === 'no') {
+        const empty = d.releaseButton === 'release_empty';
+        const ok = empty ? 'Release empty' : 'Release';
+        if (!await confirm(empty ? 'Release this order empty?' : 'Release this order?', { ok, cancel: 'Keep it staged', danger: false })) return;
+        try {
+            await api.post('/api/orders/' + orderID + '/release', releaseButtonBody(d.releaseButton));
+            toast(empty ? 'Order released — empty (manifest cleared)' : 'Order released', 'success');
+            htmx.trigger(document.body, 'refreshOrders');
+        } catch (e) { toast('Error: ' + e.message, 'error'); }
+        return;
+    }
     // The operator declares the bin's remaining count rather than the page
     // assuming it empty: empty or 0 is capture_lineside (manifest cleared), N
     // is send_partial_back with PartialCount N. Parts pulled to lineside are
@@ -71,6 +88,17 @@ async function releaseOrder(orderID, el) {
     async function postRelease(b) {
         await api.post('/api/orders/' + orderID + '/release', b);
     }
+}
+
+// releaseButtonBody is the body the station posts for an offer's one button
+// (operator-release.js releaseButtonBody): RELEASE EMPTY a count of 0, its
+// releasedNothingBody; any other, RELEASE's, no count.
+// PIN: TestJSUnits/orders.release-confirm.test.js
+function releaseButtonBody(button) {
+    if (button === 'release_empty') {
+        return { disposition: 'capture_lineside', qty_by_part: {}, qty_by_part_suggested: {}, called_by: 'admin-ui' };
+    }
+    return { called_by: 'admin-ui' };
 }
 
 // templateOf is the payload's pack and UOP ratio from the Edge's catalog copy,

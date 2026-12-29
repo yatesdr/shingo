@@ -2,9 +2,8 @@
 // node types, group and lane layout, node properties, station and payload
 // bindings, and node-state queries. The outer store/ keeps one-line delegate
 // methods on *store.DB; callers name nodes.Node and its siblings directly.
-// Readers that join bins or payloads (GetGroupLayout, ListNodeStates,
-// GetEffectivePayloads, FindSourceBinInLane) are composition methods at the
-// outer store/ level.
+// Readers that join bins or payloads (ListNodeStates, GetEffectivePayloads,
+// FindSourceBinInLane) are composition methods at the outer store/ level.
 package nodes
 
 import (
@@ -12,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"shingo/protocol"
 
@@ -183,7 +184,31 @@ var ErrNameBlank = errors.New("a node needs a name: the fleet, the stations and 
 // named; Core's boot report names a stored node so named.
 func NameIsBlank(name string) bool { return strings.TrimSpace(name) == "" }
 
-// Create inserts a new node and sets n.ID on success.
+// ErrLaneDepthTaken refuses two slots of one lane at one depth: the database's
+// rule (migration v215's nodes_lane_depth_unique), checked at commit, so a
+// write that reorders a lane in one transaction passes.
+// PIN: TestV215_TheDepthRulesHoldAndDownDropsThem
+var ErrLaneDepthTaken = errors.New("two slots of a lane at one depth")
+
+// LaneDepthTakenError is ErrLaneDepthTaken in the database's words, which name
+// the lane and the slots.
+type LaneDepthTakenError struct{ Detail string }
+
+func (e *LaneDepthTakenError) Error() string { return e.Detail }
+func (e *LaneDepthTakenError) Unwrap() error { return ErrLaneDepthTaken }
+
+// LaneDepthTaken returns err as a *LaneDepthTakenError when it is the lane
+// depth rule's refusal, and err as it is otherwise.
+func LaneDepthTaken(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "nodes_lane_depth_unique" {
+		return &LaneDepthTakenError{Detail: pgErr.Message}
+	}
+	return err
+}
+
+// Create inserts a new node and sets n.ID on success, and n.Depth to the depth
+// it takes (placedDepth).
 func Create(db *sql.DB, n *Node) error {
 	// Trimmed here as well as at the form: scene sync and the other
 	// non-handler callers write through this door too. Silent, no warning log.
@@ -194,29 +219,75 @@ func Create(db *sql.DB, n *Node) error {
 	if err := requireMarkedGroup(db, n); err != nil {
 		return err
 	}
-	id, err := helpers.InsertID(db, `INSERT INTO nodes (name, is_synthetic, zone, enabled, depth, node_type_id, parent_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-		n.Name, n.IsSynthetic, n.Zone, n.Enabled, helpers.NullableInt(n.Depth), helpers.NullableInt64(n.NodeTypeID), helpers.NullableInt64(n.ParentID))
+	depth, err := placedDepth(db, 0, n.NodeTypeID, n.IsSynthetic, n.ParentID, n.Depth)
 	if err != nil {
 		return fmt.Errorf("create node: %w", err)
 	}
-	n.ID = id
-	return flattenOffLane(db, id)
+	id, err := helpers.InsertID(db, `INSERT INTO nodes (name, is_synthetic, zone, enabled, depth, node_type_id, parent_id) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+		n.Name, n.IsSynthetic, n.Zone, n.Enabled, helpers.NullableInt(depth), helpers.NullableInt64(n.NodeTypeID), helpers.NullableInt64(n.ParentID))
+	if err != nil {
+		return fmt.Errorf("create node: %w", LaneDepthTaken(err))
+	}
+	n.ID, n.Depth = id, depth
+	return nil
+}
+
+// placedDepth is the depth node nodeID (0 for a new one) takes under parentID
+// (nil for none), asked the depth its writer was handed (nil for none). It is
+// the one rule every writer of a parent or a depth goes through, so a physical
+// node with a parent always has a depth:
+//   - a LANE node: none; its own depth ranks nothing;
+//   - any other synthetic node, or a node with no parent: the depth asked;
+//   - under a group (NGRP): 1, a flat position (flattenOffLaneSQL's rule);
+//   - under a LANE: the depth asked, else the place behind the lane's last slot;
+//   - under any other node: the depth asked, else 1.
+//
+// PIN: TestDepth_ANodePutUnderAParentWithNoDepth, TestNodeFormOutOfALaneIsAFlatPosition
+func placedDepth(q helpers.QueryRower, nodeID int64, nodeTypeID *int64, synthetic bool, parentID *int64, asked *int) (*int, error) {
+	var (
+		isLane     bool
+		parentType string
+		back       int
+	)
+	if err := q.QueryRow(`SELECT
+		COALESCE($3::bigint = (SELECT id FROM node_types WHERE code = 'LANE'), false),
+		COALESCE((SELECT pt.code FROM nodes p JOIN node_types pt ON pt.id = p.node_type_id WHERE p.id = $1), ''),
+		COALESCE((SELECT MAX(s.depth) FROM nodes s WHERE s.parent_id = $1 AND s.id <> $2), 0) + 1`,
+		helpers.NullableInt64(parentID), nodeID, helpers.NullableInt64(nodeTypeID)).Scan(&isLane, &parentType, &back); err != nil {
+		return nil, fmt.Errorf("place node %d: %w", nodeID, err)
+	}
+	one := 1
+	switch {
+	case isLane:
+		return nil, nil
+	case synthetic || parentID == nil:
+		return asked, nil
+	case parentType == protocol.NodeClassNGRP:
+		return &one, nil
+	case asked != nil:
+		return asked, nil
+	case parentType == protocol.NodeClassLANE:
+		return &back, nil
+	default:
+		return &one, nil
+	}
 }
 
 // flattenOffLaneSQL is the one rule for a depth directly under a group. Depth
 // is a slot's place in a LANE, front to back; a physical node directly under an
-// NGRP is a flat position, and its depth is 1 (plantspec's rule for a
-// position). It rewrites node $1 and its children, so a lane retyped as a group
-// takes its slots with it. Synthetic nodes keep theirs (a LANE's own depth
-// ranks the lane in its group). A node with no parent has no depth: ClearParent
-// and DeleteGroup clear it as they unparent. A depth left behind matters because
-// storage ranks a flat group's spots by depth (binresolver.candidateBetter).
+// NGRP is a flat position at depth 1 (plantspec's rule for a position). It
+// rewrites node $1 and its children, so a lane retyped as a group takes its
+// slots with it, a child with no depth included. Synthetic nodes are skipped: a
+// LANE's own depth ranks nothing and is never written (placedDepth). A node
+// with no parent has no depth (ClearParent, DeleteGroup). A depth left behind
+// matters: storage ranks a flat group's spots by depth
+// (binresolver.candidateBetter).
 // PIN: TestNodeLeavingALaneIsAFlatPosition, TestNodeFormOutOfALaneIsAFlatPosition, TestDeleteGroupLeavesNoDepth
 const flattenOffLaneSQL = `
 	UPDATE nodes c SET depth = 1, updated_at = NOW()
 	WHERE (c.id = $1 OR c.parent_id = $1)
 	  AND c.is_synthetic = false
-	  AND c.depth IS DISTINCT FROM 1 AND c.depth IS NOT NULL
+	  AND c.depth IS DISTINCT FROM 1
 	  AND EXISTS (SELECT 1 FROM nodes p WHERE p.id = c.parent_id
 	              AND p.node_type_id = (SELECT id FROM node_types WHERE code = 'NGRP'))`
 
@@ -257,6 +328,21 @@ func Update(db *sql.DB, n *Node) error {
 	if err := requireMarkedGroup(tx, n); err != nil {
 		return err
 	}
+	// A depth was a place under the stored parent: under a new one it asks
+	// nothing, and the node takes its place there (placedDepth).
+	asked := n.Depth
+	var storedParent sql.NullInt64
+	if err := tx.QueryRow(`SELECT parent_id FROM nodes WHERE id = $1`, n.ID).Scan(&storedParent); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("update node %d: read parent: %w", n.ID, err)
+	}
+	if storedParent.Valid != (n.ParentID != nil) || (n.ParentID != nil && storedParent.Int64 != *n.ParentID) {
+		asked = nil
+	}
+	depth, err := placedDepth(tx, n.ID, n.NodeTypeID, n.IsSynthetic, n.ParentID, asked)
+	if err != nil {
+		return fmt.Errorf("update node %d: %w", n.ID, err)
+	}
+	n.Depth = depth
 	if _, err := tx.Exec(`UPDATE nodes SET name=$1, is_synthetic=$2, zone=$3, enabled=$4, depth=$5, node_type_id=$6, parent_id=$7, updated_at=NOW() WHERE id=$8`,
 		n.Name, n.IsSynthetic, n.Zone, n.Enabled, helpers.NullableInt(n.Depth), helpers.NullableInt64(n.NodeTypeID), helpers.NullableInt64(n.ParentID), n.ID); err != nil {
 		return fmt.Errorf("update node: %w", err)
@@ -267,7 +353,7 @@ func Update(db *sql.DB, n *Node) error {
 	if err := flattenOffLane(tx, n.ID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return LaneDepthTaken(tx.Commit())
 }
 
 // ErrSlotEnabledFollowsLane refuses to switch one slot of a lane on or off.
@@ -334,7 +420,7 @@ func Delete(db *sql.DB, id int64) error {
 }
 
 // Get fetches a node by ID.
-func Get(db *sql.DB, id int64) (*Node, error) {
+func Get(db helpers.QueryRower, id int64) (*Node, error) {
 	row := db.QueryRow(fmt.Sprintf(`SELECT %s %s WHERE n.id=$1`, SelectCols, FromClause), id)
 	return ScanNode(row)
 }
@@ -510,21 +596,12 @@ func ListPhysicalChildren(db helpers.RowsQuerier, parentIDs []int64) (map[int64]
 	return out, nil
 }
 
-// SetParent assigns a node to a parent.
+// SetParent assigns a node to a parent: Reparent with no position.
 //
-// Guarded, and this is the reparent path: the drag-and-drop endpoint and the
-// lane-slot reorder both arrive here through Reparent. See CheckParentage.
+// Guarded (CheckParentage, requireMarkedParent in Reparent). Its callers are
+// tests; the Loaders page's group (service/loader_group.go) calls Reparent.
 func SetParent(db *sql.DB, nodeID, parentID int64) error {
-	if err := CheckParentage(db, nodeID, parentID); err != nil {
-		return err
-	}
-	if err := requireMarkedParent(db, nodeID, &parentID); err != nil {
-		return err
-	}
-	if _, err := db.Exec(`UPDATE nodes SET parent_id=$1, updated_at=NOW() WHERE id=$2`, parentID, nodeID); err != nil {
-		return err
-	}
-	return flattenOffLane(db, nodeID)
+	return Reparent(db, nodeID, &parentID, 0)
 }
 
 // SetDisplayName writes the node's person-readable name. The node's own Name
@@ -540,6 +617,15 @@ func SetDisplayName(db *sql.DB, nodeID int64, displayName string) error {
 	return err
 }
 
+// SetZone writes a node's zone (the fleet's area) alone. Scene sync writes
+// through it: a whole-row write of a row read earlier would put back a parent
+// and depth a layout write changed in between.
+// PIN: TestUpdateNodeZones_AParentWrittenMeanwhile
+func SetZone(db *sql.DB, nodeID int64, zone string) error {
+	_, err := db.Exec(`UPDATE nodes SET zone=$1, updated_at=NOW() WHERE id=$2`, zone, nodeID)
+	return err
+}
+
 // ClearParent removes a node's parent assignment.
 func ClearParent(db *sql.DB, nodeID int64) error {
 	if err := requireMarkedParent(db, nodeID, nil); err != nil {
@@ -549,38 +635,174 @@ func ClearParent(db *sql.DB, nodeID int64) error {
 	return err
 }
 
-// Reparent moves a node into a new parent (or removes it from a parent).
-// When adopting into a lane, it sets the depth based on position; anywhere
-// else the node is a flat position (flattenOffLane). When orphaning, it clears
-// depth and role properties.
+// Reparent moves a node into a new parent (or out of one: parentID nil, as
+// ClearParent). Into a lane at a position k > 0 the node takes depth k, and
+// when another slot holds k, that slot and every slot behind it shift one
+// back, in one transaction (placeUnder). With no position, or anywhere else,
+// it takes its depth by placedDepth: 1 under a group, behind the last slot in
+// a lane it enters.
+// PIN: TestReparent_IntoATakenPosition, TestNodeLeavingALaneIsAFlatPosition, TestDepth_ANodePutUnderAParentWithNoDepth
 func Reparent(db *sql.DB, nodeID int64, parentID *int64, position int) error {
 	if parentID == nil {
-		if err := ClearParent(db, nodeID); err != nil {
-			return err
-		}
-		DeleteProperty(db, nodeID, "role")
-		return nil
+		return ClearParent(db, nodeID)
 	}
-	if err := SetParent(db, nodeID, *parentID); err != nil {
+	if err := CheckParentage(db, nodeID, *parentID); err != nil {
 		return err
 	}
-	if position > 0 {
-		if _, err := db.Exec(`UPDATE nodes SET depth=$1 WHERE id=$2`, position, nodeID); err != nil {
-			return err
+	if err := requireMarkedParent(db, nodeID, parentID); err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("reparent node %d: begin: %w", nodeID, err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	if err := placeUnder(tx, nodeID, *parentID, position); err != nil {
+		return fmt.Errorf("reparent node %d: %w", nodeID, err)
+	}
+	return LaneDepthTaken(tx.Commit())
+}
+
+// placeUnder writes node nodeID's parent and its depth there (placedDepth) in
+// one statement. The parent's row is locked first, so two moves into one lane
+// take their places one after the other.
+func placeUnder(tx *sql.Tx, nodeID, parentID int64, position int) error {
+	parentType, err := lockParent(tx, parentID)
+	if err != nil {
+		return err
+	}
+	if parentType == protocol.NodeClassLANE && position > 0 {
+		// Unaliased: the shift is a write, not a reachability scan
+		// (TestReachabilityHasExactlyOneSpelling reads `.depth <`).
+		if _, err := tx.Exec(`UPDATE nodes SET depth = depth + 1, updated_at = NOW()
+			WHERE parent_id = $1 AND id <> $2 AND depth >= $3
+			  AND EXISTS (SELECT 1 FROM nodes t WHERE t.parent_id = $1 AND t.id <> $2 AND t.depth = $3)`,
+			parentID, nodeID, position); err != nil {
+			return fmt.Errorf("shift lane %d back from %d: %w", parentID, position, err)
 		}
-		return flattenOffLane(db, nodeID)
+	}
+	var (
+		typeID       sql.NullInt64
+		synthetic    bool
+		storedParent sql.NullInt64
+		storedDepth  sql.NullInt64
+	)
+	if err := tx.QueryRow(`SELECT node_type_id, is_synthetic, parent_id, depth FROM nodes WHERE id = $1`, nodeID).
+		Scan(&typeID, &synthetic, &storedParent, &storedDepth); err != nil {
+		return fmt.Errorf("read node: %w", err)
+	}
+	// The depth asked: the position, else the stored depth while the parent
+	// stays. A depth was a place under the stored parent and asks nothing under
+	// a new one.
+	var asked *int
+	switch {
+	case position > 0:
+		asked = &position
+	case storedParent.Valid && storedParent.Int64 == parentID && storedDepth.Valid:
+		d := int(storedDepth.Int64)
+		asked = &d
+	}
+	var nodeType *int64
+	if typeID.Valid {
+		nodeType = &typeID.Int64
+	}
+	depth, err := placedDepth(tx, nodeID, nodeType, synthetic, &parentID, asked)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE nodes SET parent_id=$1, depth=$2, updated_at=NOW() WHERE id=$3`,
+		parentID, helpers.NullableInt(depth), nodeID); err != nil {
+		return err
+	}
+	return flattenOffLane(tx, nodeID)
+}
+
+// lockParent locks a parent's row against a second move or order into it and
+// returns its type code ("" for none).
+func lockParent(tx *sql.Tx, parentID int64) (string, error) {
+	var code string
+	err := tx.QueryRow(`SELECT COALESCE(nt.code, '') FROM nodes n
+		LEFT JOIN node_types nt ON nt.id = n.node_type_id
+		WHERE n.id = $1 FOR NO KEY UPDATE OF n`, parentID).Scan(&code)
+	if err != nil {
+		return "", fmt.Errorf("lock parent %d: %w", parentID, err)
+	}
+	return code, nil
+}
+
+// RenumberLaneTx writes depths 1..n onto a lane's slots in their stored order
+// (depth, then id), closing the gap a slot that left opened. A LANE's own depth
+// is not written.
+// PIN: TestWriteGroupLayout_TheWholeLayoutInOneTransaction
+func RenumberLaneTx(tx *sql.Tx, laneID int64) error {
+	order, err := laneSlotOrder(tx, laneID)
+	if err != nil {
+		return fmt.Errorf("renumber lane %d: %w", laneID, err)
+	}
+	if err := writeLaneOrder(tx, laneID, order); err != nil {
+		return fmt.Errorf("renumber lane %d: %w", laneID, err)
 	}
 	return nil
 }
 
-// ReorderLaneSlots updates depth for all slots in a lane based on
-// the provided ordered list of node IDs.
-func ReorderLaneSlots(db *sql.DB, laneID int64, orderedNodeIDs []int64) error {
-	for i, nid := range orderedNodeIDs {
-		depth := i + 1
-		if _, err := db.Exec(`UPDATE nodes SET depth=$1 WHERE id=$2`, depth, nid); err != nil {
-			return err
+// laneSlotOrder reads a lane's slots in their stored order: depth, then id
+// (ListLaneSlots' order).
+func laneSlotOrder(q helpers.RowsQuerier, laneID int64) ([]int64, error) {
+	rows, err := q.Query(`SELECT id FROM nodes WHERE parent_id = $1 ORDER BY COALESCE(depth, 0), id`, laneID)
+	if err != nil {
+		return nil, fmt.Errorf("read slots: %w", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("read slots: %w", err)
 		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// writeLaneOrder writes depths 1..n onto a lane's slots in the order given, in
+// one statement; a slot already at its depth is not written.
+func writeLaneOrder(q Execer, laneID int64, order []int64) error {
+	if len(order) == 0 {
+		return nil
+	}
+	values := make([]string, len(order))
+	args := make([]any, 0, 2*len(order)+1)
+	args = append(args, laneID)
+	for i, id := range order {
+		values[i] = fmt.Sprintf("($%d::bigint, $%d::int)", len(args)+1, len(args)+2)
+		args = append(args, id, i+1)
+	}
+	if _, err := q.Exec(`UPDATE nodes n SET depth = v.depth, updated_at = NOW()
+		FROM (VALUES `+strings.Join(values, ", ")+`) AS v(id, depth)
+		WHERE n.id = v.id AND n.parent_id = $1 AND n.depth IS DISTINCT FROM v.depth`, args...); err != nil {
+		return fmt.Errorf("write slot depths: %w", err)
 	}
 	return nil
+}
+
+// DropOccupancyReads is what DropOccupancy reads. *store.DB answers both.
+type DropOccupancyReads interface {
+	CountBinsByNode(nodeID int64) (int, error)
+	CountInFlightOrdersByDeliveryNodeExcluding(name string, excludeID int64) (int, error)
+}
+
+// DropOccupancy is whether a physical node is free to take a bin: free when no
+// bin stands on it and no order holding a claimed bin is on its way to it
+// (orders.InFlightForDropoffSQL), excludeOrderID left out. It is the one answer
+// the dropoff-capacity gate (dispatch/plan's DropoffCapacityAt and its group
+// arm) and a person's doors (service.BinService's create, hand move and
+// recovery) read. standing is the bins on n; inbound, read only when none
+// stands, the orders on their way to deliveryNode, the name as an order names it.
+// PIN: TestRefuseOccupied_ALiveDeliveryHeadingThereIsRefusedAtEveryDoor (service)
+func DropOccupancy(db DropOccupancyReads, n *Node, deliveryNode string, excludeOrderID int64) (standing, inbound int, err error) {
+	if standing, err = db.CountBinsByNode(n.ID); err != nil || standing > 0 {
+		return standing, 0, err
+	}
+	inbound, err = db.CountInFlightOrdersByDeliveryNodeExcluding(deliveryNode, excludeOrderID)
+	return 0, inbound, err
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"shingocore/domain"
+	"shingocore/store/stationlog"
 )
 
 // cycle_time.go — the read side of cycle time: one query, whose rows
@@ -13,40 +14,33 @@ import (
 // not a LAG window here because the rules that decide what a cycle is (which
 // reasons count, a blank payload reported not bucketed, no gap across a key
 // boundary, a negative gap is clock skew) belong where a unit test reaches them
-// without Postgres. There is no dedup pass, and there should not be one: the
-// stale-epoch drop and its "replay — already applied" log line are one event
-// logged twice, a genuine replay writes no row, so every row here was applied
-// once and a dedup would discard real events.
+// without Postgres. There is no dedup pass: every stroke is one row of its
+// station's log (stationlog.DrawsSQL), so a dedup would discard real events.
 
-// OpBinUOPDelta is the op tag on an applied BinUOPDelta, the row written in the
-// transaction of the bins.uop_remaining update. The applier writes it as a
-// literal in its INSERT, so this is a second spelling, held to the first.
-// PIN: TestCycleOpMatchesTheApplier
+// OpBinUOPDelta is the op tag on an applied BinUOPDelta's ledger row. The
+// deleted delta applier wrote it; its rows stand on disk, and the carrier
+// rows read past them (partsOnlyOps).
 const OpBinUOPDelta = "bin_uop_delta"
 
-// ListCycleEvents returns the applied delta rows a cycle distribution is built
-// from, oldest first, and whether the row cap bit. The station is station_uid,
-// where the applied delta INSERT names the counting Edge. The surface is grained
-// per station, not yet per (node, payload): node_id is NULL on every row from
-// before the applier stamped it, with no honest backfill, so the re-grain waits
-// for the column to fill. The cap takes the newest contiguous run (ORDER BY
-// DESC, LIMIT), so every gap is between adjacent events; any other cap would
-// invent long cycles. The bool lets the page say the window was narrowed.
-// PIN: TestCycleSurfaceAwaitsTheNodeRegrain
+// ListCycleEvents returns the strokes a cycle distribution is built from,
+// oldest first, and whether the row cap bit: each stroke that moved a cart's
+// count, once, with its station and when it was made (stationlog.DrawsSQL's
+// at), made and applied since since (the apply bounds the read). The grain is
+// the station. The cap keeps the newest contiguous run by made time, so every gap is
+// between adjacent events; the bool lets the page say the window narrowed.
+// PIN: TestDraws_TheReadersReadTheSameBeforeAndAfterTheFlip
+// PIN: TestDraws_ALogStrokeIsMadeAtItsReading
 func ListCycleEvents(db *sql.DB, since time.Time, limit int) ([]domain.CycleEvent, bool, error) {
 	if limit <= 0 {
 		limit = 20000
 	}
-	rows, err := db.Query(`SELECT station_uid, payload_code, metadata->>'reason', applied_at
-		FROM bin_uop_ledger
-		WHERE op = $1
-		  AND applied_at >= $2
-		  AND metadata->>'reason' IN ($3, $4)
-		ORDER BY applied_at DESC
-		LIMIT $5`,
-		OpBinUOPDelta, since,
-		domain.CycleDirectionProduce, domain.CycleDirectionConsume,
-		limit)
+	rows, err := db.Query(`SELECT d.station_uid, d.payload_code, d.reason, d.at
+		FROM (`+stationlog.DrawsSQL()+`) d
+		WHERE d.applied_at >= $1 AND d.at >= $1
+		  AND d.reason IN ($2, $3)
+		ORDER BY d.at DESC, d.era DESC, d.id DESC
+		LIMIT $4`,
+		since, domain.CycleDirectionProduce, domain.CycleDirectionConsume, limit)
 	if err != nil {
 		return nil, false, fmt.Errorf("list cycle events since %s: %w", since.Format(time.RFC3339), err)
 	}

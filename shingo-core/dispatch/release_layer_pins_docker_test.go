@@ -65,7 +65,7 @@ func rlLeg(t *testing.T, db *store.DB, uuid string, status protocol.Status, wait
 	})
 	testutil.MustNoErr(t, db.UpdateOrderVendor(o.ID, "V-"+uuid, "WAITING", ""), "vendor")
 	if waitIndex != 0 {
-		testutil.MustNoErr(t, db.UpdateOrderWaitIndex(o.ID, waitIndex), "wait_index")
+		testutil.MustNoErr(t, db.UpdateOrderWaitIndex(o.ID, 0, waitIndex), "wait_index")
 	}
 	return prReload(t, db, o.ID)
 }

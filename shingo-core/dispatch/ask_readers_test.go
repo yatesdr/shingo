@@ -29,8 +29,7 @@ func askRowStates() (before, pendingAsking, queuedAsking, queuedAtRest *orders.O
 // exactly what it answers for the old in-create `dispatched` row, and answers a
 // queued row at rest the other way. The readers: the redirect gate and
 // entryStepIndex (PreDispatch), the scanner's and complex dispatch's gate
-// (Acquiring), the pair's partner read (pairLegCommitted) and gate 3
-// (swapLegCommittedToFleet).
+// (Acquiring) and the pair's partner read (pairLegCommitted).
 func TestAskReaders_AnOpenAskAnswersAsTheOldCreateWindow(t *testing.T) {
 	t.Parallel()
 	before, pendingAsking, queuedAsking, atRest := askRowStates()
@@ -53,7 +52,6 @@ func TestAskReaders_AnOpenAskAnswersAsTheOldCreateWindow(t *testing.T) {
 		{"AwaitingFleet", func(o *orders.Order) any { return o.AwaitingFleet() }},
 		{"entryStepIndex", func(o *orders.Order) any { return entry(o) }},
 		{"pairLegCommitted", func(o *orders.Order) any { return pairLegCommitted(o) }},
-		{"swapLegCommittedToFleet", func(o *orders.Order) any { return swapLegCommittedToFleet(o) }},
 	}
 	for _, r := range readers {
 		want := r.read(before)

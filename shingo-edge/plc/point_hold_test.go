@@ -26,16 +26,10 @@ func TestPoll_AHeldPointCountsItsStrokesWhenLetGo(t *testing.T) {
 	if rp := r.rp(); rp.LastCount != 0 {
 		t.Fatalf("the held point's count = %d, want 0 where it stood", rp.LastCount)
 	}
-	if ticks := r.shippedTicks(); len(ticks) != 0 {
-		t.Fatalf("shipped while held = %+v, want nothing", ticks)
-	}
 
 	held.Store(false)
 	r.pass(152)
 	if got := em.emitted(); len(got) != 1 || got[0] != (emittedDelta{152, "jump"}) {
 		t.Errorf("emitted after the hold = %+v, want one {152 jump}: every stroke since, counted", got)
-	}
-	if ticks := r.shippedTicks(); len(ticks) != 1 || ticks[0].Delta != 152 || ticks[0].CountValue != 152 {
-		t.Errorf("shipped = %+v, want one tick of 152 at 152", ticks)
 	}
 }

@@ -41,11 +41,13 @@ func TestFeedsPin_EdgesPageRow(t *testing.T) {
 		cells = append(cells, strings.TrimSpace(space.ReplaceAllString(tags.ReplaceAllString(m[1], " "), " ")))
 	}
 
-	// Name (display name defaults to the uid), uid, host, version, schema,
-	// status, zone, clock, conflicts, action. The Clock cell is the station's clock
-	// offset from its last heartbeat: "-" here, where no heartbeat has carried
-	// one (TestEdgesPage_FlagsAClockOffsetAboveTheFlushWindow pins a reading).
-	want := []string{"edge.test", "edge.test", "edge-host-a", "test", "v3", "active", "America/Chicago", "-", "0", "Rename"}
+	// Name (the uid by default), uid, host, version, schema, status, zone,
+	// clock, log era, applied, behind, conflicts, action. No heartbeat carried a
+	// clock offset ("-") or a log: the old stream, Applied and Behind empty.
+	// TestEdgesPage_FlagsAClockOffsetAboveTheFlushWindow and
+	// TestEdgesPage_TheLogLineShowsEraAppliedAndBehind pin a reading of each.
+	want := []string{"edge.test", "edge.test", "edge-host-a", "test", "v3", "active", "America/Chicago", "-",
+		"old stream", "", "", "0", "Rename"}
 	if !reflect.DeepEqual(cells, want) {
 		t.Errorf("edges row cells = %q, want %q", cells, want)
 	}

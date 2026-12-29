@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -11,7 +12,6 @@ import (
 	"shingoedge/orders"
 	"shingoedge/store"
 	"shingoedge/store/processes"
-	"shingoedge/uop"
 )
 
 // carrier_handoff_pins_test.go: the Edge's carrier-handoff pins: a landing binds
@@ -40,13 +40,125 @@ func runtimeOf(t *testing.T, eng *Engine, nodeID int64) *processes.RuntimeState 
 	return rt
 }
 
+// The seat fixtures below build a seat through the doors production writes it
+// by, each from the row as it stands: the landing's bind (processes.BindLanding),
+// the leave (processes.LeaveSeat), the claim (processes.SetRuntimeClaim), Core's
+// count (processes.SetCountFromCore, and at an empty seat
+// processes.SetRuntimeClaimCountAndEpoch) and the tick's hold
+// (processes.HoldSeatUOP), so a seat they build is one the plant can reach. A
+// door that refuses is the fixture's error.
+
+// seatBind puts bin (nil: none) on the seat with count n and the claim: Core's
+// count for the cart already bound, else the leave of the cart bound and the
+// landing's bind of bin at the seat's stamp.
+func seatBind(db *store.DB, nodeID int64, claimID, bin *int64, n int) error {
+	rt, err := db.GetProcessNodeRuntime(nodeID)
+	if err != nil {
+		return err
+	}
+	if bin != nil && rt.ActiveBinID != nil && *rt.ActiveBinID == *bin {
+		return landedBy("Core's count")(db.SetProcessNodeCountFromCoreIn(db.DB, nodeID, claimID, *bin, rt.ActiveBinEpoch, n, ""))
+	}
+	if rt.ActiveBinID != nil {
+		if err := landedBy("the leave")(db.LeaveProcessNodeSeat(db.DB, nodeID, processes.Leave{BinID: rt.ActiveBinID})); err != nil {
+			return err
+		}
+	}
+	if bin == nil {
+		return seatClaimCount(db, nodeID, claimID, n)
+	}
+	if err := db.SetProcessNodeActiveClaim(nodeID, claimID); err != nil {
+		return err
+	}
+	ok, _, err := db.BindLandingAt(nodeID, processes.LandingBind{BinID: *bin, Epoch: rt.ActiveBinEpoch, Count: n})
+	return landedBy("the landing's bind")(ok, err)
+}
+
+// seatClaimCount writes the claim and count n on the seat as it stands: Core's
+// count for the cart bound, or at an empty seat the count Core makes there.
+func seatClaimCount(db *store.DB, nodeID int64, claimID *int64, n int) error {
+	rt, err := db.GetProcessNodeRuntime(nodeID)
+	if err != nil {
+		return err
+	}
+	return seatClaimCountDoors(db, rt, claimID, n)
+}
+
+// seatCount writes count n on the seat as it stands, its claim kept.
+func seatCount(db *store.DB, nodeID int64, n int) error {
+	rt, err := db.GetProcessNodeRuntime(nodeID)
+	if err != nil {
+		return err
+	}
+	return seatClaimCountDoors(db, rt, rt.ActiveClaimID, n)
+}
+
+// seatCart puts bin (nil: none) on the seat, its count kept: the leave of the
+// cart bound, then the landing's bind of bin at the seat's stamp and count, or
+// with none Core's count at the empty seat.
+func seatCart(db *store.DB, nodeID int64, bin *int64) error {
+	rt, err := db.GetProcessNodeRuntime(nodeID)
+	if err != nil {
+		return err
+	}
+	if bin == nil {
+		if rt.ActiveBinID != nil {
+			if err := landedBy("the leave")(db.LeaveProcessNodeSeat(db.DB, nodeID, processes.Leave{BinID: rt.ActiveBinID})); err != nil {
+				return err
+			}
+		}
+		left, err := db.GetProcessNodeRuntime(nodeID)
+		if err != nil {
+			return err
+		}
+		return seatClaimCountDoors(db, left, rt.ActiveClaimID, rt.RemainingUOPCached)
+	}
+	if rt.ActiveBinID != nil {
+		if *rt.ActiveBinID == *bin {
+			return nil
+		}
+		if err := landedBy("the leave")(db.LeaveProcessNodeSeat(db.DB, nodeID, processes.Leave{BinID: rt.ActiveBinID})); err != nil {
+			return err
+		}
+	}
+	ok, _, err := db.BindLandingAt(nodeID, processes.LandingBind{BinID: *bin, Epoch: rt.ActiveBinEpoch, Count: rt.RemainingUOPCached})
+	return landedBy("the landing's bind")(ok, err)
+}
+
+// seatHold adds delta of part to the seat's hold, as a tick at it holds.
+func seatHold(db *store.DB, nodeID int64, delta int, part string) error {
+	rt, err := db.GetProcessNodeRuntime(nodeID)
+	if err != nil {
+		return err
+	}
+	return landedBy("the tick's hold")(processes.HoldSeatUOP(db.DB, delta, part, processes.SeatAsReadOf(rt)))
+}
+
+// seatClaimCountDoors is seatClaimCount on the seat as rt read it.
+func seatClaimCountDoors(db *store.DB, rt *processes.RuntimeState, claimID *int64, n int) error {
+	if rt.ActiveBinID != nil {
+		return landedBy("Core's count")(db.SetProcessNodeCountFromCoreIn(db.DB, rt.ProcessNodeID, claimID, *rt.ActiveBinID, rt.ActiveBinEpoch, n, ""))
+	}
+	return landedBy("Core's count at an empty seat")(db.SetProcessNodeRuntimeClaimCountAndEpoch(processes.CarrierOf(rt), claimID, n, 0, rt.ActiveBinEpoch, ""))
+}
+
+// landedBy reads a door's answer as a fixture's error: refused is one.
+func landedBy(door string) func(ok bool, err error) error {
+	return func(ok bool, err error) error {
+		if err == nil && !ok {
+			return fmt.Errorf("%s refused the seat as it stands", door)
+		}
+		return err
+	}
+}
+
 // emptySeat seeds a consume node with nothing bound and returns its ids.
 func emptySeat(t *testing.T, eng *Engine, prefix, part string, capacity int) (processID, nodeID, styleID, claimID int64) {
 	t.Helper()
 	processID, nodeID, styleID, claimID = seedConsumeNode(t, eng.db, consumeNodeConfig{
 		Prefix: prefix, PayloadCode: part, UOPCapacity: capacity, InitialUOP: 0,
 	})
-	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, nil, 0), "empty the seat")
+	testutil.MustNoErr(t, seatBind(eng.db, nodeID, &claimID, nil, 0), "empty the seat")
 	return processID, nodeID, styleID, claimID
 }
 
@@ -98,10 +210,10 @@ func TestPinH5_LandingThenDeliveredKeepsTheTicks(t *testing.T) {
 	}
 }
 
-// TestPinH5_DeliveredThenLandingKeepsTheTicks: the same bin already bound at an
-// equal or newer generation keeps its count. The reverse order of the pin
-// above: the delivered, k ticks, then the landing for the same bin at the same
-// generation.
+// TestPinH5_DeliveredThenLandingKeepsTheTicks: the same bin already bound keeps
+// its count when its landing comes again at the stamp the seat was told. The
+// reverse order of the pin above: the delivered, k ticks, then the landing for
+// the same bin redelivered.
 func TestPinH5_DeliveredThenLandingKeepsTheTicks(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -113,21 +225,25 @@ func TestPinH5_DeliveredThenLandingKeepsTheTicks(t *testing.T) {
 	deliver(t, eng, nodeID, "uuid-hld2", "HLD2-NODE", bin)
 	// The delivered binds nothing, so the landing behind it is the bind; the
 	// ticks count from there, and the landing again keeps them.
-	landBound(eng, "HLD2-NODE", bin, epoch, n)
+	l := protocol.BinLanded{BinID: bin, CoreNodeName: "HLD2-NODE", Count: n, Epoch: epoch, PlacedSeq: testPlacedSeq.Add(1)}
+	eng.HandleBinLanded(l)
 	for i := 0; i < k; i++ {
 		tickConsume(eng, processID, styleID, 1)
 	}
-	landBound(eng, "HLD2-NODE", bin, epoch, n)
+	eng.HandleBinLanded(l)
 
 	if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; got != n-k {
-		t.Errorf("count = %d, want %d: a landing for the bin already bound at the same generation "+
+		t.Errorf("count = %d, want %d: a landing for the bin already bound, at the stamp the seat was told, "+
 			"must keep its count (H.4)", got, n-k)
 	}
 }
 
 // TestPinH4_RedeliveredLandingKeepsTheTicks: a redelivered landing (the Edge has
 // no inbound dedup and the landing does not expire) carries the same bin,
-// generation and placement; it re-binds nothing and writes no count.
+// generation and placement stamp, which the seat was told by its first copy:
+// not above the told stamp, so it re-binds nothing and writes no count. A
+// landing of the bin bound at a newer stamp is a move the seat never heard and
+// binds Core's count (TestLanding_TheSameCartTakesCoresCountOnlyAboveTheToldStamp).
 func TestPinH4_RedeliveredLandingKeepsTheTicks(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -136,11 +252,12 @@ func TestPinH4_RedeliveredLandingKeepsTheTicks(t *testing.T) {
 	processID, nodeID, styleID, _ := emptySeat(t, eng, "HLD3", "PART-HLD3", 100)
 
 	const bin, epoch, n, k = int64(8103), int64(4), 100, 3
-	landBound(eng, "HLD3-NODE", bin, epoch, n)
+	l := protocol.BinLanded{BinID: bin, CoreNodeName: "HLD3-NODE", Count: n, Epoch: epoch, PlacedSeq: testPlacedSeq.Add(1)}
+	eng.HandleBinLanded(l)
 	for i := 0; i < k; i++ {
 		tickConsume(eng, processID, styleID, 1)
 	}
-	landBound(eng, "HLD3-NODE", bin, epoch, n)
+	eng.HandleBinLanded(l)
 
 	if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; got != n-k {
 		t.Errorf("count = %d, want %d: the redelivered landing rewrote the count", got, n-k)
@@ -153,7 +270,7 @@ func TestPinH4_RedeliveredLandingKeepsTheTicks(t *testing.T) {
 func releaseEmptyAt(t *testing.T, eng *Engine, nodeID, claimID int64, node string, bin int64, count int) {
 	t.Helper()
 	b := bin
-	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &b, count), "bind the outgoing bin")
+	testutil.MustNoErr(t, seatBind(eng.db, nodeID, &claimID, &b, count), "bind the outgoing bin")
 	srv := mockBinUOPServer(t, map[int64]int{})
 	bridgeCore(t, eng, srv.URL)
 	orderID, err := eng.db.CreateOrder("uuid-rel-"+node, orders.TypeRetrieve,
@@ -176,49 +293,6 @@ func pileQty(t *testing.T, eng *Engine, nodeID int64) int {
 		}
 	}
 	return n
-}
-
-// TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged: a bin released as
-// empty is not charged afterwards (the seat flag released_empty): the pile
-// first, then the strokes are logged. Pile P, release empty, P + 2 ticks: pile
-// 0, the old bin untouched at 0, 2 logged. The carrier leaves; the next bin of
-// that part lands at N and takes its own tick: N − 1.
-func TestPinR3_ReleasedEmptyIsNotChargedItsStrokesAreLogged(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	eng := testEngine(t, db)
-	eng.wireEventHandlers()
-	const part, node = "PART-HR3", "HR3-NODE"
-	processID, nodeID, styleID, claimID := emptySeat(t, eng, "HR3", part, 100)
-
-	const p = 3
-	_, err := db.CaptureLinesideBucket(nodeID, part, p)
-	testutil.MustNoErr(t, err, "seed the pile")
-	releaseEmptyAt(t, eng, nodeID, claimID, node, 8201, 4)
-
-	for i := 0; i < p+2; i++ {
-		tickConsume(eng, processID, styleID, 1)
-	}
-	rt := runtimeOf(t, eng, nodeID)
-	if got := pileQty(t, eng, nodeID); got != 0 {
-		t.Errorf("pile = %d, want 0 (the pile drains first)", got)
-	}
-	if rt.RemainingUOPCached != 0 {
-		t.Errorf("released-empty bin count = %d, want 0: a bin released as empty is not charged (R3)", rt.RemainingUOPCached)
-	}
-	if seat := readSeat55(t, eng, processID, nodeID); rt.PendingUOPDelta != 0 || seat.logged != 2 {
-		t.Errorf("held %d, logged %d; want none held and 2 logged: past the pile, the strokes are logged (R3, decision 55)",
-			rt.PendingUOPDelta, seat.logged)
-	}
-
-	testutil.MustNoErr(t, eng.carrierLeft(nodeID, node), "the lift")
-	const n = 100
-	landBound(eng, node, 8202, 1, n)
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, part, true, "delivery"), "the carrier is the part")
-	tickConsume(eng, processID, styleID, 1)
-	if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; got != n-1 {
-		t.Errorf("next bin of the part = %d, want %d (N, less its own stroke: it lands fresh)", got, n-1)
-	}
 }
 
 // TestPinR2_HeldTicksAreNotReplayedOntoADifferentPart: held ticks replay onto
@@ -420,7 +494,11 @@ func TestPinF7_LocalClearThenTickThenUnfencedEchoKeepsTheTick(t *testing.T) {
 	const bin, e = int64(8701), int64(5)
 	b := bin
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &b, e, 40), "bound at E")
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeClaimCountAndEpoch(nodeID, &claimID, 0, bin, e+1), "the local CLEAR")
+	landed, err := db.SetProcessNodeRuntimeClaimCountAndEpoch(processes.CarrierOf(runtimeOf(t, eng, nodeID)), &claimID, 0, bin, e+1, "")
+	testutil.MustNoErr(t, err, "the local CLEAR")
+	if !landed {
+		t.Fatal("the local CLEAR did not land on the bound carrier")
+	}
 
 	tickConsume(eng, processID, styleID, 1)
 	eng.HandleUOPAdjustment(protocol.UOPAdjustment{
@@ -510,27 +588,6 @@ func TestControlH_ANewerGenerationWrites(t *testing.T) {
 	if rt.RemainingUOPCached != 80 || rt.ActiveBinEpoch != 4 {
 		t.Errorf("seat = count %d epoch %d, want 80/4", rt.RemainingUOPCached, rt.ActiveBinEpoch)
 	}
-}
-
-// TestControlH_TheFencedCountRebases — CONTROL: a fenced count (A5) rebases on
-// Core's cursor and keeps the ticks Core had not applied (count_fence.go).
-func TestControlH_TheFencedCountRebases(t *testing.T) {
-	t.Parallel()
-	eng, nodeID, acc, binID := fenceFixture(t, "HC-FENCE")
-	_ = acc.Consumed(uopTick(binID, 10))
-	acc.Flush()
-	_ = acc.Consumed(uopTick(binID, 2)) // not flushed
-
-	eng.HandleUOPAdjustment(fenced(eng, binID, "HC-FENCE", 50, -10, 1))
-
-	if got := runtimeCount(t, eng, nodeID); got != 48 {
-		t.Errorf("count = %d, want 48 (50 plus the unflushed -2)", got)
-	}
-}
-
-// uopTick is a consume tick of n on the fence fixture's bin (epoch 3).
-func uopTick(binID int64, n int) uop.TickEvent {
-	return uop.TickEvent{BinID: binID, PayloadCode: "PART-A", BinRemainder: n, BinEpoch: 3}
 }
 
 // TestControlH_ProduceTickWithNoBinIsHeldAndReplayed, a CONTROL: a produce tick

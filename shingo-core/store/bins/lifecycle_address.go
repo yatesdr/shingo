@@ -26,16 +26,19 @@ import (
 // statement. Scanned by ScanLifecycleAddress, in this order; the service
 // applies the rule (service.lifecycleStations): the landing's, except that
 // several claimants are each told.
-var LifecycleAddressSQL = helpers.NodeNotASeatSQL + `,
+var LifecycleAddressSQL = LifecycleAddressAtSQL("bins.node_id")
+
+// LifecycleAddressAtSQL is LifecycleAddressSQL for the node the SQL expression
+// node names: the lift addresses its pickup by the node it took the carrier
+// from (LiftToTransitTx, Lift.From), which its RETURNING no longer holds in
+// node_id. A NULL node reads as not a seat.
+func LifecycleAddressAtSQL(node string) string {
+	return helpers.NodeNotASeatAtSQL(node) + `,
 	COALESCE((SELECT string_agg(cs.station_uid, ',' ORDER BY cs.station_uid)
 	            FROM nodes an, LATERAL (` + plantclaims.ClaimingStationsSQL("an.name") + `) cs
-	           WHERE an.id = bins.node_id), ''),
+	           WHERE an.id = ` + node + `), ''),
 	COALESCE((SELECT string_agg(er.station_uid, ',' ORDER BY er.station_uid) ` + plantclaims.LastArmEdgesSQL + `), '')`
-
-// NodeNotASeatSQL is helpers.NodeNotASeatSQL for a package outside store/
-// that reads a bin's seat in its own statement (uop's epoch refresh,
-// InventoryDeltaService.repairEpoch), so uop carries no hand copy of it.
-var NodeNotASeatSQL = helpers.NodeNotASeatSQL
+}
 
 // LifecycleAddress is what LifecycleAddressSQL read: where a lifecycle
 // announcement for the bin may go.

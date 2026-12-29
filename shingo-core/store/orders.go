@@ -15,6 +15,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
@@ -213,9 +214,9 @@ func LogSteals(s Steals) { logSteals(s) }
 // lane).
 func OpenCompoundTx(tx *sql.Tx, parentID int64, lanes *CompoundLanes) error {
 	// THE LANES' ADVISORY LOCKS COME FIRST, then the parent's row: the order every
-	// transaction that takes a lane and an order row keeps (the hand,
-	// HandOffLaneToPicker; reservations.OwnerLiveSQL's comment). The parent's
-	// FOR UPDATE below stays the first ROW lock.
+	// transaction that takes a lane and an order row keeps (the hand;
+	// reservations.OwnerLiveSQL's comment). The parent's FOR UPDATE below stays
+	// the first ROW lock.
 	if lanes != nil {
 		if err := reservations.LockLanesTx(tx, lanes.LaneIDs...); err != nil {
 			return err
@@ -596,6 +597,23 @@ func TakeSoftHolds(tx *sql.Tx, binID, takerID int64, note HolderNote) (named []i
 // PIN: TestTakeSoftHolds_AnOrderForTheCartIsHandedBackNotReaimed
 func forThisCart(namedBinID, binID int64) bool { return namedBinID == binID }
 
+// ErrReleaseSlotMoved is ConfirmReleaseDrop refusing a slot that is no longer
+// where the release chose it. Nothing was written.
+var ErrReleaseSlotMoved = errors.New("the chosen slot is no longer where the release chose it")
+
+// slotStillUnder refuses, with ErrReleaseSlotMoved, a slot whose parent is not
+// the one it was read under. The row stays locked for the claim that follows.
+func slotStillUnder(tx *sql.Tx, slot *nodes.Node) error {
+	var parent sql.NullInt64
+	if err := tx.QueryRow(`SELECT parent_id FROM nodes WHERE id = $1 FOR NO KEY UPDATE`, slot.ID).Scan(&parent); err != nil {
+		return fmt.Errorf("read slot %s's parent: %w", slot.Name, err)
+	}
+	if slot.ParentID == nil || !parent.Valid || parent.Int64 != *slot.ParentID {
+		return fmt.Errorf("%w: slot %s has left the lane or group it was chosen in", ErrReleaseSlotMoved, slot.Name)
+	}
+	return nil
+}
+
 // ErrNoSlotTake is TakeSlotByRank declining: no stranger holds the slot by a
 // pending reservation, or the taker's demand does not outrank the holder's.
 // Nothing was written.
@@ -732,12 +750,33 @@ type SlotTake struct {
 	Note  HolderNote
 }
 
+// heldBy is ": slot S is held by order N" when err refused the slot because
+// another order holds it (SlotHolderTx names it): a slot row refused, or a take
+// that found no paper to take (the holder's row is armor, or its robot was
+// sent). It is "" otherwise.
+// PIN: TestConfirmReleaseDrop_ASlotAnotherOrderHoldsNamesTheHolder
+// PIN: TestHardRelease_ATakeTheHandRefusesNamesTheHolder
+func heldBy(tx *sql.Tx, slotID, orderID int64, err error) string {
+	if !errors.Is(err, reservations.ErrReservationConflict) && !errors.Is(err, ErrNoSlotTake) {
+		return ""
+	}
+	if holder, hErr := SlotHolderTx(tx, slotID, orderID); hErr == nil && holder != 0 {
+		return fmt.Sprintf(": slot %d is held by order %d", slotID, holder)
+	}
+	return ""
+}
+
 // ConfirmReleaseDrop is the release hand of a gate-staged drop, which takes the
 // chosen slot as armor, in one transaction:
 //
 //   - the lane's advisory lock first, the hand's lock order (dispatch/hand.go);
 //   - take, when the chooser answered a stranger's paper: the holder's pending
 //     row deleted and its wait written, re-checked under lock (takeSlotTx);
+//   - the slot still where the choice read it (slot.ParentID), under the lane's
+//     lock or, for a flat child, the slot's row lock: a layout write in another
+//     group may have adopted it since (the pass holds only its own group's lane
+//     gate; the write takes the lanes its nodes stand in), and a moved slot is
+//     ErrReleaseSlotMoved;
 //   - the chosen slot's row for the order (its paper moves with the choice, so
 //     the row is acquired when it does not already hold one), then the hard
 //     claim and the confirm — paper to armor;
@@ -745,11 +784,14 @@ type SlotTake struct {
 //     its row released, take-before-release as the in-lane re-bind did.
 //
 // Returns the holder taken from, or 0. A refusal anywhere rolls the whole hand
-// back, so the order keeps exactly the paper it had. The lane's OCCUPANCY row is
+// back, so the order keeps exactly the paper it had; a refusal at the slot,
+// taken or not, names the order that holds it (heldBy). The lane's OCCUPANCY row is
 // not taken here: the tail append takes it immediately before the fleet call
 // and gives back only what it took when the append fails (appendGateTail), and
 // taking it here would hand that rollback a row it did not take.
-func (db *DB) ConfirmReleaseDrop(laneID, slotID, orderID, leaveID int64, take *SlotTake) (int64, error) {
+// PIN: TestConfirmReleaseDrop_ASlotAnotherGroupTookIsRefused
+func (db *DB) ConfirmReleaseDrop(laneID int64, slot *nodes.Node, orderID, leaveID int64, take *SlotTake) (int64, error) {
+	slotID := slot.ID
 	tx, err := db.Begin()
 	if err != nil {
 		return 0, err
@@ -767,7 +809,7 @@ func (db *DB) ConfirmReleaseDrop(laneID, slotID, orderID, leaveID int64, take *S
 		var ht HolderTell
 		if holder, ht, err = takeSlotTx(tx, slotID, orderID, take.Named, take.Note, take.Mode,
 			reservations.GroupRoomTag, reservations.GroupRoomTag); err != nil {
-			return 0, err
+			return 0, fmt.Errorf("take slot %d for order %d%s: %w", slotID, orderID, heldBy(tx, slotID, orderID, err), err)
 		}
 		if err := db.QueueHolderTellTx(tx, ht); err != nil {
 			return 0, err
@@ -780,9 +822,12 @@ func (db *DB) ConfirmReleaseDrop(laneID, slotID, orderID, leaveID int64, take *S
 		}
 		if !held {
 			if err := reservations.AcquireSlot(tx, orderID, slotID, reservations.GroupRoomTag); err != nil {
-				return 0, fmt.Errorf("reserve slot %d for order %d: %w", slotID, orderID, err)
+				return 0, fmt.Errorf("reserve slot %d for order %d%s: %w", slotID, orderID, heldBy(tx, slotID, orderID, err), err)
 			}
 		}
+	}
+	if err := slotStillUnder(tx, slot); err != nil {
+		return 0, err
 	}
 	if err := ConfirmSlotClaimTx(tx, slotID, orderID, nil); err != nil {
 		return 0, fmt.Errorf("confirm slot %d for order %d: %w", slotID, orderID, err)
@@ -1177,10 +1222,10 @@ func (db *DB) AdvanceOrderStepsDone(id int64, n int) error {
 	return orders.AdvanceStepsDone(db.DB, id, n)
 }
 
-// UpdateOrderWaitIndex increments the wait_index for a complex order after
-// releasing one wait segment.
-func (db *DB) UpdateOrderWaitIndex(id int64, waitIndex int) error {
-	return orders.UpdateWaitIndex(db.DB, id, waitIndex)
+// UpdateOrderWaitIndex is orders.UpdateWaitIndex: a complex order's wait_index
+// moved from `from` to `to`, compare-and-set, after one wait segment is released.
+func (db *DB) UpdateOrderWaitIndex(id int64, from, to int) error {
+	return orders.UpdateWaitIndex(db.DB, id, from, to)
 }
 
 // SetOrderQueueDetail stores the blocking reason on a queued order — the
@@ -1273,8 +1318,8 @@ func (db *DB) UpdateOrderDeliveryNode(id int64, deliveryNode string) error {
 	return orders.UpdateDeliveryNode(db.DB, id, deliveryNode)
 }
 
-func (db *DB) UpdateOrderRemainingUOP(id int64, remainingUOP *int) error {
-	return orders.UpdateRemainingUOP(db.DB, id, remainingUOP)
+func (db *DB) UpdateOrderRemainingUOP(id int64, remainingUOP *int, logEra, logID int64) error {
+	return orders.UpdateRemainingUOP(db.DB, id, remainingUOP, logEra, logID)
 }
 
 func (db *DB) UpdateOrderStepsJSON(id int64, stepsJSON string) error {
@@ -1412,12 +1457,6 @@ func (db *DB) ListActiveOrdersByStation(stationID string) ([]*orders.Order, erro
 	return orders.ListActiveByStation(db.DB, stationID)
 }
 
-// CountActiveOrdersByDeliveryNode counts non-terminal orders targeting a
-// specific delivery node.
-func (db *DB) CountActiveOrdersByDeliveryNode(nodeName string) (int, error) {
-	return orders.CountActiveByDeliveryNode(db.DB, nodeName)
-}
-
 func (db *DB) CountActiveOrdersByDeliveryNodeExcluding(nodeName string, excludeID int64) (int, error) {
 	return orders.CountActiveByDeliveryNodeExcluding(db.DB, nodeName, excludeID)
 }
@@ -1437,6 +1476,12 @@ func (db *DB) ActiveGateCandidates() ([]*orders.GateCandidate, error) {
 	return orders.ActiveGateCandidates(db.DB)
 }
 
+// WaitSpotsBound is how many live fleet orders are bound for each of spots.
+// See orders.WaitSpotsBound.
+func (db *DB) WaitSpotsBound(spots []string, exceptOrderID int64) (map[string]int, error) {
+	return orders.WaitSpotsBound(db.DB, spots, exceptOrderID)
+}
+
 // CountActiveOrders returns the number of non-terminal orders (dashboard
 // "in flight" KPI).
 func (db *DB) CountActiveOrders() (int, error) {
@@ -1447,6 +1492,11 @@ func (db *DB) CountActiveOrders() (int, error) {
 // family has been quiet since the cutoff — see orders.ListStalledChapters.
 func (db *DB) ListStalledChapters(since time.Time, limit int) ([]int64, error) {
 	return orders.ListStalledChapters(db.DB, since, limit)
+}
+
+// ListOpenPlannedOrderIDs is orders.ListOpenPlannedOrderIDs.
+func (db *DB) ListOpenPlannedOrderIDs() ([]int64, error) {
+	return orders.ListOpenPlannedOrderIDs(db.DB)
 }
 
 // ListReleasedOpenVendorOrderIDs is orders.ListReleasedOpenVendorOrderIDs.
@@ -1830,6 +1880,11 @@ func (db *DB) VacateLiftCandidates(binID, orderID int64) ([]*orders.Order, error
 // TurnWaitCandidates is orders.TurnWaitCandidates.
 func (db *DB) TurnWaitCandidates() ([]*orders.Order, error) {
 	return orders.TurnWaitCandidates(db.DB)
+}
+
+// SettleWaitCandidates is orders.SettleWaitCandidates.
+func (db *DB) SettleWaitCandidates() ([]*orders.Order, error) {
+	return orders.SettleWaitCandidates(db.DB)
 }
 
 // LiveClearForHome is orders.LiveClearForHome.

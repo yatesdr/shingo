@@ -37,6 +37,7 @@ import (
 
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
+	"shingoedge/logship"
 	edgemessaging "shingoedge/messaging"
 	"shingoedge/store/catalog"
 	"shingoedge/store/processes"
@@ -104,9 +105,12 @@ type ksrCell struct {
 	core kscCore
 	// side is Core's composition around core's engine (testharness.NewCore),
 	// made once: a plant's Core runs on while its Edge restarts.
-	side      *coreharness.Core
-	edge      *edgeharness.Edge
-	bus       *harness.Bus
+	side *coreharness.Core
+	edge *edgeharness.Edge
+	bus  *harness.Bus
+	// ship is the Edge's station log shipper on a counted cell (shipLog), nil
+	// on the others: each settle ships what the log holds past Core's row.
+	ship      *logship.Shipper
 	kick      *kickTicker
 	role      protocol.ClaimRole
 	mode      protocol.SwapMode
@@ -200,8 +204,9 @@ type ksrOpts struct {
 	// inbound staging of every mode, and a two-robot or single-robot supply
 	// stages its carrier there.
 	bareSpot bool
-	// counted: the Edge's draws, its production ticks and its claims reach
-	// Core over the wire, as the CATID cell routes them (w6Cell.wireBus).
+	// counted: the Edge's station log (its draws and its production ticks)
+	// and its claims reach Core over the wire, as the CATID cell routes them
+	// (w6Cell.wireBus): the log goes as the shipper's pages (ksrCell.ship).
 	counted bool
 	// dropB: style B claims nothing at the line, so a changeover to B drops
 	// it (its bin goes and nothing replaces it), and A's claim marks the line
@@ -545,7 +550,10 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 		routes = append(routes, protocol.SubjectPlantClaims)
 	}
 	if o.counted {
-		routes = append(routes, protocol.SubjectBinUOPDelta, protocol.SubjectProductionTicks)
+		// The station log, which Core counts the carts from: the Edge sends
+		// no bin deltas and no production ticks.
+		routes = append(routes, protocol.SubjectLogPage)
+		c.ship = shipLog(t, edge.Engine, edge.DB, "edge.test")
 	}
 	routes = append(routes, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat)
 	if o.nodeList {
@@ -608,7 +616,7 @@ func (c *ksrCell) breached() int {
 	return 5
 }
 
-// settle pumps the bus until both outboxes stay empty.
+// settle pumps the bus (pump) until both outboxes stay empty.
 //
 // The quiet window is what lets a message that a goroutine is still writing
 // land before settle calls the bus empty, and an absence read straight after
@@ -620,13 +628,23 @@ func (c *ksrCell) breached() int {
 // outcome go through eventually.
 func (c *ksrCell) settle() {
 	for i := 0; i < 40; i++ {
-		if c.bus.PumpAll() == 0 {
+		if c.pump() == 0 {
 			time.Sleep(10 * time.Millisecond)
-			if c.bus.PumpAll() == 0 {
+			if c.pump() == 0 {
 				return
 			}
 		}
 	}
+}
+
+// pump is one pass of a counted cell's log shipper (ship), as a row written
+// rings it in a plant, then the bus pumped: the pages ride the Edge's outbox.
+// It returns the messages the bus delivered.
+func (c *ksrCell) pump() int {
+	if c.ship != nil {
+		mustNil(c.t, c.ship.ShipPending(), "ship the station log")
+	}
+	return c.bus.PumpAll()
 }
 
 // tick is the world moving with no person in it: messages flow and Core's

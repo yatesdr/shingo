@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingo/shared/fedshape"
 	"shingoedge/domain"
@@ -550,35 +550,6 @@ func TestReportingPoints_LookupMissingReturnsError(t *testing.T) {
 	}
 	if _, err := db.GetReportingPointByTag("x", "y"); err == nil {
 		t.Fatal("expected error")
-	}
-}
-
-// ============================================================================
-// counter_snapshots.go
-// ============================================================================
-
-// TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord pins that every row is
-// written with operator_confirmed = 1 (counters.InsertSnapshot says why) and
-// the anomaly is stored as given, NULL for none.
-func TestCounterSnapshots_InsertKeepsTheAnomalyAsARecord(t *testing.T) {
-	t.Parallel()
-	db := coverageDB(t)
-	_, sid := seedProcessStyle(t, db, "P", "S")
-	rpID, _ := db.CreateReportingPoint("PLC", "TAG", sid)
-
-	for _, anomaly := range []string{"", "jump", "reset"} {
-		id, err := db.InsertCounterSnapshot(rpID, 100, 10, anomaly, counters.TickStamp{})
-		testutil.MustNoErr(t, err, "insert "+anomaly)
-		var stored sql.NullString
-		var confirmed bool
-		testutil.MustNoErr(t, db.QueryRow(`SELECT anomaly, operator_confirmed FROM counter_snapshots WHERE id = ?`, id).
-			Scan(&stored, &confirmed), "read back")
-		if stored.String != anomaly || stored.Valid != (anomaly != "") {
-			t.Errorf("anomaly %q stored as %+v", anomaly, stored)
-		}
-		if !confirmed {
-			t.Errorf("anomaly %q: operator_confirmed = false, want true", anomaly)
-		}
 	}
 }
 
@@ -1679,6 +1650,88 @@ func TestUpsertClaim_AnUpdateCannotLeaveOutAndBackWithNowhereToGo(t *testing.T) 
 	testutil.MustNoErr(t, err, "the same update naming Fresh bin")
 }
 
+// TestUpsertClaim_ANodeAnotherStationClaims: one node, one station. A claim
+// whose own or paired position Core's list marks as another station's
+// (protocol.NodeInfo.ClaimedBy) is refused at the store door, whichever door
+// it came through, with the sentence naming the node and the station, and
+// nothing is written. A node a live claim of this Edge already names is not
+// refused (a double claim made before the rule, or by an admin or a direct
+// edit, stays editable, and another style of this Edge may name the node); a
+// retired one does not count. A group, a node nobody else claims, and a list
+// from a Core that sends no claimed_by refuse nothing.
+func TestUpsertClaim_ANodeAnotherStationClaims(t *testing.T) {
+	t.Parallel()
+	db := coverageDB(t)
+	pid, sid := seedProcessStyle(t, db, "HELD", "HELD")
+	list := map[string]protocol.NodeInfo{}
+	for _, n := range []protocol.NodeInfo{
+		{Name: "HELD-N", ClaimedBy: "Line A"}, {Name: "HELD-P", ClaimedBy: "Line A, Line C"},
+		{Name: "HELD-G", NodeType: protocol.NodeClassNGRP, ClaimedBy: "Line A"},
+		{Name: "FREE-N"}, {Name: "FREE-P"}, {Name: "SRC"}, {Name: "OD"},
+	} {
+		list[n.Name] = n
+	}
+	kinds := domain.CoreNodeKindsOf(list, nil, false)
+	claim := func(style int64, node, pair string) processes.NodeClaimInput {
+		return processes.NodeClaimInput{StyleID: style, CoreNodeName: node, SwapMode: protocol.SwapModeSequential,
+			PayloadCode: "PL", OutboundDestination: "OD", InboundSource: "SRC", PairedCoreNode: pair}
+	}
+	refused := func(node, holder string) string {
+		return node + " is claimed by " + holder + ". A node may be claimed by one station only: " +
+			"pick another node, or remove the claim on " + holder + " first."
+	}
+	written := func(style int64, node string) bool {
+		_, err := db.GetStyleNodeClaimByNode(style, node)
+		return err == nil
+	}
+
+	for _, tc := range []struct{ node, pair, want string }{
+		{"HELD-N", "", refused("HELD-N", "Line A")},
+		{"FREE-N", "HELD-P", refused("HELD-P", "Line A, Line C")},
+	} {
+		_, err := db.UpsertStyleNodeClaim(kinds, claim(sid, tc.node, tc.pair))
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("a claim on %s paired with %q = %v, want refused: %q", tc.node, tc.pair, err, tc.want)
+		}
+		if written(sid, tc.node) {
+			t.Errorf("the refused claim on %s was written", tc.node)
+		}
+	}
+	for _, node := range []string{"FREE-N", "HELD-G"} {
+		_, err := db.UpsertStyleNodeClaim(kinds, claim(sid, node, ""))
+		testutil.MustNoErr(t, err, "a claim on "+node)
+	}
+	_, err := db.UpsertStyleNodeClaim(kinds, claim(sid, "FREE-P", "FREE-N"))
+	testutil.MustNoErr(t, err, "a claim paired with a node nobody else claims")
+
+	// A double claim made before the rule: re-saved through the door, and
+	// another style of this Edge naming the node, both stand.
+	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, claim(sid, "HELD-N", ""))
+	testutil.MustNoErr(t, err, "a claim written as a v0.21.1 Edge writes it")
+	_, err = db.UpsertStyleNodeClaim(kinds, claim(sid, "HELD-N", ""))
+	testutil.MustNoErr(t, err, "a re-save of a double claim made before the rule")
+	other, err := db.CreateStyle("HELD-2", "", pid)
+	testutil.MustNoErr(t, err, "another style")
+	_, err = db.UpsertStyleNodeClaim(kinds, claim(other, "HELD-N", ""))
+	testutil.MustNoErr(t, err, "another style of this Edge on a node this Edge claims")
+
+	// Once this Edge's styles on the node are retired, the node is the other
+	// station's alone.
+	testutil.MustNoErr(t, db.DeleteStyle(sid), "retire the first style")
+	testutil.MustNoErr(t, db.DeleteStyle(other), "retire the second style")
+	third, err := db.CreateStyle("HELD-3", "", pid)
+	testutil.MustNoErr(t, err, "a third style")
+	if _, err := db.UpsertStyleNodeClaim(kinds, claim(third, "HELD-N", "")); err == nil {
+		t.Error("a claim on HELD-N once this Edge's claims on it were retired was accepted, want refused")
+	}
+
+	// A Core that sends no claimed_by marks nothing: the same claim saves.
+	delete(list, "HELD-N")
+	list["HELD-N"] = protocol.NodeInfo{Name: "HELD-N"}
+	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKindsOf(list, nil, false), claim(third, "HELD-N", ""))
+	testutil.MustNoErr(t, err, "a claim against a list that marks nobody")
+}
+
 // TestFedShapeIsTheDependentPositions_ThroughTheSave: over the shared table
 // (shared/fedshape), each case's claims saved through the store under the
 // mode the Edge runs it in, the shape Core reads (domain.FedShape, the Go twin
@@ -1998,6 +2051,34 @@ func TestOrders_LatestHistoryTimesForStatus(t *testing.T) {
 
 	if empty, err := db.LatestOrderHistoryTimesForStatus(nil, "queued"); err != nil || empty != nil {
 		t.Errorf("empty id list = %v,%v, want nil,nil — no ids is no query", empty, err)
+	}
+}
+
+// TestOrders_HistoryIsOnTheEnginesClock: an order_history row is stamped on
+// the engine's clock (clock.Now), the clock the ledger's rows, the seat's
+// identity and its releases are stamped on, so a delivery's time compares with
+// them and the board's wait clock reads it against the server's now
+// (shared/clock.js serverNow). On a clock away from the wall, as the sim's
+// runs, the row reads that clock's second, not the wall's.
+//
+// serial: it sets the process clock (clock.SetDefault), which every store write stamping a time reads
+func TestOrders_HistoryIsOnTheEnginesClock(t *testing.T) {
+	db := coverageDB(t)
+	id, err := db.CreateOrder("hc-order", "retrieve", nil, false, 1, "", "", "", protocol.Height{}, false, "", "", "")
+	testutil.MustNoErr(t, err, "create order")
+	prev := clock.Default()
+	t.Cleanup(func() { clock.SetDefault(prev) })
+	for i, away := range []time.Duration{15 * time.Minute, -15 * time.Minute} {
+		at := time.Now().Add(away).UTC().Truncate(time.Second)
+		clock.SetDefault(clock.NewManual(at))
+		status := fmt.Sprintf("s%d", i)
+		testutil.MustNoErr(t, db.InsertOrderHistory(id, "pending", status, "on a clock away from the wall"), "insert history")
+		got, err := db.LatestOrderHistoryTimesForStatus([]int64{id}, status)
+		testutil.MustNoErr(t, err, "read the row's time")
+		if !got[id].Equal(at) {
+			t.Errorf("a history row written on a clock %s from the wall reads %s, want the engine's %s",
+				away, got[id], at)
+		}
 	}
 }
 

@@ -142,13 +142,12 @@ func canCancelStatus(s protocol.Status) bool {
 	return !dispatch.IsPostDelivery(s) && !protocol.IsTerminal(s)
 }
 
-// canHardReleaseOrder reports whether the Core-side hard release should render
-// for this order: a staged wait Core owns (dispatch.CoreOwnsWaitAt), computed
+// canHardReleaseOrder reports whether the engineer's release should render for
+// this order: a staged wait Core owns (dispatch.CoreOwnsWaitAt), computed
 // here like canCancelStatus so the button appears only where the handler acts.
 //
 // A station-owned wait is released from the station's board by the person who
-// can see the cell; a Core override would advance a robot into a cell from a
-// screen that cannot show it. An untagged wait reads as station-owned
+// can see the cell; Core cannot see whether that cell is clear. An untagged wait reads as station-owned
 // (protocol.IsStationWaitKind), and so does every position of a sequential A/B
 // changeover, whose release is the guarded click on the line's own board.
 func canHardReleaseOrder(o *domain.Order) bool {

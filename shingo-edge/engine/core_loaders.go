@@ -72,9 +72,10 @@ func (e *Engine) cachedLoaderFacts() ([]service.LoaderFacts, bool) {
 	return service.FactsOfCoreLoaders(cls, e.cfg.StationID()), true
 }
 
-// takeLoaders runs the take (StationService.TakeLoaders) and logs what it
-// did; a failure is logged and is not the caller's: the cache is current, and
-// the next send or start runs it again.
+// takeLoaders runs the take (StationService.TakeLoaders), logs what it did,
+// and publishes the claims report the seats of the windows it put on a screen
+// wait for (publishAwaited); a failure is logged and is not the caller's: the
+// cache is current, and the next send or start runs it again.
 func (e *Engine) takeLoaders(when string, held, arriving []service.LoaderFacts, start bool) {
 	if e.stationService == nil {
 		return
@@ -89,6 +90,9 @@ func (e *Engine) takeLoaders(when string, held, arriving []service.LoaderFacts, 
 	for _, c := range res.Changes {
 		e.logFn("core_loaders: %s: %s", when, c)
 	}
+	// The windows it put on a screen are claims at Core, and their seats wait
+	// for the claims report, which no spec-change doorbell rings for the take.
+	e.publishAwaited()
 	if len(res.Kept) > 0 {
 		e.logFn("core_loaders: %s: kept %s on screen for a running order; taken off once it ends", when, strings.Join(res.Kept, ", "))
 	}

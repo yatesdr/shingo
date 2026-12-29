@@ -3,7 +3,6 @@
 package messaging
 
 import (
-	"database/sql"
 	"encoding/json"
 	"reflect"
 	"sort"
@@ -129,24 +128,24 @@ func TestFeedsPin_HandleEdgeHeartbeat(t *testing.T) {
 		{
 			name: "enrolled station, plant zone configured", enroll: true, plantTZ: "America/Chicago",
 			wantTrace:   []string{ack},
-			wantAckKeys: []string{"display_name", "feeds", "owned", "server_ts", "station_id", "timezone"}, // feeds={}
+			wantAckKeys: []string{"display_name", "feeds", "owned", "server_ts", "timezone"}, // feeds={}
 		},
 		{
 			name: "enrolled station, plant zone unset", enroll: true, plantTZ: "",
 			wantTrace:   []string{ack},
-			wantAckKeys: []string{"display_name", "feeds", "owned", "server_ts", "station_id"},
+			wantAckKeys: []string{"display_name", "feeds", "owned", "server_ts"},
 		},
 		{
 			name: "unenrolled station gets the ack and a register request", enroll: false, plantTZ: "America/Chicago",
 			wantTrace:   []string{ack, regReq},
-			wantAckKeys: []string{"feeds", "owned", "server_ts", "station_id", "timezone"},
+			wantAckKeys: []string{"feeds", "owned", "server_ts", "timezone"},
 		},
 		{
 			// Core acks anyway, with only the feed keys it could read (none
 			// for an older Edge); still no register request.
 			name: "registry write fails: ack, no register request", enroll: true, breakRegistry: true, plantTZ: "America/Chicago",
 			wantTrace:   []string{ack},
-			wantAckKeys: []string{"feeds", "owned", "server_ts", "station_id", "timezone"},
+			wantAckKeys: []string{"feeds", "owned", "server_ts", "timezone"},
 		},
 	}
 
@@ -165,10 +164,9 @@ func TestFeedsPin_HandleEdgeHeartbeat(t *testing.T) {
 			svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
 			svc.SetPlantTimezone(tc.plantTZ)
 
-			pending := int64(4)
 			before := time.Now().UTC().Add(-time.Second)
 			svc.HandleEdgeHeartbeat(feedsPinEnv(st), &protocol.EdgeHeartbeat{
-				Timezone: "America/New_York", TickPending: &pending,
+				Timezone: "America/New_York",
 			})
 			afterCall := time.Now().UTC().Add(time.Second)
 
@@ -200,9 +198,6 @@ func TestFeedsPin_HandleEdgeHeartbeat(t *testing.T) {
 			if keys := jsonKeys(t, gotAck); !reflect.DeepEqual(keys, tc.wantAckKeys) {
 				t.Errorf("ack keys = %v, want %v", keys, tc.wantAckKeys)
 			}
-			if gotAck.StationID != st {
-				t.Errorf("ack station_id = %q, want %q", gotAck.StationID, st)
-			}
 			if gotAck.Timezone != tc.plantTZ {
 				t.Errorf("ack timezone = %q, want the configured plant zone %q", gotAck.Timezone, tc.plantTZ)
 			}
@@ -213,16 +208,15 @@ func TestFeedsPin_HandleEdgeHeartbeat(t *testing.T) {
 			if !tc.enroll || tc.breakRegistry {
 				return
 			}
-			// The registry write: status promoted, the Edge's own zone and tick
-			// lag stored, last_heartbeat stamped.
+			// The registry write: status promoted, the Edge's own zone stored,
+			// last_heartbeat stamped.
 			var status, tz string
-			var tick sql.NullInt64
 			var beat bool
-			testutil.MustNoErr(t, db.QueryRow(`SELECT status, COALESCE(timezone, ''), tick_pending, last_heartbeat IS NOT NULL
-				FROM edge_registry WHERE station_uid = $1`, st).Scan(&status, &tz, &tick, &beat), "read registry row")
-			if status != "active" || tz != "America/New_York" || !tick.Valid || tick.Int64 != 4 || !beat {
-				t.Errorf("registry row = status %q tz %q tick_pending %v heartbeat %v; want active, America/New_York, 4, stamped",
-					status, tz, tick, beat)
+			testutil.MustNoErr(t, db.QueryRow(`SELECT status, COALESCE(timezone, ''), last_heartbeat IS NOT NULL
+				FROM edge_registry WHERE station_uid = $1`, st).Scan(&status, &tz, &beat), "read registry row")
+			if status != "active" || tz != "America/New_York" || !beat {
+				t.Errorf("registry row = status %q tz %q heartbeat %v; want active, America/New_York, stamped",
+					status, tz, beat)
 			}
 		})
 	}

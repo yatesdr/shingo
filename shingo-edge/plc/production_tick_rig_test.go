@@ -1,24 +1,19 @@
 package plc
 
 import (
-	"encoding/json"
-	"sort"
-	"sync"
 	"testing"
 	"time"
 
-	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/internal/testdb"
-	"shingoedge/messaging"
 	"shingoedge/store"
 	"shingoedge/store/counters"
 )
 
 // tickRig drives the real poll path — pollAllReportingPoints over a reporting
 // point stored in SQLite, with the PLC value served from the WarLink cache — so
-// the production-tick pins exercise the snapshot INSERT and the ship filter the
+// the poll's pins exercise the counted read and the reporting point's write the
 // way a plant does, not a helper called beside them.
 type tickRig struct {
 	t    *testing.T
@@ -32,36 +27,6 @@ type tickRig struct {
 	// value at construction (the station id, the poll cadence). The manager
 	// holds no pointer to it.
 	cfg *config.Config
-
-	// The transport: a production tick shipper over the rig's store, with a
-	// publisher that records every message.
-	shipper *messaging.TickShipper
-	mu      sync.Mutex
-	sent    [][]byte
-}
-
-// ship returns the rig's shipper, creating it on first use.
-func (r *tickRig) ship() *messaging.TickShipper {
-	r.t.Helper()
-	if r.shipper == nil {
-		s, err := messaging.NewTickShipper(r.db, func(b []byte) error {
-			r.mu.Lock()
-			r.sent = append(r.sent, append([]byte(nil), b...))
-			r.mu.Unlock()
-			return nil
-		}, r.cfg.StationID())
-		if err != nil {
-			r.t.Fatalf("NewTickShipper: %v", err)
-		}
-		r.shipper = s
-	}
-	return r.shipper
-}
-
-func (r *tickRig) messages() [][]byte {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([][]byte(nil), r.sent...)
 }
 
 const (
@@ -146,61 +111,4 @@ func (r *tickRig) rp() counters.ReportingPoint {
 	}
 	r.t.Fatalf("reporting point %d not found", r.rpID)
 	return counters.ReportingPoint{}
-}
-
-// wireTick is the seven fields the heartbeat feed carries per tick, whatever
-// the transport. ReportingPointID is deliberately absent: Core drops it.
-type wireTick struct {
-	EdgeSnapshotID int64
-	ProcessID      int64
-	StyleID        int64
-	CountValue     int64
-	Delta          int64
-	Anomaly        string
-	RecordedAt     time.Time
-	Station        string
-}
-
-// shippedTicks returns every tick that has reached the transport, in id order.
-//
-// The transport is the production tick shipper: it is run once here, and every
-// production.ticks message it has published is decoded.
-func (r *tickRig) shippedTicks() []wireTick {
-	r.t.Helper()
-	if err := r.ship().ShipPending(); err != nil {
-		r.t.Fatalf("ShipPending: %v", err)
-	}
-	return r.decodeSent()
-}
-
-// decodeSent decodes every message published so far, without shipping.
-func (r *tickRig) decodeSent() []wireTick {
-	r.t.Helper()
-	var out []wireTick
-	for i, m := range r.messages() {
-		var env protocol.Envelope
-		if err := json.Unmarshal(m, &env); err != nil {
-			r.t.Fatalf("decode envelope %d: %v", i, err)
-		}
-		var data protocol.Data
-		if err := env.DecodePayload(&data); err != nil {
-			r.t.Fatalf("decode data %d: %v", i, err)
-		}
-		if data.Subject != protocol.SubjectProductionTicks {
-			r.t.Errorf("envelope subject=%q, want %q", data.Subject, protocol.SubjectProductionTicks)
-		}
-		var body protocol.ProductionTicks
-		if err := json.Unmarshal(data.Body, &body); err != nil {
-			r.t.Fatalf("decode ProductionTicks %d: %v", i, err)
-		}
-		for _, tk := range body.Ticks {
-			out = append(out, wireTick{
-				EdgeSnapshotID: tk.EdgeSnapshotID, ProcessID: tk.ProcessID, StyleID: tk.StyleID,
-				CountValue: tk.CountValue, Delta: tk.Delta, Anomaly: tk.Anomaly,
-				RecordedAt: tk.RecordedAt, Station: env.Src.Station,
-			})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].EdgeSnapshotID < out[j].EdgeSnapshotID })
-	return out
 }

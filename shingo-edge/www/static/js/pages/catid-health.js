@@ -9,8 +9,8 @@
 //     no one now and adds nothing to the count;
 //   - the process's Settings tab: every item, worst first, with the verbs
 //     that resolve it (itemHTML): pin an unmapped CATID to a style (the
-//     suggestion, or a picked one), Charge or Write off a hold, count the slot
-//     the PLC counts on, start the changeover a wrong part offers (its action).
+//     suggestion, or a picked one), count the slot the PLC counts on, start
+//     the changeover a wrong part offers (its action).
 // An item's detail (a PLC's read error among them) is its help, behind the
 // headline, never the row's words. A classic script, like desktop-bodies.js,
 // so its Node test loads it as CommonJS.
@@ -74,10 +74,6 @@
             const slot = String(d.tag || '').split('.').pop();
             return '<button class="pd-btn" data-act="ch-repoint" data-pid="' + esc(pid) + '" data-tag="' +
                 esc(d.tag) + '">Count ' + esc(slot) + '</button>';
-        }
-        if (it.kind === 'held') {
-            return '<button class="pd-btn" data-act="ch-charge" data-hold="' + esc(d.hold_id) + '">Charge</button>' +
-                '<button class="pd-btn" data-act="ch-writeoff" data-hold="' + esc(d.hold_id) + '">Write off</button>';
         }
         return '';
     }

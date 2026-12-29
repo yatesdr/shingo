@@ -25,11 +25,6 @@ import (
 // See dispatch.PropGroupWaitPoints for why the spots belong to the group.
 const PropGroupWaitPoints = "group_wait_points"
 
-// PropLaneGatePoint is the legacy per-lane key, read on the LANE node. Where a
-// human set it, it still marks the lane and wins over the group's points
-// (dispatch's laneWaitPoints); a new lane is marked by its group.
-const PropLaneGatePoint = "lane_gate_point"
-
 // ParseWaitPoints splits a group's configured wait points, dropping blanks and
 // surrounding space. The one parse: the writers validate with it and the
 // dispatcher reads with it.
@@ -115,8 +110,8 @@ func refuseUnmarkingAGroupWithLanes(db *sql.DB, nodeID int64, value string) erro
 }
 
 // UnmarkedLanes names every lane with no waiting spot: no wait points on its
-// group and no legacy lane_gate_point of its own. Boot refuses a database where
-// this is not empty.
+// group. Boot refuses a database where this is not empty.
+// PIN: TestUnmarkedLanes_ALaneWithItsOwnPoint
 func UnmarkedLanes(db *sql.DB) ([]string, error) {
 	rows, err := db.Query(`
 		SELECT l.name || ' (group ' || COALESCE(g.name, '<none>') || ')'
@@ -124,8 +119,7 @@ func UnmarkedLanes(db *sql.DB) ([]string, error) {
 		LEFT JOIN nodes g ON g.id = l.parent_id
 		WHERE l.node_type_id = `+laneTypeSQL+`
 		  AND COALESCE(TRIM((SELECT value FROM node_properties WHERE node_id = g.id AND key = $1)), '') = ''
-		  AND COALESCE(TRIM((SELECT value FROM node_properties WHERE node_id = l.id AND key = $2)), '') = ''
-		ORDER BY l.name`, PropGroupWaitPoints, PropLaneGatePoint)
+		ORDER BY l.name`, PropGroupWaitPoints)
 	if err != nil {
 		return nil, fmt.Errorf("unmarked lanes: %w", err)
 	}
@@ -161,4 +155,46 @@ func GroupsWithWaitingSpots(db *sql.DB) (map[int64]bool, error) {
 		}
 	}
 	return out, rows.Err()
+}
+
+// WaitPointsTaken names each of candidate's points another group lists, with
+// that group: `"P" already belongs to group G`. excludeGroupID is the group
+// being written, so its own points are no conflict. The seeder and the layout
+// write (store.WriteGroupLayout) ask it.
+// PIN: TestWriteGroupLayout_RefusesAndWritesNothing
+func WaitPointsTaken(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}, excludeGroupID int64, candidate []string) ([]string, error) {
+	if len(candidate) == 0 {
+		return nil, nil
+	}
+	rows, err := q.Query(`
+		SELECT g.name, p.value
+		FROM node_properties p
+		JOIN nodes g ON g.id = p.node_id
+		WHERE p.key = $1 AND p.node_id <> $2`, PropGroupWaitPoints, excludeGroupID)
+	if err != nil {
+		return nil, fmt.Errorf("duplicate wait points: %w", err)
+	}
+	defer rows.Close()
+	owner := map[string]string{}
+	for rows.Next() {
+		var group, raw string
+		if err := rows.Scan(&group, &raw); err != nil {
+			return nil, fmt.Errorf("duplicate wait points: scan: %w", err)
+		}
+		for _, p := range ParseWaitPoints(raw) {
+			owner[p] = group
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("duplicate wait points: %w", err)
+	}
+	var conflicts []string
+	for _, p := range candidate {
+		if g, taken := owner[p]; taken {
+			conflicts = append(conflicts, fmt.Sprintf("%q already belongs to group %s", p, g))
+		}
+	}
+	return conflicts, nil
 }

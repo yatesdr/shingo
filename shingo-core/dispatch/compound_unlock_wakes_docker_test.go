@@ -33,8 +33,6 @@ func TestCompound_UnlockReleasesEveryLaneItHeldAndWakesEachOne(t *testing.T) {
 	// Two marked lanes in one group: laneA is where the dig's children work;
 	// laneB is the second lane the same dig locked, which no children walk sees.
 	laneA, laneB, a, b, _ := clearLaneFixture(t, db, "TWOLANE")
-	testutil.MustNoErr(t,
-		db.SetNodeProperty(laneB.ID, PropLaneGatePoint, "TWOLANE-PARK-WAIT"), "mark laneB")
 	laneBRaw, err := db.GetNode(laneB.ID)
 	laneB = testutil.Must(t, laneBRaw, err, "db.GetNode(laneB.ID)")
 	line := lineNode(t, db, "TWOLANE-LINE")
@@ -132,8 +130,6 @@ func TestCancelDoor_WakesLanesWhenAnOperatorCancelsADig(t *testing.T) {
 	d, _ := newTestDispatcher(t, db, backend)
 
 	laneA, laneB, a, b, _ := clearLaneFixture(t, db, "CANCELWAKE")
-	testutil.MustNoErr(t,
-		db.SetNodeProperty(laneB.ID, PropLaneGatePoint, "CANCELWAKE-PARK-WAIT"), "mark laneB")
 	laneBRaw, err := db.GetNode(laneB.ID)
 	laneB = testutil.Must(t, laneBRaw, err, "db.GetNode(laneB.ID)")
 	line := lineNode(t, db, "CANCELWAKE-LINE")

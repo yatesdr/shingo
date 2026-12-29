@@ -171,3 +171,29 @@ func TestHist_UpperBoundLandsInTheTopBin(t *testing.T) {
 		t.Errorf("p50 of a single 1.0 reading = %v, want within the top bin", got)
 	}
 }
+
+// TestHist_AddNeverIndexesOutOfRange: a figure no confidence can be files
+// somewhere instead of panicking.
+//
+// Scar: one reading of 3.6e252 overflowed the float-to-int conversion, indexed
+// the histogram at minus nine quintillion, and took Core down on every boot
+// until the row was deleted by hand.
+func TestHist_AddNeverIndexesOutOfRange(t *testing.T) {
+	t.Parallel()
+	for _, v := range []float64{
+		math.Float64frombits(0x745f656369766564), math.MaxFloat64, math.Inf(1), 1.5,
+	} {
+		var h Hist
+		h.Add(v)
+		if h[HistLen-1] != 1 {
+			t.Errorf("Add(%g) = %v, want the top bin", v, h)
+		}
+	}
+	for _, v := range []float64{math.NaN(), math.Inf(-1), -1} {
+		var h Hist
+		h.Add(v)
+		if h.SentinelCount() != 1 {
+			t.Errorf("Add(%g) = %v, want the sentinel bin", v, h)
+		}
+	}
+}

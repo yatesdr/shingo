@@ -1,0 +1,408 @@
+
+== consume seat (SYN-C, pack 100, 1 piece per cycle)
+cart present, stroke of 1 | charged | cart=c1(SYN-C) count=50 hold=0 -> cart=c1(SYN-C) count=49 hold=0 | bin c1 -1 consume_tick; cell hourly STYLE +1
+cart present, stroke of 10 | charged | cart=c1(SYN-C) count=50 hold=0 -> cart=c1(SYN-C) count=40 hold=0 | bin c1 -10 consume_tick; cell hourly STYLE +10
+cart present at 1, stroke of 2 (below zero) | charged | cart=c1(SYN-C) count=1 hold=0 -> cart=c1(SYN-C) count=-1 hold=0 | bin c1 -2 consume_tick; cell hourly STYLE +2
+cart over its pack (110), stroke of 1 | charged | cart=c1(SYN-C) count=110 hold=0 -> cart=c1(SYN-C) count=109 hold=0 | bin c1 -1 consume_tick; cell hourly STYLE +1
+cart absent, stroke of 1 | logged no cart | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly STYLE +1
+cart absent, the next stroke of 10 | logged no cart | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly STYLE +10
+cart absent, cart coming (an order in flight), stroke of 1 | logged no cart | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly STYLE +1
+cart lifted (departed), stroke of 1 | logged no cart | cart=- count=0 hold=0 departed -> cart=- count=0 hold=0 departed | cell hourly STYLE +1
+cart of another part (recorded), stroke of 1 | logged no cart | cart=c1(SYN-OTHER) count=30 hold=0 -> cart=c1(SYN-OTHER) count=30 hold=0 | cell hourly STYLE +1
+
+== consume seat with a lineside pile (pile drains first)
+pile 7, cart present, stroke of 10 | pile + charged | cart=c1(SYN-C) count=40 hold=0 pile=7 -> cart=c1(SYN-C) count=37 hold=0 | bin c1 -3 consume_tick; pile SYN-C -7; cell hourly STYLE +10
+pile 7, cart present, stroke of 5 | pile | cart=c1(SYN-C) count=40 hold=0 pile=7 -> cart=c1(SYN-C) count=40 hold=0 pile=2 | pile SYN-C -5; cell hourly STYLE +5
+pile 7, cart absent, stroke of 10 | pile + logged no cart | cart=- count=0 hold=0 pile=7 -> cart=- count=0 hold=0 | pile SYN-C -7; cell hourly STYLE +10
+
+== A/B consume pair (the split decides before the rule)
+A lit, B dark, stroke of 4 [A] | charged | cart=c1(SYN-AB) count=50 hold=0 -> cart=c1(SYN-AB) count=46 hold=0 | bin c1 -4 consume_tick; cell hourly STYLE +4
+A lit, B dark, stroke of 4 [B] | - | cart=c2(SYN-AB) count=50 hold=0 -> cart=c2(SYN-AB) count=50 hold=0 | nothing
+both dark (fall-through to the first), stroke of 3 [A] | charged | cart=c1(SYN-AB) count=50 hold=0 -> cart=c1(SYN-AB) count=47 hold=0 | bin c1 -3 ab_fallthrough; cell hourly STYLE +3
+both dark (fall-through to the first), stroke of 3 [B] | - | cart=c2(SYN-AB) count=50 hold=0 -> cart=c2(SYN-AB) count=50 hold=0 | nothing
+both lit (a new pair), stroke of 2 [A] | charged | cart=c1(SYN-AB) count=50 hold=0 -> cart=c1(SYN-AB) count=48 hold=0 | bin c1 -2 consume_tick; cell hourly STYLE +2
+both lit (a new pair), stroke of 2 [B] | - | cart=c2(SYN-AB) count=50 hold=0 -> cart=c2(SYN-AB) count=50 hold=0 | nothing
+A lit with no cart, B dark with a cart, stroke of 1 [A] | logged no cart | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly STYLE +1
+A lit with no cart, B dark with a cart, stroke of 1 [B] | - | cart=c1(SYN-AB) count=50 hold=0 -> cart=c1(SYN-AB) count=50 hold=0 | nothing
+a produce pair, A lit, B dark, stroke of 2 [A] | charged | cart=c1(SYN-AB) count=20 hold=0 -> cart=c1(SYN-AB) count=22 hold=0 | bin c1 +2 produce_tick; cell hourly STYLE +2
+a produce pair, A lit, B dark, stroke of 2 [B] | - | cart=c2(SYN-AB) count=20 hold=0 -> cart=c2(SYN-AB) count=20 hold=0 | nothing
+
+== station counter (a position counted at its own counter)
+the cell counter's stroke of 2 [ST] | - | cart=c1(SYN-C) count=40 hold=0 -> cart=c1(SYN-C) count=40 hold=0 | cell hourly STYLE +2
+the cell counter's stroke of 2 [CELL] | charged | cart=c2(SYN-C) count=40 hold=0 -> cart=c2(SYN-C) count=38 hold=0 | bin c2 -2 consume_tick
+the station counter's stroke of 3 [ST] | charged | cart=c1(SYN-C) count=40 hold=0 -> cart=c1(SYN-C) count=37 hold=0 | bin c1 -3 consume_tick
+the station counter's stroke of 3 [CELL] | - | cart=c2(SYN-C) count=38 hold=0 -> cart=c2(SYN-C) count=38 hold=0 | nothing
+
+== produce seat, not strict (SYN-P, pack 100)
+cart present, stroke of 1 | charged | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=51 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart present, stroke of 10 | charged | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=60 hold=0 | bin c1 +10 produce_tick; cell hourly STYLE +10
+cart at its pack, stroke of 1 (past the pack) | charged | cart=c1(SYN-P) count=100 hold=0 -> cart=c1(SYN-P) count=101 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart present with a hold of 5 of its part, stroke of 1 | charged | cart=c1(SYN-P) count=50 hold=5(SYN-P) -> cart=c1(SYN-P) count=56 hold=0 | bin c1 +6 produce_tick; cell hourly STYLE +1
+cart present with a hold of 5 of another part, stroke of 1 | charged | cart=c1(SYN-P) count=50 hold=5(SYN-OLD) -> cart=c1(SYN-P) count=51 hold=5(SYN-OLD) | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart recorded as another part, stroke of 1 | charged | cart=c1(SYN-OTHER) count=50 hold=0 -> cart=c1(SYN-OTHER) count=51 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart absent, nothing coming, never departed, stroke of 1 | logged no cart | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly STYLE +1
+cart absent, nothing coming, a standing hold of 5, stroke of 1 | dropped + logged no cart | cart=- count=0 hold=5(SYN-P) -> cart=- count=0 hold=0 | drop no_carrier SYN-P 5; cell hourly STYLE +1
+cart absent, cart coming, stroke of 1 | held | cart=- count=0 hold=0 -> cart=- count=0 hold=1(SYN-P) | cell hourly STYLE +1
+cart absent, cart coming, the next stroke of 10 | held | cart=- count=0 hold=1(SYN-P) -> cart=- count=0 hold=11(SYN-P) | cell hourly STYLE +10
+cart coming, hold at the pack (100), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=100(SYN-P) -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 100; cell hourly STYLE +1
+cart coming, stopped, the next stroke of 1 | stop | cart=- count=0 hold=0 stopped -> cart=- count=0 hold=0 stopped | cell hourly STYLE +1
+cart lifted (departed), nothing coming, stroke of 1 | held | cart=- count=0 hold=0 departed -> cart=- count=0 hold=1(SYN-P) departed | cell hourly STYLE +1
+departed, hold at the pack (100), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=100(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 100; cell hourly STYLE +1
+cart absent, stopped, stroke of 1 | stop | cart=- count=0 hold=0 stopped -> cart=- count=0 hold=0 stopped | cell hourly STYLE +1
+cart absent, cart coming, a hold of 5 of another part, stroke of 1 | - | cart=- count=0 hold=5(SYN-OLD) -> cart=- count=0 hold=5(SYN-OLD) | cell hourly STYLE +1
+
+== produce seat, strict T0 L20 (SYN-P, pack 100): the stop and another part's hold
+cart at 90, stopped, stroke of 5 | charged | cart=c1(SYN-P) count=90 hold=0 stopped -> cart=c1(SYN-P) count=95 hold=0 stopped | bin c1 +5 produce_tick; cell hourly STYLE +5
+cart at 99, stopped, stroke of 3 | charged + stop | cart=c1(SYN-P) count=99 hold=0 stopped -> cart=c1(SYN-P) count=100 hold=0 stopped | bin c1 +1 produce_tick; cell hourly STYLE +3
+cart at 99, a hold of 5 of another part, stroke of 3 | charged + dropped | cart=c1(SYN-P) count=99 hold=5(SYN-OLD) -> cart=c1(SYN-P) count=100 hold=5(SYN-OLD) | bin c1 +1 produce_tick; drop foreign_hold SYN-P 2; cell hourly STYLE +3
+
+== margins, produce not strict (pack 100)
+cart 1% below the pack (99), stroke of 1 | charged | cart=c1(SYN-P) count=99 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 1% below the pack (99), stroke of 2 | charged | cart=c1(SYN-P) count=99 hold=0 -> cart=c1(SYN-P) count=101 hold=0 | bin c1 +2 produce_tick; cell hourly STYLE +2
+cart 1% over the pack (101), stroke of 1 | charged | cart=c1(SYN-P) count=101 hold=0 -> cart=c1(SYN-P) count=102 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 5% below the pack (95), stroke of 1 | charged | cart=c1(SYN-P) count=95 hold=0 -> cart=c1(SYN-P) count=96 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 5% below the pack (95), stroke of 5 | charged | cart=c1(SYN-P) count=95 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +5 produce_tick; cell hourly STYLE +5
+cart 5% below the pack (95), stroke of 6 | charged | cart=c1(SYN-P) count=95 hold=0 -> cart=c1(SYN-P) count=101 hold=0 | bin c1 +6 produce_tick; cell hourly STYLE +6
+cart 5% over the pack (105), stroke of 1 | charged | cart=c1(SYN-P) count=105 hold=0 -> cart=c1(SYN-P) count=106 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 10% below the pack (90), stroke of 1 | charged | cart=c1(SYN-P) count=90 hold=0 -> cart=c1(SYN-P) count=91 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 10% below the pack (90), stroke of 10 | charged | cart=c1(SYN-P) count=90 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +10 produce_tick; cell hourly STYLE +10
+cart 10% below the pack (90), stroke of 11 | charged | cart=c1(SYN-P) count=90 hold=0 -> cart=c1(SYN-P) count=101 hold=0 | bin c1 +11 produce_tick; cell hourly STYLE +11
+cart 10% over the pack (110), stroke of 1 | charged | cart=c1(SYN-P) count=110 hold=0 -> cart=c1(SYN-P) count=111 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 25% below the pack (75), stroke of 1 | charged | cart=c1(SYN-P) count=75 hold=0 -> cart=c1(SYN-P) count=76 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 25% below the pack (75), stroke of 25 | charged | cart=c1(SYN-P) count=75 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +25 produce_tick; cell hourly STYLE +25
+cart 25% below the pack (75), stroke of 26 | charged | cart=c1(SYN-P) count=75 hold=0 -> cart=c1(SYN-P) count=101 hold=0 | bin c1 +26 produce_tick; cell hourly STYLE +26
+cart 25% over the pack (125), stroke of 1 | charged | cart=c1(SYN-P) count=125 hold=0 -> cart=c1(SYN-P) count=126 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 50% below the pack (50), stroke of 1 | charged | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=51 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 50% below the pack (50), stroke of 50 | charged | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +50 produce_tick; cell hourly STYLE +50
+cart 50% below the pack (50), stroke of 51 | charged | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=101 hold=0 | bin c1 +51 produce_tick; cell hourly STYLE +51
+cart 50% over the pack (150), stroke of 1 | charged | cart=c1(SYN-P) count=150 hold=0 -> cart=c1(SYN-P) count=151 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart at the pack, hold 1% below the limit (19), stroke of 1 | charged | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=120 hold=0 | bin c1 +20 produce_tick; cell hourly STYLE +1
+cart at the pack, hold 1% below the limit (19), stroke of 2 | charged | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=121 hold=0 | bin c1 +21 produce_tick; cell hourly STYLE +2
+cart at the pack, hold 1% over the limit (21), stroke of 1 | charged | cart=c1(SYN-P) count=100 hold=21(SYN-P) -> cart=c1(SYN-P) count=122 hold=0 | bin c1 +22 produce_tick; cell hourly STYLE +1
+cart at the pack, hold 5% below the limit (19), stroke of 1 | charged | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=120 hold=0 | bin c1 +20 produce_tick; cell hourly STYLE +1
+cart at the pack, hold 5% below the limit (19), stroke of 2 | charged | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=121 hold=0 | bin c1 +21 produce_tick; cell hourly STYLE +2
+cart at the pack, hold 5% over the limit (21), stroke of 1 | charged | cart=c1(SYN-P) count=100 hold=21(SYN-P) -> cart=c1(SYN-P) count=122 hold=0 | bin c1 +22 produce_tick; cell hourly STYLE +1
+cart at the pack, hold 10% below the limit (18), stroke of 1 | charged | cart=c1(SYN-P) count=100 hold=18(SYN-P) -> cart=c1(SYN-P) count=119 hold=0 | bin c1 +19 produce_tick; cell hourly STYLE +1
+cart at the pack, hold 10% below the limit (18), stroke of 2 | charged | cart=c1(SYN-P) count=100 hold=18(SYN-P) -> cart=c1(SYN-P) count=120 hold=0 | bin c1 +20 produce_tick; cell hourly STYLE +2
+cart at the pack, hold 10% below the limit (18), stroke of 3 | charged | cart=c1(SYN-P) count=100 hold=18(SYN-P) -> cart=c1(SYN-P) count=121 hold=0 | bin c1 +21 produce_tick; cell hourly STYLE +3
+cart at the pack, hold 10% over the limit (22), stroke of 1 | charged | cart=c1(SYN-P) count=100 hold=22(SYN-P) -> cart=c1(SYN-P) count=123 hold=0 | bin c1 +23 produce_tick; cell hourly STYLE +1
+cart at the pack, hold 25% below the limit (15), stroke of 1 | charged | cart=c1(SYN-P) count=100 hold=15(SYN-P) -> cart=c1(SYN-P) count=116 hold=0 | bin c1 +16 produce_tick; cell hourly STYLE +1
+cart at the pack, hold 25% below the limit (15), stroke of 5 | charged | cart=c1(SYN-P) count=100 hold=15(SYN-P) -> cart=c1(SYN-P) count=120 hold=0 | bin c1 +20 produce_tick; cell hourly STYLE +5
+cart at the pack, hold 25% below the limit (15), stroke of 6 | charged | cart=c1(SYN-P) count=100 hold=15(SYN-P) -> cart=c1(SYN-P) count=121 hold=0 | bin c1 +21 produce_tick; cell hourly STYLE +6
+cart at the pack, hold 25% over the limit (25), stroke of 1 | charged | cart=c1(SYN-P) count=100 hold=25(SYN-P) -> cart=c1(SYN-P) count=126 hold=0 | bin c1 +26 produce_tick; cell hourly STYLE +1
+cart at the pack, hold 50% below the limit (10), stroke of 1 | charged | cart=c1(SYN-P) count=100 hold=10(SYN-P) -> cart=c1(SYN-P) count=111 hold=0 | bin c1 +11 produce_tick; cell hourly STYLE +1
+cart at the pack, hold 50% below the limit (10), stroke of 10 | charged | cart=c1(SYN-P) count=100 hold=10(SYN-P) -> cart=c1(SYN-P) count=120 hold=0 | bin c1 +20 produce_tick; cell hourly STYLE +10
+cart at the pack, hold 50% below the limit (10), stroke of 11 | charged | cart=c1(SYN-P) count=100 hold=10(SYN-P) -> cart=c1(SYN-P) count=121 hold=0 | bin c1 +21 produce_tick; cell hourly STYLE +11
+cart at the pack, hold 50% over the limit (30), stroke of 1 | charged | cart=c1(SYN-P) count=100 hold=30(SYN-P) -> cart=c1(SYN-P) count=131 hold=0 | bin c1 +31 produce_tick; cell hourly STYLE +1
+departed, hold 1% below the limit (19), stroke of 1 | held | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +1
+departed, hold 1% below the limit (19), stroke of 2 | held | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=21(SYN-P) departed | cell hourly STYLE +2
+departed, hold 1% over the limit (21), stroke of 1 | held | cart=- count=0 hold=21(SYN-P) departed -> cart=- count=0 hold=22(SYN-P) departed | cell hourly STYLE +1
+departed, hold 5% below the limit (19), stroke of 1 | held | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +1
+departed, hold 5% below the limit (19), stroke of 2 | held | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=21(SYN-P) departed | cell hourly STYLE +2
+departed, hold 5% over the limit (21), stroke of 1 | held | cart=- count=0 hold=21(SYN-P) departed -> cart=- count=0 hold=22(SYN-P) departed | cell hourly STYLE +1
+departed, hold 10% below the limit (18), stroke of 1 | held | cart=- count=0 hold=18(SYN-P) departed -> cart=- count=0 hold=19(SYN-P) departed | cell hourly STYLE +1
+departed, hold 10% below the limit (18), stroke of 2 | held | cart=- count=0 hold=18(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +2
+departed, hold 10% below the limit (18), stroke of 3 | held | cart=- count=0 hold=18(SYN-P) departed -> cart=- count=0 hold=21(SYN-P) departed | cell hourly STYLE +3
+departed, hold 10% over the limit (22), stroke of 1 | held | cart=- count=0 hold=22(SYN-P) departed -> cart=- count=0 hold=23(SYN-P) departed | cell hourly STYLE +1
+departed, hold 25% below the limit (15), stroke of 1 | held | cart=- count=0 hold=15(SYN-P) departed -> cart=- count=0 hold=16(SYN-P) departed | cell hourly STYLE +1
+departed, hold 25% below the limit (15), stroke of 5 | held | cart=- count=0 hold=15(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +5
+departed, hold 25% below the limit (15), stroke of 6 | held | cart=- count=0 hold=15(SYN-P) departed -> cart=- count=0 hold=21(SYN-P) departed | cell hourly STYLE +6
+departed, hold 25% over the limit (25), stroke of 1 | held | cart=- count=0 hold=25(SYN-P) departed -> cart=- count=0 hold=26(SYN-P) departed | cell hourly STYLE +1
+departed, hold 50% below the limit (10), stroke of 1 | held | cart=- count=0 hold=10(SYN-P) departed -> cart=- count=0 hold=11(SYN-P) departed | cell hourly STYLE +1
+departed, hold 50% below the limit (10), stroke of 10 | held | cart=- count=0 hold=10(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +10
+departed, hold 50% below the limit (10), stroke of 11 | held | cart=- count=0 hold=10(SYN-P) departed -> cart=- count=0 hold=21(SYN-P) departed | cell hourly STYLE +11
+departed, hold 50% over the limit (30), stroke of 1 | held | cart=- count=0 hold=30(SYN-P) departed -> cart=- count=0 hold=31(SYN-P) departed | cell hourly STYLE +1
+departed, hold 1% below the pack (99), stroke of 1 | held | cart=- count=0 hold=99(SYN-P) departed -> cart=- count=0 hold=100(SYN-P) departed | cell hourly STYLE +1
+departed, hold 1% below the pack (99), stroke of 2 | dropped + logged no cart | cart=- count=0 hold=99(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 99; cell hourly STYLE +2
+departed, hold 1% over the pack (101), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=101(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 101; cell hourly STYLE +1
+departed, hold 5% below the pack (95), stroke of 1 | held | cart=- count=0 hold=95(SYN-P) departed -> cart=- count=0 hold=96(SYN-P) departed | cell hourly STYLE +1
+departed, hold 5% below the pack (95), stroke of 5 | held | cart=- count=0 hold=95(SYN-P) departed -> cart=- count=0 hold=100(SYN-P) departed | cell hourly STYLE +5
+departed, hold 5% below the pack (95), stroke of 6 | dropped + logged no cart | cart=- count=0 hold=95(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 95; cell hourly STYLE +6
+departed, hold 5% over the pack (105), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=105(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 105; cell hourly STYLE +1
+departed, hold 10% below the pack (90), stroke of 1 | held | cart=- count=0 hold=90(SYN-P) departed -> cart=- count=0 hold=91(SYN-P) departed | cell hourly STYLE +1
+departed, hold 10% below the pack (90), stroke of 10 | held | cart=- count=0 hold=90(SYN-P) departed -> cart=- count=0 hold=100(SYN-P) departed | cell hourly STYLE +10
+departed, hold 10% below the pack (90), stroke of 11 | dropped + logged no cart | cart=- count=0 hold=90(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 90; cell hourly STYLE +11
+departed, hold 10% over the pack (110), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=110(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 110; cell hourly STYLE +1
+departed, hold 25% below the pack (75), stroke of 1 | held | cart=- count=0 hold=75(SYN-P) departed -> cart=- count=0 hold=76(SYN-P) departed | cell hourly STYLE +1
+departed, hold 25% below the pack (75), stroke of 25 | held | cart=- count=0 hold=75(SYN-P) departed -> cart=- count=0 hold=100(SYN-P) departed | cell hourly STYLE +25
+departed, hold 25% below the pack (75), stroke of 26 | dropped + logged no cart | cart=- count=0 hold=75(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 75; cell hourly STYLE +26
+departed, hold 25% over the pack (125), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=125(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 125; cell hourly STYLE +1
+departed, hold 50% below the pack (50), stroke of 1 | held | cart=- count=0 hold=50(SYN-P) departed -> cart=- count=0 hold=51(SYN-P) departed | cell hourly STYLE +1
+departed, hold 50% below the pack (50), stroke of 50 | held | cart=- count=0 hold=50(SYN-P) departed -> cart=- count=0 hold=100(SYN-P) departed | cell hourly STYLE +50
+departed, hold 50% below the pack (50), stroke of 51 | dropped + logged no cart | cart=- count=0 hold=50(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 50; cell hourly STYLE +51
+departed, hold 50% over the pack (150), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=150(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 150; cell hourly STYLE +1
+
+== margins, produce strict T0 L20 (pack 100)
+cart 1% below the pack (99), stroke of 1 | charged | cart=c1(SYN-P) count=99 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 1% below the pack (99), stroke of 2 | strict at the pack | cart=c1(SYN-P) count=99 hold=0 -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | bin c1 +1 produce_tick; cell hourly STYLE +2
+cart 1% over the pack (101), stroke of 1 | held | cart=c1(SYN-P) count=101 hold=0 -> cart=c1(SYN-P) count=101 hold=1(SYN-P) | cell hourly STYLE +1
+cart 5% below the pack (95), stroke of 1 | charged | cart=c1(SYN-P) count=95 hold=0 -> cart=c1(SYN-P) count=96 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 5% below the pack (95), stroke of 5 | charged | cart=c1(SYN-P) count=95 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +5 produce_tick; cell hourly STYLE +5
+cart 5% below the pack (95), stroke of 6 | strict at the pack | cart=c1(SYN-P) count=95 hold=0 -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | bin c1 +5 produce_tick; cell hourly STYLE +6
+cart 5% over the pack (105), stroke of 1 | held | cart=c1(SYN-P) count=105 hold=0 -> cart=c1(SYN-P) count=105 hold=1(SYN-P) | cell hourly STYLE +1
+cart 10% below the pack (90), stroke of 1 | charged | cart=c1(SYN-P) count=90 hold=0 -> cart=c1(SYN-P) count=91 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 10% below the pack (90), stroke of 10 | charged | cart=c1(SYN-P) count=90 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +10 produce_tick; cell hourly STYLE +10
+cart 10% below the pack (90), stroke of 11 | strict at the pack | cart=c1(SYN-P) count=90 hold=0 -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | bin c1 +10 produce_tick; cell hourly STYLE +11
+cart 10% over the pack (110), stroke of 1 | held | cart=c1(SYN-P) count=110 hold=0 -> cart=c1(SYN-P) count=110 hold=1(SYN-P) | cell hourly STYLE +1
+cart 25% below the pack (75), stroke of 1 | charged | cart=c1(SYN-P) count=75 hold=0 -> cart=c1(SYN-P) count=76 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 25% below the pack (75), stroke of 25 | charged | cart=c1(SYN-P) count=75 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +25 produce_tick; cell hourly STYLE +25
+cart 25% below the pack (75), stroke of 26 | strict at the pack | cart=c1(SYN-P) count=75 hold=0 -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | bin c1 +25 produce_tick; cell hourly STYLE +26
+cart 25% over the pack (125), stroke of 1 | held | cart=c1(SYN-P) count=125 hold=0 -> cart=c1(SYN-P) count=125 hold=1(SYN-P) | cell hourly STYLE +1
+cart 50% below the pack (50), stroke of 1 | charged | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=51 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 50% below the pack (50), stroke of 50 | charged | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +50 produce_tick; cell hourly STYLE +50
+cart 50% below the pack (50), stroke of 51 | strict at the pack | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | bin c1 +50 produce_tick; cell hourly STYLE +51
+cart 50% over the pack (150), stroke of 1 | held | cart=c1(SYN-P) count=150 hold=0 -> cart=c1(SYN-P) count=150 hold=1(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 1% below the limit (19), stroke of 1 | held | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=100 hold=20(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 1% below the limit (19), stroke of 2 | dropped + logged no cart | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=100 hold=0 stopped | drop hold_cap SYN-P 19; cell hourly STYLE +2
+cart at the pack, hold 1% over the limit (21), stroke of 1 | dropped + held | cart=c1(SYN-P) count=100 hold=21(SYN-P) -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | drop backstop SYN-P 21; cell hourly STYLE +1
+cart at the pack, hold 5% below the limit (19), stroke of 1 | held | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=100 hold=20(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 5% below the limit (19), stroke of 2 | dropped + logged no cart | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=100 hold=0 stopped | drop hold_cap SYN-P 19; cell hourly STYLE +2
+cart at the pack, hold 5% over the limit (21), stroke of 1 | dropped + held | cart=c1(SYN-P) count=100 hold=21(SYN-P) -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | drop backstop SYN-P 21; cell hourly STYLE +1
+cart at the pack, hold 10% below the limit (18), stroke of 1 | held | cart=c1(SYN-P) count=100 hold=18(SYN-P) -> cart=c1(SYN-P) count=100 hold=19(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 10% below the limit (18), stroke of 2 | held | cart=c1(SYN-P) count=100 hold=18(SYN-P) -> cart=c1(SYN-P) count=100 hold=20(SYN-P) | cell hourly STYLE +2
+cart at the pack, hold 10% below the limit (18), stroke of 3 | dropped + logged no cart | cart=c1(SYN-P) count=100 hold=18(SYN-P) -> cart=c1(SYN-P) count=100 hold=0 stopped | drop hold_cap SYN-P 18; cell hourly STYLE +3
+cart at the pack, hold 10% over the limit (22), stroke of 1 | dropped + held | cart=c1(SYN-P) count=100 hold=22(SYN-P) -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | drop backstop SYN-P 22; cell hourly STYLE +1
+cart at the pack, hold 25% below the limit (15), stroke of 1 | held | cart=c1(SYN-P) count=100 hold=15(SYN-P) -> cart=c1(SYN-P) count=100 hold=16(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 25% below the limit (15), stroke of 5 | held | cart=c1(SYN-P) count=100 hold=15(SYN-P) -> cart=c1(SYN-P) count=100 hold=20(SYN-P) | cell hourly STYLE +5
+cart at the pack, hold 25% below the limit (15), stroke of 6 | dropped + logged no cart | cart=c1(SYN-P) count=100 hold=15(SYN-P) -> cart=c1(SYN-P) count=100 hold=0 stopped | drop hold_cap SYN-P 15; cell hourly STYLE +6
+cart at the pack, hold 25% over the limit (25), stroke of 1 | dropped + held | cart=c1(SYN-P) count=100 hold=25(SYN-P) -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | drop backstop SYN-P 25; cell hourly STYLE +1
+cart at the pack, hold 50% below the limit (10), stroke of 1 | held | cart=c1(SYN-P) count=100 hold=10(SYN-P) -> cart=c1(SYN-P) count=100 hold=11(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 50% below the limit (10), stroke of 10 | held | cart=c1(SYN-P) count=100 hold=10(SYN-P) -> cart=c1(SYN-P) count=100 hold=20(SYN-P) | cell hourly STYLE +10
+cart at the pack, hold 50% below the limit (10), stroke of 11 | dropped + logged no cart | cart=c1(SYN-P) count=100 hold=10(SYN-P) -> cart=c1(SYN-P) count=100 hold=0 stopped | drop hold_cap SYN-P 10; cell hourly STYLE +11
+cart at the pack, hold 50% over the limit (30), stroke of 1 | dropped + held | cart=c1(SYN-P) count=100 hold=30(SYN-P) -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | drop backstop SYN-P 30; cell hourly STYLE +1
+departed, hold 1% below the limit (19), stroke of 1 | held | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +1
+departed, hold 1% below the limit (19), stroke of 2 | dropped + logged no cart | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 19; cell hourly STYLE +2
+departed, hold 1% over the limit (21), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=21(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 21; cell hourly STYLE +1
+departed, hold 5% below the limit (19), stroke of 1 | held | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +1
+departed, hold 5% below the limit (19), stroke of 2 | dropped + logged no cart | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 19; cell hourly STYLE +2
+departed, hold 5% over the limit (21), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=21(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 21; cell hourly STYLE +1
+departed, hold 10% below the limit (18), stroke of 1 | held | cart=- count=0 hold=18(SYN-P) departed -> cart=- count=0 hold=19(SYN-P) departed | cell hourly STYLE +1
+departed, hold 10% below the limit (18), stroke of 2 | held | cart=- count=0 hold=18(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +2
+departed, hold 10% below the limit (18), stroke of 3 | dropped + logged no cart | cart=- count=0 hold=18(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 18; cell hourly STYLE +3
+departed, hold 10% over the limit (22), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=22(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 22; cell hourly STYLE +1
+departed, hold 25% below the limit (15), stroke of 1 | held | cart=- count=0 hold=15(SYN-P) departed -> cart=- count=0 hold=16(SYN-P) departed | cell hourly STYLE +1
+departed, hold 25% below the limit (15), stroke of 5 | held | cart=- count=0 hold=15(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +5
+departed, hold 25% below the limit (15), stroke of 6 | dropped + logged no cart | cart=- count=0 hold=15(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 15; cell hourly STYLE +6
+departed, hold 25% over the limit (25), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=25(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 25; cell hourly STYLE +1
+departed, hold 50% below the limit (10), stroke of 1 | held | cart=- count=0 hold=10(SYN-P) departed -> cart=- count=0 hold=11(SYN-P) departed | cell hourly STYLE +1
+departed, hold 50% below the limit (10), stroke of 10 | held | cart=- count=0 hold=10(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +10
+departed, hold 50% below the limit (10), stroke of 11 | dropped + logged no cart | cart=- count=0 hold=10(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 10; cell hourly STYLE +11
+departed, hold 50% over the limit (30), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=30(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 30; cell hourly STYLE +1
+departed, hold 1% below the pack (99), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=99(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 99; cell hourly STYLE +1
+departed, hold 1% below the pack (99), stroke of 2 | dropped + logged no cart | cart=- count=0 hold=99(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 99; cell hourly STYLE +2
+departed, hold 1% over the pack (101), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=101(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 101; cell hourly STYLE +1
+departed, hold 5% below the pack (95), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=95(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 95; cell hourly STYLE +1
+departed, hold 5% below the pack (95), stroke of 5 | dropped + logged no cart | cart=- count=0 hold=95(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 95; cell hourly STYLE +5
+departed, hold 5% below the pack (95), stroke of 6 | dropped + logged no cart | cart=- count=0 hold=95(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 95; cell hourly STYLE +6
+departed, hold 5% over the pack (105), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=105(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 105; cell hourly STYLE +1
+departed, hold 10% below the pack (90), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=90(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 90; cell hourly STYLE +1
+departed, hold 10% below the pack (90), stroke of 10 | dropped + logged no cart | cart=- count=0 hold=90(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 90; cell hourly STYLE +10
+departed, hold 10% below the pack (90), stroke of 11 | dropped + logged no cart | cart=- count=0 hold=90(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 90; cell hourly STYLE +11
+departed, hold 10% over the pack (110), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=110(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 110; cell hourly STYLE +1
+departed, hold 25% below the pack (75), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=75(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 75; cell hourly STYLE +1
+departed, hold 25% below the pack (75), stroke of 25 | dropped + logged no cart | cart=- count=0 hold=75(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 75; cell hourly STYLE +25
+departed, hold 25% below the pack (75), stroke of 26 | dropped + logged no cart | cart=- count=0 hold=75(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 75; cell hourly STYLE +26
+departed, hold 25% over the pack (125), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=125(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 125; cell hourly STYLE +1
+departed, hold 50% below the pack (50), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=50(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 50; cell hourly STYLE +1
+departed, hold 50% below the pack (50), stroke of 50 | dropped + logged no cart | cart=- count=0 hold=50(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 50; cell hourly STYLE +50
+departed, hold 50% below the pack (50), stroke of 51 | dropped + logged no cart | cart=- count=0 hold=50(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 50; cell hourly STYLE +51
+departed, hold 50% over the pack (150), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=150(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 150; cell hourly STYLE +1
+
+== margins, produce strict T5 L20 (pack 100)
+cart 1% below the pack (99), stroke of 1 | charged | cart=c1(SYN-P) count=99 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 1% below the pack (99), stroke of 2 | strict at the pack | cart=c1(SYN-P) count=99 hold=0 -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | bin c1 +1 produce_tick; cell hourly STYLE +2
+cart 1% over the pack (101), stroke of 1 | held | cart=c1(SYN-P) count=101 hold=0 -> cart=c1(SYN-P) count=101 hold=1(SYN-P) | cell hourly STYLE +1
+cart 5% below the pack (95), stroke of 1 | charged | cart=c1(SYN-P) count=95 hold=0 -> cart=c1(SYN-P) count=96 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 5% below the pack (95), stroke of 5 | charged | cart=c1(SYN-P) count=95 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +5 produce_tick; cell hourly STYLE +5
+cart 5% below the pack (95), stroke of 6 | strict at the pack | cart=c1(SYN-P) count=95 hold=0 -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | bin c1 +5 produce_tick; cell hourly STYLE +6
+cart 5% over the pack (105), stroke of 1 | held | cart=c1(SYN-P) count=105 hold=0 -> cart=c1(SYN-P) count=105 hold=1(SYN-P) | cell hourly STYLE +1
+cart 10% below the pack (90), stroke of 1 | charged | cart=c1(SYN-P) count=90 hold=0 -> cart=c1(SYN-P) count=91 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 10% below the pack (90), stroke of 10 | charged | cart=c1(SYN-P) count=90 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +10 produce_tick; cell hourly STYLE +10
+cart 10% below the pack (90), stroke of 11 | strict at the pack | cart=c1(SYN-P) count=90 hold=0 -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | bin c1 +10 produce_tick; cell hourly STYLE +11
+cart 10% over the pack (110), stroke of 1 | held | cart=c1(SYN-P) count=110 hold=0 -> cart=c1(SYN-P) count=110 hold=1(SYN-P) | cell hourly STYLE +1
+cart 25% below the pack (75), stroke of 1 | charged | cart=c1(SYN-P) count=75 hold=0 -> cart=c1(SYN-P) count=76 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 25% below the pack (75), stroke of 25 | charged | cart=c1(SYN-P) count=75 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +25 produce_tick; cell hourly STYLE +25
+cart 25% below the pack (75), stroke of 26 | strict at the pack | cart=c1(SYN-P) count=75 hold=0 -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | bin c1 +25 produce_tick; cell hourly STYLE +26
+cart 25% over the pack (125), stroke of 1 | held | cart=c1(SYN-P) count=125 hold=0 -> cart=c1(SYN-P) count=125 hold=1(SYN-P) | cell hourly STYLE +1
+cart 50% below the pack (50), stroke of 1 | charged | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=51 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+cart 50% below the pack (50), stroke of 50 | charged | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=100 hold=0 | bin c1 +50 produce_tick; cell hourly STYLE +50
+cart 50% below the pack (50), stroke of 51 | strict at the pack | cart=c1(SYN-P) count=50 hold=0 -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | bin c1 +50 produce_tick; cell hourly STYLE +51
+cart 50% over the pack (150), stroke of 1 | held | cart=c1(SYN-P) count=150 hold=0 -> cart=c1(SYN-P) count=150 hold=1(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 1% below the limit (19), stroke of 1 | held | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=100 hold=20(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 1% below the limit (19), stroke of 2 | dropped + logged no cart | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=100 hold=0 stopped | drop hold_cap SYN-P 19; cell hourly STYLE +2
+cart at the pack, hold 1% over the limit (21), stroke of 1 | dropped + held | cart=c1(SYN-P) count=100 hold=21(SYN-P) -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | drop backstop SYN-P 21; cell hourly STYLE +1
+cart at the pack, hold 5% below the limit (19), stroke of 1 | held | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=100 hold=20(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 5% below the limit (19), stroke of 2 | dropped + logged no cart | cart=c1(SYN-P) count=100 hold=19(SYN-P) -> cart=c1(SYN-P) count=100 hold=0 stopped | drop hold_cap SYN-P 19; cell hourly STYLE +2
+cart at the pack, hold 5% over the limit (21), stroke of 1 | dropped + held | cart=c1(SYN-P) count=100 hold=21(SYN-P) -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | drop backstop SYN-P 21; cell hourly STYLE +1
+cart at the pack, hold 10% below the limit (18), stroke of 1 | held | cart=c1(SYN-P) count=100 hold=18(SYN-P) -> cart=c1(SYN-P) count=100 hold=19(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 10% below the limit (18), stroke of 2 | held | cart=c1(SYN-P) count=100 hold=18(SYN-P) -> cart=c1(SYN-P) count=100 hold=20(SYN-P) | cell hourly STYLE +2
+cart at the pack, hold 10% below the limit (18), stroke of 3 | dropped + logged no cart | cart=c1(SYN-P) count=100 hold=18(SYN-P) -> cart=c1(SYN-P) count=100 hold=0 stopped | drop hold_cap SYN-P 18; cell hourly STYLE +3
+cart at the pack, hold 10% over the limit (22), stroke of 1 | dropped + held | cart=c1(SYN-P) count=100 hold=22(SYN-P) -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | drop backstop SYN-P 22; cell hourly STYLE +1
+cart at the pack, hold 25% below the limit (15), stroke of 1 | held | cart=c1(SYN-P) count=100 hold=15(SYN-P) -> cart=c1(SYN-P) count=100 hold=16(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 25% below the limit (15), stroke of 5 | held | cart=c1(SYN-P) count=100 hold=15(SYN-P) -> cart=c1(SYN-P) count=100 hold=20(SYN-P) | cell hourly STYLE +5
+cart at the pack, hold 25% below the limit (15), stroke of 6 | dropped + logged no cart | cart=c1(SYN-P) count=100 hold=15(SYN-P) -> cart=c1(SYN-P) count=100 hold=0 stopped | drop hold_cap SYN-P 15; cell hourly STYLE +6
+cart at the pack, hold 25% over the limit (25), stroke of 1 | dropped + held | cart=c1(SYN-P) count=100 hold=25(SYN-P) -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | drop backstop SYN-P 25; cell hourly STYLE +1
+cart at the pack, hold 50% below the limit (10), stroke of 1 | held | cart=c1(SYN-P) count=100 hold=10(SYN-P) -> cart=c1(SYN-P) count=100 hold=11(SYN-P) | cell hourly STYLE +1
+cart at the pack, hold 50% below the limit (10), stroke of 10 | held | cart=c1(SYN-P) count=100 hold=10(SYN-P) -> cart=c1(SYN-P) count=100 hold=20(SYN-P) | cell hourly STYLE +10
+cart at the pack, hold 50% below the limit (10), stroke of 11 | dropped + logged no cart | cart=c1(SYN-P) count=100 hold=10(SYN-P) -> cart=c1(SYN-P) count=100 hold=0 stopped | drop hold_cap SYN-P 10; cell hourly STYLE +11
+cart at the pack, hold 50% over the limit (30), stroke of 1 | dropped + held | cart=c1(SYN-P) count=100 hold=30(SYN-P) -> cart=c1(SYN-P) count=100 hold=1(SYN-P) | drop backstop SYN-P 30; cell hourly STYLE +1
+departed, hold 1% below the limit (19), stroke of 1 | held | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +1
+departed, hold 1% below the limit (19), stroke of 2 | dropped + logged no cart | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 19; cell hourly STYLE +2
+departed, hold 1% over the limit (21), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=21(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 21; cell hourly STYLE +1
+departed, hold 5% below the limit (19), stroke of 1 | held | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +1
+departed, hold 5% below the limit (19), stroke of 2 | dropped + logged no cart | cart=- count=0 hold=19(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 19; cell hourly STYLE +2
+departed, hold 5% over the limit (21), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=21(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 21; cell hourly STYLE +1
+departed, hold 10% below the limit (18), stroke of 1 | held | cart=- count=0 hold=18(SYN-P) departed -> cart=- count=0 hold=19(SYN-P) departed | cell hourly STYLE +1
+departed, hold 10% below the limit (18), stroke of 2 | held | cart=- count=0 hold=18(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +2
+departed, hold 10% below the limit (18), stroke of 3 | dropped + logged no cart | cart=- count=0 hold=18(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 18; cell hourly STYLE +3
+departed, hold 10% over the limit (22), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=22(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 22; cell hourly STYLE +1
+departed, hold 25% below the limit (15), stroke of 1 | held | cart=- count=0 hold=15(SYN-P) departed -> cart=- count=0 hold=16(SYN-P) departed | cell hourly STYLE +1
+departed, hold 25% below the limit (15), stroke of 5 | held | cart=- count=0 hold=15(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +5
+departed, hold 25% below the limit (15), stroke of 6 | dropped + logged no cart | cart=- count=0 hold=15(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 15; cell hourly STYLE +6
+departed, hold 25% over the limit (25), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=25(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 25; cell hourly STYLE +1
+departed, hold 50% below the limit (10), stroke of 1 | held | cart=- count=0 hold=10(SYN-P) departed -> cart=- count=0 hold=11(SYN-P) departed | cell hourly STYLE +1
+departed, hold 50% below the limit (10), stroke of 10 | held | cart=- count=0 hold=10(SYN-P) departed -> cart=- count=0 hold=20(SYN-P) departed | cell hourly STYLE +10
+departed, hold 50% below the limit (10), stroke of 11 | dropped + logged no cart | cart=- count=0 hold=10(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 10; cell hourly STYLE +11
+departed, hold 50% over the limit (30), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=30(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 30; cell hourly STYLE +1
+departed, hold 1% below the pack (99), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=99(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 99; cell hourly STYLE +1
+departed, hold 1% below the pack (99), stroke of 2 | dropped + logged no cart | cart=- count=0 hold=99(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 99; cell hourly STYLE +2
+departed, hold 1% over the pack (101), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=101(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 101; cell hourly STYLE +1
+departed, hold 5% below the pack (95), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=95(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 95; cell hourly STYLE +1
+departed, hold 5% below the pack (95), stroke of 5 | dropped + logged no cart | cart=- count=0 hold=95(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 95; cell hourly STYLE +5
+departed, hold 5% below the pack (95), stroke of 6 | dropped + logged no cart | cart=- count=0 hold=95(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 95; cell hourly STYLE +6
+departed, hold 5% over the pack (105), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=105(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 105; cell hourly STYLE +1
+departed, hold 10% below the pack (90), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=90(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 90; cell hourly STYLE +1
+departed, hold 10% below the pack (90), stroke of 10 | dropped + logged no cart | cart=- count=0 hold=90(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 90; cell hourly STYLE +10
+departed, hold 10% below the pack (90), stroke of 11 | dropped + logged no cart | cart=- count=0 hold=90(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 90; cell hourly STYLE +11
+departed, hold 10% over the pack (110), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=110(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 110; cell hourly STYLE +1
+departed, hold 25% below the pack (75), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=75(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 75; cell hourly STYLE +1
+departed, hold 25% below the pack (75), stroke of 25 | dropped + logged no cart | cart=- count=0 hold=75(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 75; cell hourly STYLE +25
+departed, hold 25% below the pack (75), stroke of 26 | dropped + logged no cart | cart=- count=0 hold=75(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 75; cell hourly STYLE +26
+departed, hold 25% over the pack (125), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=125(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 125; cell hourly STYLE +1
+departed, hold 50% below the pack (50), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=50(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 50; cell hourly STYLE +1
+departed, hold 50% below the pack (50), stroke of 50 | dropped + logged no cart | cart=- count=0 hold=50(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 50; cell hourly STYLE +50
+departed, hold 50% below the pack (50), stroke of 51 | dropped + logged no cart | cart=- count=0 hold=50(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 50; cell hourly STYLE +51
+departed, hold 50% over the pack (150), stroke of 1 | dropped + logged no cart | cart=- count=0 hold=150(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 150; cell hourly STYLE +1
+
+== the PLC's part (consume seat of SYN-K; STYLE runs 7001, OTHER runs 7002)
+part known: a fresh read of STYLE's part | charged | cart=c1(SYN-K) count=40 hold=0 -> cart=c1(SYN-K) count=39 hold=0 | bin c1 -1 consume_tick; cell hourly STYLE +1
+part unknown: the read is 6 s old (not fresh) | charged | cart=c1(SYN-K) count=40 hold=0 -> cart=c1(SYN-K) count=39 hold=0 | bin c1 -1 consume_tick; cell hourly STYLE +1
+part unknown: no identity read | charged | cart=c1(SYN-K) count=40 hold=0 -> cart=c1(SYN-K) count=39 hold=0 | bin c1 -1 consume_tick; cell hourly STYLE +1
+part not placeable: a fresh read no style runs | held | cart=c1(SYN-K) count=40 hold=0 -> cart=c1(SYN-K) count=40 hold=0 | cell hourly STYLE +2
+part wrong: a fresh read of OTHER's part, cart of STYLE's part | wrong part | cart=c1(SYN-K) count=40 hold=0 -> cart=c1(SYN-K) count=40 hold=0 | cell hourly OTHER +2
+part wrong: a fresh read of OTHER's part, cart of OTHER's part | wrong part | cart=c1(SYN-OTHER) count=40 hold=0 -> cart=c1(SYN-OTHER) count=40 hold=0 | cell hourly OTHER +2
+part wrong: a fresh read of OTHER's part, cart of OTHER's part, stroke of 1 (1% of the pack) | wrong part | cart=c1(SYN-OTHER) count=40 hold=0 -> cart=c1(SYN-OTHER) count=40 hold=0 | cell hourly OTHER +1
+part wrong: a fresh read of OTHER's part, cart of OTHER's part, stroke of 5 (5% of the pack) | wrong part | cart=c1(SYN-OTHER) count=40 hold=0 -> cart=c1(SYN-OTHER) count=40 hold=0 | cell hourly OTHER +5
+part wrong: a fresh read of OTHER's part, cart of OTHER's part, stroke of 10 (10% of the pack) | wrong part | cart=c1(SYN-OTHER) count=40 hold=0 -> cart=c1(SYN-OTHER) count=40 hold=0 | cell hourly OTHER +10
+part wrong: a fresh read of OTHER's part, cart of OTHER's part, stroke of 25 (25% of the pack) | wrong part | cart=c1(SYN-OTHER) count=40 hold=0 -> cart=c1(SYN-OTHER) count=40 hold=0 | cell hourly OTHER +25
+part wrong: a fresh read of OTHER's part, cart of OTHER's part, stroke of 50 (50% of the pack) | wrong part | cart=c1(SYN-OTHER) count=40 hold=0 -> cart=c1(SYN-OTHER) count=40 hold=0 | cell hourly OTHER +50
+part wrong at a position both claim for SYN-K: a fresh read of OTHER's part, cart of SYN-K | charged | cart=c1(SYN-K) count=40 hold=0 -> cart=c1(SYN-K) count=38 hold=0 | bin c1 -2 consume_tick; cell hourly OTHER +2
+part wrong: a fresh read of OTHER's part, no cart | wrong part | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly OTHER +2
+
+== the PLC's part (produce seat of SYN-K)
+part known: a fresh read of STYLE's part | charged | cart=c1(SYN-K) count=40 hold=0 -> cart=c1(SYN-K) count=41 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+part unknown: the read is 6 s old (not fresh) | charged | cart=c1(SYN-K) count=40 hold=0 -> cart=c1(SYN-K) count=41 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+part wrong: a fresh read of OTHER's part, cart of STYLE's part | wrong part | cart=c1(SYN-K) count=40 hold=0 -> cart=c1(SYN-K) count=40 hold=0 | cell hourly OTHER +2
+part wrong: a fresh read of OTHER's part, cart of OTHER's part | wrong part | cart=c1(SYN-OTHER) count=40 hold=0 -> cart=c1(SYN-OTHER) count=40 hold=0 | cell hourly OTHER +2
+part wrong: a fresh read of OTHER's part, no cart | wrong part | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly OTHER +2
+
+== two strict seats under four styles (eight claims)
+STYLE running, carts at 99, stroke of 3 [T0] | strict at the pack | cart=c1(SYN-SF-L) count=99 hold=0 -> cart=c1(SYN-SF-L) count=100 hold=2(SYN-SF-L) | bin c1 +1 produce_tick; cell hourly STYLE +3
+STYLE running, carts at 99, stroke of 3 [T5] | strict at the pack | cart=c2(SYN-SF-R) count=99 hold=0 -> cart=c2(SYN-SF-R) count=100 hold=2(SYN-SF-R) | bin c2 +1 produce_tick
+cut over to STYLE3 (its own claims), stroke of 1 [T0] | held | cart=c1(SYN-SF-L) count=100 hold=2(SYN-SF-L) -> cart=c1(SYN-SF-L) count=100 hold=3(SYN-SF-L) | cell hourly STYLE3 +1
+cut over to STYLE3 (its own claims), stroke of 1 [T5] | held | cart=c2(SYN-SF-R) count=100 hold=2(SYN-SF-R) -> cart=c2(SYN-SF-R) count=100 hold=3(SYN-SF-R) | nothing
+
+== TestHoldCap_EverySiteStopsAtTheSameNumber (pack 132; the sweep and the flip are setup)
+strict false: departed, hold 131, stroke of 1 (to the cap) | held | cart=- count=0 hold=131(SYN-P) departed -> cart=- count=0 hold=132(SYN-P) departed | cell hourly STYLE +1
+strict false: departed, the sweep kept the 132, stroke of 1 (past the cap) | dropped + logged no cart | cart=- count=0 hold=132(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 132; cell hourly STYLE +1
+strict true: departed, hold 131, stroke of 1 (to the cap) | held | cart=- count=0 hold=131(SYN-P) departed -> cart=- count=0 hold=132(SYN-P) departed | cell hourly STYLE +1
+strict true: departed, the sweep kept the 132, stroke of 1 (past the cap) | dropped + logged no cart | cart=- count=0 hold=132(SYN-P) departed -> cart=- count=0 hold=0 stopped | drop hold_cap SYN-P 132; cell hourly STYLE +1
+B strict false: a flip carried A's 5 onto an unbound B holding 127, stroke of 1 [A] | - | cart=c1(SYN-FC) count=132 hold=0 -> cart=c1(SYN-FC) count=132 hold=0 | cell hourly STYLE +1
+B strict false: a flip carried A's 5 onto an unbound B holding 127, stroke of 1 [B] | dropped + logged no cart | cart=- count=0 hold=132(SYN-FC) -> cart=- count=0 hold=0 | drop no_carrier SYN-FC 132
+B strict false: a flip carried A's 5 onto an unbound B holding 128, stroke of 1 [A] | - | cart=c1(SYN-FC) count=132 hold=0 -> cart=c1(SYN-FC) count=132 hold=0 | cell hourly STYLE +1
+B strict false: a flip carried A's 5 onto an unbound B holding 128, stroke of 1 [B] | stop | cart=- count=0 hold=0 stopped -> cart=- count=0 hold=0 stopped | nothing
+B strict true: a flip carried A's 5 onto an unbound B holding 127, stroke of 1 [A] | - | cart=c1(SYN-FC) count=132 hold=0 -> cart=c1(SYN-FC) count=132 hold=0 | cell hourly STYLE +1
+B strict true: a flip carried A's 5 onto an unbound B holding 127, stroke of 1 [B] | dropped + logged no cart | cart=- count=0 hold=132(SYN-FC) -> cart=- count=0 hold=0 | drop no_carrier SYN-FC 132
+B strict true: a flip carried A's 5 onto an unbound B holding 128, stroke of 1 [A] | - | cart=c1(SYN-FC) count=132 hold=0 -> cart=c1(SYN-FC) count=132 hold=0 | cell hourly STYLE +1
+B strict true: a flip carried A's 5 onto an unbound B holding 128, stroke of 1 [B] | stop | cart=- count=0 hold=0 stopped -> cart=- count=0 hold=0 stopped | nothing
+
+== TestHoldLimit_PastItThePileIsThrownAwayAndTheNextCartStartsClean (pack 132, limit 20)
+full cart, hold 19, stroke of 1 (the 20th) | held | cart=c1(SYN-P) count=132 hold=19(SYN-P) -> cart=c1(SYN-P) count=132 hold=20(SYN-P) | cell hourly STYLE +1
+full cart, hold 20, stroke of 1 (the 21st) | dropped + logged no cart | cart=c1(SYN-P) count=132 hold=20(SYN-P) -> cart=c1(SYN-P) count=132 hold=0 stopped | drop hold_cap SYN-P 20; cell hourly STYLE +1
+full cart, stopped, stroke of 1 | stop | cart=c1(SYN-P) count=132 hold=0 stopped -> cart=c1(SYN-P) count=132 hold=0 stopped | cell hourly STYLE +1
+the next cart landed empty, stroke of 1 | charged | cart=c2 count=0 hold=0 -> cart=c2 count=1 hold=0 | bin c2 +1 produce_tick; cell hourly STYLE +1
+
+== TestHoldStopped_WhatLiftsTheStop (not strict, pack 132, cart c1 at 132, generation 3, stopped)
+another cart lands, ours, then a stroke of 1 | charged | cart=c2 count=0 hold=0 -> cart=c2 count=1 hold=0 | bin c2 +1 produce_tick; cell hourly STYLE +1
+another cart lands, a stranger's, then a stroke of 1 | charged | cart=c2 count=0 hold=0 -> cart=c2 count=1 hold=0 | bin c2 +1 produce_tick; cell hourly STYLE +1
+a hand load, then a stroke of 1 | charged | cart=c2(SYN-P) count=0 hold=0 -> cart=c2(SYN-P) count=1 hold=0 | bin c2 +1 produce_tick; cell hourly STYLE +1
+a person's unfenced count of 50, then a stroke of 1 | charged | cart=c1 count=50 hold=0 -> cart=c1 count=51 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+a person's fenced count of 50, then a stroke of 1 | charged | cart=c1 count=50 hold=0 -> cart=c1 count=51 hold=0 | bin c1 +1 produce_tick; cell hourly STYLE +1
+a Core lifecycle new generation, then a stroke of 1 | charged | cart=c1 count=0 hold=0 stopped -> cart=c1 count=1 hold=0 stopped | bin c1 +1 produce_tick; cell hourly STYLE +1
+a re-landing of the cart bound, then a stroke of 1 | charged | cart=c1 count=132 hold=0 stopped -> cart=c1 count=133 hold=0 stopped | bin c1 +1 produce_tick; cell hourly STYLE +1
+
+== TestConsume_DrawsPiecesPerCycleAtEveryConsumePath (SYN-R8, 8 pieces per cycle)
+cell counter, cart at 800, stroke of 1 | charged | cart=c1(SYN-R8) count=800 hold=0 -> cart=c1(SYN-R8) count=792 hold=0 | bin c1 -8 consume_tick; cell hourly STYLE +1
+cell counter, cart at 5, stroke of 1 (8 against 5) | charged | cart=c1(SYN-R8) count=5 hold=0 -> cart=c1(SYN-R8) count=-3 hold=0 | bin c1 -8 consume_tick; cell hourly STYLE +1
+an A/B pair's fall-through side, stroke of 1 [A] | charged | cart=c1(SYN-R8) count=800 hold=0 -> cart=c1(SYN-R8) count=792 hold=0 | bin c1 -8 ab_fallthrough; cell hourly STYLE +1
+an A/B pair's fall-through side, stroke of 1 [B] | - | cart=c2(SYN-R8) count=800 hold=0 -> cart=c2(SYN-R8) count=800 hold=0 | nothing
+a station counter's stroke of 1 [ST] | charged | cart=c1(SYN-R8) count=800 hold=0 -> cart=c1(SYN-R8) count=792 hold=0 | bin c1 -8 consume_tick
+a station counter's stroke of 1 [OUT] | - | cart=c2(SYN-R8) count=0 hold=0 -> cart=c2(SYN-R8) count=0 hold=0 | nothing
+the cell counter's stroke of 1 (the produce spot adds what it counted) [ST] | - | cart=c1(SYN-R8) count=792 hold=0 -> cart=c1(SYN-R8) count=792 hold=0 | cell hourly STYLE +1
+the cell counter's stroke of 1 (the produce spot adds what it counted) [OUT] | charged | cart=c2(SYN-R8) count=0 hold=0 -> cart=c2(SYN-R8) count=1 hold=0 | bin c2 +1 produce_tick
+
+== TestPinR2_HeldTicksAreNotReplayedOntoADifferentPart (consume of SYN-X, then SYN-Y)
+no cart, stroke of 1 of SYN-X | logged no cart | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly STYLE +1
+no cart, the next stroke of 1 of SYN-X | logged no cart | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly STYLE +1
+cut over to Y, a SYN-Y cart landed at 200, stroke of 1 of SYN-Y | charged | cart=c1(SYN-Y) count=200 hold=0 -> cart=c1(SYN-Y) count=199 hold=0 | bin c1 -1 consume_tick; cell hourly Y +1
+
+== RELEASE, produce not strict (pack 100, the pair click)
+count 50 | as counted | cart=c1 count=50 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=50
+count 75 | as counted | cart=c1 count=75 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=75
+count 90 | as counted | cart=c1 count=90 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=90
+count 95 | as counted | cart=c1 count=95 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=95
+count 99 | as counted | cart=c1 count=99 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=99
+count 100 | as counted | cart=c1 count=100 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=100
+count 101 | as counted | cart=c1 count=101 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=101
+count 105 | as counted | cart=c1 count=105 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=105
+count 110 | as counted | cart=c1 count=110 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=110
+count 125 | as counted | cart=c1 count=125 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=125
+count 150 | as counted | cart=c1 count=150 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=150
+
+== RELEASE, produce strict T0 L20 (pack 100, the pair click)
+count 50 | short | cart=c1 count=50 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=50 (the board read RELEASE SHORT)
+count 75 | short | cart=c1 count=75 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=75 (the board read RELEASE SHORT)
+count 90 | short | cart=c1 count=90 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=90 (the board read RELEASE SHORT)
+count 95 | short | cart=c1 count=95 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=95 (the board read RELEASE SHORT)
+count 99 | short | cart=c1 count=99 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=99 (the board read RELEASE SHORT)
+count 100 | as counted | cart=c1 count=100 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=100
+count 101 | as counted | cart=c1 count=101 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=101
+count 105 | as counted | cart=c1 count=105 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=105
+count 110 | as counted | cart=c1 count=110 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=110
+count 125 | as counted | cart=c1 count=125 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=125
+count 150 | as counted | cart=c1 count=150 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=150
+
+== RELEASE, produce strict T5 L20 (pack 100, the pair click)
+count 50 | short | cart=c1 count=50 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=50 (the board read RELEASE SHORT)
+count 75 | short | cart=c1 count=75 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=75 (the board read RELEASE SHORT)
+count 90 | short | cart=c1 count=90 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=90 (the board read RELEASE SHORT)
+count 95 | declared full | cart=c1 count=95 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=95 declared=100 by=operator order=evac
+count 99 | declared full | cart=c1 count=99 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=99 declared=100 by=operator order=evac
+count 100 | as counted | cart=c1 count=100 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=100
+count 101 | as counted | cart=c1 count=101 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=101
+count 105 | as counted | cart=c1 count=105 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=105
+count 110 | as counted | cart=c1 count=110 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=110
+count 125 | as counted | cart=c1 count=125 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=125
+count 150 | as counted | cart=c1 count=150 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=150
+
+== TestFinalize_ATickRacingTheReleaseIsCountedOnce (not strict, pack 100, the cart at 42)
+a stroke of 3, then the RELEASE: the stroke | charged | cart=c1 count=42 hold=0 bound=9001 -> cart=c1 count=45 hold=0 bound=9001 | count +3 hold +0
+a stroke of 3, then the RELEASE | as counted | cart=c1 count=45 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=45
+the RELEASE, then a stroke of 3 before the lift | as counted | cart=c1 count=42 hold=0 bound=9001 -> cart=- count=0 hold=0 closed=c1 bound=- | ok stamp:q=42
+the RELEASE, then a stroke of 3 before the lift: the stroke | held | cart=- count=0 hold=0 closed=c1 bound=- -> cart=- count=0 hold=3(PART-X) closed=c1 bound=- | count +0 hold +3
+
+== after a restart (the file reopened, a new engine)
+departed holding 5, stroke of 1 | held | cart=- count=0 hold=5(SYN-P) departed -> cart=- count=0 hold=6(SYN-P) departed | cell hourly STYLE +1
+strict T0 L20, cart at the pack, stopped, stroke of 1 | stop | cart=c1(SYN-P) count=100 hold=0 stopped -> cart=c1(SYN-P) count=100 hold=0 stopped | cell hourly STYLE +1
+unbound, 2 no cart took before the restart, stroke of 1 | logged no cart | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly STYLE +1
+consume, no cart, 2 logged before the restart, stroke of 1 | logged no cart | cart=- count=0 hold=0 -> cart=- count=0 hold=0 | cell hourly STYLE +1

@@ -70,10 +70,23 @@ func laneFixture(mouth, buried *bins.Bin) (*countingStore, *nodes.Node, *nodes.N
 		f.sourceInLane[lane.ID] = mouth
 	}
 	if buried != nil {
+		// One cart behind the mouth is both the oldest buried and the
+		// shallowest buried, so the store answers it to FindOldestBuriedBin
+		// (FIFO's read) and FindBuriedBin (COST's) alike.
 		attachSlot(buried, deepSlot)
 		f.oldestBuried[lane.ID] = laneBuried{bin: buried, slot: deepSlot}
+		f.buriedAny[lane.ID] = laneBuried{bin: buried, slot: deepSlot}
 	}
 	return &countingStore{fakeStore: f}, grp, lane
+}
+
+// addEmptyLane gives laneFixture's group a second lane with nothing in it, so
+// the group is not one lane and runs the rule it stores, FIFO by default.
+func addEmptyLane(c *countingStore, grp *nodes.Node) {
+	empty := laneChild(20, "FG-SM-L2")
+	empty.ParentID = &grp.ID
+	c.nodes[empty.ID] = empty
+	c.children[grp.ID] = append(c.children[grp.ID], empty)
 }
 
 func laneBin(id int64, uop int, age time.Duration) *bins.Bin {
@@ -95,8 +108,9 @@ func TestResolveRetrieveInLane_TakesTheMouth(t *testing.T) {
 
 // TestResolveRetrieveInLane_DigsForAFullBehindAPartial: a partial at the
 // mouth, an older full behind it, and a caller that can use only fulls; the
-// full is dug for, instead of the need waiting on the mouth. FIFO digs here on
-// age alone, so the filter's own pins are the two tests below.
+// full is dug for, instead of the need waiting on the mouth. The group is one
+// lane, so it runs COST's rule, which digs only because the filter refuses the
+// mouth; FIFO's comparison has its own pins, the two tests below.
 func TestResolveRetrieveInLane_DigsForAFullBehindAPartial(t *testing.T) {
 	t.Parallel()
 	c, _, lane := laneFixture(laneBin(501, 40, time.Hour), laneBin(502, 100, 2*time.Hour))
@@ -131,13 +145,13 @@ func TestResolveRetrieveInLane_DigHeldLaneIsNotSearched(t *testing.T) {
 	}
 }
 
-// THE READ COUNT, pinned. A lane source costs six reads under the FIFO
-// strategy: the two node-property reads getGroupAlgorithm makes (asrs_enabled,
-// retrieve_algorithm), the parent's unlocked children (the dig lock), the mouth
-// bin, its slot, the oldest buried bin. The same lane as the only child of an
-// NGRP costs seven: the group path also lists the group's children in
-// DefaultResolver.Resolve. So a LANE source reads no more than the node-group
-// path it now matches, and nothing here is an Edge round trip.
+// THE READ COUNT. laneFixture's group is one lane, so it runs COST's rule
+// (retrieveRule), which reads no buried bin while the mouth holds one. A lane
+// source costs five reads: the parent's unlocked children (the dig lock), its
+// retrieve_algorithm property and its children (retrieveRule), the mouth bin
+// and its slot. Through the group it costs six: DefaultResolver.Resolve also
+// lists the group's children. So a LANE source reads no more than the
+// node-group path it now matches, and nothing here is an Edge round trip.
 func TestResolveRetrieveInLane_ReadsNoMoreThanTheGroupPath(t *testing.T) {
 	t.Parallel()
 	c, grp, lane := laneFixture(laneBin(501, 100, time.Hour), nil)
@@ -154,11 +168,11 @@ func TestResolveRetrieveInLane_ReadsNoMoreThanTheGroupPath(t *testing.T) {
 	}
 	groupReads := c.reads
 
-	if laneReads != 6 {
-		t.Errorf("LANE source reads = %d, want 6", laneReads)
+	if laneReads != 5 {
+		t.Errorf("LANE source reads = %d, want 5", laneReads)
 	}
-	if groupReads != 7 {
-		t.Errorf("one-lane NGRP reads = %d, want 7", groupReads)
+	if groupReads != 6 {
+		t.Errorf("one-lane NGRP reads = %d, want 6", groupReads)
 	}
 }
 
@@ -172,9 +186,13 @@ func TestResolveRetrieveInLane_ReadsNoMoreThanTheGroupPath(t *testing.T) {
 // afterwards. The scan named the same FIFO-oldest partial 1,715 times, the
 // veto refused it 1,715 times, and three full carriers at clear lane mouths
 // were never considered.
+//
+// The group has a second, empty lane (addEmptyLane), so it runs FIFO and the
+// comparison is FIFO's.
 func TestResolveRetrieveInLane_AFilteredMouthLosesTheComparison(t *testing.T) {
 	t.Parallel()
-	c, _, lane := laneFixture(laneBin(501, 40, 2*time.Hour), laneBin(502, 100, time.Hour))
+	c, grp, lane := laneFixture(laneBin(501, 40, 2*time.Hour), laneBin(502, 100, time.Hour))
+	addEmptyLane(c, grp)
 	res, err := (&DefaultResolver{DB: c}).Resolve(lane, ResolveModeRetrieve, "PART-A", NoBinType, reservations.Anyone, fullOnly)
 	var bErr *BuriedError
 	if !errors.As(err, &bErr) || bErr.Bin == nil || bErr.Bin.ID != 502 {
@@ -186,10 +204,12 @@ func TestResolveRetrieveInLane_AFilteredMouthLosesTheComparison(t *testing.T) {
 // in the buried lookup: the oldest bin, a partial, is buried behind a younger
 // full at the mouth, for a caller that can use only fulls. The mouth's full is
 // the answer: a dig is not spent exposing a carrier the caller refuses on
-// arrival.
+// arrival. The group has a second, empty lane (addEmptyLane), so it runs FIFO,
+// the rule that asks the buried lookup with a cart at the mouth.
 func TestResolveRetrieveInLane_NoDigForABuriedBinTheCallerRefuses(t *testing.T) {
 	t.Parallel()
-	c, _, lane := laneFixture(laneBin(501, 100, time.Hour), laneBin(502, 40, 2*time.Hour))
+	c, grp, lane := laneFixture(laneBin(501, 100, time.Hour), laneBin(502, 40, 2*time.Hour))
+	addEmptyLane(c, grp)
 	res, err := (&DefaultResolver{DB: c}).Resolve(lane, ResolveModeRetrieve, "PART-A", NoBinType, reservations.Anyone, fullOnly)
 	if err != nil || res == nil || res.Bin == nil || res.Bin.ID != 501 {
 		t.Fatalf("res=%v err=%v, want the mouth's full 501 (no dig for the refused partial 502)", res, err)

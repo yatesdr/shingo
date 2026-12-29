@@ -214,7 +214,7 @@ func (d *Dispatcher) commitPairToFleet(legs []*orders.Order, commits []*complexC
 		if err := d.handoverToFleet(c.order, c.req, c.actor); err != nil {
 			concurrent := IsConcurrentTransition(err)
 			if !concurrent {
-				d.ReleaseLaneOccupancy(c.order.ID)
+				d.undoLaneOccupancy(c.order.ID)
 			}
 			d.refuseComplexHandover(c.order, err)
 			if i == 0 && !concurrent {
@@ -228,7 +228,7 @@ func (d *Dispatcher) commitPairToFleet(legs []*orders.Order, commits []*complexC
 					if d.refuseAsk(rest.order, rest.req.OrderID) {
 						refusal = &AskClosed{OrderID: rest.order.ID, Err: err}
 					}
-					d.ReleaseLaneOccupancy(rest.order.ID)
+					d.undoLaneOccupancy(rest.order.ID)
 					code, cause, params := FleetRefusalCause(err, rest.order.DeliveryNode)
 					d.DemoteAfterFleetRefusal(rest.order, refusal, code, cause, params)
 				}

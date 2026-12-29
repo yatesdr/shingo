@@ -27,6 +27,7 @@ import (
 
 	"shingoedge/domain"
 	"shingoedge/store/internal/helpers"
+	"shingoedge/store/stationlog"
 )
 
 // Bucket is one row of node_lineside_bucket. The struct lives in
@@ -183,22 +184,53 @@ func listForNodes(db *sql.DB, nodeIDs []int64, state string) (map[int64][]Bucket
 // payload, creating it when there is none, and returns the pile's new qty. It
 // never reads or writes a stranded row: a part stranded at an earlier cutover
 // stays stranded, and this pull is a new active pile beside it. qty <= 0 is a
-// no-op returning 0.
+// no-op returning 0. Its log row names the seat and the seat's Core node, read
+// in the same statement as the pile.
 // PIN: TestCapture_NeverTouchesAStrandedPile
+// PIN: TestCapture_TheRowNamesTheSeatAndItsNode
 func Capture(db Execer, nodeID int64, payloadCode string, qty int) (int, error) {
 	if qty <= 0 {
 		return 0, nil
 	}
 	var newQty int
-	if err := db.QueryRow(`INSERT INTO node_lineside_bucket (node_id, payload_code, qty, state)
+	err := inTx(db, func(ex Execer) error {
+		var node string
+		if err := ex.QueryRow(`INSERT INTO node_lineside_bucket (node_id, payload_code, qty, state)
 		VALUES (?, ?, ?, ?)
 		ON CONFLICT (node_id, payload_code, state)
 		DO UPDATE SET qty = qty + excluded.qty, updated_at = datetime('now')
-		RETURNING qty`,
-		nodeID, payloadCode, qty, StateActive).Scan(&newQty); err != nil {
-		return 0, fmt.Errorf("lineside: capture: %w", err)
+		RETURNING qty, COALESCE((SELECT core_node_name FROM process_nodes
+			WHERE id = node_lineside_bucket.node_id), '')`,
+			nodeID, payloadCode, qty, StateActive).Scan(&newQty, &node); err != nil {
+			return fmt.Errorf("lineside: capture: %w", err)
+		}
+		_, err := stationlog.AppendSeat(ex, stationlog.KindCapture, nodeID,
+			stationlog.Change{Seat: nodeID, Node: node, Part: payloadCode, Parts: int64(qty)})
+		return err
+	})
+	if err != nil {
+		return 0, err
 	}
 	return newQty, nil
+}
+
+// inTx runs fn on db when it is a transaction, else on one begun on it (a
+// *sql.DB, or a type embedding one): a pile's write and its log row commit
+// together.
+func inTx(db Execer, fn func(Execer) error) error {
+	b, ok := db.(interface{ Begin() (*sql.Tx, error) })
+	if !ok {
+		return fn(db)
+	}
+	tx, err := b.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Drain decrements the node's ACTIVE pile of the payload by up to delta and
@@ -242,10 +274,20 @@ func Drain(db Execer, nodeID int64, payloadCode string, delta int) (int, error) 
 
 // DeleteByID removes one pile, whatever its state: the admin Clear.
 func DeleteByID(db Execer, id int64) error {
-	if _, err := db.Exec(`DELETE FROM node_lineside_bucket WHERE id=?`, id); err != nil {
-		return fmt.Errorf("lineside: delete %d: %w", id, err)
-	}
-	return nil
+	return inTx(db, func(ex Execer) error {
+		var nodeID, qty int64
+		var part string
+		err := ex.QueryRow(`DELETE FROM node_lineside_bucket WHERE id=? RETURNING node_id, payload_code, qty`, id).Scan(&nodeID, &part, &qty)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lineside: delete %d: %w", id, err)
+		}
+		_, err = stationlog.AppendSeat(ex, stationlog.KindWriteOff, nodeID,
+			stationlog.Change{Seat: nodeID, Part: part, Parts: qty, Reason: "pile cleared"})
+		return err
+	})
 }
 
 // StrandProcess is the cutover: in one transaction, every ACTIVE pile at any
@@ -304,6 +346,10 @@ func StrandProcess(db *sql.DB, processID int64, also func(tx *sql.Tx) error) ([]
 		}
 		if _, err := tx.Exec(`DELETE FROM node_lineside_bucket WHERE id=?`, p.id); err != nil {
 			return nil, fmt.Errorf("lineside: strand pile %d: delete active: %w", p.id, err)
+		}
+		if _, err := stationlog.AppendSeat(tx, stationlog.KindWriteOff, p.NodeID, stationlog.Change{Seat: p.NodeID,
+			Node: p.CoreNodeName, Part: p.PayloadCode, Parts: int64(p.Qty), Reason: "stranded at the style flip"}); err != nil {
+			return nil, fmt.Errorf("lineside: strand pile %d: its row: %w", p.id, err)
 		}
 	}
 	if also != nil {

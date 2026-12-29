@@ -2,6 +2,7 @@ package fulfillment
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"sync"
@@ -378,6 +379,48 @@ func TestScanner_TryFulfill_RetrieveEmpty_FinderWaits_StaysQueued(t *testing.T) 
 		t.Fatalf("finder should be called once with IntentEmpty, got %+v", finder.calls)
 	}
 }
+
+// TestScanner_AFinderWaitSaysItsLineOncePerWait: the scanner asks a waiting
+// order's source again on every pass, and says the finder's wait once per wait
+// (dispatch.WaitLines), not once per pass: five passes on one wait say one line,
+// and a new wait says one more. The finder says nothing of its own
+// (dispatch's TestFindSource_AGroupWithNoEmptyIsNotSaidOnEveryPass).
+func TestScanner_AFinderWaitSaysItsLineOncePerWait(t *testing.T) {
+	t.Parallel()
+	f := newFakeStore()
+	order := seedQueuedRetrieve(f, 5, "dest-05")
+	order.OrderType = protocol.OrderTypeRetrieveEmpty
+	order.SourceIntent = dispatch.SourceIntentEmpty
+	finder := waitFinder(protocol.QueueWaitingForMaterial, dispatch.QueueParams{Kind: "empty", Group: "GRP-A"})
+	said := 0
+	s := NewScanner(f, &waitLinesDispatcher{}, stubLifecycle{db: f}, finder, f,
+		func(string, string, any) error { return nil }, func(int64, string, string) {}, t.Logf,
+		func(format string, args ...any) {
+			if strings.Contains(fmt.Sprintf(format, args...), "order 5 waits for its source") {
+				said++
+			}
+		})
+	passes := func(n, want int, when string) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			s.RunOnce()
+		}
+		if said != want {
+			t.Fatalf("%s: the wait was said %d times in all, want %d", when, said, want)
+		}
+	}
+	passes(5, 1, "five passes on one wait")
+	finder.result.QueueCause = "finder-test-2"
+	passes(3, 2, "a new wait, then three passes on it")
+}
+
+// waitLinesDispatcher is recordingDispatcher with a WaitLines that remembers.
+type waitLinesDispatcher struct {
+	recordingDispatcher
+	lines dispatch.WaitLines
+}
+
+func (d *waitLinesDispatcher) WaitLines() *dispatch.WaitLines { return &d.lines }
 
 // A retrieve_empty carries a blank payload legitimately (agnostic empty request);
 // the empty-payload guard must NOT fire — the order must reach the finder.

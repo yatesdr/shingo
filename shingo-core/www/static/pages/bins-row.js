@@ -10,16 +10,22 @@ import { countReading } from '/static/shared/count-words.js';
 var TRANSIT_NODE = '_TRANSIT';
 var CARRIER_PREFIX = '_ROBOT:';
 
-// uopText is a bin's count as the table and the detail modal show it: wherever
-// there is one, including a payload-less bin left negative by a clear (the bin
-// Inventory lists under "Count below zero"); no payload and no count is not
-// applicable. Above a ratio of 1 (ratio: the payload's, PAGE_UOP_RATIOS) the
-// count's UoP with its parts beside it; at 1 the count alone. Twin of the
-// bins.html UoP cell.
+// uopText is a bin's count as the table and the detail modal show it: the dash
+// for a bin with no part, whatever count Core keeps for it (a bin released
+// empty keeps the strokes made before its robot took it, below zero). Above a
+// ratio of 1 (ratio: the payload's, PAGE_UOP_RATIOS) the count's UoP with its
+// parts beside it; at 1 the count alone. Twin of the bins.html UoP cell.
 export function uopText(b, ratio) {
+  if (!b.payload_code) return '<span class="text-muted">-</span>';
   var r = countReading(b.uop_remaining, ratio);
   if (r.split) return r.big + ' <span class="text-muted bin-uop-parts">' + escapeHtml(r.small) + '</span>';
-  return (b.payload_code || b.uop_remaining) ? String(b.uop_remaining) : '<span class="text-muted">-</span>';
+  return String(b.uop_remaining);
+}
+
+// uopSort is what the UoP column sorts a bin by: its count, or 0 where uopText
+// shows the dash.
+function uopSort(b) {
+  return b.payload_code ? String(b.uop_remaining) : '0';
 }
 
 // flagsHTML is the row's labelled flag chips. Twin of the bins.html flags cell
@@ -138,7 +144,7 @@ export function binRowView(detail, auth, ratios) {
     location: { html: loc, sort: node },
     process: { text: detail.process || '' },
     payload: { html: payloadHTML, sort: payload },
-    uop: { html: uopText(b, (ratios || {})[b.payload_code]), sort: String(b.uop_remaining) },
+    uop: { html: uopText(b, (ratios || {})[b.payload_code]), sort: uopSort(b) },
     status: { html: '<span class="badge badge-' + esc(b.status) + '">' + esc(b.status) + '</span>', sort: b.status || '' },
     flags: { html: flagsHTML(b, detail.has_notes), returnHTML: returnHTML }
   };

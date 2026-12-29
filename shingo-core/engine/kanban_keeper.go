@@ -104,7 +104,9 @@ type KanbanKeeper struct {
 	ticks    int
 }
 
-// NewKanbanKeeper builds the keeper. now is injected so the sim can drive cadence.
+// NewKanbanKeeper builds the keeper. now stamps the episodes it opens and closes
+// and its parked reads; nil is wall time, which is what the engine passes. The
+// cadence is Run's ticker, not now.
 func NewKanbanKeeper(eng *Engine, now func() time.Time) *KanbanKeeper {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
@@ -115,15 +117,27 @@ func NewKanbanKeeper(eng *Engine, now func() time.Time) *KanbanKeeper {
 // Run ticks until ctx is cancelled. It blocks: Engine.Start runs it on one
 // of the engine's tracked goroutines (Engine.loops), so Stop waits for a tick
 // in flight.
+//
+// Each tick says when its fire came, how long the fire waited to be taken (on
+// the ticker's clock: sim time under the sim) and how long the tick ran (wall
+// time: its work is reads). The ticker keeps one fire while a tick runs and
+// drops any later one (clock.SimClock.NewTicker), so fired stamps further apart
+// than the interval count the dropped ticks. scripts/kanban-rig.sh reads the
+// line into keeper-ticks.tsv.
 func (m *KanbanKeeper) Run(ctx context.Context) {
-	t := clock.Default().NewTicker(m.interval)
+	clk := clock.Default()
+	t := clk.NewTicker(m.interval)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C():
+		case fired := <-t.C():
+			waited := clk.Now().Sub(fired)
+			began := time.Now()
 			m.Tick()
+			m.eng.dbg("keeper: tick fired=%s waited_sim=%.3fs took=%.3fs",
+				fired.UTC().Format(time.RFC3339Nano), waited.Seconds(), time.Since(began).Seconds())
 		}
 	}
 }

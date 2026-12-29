@@ -446,7 +446,7 @@ func TestBuildSwapChangeoverSteps_SequentialUnpaired_OneLegAtItsNode(t *testing.
 
 // Sequential builder with missing inactive/active inputs → empty
 // dispatch (the planner is expected to provide them; the empty-dispatch
-// fallthrough surfaces a loud error in planNodeAction).
+// fallthrough surfaces a loud error in planSwapAction).
 func TestBuildSwapChangeoverSteps_Sequential_MissingActivePull_EmptyDispatch(t *testing.T) {
 	t.Parallel()
 	from := &processes.NodeClaim{

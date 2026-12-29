@@ -106,7 +106,7 @@ func (f *groupsFixture) awaitLineCall(t *testing.T) {
 // the snapshot. The line function is handed the group, its levels and every
 // window of the loader in the plant's order: a watched window named as the
 // Edge watches it, one it does not watch by the node's own name, each with the
-// bin standing there. The build is its read snapshot's five statements plus the
+// bin standing there. The build is its read snapshot's six statements plus the
 // group's levels; the windows' bins ride the one bins read.
 func TestBuildNodeBins_ALevelledGroupsLine(t *testing.T) {
 	t.Parallel()
@@ -117,8 +117,8 @@ func TestBuildNodeBins_ALevelledGroupsLine(t *testing.T) {
 	f.counter.Reset()
 	snap, _, err := f.svc.buildNodeBins("edge.a")
 	testutil.MustNoErr(t, err, "build")
-	if got := f.counter.Count(); got != 6 {
-		t.Errorf("one build with one levelled group = %d statements (the line function's own excluded), want 6:\n%v",
+	if got := f.counter.Count(); got != 7 {
+		t.Errorf("one build with one levelled group = %d statements (the line function's own excluded), want 7:\n%v",
 			got, f.counter.Statements())
 	}
 	rows := f.wantRows()
@@ -162,7 +162,7 @@ func mustBin(t *testing.T, db *store.DB, id int64) *bins.Bin {
 }
 
 // A group with no levels has no line and costs no statement: the build is its
-// read snapshot's five statements and the line function is never called. A
+// read snapshot's six statements and the line function is never called. A
 // level saved on the group afterwards (BinsLevelChanged, the level save's hook)
 // brings its line in on the next build, at one more statement.
 func TestBuildNodeBins_NoLevelsNoGroupNoStatement(t *testing.T) {
@@ -173,8 +173,8 @@ func TestBuildNodeBins_NoLevelsNoGroupNoStatement(t *testing.T) {
 	f.counter.Reset()
 	snap, _, err := f.svc.buildNodeBins("edge.a")
 	testutil.MustNoErr(t, err, "build")
-	if got := f.counter.Count(); got != 5 {
-		t.Errorf("one build with no levels = %d statements, want 5:\n%v", got, f.counter.Statements())
+	if got := f.counter.Count(); got != 6 {
+		t.Errorf("one build with no levels = %d statements, want 6:\n%v", got, f.counter.Statements())
 	}
 	if len(snap.Groups) != 0 || len(f.calls) != 0 {
 		t.Errorf("no levels: groups %+v, line calls %+v; want neither", snap.Groups, f.calls)
@@ -197,15 +197,15 @@ func TestBuildNodeBins_NoLevelsNoGroupNoStatement(t *testing.T) {
 	if len(snap.Groups) != 1 || len(f.calls) != 1 {
 		t.Errorf("after a level save: groups %+v, line calls %d; want the line", snap.Groups, len(f.calls))
 	}
-	if got := f.counter.Count(); got != 6 {
-		t.Errorf("after a level save: %d statements, want 6", got)
+	if got := f.counter.Count(); got != 7 {
+		t.Errorf("after a level save: %d statements, want 7", got)
 	}
 
 	// Its levels removed, the group is read once more, found empty, and not
 	// read again.
 	_, err = f.db.DB.Exec(`DELETE FROM kanban_levels WHERE kanban_node_id = $1`, f.group.ID)
 	testutil.MustNoErr(t, err, "remove level")
-	for i, want := range []int64{6, 5} {
+	for i, want := range []int64{7, 6} {
 		f.counter.Reset()
 		snap, _, err = f.svc.buildNodeBins("edge.a")
 		testutil.MustNoErr(t, err, "build")

@@ -65,7 +65,7 @@ const templateManifestSQL = `jsonb_build_object('items', COALESCE((
 
 // RecordProducedTx is the produce writer: the statement that records what a
 // station made onto the carrier in hand, for produce finalize
-// (service.RecordProducedBin) and the produce tick's bind (ApplyBinUOPDelta).
+// (service.RecordProducedBin) and a produce stroke's bind (uop's bindProduced).
 // It is the one exemption from the held-carrier check every load door runs
 // (refuseHeldCarrierTx): the carrier in hand is routinely one the station's own
 // order has claimed, and the record lands after, often after the lift.

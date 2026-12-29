@@ -317,7 +317,7 @@ func TestOrderCartsPin_TheGuardRefusesAHandMoveOfBOnTheRobot(t *testing.T) {
 	if _, err := c.eng.BinService().MoveByHand(b, spare.ID); err == nil || !strings.Contains(err.Error(), "committed to order") {
 		t.Fatalf("a hand move of B on the robot = %v, want refused as committed to the swap %d", err, c.order.ID)
 	}
-	if err := c.eng.BinService().Retire(c.b.ID); err == nil || !strings.Contains(err.Error(), "committed to order") {
+	if _, err := c.eng.BinService().Retire(c.b.ID); err == nil || !strings.Contains(err.Error(), "committed to order") {
 		t.Fatalf("a retire of B on the robot = %v, want refused as committed to the swap %d", err, c.order.ID)
 	}
 }

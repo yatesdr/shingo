@@ -235,7 +235,7 @@ func (e *Engine) SetCountedAtMany(processID int64, bindings []counters.NodeCount
 	if len(bindings) == 0 {
 		return nil
 	}
-	nodes, err := e.db.ListProcessNodesByProcess(processID)
+	nodes, err := e.db.ListProcessPositionsByProcess(processID)
 	if err != nil {
 		return err
 	}
@@ -287,7 +287,7 @@ func (e *Engine) SetCountedAtMany(processID int64, bindings []counters.NodeCount
 // counter may count it, else its refusal (*StationCounterRefused). The station
 // card's dry run, in one read for the whole line, and it writes nothing.
 func (e *Engine) StationCountables(processID int64) (map[int64]error, error) {
-	nodes, err := e.db.ListProcessNodesByProcess(processID)
+	nodes, err := e.db.ListProcessPositionsByProcess(processID)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +336,7 @@ func countableRule(styles []processes.Style, byStyle map[int64]map[string]*proce
 		case c.IsLoaderNode():
 			return refused("%s is a loader under %s; a loader is counted by its loads", name, s.Name)
 		case c.Role == protocol.ClaimRoleProduce:
-			return refused("%s produces under %s; a station counter counts parts leaving a cart", name, s.Name)
+			return refused("%s produces under %s; a station counter counts parts leaving a bin", name, s.Name)
 		case c.ABPartner() != "":
 			return refused("%s is half of an A/B pair under %s; pairs are counted by the production counter", name, s.Name)
 		case c.Role == protocol.ClaimRoleConsume:

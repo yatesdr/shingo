@@ -43,8 +43,9 @@ func TestEdgeWork_ReadsStatementsAndLogComponents(t *testing.T) {
 }
 
 // taggedTSV is the sim counter's file in the tagged format. With the fixture
-// DB's 40 PLC ticks (counter snapshot rows with a positive delta; the
-// zero-delta row is not a tick) and 10 completed orders.
+// DB's 40 PLC ticks (station log readings with a positive delta, one of them
+// in the readings history; the zero-delta reading and the draw are not ticks)
+// and 10 completed orders.
 const taggedTSV = "tag\tverb\ttable\tstatements\tpath\n" +
 	"loop\tSELECT\tstyle_node_claims\t40\tmessaging/plant_claims_publisher.go:(*PlantClaimsPublisher).snapshotTick\n" +
 	"order\tSELECT\torders\t60\tmessaging/edge_handler.go:(*EdgeHandler).HandleOrderUpdate > orders/manager.go:(*Manager).HandleOrderUpdate\n" +
@@ -69,9 +70,12 @@ func writeEdgeFixture(t *testing.T, tsv string) string {
 		`CREATE TABLE process_nodes (id INTEGER PRIMARY KEY, core_node_name TEXT)`,
 		`CREATE TABLE process_node_runtime_states (process_node_id INTEGER, pending_uop_delta INTEGER)`,
 		`CREATE TABLE outbox (id INTEGER PRIMARY KEY, msg_type TEXT, payload BLOB)`,
-		`CREATE TABLE counter_snapshots (id INTEGER PRIMARY KEY, delta INTEGER NOT NULL DEFAULT 0)`,
-		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 40) INSERT INTO counter_snapshots (delta) SELECT 2 FROM n`,
-		`INSERT INTO counter_snapshots (delta) VALUES (0)`,
+		`CREATE TABLE station_log (era INTEGER NOT NULL, id INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
+			PRIMARY KEY (era, id)) WITHOUT ROWID`,
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 39) INSERT INTO station_log (era, id, kind, body)
+			SELECT 1, i, 'reading', '{"process": 1, "point": 1, "delta": 2}' FROM n`,
+		`INSERT INTO station_log (era, id, kind, body) VALUES (-1, 7, 'reading', '{"process": 1, "point": 1, "delta": 1}'),
+			(1, 40, 'reading', '{"process": 1, "point": 1, "delta": 0}'), (1, 41, 'draw', '{"delta": 3}')`,
 	} {
 		if _, err := db.Exec(s); err != nil {
 			t.Fatalf("%s: %v", s, err)
@@ -110,7 +114,7 @@ func TestEdgeWork_PerTickTotalTopTen(t *testing.T) {
 	out := edgeWorkOutput(t, writeEdgeFixture(t, taggedTSV), reading{n: 10})
 	wantLines(t, out,
 		"[S.6] EDGE WORK  per PLC tick, run total, per completed order (10)",
-		"edge (edge): PLC ticks 40 (counter_snapshots rows with delta > 0)",
+		"edge (edge): PLC ticks 40 (station_log readings with delta > 0)",
 		"statements      10.00/tick        400 total      40.00/order",
 		"by tag: tick 200 (50.0%) · order 60 (15.0%) · loop 40 (10.0%) · poll 80 (20.0%) · sim 16 (4.0%) · other 4 (1.0%)",
 		"top 10 statements by table",

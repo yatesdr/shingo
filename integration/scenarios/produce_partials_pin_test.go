@@ -14,6 +14,7 @@ package scenarios
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -25,6 +26,7 @@ import (
 	corenodes "shingocore/store/nodes"
 	corepayloads "shingocore/store/payloads"
 
+	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
 	edgemessaging "shingoedge/messaging"
 	storeorders "shingoedge/store/orders"
@@ -111,14 +113,20 @@ func (c *ksrCell) lineBin() int64 {
 	return 0
 }
 
-// ppMark is where the ledger and the CMS book stood before the door.
-type ppMark struct{ ledger, cms int64 }
+// ppMark is where the ledger and the CMS book stood before the door, and
+// Core's copy of the cell's station log (its one station's last live row,
+// logEra and logID; 0 and 0 for none): a cart's timeline reads its strokes
+// from the log once Core holds it (stationlog.CartRowsSQL), each row keyed in
+// its own source's ids.
+type ppMark struct{ ledger, cms, logEra, logID int64 }
 
 func (c *ksrCell) ppMark() ppMark {
 	c.t.Helper()
 	var m ppMark
 	mustNil(c.t, c.core.eng.DB().DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM bin_uop_ledger`).Scan(&m.ledger), "ledger mark")
 	mustNil(c.t, c.core.eng.DB().DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM cms_transactions`).Scan(&m.cms), "cms mark")
+	mustNil(c.t, c.core.eng.DB().DB.QueryRow(`SELECT COALESCE(MAX(era), 0), COALESCE(MAX(id), 0) FROM station_log
+		WHERE era = (SELECT MAX(era) FROM station_log WHERE era > 0)`).Scan(&m.logEra, &m.logID), "log mark")
 	return m
 }
 
@@ -206,9 +214,11 @@ func ppRun(t *testing.T, r ppRow) string {
 		}
 		c.swap(r.name(), c.operatorRequest)
 	case "material", "material-count9":
-		release := func() (*storeorders.Order, error) { return c.edge.Engine.ReleaseNodeEmpty(c.nodeID) }
+		release := func() (*storeorders.Order, error) { return c.edge.Engine.ReleaseNodePartial(c.nodeID, 1) }
 		if r.door == "material-count9" {
-			release = func() (*storeorders.Order, error) { return c.edge.Engine.ReleaseNodeWithRemainingUOP(c.nodeID, 1, 9) }
+			release = func() (*storeorders.Order, error) {
+				return c.edge.Engine.ReleaseNodeWithRemainingUOP(c.nodeID, 1, 9, "operator")
+			}
 		}
 		o, err := release()
 		if err != nil || o == nil {
@@ -312,8 +322,8 @@ func ppRows() []ppRow {
 		// a departing produce leg releases with no count (the ingest is the
 		// bin's manifest), so Core keeps the line's 17.
 		ppRow{door: "request-spb9", mode: tr, class: ppPartial, today: ppAt17, after: ppAt17},
-		// The Material page: the Edge sends the line's count on the move, synced
-		// onto the carrier at its claim; a count of 0 clears it (end to end in
+		// Door 3 untyped (ReleaseNodePartial): the line's count on the move, synced
+		// onto the carrier at its claim; 0 clears it (end to end in
 		// TestProducePartialsPin_MaterialPageCountOnAConsumeLine; the Edge's 0 in
 		// TestProducePartials_TheMaterialPageSendsALineCountedAtNothing). Today's
 		// answer: Core read no count (extractRemainingUOP's Data wrapper).
@@ -394,7 +404,7 @@ func TestProducePartialsPin_MaterialPageCountOnAConsumeLine(t *testing.T) {
 	mustNil(t, c.edge.DB.SetProcessNodeActiveBinID(c.nodeID, &lb), "the seat holds the line's bin")
 	c.edge.Engine.SetInventoryDeltaSink(edgeuop.New(c.edge.DB, "edge.test", c.edge.DB, c.edge.DB))
 	m := c.ppMark()
-	o, err := c.edge.Engine.ReleaseNodeWithRemainingUOP(c.nodeID, 1, 0)
+	o, err := c.edge.Engine.ReleaseNodeWithRemainingUOP(c.nodeID, 1, 0, "operator")
 	if err != nil || o == nil {
 		t.Fatalf("release refused: %v", err)
 	}
@@ -543,5 +553,202 @@ func TestProducePartials_ASequentialPairSendsItsPartialHome(t *testing.T) {
 				t.Errorf("got  %s\nwant %s", got, home17)
 			}
 		})
+	}
+}
+
+// pcCell is a plain consume cell whose Edge ships its log to Core, which
+// counts the carts from it (ksrOpts.counted), as a station born on its log
+// runs. The line's bin is at the seat at 30 in both books, landed there as
+// Core placed it (HandleBinLanded at its placement's stamp), so the Edge's
+// strokes on it stand at Core.
+func pcCell(t *testing.T) *ksrCell {
+	t.Helper()
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true,
+		counted: true})
+	c.runningCell("setup")
+	c.edge.Engine.SetInventoryDeltaSink(edgeuop.New(c.edge.DB, "edge.test", c.edge.DB, c.edge.DB))
+	c.pcBeat()
+	db := c.core.eng.DB()
+	lb := c.lineBin()
+	var era, seq int64
+	mustNil(t, db.QueryRow(`SELECT era FROM station_log_applied WHERE station_uid = 'edge.test'`).Scan(&era),
+		"the station's era at Core")
+	mustNil(t, db.QueryRow(`INSERT INTO bin_placements (seq, bin_id, source, to_node_id, to_station_uid, to_era, to_applied)
+		SELECT (SELECT COALESCE(max(seq), 0) + 1 FROM bin_placements), $1, 'arrival', node_id, 'edge.test', $2, 0
+		  FROM bins WHERE id = $1 RETURNING seq`, lb, era).Scan(&seq), "the line's bin placed at the line")
+	_, err := db.Exec(`UPDATE bins SET uop_remaining = 30 WHERE id = $1`, lb)
+	mustNil(t, err, "Core's count of the line's bin")
+	b, err := db.GetBin(lb)
+	mustNil(t, err, "the line's bin")
+	c.edge.Engine.HandleBinLanded(protocol.BinLanded{BinID: lb, CoreNodeName: ksrLine, Count: 30, Epoch: b.DeltaEpoch,
+		PayloadCode: ksrPartA, PayloadKnown: true, PlacedSeq: seq})
+	c.pcBeat()
+	if edge, core := c.pcBooks(); edge != 30 || core != 30 {
+		c.dump("pcCell")
+		t.Fatalf("the line's bin is at %d at the Edge and %d at Core, want 30 in both before the case", edge, core)
+	}
+	return c
+}
+
+// pcBeat sends the Edge's heartbeat and lets it and the log's pages past
+// Core's row land (settle ships them), twice, so Core's answer reaches the
+// shipper and the page after it lands too.
+func (c *ksrCell) pcBeat() {
+	c.t.Helper()
+	for range 2 {
+		mustNil(c.t, c.edge.Heartbeat(), "the heartbeat")
+		c.settle()
+	}
+}
+
+// pcBooks is the line's bin's count at the Edge's seat and at Core.
+func (c *ksrCell) pcBooks() (edge, core int) {
+	c.t.Helper()
+	rt, err := c.edge.DB.GetProcessNodeRuntime(c.nodeID)
+	mustNil(c.t, err, "the seat")
+	b, err := c.core.eng.DB().GetBin(c.lineBin())
+	mustNil(c.t, err, "the line's bin")
+	return rt.RemainingUOPCached, b.UOPRemaining
+}
+
+// pcDeclared is the line's bin's declarations at Core, "op count edge", in
+// write order.
+func (c *ksrCell) pcDeclared() []string {
+	c.t.Helper()
+	rows, err := c.core.eng.DB().Query(`SELECT op || ' ' || count || ' ' || edge FROM bin_declarations
+		WHERE bin_id = $1 ORDER BY id`, c.lineBin())
+	mustNil(c.t, err, "the declarations")
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var d string
+		mustNil(c.t, rows.Scan(&d), "a declaration")
+		out = append(out, d)
+	}
+	mustNil(c.t, rows.Err(), "the declarations")
+	return out
+}
+
+// pcTypedCount is the operator typing 12 at the Material page's RELEASE of
+// the line's bin (door 3) and the move it makes reaching Core; the seat holds
+// the operator's 12 from there.
+func (c *ksrCell) pcTypedCount() domain.Order {
+	c.t.Helper()
+	o, err := c.edge.Engine.ReleaseNodeWithRemainingUOP(c.nodeID, 1, 12, "operator")
+	if err != nil || o == nil {
+		c.t.Fatalf("the Material page's RELEASE refused: %v", err)
+	}
+	c.settle()
+	return *o
+}
+
+// pcCountStands asserts what a person's count whose move never reached its
+// claim leaves once the station's next page reaches Core: the operator's 12
+// at both ends, declared once at Core, at the count's row; then a stroke on
+// the bin counts once at both ends.
+func (c *ksrCell) pcCountStands(label string) {
+	c.t.Helper()
+	c.pcBeat()
+	edge, core := c.pcBooks()
+	declared := c.pcDeclared()
+	if want := []string{"cycle_count 12 true"}; edge != 12 || core != 12 || !reflect.DeepEqual(declared, want) {
+		c.t.Errorf("%s: after the page the line's bin is at %d at the Edge and %d at Core, declared %q at Core; "+
+			"want 12 at both, declared %q", label, edge, core, declared, want)
+	}
+	tickN(c, c.processID, c.styleA, 1)
+	c.pcBeat()
+	if edge, core := c.pcBooks(); edge != 11 || core != 11 {
+		c.t.Errorf("%s: a stroke after the count leaves the line's bin at %d at the Edge and %d at Core, want 11 at both",
+			label, edge, core)
+	}
+}
+
+// TestPersonsCountPin_AMoveCoreRefuses: the operator types 12 for the line's
+// bin at the Material page's RELEASE, and Core refuses the move (its
+// destination is a node Core does not have). The seat holds 12 from the
+// RELEASE; once the station's next page reaches Core, Core holds 12 too, the
+// count declared at its row, and a stroke after it counts once at both ends.
+func TestPersonsCountPin_AMoveCoreRefuses(t *testing.T) {
+	t.Parallel()
+	c := pcCell(t)
+	_, err := c.edge.DB.Exec(`UPDATE style_node_claims SET outbound_destination = 'KSR-NOWHERE' WHERE id = ?`, c.claimA)
+	mustNil(t, err, "the claim sends the line's bin where Core has no node")
+	o := c.pcTypedCount()
+	c.eventually("Core refuses the move", func() bool { return c.edgeRow(o.ID).Status == protocol.StatusFailed })
+	c.pcCountStands("refused")
+}
+
+// TestPersonsCountPin_AMoveCancelledBeforeItsClaim: the operator types 12 for
+// the line's bin at the Material page's RELEASE; the move waits at Core for a
+// free slot at its destination, every slot holding a bin, and the operator
+// cancels it before it claims the bin. The seat holds 12 from the RELEASE;
+// once the station's next page reaches Core, Core holds 12 too, the count
+// declared at its row, and a stroke after it counts once at both ends.
+func TestPersonsCountPin_AMoveCancelledBeforeItsClaim(t *testing.T) {
+	t.Parallel()
+	c := pcCell(t)
+	db := c.core.eng.DB()
+	for i := 1; i <= 6; i++ {
+		slot, err := db.GetNodeByName(fmt.Sprintf("%s-%d", ksrDest, i))
+		mustNil(t, err, "a destination slot")
+		mustNil(t, db.CreateBin(&corebins.Bin{BinTypeID: c.typeA.ID, Label: fmt.Sprintf("KSR-DEST-FULL-%d", i),
+			NodeID: &slot.ID, Status: "available"}), "a bin on the slot")
+	}
+	o := c.pcTypedCount()
+	c.tick()
+	var claimed *int64
+	mustNil(t, db.QueryRow(`SELECT claimed_by FROM bins WHERE id = $1`, c.lineBin()).Scan(&claimed), "the line's bin")
+	if co := c.coreOf(o); co.Status != protocol.StatusQueued || claimed != nil {
+		c.dump("the move at Core")
+		t.Fatalf("the move at Core is %s, the line's bin claimed by %v; want queued, the bin claimed by none",
+			co.Status, claimed)
+	}
+	mustNil(t, c.edge.Engine.OrderManager().CancelOrder(o.ID), "the operator cancels the move")
+	c.eventually("the move cancelled at both ends", func() bool {
+		return c.edgeRow(o.ID).Status == protocol.StatusCancelled && c.coreOf(o).Status == protocol.StatusCancelled
+	})
+	c.pcCountStands("cancelled")
+}
+
+// TestPersonsCountPin_AClaimedMoveIsDeclaredOnceAtItsRow: the operator types
+// 12 for the line's bin at the Material page's RELEASE and the move runs to
+// its end. Whichever reaches Core first, the move's claim or the station's
+// page, declares the count at the count's row of the station's log, the other
+// declares nothing new, and Core holds the bin at 12.
+func TestPersonsCountPin_AClaimedMoveIsDeclaredOnceAtItsRow(t *testing.T) {
+	t.Parallel()
+	c := pcCell(t)
+	o := c.pcTypedCount()
+	var era, row int64
+	mustNil(t, c.edge.DB.QueryRow(`SELECT era, id FROM station_log WHERE kind = 'count'
+		AND json_extract(body, '$.reason') = 'material_page' ORDER BY era DESC, id DESC LIMIT 1`).Scan(&era, &row),
+		"the count's row")
+	c.eventually("the move with the fleet", func() bool { return c.coreOf(o).VendorOrderID != "" })
+	c.drive(c.coreOf(o), "RUNNING")
+	c.liftAt(c.coreOf(o), ksrLine, true)
+	c.drive(c.coreOf(o), "FINISHED")
+	c.driveUntil("the move done at both ends", func() bool {
+		if c.edgeRow(o.ID).Status == protocol.StatusDelivered {
+			mustNil(c.t, c.edge.Engine.OrderManager().ConfirmDelivery(o.ID, 1), "confirm")
+		}
+		return protocol.IsTerminal(c.edgeRow(o.ID).Status) && protocol.IsTerminal(c.coreOf(o).Status)
+	})
+	c.pcBeat()
+	rows, err := c.core.eng.DB().Query(`SELECT count || ' ' || edge || ' ' || COALESCE(station_uid, '') || '/' ||
+		COALESCE(era, 0) || '/' || COALESCE(anchor, 0) || ' (' || op || ')' FROM bin_declarations WHERE bin_id = $1
+		ORDER BY id`, c.lineBin())
+	mustNil(t, err, "the declarations")
+	declared := []string{}
+	for rows.Next() {
+		var d string
+		mustNil(t, rows.Scan(&d), "a declaration")
+		declared = append(declared, d)
+	}
+	mustNil(t, rows.Close(), "the declarations")
+	_, core := c.pcBooks()
+	at := fmt.Sprintf("12 true edge.test/%d/%d ", era, row)
+	if len(declared) != 1 || !strings.HasPrefix(declared[0], at) || core != 12 {
+		t.Errorf("the line's bin is declared %q at Core and counts %d; want one declaration, %q(the claim's or the "+
+			"page's), and 12", declared, core, at)
 	}
 }

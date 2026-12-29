@@ -279,6 +279,11 @@ func (s RawSample) NoEstimate() bool { return s.Confidence <= 0 }
 // window: the baseline pass covers fourteen days. Whether a caller's
 // accumulators stay small is the caller's: RollUp's baseline pass keeps one
 // accum per robot and lane, its day pass every reading of the day.
+//
+// A stored figure that is not a confidence is skipped: the write rule refuses
+// one now, but a row from before it did stays for the retention window, and one
+// is enough to swamp a fourteen-day mean.
+// PIN: TestCatchUp_SkipsAStoredInvalidReading
 func ScanSamples(db *sql.DB, from, to time.Time, fn func(RawSample)) error {
 	rows, err := db.Query(
 		`SELECT vehicle_id, sampled_at, confidence, x, y, reloc_status,
@@ -298,6 +303,9 @@ func ScanSamples(db *sql.DB, from, to time.Time, fn func(RawSample)) error {
 		if err := rows.Scan(&s.VehicleID, &s.SampledAt, &s.Confidence, &s.X, &s.Y,
 			&s.RelocStatus, &s.MapMD5, &areaIDs); err != nil {
 			return err
+		}
+		if !ValidConfidence(s.Confidence) {
+			continue
 		}
 		s.AreaIDs = parsePGTextArray(areaIDs)
 		fn(s)

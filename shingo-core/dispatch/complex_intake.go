@@ -46,7 +46,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	for i, s := range p.Steps {
 		if s.Action == protocol.ActionDropoff && s.Node == "" {
 			d.refuseComplexIntake(env, p, "invalid_steps", fmt.Sprintf(
-				"step %d of %d sets the cart down but names no node: every set-down must name where the cart goes",
+				"step %d of %d sets the bin down but names no node: every set-down must name where the bin goes",
 				i+1, len(p.Steps)))
 			return
 		}

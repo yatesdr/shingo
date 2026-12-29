@@ -6,12 +6,14 @@ package engine
 // until Core says its robot moves, and every reader of "released" reads that
 // sent intent (release.ReleasedFromWait): the act's point, the board's order
 // JSON, swap-ready. A Core rejection clears the intent and offers RELEASE
-// again. An older Core's leg (version 0) still moves to in_transit at the tap
-// (orders/status_mirror_pin_test.go).
+// again; a release Core holds while the fleet settles it stays out until Core
+// hands it back. An older Core's leg (version 0) still moves to in_transit at
+// the tap (orders/status_mirror_pin_test.go).
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -299,4 +301,238 @@ func TestVersionedRelease_CoresRejectionOffersReleaseAgain(t *testing.T) {
 		}
 		expectRows(t, "the supply's history", orderHistory(t, h.db, h.leg("supply")), history)
 	})
+}
+
+// releaseEnvOf is the envelope id of the order.release queued since mark for
+// leg.
+func releaseEnvOf(t *testing.T, h *relHarness, leg string) string {
+	t.Helper()
+	uuid := h.order(leg).UUID
+	for _, m := range h.sinceMark() {
+		if m.MsgType != protocol.TypeOrderRelease {
+			continue
+		}
+		var env protocol.Envelope
+		testutil.MustNoErr(t, json.Unmarshal(m.Payload, &env), "decode the release's envelope")
+		if decodeOrderRelease(t, m).OrderUUID == uuid {
+			return env.ID
+		}
+	}
+	t.Fatalf("no order.release for %s since the mark", leg)
+	return ""
+}
+
+// tileOrder is leg's order on the station board's tile, and the tile's release
+// chip (last_release_error), as the glass reads them.
+func tileOrder(t *testing.T, h *relHarness, leg string) (order map[string]any, chip string) {
+	t.Helper()
+	view, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
+	testutil.MustNoErr(t, err, "BuildView")
+	for i := range view.Nodes {
+		raw, err := json.Marshal(view.Nodes[i])
+		testutil.MustNoErr(t, err, "marshal the tile")
+		var tile struct {
+			Orders []map[string]any `json:"orders"`
+			Chip   string           `json:"last_release_error"`
+		}
+		testutil.MustNoErr(t, json.Unmarshal(raw, &tile), "decode the tile")
+		for _, o := range tile.Orders {
+			if id, _ := o["id"].(float64); int64(id) == h.leg(leg) {
+				return o, tile.Chip
+			}
+		}
+	}
+	t.Fatalf("the board carries no order for %s", leg)
+	return nil, ""
+}
+
+// TestVersionedRelease_CoreHoldsAnUnsettledRelease: every release asks Core to
+// hold it when the fleet does not answer (HoldUnsettled) and records its
+// envelope. Core's settle reply to it keeps the release out, unsettled: the
+// leg stays at its station wait, released, the tile says it waits on the robot
+// system, nothing is sent again, and the leg can be cancelled. Core's
+// hand-back, the invalid_state answering the same envelope, rolls the release
+// back with the sentence saying why, which the tile's release chip says beside
+// the RELEASE offered again. A hold or a refusal naming another envelope
+// changes nothing.
+func TestVersionedRelease_CoreHoldsAnUnsettledRelease(t *testing.T) {
+	t.Parallel()
+	const handBack = "the robot system did not say within 5 minutes whether it took the release, so Core " +
+		"stopped asking and sent nothing twice"
+	tapped := func(t *testing.T) (*relHarness, string) {
+		t.Helper()
+		h := versionedPairAtItsWaits(t)
+		h.mark()
+		testutil.MustNoErr(t, h.eng.ReleaseStagedOrders(h.nodeID, dispPull(20)), "the tap")
+		for leg, rels := range h.releaseEnvelopes() {
+			for _, r := range rels {
+				if !r.HoldUnsettled {
+					t.Errorf("%s's release does not ask Core to hold it (hold_unsettled)", leg)
+				}
+			}
+		}
+		env := releaseEnvOf(t, h, "evac")
+		if in, err := release.DecodeIntent(h.order("evac").ReleaseIntent); err != nil || in == nil || in.Env != env {
+			t.Fatalf("the evac's intent is %+v (%v), want it to record the release's envelope %s", in, err, env)
+		}
+		h.mark()
+		return h, env
+	}
+	hold := func(h *relHarness, corID string) {
+		h.handler.HandleOrderStaged(&protocol.Envelope{CorID: corID}, &protocol.OrderStaged{OrderUUID: h.order("evac").UUID,
+			Detail: "held by Core until the fleet says whether it took the release", WaitKind: protocol.WaitKindSettle})
+	}
+	refuse := func(h *relHarness, corID string) {
+		h.handler.HandleOrderError(&protocol.Envelope{CorID: corID}, &protocol.OrderError{OrderUUID: h.order("evac").UUID,
+			ErrorCode: "invalid_state", Detail: handBack})
+	}
+	tapRows := []string{"pending->submitted: auto-submitted at creation", "staged->staged: released from staging"}
+	holdRow := "staged->staged: Core holds the release until the robot system says whether it took it"
+
+	t.Run("Core holds it", func(t *testing.T) {
+		t.Parallel()
+		h, env := tapped(t)
+		trail := legTrail(h)
+		hold(h, env)
+		trail.expect(t, "the hold", "evac touched")
+		o := h.order("evac")
+		if o.Status != protocol.StatusStaged || o.CoreVersion != 2 || !o.ReleaseSent || !o.ReleaseUnsettled ||
+			o.StationWait == nil || *o.StationWait != 0 || o.WaitKind != protocol.WaitKindStation {
+			t.Errorf("held, the evac reads %s at version %d, sent %v, unsettled %v, wait %v %q; want staged at 2, "+
+				"sent and unsettled at station wait 0", o.Status, o.CoreVersion, o.ReleaseSent, o.ReleaseUnsettled,
+				o.StationWait, o.WaitKind)
+		}
+		expectRows(t, "intents", pIntents(h), []string{"intent:evac=sent@0", "intent:supply=sent@0"})
+		expectRows(t, "the evac's history", orderHistory(t, h.db, h.leg("evac")), append(tapRows, holdRow))
+		if tile, chip := tileOrder(t, h, "evac"); tile["release_unsettled"] != true || tile["release_sent"] != true ||
+			chip != "" {
+			t.Errorf("the evac on the tile is %v with chip %q, want release_sent and release_unsettled, no chip", tile, chip)
+		}
+		if rel := h.releasedSinceMark(); len(rel) != 0 {
+			t.Errorf("released %v while Core holds it, want nothing sent", rel)
+		}
+
+		held := h.order("evac").ReleaseIntent
+		err := h.eng.ReleaseOrderWithLineside(h.leg("evac"), dispPartial(20))
+		if err == nil || !strings.Contains(err.Error(), "was released already") {
+			t.Errorf("a second press of the held evac returned %v, want it refused as released already", err)
+		}
+		if o := h.order("evac"); o.ReleaseIntent != held || !o.ReleaseUnsettled {
+			t.Errorf("a second press rewrote the held release's intent:\n got  %s\n want %s", o.ReleaseIntent, held)
+		}
+
+		h.mark()
+		testutil.MustNoErr(t, h.eng.orderMgr.CancelOrder(h.leg("evac")), "the cancel while Core holds it")
+		cancels := 0
+		for _, m := range h.sinceMark() {
+			if m.MsgType == protocol.TypeOrderCancel {
+				cancels++
+			}
+		}
+		if o := h.order("evac"); cancels != 1 || !o.CancelSent {
+			t.Errorf("the cancel while Core holds the release queued %d order.cancel, cancel_sent %v; want 1, true",
+				cancels, o.CancelSent)
+		}
+	})
+
+	t.Run("Core hands it back", func(t *testing.T) {
+		t.Parallel()
+		h, env := tapped(t)
+		hold(h, env)
+		trail := legTrail(h)
+		h.mark()
+		refuse(h, env)
+		trail.expect(t, "the hand-back", "evac touched")
+		said := release.HandedBack(handBack)
+		o := h.order("evac")
+		if o.Status != protocol.StatusStaged || o.ReleaseIntent != "" || o.ReleaseSent || o.ReleaseUnsettled ||
+			o.ReleaseHeld != said {
+			t.Errorf("handed back, the evac reads %s, intent %q, sent %v, unsettled %v, held %q; want staged, no "+
+				"intent, the sentence %q", o.Status, o.ReleaseIntent, o.ReleaseSent, o.ReleaseUnsettled, o.ReleaseHeld, said)
+		}
+		if p := pointOf(t, h, "evac"); !p.AtWait || p.Driving || p.Ordinal != 0 {
+			t.Errorf("handed back, the evac's point is %+v, want at its wait 0: RELEASE offered", p)
+		}
+		if tile, chip := tileOrder(t, h, "evac"); chip != said || tile["release_sent"] != nil {
+			t.Errorf("the evac on the tile is %v with chip %q, want no release_sent and the chip %q", tile, chip, said)
+		}
+		expectRows(t, "the evac's history", orderHistory(t, h.db, h.leg("evac")),
+			append(tapRows, holdRow, "staged->staged: "+said))
+		if rel := h.releasedSinceMark(); len(rel) != 0 {
+			t.Errorf("the hand-back released %v, want nothing sent", rel)
+		}
+	})
+
+	t.Run("a hold or a refusal naming another envelope changes nothing", func(t *testing.T) {
+		t.Parallel()
+		h, _ := tapped(t)
+		before := h.order("evac")
+		trail := legTrail(h)
+		hold(h, "env-an-earlier-release")
+		refuse(h, "env-an-earlier-release")
+		trail.expect(t, "replies to another envelope")
+		after := h.order("evac")
+		if after.ReleaseIntent != before.ReleaseIntent || after.ReleaseHeld != "" || !after.ReleaseSent ||
+			after.ReleaseUnsettled {
+			t.Errorf("replies to another envelope moved the evac: intent %q (was %q), chip %q, sent %v, unsettled %v",
+				after.ReleaseIntent, before.ReleaseIntent, after.ReleaseHeld, after.ReleaseSent, after.ReleaseUnsettled)
+		}
+	})
+}
+
+// TestVersionedRelease_ARestageAfterARestartResendsForTheCartItCaptured pins
+// that a release Core staged again at the wait it went out for (its fleet
+// refused the segment) is re-sent for the cart its first send captured
+// against, by an Edge restarted since and not yet holding the bins copy: the
+// seat and the release's paperwork are left as the first send left them, and
+// the re-sent release declares what the first declared.
+func TestVersionedRelease_ARestageAfterARestartResendsForTheCartItCaptured(t *testing.T) {
+	t.Parallel()
+	h := versionedPairAtItsWaits(t)
+	h.mark()
+	testutil.MustNoErr(t, h.eng.ReleaseOrderWithLineside(h.leg("evac"), dispPull(20)), "the press")
+	first := releaseSinceMark(t, h, "evac")
+
+	h.restart()
+	if h.eng.nodeBins.Load() != nil {
+		t.Fatal("fixture: the restarted Edge holds a bins copy before Core sent one")
+	}
+	// Each table's rows as the run-twice census dumps them, a cell a word.
+	table := func(name string) string {
+		return strings.ReplaceAll(strings.Join(dumpEdgeTable(t, h.db.DB, name, nil), "\n"), twiceSep, " ")
+	}
+	seatBefore, paperworkBefore := table("process_node_runtime_states"), table("release_paperwork")
+	h.mark()
+	h.coreStagesAt("evac", 0) // Core's own: no copy of an earlier notice
+	resend := releaseSinceMark(t, h, "evac")
+
+	if after := table("process_node_runtime_states"); after != seatBefore {
+		t.Errorf("the re-sent release wrote the seat:\n  before %s\n  after  %s", seatBefore, after)
+	}
+	if after := table("release_paperwork"); after != paperworkBefore {
+		t.Errorf("the re-sent release rewrote its paperwork:\n  before %s\n  after  %s", paperworkBefore, after)
+	}
+	if declared := func(r protocol.OrderRelease) string {
+		if r.RemainingUOP == nil {
+			return "no count"
+		}
+		return fmt.Sprintf("count %d", *r.RemainingUOP)
+	}; declared(resend) != declared(first) {
+		t.Errorf("the re-sent release declares %s, the first declared %s", declared(resend), declared(first))
+	}
+}
+
+// releaseSinceMark is the order.release queued since mark for leg.
+func releaseSinceMark(t *testing.T, h *relHarness, leg string) protocol.OrderRelease {
+	t.Helper()
+	uuid := h.order(leg).UUID
+	for _, m := range h.sinceMark() {
+		if m.MsgType == protocol.TypeOrderRelease {
+			if r := decodeOrderRelease(t, m); r.OrderUUID == uuid {
+				return r
+			}
+		}
+	}
+	t.Fatalf("no order.release for %s since the mark", leg)
+	return protocol.OrderRelease{}
 }

@@ -2,9 +2,11 @@
 // per-purpose RELEASE, the button a changeover tile shows (cellCardAction via
 // changeoverReleasePurpose) and the blue glow (isReleaseReady,
 // operator-render.js). The button names the station wait's purpose and posts
-// it, so a press meant "ready" cannot carry an evac through "tooling done";
-// a node the changeover leaves unchanged keeps its glow. The real functions
-// run in a vm.
+// it, so a press meant "ready" cannot carry an evac through "tooling done".
+// Whether the tile draws one is the server's: a ready purpose it ships an
+// offer on (service.ReleaseOffers), never the task's situation read here; a
+// node the changeover leaves unchanged keeps its glow. The real functions run
+// in a vm.
 //
 // Scar: the glow took the changeover branch whenever the tile had a task,
 // found no evac on an unchanged task, and went dark mid-shift.
@@ -58,34 +60,43 @@ const tile = (situation, purposes, extra) => Object.assign({
     changeover_task: situation ? { situation: situation } : null,
     release_purposes: purposes,
 }, extra || {});
+// OFFER is an offer the server put on a purpose: the tile draws its
+// changeover RELEASE.
+const OFFER = { header: 'sets_down', pull: false, count: false, buttons: ['release'], asks: true };
 
 // The button names the wait the leg is parked at.
-let t = tile('evacuate', [{ purpose: 'tooling_done', ready: true }]);
+let t = tile('evacuate', [{ purpose: 'tooling_done', ready: true, offer: OFFER }]);
 eq(changeoverReleasePurpose(t), 'tooling_done', 'an evac parked at its tooling wait owes tooling done');
 let a = changeoverReleaseAction(t, 'tooling_done');
 eq(a.label, 'RELEASE: TOOLING DONE', 'the button says which decision it makes');
-eq(a.action, 'release-prompt:/api/processes/3/changeover/release?node_id=12&purpose=tooling_done',
-    'and posts that purpose for that node');
+eq(a.action, 'release-prompt:/api/processes/3/changeover/release?node_id=12&purpose=tooling_done|purpose:tooling_done',
+    'and posts that purpose for that node, opening the offer on that purpose');
 eq(changeoverReleaseAction(tile('swap', []), 'ready').label, 'RELEASE: READY', 'a ready wait reads READY');
 
 // The earliest owed decision first; a purpose present but not parked offers none.
-t = tile('swap', [{ purpose: 'ready', ready: false }, { purpose: 'tooling_done', ready: true }]);
+t = tile('swap', [{ purpose: 'ready', ready: false }, { purpose: 'tooling_done', ready: true, offer: OFFER }]);
 eq(changeoverReleasePurpose(t), 'tooling_done', 'only a purpose a leg is parked at is offered');
 eq(changeoverReleasePurpose(tile('swap', [{ purpose: 'ready', ready: false }])), null,
     'a leg still driving to its ready wait offers no RELEASE yet');
 
-// The production arms keep what is theirs.
+// The production arms keep what is theirs: the server ships no offer at an
+// unchanged node, nor on swap, and the page draws no changeover RELEASE
+// without one, whatever the task says.
 eq(changeoverReleasePurpose(tile('unchanged', [{ purpose: 'swap', ready: true }])), null,
     'an unchanged node keeps its production button (L10)');
 eq(changeoverReleasePurpose(tile(null, [{ purpose: 'swap', ready: true }])), null,
     'no changeover: no changeover button');
+eq(changeoverReleasePurpose(tile('swap', [{ purpose: 'ready', ready: true }])), null,
+    'a ready purpose the server put no offer on draws no changeover RELEASE, task or not');
+eq(changeoverReleasePurpose(tile(null, [{ purpose: 'ready', ready: true, offer: OFFER }])), 'ready',
+    'the page reads the offer, not the task: the server decided the button');
 eq(changeoverReleasePurpose(tile('swap', undefined)), null,
     'a leg with no stored purposes (created before Edge v8) falls through to the old arms');
 
 // The glow.
 eq(isReleaseReady(tile('unchanged', [], { swap_ready: true })), true,
-    'L10: an unchanged pair keeps its glow during another node\'s changeover');
-eq(isReleaseReady(tile('evacuate', [{ purpose: 'tooling_done', ready: true }])), true,
+    "L10: an unchanged pair keeps its glow during another node's changeover");
+eq(isReleaseReady(tile('evacuate', [{ purpose: 'tooling_done', ready: true, offer: OFFER }])), true,
     'a changeover leg parked at its decision glows');
 eq(isReleaseReady(tile('evacuate', [{ purpose: 'tooling_done', ready: false }])), false,
     'a changeover leg not yet parked does not');

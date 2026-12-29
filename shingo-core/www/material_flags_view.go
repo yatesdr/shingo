@@ -206,9 +206,13 @@ type BindingRow struct {
 	// absence of a count rather than as an age of zero.
 	LastCounted Cell
 
-	// Anomaly is the applier's own flag: deltas refused, or a payload rebound
-	// over inventory. A measured "None" when clear, not an absence: dashing out
-	// a real negative result hides the finding from the other direction.
+	// Anomaly is the carrier's anomaly flag (bins.anomaly_at), which a count
+	// clears (bins.RecordCount). Its writers: a payload rebound over inventory
+	// (bins.Produced.FlagAnomaly), a carrier lost off a robot (the engine's
+	// strandedAnomaly), and a stale carrier moved off a node to _TRANSIT
+	// (helpers.EvictStaleGhostBinsTx); the deleted delta applier also set it
+	// on a refused delta. A measured "None" when clear, not an absence: dashing
+	// out a real negative result hides the finding from the other direction.
 	Anomaly Cell
 
 	// SortGroup floats the rows the age column cannot rank. See sortBindings.
@@ -398,10 +402,12 @@ func buildBindingRow(c domain.CarrierBinding, age time.Duration, known bool, k c
 	}
 
 	if c.AnomalyAt != nil {
-		r.Anomaly = Value("Deltas refused")
-		r.Anomaly.Title = "the applier has refused a delta for this carrier or rebound its " +
-			"payload over existing inventory (uop/applier.go). Visibility only — it gates " +
-			"no claim and no dispatch"
+		r.Anomaly = Value("Flagged")
+		r.Anomaly.Title = "Core flagged this carrier for a count: its payload was rebound over " +
+			"inventory it still held, it was lost off a robot whose order ended, or another " +
+			"carrier placed at its node moved it off to _TRANSIT (a flag set before the " +
+			"station log counted can also be a refused delta). A count clears it. Visibility " +
+			"only — it gates no claim and no dispatch"
 	} else {
 		// A measured negative result, printed plainly: we looked, and the answer
 		// is none ("Do not over-rotate", docs/ui-style-guide/06-data-visualization.md).

@@ -49,6 +49,7 @@ var mainOnly = map[string]string{
 	"msgClient.SubscribeEphemeral(":                          "the ephemeral topic is the Kafka client's",
 	"protoRouter, err := buildProtocolRouter(":               "NewCore's takes the cell's routes and dedup, and no debug log (harnessOnly)",
 	"protoRouter.LogRegistration(":                           "a log line",
+	"if fault := simLogPageFault(cfg)":                       "the sim build's page rig (simrig.Pages); a harness test that fails a page sets its own fault",
 }
 
 // harnessOnly are NewCore's statements main does not make: a statement's start

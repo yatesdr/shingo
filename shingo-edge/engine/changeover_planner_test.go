@@ -13,6 +13,21 @@ import (
 	"shingoedge/store/processes"
 )
 
+// planNodeAction is planNodeActionIn with no places of the rest of either
+// style (changeoverPlaces' zero value) and the tool change the diff's own
+// claims make: one diff planned alone.
+func planNodeAction(diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool) changeover.NodeAction {
+	var from, to []processes.NodeClaim
+	if diff.FromClaim != nil {
+		from = []processes.NodeClaim{*diff.FromClaim}
+	}
+	if diff.ToClaim != nil {
+		to = []processes.NodeClaim{*diff.ToClaim}
+	}
+	at := planToolingChangeover(from, to).at(diff.CoreNodeName)
+	return planNodeActionIn(changeoverPlaces{}, at, diff, node, fallbackAutoConfirm, activePullByCoreNode)
+}
+
 // fullSwapClaim returns a NodeClaim with all the fields the planner needs to
 // take the standard swap/evacuate path (i.e. not fall back).
 func fullSwapClaim(node, payload string, role protocol.ClaimRole) processes.NodeClaim {
@@ -1140,6 +1155,48 @@ func TestPlanNodeAction_Sequential_ParkedProducePicksUpAnEmpty(t *testing.T) {
 				t.Errorf("active %s order carries payload %q, want the OUTGOING style PART-FROM — "+
 					"blank lets lookupPayloadMeta backfill it to the incoming style and the pickup "+
 					"then matches nothing (the ALN_001 shape)", tc.role, got)
+			}
+		})
+	}
+}
+
+// TestPlanNodeAction_Sequential_AMarkedParkedProduceLiftsAnEmpty: the tool
+// change's trip at a marked produce pair's parked side lifts its on-deck empty
+// as the swap's trip there does (the test above): flagged Empty, the order
+// naming no leaving part. The active side lifts the outgoing style's partial
+// and names it; a consume pair parks a full standby and lifts it as an old bin.
+func TestPlanNodeAction_Sequential_AMarkedParkedProduceLiftsAnEmpty(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		role      protocol.ClaimRole
+		wantEmpty bool
+	}{
+		{protocol.ClaimRoleProduce, true},
+		{protocol.ClaimRoleConsume, false},
+	} {
+		t.Run(string(tc.role), func(t *testing.T) {
+			t.Parallel()
+			parked, active := sequentialPairDiffs(tc.role)
+			for i, side := range []struct {
+				diff      ChangeoverNodeDiff
+				wantEmpty bool
+			}{{parked, tc.wantEmpty}, {active, false}} {
+				side.diff.FromClaim.ChangeoverEvacNodes = []string{side.diff.CoreNodeName}
+				a := planNodeAction(side.diff, &processes.Node{ID: int64(i + 1), Name: side.diff.CoreNodeName}, false, nil)
+				if a.Err != nil || !a.ClearsAtStart || a.SupplyOrder == nil || a.SupplyOrder.Complex == nil {
+					t.Fatalf("%s %s: not planned as the tool change's trip (err %v)", tc.role, side.diff.CoreNodeName, a.Err)
+				}
+				lift := a.SupplyOrder.Complex.Steps[0]
+				wantPart := "PART-FROM"
+				if side.wantEmpty {
+					wantPart = ""
+				}
+				if lift.Empty != side.wantEmpty || a.SupplyOrder.Complex.PayloadCode != wantPart {
+					t.Errorf("%s %s: the tool change lifts %s with Empty=%v naming %q; want Empty=%v naming %q. "+
+						"A produce pair's parked side holds an on-deck empty, and a lift that names the "+
+						"leaving part matches no bin there.", tc.role, side.diff.CoreNodeName, lift.Node,
+						lift.Empty, a.SupplyOrder.Complex.PayloadCode, side.wantEmpty, wantPart)
+				}
 			}
 		})
 	}

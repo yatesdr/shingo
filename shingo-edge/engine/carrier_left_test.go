@@ -29,7 +29,7 @@ func seedCarrierAtSlot(t *testing.T, db *store.DB, prefix string) (nodeID, claim
 		Prefix: prefix, PayloadCode: "PART-CL", UOPCapacity: 100, InitialUOP: 50,
 	})
 	bid := carrierLeftBin
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bid, 50), "bind the carrier")
+	testutil.MustNoErr(t, seatBind(db, nodeID, &claimID, &bid, 50), "bind the carrier")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-CL", true, "delivery"),
 		"seat the resident identity, as Core's delivery envelope does")
 	return nodeID, claimID, prefix + "-NODE"
@@ -112,6 +112,53 @@ func TestCarrierLeft_EveryDoorClearsTheIdentity(t *testing.T) {
 		testutil.MustNoErr(t, eng.finalizeDepartingProduce(node, departing, finalizeBy{}), "finalize")
 		assertCarrierLeft(t, db, nodeID, "produce finalize")
 	})
+}
+
+// bindOnFlush is the fake sink with a cart binding at the seat during a
+// flush: inside finalizeDepartingProduce, after its read of the seat under the
+// count lock and before its clear.
+type bindOnFlush struct {
+	*fakeDeltaSink
+	bind func()
+}
+
+func (s *bindOnFlush) Flush() {
+	s.bind()
+	s.fakeDeltaSink.Flush()
+}
+
+// TestCarrierLeft_TheProduceReleaseLeavesOnlyTheCartItRead: the produce
+// release's clear lets go of the cart its ingest declared, the one it read
+// under the count lock. A cart bound since (at 40, during the release's flush)
+// keeps its seat, its count and its identity.
+func TestCarrierLeft_TheProduceReleaseLeavesOnlyTheCartItRead(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	nodeID, claimID, core := seedCarrierAtSlot(t, db, "CL-PROD-B")
+	orderID, err := db.CreateOrder("uuid-cl-prod-b", orders.TypeComplex,
+		&nodeID, false, 1, core, "", "", protocol.Height{}, false, "PART-CL", "", "")
+	testutil.MustNoErr(t, err, "create departing order")
+	departing, err := db.GetOrder(orderID)
+	testutil.MustNoErr(t, err, "read departing order")
+	node, err := db.GetProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "read node")
+	eng := testEngine(t, db)
+	const landed = carrierLeftBin + 3
+	eng.SetInventoryDeltaSink(&bindOnFlush{fakeDeltaSink: &fakeDeltaSink{db: db}, bind: func() {
+		b := landed
+		if err := db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &b, 1, 40); err != nil {
+			t.Errorf("bind %d: %v", landed, err)
+		}
+	}})
+	testutil.MustNoErr(t, eng.finalizeDepartingProduce(node, departing, finalizeBy{}), "finalize")
+	rt := runtimeOf(t, eng, nodeID)
+	if rt.ActiveBinID == nil || *rt.ActiveBinID != landed || rt.RemainingUOPCached != 40 {
+		t.Errorf("the seat holds %s at %d, want %d at 40: the release read %d",
+			binIDText(rt.ActiveBinID), rt.RemainingUOPCached, landed, carrierLeftBin)
+	}
+	if rt.LinesideSource == "departed" {
+		t.Errorf("the seat records a departure for a cart that did not leave")
+	}
 }
 
 // TestCarrierBound_ByAdjustmentIsTheClaimsPartAssumed pins the bind arms' identity: a

@@ -3,16 +3,14 @@
 <!-- Inventory: the supermarket positions the threshold monitor watches (and
      setting their UoP threshold), and the lines (the Edge's processes), every
      claim of a running style, consume and produce. Each table opens on the rows
-     that need a look. Filled by /api/inventory/loop (inventory.js); the count
-     ledger is the Count history tab, /inventory/count-history. -->
+     that need a look. Filled by /api/inventory/loop (inventory.js). -->
 <div class="inv-page" data-authenticated="{{if .Authenticated}}true{{else}}false{{end}}">
 
-  <!-- The two inventory pages are tabs of one, the shared .tabs as links: the
-       active tab is the title. A div, not a nav: shared/components.css styles
-       every nav as the app header. -->
+  <!-- The page's title is the shared .tabs strip with its one tab, a link,
+       active. A div, not a nav: shared/components.css styles every nav as the
+       app header. -->
   <div class="tabs" role="navigation" aria-label="Inventory pages">
     <a class="tab active" href="/inventory" aria-current="page">Inventory</a>
-    <a class="tab" href="/inventory/count-history">Count history</a>
   </div>
 
   <div class="inv-bar">
@@ -31,8 +29,8 @@
     {{end}}
   </div>
 
-  <!-- The doubt line: bins whose count makes a sum untrustworthy. Rendered
-       only when there is one; absent otherwise, never "0 problems". -->
+  <!-- The doubt chip and its list: bins whose count makes a sum untrustworthy.
+       Rendered only when there is one; absent otherwise, never "0 problems". -->
   <div id="loop-doubt"></div>
 
   <section class="card mb-2 loop-section" id="positions">

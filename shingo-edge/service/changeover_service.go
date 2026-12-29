@@ -18,6 +18,10 @@ import (
 // directly.
 type ChangeoverService struct {
 	db *store.DB
+
+	// seatsMade is told the seats Create made, after its commit, as
+	// StationService's is (StationService.SetSeatsMade). Nil tells nothing.
+	seatsMade func(processNodeIDs []int64)
 }
 
 // NewChangeoverService constructs a ChangeoverService wrapping the
@@ -26,11 +30,17 @@ func NewChangeoverService(db *store.DB) *ChangeoverService {
 	return &ChangeoverService{db: db}
 }
 
+// SetSeatsMade installs what a committed Create that made seats calls with
+// them. Installed once, at engine construction, before any write.
+func (s *ChangeoverService) SetSeatsMade(fn func(processNodeIDs []int64)) { s.seatsMade = fn }
+
 // Create atomically creates a changeover with its station and node
 // tasks. Cross-aggregate: also points the owning process at the target
 // style (target_style_id — the state the derived words read) and backfills
 // process_nodes / process_node_runtime_states for any core nodes that
-// didn't have a row yet. Returns the new changeover id.
+// didn't have a row yet; each seat so made is told to the engine after the
+// commit (seatsMade). Returns the new changeover id.
+// PIN: TestSeatRepair_EveryDoorThatMakesASeatAsksForIt
 func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleID int64, calledBy, notes string,
 	stationIDs []int64, nodeTasks []processes.NodeTaskInput, participants []domain.ParticipantInput,
 	existingNodes []processes.Node) (int64, error) {
@@ -50,6 +60,8 @@ func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleI
 	// Set when the loop below auto-creates a position for a claimed node, and
 	// read after the commit: see the note at that site.
 	mintedNodes := false
+	// The seats the loop below makes, told after the commit.
+	var made []int64
 
 	now := clock.Now().UTC().Format("2006-01-02 15:04:05")
 	res, err := tx.Exec(`INSERT INTO process_changeovers (process_id, from_style_id, to_style_id, state, called_by, notes, started_at)
@@ -91,14 +103,16 @@ func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleI
 			}
 		}
 		if processNodeID == nil {
-			// Auto-create process node for this claimed core node.
-			res, err := tx.Exec(`INSERT INTO process_nodes (process_id, core_node_name, code, name) VALUES (?, ?, ?, ?)`,
-				nt.ProcessID, coreNodeName, coreNodeName, coreNodeName)
+			// Auto-create process node for this claimed core node, through the
+			// seat door as every row no person put on a screen is made: a
+			// position on no screen, its runtime row on the line's switch.
+			// PIN: TestChangeover_CreateMintsOnASwitchedOffLine
+			id, err := processes.InsertSeat(tx, nt.ProcessID, coreNodeName, false, false)
 			if err != nil {
 				return 0, fmt.Errorf("auto-create process node for %s: %w", coreNodeName, err)
 			}
-			id, _ := res.LastInsertId()
 			processNodeID = &id
+			made = append(made, id)
 			// A minted position moves the cell picture's version, published
 			// after the commit: a bump over a rollback would send every board
 			// to fetch an unchanged picture.
@@ -115,8 +129,12 @@ func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleI
 		taskIDByNode[coreNodeName] = taskID
 		nodeIDByNode[coreNodeName] = *processNodeID
 
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO process_node_runtime_states (process_node_id) VALUES (?)`, *processNodeID); err != nil {
+		seat, err := processes.EnsureRuntimeRow(tx, *processNodeID, true)
+		if err != nil {
 			return 0, err
+		}
+		if seat {
+			made = append(made, *processNodeID)
 		}
 	}
 
@@ -130,6 +148,9 @@ func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleI
 	}
 	if mintedNodes {
 		processes.BumpNodeGeneration()
+	}
+	if s.seatsMade != nil && len(made) > 0 {
+		s.seatsMade(made)
 	}
 	return changeoverID, nil
 }

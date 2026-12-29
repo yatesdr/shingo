@@ -205,17 +205,19 @@ func (s *SimulatorBackend) CreateOrder(req fleet.CreateOrderRequest) (fleet.Tran
 	return fleet.TransportOrderResult{VendorOrderID: vendorID}, nil
 }
 
-// ReleaseOrder appends blocks to a staged order. complete=true lets the order
-// finish once they do; false keeps it staged, so the robot dwells at its next
-// wait (a multi-wait complex order).
-//
-// A miss is answered by what it is, as a real RDS, a separate durable process,
-// answers it. An order that settled (terminal, or evicted with its tombstone)
-// takes the release as moot: nil. An ID this backend never issued is an error:
-// there is no mission to append to, and the caller must not record an append
-// that did not happen.
+// ReleaseOrder appends blocks to a staged order; complete=false keeps it
+// staged, so the robot dwells at its next wait. A miss is answered as a real
+// RDS answers it: an order that settled (terminal, or evicted with its
+// tombstone) takes the release as moot, nil; an ID this backend never issued
+// is an error, so the caller records no append that did not happen.
 // PIN: TestReleaseOrderRefusesAfterTheBackendForgets
 // PIN: TestReleaseOrderSettledAndEvictedStaysIdempotent
+//
+// A segment the order already holds any block id of is refused, adding none
+// of it (fleet.RefuseHeld), as the vendor documents for addBlocks. A sim build
+// can be switched to take it anyway, as a fleet that does not compare would
+// (acceptHeld, deck_sim.go).
+// PIN: TestReleaseOrder_ARepeatedBlockIDIsRefused
 func (s *SimulatorBackend) ReleaseOrder(vendorOrderID string, blocks []fleet.OrderBlock, complete bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -228,23 +230,64 @@ func (s *SimulatorBackend) ReleaseOrder(vendorOrderID string, blocks []fleet.Ord
 			// already reached Core, so the release is moot.
 			return nil
 		}
-		return fmt.Errorf("simulator: order %s was never issued by this backend (no mission to release): %w", vendorOrderID, fleet.ErrOrderEnded)
+		return fleet.NotSent(fmt.Errorf("simulator: order %s was never issued by this backend (no mission to release)", vendorOrderID))
 	}
 	if isEvictableTerminal(order.state) {
 		// The same moot case before eviction: terminal, so the blocks cannot apply.
 		return nil
 	}
+	if err := fleet.RefuseHeld(vendorOrderID, order.heldLocked(), blocks); err != nil && !s.acceptHeld(vendorOrderID, blocks, err) {
+		if ans, _ := fleet.AsHeld(err); ans.Held == fleet.HeldAll && !complete {
+			order.awaitingNextWait = true // as the adapter arms its poller
+		}
+		return err
+	}
+	// A sim build can answer a timeout here (appendTimeout, deck_sim.go); every
+	// other build takes the blocks and answers nil.
+	take, err := s.appendTimeout(vendorOrderID, blocks, complete)
+	if take {
+		order.takeLocked(blocks, complete)
+	}
+	return err
+}
+
+// takeLocked puts a segment on the order as the fleet takes it: complete closes
+// the order, and an open one's robot is sent on to its next wait
+// (awaitingNextWait). Caller holds s.mu.
+func (o *simulatedOrder) takeLocked(blocks []fleet.OrderBlock, complete bool) {
 	for _, b := range blocks {
-		order.blocks = append(order.blocks, simulatedBlock{
+		o.blocks = append(o.blocks, simulatedBlock{
 			blockID:  b.BlockID,
 			location: b.Location,
 			binTask:  b.BinTask,
 			action:   b.Action,
 		})
 	}
-	order.complete = complete
-	order.awaitingNextWait = !complete && len(blocks) > 0
-	return nil
+	o.complete = complete
+	o.awaitingNextWait = !complete && len(blocks) > 0
+}
+
+// heldLocked is the order's blocks as the fleet reports them, finished ones
+// included. Caller holds s.mu.
+func (o *simulatedOrder) heldLocked() []fleet.HeldBlock {
+	held := make([]fleet.HeldBlock, len(o.blocks))
+	for i, b := range o.blocks {
+		held[i] = fleet.HeldBlock{ID: b.blockID, Location: b.location, BinTask: b.binTask}
+	}
+	return held
+}
+
+// HeldBlocks is fleet.SegmentReader: every block the order holds, as a real
+// fleet's order detail lists them. An order this backend never issued, or has
+// evicted, is an error: there is nothing to read.
+func (s *SimulatorBackend) HeldBlocks(vendorOrderID string) ([]fleet.HeldBlock, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	order, ok := s.orders[vendorOrderID]
+	if !ok {
+		return nil, fmt.Errorf("simulator: order %s is not held by this backend", vendorOrderID)
+	}
+	return order.heldLocked(), nil
 }
 
 // CancelOrder sets the order state to STOPPED.
@@ -330,7 +373,21 @@ func mapStateInternal(vendorState string) string {
 
 // Compile-time interface check: SimulatorBackend must satisfy fleet.TrackingBackend.
 // fleet.DriverStarter is checked in driver_lifecycle_sim.go (sim-only).
-var _ fleet.TrackingBackend = (*SimulatorBackend)(nil)
+var (
+	_ fleet.TrackingBackend = (*SimulatorBackend)(nil)
+	_ fleet.SegmentReader   = (*SimulatorBackend)(nil)
+	_ fleet.NextWaitArmer   = (*SimulatorBackend)(nil)
+)
+
+// ExpectNextWait is fleet.NextWaitArmer: an open order's robot is bound for its
+// next wait, as after an append the simulator took (awaitingNextWait).
+func (s *SimulatorBackend) ExpectNextWait(vendorOrderID, _ string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if order, ok := s.orders[vendorOrderID]; ok && !order.complete {
+		order.awaitingNextWait = true
+	}
+}
 
 // --- fleet.TrackingBackend implementation ---
 

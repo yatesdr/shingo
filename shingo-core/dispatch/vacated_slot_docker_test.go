@@ -104,7 +104,7 @@ func vsChildOf(t *testing.T, db *store.DB, parent *nodes.Node, name string) *nod
 
 func vsReparent(t *testing.T, db *store.DB, n, parent *nodes.Node) {
 	t.Helper()
-	mustExecDispatch(t, db, `UPDATE nodes SET parent_id=$1 WHERE id=$2`, parent.ID, n.ID)
+	mustExecDispatch(t, db, `UPDATE nodes SET parent_id=$1, depth=1 WHERE id=$2`, parent.ID, n.ID)
 }
 
 // vsFinalDrop is the persisted plan's final dropoff.

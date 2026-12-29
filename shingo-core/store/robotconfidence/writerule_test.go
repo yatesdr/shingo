@@ -1,6 +1,7 @@
 package robotconfidence
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -53,6 +54,39 @@ func TestWriteRule_Decide(t *testing.T) {
 			obs: Observation{Connected: true, RelocStatus: 3, Confidence: 0.95,
 				X: 10.5, Y: 10},
 			last: stored(time.Second), want: true, reason: ReasonMoved,
+		},
+
+		{
+			// The scar: these bytes are the text "device_t". The reading came
+			// from a connected, localized, moving robot, so every other field
+			// said to keep it.
+			name: "a figure above 1 is never stored",
+			obs: Observation{Connected: true, RelocStatus: 1,
+				Confidence: math.Float64frombits(0x745f656369766564), X: 50, Y: 50},
+			last: stored(time.Minute), want: false, reason: ReasonInvalid,
+		},
+		{
+			name: "a figure above 1 is not stored as the first sample either",
+			obs:  Observation{Connected: true, RelocStatus: 1, Confidence: 1.5, X: 50, Y: 50},
+			last: nil, want: false, reason: ReasonInvalid,
+		},
+		{
+			name: "a negative figure is never stored",
+			obs:  Observation{Connected: true, RelocStatus: 1, Confidence: -0.5, X: 50, Y: 50},
+			last: stored(time.Minute), want: false, reason: ReasonInvalid,
+		},
+		{
+			name: "NaN is never stored",
+			obs:  Observation{Connected: true, RelocStatus: 1, Confidence: math.NaN(), X: 50, Y: 50},
+			last: stored(time.Minute), want: false, reason: ReasonInvalid,
+		},
+		{
+			// The vendor's no-estimate sentinel is negative zero, and it is a
+			// reading the zone statistics are built on.
+			name: "negative zero is the sentinel, not an invalid figure",
+			obs: Observation{Connected: true, RelocStatus: 1,
+				Confidence: math.Copysign(0, -1), X: 50, Y: 50},
+			last: stored(time.Minute), want: true, reason: ReasonMoved,
 		},
 
 		// ── First sample ───────────────────────────────────────────────────

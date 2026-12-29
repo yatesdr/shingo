@@ -71,9 +71,41 @@ func TestChangeoverApplier_RepointsRuntimeAtNewLegs(t *testing.T) {
 	}
 }
 
+// TestChangeoverApplier_LinksTheTwoRobotPairBothWays: at the first START a
+// 2-Robot Swap's two legs are linked by SiblingOrderID both ways, the pointer
+// isSupplyLeg and the supply bin guard read to tell the supply from the evac.
+//
+// Scar: the changeover applier once created a two-robot swap's legs without
+// the sibling link, so the supply bin guard could not tell the supply; at a
+// plant a per-order release wiped a changeover supply's full count.
+func TestChangeoverApplier_LinksTheTwoRobotPairBothWays(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, _, _, toStyleID := seedPhase3SwapScenarioMode(t, db, protocol.SwapModeTwoRobot)
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+
+	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "pair link")
+	testutil.MustNoErr(t, err, "start changeover")
+	tasks, err := db.ListChangeoverNodeTasks(co.ID)
+	testutil.MustNoErr(t, err, "list node tasks")
+	if len(tasks) != 1 || tasks[0].NextMaterialOrderID == nil || tasks[0].OldMaterialReleaseOrderID == nil {
+		t.Fatalf("want one swap task carrying both legs, got %+v", tasks)
+	}
+	supply, evac := *tasks[0].NextMaterialOrderID, *tasks[0].OldMaterialReleaseOrderID
+	for _, half := range [][2]int64{{supply, evac}, {evac, supply}} {
+		o, err := db.GetOrder(half[0])
+		testutil.MustNoErr(t, err, "read leg")
+		if o.SiblingOrderID == nil || *o.SiblingOrderID != half[1] {
+			t.Errorf("leg %d names sibling %v, want %d: the changeover's pair must be linked both ways",
+				half[0], o.SiblingOrderID, half[1])
+		}
+	}
+}
+
 // TestLogChangeoverAction_EveryPlannedShapeSaysWhatItCreated: the apply-time
-// log line names the node for every tag the planner and the decorator stamp,
-// the tool change's two included, and for a tag it has never heard of (the
+// log line names the node for every tag the planner stamps, the tool
+// change's two included, and for a tag it has never heard of (the
 // default arm): no shape is applied silently.
 func TestLogChangeoverAction_EveryPlannedShapeSaysWhatItCreated(t *testing.T) {
 	var buf bytes.Buffer

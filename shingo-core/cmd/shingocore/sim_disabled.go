@@ -10,6 +10,7 @@ import (
 	"shingocore/config"
 	"shingocore/engine"
 	"shingocore/fleet"
+	"shingocore/messaging"
 )
 
 // simGuard in a non-sim build: sim.enabled is a misconfiguration, as a
@@ -30,3 +31,8 @@ func newSimBackend(ctx context.Context, cfg *config.Config) (fleet.TrackingBacke
 // simWatch exists so main.go compiles without the sim tag; like newSimBackend
 // it is not reached (simGuard exits first).
 func simWatch(*engine.Engine) {}
+
+// simLogPageFault is nil in a production build: main installs no page fault,
+// and the data service runs none.
+// PIN: TestProductionBuild_NoPageFaultIsInstalled
+func simLogPageFault(*config.Config) messaging.LogPageFault { return nil }

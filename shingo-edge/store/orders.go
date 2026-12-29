@@ -166,10 +166,10 @@ func (db *DB) SetOrderRobotID(uuid, robotID string) error {
 	return orders.SetRobotID(db.DB, uuid, robotID)
 }
 
-// LinkOrderSiblings writes a bidirectional sibling_order_id pointer
-// between two orders in a two-robot swap pair. Used so the supply
-// guard and release gate can identify the pair without depending on
-// volatile runtime slot pointers.
+// LinkOrderSiblings writes a bidirectional sibling_order_id pointer between
+// the two orders of a pair (orders.LinkSiblings: a two-robot swap's, or a
+// sequential line's A and B), so the supply guard, the release gate and the
+// sequential backfill find the pair without the volatile runtime slots.
 func (db *DB) LinkOrderSiblings(orderA, orderB int64) error {
 	return orders.LinkSiblings(db.DB, orderA, orderB)
 }
@@ -184,6 +184,18 @@ func (db *DB) ClearOrderSibling(orderID int64) error {
 // InsertOrderHistory writes one order_history row.
 func (db *DB) InsertOrderHistory(orderID int64, oldStatus, newStatus, detail string) error {
 	return orders.InsertHistory(db.DB, orderID, oldStatus, newStatus, detail)
+}
+
+// LastDeliveryOfBin is the order of a process node's that last delivered a
+// bin, and its history row — see orders.LastDeliveryOfBin.
+func (db *DB) LastDeliveryOfBin(processNodeID, binID int64) (orderID, historyID int64, found bool, err error) {
+	return orders.LastDeliveryOfBin(db.DB, processNodeID, binID)
+}
+
+// OrdersMovedSince is each order of a process node's that moved after a
+// history row — see orders.MovedSince.
+func (db *DB) OrdersMovedSince(processNodeID, afterID, exceptOrderID int64) ([]orders.NodeMove, error) {
+	return orders.MovedSince(db.DB, processNodeID, afterID, exceptOrderID)
 }
 
 // LatestOrderHistoryTimesForStatus is the batch "when did each of these orders
@@ -265,6 +277,12 @@ func (db *DB) SetOrderWaitPoint(uuid string, stationWait *int, waitKind string) 
 // SetOrderReleaseIntent writes (or, with "", clears) an order's release intent.
 func (db *DB) SetOrderReleaseIntent(id int64, intent string) error {
 	return orders.SetReleaseIntent(db.DB, id, intent)
+}
+
+// MarkReleaseIntentUnsettled marks an order's sent release as one Core holds
+// while it settles (orders.MarkReleaseIntentUnsettled).
+func (db *DB) MarkReleaseIntentUnsettled(id int64, sentAt string) (bool, error) {
+	return orders.MarkReleaseIntentUnsettled(db.DB, id, sentAt)
 }
 
 // SetOrderReleaseHeld writes the chip's sentence for an order's held release.

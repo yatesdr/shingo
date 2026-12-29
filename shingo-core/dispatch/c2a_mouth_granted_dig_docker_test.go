@@ -37,9 +37,9 @@ func TestC2aPin_ADigIsNotAdmittedOnALaneWhoseMouthIsGranted(t *testing.T) {
 	createTestBinAtNode(t, db, bp.Code, wall.ID, "C2AM-BLK")
 	target := createTestBinAtNode(t, db, bp.Code, deep.ID, "C2AM-TGT")
 
-	// The grant: a store released into the lane's mouth, not yet landed, written
-	// by the gate release's two writers (claimStoreSlot, confirmDropoffSlot). No
-	// occupancy row: its robot has placed and driven on.
+	// The grant: a store released into the lane's mouth, not yet landed: its
+	// slot claimed (claimStoreSlot) and confirmed (the confirmDropoffSlot test
+	// helper). No occupancy row: its robot has placed and driven on.
 	storeOrder := testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = "c2am-store"
 		o.StationUID = "line-1"

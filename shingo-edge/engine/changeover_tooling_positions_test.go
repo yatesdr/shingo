@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -272,5 +274,140 @@ func TestDisjointChangeoverGivesEveryTouchedNodeAnOrder(t *testing.T) {
 				"named by no mark, so a fix scoped to marked nodes leaves it blocking the cutover "+
 				"with nothing to do.", node, task.State)
 		}
+	}
+}
+
+// TestStart_AVacantClaimOnlyBackPosition: the press of claimOnlyPairedLine,
+// its front holding a cart and its back vacant by Core's record, changed over
+// twice, each START cancelled before the next. The plan reads each position
+// from its row and Core's record (nodeStateAt). The claim save made the back
+// a seat (StationService.DeriveSeats), so both STARTs plan the front's swap
+// and an add at the vacant back.
+//
+// Scar: the first START found no row for the back, could not answer for it,
+// and planned the press as one swap at the front; only its mint gave the back
+// a row, so a second START planned differently from the first.
+func TestStart_AVacantClaimOnlyBackPosition(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+	coreNeverAnswers(t, eng)
+	processID, _, _, toStyleID := claimOnlyPairedLine(t, db, eng)
+	eng.SetPayloadBinTypes([]protocol.PayloadBinTypeInfo{{PayloadCode: "SYN-PART-OLD", BinTypeCode: "SYN-TOTE"},
+		{PayloadCode: "SYN-PART-NEW", BinTypeCode: "SYN-TOTE"}})
+	eng.SetCoreNodes([]protocol.NodeInfo{{Name: "SYN-FRONT"}, {Name: "SYN-BACK"}}, false)
+	eng.binWatchSource = eng.stationService.WatchedBinNodes
+	testutil.MustNoErr(t, pushBins(eng, protocol.NodeBinsRow{Node: "SYN-FRONT", Occupied: true},
+		protocol.NodeBinsRow{Node: "SYN-BACK"}), "Core's record")
+
+	for i, want := range []string{"SYN-BACK=add SYN-FRONT=swap", "SYN-BACK=add SYN-FRONT=swap"} {
+		co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
+		testutil.MustNoErr(t, err, "start")
+		tasks, err := db.ListChangeoverNodeTasks(co.ID)
+		testutil.MustNoErr(t, err, "the start's tasks")
+		var got []string
+		for _, task := range tasks {
+			node, err := db.GetProcessNode(task.ProcessNodeID)
+			testutil.MustNoErr(t, err, "the task's node")
+			got = append(got, node.CoreNodeName+"="+task.Situation)
+		}
+		slices.Sort(got)
+		if strings.Join(got, " ") != want {
+			t.Errorf("START %d plans %v, want %s", i+1, got, want)
+		}
+		testutil.MustNoErr(t, eng.CancelProcessChangeover(processID), "cancel")
+	}
+}
+
+// TestStart_AnOccupiedClaimOnlyBackPosition: the press of claimOnlyPairedLine
+// with a cart set down at each position by Core's record and one landed at
+// the back, changed over to a part on another carrier type, so each position
+// gets its own trip. The claim save made the back a seat, so the landing
+// bound the cart there, and START plans the back as it plans a back position
+// a person put on the screen: a swap, with the cart it lifts on record.
+//
+// Scar: the landing at the back was dropped, START's mint made a row with no
+// cart, and the trip lifted a cart the Edge had never recorded.
+func TestStart_AnOccupiedClaimOnlyBackPosition(t *testing.T) {
+	t.Parallel()
+	want := "SYN-BACK=swap bin=9991 trips to SYN-BACK; SYN-FRONT=swap bin=0 trips to SYN-FRONT"
+	for _, onScreen := range []bool{false, true} {
+		db := testEngineDB(t)
+		eng := testEngine(t, db)
+		eng.wireEventHandlers()
+		coreNeverAnswers(t, eng)
+		processID, stationID, _, toStyleID := claimOnlyPairedLine(t, db, eng)
+		if onScreen {
+			_, err := eng.stationService.SetNodes(stationID, []string{"SYN-FRONT", "SYN-BACK"})
+			testutil.MustNoErr(t, err, "the back on the screen too")
+		}
+		eng.SetPayloadBinTypes([]protocol.PayloadBinTypeInfo{{PayloadCode: "SYN-PART-OLD", BinTypeCode: "SYN-TOTE"},
+			{PayloadCode: "SYN-PART-NEW", BinTypeCode: "SYN-CART"}})
+		eng.SetCoreNodes([]protocol.NodeInfo{{Name: "SYN-FRONT"}, {Name: "SYN-BACK"}}, false)
+		eng.binWatchSource = eng.stationService.WatchedBinNodes
+		testutil.MustNoErr(t, pushBins(eng, protocol.NodeBinsRow{Node: "SYN-FRONT", Occupied: true},
+			protocol.NodeBinsRow{Node: "SYN-BACK", Occupied: true}), "Core's record")
+		eng.HandleBinLanded(protocol.BinLanded{BinID: 9991, CoreNodeName: "SYN-BACK", Count: 30, Epoch: 1,
+			PayloadCode: "SYN-PART-OLD", PayloadKnown: true, PlacedSeq: testPlacedSeq.Add(1)})
+
+		co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
+		testutil.MustNoErr(t, err, "start")
+		tasks, err := db.ListChangeoverNodeTasks(co.ID)
+		testutil.MustNoErr(t, err, "the start's tasks")
+		var got []string
+		for _, task := range tasks {
+			node, err := db.GetProcessNode(task.ProcessNodeID)
+			testutil.MustNoErr(t, err, "the task's node")
+			rt, err := db.GetProcessNodeRuntime(node.ID)
+			testutil.MustNoErr(t, err, "the task's runtime")
+			var bin int64
+			if rt.ActiveBinID != nil {
+				bin = *rt.ActiveBinID
+			}
+			trips, err := db.ListActiveOrdersByProcessNode(node.ID)
+			testutil.MustNoErr(t, err, "the task's orders")
+			var to []string
+			for _, o := range trips {
+				to = append(to, o.DeliveryNode)
+			}
+			got = append(got, fmt.Sprintf("%s=%s bin=%d trips to %s", node.CoreNodeName, task.Situation, bin,
+				strings.Join(to, ",")))
+		}
+		slices.Sort(got)
+		if g := strings.Join(got, "; "); g != want {
+			t.Errorf("back on a screen %v: START plans %s, want %s", onScreen, g, want)
+		}
+	}
+}
+
+// TestStart_TheSeatItTouchesReadsAsAPosition: the press of
+// claimOnlyPairedLine, its back a derived seat, changed over. START plans the
+// back on the seat's own row, and from START on the row reads as a position
+// on no screen, as the row a START's mint has always left: the pages after a
+// START show what they showed.
+func TestStart_TheSeatItTouchesReadsAsAPosition(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+	coreNeverAnswers(t, eng)
+	processID, _, _, toStyleID := claimOnlyPairedLine(t, db, eng)
+	eng.SetPayloadBinTypes([]protocol.PayloadBinTypeInfo{{PayloadCode: "SYN-PART-OLD", BinTypeCode: "SYN-TOTE"},
+		{PayloadCode: "SYN-PART-NEW", BinTypeCode: "SYN-TOTE"}})
+	eng.SetCoreNodes([]protocol.NodeInfo{{Name: "SYN-FRONT"}, {Name: "SYN-BACK"}}, false)
+	eng.binWatchSource = eng.stationService.WatchedBinNodes
+	testutil.MustNoErr(t, pushBins(eng, protocol.NodeBinsRow{Node: "SYN-FRONT", Occupied: true},
+		protocol.NodeBinsRow{Node: "SYN-BACK"}), "Core's record")
+	seat, err := db.GetProcessNodeByCoreNodeName("SYN-BACK")
+	testutil.MustNoErr(t, err, "the back's seat")
+
+	_, err = eng.StartProcessChangeover(processID, toStyleID, "test", "")
+	testutil.MustNoErr(t, err, "start")
+	back, err := db.GetProcessNodeByCoreNodeName("SYN-BACK")
+	testutil.MustNoErr(t, err, "the back's row after START")
+	if back.ID != seat.ID || back.Derived || back.OperatorStationID != nil {
+		t.Errorf("after START the back is node %d derived %v on screen %v; want the seat's row %d, a position "+
+			"on no screen, as a START's mint leaves", back.ID, back.Derived, back.OperatorStationID != nil, seat.ID)
 	}
 }

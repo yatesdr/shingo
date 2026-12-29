@@ -80,31 +80,7 @@ func (m *Manager) sseLoop() {
 		}
 
 		// Connection lost: mark disconnected
-		m.mu.Lock()
-		wasConnected := m.warlinkConnected
-		if wasConnected {
-			m.warlinkConnected = false
-			m.warlinkError = err
-		}
-		var disconnected []string
-		if wasConnected {
-			for _, mp := range m.plcs {
-				mp.mu.Lock()
-				if mp.Status == "Connected" {
-					mp.Status = "Disconnected"
-					disconnected = append(disconnected, mp.Name)
-				}
-				mp.mu.Unlock()
-			}
-		}
-		m.mu.Unlock()
-		if wasConnected {
-			log.Printf("WarLink SSE disconnected: %v", err)
-			m.emitter.EmitWarLinkDisconnected(err)
-			for _, name := range disconnected {
-				m.emitter.EmitPLCDisconnected(name, err)
-			}
-		}
+		m.warlinkLost("SSE disconnected", err)
 
 		attempt++
 		if !m.sseBackoff(attempt) {

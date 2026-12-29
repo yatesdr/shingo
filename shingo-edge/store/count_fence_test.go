@@ -1,20 +1,20 @@
 package store
 
 import (
+	"strings"
 	"testing"
-	"time"
 
-	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
-// TestReleaseCountWithCursor_WritesTheCountAndReadsTheCursorInOneStatement:
-// the release's count write returns the carrier's stream position, zero for a
-// scope that has flushed nothing and the last seq and running net once it has
-// (a window of another generation is not counted). A count of 0 marks the seat
-// released-empty, and a node with no runtime row writes nothing.
-func TestReleaseCountWithCursor_WritesTheCountAndReadsTheCursorInOneStatement(t *testing.T) {
+// TestReleaseCount_WritesTheDeclaredCount: the release's count write puts the
+// declared count on the seat, 0 included, and writes nothing else there (no
+// released_* record: v73 dropped the columns, which nothing read); a node
+// with no runtime row writes nothing.
+// The seat holds bin 4401 at epoch 3.
+func TestReleaseCount_WritesTheDeclaredCount(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	pid, err := db.CreateProcess("RCC-PROC", "", "", "", false)
@@ -23,49 +23,38 @@ func TestReleaseCountWithCursor_WritesTheCountAndReadsTheCursorInOneStatement(t 
 	testutil.MustNoErr(t, err, "create node")
 	_, err = db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
+	bin := int64(4401)
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, &bin, 3, 25), "bind bin 4401 at epoch 3")
+	read, err := db.GetProcessNodeRuntime(nodeID)
+	testutil.MustNoErr(t, err, "read the seat")
 
-	seven := 7
-	written, seq, net, found, err := db.ReleaseCountWithCursor(nodeID, &seven, protocol.InvDeltaScopeBin, "4401", 3, time.Now())
-	testutil.MustNoErr(t, err, "release count, empty scope")
-	if !found || seq != 0 || net != 0 || written != 7 {
-		t.Fatalf("empty scope: found=%t seq=%d net=%d written=%d, want true 0 0 7", found, seq, net, written)
-	}
-	rt, err := db.GetProcessNodeRuntime(nodeID)
-	testutil.MustNoErr(t, err, "read runtime")
-	if rt.RemainingUOPCached != 7 || rt.ReleasedEmpty {
-		t.Fatalf("after a release of 7: count %d released_empty %t", rt.RemainingUOPCached, rt.ReleasedEmpty)
-	}
-
-	for _, add := range []int64{-4, -6} {
-		_, _, err := db.AllocateInventoryDeltaSeq(protocol.InvDeltaScopeBin, "4401", 3, add)
-		testutil.MustNoErr(t, err, "allocate a window")
-	}
-	_, _, err = db.AllocateInventoryDeltaSeq(protocol.InvDeltaScopeBin, "4401", 4, -1) // another generation
-	testutil.MustNoErr(t, err, "allocate in another generation")
-	zero := 0
-	written, seq, net, found, err = db.ReleaseCountWithCursor(nodeID, &zero, protocol.InvDeltaScopeBin, "4401", 3, time.Now())
-	testutil.MustNoErr(t, err, "release count, flushed scope")
-	if !found || seq != 2 || net != -10 || written != 0 {
-		t.Fatalf("flushed scope: found=%t seq=%d net=%d written=%d, want true 2 -10 0", found, seq, net, written)
-	}
-	rt, err = db.GetProcessNodeRuntime(nodeID)
-	testutil.MustNoErr(t, err, "read runtime")
-	if rt.RemainingUOPCached != 0 || !rt.ReleasedEmpty {
-		t.Fatalf("after a release of 0: count %d released_empty %t, want 0 and true", rt.RemainingUOPCached, rt.ReleasedEmpty)
+	for _, declared := range []int{7, 0} {
+		before := seatRowButTheCount(t, db, nodeID)
+		n := declared
+		written, _, found, err := db.ReleaseCount(processes.CarrierOf(read), &n, stationlog.Release{})
+		testutil.MustNoErr(t, err, "release count")
+		rt, err := db.GetProcessNodeRuntime(nodeID)
+		testutil.MustNoErr(t, err, "read runtime")
+		if !found || written != declared || rt.RemainingUOPCached != declared {
+			t.Errorf("a release of %d: found=%t written=%d seat %d, want true %d %d",
+				declared, found, written, rt.RemainingUOPCached, declared, declared)
+		}
+		if after := seatRowButTheCount(t, db, nodeID); after != before {
+			t.Errorf("a release of %d wrote more than the count on the seat:\n before %s\n after  %s", declared, before, after)
+		}
 	}
 
 	five := 5
-	if _, _, _, found, err := db.ReleaseCountWithCursor(nodeID+999, &five, protocol.InvDeltaScopeBin, "4401", 3, time.Now()); err != nil || found {
+	gone := processes.CarrierOf(&processes.RuntimeState{ProcessNodeID: nodeID + 999, ActiveBinID: &bin, ActiveBinEpoch: 3})
+	if _, _, found, err := db.ReleaseCount(gone, &five, stationlog.Release{}); err != nil || found {
 		t.Fatalf("a node with no runtime row: found=%t err=%v, want false nil", found, err)
 	}
 }
 
 // TestReleaseCountWithCursor_NoCountDeclaresTheSeatsOwn: with no declared
-// count the statement writes the seat's count as it stands, so the count and
-// the fence are read in the one instant; a cart drawn below 0 declares what it
-// reads (no floor), with released_empty following the value written (0 or
-// below); and the release is recorded at the seat, the bin, the count and
-// when, for a stroke logged with no cart after it.
+// count the statement writes the seat's count as it stands, read in the one
+// instant; a cart drawn below 0 declares what it reads (no floor); and the
+// release writes nothing else on the seat.
 func TestReleaseCountWithCursor_NoCountDeclaresTheSeatsOwn(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -78,23 +67,112 @@ func TestReleaseCountWithCursor_NoCountDeclaresTheSeatsOwn(t *testing.T) {
 
 	for _, c := range []struct {
 		seat, want int
-		empty      bool
-	}{{seat: 13, want: 13}, {seat: 0, want: 0, empty: true}, {seat: -2, want: -2, empty: true}} {
-		testutil.MustNoErr(t, db.UpdateProcessNodeUOP(nodeID, c.seat), "seat the count")
-		written, _, _, found, err := db.ReleaseCountWithCursor(nodeID, nil, protocol.InvDeltaScopeBin, "4402", 1, time.Now())
+	}{{seat: 13, want: 13}, {seat: 0, want: 0}, {seat: -2, want: -2}} {
+		before, err := db.GetProcessNodeRuntime(nodeID)
+		testutil.MustNoErr(t, err, "read the empty seat")
+		seated, err := db.SetProcessNodeRuntimeClaimCountAndEpoch(processes.CarrierOf(before), before.ActiveClaimID,
+			c.seat, 0, before.ActiveBinEpoch, "")
+		if err != nil || !seated {
+			t.Fatalf("seat %d: Core's count at the empty seat landed=%t err=%v", c.seat, seated, err)
+		}
+		read, err := db.GetProcessNodeRuntime(nodeID)
+		testutil.MustNoErr(t, err, "read the seat")
+		row := seatRowButTheCount(t, db, nodeID)
+		written, _, found, err := db.ReleaseCount(processes.CarrierOf(read), nil, stationlog.Release{})
 		testutil.MustNoErr(t, err, "release with the seat's count")
 		rt, err := db.GetProcessNodeRuntime(nodeID)
 		testutil.MustNoErr(t, err, "read runtime")
-		if !found || written != c.want || rt.RemainingUOPCached != c.want || rt.ReleasedEmpty != c.empty {
-			t.Errorf("seat %d: found=%t written=%d seat after=%d released_empty=%t, want true %d %d %t",
-				c.seat, found, written, rt.RemainingUOPCached, rt.ReleasedEmpty, c.want, c.want, c.empty)
+		if !found || written != c.want || rt.RemainingUOPCached != c.want {
+			t.Errorf("seat %d: found=%t written=%d seat after=%d, want true %d %d",
+				c.seat, found, written, rt.RemainingUOPCached, c.want, c.want)
 		}
-		var count int
-		var at string
-		testutil.MustNoErr(t, db.QueryRow(`SELECT released_count, COALESCE(released_at, '') FROM process_node_runtime_states
-			WHERE process_node_id = ?`, nodeID).Scan(&count, &at), "the release's record")
-		if count != c.want || at == "" {
-			t.Errorf("seat %d: the release recorded %d at %q, want %d and a time", c.seat, count, at, c.want)
+		if after := seatRowButTheCount(t, db, nodeID); after != row {
+			t.Errorf("seat %d: the release wrote more than the count on the seat:\n before %s\n after  %s", c.seat, row, after)
 		}
 	}
+}
+
+// TestReleaseCountWithCursor_LandsOnlyOnTheCartRead: the release's write is
+// guarded by the cart the press read, including none. A seat still holding it
+// as read takes the count; a cart landed since, the read cart gone, or the
+// read cart restamped refuses it and writes nothing. Each refusal has its
+// control in the first rows.
+func TestReleaseCountWithCursor_LandsOnlyOnTheCartRead(t *testing.T) {
+	t.Parallel()
+	const a, b = int64(4401), int64(4402)
+	bind := func(bin, epoch int64, count int) func(t *testing.T, db *DB, nodeID int64) {
+		return func(t *testing.T, db *DB, nodeID int64) {
+			t.Helper()
+			testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, &bin, epoch, count), "bind")
+		}
+	}
+	empty := func(t *testing.T, db *DB, nodeID int64) {
+		t.Helper()
+		testutil.MustNoErr(t, db.ClearProcessNodeActiveBinAndCount(nodeID), "clear")
+	}
+	for _, c := range []struct {
+		name          string
+		seat, between func(t *testing.T, db *DB, nodeID int64)
+		lands         bool
+		wantBin       int64 // 0: none
+		wantCount     int
+	}{
+		{name: "A read, A stands", seat: bind(a, 3, 25), lands: true, wantBin: a, wantCount: 5},
+		{name: "none read, none since", seat: empty, lands: true, wantCount: 5},
+		{name: "A read, B landed", seat: bind(a, 3, 25), between: bind(b, 1, 40), wantBin: b, wantCount: 40},
+		{name: "A read, A left", seat: bind(a, 3, 25), between: empty},
+		{name: "A read, A restamped", seat: bind(a, 3, 25), between: bind(a, 4, 30), wantBin: a, wantCount: 30},
+		{name: "none read, B landed", seat: empty, between: bind(b, 1, 40), wantBin: b, wantCount: 40},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			pid, err := db.CreateProcess("RCG-PROC", "", "", "", false)
+			testutil.MustNoErr(t, err, "create process")
+			nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: "RCG-1", Name: "RCG-1", Enabled: true})
+			testutil.MustNoErr(t, err, "create node")
+			_, err = db.EnsureProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "ensure runtime")
+			c.seat(t, db, nodeID)
+			read, err := db.GetProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "read the seat")
+			if c.between != nil {
+				c.between(t, db, nodeID)
+			}
+			five := 5
+			_, _, landed, err := db.ReleaseCount(processes.CarrierOf(read), &five, stationlog.Release{})
+			testutil.MustNoErr(t, err, "the release's count")
+			rt, err := db.GetProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "read the seat after")
+			var bin int64
+			if rt.ActiveBinID != nil {
+				bin = *rt.ActiveBinID
+			}
+			if landed != c.lands || bin != c.wantBin || rt.RemainingUOPCached != c.wantCount {
+				t.Errorf("landed=%t, the seat holds bin %d at %d; want landed=%t, bin %d at %d",
+					landed, bin, rt.RemainingUOPCached, c.lands, c.wantBin, c.wantCount)
+			}
+		})
+	}
+}
+
+// seatRowButTheCount is every column of the seat's runtime row but its count
+// and updated_at, as one string: what a release's count write must leave.
+func seatRowButTheCount(t *testing.T, db *DB, nodeID int64) string {
+	t.Helper()
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('process_node_runtime_states')
+		WHERE name NOT IN ('remaining_uop_cached', 'updated_at') ORDER BY cid`)
+	testutil.MustNoErr(t, err, "the seat's columns")
+	var cols []string
+	for rows.Next() {
+		var c string
+		testutil.MustNoErr(t, rows.Scan(&c), "a column")
+		cols = append(cols, c+"=' || quote("+c+") || '")
+	}
+	testutil.MustNoErr(t, rows.Err(), "the seat's columns")
+	testutil.MustNoErr(t, rows.Close(), "the seat's columns")
+	var row string
+	testutil.MustNoErr(t, db.QueryRow(`SELECT '`+strings.Join(cols, " ")+`' FROM process_node_runtime_states
+		WHERE process_node_id = ?`, nodeID).Scan(&row), "the seat's row")
+	return row
 }

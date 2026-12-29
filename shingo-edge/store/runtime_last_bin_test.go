@@ -12,8 +12,9 @@ import (
 // guard: each of the five writers here that sets active_bin_id to NULL records
 // the departing bin and its active_bin_epoch in last_bin_id / last_bin_epoch
 // (processes.rememberDepartedBin) in its one statement, and a second emptying
-// of an already empty slot keeps the record. ClearProcessNodeCarrierIfBound and
-// LeaveProcessNodeAtPickup write the same columns and are not exercised here.
+// of an already empty slot keeps the record. SetProcessNodeActiveBinIDAndEpoch,
+// the production one, writes its bind row beside it (a second statement).
+// LeaveProcessNodeSeat writes the same columns and is not exercised here.
 func TestEmptyingASlotRemembersTheBinThatLeft(t *testing.T) {
 	t.Parallel()
 	writers := map[string]func(db *DB, node int64) error{
@@ -45,8 +46,12 @@ func TestEmptyingASlotRemembersTheBinThatLeft(t *testing.T) {
 
 			counter.Reset()
 			testutil.MustNoErr(t, empty(db, node), "empty the slot")
-			if got := counter.Count(); got != 1 {
-				t.Errorf("emptying issued %d statements, want 1", got)
+			want := int64(1)
+			if name == "SetProcessNodeActiveBinIDAndEpoch(nil)" {
+				want = 2
+			}
+			if got := counter.Count(); got != want {
+				t.Errorf("emptying issued %d statements, want %d", got, want)
 			}
 			testutil.MustNoErr(t, empty(db, node), "empty it again")
 

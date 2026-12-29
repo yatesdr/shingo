@@ -151,7 +151,7 @@ func TestAsk_AnswerAfterTheWaitIsStillApplied(t *testing.T) {
 	e, _ := binsEngine(t, testEngineDB(t))
 	holdGroupRow(t, e, "GRP", "GRP.S1")
 	applied := 0
-	e.askAppliers = map[string]askApplier{protocol.AskBinClear: func(*Engine, *protocol.EdgeAnswer) { applied++ }}
+	e.askAppliers = map[string]askApplier{protocol.AskBinClear: func(*Engine, *protocol.EdgeAnswer, *seatAsk) { applied++ }}
 
 	if _, err := e.Ask(protocol.AskBinClear, protocol.BinClearRequest{NodeName: "GRP.S1"}, 10*time.Millisecond); !errors.Is(err, ErrAskPending) {
 		t.Fatalf("Ask past its wait = %v, want ErrAskPending", err)

@@ -142,10 +142,15 @@ export function collectList(container, rowSelector, read) {
 //           shifts: {
 //               label: 'shifts',  // how the outcome line names it (default: the key)
 //               read, write, validate as above,
-//               save(d)       -> Promise<{ok, errors?, error?, shown?}>: a section
-//                                with its own door; it is left out of the shared
-//                                request (shown: the door already said the
-//                                failure on the notice, so the line adds nothing)
+//               save(d)       -> Promise<{ok, errors?, error?, shown?, partway?}>: a
+//                                section with its own door; it is left out of the
+//                                shared request (shown: the door already said the
+//                                failure on the notice, so the line adds nothing,
+//                                or on ok put up its own notice of the save, so no
+//                                "Saved" is shown beside it;
+//                                partway: the door wrote part of it and error
+//                                names only what it did not, so the line says
+//                                those words, with no "Not saved." or "failed")
 //           },
 //       },
 //       onSaved(body, sections) -> after the shared request saved, e.g. to redraw live words
@@ -326,11 +331,11 @@ export function settingsPage(root, opts) {
                 out.own[n] = r;
                 if (r.ok) {
                     state.baseline[n] = JSON.stringify(drafts[n]);
-                    parts.push({ label, ok: true });
+                    parts.push({ label, ok: true, shown: !!r.shown });
                 } else {
                     const loose = showErrors(r.errors);
                     const placed = Object.keys(r.errors || {}).length - loose.length;
-                    parts.push({ label, ok: false, shown: !!r.shown, why: failureText(r, loose, placed, 0) });
+                    parts.push({ label, ok: false, shown: !!r.shown, partway: !!r.partway, why: failureText(r, loose, placed, 0) });
                     if (opts.stopOnFailure) stop = true;
                 }
             }
@@ -348,14 +353,21 @@ export function settingsPage(root, opts) {
             }
         }
         if (out.ok) {
-            if (!state.failed.length) toast('Saved', 'success');
+            // A part that put up its own notice of the save (shown) is the one
+            // notice: "Saved" is not shown beside it.
+            if (!state.failed.length && !parts.some((p) => p.ok && p.shown)) toast('Saved', 'success');
         } else if (parts.length === 1) {
-            const why = parts[0].why;
-            state.refusal = parts[0].shown ? 'Not saved.' : 'Not saved. ' + why.charAt(0).toUpperCase() + why.slice(1);
+            // A part written in part (partway) is the door's words alone: they
+            // name what was not saved, and the rest was.
+            const p = parts[0], why = p.why.charAt(0).toUpperCase() + p.why.slice(1);
+            state.refusal = p.partway ? why : p.shown ? 'Not saved.' : 'Not saved. ' + why;
         } else {
             // A partial outcome, said plainly: "Settings saved; shifts failed: …".
-            // A part the door already said on the notice (shown) adds only "failed".
-            const line = parts.map((p) => p.label + (p.ok ? ' saved' : p.skipped ? ' not sent' : p.shown ? ' failed' : ' failed: ' + p.why.replace(/\.$/, ''))).join('; ');
+            // A part the door already said on the notice (shown) adds only "failed";
+            // a part written in part is "saved in part: <the door's words>".
+            const said = (p) => (p.ok ? ' saved' : p.skipped ? ' not sent' : p.partway ? ' saved in part: ' + p.why.replace(/\.$/, '')
+                : p.shown ? ' failed' : ' failed: ' + p.why.replace(/\.$/, ''));
+            const line = parts.map((p) => p.label + said(p)).join('; ');
             state.refusal = line.charAt(0).toUpperCase() + line.slice(1) + '.';
         }
         render();

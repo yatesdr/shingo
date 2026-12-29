@@ -14,16 +14,14 @@ import (
 	"shingocore/store/payloads"
 )
 
-// setupGatedDigGroup builds a group holding a gated lane to dig out of, another
-// gated lane standing empty, and (withOpenLane) one ungated lane standing empty.
+// setupGatedDigGroup builds a group holding a lane to dig out of, another lane
+// standing empty, and (withOpenLane) a third standing empty. The group is
+// marked, so every lane is gated (a lane is never without a mark).
 //
 //	GRP-GD
-//	├── GD-DUG   (MARKED)   D1 blocker · D2 target      <- the dig happens here
-//	├── GD-GATED (MARKED)   G1 empty   · G2 empty       <- another gated lane
-//	└── GD-OPEN  (unmarked) O1 empty   · O2 empty       <- an ungated lane
-//
-// Both empty lanes look the same to findShuffleSlots on every measure but one:
-// whether the lane is marked.
+//	├── GD-DUG    D1 blocker · D2 target      <- the dig happens here
+//	├── GD-GATED  G1 empty   · G2 empty       <- another gated lane
+//	└── GD-OPEN   O1 empty   · O2 empty       <- a third lane, gated as well
 func setupGatedDigGroup(t *testing.T, db *store.DB, withOpenLane bool) (grp, dug, gated, open *nodes.Node, dugSlots []*nodes.Node, bp *payloads.Payload) {
 	t.Helper()
 	grpType, err := db.GetNodeTypeByCode("NGRP")
@@ -37,13 +35,10 @@ func setupGatedDigGroup(t *testing.T, db *store.DB, withOpenLane bool) (grp, dug
 	grp = &nodes.Node{Name: "GRP-GD", NodeTypeID: &grpType.ID, Enabled: true, IsSynthetic: true}
 	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
 
-	mkLane := func(name, mark string) (*nodes.Node, []*nodes.Node) {
+	mkLane := func(name string) (*nodes.Node, []*nodes.Node) {
 		testdb.MarkGroup(t, db, grp.ID)
 		lane := &nodes.Node{Name: name, NodeTypeID: &lanType.ID, ParentID: &grp.ID, Enabled: true, IsSynthetic: true}
 		testutil.MustNoErr(t, db.CreateNode(lane), "create "+name)
-		if mark != "" {
-			testutil.MustNoErr(t, db.SetNodeProperty(lane.ID, PropLaneGatePoint, mark), "mark "+name)
-		}
 		var slots []*nodes.Node
 		for d := 1; d <= 2; d++ {
 			depth := d
@@ -55,10 +50,10 @@ func setupGatedDigGroup(t *testing.T, db *store.DB, withOpenLane bool) (grp, dug
 		testutil.MustNoErr(t, err, "db.GetNode(lane.ID)")
 		return reloaded, slots
 	}
-	dug, dugSlots = mkLane("GD-DUG", "GD-DUG-WAIT")
-	gated, _ = mkLane("GD-GATED", "GD-GATED-WAIT")
+	dug, dugSlots = mkLane("GD-DUG")
+	gated, _ = mkLane("GD-GATED")
 	if withOpenLane {
-		open, _ = mkLane("GD-OPEN", "")
+		open, _ = mkLane("GD-OPEN")
 	}
 	return
 }

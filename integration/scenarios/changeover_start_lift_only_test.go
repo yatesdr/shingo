@@ -49,8 +49,9 @@ func (c *ksrCell) pairRemoval(label string) domain.Order {
 }
 
 // emptyByRelease takes the bin off a position the way the floor does: the
-// position's seat holds the bin standing there, as a landing leaves it; the
-// Material page's RELEASE sends it to the outbound destination; the fleet lifts
+// position's seat holds the bin standing there, as a landing leaves it; door
+// 3's RELEASE with the seat's count (ReleaseNodePartial) sends it to the
+// outbound destination; the fleet lifts
 // it (the seat records the carrier's departure) and sets it down; the operator
 // confirms. It ends with nothing at the position at Core and the seat empty.
 func (c *ksrCell) emptyByRelease(label string, nodeID int64, coreNode string) {
@@ -71,7 +72,7 @@ func (c *ksrCell) emptyByRelease(label string, nodeID int64, coreNode string) {
 	// The Edge's inventory sink, as a plant runs it: the pickup clears the seat
 	// through it (the test Edge leaves it unwired).
 	c.edge.Engine.SetInventoryDeltaSink(edgeuop.New(c.edge.DB, "edge.test", c.edge.DB, c.edge.DB))
-	o, err := c.edge.Engine.ReleaseNodeEmpty(nodeID)
+	o, err := c.edge.Engine.ReleaseNodePartial(nodeID, 1)
 	if err != nil || o == nil {
 		c.dump(label)
 		c.t.Fatalf("%s: the Material page's RELEASE at %s was refused: %v", label, coreNode, err)

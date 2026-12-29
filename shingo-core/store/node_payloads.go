@@ -1,7 +1,8 @@
 package store
 
-// Delegate file: node_payloads junction writes live in store/nodes/
-// (AssignPayload/SetPayloads), while the cross-aggregate
+// Delegate file: a node_payloads row is written in store/nodes/ (AssignPayload,
+// which only seeddev calls) and cleared there by a group delete, and here by the
+// layout write when a group adopts a node (writeLayoutPlaces). The cross-aggregate
 // queries that return *payloads.Payload or *nodes.Node stay here as composition methods.
 
 import (
@@ -75,9 +76,4 @@ func (db *DB) GetEffectivePayloads(nodeID int64) ([]*payloads.Payload, error) {
 	}
 	defer rows.Close()
 	return payloads.ScanPayloads(rows)
-}
-
-// SetNodePayloads replaces all payload template assignments for a node.
-func (db *DB) SetNodePayloads(nodeID int64, payloadIDs []int64) error {
-	return nodes.SetPayloads(db.DB, nodeID, payloadIDs)
 }

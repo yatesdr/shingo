@@ -232,13 +232,24 @@ func (v *kanbanView) claimedPositions(style string, ofType func(string) bool) in
 	return len(seen)
 }
 
+// slotsOf is every slot of a zone, its positions and its lanes' slots: a kanban's
+// slots are every physical node below it, as Core reads them (nodetree.SlotsBelow).
+// PIN: TestFamilies_AKanbanInALaneCountsTheLanesSlots
+func slotsOf(z plantspec.Zone) []plantspec.Slot {
+	out := append([]plantspec.Slot(nil), z.Positions...)
+	for _, l := range z.Lanes {
+		out = append(out, l.Slots...)
+	}
+	return out
+}
+
 // familyLine is one (kanban, family): what its pool has to fit.
 type familyLine struct {
 	family  string
 	pool    int
 	minimum int
 	room    int
-	carts   int // seeded in the kanban, on its positions and on its unloader's windows
+	carts   int // seeded in the kanban, on its slots and on its unloader's windows
 }
 
 // families is the kanban's family lines: the mix of each family's types, the most positions each
@@ -272,7 +283,7 @@ func (v *kanbanView) families(g plantspec.Kanban) []familyLine {
 		if z.Name != g.Group {
 			continue
 		}
-		for _, s := range z.Positions {
+		for _, s := range slotsOf(z) {
 			if len(s.Admits) == 0 {
 				for _, f := range order {
 					byFamily[f].room++
@@ -293,7 +304,7 @@ func (v *kanbanView) families(g plantspec.Kanban) []familyLine {
 	places := map[string]bool{}
 	for _, z := range v.plant.Zones {
 		if z.Name == g.Group {
-			for _, s := range z.Positions {
+			for _, s := range slotsOf(z) {
 				places[s.Name] = true
 			}
 		}

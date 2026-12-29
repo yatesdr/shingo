@@ -168,7 +168,9 @@ console.log('on a robot deck: the robot, and the Return button');
 
 console.log('uopText, the UoP cell');
 {
-    eq('payload-less bin with a negative count shows it', m.uopText({ payload_code: '', uop_remaining: -3 }), '-3');
+    eq('payload-less bin with a negative count shows the dash', m.uopText({ payload_code: '', uop_remaining: -3 }), '<span class="text-muted">-</span>');
+    eq('and sorts as the other empty bins', m.binRowView({ bin: bin({ payload_code: '', uop_remaining: -3 }), recent_orders: [] }, true).uop.sort, '0');
+    eq('a bin with a part below zero shows its count', m.uopText({ payload_code: 'P', uop_remaining: -3 }), '-3');
     eq('payload-less bin with no count', m.uopText({ payload_code: '', uop_remaining: 0 }), '<span class="text-muted">-</span>');
     eq('loaded bin at zero', m.uopText({ payload_code: 'P', uop_remaining: 0 }), '0');
 }

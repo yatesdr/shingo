@@ -22,13 +22,13 @@ import (
 	"shingocore/store/bins"
 )
 
-// uid_under_actor_census_test.go: every writer of bin_uop_ledger,
-// bin_uop_exception and bin_uop_delta_daily, and what it puts in actor and
+// uid_under_actor_census_test.go: every writer of bin_uop_ledger and
+// bin_uop_exception, and what it puts in actor and
 // station_uid (a station's uid goes in station_uid; actor holds the who). The
 // lists v185's move is keyed by (UIDUnderActorLedgerOps and the rest below)
 // derive from uidUnderActorWriters and are held to it; the writer table is
 // held to the tree: every store/audit helper call and every SQL INSERT into
-// the three tables in non-test source is a site. A literal actor and a
+// the two tables in non-test source is a site. A literal actor and a
 // constant op are classified by the test, any other argument by reading, the
 // entry saying why. It cannot see a different value handed through an
 // unchanged middle function.
@@ -43,15 +43,11 @@ const (
 	// uaOperator: a person, or an Edge's called_by (an operator's name, the
 	// HMI's "operator_station" default, "edge-operator").
 	uaOperator uaActor = "operator"
-	// uaComponent: a hold drop's called_by: "edge:<component>" or an operator.
-	uaComponent uaActor = "edge component or operator"
-	uaSystem    uaActor = `"system"`
-	uaNone      uaActor = `""`
+	uaSystem   uaActor = `"system"`
+	uaNone     uaActor = `""`
 	// uaInherited: the boundary exception AppendBinUOP writes for a bump op
 	// takes the ledger row's actor.
 	uaInherited uaActor = "the ledger row's actor"
-	// uaFromLedger: the daily roll-up copies bin_uop_delta rows' actor.
-	uaFromLedger uaActor = "bin_uop_delta's actor"
 	// uaHelper: a helper's own INSERT; its call sites are the census.
 	uaHelper uaActor = "the helper's actor parameter"
 	// uaFixture: internal/testdb, which no production path reaches.
@@ -88,69 +84,37 @@ type uaWriter struct {
 const (
 	uaLedger    = "bin_uop_ledger"
 	uaException = "bin_uop_exception"
-	uaDaily     = "bin_uop_delta_daily"
 )
 
-// uaAppliedBy is the chain every applier row's station comes through.
-const uaAppliedBy = "station is ApplyBinUOPDelta's, which CoreDataService.HandleBinUOPDelta passes from the envelope (env.Src.Station)"
+// uaCountedBy is the chain a row of the count from the log takes its station
+// through: the counted change's (stationlog.Change.Station, its page's
+// station).
+const uaCountedBy = "CountedTx's, the station of the log page counted (stationlog.Change.Station)"
 
 var uidUnderActorWriters = map[string]uaWriter{
 	// ── The counting Edge's rows: the uid in station_uid (v185 moved it out of actor) ──
-	"uop:InventoryDeltaService.ApplyBinUOPDelta INSERT INTO bin_uop_ledger": {n: 1, table: uaLedger,
-		ops: []string{"bin_uop_delta"}, actor: uaNone, moved: true,
-		reading: "the op is the statement's literal and station_uid its $5, " + uaAppliedBy + "; actor is not written",
-		callers: []string{"messaging:CoreDataService.HandleBinUOPDelta"}},
-	"uop:InventoryDeltaService.ApplyBinUOPDelta AppendBinUOPOverride(audit.OpStaleEpochDropped, \"\")": {n: 1, table: uaLedger,
-		ops: []string{"stale_epoch_dropped"}, actor: uaNone, station: "station", moved: true, reading: uaAppliedBy,
-		callers: []string{"messaging:CoreDataService.HandleBinUOPDelta"}},
-	"uop:InventoryDeltaService.ApplyBinUOPDelta AppendBinUOPOverride(audit.OpPayloadBoundFirstDelta, \"\")": {n: 1, table: uaLedger,
-		ops: []string{"payload_bound_first_delta"}, actor: uaNone, station: "station", moved: true, reading: uaAppliedBy,
-		callers: []string{"messaging:CoreDataService.HandleBinUOPDelta"}},
-	"uop:InventoryDeltaService.ApplyBinUOPDelta AppendBinUOPOverride(audit.OpPayloadReboundWithInventory, \"\")": {n: 1, table: uaLedger,
-		ops: []string{"payload_rebound_with_inventory"}, actor: uaNone, station: "station", moved: true, reading: uaAppliedBy,
-		callers: []string{"messaging:CoreDataService.HandleBinUOPDelta"}},
-	"uop:InventoryDeltaService.recordRejectedDelta AppendBinUOPOverride(audit.OpPayloadMismatchDropped, \"\")": {n: 1, table: uaLedger,
-		ops: []string{"payload_mismatch_dropped"}, actor: uaNone, station: "station", moved: true,
-		reading: "ApplyBinUOPDelta's station; " + uaAppliedBy,
-		callers: []string{"uop:InventoryDeltaService.ApplyBinUOPDelta"}},
-	"uop:InventoryDeltaService.refuseAfterLift AppendBinUOPOverride(audit.OpAfterLift, \"\")": {n: 1, table: uaLedger,
-		ops: []string{"after_lift"}, actor: uaNone, station: "station", moved: true,
-		reading: "ApplyBinUOPDelta's station; " + uaAppliedBy,
-		callers: []string{"uop:InventoryDeltaService.ApplyBinUOPDelta"}},
-	"service:BinManifestService.RebaseAfterEdgeRollbackTx AppendBinUOP(audit.OpEdgeRollback, \"\")": {n: 1, table: uaLedger,
-		ops: []string{"edge_rollback"}, actor: uaNone, station: "station", moved: true,
-		reading: "recordEdgeRollback's station, from atOrBelowHighWater, from ApplyBinUOPDelta; " + uaAppliedBy +
-			"; before v185 the same uid went into actor as well as the station column",
-		callers: []string{"uop:InventoryDeltaService.recordEdgeRollback"}},
+	"uop:bindProduced AppendBinUOPOverride(op, \"\")": {n: 1, table: uaLedger,
+		ops: []string{"payload_bound_first_delta", "payload_rebound_with_inventory"}, actor: uaNone, station: "station",
+		moved: true, reading: "op is chosen in the function by the count aboard; the station is " + uaCountedBy,
+		callers: []string{"uop:InventoryDeltaService.CountedTx"}},
 
-	"uop:InventoryDeltaService.ApplyBinUOPDelta AppendBinUOPException(audit.ExcStaleEpoch/audit.OpStaleEpochDropped, \"\")": {n: 1, table: uaException,
-		ops: []string{"stale_epoch/stale_epoch_dropped"}, actor: uaNone, station: "station", moved: true, reading: uaAppliedBy,
-		callers: []string{"messaging:CoreDataService.HandleBinUOPDelta"}},
-	"uop:InventoryDeltaService.ApplyBinUOPDelta AppendBinUOPException(audit.ExcNegativeCrossing/\"bin_uop_delta\", \"\")": {n: 1, table: uaException,
-		ops: []string{"negative_crossing/bin_uop_delta"}, actor: uaNone, station: "station", moved: true, reading: uaAppliedBy,
-		callers: []string{"messaging:CoreDataService.HandleBinUOPDelta"}},
-	"uop:InventoryDeltaService.recordRejectedDelta AppendBinUOPException(audit.ExcPayloadMismatch/audit.OpPayloadMismatchDropped, \"\")": {n: 1, table: uaException,
-		ops: []string{"payload_mismatch/payload_mismatch_dropped"}, actor: uaNone, station: "station", moved: true,
-		reading: "ApplyBinUOPDelta's station; " + uaAppliedBy,
-		callers: []string{"uop:InventoryDeltaService.ApplyBinUOPDelta"}},
-	"uop:InventoryDeltaService.recordEdgeRollback AppendBinUOPException(audit.ExcEdgeRollback/audit.OpEdgeRollback, \"\")": {n: 1, table: uaException,
-		ops: []string{"edge_rollback/edge_rollback"}, actor: uaNone, station: "station", moved: true,
-		reading: "atOrBelowHighWater's station, from ApplyBinUOPDelta; " + uaAppliedBy,
-		callers: []string{"uop:InventoryDeltaService.atOrBelowHighWater"}},
+	"uop:carried AppendBinUOP(audit.OpCutoverCarry, \"\")": {n: 1, table: uaLedger,
+		ops: []string{"cutover_carry"}, actor: uaNone, station: "c.Station",
+		reading: "the station of the log page whose cutover row carried the scope (stationlog.Change.Station), " +
+			"from CountedTx",
+		callers: []string{"uop:InventoryDeltaService.CountedTx"}},
+	"uop:crossZero AppendBinUOPException(audit.ExcNegativeCrossing/\"bin_uop_delta\", \"\")": {n: 1, table: uaException,
+		ops: []string{"negative_crossing/bin_uop_delta"}, actor: uaNone, station: "station", moved: true,
+		reading: "the station is " + uaCountedBy,
+		callers: []string{"uop:InventoryDeltaService.CountedTx"}},
 	"store:DB.RecordReportDivergences INSERT INTO bin_uop_exception": {n: 1, table: uaException,
 		ops: []string{"report_divergence/*"}, actor: uaNone, moved: true,
 		reading: "kind is ExcReportDivergence, op the divergence's class, actor '' and station_uid the station parameter: " +
 			"LinesideDivergenceService.CheckReport's, which HandleLinesideLevelReport passes from the report (else its envelope)",
 		callers: []string{"service:LinesideDivergenceService.CheckReport"}},
-	"store:DB.RecordHoldDropped AppendHoldDropped(reason, actor)": {n: 1, table: uaException,
-		ops: []string{"hold_dropped/*"}, actor: uaComponent, station: "station", detailKey: "station",
-		reading: "op is the drop's reason and actor its called_by (edge:recount, edge:sweep, an operator), " +
-			"from CoreDataService.HandleHoldDropped; the uid is the envelope's station, written to station_uid " +
-			"(before v185, to detail->>'station')",
-		callers: []string{"messaging:CoreDataService.HandleHoldDropped"}},
 
 	// ── The boundary row: the ledger row's actor and station ────────────
-	"store/audit:AppendBinUOP AppendBinUOPException(ExcBoundary/op, actor)": {n: 1, table: uaException,
+	"store/audit:appendBinUOP AppendBinUOPException(ExcBoundary/op, actor)": {n: 1, table: uaException,
 		ops: []string{"boundary/*"}, actor: uaInherited, station: "boundaryStation",
 		reading: "written for every EpochBumpOps op and a BinUOPContext.Boundary row, with that call's op and actor; " +
 			"its station_uid is the call's only on an edge_rollback (the one bump whose v184 row held the uid), " +
@@ -165,7 +129,7 @@ var uidUnderActorWriters = map[string]uaWriter{
 			"else \"system\". Before v185 the actor's name sat in the station column under actor \"system\""},
 
 	// ── A person's or a mechanism's rows ─────────────────────────────────
-	"service:BinManifestService.syncOrClearForReleased AppendBinUOP(op, actor)": {n: 2, table: uaLedger,
+	"service:BinManifestService.syncOrClearForReleased AppendBinUOPDeclared(op, actor)": {n: 2, table: uaLedger,
 		ops: []string{"released_empty", "released_empty_fallback", "released_overpack", "released_partial",
 			"released_partial_fallback", "released_underpack"},
 		actor: uaOperator,
@@ -181,94 +145,96 @@ var uidUnderActorWriters = map[string]uaWriter{
 		ops: []string{"operator_override_pull_parts"}, actor: uaOperator,
 		reading: "the release's called_by (\"system\" when blank), from Dispatcher.syncManifestForRelease",
 		callers: []string{"dispatch:Dispatcher.syncManifestForRelease"}},
-	"service:BinService.RecordCount AppendBinUOP(audit.OpCycleCount, actor)": {n: 1, table: uaLedger,
+	"service:BinService.recordCount AppendBinUOPDeclared(audit.OpCycleCount, actor)": {n: 1, table: uaLedger,
 		ops: []string{"cycle_count"}, actor: uaOperator,
-		reading: "the counter: Core's signed-in user (Handlers.binRecordCount) or the Edge's stated actor, " +
-			"\"edge-operator\" when blank (Doors.binCount)",
-		callers: []string{"www:Doors.binCount", "www:Handlers.binRecordCount"}},
-	"service:BinService.RecordCount AppendBinUOPOverride(audit.OpCycleCountOverCapacity, actor)": {n: 1, table: uaLedger,
+		reading: "the counter: Core's signed-in user (Handlers.binRecordCount, through RecordCount and " +
+			"RecordCountAt) or the Edge's stated actor, \"edge-operator\" when blank (Doors.binCount, through " +
+			"RecordCountAtLogRow)",
+		callers: []string{"service:BinService.RecordCountAt", "service:BinService.RecordCountAtLogRow"}},
+	"service:DeclarePersonsCountTx AppendBinUOP(audit.OpCycleCount, c.By)": {n: 1, table: uaLedger,
+		ops: []string{"cycle_count"}, actor: uaOperator,
+		reading: "the person who typed the count, as the station's log row names them (stationlog.PersonsCount.By, " +
+			"never a lifecycle actor), read by the page apply (declarePersons), which CoreDataService.HandleLogPage " +
+			"hands it as Page.Persons"},
+	"service:BinService.recordCount AppendBinUOPOverride(audit.OpCycleCountOverCapacity, actor)": {n: 1, table: uaLedger,
 		ops: []string{"cycle_count_over_capacity"}, actor: uaOperator,
 		reading: "the counter, as cycle_count's",
-		callers: []string{"www:Doors.binCount", "www:Handlers.binRecordCount"}},
+		callers: []string{"service:BinService.RecordCountAt", "service:BinService.RecordCountAtLogRow"}},
 	"service:stampDeclaredFullTx AppendBinUOP(audit.OpReleaseDeclaredFull, full.CalledBy)": {n: 1, table: uaLedger,
 		ops: []string{"release_declared_full"}, actor: uaOperator,
 		reading: "who declared the bin full (the Edge's declaration's called_by), from BinManifestService.recordProduced",
 		callers: []string{"service:BinManifestService.recordProduced"}},
-	"service:BinManifestService.ClearForReuseTx AppendBinUOP(op, \"\")": {n: 1, table: uaLedger,
+	"service:BinManifestService.ClearForReuseAtTx AppendBinUOPDeclared(op, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"clear_for_reuse", "released_capture_empty", "released_overpack"}, actor: uaNone, boundary: true,
-		reading: "op is the caller's (clear_for_reuse, or released_capture_empty from ApplyBinUOPDelta), " +
-			"rewritten in the function to released_overpack, flagged a boundary, for a capture-empty below zero",
-		callers: []string{"engine:Engine.ClearForReuseStampAndBookDeparture", "engine:Engine.issueClear",
-			"service:BinManifestService.ClearForReuseResolved", "service:BinManifestService.ReplaceAtLine",
-			"uop:InventoryDeltaService.ApplyBinUOPDelta"}},
+		reading: "op is the caller's (clear_for_reuse through ClearForReuseTx, or released_capture_empty from " +
+			"clearCaptured), rewritten in the function to released_overpack, flagged a boundary, for a capture-empty " +
+			"below zero",
+		callers: []string{"service:BinManifestService.ClearForReuseTx", "uop:InventoryDeltaService.clearCaptured"}},
 	"store:DB.UpdateBin AppendBinUOP(op, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"bin_retyped", "totes_edited"}, actor: uaNone,
 		reading: "op is chosen in the function from what the edit changed"},
 	"service:BinManifestService.DeclareTotesTx AppendBinUOP(audit.OpTotesDeclared, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"totes_declared"}, actor: uaNone},
-	"service:BinManifestService.writeProductionTx AppendBinUOP(audit.OpSetForProduction, \"\")": {n: 1, table: uaLedger,
+	"service:BinManifestService.writeProductionTx AppendBinUOPDeclared(audit.OpSetForProduction, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"set_for_production"}, actor: uaNone},
 	"service:BinManifestService.confirmTx AppendBinUOP(audit.OpManifestConfirmed, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"manifest_confirmed"}, actor: uaNone},
 	"service:BinManifestService.Unconfirm AppendBinUOP(audit.OpManifestUnconfirmed, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"manifest_unconfirmed"}, actor: uaNone},
-	"service:BinManifestService.clearAndClaimTx AppendBinUOP(audit.OpClearAndClaim, \"\")": {n: 1, table: uaLedger,
+	"service:BinManifestService.clearAndClaimTx AppendBinUOPDeclared(audit.OpClearAndClaim, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"clear_and_claim"}, actor: uaNone},
-	"service:BinManifestService.syncUOPAndClaimTx AppendBinUOP(audit.OpSyncUOPAndClaim, \"\")": {n: 1, table: uaLedger,
+	"service:BinManifestService.syncUOPAndClaimTx AppendBinUOPDeclared(audit.OpSyncUOPAndClaim, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"sync_uop_and_claim"}, actor: uaNone},
 	"service:BinManifestService.RecordIngestRefused AppendBinUOPOverride(audit.OpIngestStaleEpochRefused, \"\")": {n: 1, table: uaLedger,
 		ops: []string{"ingest_stale_epoch_refused"}, actor: uaNone},
 	"store:DB.DeriveTotesAtLift AppendBinUOP(bins.OpTotesDerived, \"system\")": {n: 1, table: uaLedger,
 		ops: []string{"totes_derived"}, actor: uaSystem},
-
-	// ── The daily roll-up ───────────────────────────────────────────────
-	"store/audit:RollupBinUOPDeltaDay INSERT INTO bin_uop_delta_daily": {n: 1, table: uaDaily,
-		ops: []string{"bin_uop_delta"}, actor: uaFromLedger,
-		reading: "bin_uop_delta_daily.actor (in its key) is the ledger's actor over bin_uop_delta rows: the counting Edge's uid"},
+	"service:RecordCatchUpAbsorbedTx AppendBinUOPOverride(audit.OpCatchUpAbsorbed, \"\")": {n: 1, table: uaLedger,
+		ops: []string{"catch_up_absorbed"}, actor: uaNone, station: "a.Station",
+		reading: "the station of the log page whose catch-up was split (stationlog.Absorption.Station), which " +
+			"CoreDataService.HandleLogPage hands the apply as Page.Absorbed"},
+	"store:declareCreatedTx AppendBinUOP(audit.OpCreated, \"\")": {n: 1, table: uaLedger,
+		ops: []string{"created"}, actor: uaNone,
+		callers: []string{"store:DB.CreateBinsAt"}},
 
 	// ── The helpers' own statements, and the fixture ──────────────────────
-	"store/audit:AppendBinUOP INSERT INTO bin_uop_ledger":             {n: 1, table: uaLedger, actor: uaHelper, reading: "AppendBinUOP's statement"},
+	"store/audit:appendBinUOP INSERT INTO bin_uop_ledger":             {n: 1, table: uaLedger, actor: uaHelper, reading: "AppendBinUOP's and AppendBinUOPDeclared's statement"},
 	"store/audit:AppendBinUOPOverride INSERT INTO bin_uop_ledger":     {n: 1, table: uaLedger, actor: uaHelper, reading: "AppendBinUOPOverride's statement"},
 	"store/audit:AppendBinUOPException INSERT INTO bin_uop_exception": {n: 1, table: uaException, actor: uaHelper, reading: "AppendBinUOPException's statement"},
-	"store/audit:AppendHoldDropped INSERT INTO bin_uop_exception":     {n: 1, table: uaException, actor: uaHelper, reading: "AppendHoldDropped's statement"},
 	"internal/testdb:SeedAudit INSERT INTO bin_uop_ledger":            {n: 1, table: uaLedger, actor: uaFixture, reading: "a test seed; no production path imports internal/testdb"},
 }
 
-// uaHistory is every INSERT into the three tables in the migrations above the
+// uaHistory is every INSERT into the two tables in the migrations above the
 // retired chain, which parseCoreSource leaves out, by function: rows a
 // migration writes on a plant's disk, which a move keyed by op and kind also
-// moves. None writes one today. The retired chain held four
-// (v93BinUOPException's backfill, three; v94BinUOPDeltaDaily's, one), whose
-// rows still stand on disk, and the lists below cover their ops and kinds.
+// moves. None writes one today. The retired chain held three
+// (v93BinUOPException's backfill), whose rows still stand on disk, and the
+// lists below cover their ops and kinds.
 var uaHistory = map[string]int{}
 
-// The lists the clean model's move reads (v185 asserts its own equal these).
+// The lists of what the writers write today. The clean model's move (v185)
+// moved these and the ops of writers deleted since (the delta applier's), so
+// its own lists hold these (TestV185_MovesReadTheCensusLists).
 
 // UIDUnderActorLedgerOps are the bin_uop_ledger ops whose actor is a station uid.
-var UIDUnderActorLedgerOps = []string{"after_lift", "bin_uop_delta", "edge_rollback", "payload_bound_first_delta",
-	"payload_mismatch_dropped", "payload_rebound_with_inventory", "stale_epoch_dropped"}
+var UIDUnderActorLedgerOps = []string{"payload_bound_first_delta", "payload_rebound_with_inventory"}
 
 // UIDUnderActorExceptionKinds are the bin_uop_exception kinds whose actor is a
 // station uid on some or all rows: UIDUnderActorExceptionOps says which.
-var UIDUnderActorExceptionKinds = []string{"boundary", "edge_rollback", "negative_crossing", "payload_mismatch",
-	"report_divergence", "stale_epoch"}
+var UIDUnderActorExceptionKinds = []string{"negative_crossing", "report_divergence"}
 
 // UIDUnderActorExceptionOps is, for each of those kinds, the op column values
-// its uid rows are written with today; nil is any op. A boundary row's actor
-// is a uid only on op edge_rollback: on the other bump ops it is "", "system"
-// or an operator.
+// its uid rows are written with today; nil is any op.
 var UIDUnderActorExceptionOps = map[string][]string{
-	"boundary":          {"edge_rollback"},
-	"edge_rollback":     {"edge_rollback"},
 	"negative_crossing": {"bin_uop_delta"},
-	"payload_mismatch":  {"payload_mismatch_dropped"},
 	"report_divergence": nil,
-	"stale_epoch":       {"stale_epoch_dropped"},
 }
 
 // UIDInExceptionDetail is each exception kind that carries a station uid in a
-// detail key rather than in actor, and that key.
-var UIDInExceptionDetail = map[string]string{"hold_dropped": "station"}
+// detail key rather than in actor, and that key. None is written since D28
+// deleted the hold_dropped writer; v185's move (store.V185ExceptionDetailUID)
+// keeps hold_dropped for the rows written before it.
+var UIDInExceptionDetail = map[string]string{}
 
 // ActorInLedgerStationOps are the bin_uop_ledger ops whose station column can
 // hold a Core actor's name (an aware actor order's material station).
@@ -278,9 +244,12 @@ var ActorInLedgerStationOps = []string{"lifted"}
 // spelling at the site, to its value: the compiler checks the right column.
 var uaConsts = map[string]string{
 	"audit.OpAfterLift":                      audit.OpAfterLift,
+	"audit.OpCatchUpAbsorbed":                audit.OpCatchUpAbsorbed,
+	"audit.OpCreated":                        audit.OpCreated,
 	"audit.OpClearAndClaim":                  audit.OpClearAndClaim,
 	"audit.OpCycleCount":                     audit.OpCycleCount,
 	"audit.OpCycleCountOverCapacity":         audit.OpCycleCountOverCapacity,
+	"audit.OpCutoverCarry":                   audit.OpCutoverCarry,
 	"audit.OpEdgeRollback":                   audit.OpEdgeRollback,
 	"audit.OpIngestStaleEpochRefused":        audit.OpIngestStaleEpochRefused,
 	"audit.OpLifted":                         audit.OpLifted,
@@ -490,9 +459,6 @@ func uaCheckHelpers(t *testing.T, got uaScanResult) {
 		if h.stationUID >= 0 {
 			want[h.stationUID] = "stationUID"
 		}
-		if name == "AppendHoldDropped" {
-			want[h.op] = "reason"
-		}
 		for i, p := range want {
 			if i >= len(params) || params[i] != p {
 				t.Errorf("store/audit:%s: parameter %d is not %q (%v): its signature moved, repoint uaHelpers", name, i, p, params)
@@ -501,7 +467,7 @@ func uaCheckHelpers(t *testing.T, got uaScanResult) {
 	}
 }
 
-// uaCheckHistory counts the migration chain's INSERTs into the three tables,
+// uaCheckHistory counts the migration chain's INSERTs into the two tables,
 // which the scan leaves out with the rest of the chain, against uaHistory.
 func uaCheckHistory(t *testing.T) {
 	t.Helper()
@@ -616,12 +582,12 @@ var uaHelpers = map[string]struct {
 	stationUID int
 }{
 	"AppendBinUOP":          {table: uaLedger, op: 4, kind: -1, actor: 8, ctx: 9, detailStation: -1, stationUID: -1},
+	"AppendBinUOPDeclared":  {table: uaLedger, op: 4, kind: -1, actor: 8, ctx: 9, detailStation: -1, stationUID: -1},
 	"AppendBinUOPOverride":  {table: uaLedger, op: 4, kind: -1, actor: 8, ctx: -1, detailStation: -1, stationUID: 9},
 	"AppendBinUOPException": {table: uaException, op: 12, kind: 1, actor: 4, ctx: -1, detailStation: -1, stationUID: 5},
-	"AppendHoldDropped":     {table: uaException, op: 6, kind: -1, actor: 7, ctx: -1, detailStation: -1, stationUID: 2},
 }
 
-var uaInsertRe = regexp.MustCompile(`(?is)\bINSERT\s+INTO\s+(bin_uop_ledger|bin_uop_exception|bin_uop_delta_daily)\b`)
+var uaInsertRe = regexp.MustCompile(`(?is)\bINSERT\s+INTO\s+(bin_uop_ledger|bin_uop_exception)\b`)
 
 func uaScan(t *testing.T) uaScanResult {
 	t.Helper()

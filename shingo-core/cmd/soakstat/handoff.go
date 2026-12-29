@@ -10,27 +10,22 @@ import (
 	"shingo/protocol"
 	"shingocore/store/audit"
 	"shingocore/store/bins"
+	"shingocore/store/stationlog"
 )
 
 // measureHandoff is [S.4] HANDOFF: the carrier handoff's numbers, per Edge where
-// the row knows its Edge. A carrier changes hands at a seat in three messages:
+// the row knows its Edge. A carrier changes hands at a seat in two messages:
 // Core's landing (transit.bin_landed, addressed as
-// service.BinService.announceLanding says), the release that declares its
-// count at the seat (its generation ends at the lift, audit.OpLifted), and
-// Core's BinEpochRefresh when a count arrives for an ended generation. Core
-// purges a sent outbox row after outbox.MessageRetentionPeriod (wall), so a
-// and d are the run's whole count only for a run collected within a day of its
-// start.
+// service.BinService.announceLanding says), and the release that declares its
+// count at the seat (its binding ends at the lift, audit.OpLifted). Core
+// purges a sent outbox row after outbox.MessageRetentionPeriod (wall), so a is
+// the run's whole count only for a run collected within a day of its start.
 //
 //	a. landings per Edge, owned against unowned, by node class (nodeClass),
 //	   from Core's outbox, each against the Edge it was addressed to. An Edge
 //	   owns a node it has a process node for: read from its own process_nodes
 //	   when -edge-db names it, otherwise from Core's mirror (claimsMirror).
-//	b. stale-epoch drops per counting station: bin_uop_exception kind
-//	   stale_epoch, kept forever, unlike the ledger's delta rows.
 //	c. releases whose after_uop differs from before_uop, per op.
-//	d. epoch refreshes per target node, and how many named _TRANSIT, where no
-//	   station models a carrier (repairEpoch sends none for a carrier at no seat).
 //	e. labelled carriers with no stock (bins.StockSQL: 0, or an overpack below
 //	   it) at a node other than _TRANSIT, at the collect.
 //	f. consume ticks Core applied to a carrier after its release and before
@@ -44,8 +39,7 @@ import (
 const measureHandoff = "[S.4] HANDOFF"
 
 var (
-	msgTypeBinLanded    = "data." + protocol.SubjectBinLanded
-	msgTypeEpochRefresh = "data." + protocol.SubjectBinEpochRefresh
+	msgTypeBinLanded = "data." + protocol.SubjectBinLanded
 	// handoffReleaseOps are the release click's ops: the operator let the
 	// carrier go. clear_for_reuse (a clear) and released_capture_empty (a
 	// pull-parts count reaching zero) are not a seat letting a carrier go.
@@ -73,11 +67,6 @@ func nodeClass(name, typeCode string) string {
 	return prefix
 }
 
-type staleDrops struct {
-	station  string
-	n, units int
-}
-
 type releaseOp struct {
 	op         string
 	n, changed int
@@ -92,9 +81,7 @@ type handoffCore struct {
 	placements []nodeCount
 	stations   []string
 	claims     map[string]map[string]bool // station -> nodes, Core's mirror
-	stale      []staleDrops
 	releases   []releaseOp
-	refreshes  []nodeCount
 	zeroAtRest []nodeCount
 	after      ticksAfterRelease
 }
@@ -103,20 +90,14 @@ type handoffCore struct {
 func readHandoff(db *sql.DB) (*handoffCore, error) {
 	h := &handoffCore{}
 	var err error
-	if h.placements, err = outboxByNode(db, msgTypeBinLanded, true); err != nil {
+	if h.placements, err = outboxByNode(db, msgTypeBinLanded); err != nil {
 		return nil, fmt.Errorf("handoff placements: %w", err)
 	}
 	if h.stations, h.claims, err = claimsMirror(db); err != nil {
 		return nil, fmt.Errorf("handoff claims: %w", err)
 	}
-	if h.stale, err = staleEpochDrops(db); err != nil {
-		return nil, fmt.Errorf("handoff stale drops: %w", err)
-	}
 	if h.releases, err = releasesChanged(db); err != nil {
 		return nil, fmt.Errorf("handoff releases: %w", err)
-	}
-	if h.refreshes, err = outboxByNode(db, msgTypeEpochRefresh, false); err != nil {
-		return nil, fmt.Errorf("handoff refreshes: %w", err)
 	}
 	if h.zeroAtRest, err = labelledAtZero(db); err != nil {
 		return nil, fmt.Errorf("handoff labelled at 0: %w", err)
@@ -128,19 +109,18 @@ func readHandoff(db *sql.DB) (*handoffCore, error) {
 }
 
 // outboxByNode counts Core's outbox rows of msgType per target node (the body's
-// core_node_name), and per addressee when byStation. The payload is the
-// encoded envelope: the body is p.data.
-func outboxByNode(db *sql.DB, msgType string, byStation bool) ([]nodeCount, error) {
+// core_node_name) and addressee (dst_station). The payload is the encoded
+// envelope: the body is p.data.
+func outboxByNode(db *sql.DB, msgType string) ([]nodeCount, error) {
 	rows, err := db.Query(`
 		WITH m AS (
-			SELECT convert_from(payload, 'UTF8')::jsonb #> '{p,data}' AS b,
-			       CASE WHEN $2::boolean THEN dst_station ELSE '' END AS dst
+			SELECT convert_from(payload, 'UTF8')::jsonb #> '{p,data}' AS b, dst_station AS dst
 			FROM outbox WHERE msg_type = $1)
 		SELECT m.b->>'core_node_name', COALESCE(MAX(nt.code), ''), m.dst, COUNT(*)
 		FROM m
 		LEFT JOIN nodes n ON n.name = m.b->>'core_node_name'
 		LEFT JOIN node_types nt ON nt.id = n.node_type_id
-		GROUP BY 1, 3 ORDER BY 4 DESC, 1, 3`, msgType, byStation)
+		GROUP BY 1, 3 ORDER BY 4 DESC, 1, 3`, msgType)
 	if err != nil {
 		return nil, err
 	}
@@ -198,28 +178,6 @@ func claimsMirror(db *sql.DB) ([]string, map[string]map[string]bool, error) {
 	return stations, claims, rows.Err()
 }
 
-// staleEpochDrops is the stale-epoch drops per counting station, and the units
-// they carried (the applier's detail.delta).
-func staleEpochDrops(db *sql.DB) ([]staleDrops, error) {
-	rows, err := db.Query(`
-		SELECT station_uid, COUNT(*), COALESCE(SUM(ABS((detail->>'delta')::numeric)), 0)::bigint
-		FROM bin_uop_exception WHERE kind = $1
-		GROUP BY station_uid ORDER BY station_uid`, audit.ExcStaleEpoch)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []staleDrops
-	for rows.Next() {
-		var s staleDrops
-		if err := rows.Scan(&s.station, &s.n, &s.units); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
-}
-
 // sqlStrings is a quoted IN list of known constants (never of input).
 func sqlStrings(ss []string) string {
 	q := make([]string, len(ss))
@@ -229,11 +187,13 @@ func sqlStrings(ss []string) string {
 	return strings.Join(q, ", ")
 }
 
-// releasesChanged is each release op's rows, and how many moved the count.
+// releasesChanged is each release op's rows of the carts' rows
+// (stationlog.CartRowsSQL), and how many moved the count.
+// PIN: TestCartRows_TheSameRowsBeforeAndAfterTheFlip
 func releasesChanged(db *sql.DB) ([]releaseOp, error) {
 	rows, err := db.Query(`
 		SELECT op, COUNT(*), COUNT(*) FILTER (WHERE before_uop IS NOT NULL AND after_uop <> before_uop)
-		FROM bin_uop_ledger WHERE op IN (` + sqlStrings(handoffReleaseOps) + `)
+		FROM (` + stationlog.CartRowsSQL() + `) r WHERE op IN (` + sqlStrings(handoffReleaseOps) + `)
 		GROUP BY op ORDER BY op`)
 	if err != nil {
 		return nil, err
@@ -278,23 +238,31 @@ func labelledAtZero(db *sql.DB) ([]nodeCount, error) {
 	return out, rows.Err()
 }
 
-// ticksAfterReleases counts, per release row, the consume ticks on its bin
-// after it (ledger id order) and before the bin's next generation starts. One
+// ticksAfterReleases counts, per release row, the consume strokes on its bin
+// after it and before the bin's next generation starts, in the carts' rows
+// and their order (stationlog.CartRowsSQL: applied_at, era, id). One
 // statement; rows are (release, counting station, ticks, units), plus one row
-// per release with no tick (station NULL) so the releases are all counted.
-// The counting station is the tick row's station_uid, where the delta writer
-// (uop/applier.go, op bin_uop_delta) puts it.
+// per release with no tick (station NULL) so the releases are all counted. A
+// release is a ledger row, so its ledger id keys it. The counting station is
+// the stroke row's station_uid, where the delta writer (uop/applier.go, op
+// bin_uop_delta) puts it, or the station whose log holds it.
+// PIN: TestCartRows_TheSameRowsBeforeAndAfterTheFlip
 func ticksAfterReleases(db *sql.DB) (ticksAfterRelease, error) {
 	next := sqlStrings(append(append([]string{}, audit.EpochBumpOps...), audit.OpManifestConfirmed))
 	rows, err := db.Query(`
-		WITH rel AS (
-			SELECT l.id, l.bin_id,
-			       (SELECT MIN(x.id) FROM bin_uop_ledger x
-			         WHERE x.bin_id = l.bin_id AND x.id > l.id AND x.op IN (` + next + `)) AS next_id
-			FROM bin_uop_ledger l WHERE l.op IN (` + sqlStrings(handoffReleaseOps) + `))
-		SELECT r.id, r.bin_id, t.station_uid, COUNT(t.id), COALESCE(SUM(ABS(t.after_uop - COALESCE(t.before_uop, t.after_uop))), 0)
-		FROM rel r LEFT JOIN bin_uop_ledger t
-		  ON t.bin_id = r.bin_id AND t.id > r.id AND (r.next_id IS NULL OR t.id < r.next_id)
+		WITH h AS NOT MATERIALIZED (` + stationlog.CartRowsSQL() + `),
+		rel AS (
+			SELECT l.id, l.bin_id, l.applied_at, l.era, nx.applied_at AS n_at, nx.era AS n_era, nx.id AS n_id
+			FROM h l LEFT JOIN LATERAL (
+			       SELECT x.applied_at, x.era, x.id FROM h x
+			        WHERE x.bin_id = l.bin_id AND (x.applied_at, x.era, x.id) > (l.applied_at, l.era, l.id)
+			          AND x.op IN (` + next + `)
+			        ORDER BY x.applied_at, x.era, x.id LIMIT 1) nx ON true
+			WHERE l.op IN (` + sqlStrings(handoffReleaseOps) + `))
+		SELECT r.id, r.bin_id, t.station_uid, COUNT(t.id), COALESCE(SUM(ABS(t.parts)), 0)
+		FROM rel r LEFT JOIN h t
+		  ON t.bin_id = r.bin_id AND (t.applied_at, t.era, t.id) > (r.applied_at, r.era, r.id)
+		 AND (r.n_at IS NULL OR (t.applied_at, t.era, t.id) < (r.n_at, r.n_era, r.n_id))
 		 AND t.reason = 'consume_tick'
 		GROUP BY r.id, r.bin_id, t.station_uid`)
 	if err != nil {
@@ -447,18 +415,6 @@ func printHandoff(h *handoffCore, edges []*edgeReading, logs *logStats, unrun bo
 				"", p.logNotFound)
 		}
 	}
-	staleN, staleU := 0, 0
-	var perStation []string
-	for _, s := range h.stale {
-		staleN += s.n
-		staleU += s.units
-		perStation = append(perStation, fmt.Sprintf("%s %d", s.station, s.n))
-	}
-	fmt.Printf("        b. stale-epoch drops: %d (%d units)", staleN, staleU)
-	if len(perStation) > 0 {
-		fmt.Printf("  by station: %s", strings.Join(perStation, ", "))
-	}
-	fmt.Println()
 	relN, relChanged := 0, 0
 	var perOp []string
 	for _, r := range h.releases {
@@ -471,13 +427,6 @@ func printHandoff(h *handoffCore, edges []*edgeReading, logs *logStats, unrun bo
 		fmt.Printf("  (%s)", strings.Join(perOp, ", "))
 	}
 	fmt.Println()
-	transit := 0
-	for _, c := range h.refreshes {
-		if c.node == "_TRANSIT" {
-			transit += c.n
-		}
-	}
-	fmt.Printf("        d. epoch refreshes: %d, to _TRANSIT %d  (%s)\n", sumCounts(h.refreshes), transit, nodeText(h.refreshes, 8))
 	fmt.Printf("        e. labelled carriers at 0 (or below) at rest: %d  (%s)\n", sumCounts(h.zeroAtRest), nodeText(h.zeroAtRest, 8))
 	a := h.after
 	fmt.Printf("        f. consume ticks after a release: %d of %d releases followed, %d bin(s), %d ticks (%d units), max %d per release\n",

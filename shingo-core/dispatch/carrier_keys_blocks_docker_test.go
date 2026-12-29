@@ -328,7 +328,9 @@ func ckAppend(t *testing.T, d *Dispatcher, o *orders.Order) {
 		t.Fatal("fixture: the plan does not read")
 	}
 	segment, moreWaits, blockOffset := splitSegment(steps, o.WaitIndex)
-	testutil.MustNoErr(t, d.appendSegmentAndAdvance(o, segment, moreWaits, blockOffset, "carrier keys test"), "append")
+	c := mustClaim(t, d, o)
+	testutil.MustNoErr(t, d.appendSegmentAndAdvance(c, segment, moreWaits, blockOffset, "carrier keys test"), "append")
+	*o = *c.order
 }
 
 // TestCarrierKeys_AnAppendNamesItsStepByPlanPosition: a bare wait sends no
@@ -359,7 +361,7 @@ func TestCarrierKeys_AnAppendNamesItsStepByPlanPosition(t *testing.T) {
 // the scene read (1) and an append its carts' read and the scene read (2); a
 // sealed create of a payload with a load sequence adds nothing (the sequence
 // names its lift, and the set-down sends the default). No shape adds a fleet
-// call.
+// call. An append's budget includes its claim's one read of the order.
 func TestCarrierKeys_WhatAKeyCosts(t *testing.T) {
 	t.Parallel()
 	type cost struct{ stmts, fleet int }
@@ -422,7 +424,7 @@ func TestCarrierKeys_WhatAKeyCosts(t *testing.T) {
 			o := testdb.RequireOrder(t, db, "ck-cost-complex")
 			return func() { testutil.MustNoErr(t, d.DispatchPreparedComplex(o), "dispatch") }
 		}},
-		{"an append", 6, 2, func(t *testing.T, d *Dispatcher, db *store.DB, p ckPlant, backend fleet.Backend) func() {
+		{"an append", 7, 2, func(t *testing.T, d *Dispatcher, db *store.DB, p ckPlant, backend fleet.Backend) func() {
 			o := ckAppendOrder(t, db, backend, p, "ck-cost-append")
 			return func() { ckAppend(t, d, o) }
 		}},

@@ -11,7 +11,8 @@
 // Run at v0.17.2 and at v0.18.0 on 2026-11-21; the two runs wrote the same
 // bytes, and those are the files here. Run again at both tags the same day with
 // OrderUpdate added: both wrote the same OrderUpdate.json, and every other file
-// byte for byte as before.
+// byte for byte as before. The two Edge bodies (BinUOPDelta,
+// LinesideLevelReport) went with their goldens when FloorEdge passed v0.19.0.
 package main
 
 import (
@@ -29,16 +30,10 @@ func main() {
 	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	t1 := time.Date(2026, 1, 2, 3, 5, 6, 0, time.UTC)
 	t2 := time.Date(2026, 1, 2, 3, 6, 7, 0, time.UTC)
-	net := int64(41)
 	oldParent, newParent := int64(7), int64(8)
-	binID := int64(31)
 	ack := t2
 
 	bodies := map[string]any{
-		"BinUOPDelta": protocol.BinUOPDelta{
-			Station: "stn-0e0e0e0e0e0e0e0e", BinID: 31, PayloadCode: "SYN-PART-A", Delta: -3,
-			Reason: "consume_tick", SequenceID: 12, Epoch: 4, WindowStart: t0, WindowEnd: t1, Net: &net,
-		},
 		"EdgeRegistered": protocol.EdgeRegistered{
 			StationID: "stn-0e0e0e0e0e0e0e0e", Message: "registered", EphemeralTopic: "syn.ephemeral",
 		},
@@ -82,11 +77,6 @@ func main() {
 			FaultRef: &protocol.TermRef{Node: "SYN-DST", Payload: "SYN-PART-A", Peer: 5, VendorCode: 52,
 				VendorDesc: "obstacle", Detail: "synthetic"},
 			Version: 13,
-		},
-		"LinesideLevelReport": protocol.LinesideLevelReport{
-			Station: "stn-0e0e0e0e0e0e0e0e", ReportedAt: t0,
-			Entries: []protocol.LinesideLevelEntry{{CoreNodeName: "SYN-LINE", PayloadCode: "SYN-PART-A",
-				BinCount: 40, BinUOP: 5, BucketQty: 2, BinID: &binID, BinEpoch: 4, FlushedSeq: 12}},
 		},
 		"NodeStructureChanged": protocol.NodeStructureChanged{
 			NodeID: 6, NodeName: "SYN-GROUP", OldParentID: &oldParent, NewParentID: &newParent, Action: "reparented",

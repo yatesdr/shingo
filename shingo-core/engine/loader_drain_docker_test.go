@@ -237,31 +237,40 @@ func TestDrain_SendBackLeftoverCartReachesAWindow(t *testing.T) {
 }
 
 // TestDrain_AndAFullAskNeverShareAWindow: the drain takes the one free window
-// first; its move is acquired before DrainLoader returns, under the loader's
-// lock, and holds its claim, so the full ask the next release makes finds every
-// window taken and waits, as it does when the windows are full. Once the
-// drained cart has landed and is cleared off, the full ask takes the window
-// (the full ask first is dispatch's TestDrain_AFullAskFirstKeepsTheWindow).
+// first, under the loader's lock, and its move holds the window from its issue
+// (freeWindows), so the full ask the next release makes finds every window
+// taken and waits, as it does when the windows are full. Once the drained cart
+// has landed and is cleared off, the full ask takes the window (the full ask
+// first is dispatch's TestDrain_AFullAskFirstKeepsTheWindow).
 //
-// MUTATION: drop windowMove's acquire, and the full ask is born for the window
-// the drained cart is to go to. A test that asks in sequence cannot see the
-// acquire moved after the unlock.
+// MUTATION: drop windowMove's acquire, and the drain's move stays pending,
+// never dispatched. A test that asks in sequence cannot see the acquire moved
+// after the unlock.
 func TestDrain_AndAFullAskNeverShareAWindow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	storage, _, part := testdb.SetupTestData(t, db)
-	r := newDrainRig(t, db, "DRW", 1, 1, protocol.CarrierLeftover)
-	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: r.loader, PayloadCode: part.Code}), "the part it serves")
+	// The engine starts before the unloader exists, so its startup sweep
+	// (sweepWindowPulls) reads no draining unloader and starts no drain: the
+	// one drain of this unloader is the call below, however late a sweep's
+	// goroutine would have run.
 	sim := simulator.New()
 	eng := newTestEngine(t, db, sim)
-	time.Sleep(300 * time.Millisecond) // the startup sweep finds no cart
+	r := newDrainRig(t, db, "DRW", 1, 1, protocol.CarrierLeftover)
+	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: r.loader, PayloadCode: part.Code}), "the part it serves")
 	cart := r.leftover(t, r.slots[0].ID)
 
 	n, err := eng.dispatcher.DrainLoader(r.loader)
 	testutil.MustNoErr(t, err, "the drain")
 	moves := drainMoves(t, db)
-	if n != 1 || len(moves) != 1 {
-		t.Fatalf("the drain made %d move(s), want 1", len(moves))
+	switch {
+	case n == 0 && len(moves) == 1:
+		t.Fatalf("DrainLoader made no move and one core-dr- order exists: another drain of the unloader took the cart "+
+			"first, so this test no longer sees DrainLoader's own acquire. Nothing may drain it before this call: "+
+			"start the engine before newDrainRig makes the unloader (order %d)", moves[0].ID)
+	case n != 1 || len(moves) != 1:
+		t.Fatalf("DrainLoader made %d move(s) and %d core-dr- order(s) exist, want 1 and 1: the rig's one window "+
+			"must be free and its source must hold the one leftover cart", n, len(moves))
 	}
 	m := moves[0]
 	fullAsk := func() dispatch.ReplenishResult {
@@ -284,7 +293,7 @@ func TestDrain_AndAFullAskNeverShareAWindow(t *testing.T) {
 	if _, held := res.Parts[0].HeldBy[r.windows[0].Name]; !held {
 		t.Errorf("the full ask's outcome %+v does not name the taken window", res.Parts[0])
 	}
-	live, err := db.CountActiveOrdersByDeliveryNode(r.windows[0].Name)
+	live, err := db.CountActiveOrdersByDeliveryNodeExcluding(r.windows[0].Name, 0)
 	testutil.MustNoErr(t, err, "orders to the window")
 	if live != 1 {
 		t.Errorf("%d live orders deliver to the one window, want 1 (the drain's)", live)

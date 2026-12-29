@@ -8,10 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"shingo/protocol"
 	"shingoedge/config"
 	"shingoedge/release"
-	"shingoedge/store/processes"
 )
 
 // sim_changeover.go: the sim operator runs a scheduled changeover
@@ -192,58 +190,37 @@ func (op *simOperator) leave(r *changeoverRun, why string) {
 	op.e.logFn("[sim] operator leaves the changeover of %s to %s: %s", r.cfg.Process, r.cfg.ToStyle, why)
 }
 
-// changingOver reports whether the node has a task in its process's active
-// changeover that changes it (any situation but "unchanged"). The cart such a
-// release lifts goes back with its parts: release gate G9 refuses a pull to
-// the bench there, so the operator's floor pull does not apply.
-func (op *simOperator) changingOver(node *processes.Node) bool {
-	co, err := op.e.db.GetActiveProcessChangeover(node.ProcessID)
-	if err != nil || co == nil {
-		return false
+// changeoverRelease is the changeover RELEASE the node's tile draws and what
+// it offers, read from the view's own offers (StationService.NodeReleaseOffers,
+// decided against the tile's claim, service.OfferClaim) as the station screen
+// reads them (operator-modal.js
+// changeoverReleasePurpose): the first purpose a leg is parked at that the
+// view offers a changeover RELEASE of. ok is false where the tile shows its
+// ordinary RELEASE, or the offers cannot be read (the sweep looks again).
+// PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides
+func (op *simOperator) changeoverRelease(nodeID int64) (purpose release.Purpose, offer release.Offer, ok bool) {
+	purposes, _, err := op.e.stationService.NodeReleaseOffers(nodeID)
+	if err != nil {
+		op.e.debugFn("[sim] operator: node %d's release offers unread: %v", nodeID, err)
+		return "", release.Offer{}, false
 	}
-	task, err := op.e.db.GetChangeoverNodeTaskByNode(co.ID, node.ID)
-	return err == nil && task != nil && task.Situation != "unchanged"
+	for _, p := range purposes {
+		if p.Ready && p.Offer != nil {
+			return release.Purpose(p.Purpose), *p.Offer, true
+		}
+	}
+	return "", release.Offer{}, false
 }
 
-// changeoverReleasePurpose is the changeover decision the node's tile RELEASE
-// makes, as the station screen decides it (operator-modal.js
-// changeoverReleasePurpose): with a changeover task at the node that is not
-// "unchanged", the first purpose in the order a cell owes them, other than
-// swap, at which a live leg at the node is parked at a station wait. "" when the
-// tile shows the ordinary RELEASE.
-func (op *simOperator) changeoverReleasePurpose(node *processes.Node) release.Purpose {
-	co, err := op.e.db.GetActiveProcessChangeover(node.ProcessID)
-	if err != nil || co == nil {
-		return ""
-	}
-	task, err := op.e.db.GetChangeoverNodeTaskByNode(co.ID, node.ID)
-	if err != nil || task == nil || task.Situation == "unchanged" {
-		return ""
-	}
-	legs, err := op.e.db.ListActiveOrdersByProcessNode(node.ID)
+// releaseOffer is what one of the node's other releases offers, by the key the
+// station's button carries ("pair", or an order's ID), read as
+// changeoverRelease reads it. ok is false where it cannot be read.
+func (op *simOperator) releaseOffer(nodeID int64, key string) (release.Offer, bool) {
+	_, offers, err := op.e.stationService.NodeReleaseOffers(nodeID)
 	if err != nil {
-		return ""
+		op.e.debugFn("[sim] operator: node %d's release offers unread: %v", nodeID, err)
+		return release.Offer{}, false
 	}
-	ready := map[release.Purpose]bool{}
-	for i := range legs {
-		o := &legs[i]
-		if protocol.IsTerminal(o.Status) || o.ReleaseFacts == "" {
-			continue
-		}
-		facts, err := release.DecodeFacts(o.ReleaseFacts)
-		if err != nil || len(facts.Purposes) == 0 {
-			continue
-		}
-		intent, _ := release.DecodeIntent(o.ReleaseIntent)
-		pt := release.PointOf(o.Status, o.StationWait, o.WaitKind, intent, facts.Purposes)
-		if pt.HasWait && pt.AtWait && !pt.CoreHeld {
-			ready[pt.Purpose] = true
-		}
-	}
-	for _, p := range release.PurposeOrder() {
-		if p != release.PurposeSwap && ready[p] {
-			return p
-		}
-	}
-	return ""
+	offer, ok := offers[key]
+	return offer, ok
 }

@@ -82,8 +82,24 @@ func RepairConfirmedOrderCompletion(db *sql.DB, orderID int64, places []RepairPl
 	}
 	// The arrival writers' placement (helpers.PlaceBinTx), a handoff scoped to
 	// orderID's own claim that keeps the destination slot's claim
-	// (BinPlacement.ReleaseDestinationSlot says why). The scope:
+	// (BinPlacement.ReleaseDestinationSlot says why), every cart's stations
+	// locked first, after the order row. The scope:
 	// PIN: TestRepair_ScopesItsUnclaimAndCouplesTheReservation
+	intents := make([]helpers.MoveIntent, len(places))
+	for i, p := range places {
+		intents[i] = helpers.MoveIntent{BinID: p.BinID, To: p.ToNodeID}
+	}
+	moves, err := helpers.LockMovesTx(tx, intents...)
+	if err != nil {
+		return err
+	}
+	ids := make([]int64, len(places))
+	for i, p := range places {
+		ids[i] = p.BinID
+	}
+	if err := moves.PinTx(tx, ids...); err != nil {
+		return err
+	}
 	for _, p := range places {
 		placed, err := helpers.PlaceBinTx(tx, helpers.BinPlacement{
 			BinID:                  p.BinID,
@@ -93,6 +109,8 @@ func RepairConfirmedOrderCompletion(db *sql.DB, orderID int64, places []RepairPl
 			ReleaseDestinationSlot: false,
 			Staged:                 p.Staged,
 			ExpiresAt:              p.ExpiresAt,
+			Source:                 helpers.PlacedByCompletionRepair,
+			Moves:                  moves,
 		})
 		if err != nil {
 			return err

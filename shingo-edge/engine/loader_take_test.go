@@ -337,6 +337,34 @@ func TestLoaderTake_CorePickingAnotherEdgeAndBackReusesTheScreen(t *testing.T) {
 	}
 }
 
+// TestLoaderTake_AScreenItMakesAsksBehindItsClaimsReport: the windows a send
+// puts on a screen it makes are positions, claims at Core, so their seats ask
+// Core's seat repair behind the process's claims report, which the take
+// publishes itself (publishAwaited, no spec-change doorbell following it): the
+// outbox holds the report, then one ask per window.
+func TestLoaderTake_AScreenItMakesAsksBehindItsClaimsReport(t *testing.T) {
+	t.Parallel()
+	eng, db, _ := takeEngine(t)
+	eng.setAskKinds([]string{protocol.AskSeatRepair})
+	eng.SetPlantClaimsFunc(func(processID int64) { reportClaims(t, eng, processID) })
+	mustSetLoaders(t, eng, picked(keyed(sharedLoader("TK-W1", "TK-W2"), "loader:TK", "TK Loader"), takeSelf, "THIS EDGE"))
+	if got := screensOf(t, db); len(got) != 1 || !slices.Equal(got[0].positions, []string{"TK-W1", "TK-W2"}) {
+		t.Fatalf("fixture: screens = %+v, want TK Loader's screen made with both windows", got)
+	}
+	msgs, err := db.ListPendingOutbox(100)
+	testutil.MustNoErr(t, err, "list outbox")
+	var order []string
+	for _, m := range msgs {
+		if m.MsgType == protocol.SubjectPlantClaims || m.MsgType == protocol.SubjectEdgeAsk {
+			order = append(order, m.MsgType)
+		}
+	}
+	if want := []string{protocol.SubjectPlantClaims, protocol.SubjectEdgeAsk, protocol.SubjectEdgeAsk}; !slices.Equal(order, want) {
+		t.Errorf("the outbox after the send holds %v, want %v: the windows' seats ask behind the claims "+
+			"report, so Core takes the positions first", order, want)
+	}
+}
+
 func TestLoaderTake_TwoScreensSharingAWindow(t *testing.T) {
 	t.Parallel()
 	// Two loader screens hold one shared loader's windows (W1 on both).

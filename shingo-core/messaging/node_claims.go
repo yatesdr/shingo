@@ -4,11 +4,31 @@ import (
 	"fmt"
 	"log"
 	"strings"
+
+	"shingocore/store/plantclaims"
 )
 
-// What Core says of a node two stations claim: it refuses and arbitrates
-// nothing, and marks the node on the other stations' node lists and flags it
-// on the Edges page.
+// What Core says of a node two stations name. A report naming a node another
+// station holds is refused there (plantclaims.ReplaceProcessFromStation): the
+// node is marked on the refused station's node list with its holder
+// (protocol.NodeInfo.RefusedHolder) and flagged on its Edges-page row. A node
+// two stations held before that rule keeps both, marked on the other
+// stations' node lists (protocol.NodeInfo.ClaimedBy) and flagged on the Edges
+// page.
+
+// refusedNodes logs each node a station's report was refused at, naming its
+// holders, and returns the nodes, for the report's row.
+func refusedNodes(process, station string, refused []plantclaims.Refusal) []string {
+	out := make([]string, 0, len(refused))
+	for _, r := range refused {
+		out = append(out, r.Node)
+		holders := strings.Join(r.Holders, ", ")
+		log.Printf("core_handler: plant.claims %s from %s: node %s refused, held by %s; its claims and position "+
+			"there are not mirrored (one node, one station), and the report is asked for again when %s lets go of it",
+			process, station, r.Node, holders, holders)
+	}
+	return out
+}
 
 // claimedNodesMoved is the change door of a report that moved who claims which
 // node (plantclaims.Replaced): every other station's node list marks those
@@ -36,11 +56,12 @@ func (s *CoreDataService) claimedNodesMoved(publisher, previous string) {
 }
 
 // nodeFlags is a station's Edges-page flag for each physical node it and
-// another station both name, where at least one side is a claim: one line a
-// node, naming it and every station that names it, the same on each of their
-// rows. Read from the claims mirror, so it goes with the next report that no
-// longer names the node and a Core restart does not lose it. A failed read is
-// a flag of its own, never the absence of one.
+// another station both name (a double claim kept from before one node, one
+// station, claims or positions): one line a node, naming it and every station
+// that names it, the same on each of their rows. Read from the claims mirror,
+// so it goes with the next report that no longer names the node and a Core
+// restart does not lose it. A failed read is a flag of its own, never the
+// absence of one.
 func (s *CoreDataService) nodeFlags(station string) []string {
 	shared, err := s.db.SharedClaimedNodes(station)
 	if err != nil {
@@ -51,6 +72,34 @@ func (s *CoreDataService) nodeFlags(station string) []string {
 	for _, n := range shared {
 		last := len(n.Stations) - 1
 		out = append(out, fmt.Sprintf("node %s claimed by %s and %s", n.Node, strings.Join(n.Stations[:last], ", "), n.Stations[last]))
+	}
+	return out
+}
+
+// refusalFlags is a station's Edges-page flag for each node Core refused its
+// report at that another station still holds: one line a node, naming the
+// holders as a person reads them (display name, else uid; the registry is read
+// only when there is a refusal). Read from the report rows, so it goes when
+// the holder lets go (the station reports again and is mirrored) and a Core
+// restart does not lose it. A failed read is a flag of its own, never the
+// absence of one; an unread registry names the holders by uid.
+// PIN: TestEdgeFeedFlags_ANodeTwoStationsName
+func (s *CoreDataService) refusalFlags(station string) []string {
+	refused, err := s.db.RefusedPlantClaimNodes(station)
+	if err != nil {
+		log.Printf("core_feeds: nodes refused to %s: %v", station, err)
+		return []string{"plant claims: could not read which nodes Core refused this station"}
+	}
+	if len(refused) == 0 {
+		return nil
+	}
+	edges, err := s.db.ListEdges()
+	if err != nil {
+		log.Printf("core_feeds: name the holders of nodes refused to %s: %v", station, err)
+	}
+	out := make([]string, 0, len(refused))
+	for node, holders := range claimantNames(refused, edges) {
+		out = append(out, fmt.Sprintf("node %s refused: held by %s; a node is one station's", node, strings.Join(holders, ", ")))
 	}
 	return out
 }

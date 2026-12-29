@@ -96,7 +96,7 @@ func TestProduceFinalize_LandsAndFlagsACarrierThePartMayNotTravelIn(t *testing.T
 	svc := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-WRONG", f.foreignID)
 
-	if err := svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil); err != nil {
+	if err := svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil, nil); err != nil {
 		t.Fatalf("produce finalize refused a carrier the payload does not declare: %v\n"+
 			"The parts are already in the bin by the time a cell reports a finalize. "+
 			"Refusing records that something which happened did not, and leaves the "+
@@ -126,7 +126,7 @@ func TestProduceFinalize_TheFlagKeepsItsFirstStamp(t *testing.T) {
 	svc := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-RESTAMP", f.foreignID)
 
-	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil), "first finalize")
+	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil, nil), "first finalize")
 	first := f.flaggedAt(t, binID)
 	if first == nil {
 		t.Fatal("first finalize did not flag")
@@ -135,7 +135,7 @@ func TestProduceFinalize_TheFlagKeepsItsFirstStamp(t *testing.T) {
 	other := &payloads.Payload{Code: "BTW-PART-2", UOPCapacity: 100}
 	testutil.MustNoErr(t, payloads.Create(f.db.DB, other), "create second payload")
 	testutil.MustNoErr(t, f.db.SetPayloadBinTypes(other.ID, []int64{f.fitsID}), "declare second payload bin types")
-	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, other.Code, nil, "", nil), "second finalize")
+	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, other.Code, nil, "", nil, nil), "second finalize")
 	second := f.flaggedAt(t, binID)
 	if second == nil {
 		t.Fatal("the second finalize cleared the flag — the carrier is still wrong")
@@ -155,7 +155,7 @@ func TestProduceFinalize_AcceptsADeclaredCarrier(t *testing.T) {
 	svc := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-RIGHT", f.fitsID)
 
-	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil), "produce finalize refused the carrier the payload declares")
+	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil, nil), "produce finalize refused the carrier the payload declares")
 	b, err := f.db.GetBin(binID)
 	testutil.MustNoErr(t, err, "re-read bin")
 	if b.PayloadCode != f.payload || !b.ManifestConfirmed {
@@ -181,7 +181,7 @@ func TestProduceFinalize_UndescribedPayloadConstrainsNothing(t *testing.T) {
 
 	svc := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-ANY", f.foreignID)
-	if err := svc.RecordProducedBinFromTemplate(binID, undescribed.Code, nil, "", nil); err != nil {
+	if err := svc.RecordProducedBinFromTemplate(binID, undescribed.Code, nil, "", nil, nil); err != nil {
 		t.Fatalf("a payload with no payload_bin_types rows refused a carrier: %v\n"+
 			"Coverage is a gap in the data, not a licence to refuse.", err)
 	}
@@ -237,7 +237,7 @@ func TestOperatorLoadPayload_ADeclaredCarrierClearsAStandingFlag(t *testing.T) {
 	manifest := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-HEALED", f.foreignID)
 
-	testutil.MustNoErr(t, manifest.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil), "seed finalize")
+	testutil.MustNoErr(t, manifest.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil, nil), "seed finalize")
 	if f.flaggedAt(t, binID) == nil {
 		t.Fatal("seed finalize did not flag")
 	}
@@ -265,7 +265,7 @@ func TestClearForReuse_ClearsTheFinding(t *testing.T) {
 	svc := service.NewBinManifestService(f.db, service.EpochAnnounce{})
 	binID := f.bin(t, "BTW-CLEARED", f.foreignID)
 
-	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil), "seed finalize")
+	testutil.MustNoErr(t, svc.RecordProducedBinFromTemplate(binID, f.payload, nil, "", nil, nil), "seed finalize")
 	if f.flaggedAt(t, binID) == nil {
 		t.Fatal("seed finalize did not flag")
 	}
@@ -294,7 +294,7 @@ func TestPayloadBinTypes_EditingTheRuleRecomputesEveryCarrier(t *testing.T) {
 	wrong := f.bin(t, "BTW-RULE-WRONG", f.foreignID)
 	right := f.bin(t, "BTW-RULE-RIGHT", f.fitsID)
 	for _, id := range []int64{wrong, right} {
-		if err := svc.RecordProducedBinFromTemplate(id, f.payload, nil, "", nil); err != nil {
+		if err := svc.RecordProducedBinFromTemplate(id, f.payload, nil, "", nil, nil); err != nil {
 			t.Fatalf("seed finalize bin %d: %v", id, err)
 		}
 	}

@@ -47,33 +47,6 @@ func TestProduceHoldSweep_BootDropsAStandingPileAndTheNextBindTakesOne(t *testin
 	}
 }
 
-// TestProduceHoldSweep_ClosesANoBinEpisodeOnABoundSeat — strokes logged on an
-// unbound seat with nothing coming stay open through a scan; a bin binds and,
-// with no tick after it, the next scan sends the episode as one no_bin row of
-// 5. The bin's first tick then counts +1 and sends nothing more.
-func TestProduceHoldSweep_ClosesANoBinEpisodeOnABoundSeat(t *testing.T) {
-	t.Parallel()
-	eng, sink, sm, processID, nodeID, styleID, _ := sweepSeat(t, 0)
-	charSPTick(eng, processID, styleID, 2)
-	charSPTick(eng, processID, styleID, 3)
-	sm.tick(time.Now())
-	assertDrops(t, eng.db)
-
-	bin := int64(7602)
-	testutil.MustNoErr(t, eng.db.SetProcessNodeActiveBinID(nodeID, &bin), "the next bin binds")
-	sm.tick(time.Now())
-	noBin := protocol.HoldDropped{Reason: protocol.HoldDropNoBin, Qty: 5, PayloadCode: "WIDGET-A",
-		Node: "PRODUCE-NODE", CalledBy: "edge:sweep"}
-	assertDrops(t, eng.db, noBin)
-
-	charSPTick(eng, processID, styleID, 1)
-	assertSeat(t, eng, nodeID, 1, 0, "")
-	if len(sink.binCalls) != 1 || emitted(t, sink) != 1 {
-		t.Errorf("deltas = %+v, want one produce_tick of 1", sink.binCalls)
-	}
-	assertDrops(t, eng.db, noBin)
-}
-
 // TestProduceHoldSweep_TheScanDropsAStandingPile — the same drop from the 60 s
 // scan (strandedMonitor.tick), before its consume-only skip.
 func TestProduceHoldSweep_TheScanDropsAStandingPile(t *testing.T) {

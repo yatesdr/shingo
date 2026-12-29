@@ -12,14 +12,14 @@ import (
 )
 
 // appendGateTail's failure rollback gives back only what this call took, per
-// lane: AcquireOccupancy reports whether this call inserted, and the rollback
-// releases that row (ReleaseOccupancyForLane). A plan-shape guard cannot tell
-// a dweller from an inbound order: bindDwellTail binds the tail into the plan
-// before the append (crash ordering), destroying the shape.
+// lane (AcquireOccupancy's take report, ReleaseOccupancyForLane). A plan-shape
+// guard cannot tell a dweller from an inbound order: bindDwellTail binds the
+// tail before the append. The refusal is the fleet's answer (errFleetRefused);
+// a call with no clear answer keeps its books (settle_docker_test.go).
 //
 // MUTATION: release order-wide (ReleaseLaneOccupancy) in place of the per-lane
 // release; both tests' first arms fail.
-// MUTATION: release on every failure (`!IsAppendLanded(err)`, no take
+// MUTATION: release on every failure (`!appendMayHaveLanded(err)`, no take
 // report); the dweller test's source-lane assertion fails.
 
 // TestAppendRollback_DwellerKeepsItsSourceLaneRow: the robot is inside the dug
@@ -65,7 +65,7 @@ func TestAppendRollback_DwellerKeepsItsSourceLaneRow(t *testing.T) {
 	// The fleet refuses the tail: the dwell's release chooses a sibling-lane
 	// slot, binds the tail into the plan, takes the sibling lane's row, and
 	// the append fails while the robot still stands in the dug lane.
-	backend.SetFail(true)
+	backend.SetReleaseError(errFleetRefused)
 	d.EvaluateWaitLaneForStagedOrder(legs[0].ID)
 
 	// The robot never got its tail, so it still stands in the dug lane holding
@@ -89,10 +89,13 @@ func TestAppendRollback_DwellerKeepsItsSourceLaneRow(t *testing.T) {
 	}
 
 	// And the retry is live: the fleet comes back, the next firing re-asks, and
-	// the leg releases.
-	backend.SetFail(false)
-	released := releaseDwell(t, d, db, legs[0])
-	if released.DeliveryNode == "" {
+	// the leg releases. The destination is bound already, so only the row
+	// moving past its wait says it did.
+	backend.SetReleaseError(nil)
+	d.EvaluateWaitLaneForStagedOrder(legs[0].ID)
+	released, err := db.GetOrder(legs[0].ID)
+	testutil.MustNoErr(t, err, "reload the leg after the retry")
+	if IsGateStaged(released) {
 		t.Fatalf("the dwelling leg never released after the fleet recovered (cause %q). A rollback "+
 			"that leaves the leg releasable is the whole point; one that strands it is just a "+
 			"different corridor held", released.QueueCause)
@@ -153,7 +156,7 @@ func TestAppendRollback_InboundFailureReleasesOnlyTheTakenLane(t *testing.T) {
 	// rollback fires with took=true.
 	_, termErr := db.TerminalizeOrder(deeper.ID, protocol.StatusCancelled, "test: contention cleared")
 	testutil.MustNoErr(t, termErr, "clear the deeper store")
-	backend.SetFail(true)
+	backend.SetReleaseError(errFleetRefused)
 	d.EvaluateLaneReleases(wall.ID)
 
 	// The row this append took is gone: the robot is still at the mark, outside
@@ -174,7 +177,7 @@ func TestAppendRollback_InboundFailureReleasesOnlyTheTakenLane(t *testing.T) {
 	}
 
 	// And the retry is live.
-	backend.SetFail(false)
+	backend.SetReleaseError(nil)
 	d.EvaluateLaneReleases(wall.ID)
 	fresh, err := db.GetOrder(leg.ID)
 	testutil.MustNoErr(t, err, "reload after recovery")

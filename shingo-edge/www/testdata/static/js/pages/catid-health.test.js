@@ -39,10 +39,6 @@ check('the count is red plus amber, toned by the worst, and opens Settings', () 
 });
 
 check('an item carries its verbs', () => {
-    const held = H.itemHTML(3, { kind: 'held', severity: 'info', headline: '5 held on CATID 1007', data: { hold_id: 11 } });
-    assert.ok(held.indexOf('pd-ch-info') > 0, held);
-    assert.ok(held.indexOf('data-act="ch-charge" data-hold="11"') > 0, 'Charge on the hold');
-    assert.ok(held.indexOf('data-act="ch-writeoff" data-hold="11"') > 0, 'Write off on the hold');
     const unmapped = H.itemHTML(3, { kind: 'unmapped_catid', severity: 'amber', headline: 'CATID 1003 maps to no style',
         data: { catid: '1003', suggestion: { style_id: 4, style_name: 'STYLE-B' },
             styles: [{ id: 4, name: 'STYLE-B' }, { id: 5, name: '<C>' }] } });

@@ -172,6 +172,26 @@
       "can_skip": false,
       "swap_ready": false,
       "releases_as_pair": false,
+      "release_offers": {
+        "1": {
+          "header": "",
+          "pull": false,
+          "count": false,
+          "buttons": [
+            "release"
+          ],
+          "asks": false
+        },
+        "pair": {
+          "header": "",
+          "pull": false,
+          "count": false,
+          "buttons": [
+            "release"
+          ],
+          "asks": false
+        }
+      },
       "orders": [
         {
           "id": 1,

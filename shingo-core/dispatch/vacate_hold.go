@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -18,8 +17,9 @@ import (
 // vacated-slot drop (plan/vacated.go) is admitted on a promise the fleet does
 // not keep, so the release is taken: its manifest sync written, the drop's
 // stamp held (Vacate.HeldAt), the wait Core's (coreOwnsWait, told as kind
-// "vacate"); Core appends the segment (appendSegmentAndAdvance, ClaimAppend's
-// CAS) once the bin is lifted off, read from the lift itself (bins.LeftSince):
+// "vacate"); Core appends the segment (appendSegmentAndAdvance: one append per
+// order and wait, then ClaimAppend's CAS) once the bin is lifted off, read from
+// the lift itself (bins.LeftSince):
 //
 //	bins.last_lift_at > stamp.stamped_at  AND  bins.node_id <> the stamp's node
 //
@@ -166,9 +166,10 @@ func (d *Dispatcher) siblingHolds(order *orders.Order, steps, seg, stored []reso
 // sync (the station's count is declared now, whatever the robot does next),
 // then the marks (markHeld). It is TAKEN ONCE with every mark that applies: a
 // leg owed both a vacate hold and a table turn is held for both and goes only
-// when both are satisfied.
-func (d *Dispatcher) holdRelease(env *protocol.Envelope, order *orders.Order, p *protocol.OrderRelease,
+// when both are satisfied. It runs under the station release's claim.
+func (d *Dispatcher) holdRelease(env *protocol.Envelope, claim *waitClaim, p *protocol.OrderRelease,
 	steps []resolvedStep, holds []heldDrop, turn bool) {
+	order := claim.order
 	if err := d.syncManifestForRelease(env, order, p); err != nil {
 		return
 	}
@@ -187,10 +188,10 @@ func (d *Dispatcher) holdRelease(env *protocol.Envelope, order *orders.Order, p 
 		// never held does.
 		segment, moreWaits, blockOffset := splitSegment(steps, order.WaitIndex)
 		d.patchRedirectSegments(segment, order, moreWaits)
-		d.dispatchFleetRelease(env, order, segment, moreWaits, blockOffset)
+		d.dispatchFleetRelease(env, claim, segment, moreWaits, blockOffset)
 		return
 	}
-	d.markHeld(env, order, steps, holds, turn)
+	d.markHeld(env, claim, steps, holds, turn)
 }
 
 // markHeld is the half of a take after the count: the held stamps on the
@@ -198,8 +199,10 @@ func (d *Dispatcher) holdRelease(env *protocol.Envelope, order *orders.Order, p 
 // kind the station is told. Then it asks once more, so a lift (or a turn) that
 // landed between the read and the write is not left to the floor. It writes no
 // count, so the append door's turn refusal, which comes after the count was
-// written, holds through it too (dispatchFleetRelease).
-func (d *Dispatcher) markHeld(env *protocol.Envelope, order *orders.Order, steps []resolvedStep, holds []heldDrop, turn bool) {
+// written, holds through it too (dispatchFleetRelease). It asks under the
+// station release's claim, which the re-drivers' own claim would refuse.
+func (d *Dispatcher) markHeld(env *protocol.Envelope, claim *waitClaim, steps []resolvedStep, holds []heldDrop, turn bool) {
+	order := claim.order
 	now := clock.Now().UTC()
 	for _, h := range holds {
 		st := h.st
@@ -213,18 +216,11 @@ func (d *Dispatcher) markHeld(env *protocol.Envelope, order *orders.Order, steps
 	if turn && waitIdx >= 0 {
 		steps[waitIdx].TurnHeldAt = &now
 	}
-	j, err := json.Marshal(steps)
-	if err != nil {
-		log.Printf("dispatch: release hold: order %d: marshal: %v", order.ID, err)
-		d.sendError(env, order.EdgeUUID, "invalid_state", "Core could not record the hold on this order")
-		return
-	}
-	if err := d.db.UpdateOrderStepsJSON(order.ID, string(j)); err != nil {
+	if err := d.storeHeldSteps(order, steps); err != nil {
 		log.Printf("dispatch: release hold: order %d: %v", order.ID, err)
 		d.sendError(env, order.EdgeUUID, "invalid_state", "Core could not record the hold on this order")
 		return
 	}
-	order.StepsJSON = string(j)
 	if len(holds) > 0 {
 		first := holds[0].st
 		label := d.binLabel(first.Bin)
@@ -235,7 +231,7 @@ func (d *Dispatcher) markHeld(env *protocol.Envelope, order *orders.Order, steps
 		if turn {
 			d.markTurnPending()
 		}
-		if d.redriveVacateOrder(order, 0) {
+		if d.redriveVacateClaimed(claim, 0) {
 			return
 		}
 		d.replies.SendStaged(env, order.EdgeUUID,
@@ -248,11 +244,58 @@ func (d *Dispatcher) markHeld(env *protocol.Envelope, order *orders.Order, steps
 	d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseTableTurning,
 		QueueParams{TableNode: node, TableWantDeg: degrees(t.rad)})
 	d.markTurnPending()
-	if appended, _ := d.redriveTurnOrder(order); appended {
+	if appended, _ := d.redriveTurnClaimed(order, claim); appended {
 		return
 	}
 	d.replies.SendStaged(env, order.EdgeUUID,
 		fmt.Sprintf("held by Core until the table at %s is turned", node), nil, WaitKindTurn)
+}
+
+// storeHeldSteps writes a plan whose held marks changed (a held release's
+// vacate stamps, the table turn's mark, the settle mark) and keeps the claim's
+// row matching it. It moves no step's node.
+func (d *Dispatcher) storeHeldSteps(order *orders.Order, steps []resolvedStep) error {
+	j, err := json.Marshal(steps)
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	if err := d.db.UpdateOrderStepsJSON(order.ID, string(j)); err != nil {
+		return err
+	}
+	order.StepsJSON = string(j)
+	return nil
+}
+
+// markSettle takes a station release whose append's outcome is not known
+// (AppendUnknownError), for an Edge that keeps a release Core holds
+// (protocol.OrderRelease.HoldUnsettled): the settle mark on the wait, which
+// makes it Core's (coreOwnsWait), the cause on the row, and the station told
+// the wait is Core's (WaitKindSettle). Its re-driver asks the fleet again
+// (settle_hold.go). It runs under the station release's claim. False: nothing
+// was written, and the caller answers as for an older Edge.
+// PIN: TestSettleHold_AnUnknownOutcomeIsHeldForAnEdgeThatAsks
+func (d *Dispatcher) markSettle(env *protocol.Envelope, claim *waitClaim, err error) bool {
+	order := claim.order
+	steps, ok := decodeSteps(order.StepsJSON)
+	if !ok {
+		return false
+	}
+	idx := waitPosition(steps, order.WaitIndex)
+	if idx < 0 {
+		return false
+	}
+	now := clock.Now().UTC()
+	steps[idx].Settle = &plan.SettleHold{PressedAt: now, AskedAt: now, Station: env.Src.Station, Env: env.ID}
+	if sErr := d.storeHeldSteps(order, steps); sErr != nil {
+		log.Printf("dispatch: release hold (settle): order %d: %v", order.ID, sErr)
+		return false
+	}
+	log.Printf("dispatch: release held (settle): order %d: %v — Core asks the fleet again", order.ID, err)
+	d.db.AppendAudit("order", order.ID, "release_unsettled", "", err.Error(), "system")
+	d.setQueueReason(order, protocol.QueueFleetUnavailable, CauseSegmentUnsettled, QueueParams{})
+	d.replies.SendStaged(env, order.EdgeUUID,
+		"held by Core until the fleet says whether it took the release", nil, WaitKindSettle)
+	return true
 }
 
 // binLabel names a bin for a sentence: its label, else "bin <id>".
@@ -366,8 +409,29 @@ func (d *Dispatcher) redriveVacate(binID, orderID int64) (released, stranded []i
 	return released, stranded
 }
 
-// redriveVacateOrder re-asks one hold. True when it appended the segment.
+// redriveVacateOrder re-asks one hold. True when it appended the segment. A
+// hold's release is Core's, so once the wait reads as Core's it takes the
+// claim (waitClaim) and decides on the row read under it; a station's wait is
+// never claimed here, so no station release is turned away by it.
 func (d *Dispatcher) redriveVacateOrder(o *orders.Order, binID int64) bool {
+	steps, ok := decodeSteps(o.StepsJSON)
+	if !ok || !coreOwnsWait(steps, o.WaitIndex) {
+		return false
+	}
+	if w, _ := waitAt(steps, o.WaitIndex); w.WaitKind == WaitKindLane {
+		return false // the lane evaluator's
+	}
+	claim, err := d.claimWait(o.ID, o.WaitIndex)
+	if err != nil {
+		return false // another releaser holds it; the hold's next event or the floor asks again
+	}
+	defer claim.release()
+	return d.redriveVacateClaimed(claim, binID)
+}
+
+// redriveVacateClaimed is redriveVacateOrder's body, under a claim.
+func (d *Dispatcher) redriveVacateClaimed(claim *waitClaim, binID int64) bool {
+	o := claim.order
 	steps, ok := decodeSteps(o.StepsJSON)
 	if !ok || !coreOwnsWait(steps, o.WaitIndex) {
 		return false
@@ -434,26 +498,7 @@ func (d *Dispatcher) redriveVacateOrder(o *orders.Order, binID int64) bool {
 		d.markTurnPending()
 		return false
 	}
-	segment, moreWaits, blockOffset := splitSegment(steps, o.WaitIndex)
-	if segment == nil {
-		return false
-	}
-	d.patchRedirectSegments(segment, o, moreWaits)
-	if err := d.appendSegmentAndAdvance(o, segment, moreWaits, blockOffset, "vacate release"); err != nil {
-		if !errors.Is(err, ErrAppendNotOwed) {
-			log.Printf("dispatch: vacate release: order %d: %v (still held; the next event or the floor retries)", o.ID, err)
-			// The bin HAS left, so "Waiting for <bin> to leave" is no longer
-			// true. A refusal the fleet answered goes on the row in its words,
-			// under the same code and cause (both are read back as state).
-			if ans := FleetAnswer(err); ans != "" && !IsAppendLanded(err) && o.QueueCode != "" {
-				d.setQueueReason(o, protocol.QueueCode(o.QueueCode), QueueCause(o.QueueCause),
-					QueueParams{FleetReason: ans})
-			}
-		}
-		return IsAppendLanded(err)
-	}
-	d.evaluateLaneWaitAfterAppend(o)
-	return true
+	return d.appendHeldSegment(claim, steps, "vacate release")
 }
 
 // endedMoot reports whether a lifter ended MOOT in the swap death rule's own

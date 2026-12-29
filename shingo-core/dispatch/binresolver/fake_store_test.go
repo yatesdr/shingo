@@ -41,7 +41,7 @@ type fakeStore struct {
 	bins             map[int64][]*bins.Bin   // nodeID -> bins at node
 	props            map[int64]map[string]string
 	binCounts        map[int64]int  // nodeID -> CountBinsByNode value
-	activeByDelivery map[string]int // node name -> CountActiveOrdersByDeliveryNode
+	activeByDelivery map[string]int // node name -> CountActiveOrdersByDeliveryNodeExcluding
 	laneSlots        map[int64][]*nodes.Node
 	laneBinCounts    map[int64]int
 	effPayloads      map[int64][]*payloads.Payload
@@ -193,10 +193,6 @@ func (f *fakeStore) CountBinsByNode(nodeID int64) (int, error) {
 		return c, nil
 	}
 	return len(f.bins[nodeID]), nil
-}
-
-func (f *fakeStore) CountActiveOrdersByDeliveryNode(nodeName string) (int, error) {
-	return f.activeByDelivery[nodeName], nil
 }
 
 // SlotSpokenForByStranger is false: the fake carries no reservations.

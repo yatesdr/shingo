@@ -98,7 +98,7 @@ func (db *DB) ListKanbanWindows(kanbanID int64) ([]KanbanWindow, error) {
 }
 
 // ListKanbanSurplus reads the carts of the named types the surplus arm may move out of
-// a kanban (bins.ListKanbanSurplus): oldest first.
+// a kanban (bins.ListKanbanSurplus): one a robot can lift now first, then oldest first.
 func (db *DB) ListKanbanSurplus(kanbanID int64, codes []string) ([]*bins.Bin, error) {
 	return bins.ListKanbanSurplus(db.DB, kanbanID, codes)
 }

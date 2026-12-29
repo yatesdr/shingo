@@ -1,6 +1,6 @@
 # Bin Loader / Unloader
 
-Verified against: c5e85be2
+Verified against: 3aa05909
 
 This document covers the bin loader and unloader: the forklift-worked staging points where material enters and
 leaves the AMR system. Loaders bring material in (an operator fills empties); unloaders take it out (an operator
@@ -229,6 +229,22 @@ scanner places it again every pass until a home or buffer frees
 (`TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits`). Dispatching onto an occupied home would evict the
 occupant's record, or leave the robot standing at the home holding its bin. No code in dispatch reads
 `bin_loaders.outbound_dest`: fulls leave by order.
+
+**A swap's supply picks knowing where the return lands.** A supply that lifts the incoming part's oldest cart from
+its pinned home leaves a return of another part nowhere to go once the return's own home and every buffer are full,
+and the pair waits for good. So before a swap leg's supply is picked, `returnLiftFrom` asks whether its sibling's
+cart has a free spot; when none does, the supply lifts the oldest cart that stands on a spot the return could take,
+and the return lands on the spot that lift empties (`TestSwapThroughBuffer_ChangeoverTakesTheBufferCart`). The rule is
+the loader's, however the routing names it:
+
+- **By one of its positions:** the loader's members answer (`spotsThatTake`), and the supply is picked from the pool.
+- **By its group:** the group pick answers for itself, with the members that would take the cart
+  (`plan.Planner.NoRoomFor`), and the group's scan is narrowed to them (`GroupResolver.LiftFrom`).
+
+It is asked on every pass, so a pair already waiting moves to a buffer cart that comes free later
+(`TestSwapThroughBuffer_AWaitingPairPicksAgain`). A return with room changes nothing: the supply stays FIFO. A pick it
+moves is recorded once, as `swap_through_buffer` in `recovery_actions`. It is asked of the two orders of a pair; a
+1-Robot Swap, one order that both lifts and returns, is not covered.
 
 **Never 2N.** Placement consults the Core in-flight authority (`CheckDropoffCapacity`, the count restock gates on),
 never a count of its own, and adds no slot claim. Committing the home does not by itself make the order in flight: in

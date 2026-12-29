@@ -169,6 +169,7 @@ func TestCensus_DropoffCapacityGateSites(t *testing.T) {
 	t.Parallel()
 	got := callSites(t, scanCoreSources(t), "CheckDropoffCapacity", "DropoffCapacity", "DropoffCapacityForType", "CheckDropoffCapacityForType",
 		"CheckDropoffCapacityOver", "DropoffCapacityOver", "dropoffCapacityForTypeOver",
+		"DropOccupancy",
 		"CountInFlightOrdersByDeliveryNodeExcluding", "CountInFlightByDeliveryNode",
 		"CountInFlightByDeliveryNodeExcluding", "InFlightForDropoffSQL")
 	sameSites(t, "the dropoff-capacity gate's callers", got, map[string]string{
@@ -197,6 +198,8 @@ func TestCensus_DropoffCapacityGateSites(t *testing.T) {
 		"fulfillment/scanner.go:fulfill":                              "the scanner's re-run before every dispatch (a pass's order, or AcquireOne's)",
 		"fulfillment/scanner.go:overflowsWhileParked":                 "a parked push's group's overflow: whether it has room before the reserve is asked (R.39); its answer moves as the gate's does",
 		"store/orders.go:CountInFlightOrdersByDeliveryNodeExcluding":  "the store wrapper",
+		"store/nodes/nodes.go:DropOccupancy":                          "the gate's one answer for a physical node: no bin on it and no order holding a claimed bin on its way",
+		"service/bin_service.go:refuseOccupied":                       "a person's doors (create, the hand move, recovery): the gate's answer, so a person cannot fill a drop a delivery is heading to",
 		"store/orders/orders.go:CountInFlightByDeliveryNode":          "the count",
 		"store/orders/orders.go:CountInFlightByDeliveryNodeExcluding": "the count, excluding the asker",
 		"store/orders/orders.go:ListInFlightByDeliveryNodes":          "the bins row's inbound orders: the same set as rows, read only (it gates nothing; its answer is the row's inbound and moves exactly when the gate's count does)",
@@ -275,10 +278,10 @@ func TestCensus_TheBlockRecordIsWrittenWhereBlocksAreSent(t *testing.T) {
 	sameSites(t, "the callers of the block record's writers",
 		callSites(t, callers, "FleetYesTx", "FleetYes", "ClaimAppend"),
 		map[string]string{
-			"dispatch/complex_release.go:appendSegment": "the one fleet append, with the segment it sends",
-			"dispatch/lifecycle.go:Dispatch":            "the fleet's yes, with the blocks the create sent (handoverToFleet's)",
-			"store/orders.go:ClaimAppend":               "the store delegate",
-			"store/orders.go:FleetYes":                  "the yes on a transaction of its own",
+			"dispatch/complex_release.go:appendSegmentAndAdvance": "the one fleet append, with the segment it sends",
+			"dispatch/lifecycle.go:Dispatch":                      "the fleet's yes, with the blocks the create sent (handoverToFleet's)",
+			"store/orders.go:ClaimAppend":                         "the store delegate",
+			"store/orders.go:FleetYes":                            "the yes on a transaction of its own",
 		}, "The block record is written from the blocks the fleet is handed, at the create and the append.")
 }
 
@@ -296,9 +299,9 @@ func TestCensus_EveryFleetAppendIsTheClaimedAppend(t *testing.T) {
 		}
 	}
 	sameSites(t, "the fleet ReleaseOrder callers", callSites(t, appenders, "ReleaseOrder"), map[string]string{
-		"dispatch/complex_release.go:appendSegment":       "the claimed append: its blocks are recorded by ClaimAppend",
-		"dispatch/complex_dispatch.go:afterComplexCreate": "the no-wait complex create's mark-complete: no blocks",
-		"engine/maintenance.go:ReleaseMaintenance":        "the call's release completes the hold order: the blocks were the create's, so the mark hands none",
+		"dispatch/complex_release.go:appendSegmentAndAdvance": "the claimed append: its blocks are recorded by ClaimAppend",
+		"dispatch/complex_dispatch.go:afterComplexCreate":     "the no-wait complex create's mark-complete: no blocks",
+		"engine/maintenance.go:ReleaseMaintenance":            "the call's release completes the hold order: the blocks were the create's, so the mark hands none",
 	}, "A new caller of a fleet's ReleaseOrder hands the fleet blocks no record names. "+
 		"Route it through appendSegmentAndAdvance.")
 }
@@ -318,10 +321,11 @@ func TestCensus_OneBlockBuilder(t *testing.T) {
 		"dispatch/carrier_keys_blocks.go:orderBlocks": "the one builder: each step's carrier key named, then the blocks built",
 	}, "stepsToBlocks is called by the one builder only. Build an order's blocks with d.orderBlocks.")
 	sameSites(t, "the callers of the block builder", callSites(t, sources, "orderBlocks"), map[string]string{
-		"dispatch/dispatcher.go:dispatchToFleetCore":         "the sealed create: a plain order's whole plan, one fleet call",
-		"dispatch/lane_gate_dispatch.go:buildUnsealedCreate": "the unsealed create: the pre-wait run of a gated, a turned or a home clear trade's plan",
-		"dispatch/complex_dispatch.go:buildComplexCommit":    "the ungated complex create: the plan up to its first wait",
-		"dispatch/complex_release.go:appendSegment":          "the append: every release's segment, through the claimed append",
+		"dispatch/dispatcher.go:dispatchToFleetCore":          "the sealed create: a plain order's whole plan, one fleet call",
+		"dispatch/lane_gate_dispatch.go:buildUnsealedCreate":  "the unsealed create: the pre-wait run of a gated, a turned or a home clear trade's plan",
+		"dispatch/complex_dispatch.go:buildComplexCommit":     "the ungated complex create: the plan up to its first wait",
+		"dispatch/complex_release.go:appendSegmentAndAdvance": "the append: every release's segment, through the claimed append",
+		"dispatch/settle.go:owedBlocks":                       "sends nothing: the segment owed at the row's wait, cut as an append would send it, to compare with what the fleet holds",
 	}, "A new site that sends an order's blocks calls d.orderBlocks with its run (createRun at a create, "+
 		"d.appendRun at an append), so a family's keys reach it. Name it here with what it sends.")
 	sameSites(t, "the fleet block literals", blockLiterals(t, sources), map[string]string{
@@ -384,4 +388,39 @@ func blockLiterals(t *testing.T, sources map[string]string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// TestCensus_TheLaneHasOneReleaser pins who takes a group's gate lock
+// (laneGateSerializer) and who calls the lane release functions. Every release
+// of a lane wait goes through the group's pass, ranked with its other waiters
+// (the valve at create runs it: TestValve_ACreateIsRankedWithTheGroupsWaiters),
+// the engineer's release included: it runs the pass and reports its answer
+// (TestHardRelease_AtALaneWaitRunsTheGroupsPass). Any other caller releases
+// unranked, as the own-dig resume and the valve's arms did. The lock's takers
+// are pinned too: a chapter close runs the pass, so a door holding the lock
+// around it takes it under itself (TestOwnDigClose_NoDoorHoldsTheGateLock).
+func TestCensus_TheLaneHasOneReleaser(t *testing.T) {
+	t.Parallel()
+	sources := only(scanCoreSources(t), "dispatch/")
+	sameSites(t, "the gate lock's takers", callSites(t, sources, "lock"), map[string]string{
+		"dispatch/lane_gate_release.go:evaluateGroupReleasesPass": "the pass, under the group's lock",
+		"dispatch/lane_gate_release.go:WithLaneGate": "a group's layout write (engine.WriteGroupLayout), so no pass of the " +
+			"group reads it mid-change; it releases nothing and runs no pass under the lock",
+	}, "A new taker of laneGates.lock is a second door into one group's release. Call the pass "+
+		"(EvaluateGroupReleases) instead, from outside any gate lock.")
+	sameSites(t, "the callers of a lane wait's release",
+		callSites(t, sources, "releaseStoreCandidate", "releaseRetrieveCandidate", "releaseDweller"), map[string]string{
+			"dispatch/lane_gate_release.go:evaluateGroupReleasesPass": "the pass: every waiter of the group, ranked",
+		}, "A lane wait is released by the group's pass. Call EvaluateGroupReleases for the order's group.")
+	sameSites(t, "the callers of the release's inner steps",
+		callSites(t, sources, "releaseAdmittedCandidate", "releaseChosenDrop", "releaseGatedRetrieve",
+			"releaseDwellingDigLeg", "appendGateTail"), map[string]string{
+			"dispatch/lane_gate_release.go:releaseRetrieveCandidate": "a retrieve's release, once admitted",
+			"dispatch/lane_gate_choose.go:releaseStoreCandidate":     "a store's release, at its chosen drop",
+			"dispatch/lane_gate_release.go:releaseAdmittedCandidate": "the retrieve's pickup re-bound, then its tail",
+			"dispatch/lane_gate_release.go:releaseDweller":           "a dwelling dig leg's release",
+			"dispatch/lane_gate_choose.go:releaseChosenDrop":         "the store's tail",
+			"dispatch/lane_gate_release.go:releaseGatedRetrieve":     "the retrieve's tail",
+			"dispatch/dig_dwell.go:releaseDwellingDigLeg":            "the dweller's tail",
+		}, "The steps of a lane release are reached through the release the pass calls, not on their own.")
 }

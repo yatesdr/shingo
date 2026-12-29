@@ -3,6 +3,7 @@ package bins_test
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,21 @@ var rawClaimWriters = []struct {
 		file: "../claim_exchange.go", fn: "func exchangeHeldPickupTx(",
 		mustContain: "WHERE id=$1 AND claimed_by=$2",
 		why:         "The claim exchange's give-up of the mouth bin: bin-AND-owner scoped like ReleaseClaimForBin, with the coupled reservation release beside it in the exchange's one transaction.",
+	},
+	{
+		file: "../claim_exchange.go", fn: "func reaimHeldPickupTx(",
+		mustContain: "WHERE id=$1 AND claimed_by=$2",
+		why:         "The re-aim's give-up of the cart the waiting pull held: bin-AND-owner scoped like ReleaseClaimForBin, with the coupled reservation release (ReleaseByBinForOrder) beside it in the re-aim's one transaction.",
+	},
+	{
+		file: "../orders.go", fn: "func (db *DB) ConfirmReleaseDrop(",
+		mustContain: "WHERE id=$1 AND claimed_by=$2",
+		why:         "The release's leave of the slot the order was bound for: node-AND-owner scoped like ReleaseSlotClaim, with the coupled slot reservation release beside it in the release's one transaction.",
+	},
+	{
+		file: "../orders.go", fn: "func (db *DB) GiveBackReleaseDrop(",
+		mustContain: "WHERE id=$1 AND claimed_by=$2",
+		why:         "The give-back of a release whose tail never reached the fleet: node-AND-owner scoped, the slot's row demoted to paper beside it in one transaction.",
 	},
 	// ── Core: recovery ──────────────────────────────────────────────────
 	{
@@ -128,14 +144,19 @@ var rawClaimCensusKnown = map[string]string{
 // TestRawClaimWritersAreAllAccountedFor walks every non-test Go file in the
 // five modules — not only Core's store/: a claim clear written from a service,
 // an engine or the Edge is the same unwatched second spelling — and fails on a
-// claimed_by=NULL in a file with no row and no reasoned entry. A known entry
-// that no longer matches fails too: a dead allowlist row reads as coverage.
+// claimed_by=NULL in a function with no row, in a file with no reasoned entry.
+// A file with rows is watched function by function (unrowedClaimWriters). A
+// known entry that no longer matches fails too: a dead allowlist row reads as
+// coverage.
+//
+// MUTATION: delete reaimHeldPickupTx's row; the test names the function.
 func TestRawClaimWritersAreAllAccountedFor(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	pinned := map[string]bool{}
+	rowFns := map[string][]string{}
 	for _, w := range rawClaimWriters {
-		pinned[resolveRowFile(t, w.file)] = true
+		f := resolveRowFile(t, w.file)
+		rowFns[f] = append(rowFns[f], w.fn)
 	}
 	used := map[string]bool{}
 	for _, f := range repoGoFiles(t, root) {
@@ -146,11 +167,21 @@ func TestRawClaimWritersAreAllAccountedFor(t *testing.T) {
 		// COMMENT-ONLY MENTIONS DO NOT COUNT. A file whose only occurrence
 		// is inside a comment is narrating a writer, not being one, so strip
 		// comments before matching.
-		if !rawClaimClearRE.MatchString(stripGoComments(string(b))) {
+		src := stripGoComments(string(b))
+		if !rawClaimClearRE.MatchString(src) {
 			continue
 		}
 		rel := repoRel(t, root, f)
-		if pinned[f] || isLegacyMigration(rel) {
+		if isLegacyMigration(rel) {
+			continue
+		}
+		if fns, ok := rowFns[f]; ok {
+			for _, fn := range unrowedClaimWriters(src, fns) {
+				t.Errorf("%s: %s writes claimed_by=NULL and has no row in rawClaimWriters — a "+
+					"file with rows is watched per function, and a writer added beside a pinned "+
+					"one is a second spelling nobody pins. Route it through the coupled release, "+
+					"or add a row", rel, fn)
+			}
 			continue
 		}
 		if _, ok := rawClaimCensusKnown[rel]; ok {
@@ -167,6 +198,28 @@ func TestRawClaimWritersAreAllAccountedFor(t *testing.T) {
 				"delete the entry", rel, why)
 		}
 	}
+}
+
+// unrowedClaimWriters is every top-level function of src (comments stripped)
+// that writes claimed_by=NULL and that no row's fn names, by its declaration's
+// first line; a clear outside any function is named as such.
+func unrowedClaimWriters(src string, rowFns []string) []string {
+	var out []string
+	for i, chunk := range strings.Split(src, "\nfunc ") {
+		if !rawClaimClearRE.MatchString(chunk) {
+			continue
+		}
+		if i == 0 {
+			out = append(out, "a statement outside any function")
+			continue
+		}
+		decl := "func " + chunk
+		if !slices.ContainsFunc(rowFns, func(fn string) bool { return strings.HasPrefix(decl, fn) }) {
+			first, _, _ := strings.Cut(decl, "\n")
+			out = append(out, strings.TrimSuffix(first, " {"))
+		}
+	}
+	return out
 }
 
 // stripGoComments removes // line comments and /* */ block comments from Go

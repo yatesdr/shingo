@@ -14,6 +14,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/internal/testdb"
+	"shingoedge/logship"
 	"shingoedge/orders"
 	ordertestutil "shingoedge/orders/testutil"
 	"shingoedge/service"
@@ -384,6 +385,9 @@ func TestEngine_HooksAreSetAndReadOnTwoGoroutines(t *testing.T) {
 				e.SetKafkaLastPublishFunc(func() (bool, time.Time, bool) { return true, time.Time{}, true })
 			},
 			func(e *Engine) { _, _, _ = e.KafkaLastPublish() }},
+		{"logShipper",
+			func(e *Engine) { e.SetStationLogShipper(logship.New(nil, nil, "edge.test")) },
+			func(e *Engine) { _ = e.StationLogBeat(func(*protocol.LogHead) error { return nil }) }},
 		{"productionTickLagFn",
 			func(e *Engine) { e.SetProductionTickLagFunc(func() (int64, int64, error) { return 0, 0, nil }) },
 			func(e *Engine) {

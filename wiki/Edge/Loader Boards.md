@@ -14,8 +14,8 @@ Each tile reads in three lines:
 3. **The instruction** - what to do, in the words the floor agreed on
 
 A tile's colour is the instruction's urgency: green means arrived and ready,
-red with **NOW** means a stopped line is waiting for that exact cart - the
-first cart in the walk whose send-back bin the press needs lights red, and
+red with **NOW** means a stopped line is waiting for that exact bin - the
+first bin in the walk whose send-back bin the press needs lights red, and
 everything else keeps its own colour.
 
 ## The two-stage unloader
@@ -36,7 +36,7 @@ counting block telling you something (see [[Edge/Changeovers]]).
 ## When a tile refuses
 
 A tile's refusal names its reason in one sentence: the bin type does not
-match the position's, the group is short of nothing, or the cart is held for
+match the position's, the group is short of nothing, or the bin is held for
 its line. A held partial reads its line and how long it has waited - the
 refill calls partials back oldest first.
 

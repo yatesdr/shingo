@@ -1,7 +1,6 @@
 package simulator
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -14,9 +13,7 @@ import (
 
 // TestReleaseOrderNeverIssuedIsAnError: a release for an ID this backend never
 // issued is an error naming it, unlike a settled order's (moot, nil): there is
-// no mission to append to, and Core must not record the append. The error is
-// fleet.ErrOrderEnded: no mission holds anyone, so a caller finding it with
-// errors.Is may carry on (a maintenance release still closes the call).
+// no mission to append to, and Core must not record the append.
 func TestReleaseOrderNeverIssuedIsAnError(t *testing.T) {
 	s := New()
 
@@ -28,9 +25,6 @@ func TestReleaseOrderNeverIssuedIsAnError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "never issued") {
 		t.Fatalf("the error must name what is wrong; got %q", err)
-	}
-	if !errors.Is(err, fleet.ErrOrderEnded) {
-		t.Fatalf("a never-issued mission is an ended one: errors.Is(err, fleet.ErrOrderEnded) = false, err %q", err)
 	}
 }
 
@@ -92,8 +86,51 @@ func TestReleaseOrderRefusesAfterTheBackendForgets(t *testing.T) {
 	testutil.MustNoErr(t, s.ReleaseOrder(res.VendorOrderID, tail, true), "release against a live mission must succeed")
 
 	restarted := New() // the fleet a restarted Core wakes up next to
-	testutil.MustNoErr(t, s.ReleaseOrder(res.VendorOrderID, tail, true), "sanity: the original backend still holds the mission")
+	more := []fleet.OrderBlock{{BlockID: "tail-2", Location: "C", BinTask: "JackUnload", Action: protocol.ActionDropoff}}
+	testutil.MustNoErr(t, s.ReleaseOrder(res.VendorOrderID, more, true), "sanity: the original backend still holds the mission")
 	if err := restarted.ReleaseOrder(res.VendorOrderID, tail, true); err == nil {
 		t.Fatal("a backend that never issued the mission must refuse the append")
+	}
+}
+
+// TestReleaseOrder_ARepeatedBlockIDIsRefused: a release naming a block id the
+// order already holds is refused, and no block of that call is added, as the
+// vendor documents for addBlocks. The repeat is the segment Core already sent
+// (a retry after the fleet took it and Core's write failed), so taking it would
+// send the robot round the same blocks twice.
+func TestReleaseOrder_ARepeatedBlockIDIsRefused(t *testing.T) {
+	s := New()
+	res, err := s.CreateOrder(fleet.CreateOrderRequest{
+		Blocks:   []fleet.OrderBlock{{BlockID: "v-b1", Location: "A", BinTask: "JackLoad", Action: protocol.ActionPickup}},
+		Complete: false,
+	})
+	testutil.MustNoErr(t, err, "CreateOrder")
+	seg := []fleet.OrderBlock{
+		{BlockID: "v-b2", Location: "B", BinTask: "JackUnload", Action: protocol.ActionDropoff},
+		{BlockID: "v-b3", Location: "W", BinTask: "Wait", Action: protocol.ActionWait},
+	}
+	testutil.MustNoErr(t, s.ReleaseOrder(res.VendorOrderID, seg, false), "the first release")
+
+	again := append([]fleet.OrderBlock(nil), seg...)
+	again = append(again, fleet.OrderBlock{BlockID: "v-b4", Location: "C", BinTask: "JackLoad", Action: protocol.ActionPickup})
+	err = s.ReleaseOrder(res.VendorOrderID, again, true)
+	if err == nil {
+		t.Fatal("a release repeating block ids the order holds must be refused")
+	}
+	if ans, ok := fleet.AsHeld(err); !ok || ans.Held != fleet.HeldMismatch || ans.Block != "v-b4" {
+		t.Fatalf("the refusal answers through fleet.CompareHeld, naming the first block that differs; got %v", err)
+	}
+	if err := s.ReleaseOrder(res.VendorOrderID, seg, false); err == nil {
+		t.Fatal("the same segment again must be refused")
+	} else if ans, _ := fleet.AsHeld(err); ans.Held != fleet.HeldAll {
+		t.Fatalf("the same segment again is held as sent; got %v", err)
+	}
+	held, rerr := s.HeldBlocks(res.VendorOrderID)
+	testutil.MustNoErr(t, rerr, "HeldBlocks")
+	if len(held) != 3 || held[2].ID != "v-b3" || held[2].Location != "W" {
+		t.Fatalf("the order's held blocks are read back as sent; got %+v", held)
+	}
+	if got := len(s.BlocksForOrder(res.VendorOrderID)); got != 3 {
+		t.Fatalf("a refused release adds no block of its call; the order holds %d blocks, want 3", got)
 	}
 }

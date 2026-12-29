@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -340,23 +341,20 @@ func activePullWrites(h *relHarness) []string {
 // and the line runs on it from Order A's lift until Order B sets the next bin
 // down. Strokes before the RELEASE are the bin's; what the release records for
 // the outgoing bin is what the release says, three ways; and the strokes in the
-// gap are charged to no bin: they open a no-cart row, for a person to settle,
-// naming the outgoing bin and its count when the release declared one.
+// gap are charged to no bin: each is a no-cart draw row, logged at the
+// position.
 func TestSequentialOneNode_CountsInTheGap(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name     string
-		disp     ReleaseDisposition
-		sent     *int  // OrderRelease.RemainingUOP: the count the release syncs onto the outgoing bin, nil none
-		bin      int64 // the gap's no-cart row: the outgoing bin it names, 0 none
-		declared int64 // and the count it says that bin left with
+		name string
+		disp ReleaseDisposition
+		sent *int // OrderRelease.RemainingUOP: the count the release syncs onto the outgoing bin, nil none
 	}{
-		{"release empty", dispEmpty, domain.Ptr(0), fxBin, 0},
-		{"send partial back, the operator's 6", dispPartial(6), domain.Ptr(6), fxBin, 6},
+		{"release empty", dispEmpty, domain.Ptr(0)},
+		{"send partial back, the operator's 6", dispPartial(6), domain.Ptr(6)},
 		// A plain RELEASE syncs no count: the outgoing bin keeps the count Core
-		// holds for it, and the gap's row names no bin (only a release that
-		// declares a count stamps the seat with the bin and its count).
-		{"a plain release", dispNone, nil, 0, 0},
+		// holds for it.
+		{"a plain release", dispNone, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -388,15 +386,12 @@ func TestSequentialOneNode_CountsInTheGap(t *testing.T) {
 				t.Fatalf("after the lift the seat still holds bin %d", *rt.ActiveBinID)
 			}
 			tick(4) // the gap: the line runs on the package
-			holds, err := h.db.ListOpenCatidHolds(h.processID)
-			testutil.MustNoErr(t, err, "holds")
-			if len(holds) != 1 || holds[0].Reason != "no-cart" || holds[0].Qty != 4 ||
-				holds[0].LastBinID != tc.bin || holds[0].LastDeclared != tc.declared {
-				t.Errorf("the gap's strokes: %+v, want one open no-cart row of 4 naming bin %d at %d",
-					holds, tc.bin, tc.declared)
+			want := []ledgerLine{{fxPress, protocol.StrokeNoCart, 4, fxPart, protocol.PLCPartPlanned}}
+			if got := ledgerLines(t, h.db); !slices.Equal(got, want) {
+				t.Errorf("the gap's strokes: draws no cart took = %+v, want one no-cart draw of 4", got)
 			}
-			t.Logf("PIN %s: the release syncs %s onto the outgoing bin; the gap's 4 are a no-cart row on bin %d at %d",
-				tc.name, countWord(tc.sent), tc.bin, tc.declared)
+			t.Logf("PIN %s: the release syncs %s onto the outgoing bin; the gap's 4 are a no-cart draw",
+				tc.name, countWord(tc.sent))
 		})
 	}
 }

@@ -17,7 +17,7 @@ import (
 // from the engine: subsystem accessors, per-domain service accessors and
 // read-only state queries. CRUD-only handlers (admin pages, listings, robot
 // status views) take it, and so cannot reach an orchestration verb; those are
-// on EngineOrchestration, through h.orchestration. It has 48 methods.
+// on EngineOrchestration, through h.orchestration. It has 44 methods.
 // PIN: TestServiceAccessWidth
 //
 // The state queries (GetCachedRobotStatus, GetAllCachedRobots,
@@ -54,7 +54,6 @@ type ServiceAccess interface {
 	TestCommandService() *service.TestCommandService
 	CMSTransactionService() *service.CMSTransactionService
 	InventoryService() *service.InventoryService
-	InventoryDeltaService() *service.InventoryDeltaService
 	AdminService() *service.AdminService
 	HealthService() *service.HealthService
 	DashboardService() *service.DashboardService
@@ -93,17 +92,10 @@ type ServiceAccess interface {
 	KanbanFamilyStates() []engine.KanbanFamilyState
 	// EdgeFeedFlags lists the plain-text feed conditions flagged for one
 	// station (a feed resent without converging, a process reported by two
-	// stations), shown on its row of the Edges page. A pure read.
+	// stations, a node another station names too, a node Core refused it),
+	// shown on its row of the Edges page. A pure read.
 	EdgeFeedFlags(station string) []string
 
-	// Ledger-integrity exception list. Read-side only.
-	OpenNegativeBins() ([]domain.OpenNegativeBin, error)
-	NegativeLedgerPayloads() (map[string]int, error)
-	NegativeLedgerExcursions(since time.Time, releaseWindow time.Duration, limit int) ([]domain.NegativeExcursion, error)
-	// DeltaIntegrityByPayload is the mechanism panel beside the exception
-	// list: how much count was dropped per payload, against that payload's
-	// current ledger total. Also read-side only.
-	DeltaIntegrityByPayload(since time.Time) ([]domain.DeltaIntegrity, error)
 	// CarrierBindings is the material-flags page's ledger half: every carrier,
 	// the payload ShinGo believes it holds, and when that belief last started.
 	// Unfiltered: the candidate rule is BuildBindingRows, a pure function here.
@@ -157,10 +149,16 @@ type EngineOrchestration interface {
 	// ── Orders ─────────────────────────────────────────────────────
 	CreateBinMove(req engine.BinMoveRequest) (*engine.BinMoveResult, error)
 	CancelOrder(orderID int64, actor string) error
-	// HardReleaseOrder advances a dwelling order past its wait regardless of who
-	// owns it — the escape hatch for a wait whose ordinary releaser is wedged.
-	// Same privilege class as CancelOrder; the audit row names the actor.
+	// HardReleaseOrder asks the releaser of a wait Core owns to run now and
+	// reports its answer; it forces nothing past a hold. Same privilege class as
+	// CancelOrder; the audit row names the actor and the releaser's answer.
 	HardReleaseOrder(orderID int64, actor string) error
+
+	// ── Node groups ────────────────────────────────────────────────
+	// WriteGroupLayout is the group pop-up's layout save. Orchestration because
+	// it runs under the scanner's lock and the group's lane gate lock, which no
+	// service holds (engine/group_layout.go).
+	WriteGroupLayout(w service.GroupLayoutWrite, force bool) (*service.LayoutSaved, error)
 
 	// ── Scene sync ─────────────────────────────────────────────────
 	SceneSync() (int, int, int, error)

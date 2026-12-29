@@ -40,7 +40,7 @@ type History = domain.OrderHistory
 // the same statement over idx_order_bins_order: every reader of an order has
 // its carts for no further statement. It names the outer row as orders.id, so
 // a statement using SelectCols reads FROM orders unaliased (all of them do).
-const SelectCols = `id, edge_uuid, station_uid, requested_by, order_type, status, quantity, source_node, delivery_node, process_node, vendor_order_id, vendor_state, robot_id, priority, payload_desc, error_detail, created_at, updated_at, completed_at, parent_order_id, sequence, steps_json, payload_code, wait_index, queue_reason, queue_code, queue_cause, skip_auto_confirm, sibling_order_uuid, key_route, key_task, source_intent, coordinated, remaining_uop, origin_id, origin_class, open_for_children, recovers_order_id, named_bin_id, station_unaware, projects_to_station_uid, plan, want, steps_done, version, asked_vendor_order_id, block_actions, ` + CartsColSQL
+const SelectCols = `id, edge_uuid, station_uid, requested_by, order_type, status, quantity, source_node, delivery_node, process_node, vendor_order_id, vendor_state, robot_id, priority, payload_desc, error_detail, created_at, updated_at, completed_at, parent_order_id, sequence, steps_json, payload_code, wait_index, queue_reason, queue_code, queue_cause, skip_auto_confirm, sibling_order_uuid, key_route, key_task, source_intent, coordinated, remaining_uop, remaining_uop_log_era, remaining_uop_log_id, origin_id, origin_class, open_for_children, recovers_order_id, named_bin_id, station_unaware, projects_to_station_uid, plan, want, steps_done, version, asked_vendor_order_id, block_actions, ` + CartsColSQL
 
 // CartsColSQL is the order's carts as one JSON text column: an array of
 // [bin_id, pick_step, drop_step], in plan order (a carried-over row, with no
@@ -84,7 +84,7 @@ func scanCarts(o *Order, text string) error {
 func ScanOrder(row interface{ Scan(...any) error }) (*Order, error) {
 	var o Order
 	var parentOrderID, recoversOrderID, namedBinID sql.NullInt64
-	var remainingUOP sql.NullInt64
+	var remainingUOP, remainingUOPLogEra, remainingUOPLogID sql.NullInt64
 	var queueCode, queueCause sql.NullString
 	// origin_id is a nullable UUID — NULL is the honest reading for an order
 	// nothing asked for, and it is what the partial index on the column keys off.
@@ -105,7 +105,7 @@ func ScanOrder(row interface{ Scan(...any) error }) (*Order, error) {
 		&o.Priority, &o.PayloadDesc, &o.ErrorDetail, &o.CreatedAt, &o.UpdatedAt, &o.CompletedAt,
 		&parentOrderID, &o.Sequence, &o.StepsJSON, &o.PayloadCode, &o.WaitIndex, &o.QueueReason, &queueCode, &queueCause,
 		&o.SkipAutoConfirm, &o.SiblingOrderUUID, &keyRouteJSON, &o.KeyTask,
-		&o.SourceIntent, &o.Coordinated, &remainingUOP,
+		&o.SourceIntent, &o.Coordinated, &remainingUOP, &remainingUOPLogEra, &remainingUOPLogID,
 		&originID, &o.OriginClass, &o.OpenForChildren, &recoversOrderID, &namedBinID, &o.StationUnaware, &o.ProjectsToStationUID, &planJSON, &want, &o.StepsDone, &o.Version, &o.AskedVendorOrderID, &blockActions, &carts)
 	if err != nil {
 		return nil, err
@@ -164,6 +164,7 @@ func ScanOrder(row interface{ Scan(...any) error }) (*Order, error) {
 		v := int(remainingUOP.Int64)
 		o.RemainingUOP = &v
 	}
+	o.RemainingUOPLogEra, o.RemainingUOPLogID = remainingUOPLogEra.Int64, remainingUOPLogID.Int64
 	if queueCode.Valid {
 		o.QueueCode = queueCode.String
 	}
@@ -462,17 +463,32 @@ func UpdateStatusFromWithReasonTx(tx *sql.Tx, id int64, from, to, detail, code, 
 	return told, true, nil
 }
 
-// UpdateWaitIndex sets a complex order's wait_index after one wait segment is
-// released. Leaving a wait ends it (waitEndsSQL's rule), so the same statement
-// clears the live wait columns rather than leave them to
-// LifecycleService.Release, which dispatch.Dispatcher.appendSegment calls after
-// it. The next wait's refusal writes its own cause.
+// ErrWaitIndexMoved is a wait_index write refused because the row is no longer
+// at the wait the write advances from: another writer moved it first.
+var ErrWaitIndexMoved = errors.New("wait_index is no longer at the wait this write advances from")
+
+// UpdateWaitIndex moves a complex order's wait_index from `from` to `to` after
+// one wait segment is released, compare-and-set: a row not at `from` is left
+// alone and the answer is ErrWaitIndexMoved, so a settle and a late writer
+// cannot both advance one wait. Leaving a wait ends it (waitEndsSQL's rule), so
+// the same statement clears the live wait columns rather than leave them to
+// LifecycleService.Release, which dispatch.Dispatcher.appendSegmentAndAdvance
+// calls after it. The next wait's refusal writes its own cause.
 // PIN: TestF1Pin_AWaitIndexAdvanceEndsTheWaitItLeft
-func UpdateWaitIndex(db *sql.DB, id int64, waitIndex int) error {
-	_, err := db.Exec(`UPDATE orders SET wait_index=$1, updated_at=$3,
-		queue_reason='', queue_code=NULL, queue_cause=NULL WHERE id=$2`,
-		waitIndex, id, clock.Now().UTC())
-	return err
+// PIN: TestUpdateWaitIndex_AdvancesOnlyFromTheWaitItNames
+func UpdateWaitIndex(db *sql.DB, id int64, from, to int) error {
+	res, err := db.Exec(`UPDATE orders SET wait_index=$1, updated_at=$3,
+		queue_reason='', queue_code=NULL, queue_cause=NULL WHERE id=$2 AND wait_index=$4`,
+		to, id, clock.Now().UTC(), from)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return fmt.Errorf("order %d to wait %d: %w", id, to, ErrWaitIndexMoved)
+	}
+	return nil
 }
 
 // AdvanceStepsDone raises steps_done to n, never lowers it: a block replayed
@@ -875,13 +891,18 @@ func UpdateDeliveryNode(db *sql.DB, id int64, deliveryNode string) error {
 }
 
 // UpdateRemainingUOP rewrites the remaining_uop field: the operator's declared
-// release-correction count carried to the scanner's bin claim. nil clears it to
-// NULL (a plain claim, no manifest sync). Planning writes it at intake
-// (applyTransport) so the scanner, which has no envelope, can seed the same
-// claim and sync.
-func UpdateRemainingUOP(db *sql.DB, id int64, remainingUOP *int) error {
-	_, err := db.Exec(`UPDATE orders SET remaining_uop=$1, updated_at=$3 WHERE id=$2`,
-		helpers.NullableInt(remainingUOP), id, clock.Now().UTC())
+// release-correction count carried to the scanner's bin claim, with the row of
+// the order's station's log it stands at (logEra, logID; both zero for none,
+// written NULL). nil clears it to NULL (a plain claim, no manifest sync).
+// Planning writes it at intake (applyTransport) so the scanner, which has no
+// envelope, can seed the same claim and sync.
+func UpdateRemainingUOP(db *sql.DB, id int64, remainingUOP *int, logEra, logID int64) error {
+	var era, row sql.NullInt64
+	if logEra != 0 || logID != 0 {
+		era, row = sql.NullInt64{Int64: logEra, Valid: true}, sql.NullInt64{Int64: logID, Valid: true}
+	}
+	_, err := db.Exec(`UPDATE orders SET remaining_uop=$1, remaining_uop_log_era=$4, remaining_uop_log_id=$5,
+		updated_at=$3 WHERE id=$2`, helpers.NullableInt(remainingUOP), id, clock.Now().UTC(), era, row)
 	return err
 }
 
@@ -1182,7 +1203,7 @@ func ActiveByDeliveryNodes(db *sql.DB, names []string) ([]*Order, error) {
 // wait: one the fleet has (a vendor order) that carries a plan. The lane is the
 // wait step's (WaitLane) inside steps_json, which is TEXT, and the wait that
 // matters is the one at wait_index, so the wait-step test is in Go
-// (dispatch.gateStagedForLane); an endpoint match against the lane's slots
+// (dispatch.gateStagedForGroup); an endpoint match against the lane's slots
 // would miss an order whose lane entry is interior to its plan. Each row also
 // carries, in the same statement, the node its first cart reads at (a dig leg
 // waits at its lane once its blocker is lifted) and the demand it presents
@@ -1215,6 +1236,47 @@ func ActiveGateCandidates(db *sql.DB) ([]*GateCandidate, error) {
 		}
 		c.Order = o
 		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// WaitSpotsBound is, per spot of spots, how many live fleet orders other than
+// exceptOrderID are bound for it: the order's plan holds a lane wait at that
+// spot and the step after it, the entry into the lane, is not done (steps_done,
+// which the block subscriber advances). A robot let in still drives through
+// its spot, so it stays bound until it is known to be in the lane; a lost
+// count keeps it bound longer, never shorter. A spot no order is bound for is
+// absent. One statement; dispatch reads it to choose a waiting spot.
+// PIN: TestWaitSpot_TheFirstOrderGetsTheSpotNearestTheWayIn
+func WaitSpotsBound(db *sql.DB, spots []string, exceptOrderID int64) (map[string]int, error) {
+	raw, err := json.Marshal(spots)
+	if err != nil {
+		return nil, err
+	}
+	// st.pos counts from 1, so the step after the wait is done once steps_done
+	// reaches st.pos + 1.
+	rows, err := db.Query(fmt.Sprintf(`SELECT st.step->>'node', count(DISTINCT o.id)
+		  FROM orders o CROSS JOIN LATERAL jsonb_array_elements(
+		         CASE WHEN left(COALESCE(o.steps_json, ''), 1) = '[' THEN o.steps_json::jsonb ELSE '[]'::jsonb END
+		       ) WITH ORDINALITY AS st(step, pos)
+		 WHERE o.vendor_order_id <> '' AND o.status NOT IN (%[1]s) AND o.id <> $2
+		   AND st.step->>'action' = '%[2]s' AND st.step->>'wait_kind' = '%[3]s'
+		   AND st.step->>'node' IN (SELECT jsonb_array_elements_text($1::jsonb))
+		   AND o.steps_done <= st.pos
+		 GROUP BY 1`, protocol.TerminalStatusSQLList(), protocol.ActionWait, protocol.WaitKindLane),
+		string(raw), exceptOrderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var spot string
+		var n int
+		if err := rows.Scan(&spot, &n); err != nil {
+			return nil, err
+		}
+		out[spot] = n
 	}
 	return out, rows.Err()
 }
@@ -1546,16 +1608,12 @@ func ListByStation(db *sql.DB, stationID string, limit int) ([]*Order, error) {
 	return ScanOrders(rows)
 }
 
-// CountActiveByDeliveryNode counts non-terminal orders targeting a delivery node.
-func CountActiveByDeliveryNode(db *sql.DB, nodeName string) (int, error) {
-	var count int
-	err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM orders WHERE delivery_node=$1 AND status NOT IN (%s)`, protocol.TerminalStatusSQLList()), nodeName).Scan(&count)
-	return count, err
-}
-
-// CountActiveByDeliveryNodeExcluding is CountActiveByDeliveryNode with the
-// asking order left out, so an order resolving its own drop does not count
-// itself as traffic to the node it is choosing.
+// CountActiveByDeliveryNodeExcluding counts the non-terminal orders targeting
+// a delivery node, `queued` included, with the asking order left out, so an
+// order resolving its own drop does not count itself as traffic to the node it
+// is choosing. An excludeID of 0 leaves nothing out.
+// PIN: TestCountByDeliveryNode
+// PIN: TestKanbanAskReads_AnswerAsTheSingleReads (an asker left out, against the memo read)
 func CountActiveByDeliveryNodeExcluding(db *sql.DB, nodeName string, excludeID int64) (int, error) {
 	var count int
 	err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM orders WHERE delivery_node=$1 AND id != $2 AND status NOT IN (%s)`,
@@ -1659,6 +1717,28 @@ func ListTrackedVendorOrderIDs(db *sql.DB) ([]string, error) {
 	var ids []string
 	for rows.Next() {
 		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// ListOpenPlannedOrderIDs returns the ids of the orders the fleet still holds
+// (protocol.VendorTrackedStatusSQLList) that carry a stored plan: the ones that
+// can owe a segment after a wait. Boot settles each against the fleet
+// (dispatch.Dispatcher.SettleAtBoot), released or not.
+func ListOpenPlannedOrderIDs(db *sql.DB) ([]int64, error) {
+	rows, err := db.Query(fmt.Sprintf(`SELECT id FROM orders WHERE vendor_order_id != '' AND steps_json != ''
+		AND status IN (%s) ORDER BY id`, protocol.VendorTrackedStatusSQLList()))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
@@ -1996,18 +2076,6 @@ func KanbanComingOfTypeSQL(typeExpr, selfExpr, kindExpr string) string {
 		 GROUP BY kanban`
 }
 
-// CountLiveByDeliveryNode counts every live order pointed at a delivery node,
-// from any origin and in any status, `queued` included: unlike
-// CountInFlightByDeliveryNode (holders only), an unsourced order counts. No
-// product code calls it; the window choice asks
-// CountLiveCarrierRequestsByDeliveryNode, narrowed to the asking intent.
-// PIN: TestCountByDeliveryNode
-func CountLiveByDeliveryNode(db *sql.DB, deliveryNode string) (int, error) {
-	var count int
-	err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM orders WHERE delivery_node = $1 AND status NOT IN (%s)`, protocol.TerminalStatusSQLList()), deliveryNode).Scan(&count)
-	return count, err
-}
-
 // CountLiveCarrierRequestsByDeliveryNode counts the live orders delivering to
 // a window whose source_intent is this ask's ('empty' for a loader's empties;
 // blank for a full, which is also a complex order's), `queued` included and
@@ -2212,6 +2280,23 @@ func TurnWaitCandidates(db *sql.DB) ([]*Order, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders
 		WHERE vendor_order_id <> '' AND status IN ($1, $2)
 		  AND (steps_json LIKE '%%"wait_kind":"turn"%%' OR steps_json LIKE '%%"turn_held_at":%%')
+		ORDER BY id`, SelectCols),
+		string(protocol.StatusStaged), string(protocol.StatusInTransit))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return ScanOrders(rows)
+}
+
+// SettleWaitCandidates is the settle hold's population (dispatch/settle_hold.go):
+// every live fleet order, staged or driving, whose plan carries a settle mark.
+// The mark can sit on a wait the row has passed; the re-driver asks only the
+// wait the row is at. One statement, the floor's.
+func SettleWaitCandidates(db *sql.DB) ([]*Order, error) {
+	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders
+		WHERE vendor_order_id <> '' AND status IN ($1, $2)
+		  AND steps_json LIKE '%%"settle":%%'
 		ORDER BY id`, SelectCols),
 		string(protocol.StatusStaged), string(protocol.StatusInTransit))
 	if err != nil {

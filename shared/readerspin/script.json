@@ -1,0 +1,146 @@
+{
+  "note": "The counting build's readers pin (shared/readerspin). A synthetic plant over four days and a morning: two days before the log begins, two after, and a morning of a person's counts (the count door, and the Material page's RELEASE with a count typed and with none). CELL-C consumes PART-1 from an A/B pair (C-A pulling, C-B parked) with a pile at C-A, and counts loads on a station counter; CELL-P fills PART-P carts at a strict seat. Times are UTC.",
+  "station": "edge.rp",
+  "plc": "PLC-RP",
+  "start": "2026-03-02T06:00:00Z",
+  "log_begins": "2026-03-04T00:00:00Z",
+  "parts": [
+    {"code": "PART-1", "capacity": 40, "catid": 1001},
+    {"code": "PART-2", "capacity": 40, "catid": 1002},
+    {"code": "PART-P", "capacity": 20, "catid": 2001}
+  ],
+  "processes": [
+    {
+      "name": "CELL-C", "struct": "MES_CellC", "start_count": 5000,
+      "styles": [
+        {"name": "STYLE-1", "catid": 1001, "active": true, "claims": [
+          {"node": "C-A", "role": "consume", "swap": "sequential", "part": "PART-1", "paired": "C-B"},
+          {"node": "C-B", "role": "consume", "swap": "sequential", "part": "PART-1", "paired": "C-A"}
+        ]},
+        {"name": "STYLE-2", "catid": 1002, "claims": [
+          {"node": "C-A", "role": "consume", "swap": "sequential", "part": "PART-2", "paired": "C-B"},
+          {"node": "C-B", "role": "consume", "swap": "sequential", "part": "PART-2", "paired": "C-A"}
+        ]}
+      ],
+      "active_pull": "C-A",
+      "pile": {"node": "C-A", "part": "PART-1", "qty": 6},
+      "station_counter": "LoadStation_C.Count"
+    },
+    {
+      "name": "CELL-P", "struct": "MES_CellP", "start_count": 7000,
+      "styles": [
+        {"name": "STYLE-P", "catid": 2001, "active": true, "claims": [
+          {"node": "P-1", "role": "produce", "swap": "two_robot", "part": "PART-P", "strict": true, "tolerance_pct": 5, "hold_limit": 20}
+        ]}
+      ]
+    }
+  ],
+  "carts": [
+    {"id": 101, "label": "CART-101", "part": "PART-1", "count": 40, "epoch": 1, "home": "RP-MKT-01"},
+    {"id": 102, "label": "CART-102", "part": "PART-1", "count": 40, "epoch": 1, "home": "RP-MKT-02"},
+    {"id": 103, "label": "CART-103", "part": "PART-1", "count": 40, "epoch": 1, "home": "RP-MKT-03"},
+    {"id": 104, "label": "CART-104", "part": "PART-1", "count": 40, "epoch": 1, "home": "RP-MKT-04"},
+    {"id": 105, "label": "CART-105", "part": "PART-1", "count": 40, "epoch": 1, "home": "RP-MKT-05"},
+    {"id": 106, "label": "CART-106", "part": "PART-1", "count": 40, "epoch": 1, "home": "RP-MKT-06"},
+    {"id": 107, "label": "CART-107", "part": "PART-1", "count": 40, "epoch": 1, "home": "RP-MKT-07"},
+    {"id": 111, "label": "CART-111", "part": "PART-2", "count": 40, "epoch": 1, "home": "RP-MKT-08"},
+    {"id": 112, "label": "CART-112", "part": "PART-2", "count": 40, "epoch": 1, "home": "RP-MKT-09"},
+    {"id": 201, "label": "CART-201", "part": "PART-P", "count": 0, "epoch": 1, "home": "RP-MKT-10"},
+    {"id": 202, "label": "CART-202", "part": "PART-P", "count": 0, "epoch": 1, "home": "RP-MKT-11"},
+    {"id": 203, "label": "CART-203", "part": "PART-P", "count": 0, "epoch": 1, "home": "RP-MKT-12"}
+  ],
+  "events": [
+    {"at": "2026-03-02T06:00:00Z", "kind": "land", "node": "C-A", "cart": 101, "count": 40, "epoch": 1, "seq": 2},
+    {"at": "2026-03-02T06:00:00Z", "kind": "land", "node": "C-B", "cart": 102, "count": 40, "epoch": 1, "seq": 4},
+    {"at": "2026-03-02T06:00:00Z", "kind": "land", "node": "P-1", "cart": 201, "count": 0, "epoch": 1, "seq": 6},
+    {"at": "2026-03-02T06:00:05Z", "kind": "poll", "process": "CELL-C", "note": "the first read seeds the point"},
+    {"at": "2026-03-02T06:00:05Z", "kind": "poll", "process": "CELL-P"},
+    {"at": "2026-03-02T06:01:00Z", "kind": "run", "process": "CELL-C", "polls": 30, "every": "60s", "strokes": 1, "note": "the pile and CART-101"},
+    {"at": "2026-03-02T06:01:30Z", "kind": "run", "process": "CELL-P", "polls": 18, "every": "60s", "strokes": 1},
+    {"at": "2026-03-02T06:20:00Z", "kind": "request", "node": "P-1"},
+    {"at": "2026-03-02T06:20:20Z", "kind": "staged", "node": "P-1"},
+    {"at": "2026-03-02T06:20:45Z", "kind": "run", "process": "CELL-P", "polls": 3, "every": "30s", "strokes": 1, "note": "to the pack and one past it"},
+    {"at": "2026-03-02T06:23:00Z", "kind": "release", "node": "P-1", "note": "at the pack"},
+    {"at": "2026-03-02T06:23:30Z", "kind": "poll", "process": "CELL-P", "strokes": 2, "note": "after the RELEASE, before the lift"},
+    {"at": "2026-03-02T06:25:00Z", "kind": "lift", "node": "P-1", "cart": 201, "epoch": 3, "seq": 7, "order": "evac"},
+    {"at": "2026-03-02T06:26:00Z", "kind": "land", "node": "P-1", "cart": 202, "count": 0, "epoch": 1, "seq": 9, "order": "supply"},
+    {"at": "2026-03-02T06:26:30Z", "kind": "done", "node": "P-1"},
+    {"at": "2026-03-02T06:27:00Z", "kind": "run", "process": "CELL-P", "polls": 5, "every": "60s", "strokes": 1},
+    {"at": "2026-03-02T06:30:30Z", "kind": "checkpoint", "name": "day1-run", "note": "the rates' window holds the morning's draws"},
+    {"at": "2026-03-02T07:00:00Z", "kind": "lift", "node": "C-A", "cart": 101, "epoch": 2, "seq": 10},
+    {"at": "2026-03-02T07:00:30Z", "kind": "land", "node": "C-A", "cart": 103, "count": 40, "epoch": 1, "seq": 12},
+    {"at": "2026-03-02T07:01:00Z", "kind": "run", "process": "CELL-C", "polls": 10, "every": "60s", "strokes": 1},
+    {"at": "2026-03-03T00:00:00Z", "kind": "checkpoint", "name": "day1"},
+
+    {"at": "2026-03-03T06:00:00Z", "kind": "run", "process": "CELL-C", "polls": 10, "every": "60s", "strokes": 2},
+    {"at": "2026-03-03T06:00:30Z", "kind": "run", "process": "CELL-P", "polls": 10, "every": "60s", "strokes": 1},
+    {"at": "2026-03-03T06:15:00Z", "kind": "count", "node": "C-B", "count": 35, "note": "a person counts the parked CART-102"},
+    {"at": "2026-03-03T06:20:00Z", "kind": "request", "node": "P-1"},
+    {"at": "2026-03-03T06:20:20Z", "kind": "staged", "node": "P-1"},
+    {"at": "2026-03-03T06:21:00Z", "kind": "release", "node": "P-1", "note": "short of the pack"},
+    {"at": "2026-03-03T06:22:00Z", "kind": "lift", "node": "P-1", "cart": 202, "epoch": 3, "seq": 13, "order": "evac"},
+    {"at": "2026-03-03T06:23:00Z", "kind": "land", "node": "P-1", "cart": 203, "count": 0, "epoch": 1, "seq": 15, "order": "supply"},
+    {"at": "2026-03-03T06:23:30Z", "kind": "done", "node": "P-1"},
+    {"at": "2026-03-03T06:30:00Z", "kind": "run", "process": "CELL-P", "polls": 4, "every": "60s", "strokes": 1},
+    {"at": "2026-03-04T00:00:00Z", "kind": "checkpoint", "name": "day2"},
+    {"at": "2026-03-04T00:00:00Z", "kind": "log_begins"},
+
+    {"at": "2026-03-04T06:00:00Z", "kind": "lift", "node": "C-A", "cart": 103, "epoch": 1, "was": 2, "seq": 16},
+    {"at": "2026-03-04T06:01:00Z", "kind": "run", "process": "CELL-C", "polls": 5, "every": "60s", "strokes": 1, "note": "no cart at C-A"},
+    {"at": "2026-03-04T06:10:00Z", "kind": "land", "node": "C-A", "cart": 104, "count": 40, "epoch": 1, "seq": 18, "never": true, "note": "a landing the Edge misses"},
+    {"at": "2026-03-04T06:11:00Z", "kind": "run", "process": "CELL-C", "polls": 5, "every": "60s", "strokes": 1, "note": "CART-104 is there; the Edge does not know"},
+    {"at": "2026-03-04T06:20:00Z", "kind": "lift", "node": "C-A", "cart": 104, "epoch": 1, "was": 2, "seq": 19},
+    {"at": "2026-03-04T06:21:00Z", "kind": "land", "node": "C-A", "cart": 105, "count": 40, "epoch": 1, "seq": 21},
+    {"at": "2026-03-04T06:22:00Z", "kind": "run", "process": "CELL-C", "polls": 5, "every": "60s", "strokes": 1},
+    {"at": "2026-03-04T06:58:00Z", "kind": "slot_watch"},
+    {"at": "2026-03-04T06:59:00Z", "kind": "poll", "process": "CELL-P", "strokes": 1},
+    {"at": "2026-03-04T07:00:00Z", "kind": "slot_watch"},
+    {"at": "2026-03-04T07:00:10Z", "kind": "move_count", "process": "CELL-P", "slot": 2, "note": "the PLC counts on slot 2 from here"},
+    {"at": "2026-03-04T07:00:30Z", "kind": "run", "process": "CELL-P", "polls": 5, "every": "60s", "strokes": 1, "note": "slot 1 flat: nothing counted"},
+    {"at": "2026-03-04T07:02:00Z", "kind": "slot_watch"},
+    {"at": "2026-03-04T07:03:00Z", "kind": "checkpoint", "name": "slot-lead"},
+    {"at": "2026-03-04T07:06:00Z", "kind": "repoint", "process": "CELL-P", "slot": 2},
+    {"at": "2026-03-04T07:06:30Z", "kind": "poll", "process": "CELL-P", "strokes": 1, "note": "the catch-up read"},
+    {"at": "2026-03-04T07:10:00Z", "kind": "checkpoint", "name": "repoint"},
+    {"at": "2026-03-04T14:00:00Z", "kind": "lift", "node": "C-A", "cart": 105, "epoch": 1, "was": 2, "seq": 22, "heard": "2026-03-04T14:00:30Z", "note": "the pickup reaches the Edge 30 s late"},
+    {"at": "2026-03-04T14:00:10Z", "kind": "poll", "process": "CELL-C", "strokes": 1},
+    {"at": "2026-03-04T14:00:20Z", "kind": "poll", "process": "CELL-C", "strokes": 1},
+    {"at": "2026-03-04T14:01:00Z", "kind": "land", "node": "C-A", "cart": 106, "count": 40, "epoch": 1, "seq": 24},
+    {"at": "2026-03-04T14:02:00Z", "kind": "run", "process": "CELL-C", "polls": 5, "every": "60s", "strokes": 1},
+    {"at": "2026-03-05T00:00:00Z", "kind": "checkpoint", "name": "day3"},
+
+    {"at": "2026-03-05T09:00:00Z", "kind": "outage", "until": "2026-03-05T10:00:00Z"},
+    {"at": "2026-03-05T09:01:00Z", "kind": "run", "process": "CELL-C", "polls": 19, "every": "180s", "strokes": 1},
+    {"at": "2026-03-05T09:02:00Z", "kind": "run", "process": "CELL-P", "polls": 8, "every": "300s", "strokes": 1},
+    {"at": "2026-03-05T09:20:00Z", "kind": "lift", "node": "C-A", "cart": 106, "epoch": 1, "was": 2, "seq": 25, "heard": "2026-03-05T10:00:00Z"},
+    {"at": "2026-03-05T09:22:00Z", "kind": "land", "node": "C-A", "cart": 106, "count": 35, "epoch": 1, "was": 2, "seq": 26, "heard": "2026-03-05T10:00:00Z", "note": "put back"},
+    {"at": "2026-03-05T09:40:00Z", "kind": "lift", "node": "C-A", "cart": 106, "epoch": 1, "was": 3, "seq": 27, "heard": "2026-03-05T10:00:00Z", "note": "the Edge's generation: the lifts it did not hear started none"},
+    {"at": "2026-03-05T09:42:00Z", "kind": "land", "node": "C-A", "cart": 107, "count": 40, "epoch": 1, "seq": 29, "heard": "2026-03-05T10:00:00Z"},
+    {"at": "2026-03-05T09:50:30Z", "kind": "checkpoint", "name": "outage"},
+    {"at": "2026-03-05T10:05:00Z", "kind": "run", "process": "CELL-C", "polls": 5, "every": "60s", "strokes": 1},
+    {"at": "2026-03-05T10:10:00Z", "kind": "checkpoint", "name": "after-outage"},
+    {"at": "2026-03-05T13:00:00Z", "kind": "catid", "process": "CELL-C", "value": "1002", "note": "the program changed ahead of the changeover"},
+    {"at": "2026-03-05T13:01:00Z", "kind": "run", "process": "CELL-C", "polls": 10, "every": "60s", "strokes": 1, "note": "the wrong part runs"},
+    {"at": "2026-03-05T13:12:00Z", "kind": "checkpoint", "name": "wrong-part"},
+    {"at": "2026-03-05T13:15:00Z", "kind": "switch", "process": "CELL-C", "value": "STYLE-2"},
+    {"at": "2026-03-05T13:16:00Z", "kind": "run", "process": "CELL-C", "polls": 5, "every": "60s", "strokes": 1},
+    {"at": "2026-03-05T13:30:00Z", "kind": "lift", "node": "C-A", "cart": 107, "epoch": 1, "was": 2, "seq": 30},
+    {"at": "2026-03-05T13:31:00Z", "kind": "land", "node": "C-A", "cart": 111, "count": 40, "epoch": 1, "seq": 32},
+    {"at": "2026-03-05T13:32:00Z", "kind": "lift", "node": "C-B", "cart": 102, "epoch": 1, "was": 2, "seq": 33},
+    {"at": "2026-03-05T13:33:00Z", "kind": "land", "node": "C-B", "cart": 112, "count": 40, "epoch": 1, "seq": 35},
+    {"at": "2026-03-05T13:35:00Z", "kind": "run", "process": "CELL-C", "polls": 5, "every": "60s", "strokes": 1},
+    {"at": "2026-03-05T15:00:00Z", "kind": "retire", "node": "C-B", "cart": 112, "seq": 36},
+    {"at": "2026-03-05T15:01:00Z", "kind": "run", "process": "CELL-C", "polls": 3, "every": "60s", "strokes": 1},
+    {"at": "2026-03-06T00:00:00Z", "kind": "checkpoint", "name": "day4"},
+    {"at": "2026-03-06T06:00:00Z", "kind": "run", "process": "CELL-C", "polls": 5, "every": "60s", "strokes": 1, "note": "from CART-111 at C-A"},
+    {"at": "2026-03-06T06:00:30Z", "kind": "run", "process": "CELL-P", "polls": 5, "every": "60s", "strokes": 1, "note": "into CART-203 at P-1"},
+    {"at": "2026-03-06T06:10:00Z", "kind": "count", "node": "C-A", "count": 30, "note": "a person counts CART-111 at the count door, the log begun"},
+    {"at": "2026-03-06T06:11:00Z", "kind": "run", "process": "CELL-C", "polls": 5, "every": "60s", "strokes": 1, "note": "past the person's count"},
+    {"at": "2026-03-06T06:16:00Z", "kind": "checkpoint", "name": "counted"},
+    {"at": "2026-03-06T06:20:00Z", "kind": "material", "node": "C-A", "count": 22, "note": "a person types 22 at the Material page's RELEASE"},
+    {"at": "2026-03-06T06:21:00Z", "kind": "material", "node": "P-1", "note": "the Material page's RELEASE with nothing typed: the seat's own count"},
+    {"at": "2026-03-06T06:25:00Z", "kind": "lift", "node": "C-A", "cart": 111, "epoch": 1, "was": 2, "seq": 37, "order": "material"},
+    {"at": "2026-03-06T06:26:00Z", "kind": "lift", "node": "P-1", "cart": 203, "epoch": 1, "was": 2, "seq": 38, "order": "material"},
+    {"at": "2026-03-06T06:30:00Z", "kind": "checkpoint", "name": "released"}
+  ]
+}

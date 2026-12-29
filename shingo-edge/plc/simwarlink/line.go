@@ -1,8 +1,9 @@
 // Package simwarlink is the sim's fake WarLink. FakeClient (sim builds only)
 // is a plc.WarlinkClient anchored on the discovery handshake (ListPLCs and
 // ListTags), so the real plc.Manager poll pipeline runs against it unchanged:
-// poll loop → ListTags → cache → pollReportingPoint → CalculateDelta → the
-// counter snapshot and EmitCounterDelta. It has no SSE stream: the sim polls,
+// poll loop → ListTags → cache → pollReportingPoint → CalculateDelta →
+// CountRead (the reading's rows on the station log and the strokes' count, in
+// one transaction). It has no SSE stream: the sim polls,
 // and OpenEventStream returns a reader that never delivers. The line model
 // (Line and the MES slots) carries no build tag: it is pure (no clock, no I/O,
 // no lock), so a docker-tagged scenario with a clock of its own drives the

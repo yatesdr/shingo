@@ -15,6 +15,7 @@ import (
 	"shingocore/store/registry"
 	"shingocore/store/scene"
 	"shingocore/store/sceneversion"
+	"shingocore/store/stationlog"
 )
 
 // NodeService centralizes the node-assignment composite flow that used
@@ -110,13 +111,6 @@ func (s *NodeService) CreateNodeGroup(name string) (int64, error) {
 	return id, s.nodesWritten(err)
 }
 
-// AddLane appends a new lane (synthetic LANE node) under the given node group
-// and returns the new lane's ID.
-func (s *NodeService) AddLane(groupID int64, name string) (int64, error) {
-	id, err := s.db.AddLane(groupID, name)
-	return id, s.nodesWritten(err)
-}
-
 // DeleteNodeGroup removes a node group and its lanes; its physical slots are
 // unparented, back on the flat grid (store.DB.DeleteNodeGroup). A group a claim
 // or a live loader names is refused first (RefuseNamedGroup).
@@ -190,39 +184,9 @@ func refuseNamedGroup(db *store.DB, g *nodes.Node, archiving []int64) error {
 	return nil
 }
 
-// GetGroupLayout returns the layout (lanes + slots + counts) for the given node
-// group.
-func (s *NodeService) GetGroupLayout(groupID int64) (*store.GroupLayout, error) {
-	return s.db.GetGroupLayout(groupID)
-}
-
 // ListLaneSlots returns the ordered slot children of a lane.
 func (s *NodeService) ListLaneSlots(laneID int64) ([]*nodes.Node, error) {
 	return s.db.ListLaneSlots(laneID)
-}
-
-// ReorderLaneSlots rewrites the depth ordering of a lane's slot children to
-// match orderedNodeIDs.
-func (s *NodeService) ReorderLaneSlots(laneID int64, orderedNodeIDs []int64) error {
-	return s.db.ReorderLaneSlots(laneID, orderedNodeIDs)
-}
-
-// SetNodePayloads replaces the payload assignment list for the given node. Pass
-// nil or empty to clear.
-func (s *NodeService) SetNodePayloads(nodeID int64, payloadIDs []int64) error {
-	return s.db.SetNodePayloads(nodeID, payloadIDs)
-}
-
-// SetNodeStations replaces the station assignment list for the given node. Pass
-// nil or empty to clear. The stations it had and has go through the per-station
-// door after it.
-func (s *NodeService) SetNodeStations(nodeID int64, stationIDs []string) error {
-	before, beforeErr := s.db.ListStationsForNode(nodeID)
-	if err := s.db.SetNodeStations(nodeID, stationIDs); err != nil {
-		return err
-	}
-	s.stationsWritten(before, beforeErr, stationIDs)
-	return nil
 }
 
 // CreateNode inserts a new node row and populates its ID.
@@ -242,6 +206,8 @@ func (s *NodeService) UpdateNode(n *nodes.Node) error {
 // second node beside it, scenesync.SyncFleetNodes). The audit row names both
 // names, so an auditor can tell which fleet location a label belongs to. The
 // label is trimmed to 120 chars: anything longer belongs in the node's notes.
+// A label equal to the stored one writes nothing and leaves no audit row.
+// PIN: TestHandleNodeUpdate_AnUnchangedDisplayNameIsNotAuditedAgain
 func (s *NodeService) SetDisplayName(nodeID int64, displayName, by string) error {
 	displayName = strings.TrimSpace(displayName)
 	if len(displayName) > 120 {
@@ -250,6 +216,9 @@ func (s *NodeService) SetDisplayName(nodeID int64, displayName, by string) error
 	node, err := s.db.GetNode(nodeID)
 	if err != nil || node == nil {
 		return fmt.Errorf("node %d not found", nodeID)
+	}
+	if displayName == node.DisplayName {
+		return nil
 	}
 	if err := s.db.SetNodeDisplayName(nodeID, displayName); err != nil {
 		return err
@@ -305,6 +274,39 @@ func (s *NodeService) CoreSchemaVersion() int { return store.LatestMigrationVers
 // ListEdges returns the registered edges (adjacency records) between nodes.
 func (s *NodeService) ListEdges() ([]registry.Edge, error) {
 	return s.db.ListEdges()
+}
+
+// CountLogVerdicts is each station's count of draws placed on the Edge's word
+// and of rule-check disagreements (stationlog.CountVerdicts), for the Edges
+// page's log line.
+func (s *NodeService) CountLogVerdicts() (map[string]stationlog.VerdictCounts, error) {
+	return stationlog.CountVerdicts(s.db.DB)
+}
+
+// LogSetAside is each station's rows of its log Core set aside
+// (stationlog.SetAside), for the Edges page's log line and its list.
+func (s *NodeService) LogSetAside() (map[string]stationlog.SetAsideRows, error) {
+	return stationlog.SetAside(s.db.DB)
+}
+
+// HeldLogEras is every station Core has held a live era for, with the eras it
+// holds open below the station's own (stationlog.HeldEras), for the Edges
+// page's log line.
+func (s *NodeService) HeldLogEras() (map[string][]protocol.LogEraApplied, error) {
+	return stationlog.HeldEras(s.db.DB)
+}
+
+// LogEraCloses is each station's closed log eras (stationlog.EraCloses), for
+// the Edges page's log line.
+func (s *NodeService) LogEraCloses() (map[string][]stationlog.EraClose, error) {
+	return stationlog.EraCloses(s.db.DB)
+}
+
+// StationsNotHearingCore is each station whose own log says it does not hear
+// Core, with the last answer it had (stationlog.NotHearingCore), for the Edges
+// page's status.
+func (s *NodeService) StationsNotHearingCore() (map[string]time.Time, error) {
+	return stationlog.NotHearingCore(s.db.DB)
 }
 
 // ── Lookups ──────────────────────────────────────────────────────────────
@@ -502,11 +504,6 @@ func (s *NodeService) SetNodeBinTypes(nodeID int64, binTypeIDs []int64) error {
 	return s.db.SetNodeBinTypes(nodeID, binTypeIDs)
 }
 
-// ReparentNode moves a node under a new parent at the given position.
-func (s *NodeService) ReparentNode(nodeID int64, parentID *int64, position int) error {
-	return s.nodesWritten(s.db.ReparentNode(nodeID, parentID, position))
-}
-
 // isSlotOfGroup says the node is a position directly under a node group. A read that fails says
 // no, and the save writes what it always has.
 func (s *NodeService) isSlotOfGroup(nodeID int64) bool {
@@ -526,44 +523,50 @@ func (s *NodeService) isSlotOfGroup(nodeID int64) bool {
 // the node create/update flow.
 func (s *NodeService) ApplyAssignments(nodeID int64, a NodeAssignments) error {
 	var errs []error
-
-	// Station mode + station assignments. A slot of a group has none of its own: its section
-	// is hidden, the form posts a default, and writing that would fence the slot off its group.
+	// A slot of a group has no stations of its own: its section is hidden, the
+	// form posts a default, and writing that would fence the slot off its group.
 	if !s.isSlotOfGroup(nodeID) {
-		if err := s.db.SetNodeProperty(nodeID, "station_mode", a.StationMode); err != nil {
-			errs = append(errs, fmt.Errorf("set station_mode: %w", err))
-		}
-		// The stations it had and has go through the per-station door.
-		before, beforeErr := s.db.ListStationsForNode(nodeID)
-		if a.StationMode == "specific" {
-			if err := s.db.SetNodeStations(nodeID, a.Stations); err != nil {
-				errs = append(errs, fmt.Errorf("set stations: %w", err))
-			} else {
-				s.stationsWritten(before, beforeErr, a.Stations)
-			}
-		} else {
-			if err := s.db.SetNodeStations(nodeID, nil); err != nil {
-				errs = append(errs, fmt.Errorf("clear stations: %w", err))
-			} else {
-				s.stationsWritten(before, beforeErr, nil)
-			}
-		}
+		errs = append(errs, s.ApplyStations(nodeID, a.StationMode, a.Stations))
 	}
+	errs = append(errs, s.ApplyBinTypes(nodeID, a.BinTypeMode, a.BinTypeIDs))
+	return errors.Join(errs...)
+}
 
-	// Bin-type mode + bin-type assignments.
-	if err := s.db.SetNodeProperty(nodeID, "bin_type_mode", a.BinTypeMode); err != nil {
+// ApplyStations writes a node's station mode as given and its stations: the
+// list for "specific", none for any other mode. Both steps run; their errors
+// are joined.
+func (s *NodeService) ApplyStations(nodeID int64, mode string, stations []string) error {
+	var errs []error
+	if err := s.db.SetNodeProperty(nodeID, "station_mode", mode); err != nil {
+		errs = append(errs, fmt.Errorf("set station_mode: %w", err))
+	}
+	if mode != "specific" {
+		stations = nil
+	}
+	// The stations it had and has go through the per-station door.
+	before, beforeErr := s.db.ListStationsForNode(nodeID)
+	if err := s.db.SetNodeStations(nodeID, stations); err != nil {
+		errs = append(errs, fmt.Errorf("set stations: %w", err))
+	} else {
+		s.stationsWritten(before, beforeErr, stations)
+	}
+	return errors.Join(errs...)
+}
+
+// ApplyBinTypes writes a node's bin-type mode as given and its bin types: the
+// list for "specific", none for any other mode. Both steps run; their errors
+// are joined.
+func (s *NodeService) ApplyBinTypes(nodeID int64, mode string, binTypeIDs []int64) error {
+	var errs []error
+	if err := s.db.SetNodeProperty(nodeID, "bin_type_mode", mode); err != nil {
 		errs = append(errs, fmt.Errorf("set bin_type_mode: %w", err))
 	}
-	if a.BinTypeMode == "specific" {
-		if err := s.db.SetNodeBinTypes(nodeID, a.BinTypeIDs); err != nil {
-			errs = append(errs, fmt.Errorf("set bin types: %w", err))
-		}
-	} else {
-		if err := s.db.SetNodeBinTypes(nodeID, nil); err != nil {
-			errs = append(errs, fmt.Errorf("clear bin types: %w", err))
-		}
+	if mode != "specific" {
+		binTypeIDs = nil
 	}
-
+	if err := s.db.SetNodeBinTypes(nodeID, binTypeIDs); err != nil {
+		errs = append(errs, fmt.Errorf("set bin types: %w", err))
+	}
 	return errors.Join(errs...)
 }
 

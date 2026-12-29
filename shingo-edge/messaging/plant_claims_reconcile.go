@@ -54,6 +54,7 @@ func (p *PlantClaimsPublisher) SendClaims(name string, due func(digest string) b
 		return "", false, fmt.Errorf("list processes: %w", err)
 	}
 	var report protocol.PlantClaimsReport
+	var id int64
 	for _, proc := range procs {
 		if proc.Name != name {
 			continue
@@ -61,6 +62,7 @@ func (p *PlantClaimsPublisher) SendClaims(name string, due func(digest string) b
 		if report, err = p.reportFor(proc); err != nil {
 			return "", false, fmt.Errorf("build %s: %w", name, err)
 		}
+		id = proc.ID
 		break
 	}
 	if len(report.Styles) == 0 {
@@ -72,6 +74,9 @@ func (p *PlantClaimsPublisher) SendClaims(name string, due func(digest string) b
 	if due(report.Digest) {
 		if err := p.publishOne(report); err != nil {
 			return report.Digest, styled, err
+		}
+		if id != 0 {
+			p.sent(id)
 		}
 	}
 	return report.Digest, styled, nil

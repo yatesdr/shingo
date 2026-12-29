@@ -20,6 +20,7 @@ import (
 
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store/heartbeat"
 )
@@ -55,14 +56,13 @@ func stripIDs(v any) any {
 // fixed "now" (the handler reads the wall clock, which a golden cannot). A
 // catalog cell is TestCellsAPI_CatalogCellWithNoConfigRow.
 //
-// The fixture rows go in by plain SQL naming only the columns every shape of
-// cell_part_events has. The stream carries a delta = 3 tick and a jump, so a
+// The fixture rows go into the readings history of Core's copy of the
+// station's log (testdb.SeedReadingsHistory). The stream carries a delta = 3 tick and a jump, so a
 // change to how parts are counted shows up here as well as in the pure golden.
 func TestCellsAPI_Golden(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForPages(t)
 	t0 := time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC)
-	testutil.MustNoErr(t, db.EnsureHeartbeatPartitions(t0), "partitions")
 	type ev struct {
 		sec     int
 		pid     int64
@@ -74,12 +74,11 @@ func TestCellsAPI_Golden(t *testing.T) {
 		{100, 7, 1, ""}, {400, 7, 1, ""}, {420, 7, 1, ""},
 		{5, 9, 1, ""}, {50, 9, 2, ""}, {95, 9, 1, ""},
 	}
+	// The ticks go into Core's copy of the station's log, which the pages read.
 	for i, e := range evs {
-		if _, err := db.Exec(`INSERT INTO cell_part_events (station_uid, recorded_at, edge_snapshot_id, count_value, delta, anomaly, process_id, style_id)
-			VALUES ('stn-p7', $1, $2, $3, $4, $5, $6, 3)`,
-			t0.Add(time.Duration(e.sec)*time.Second), i+1, 100+i, e.delta, e.anomaly, e.pid); err != nil {
-			t.Fatalf("seed: %v", err)
-		}
+		testdb.SeedReadingsHistory(t, db, []heartbeat.PartEvent{{StationUID: "stn-p7",
+			RecordedAt: t0.Add(time.Duration(e.sec) * time.Second), EdgeSnapshotID: int64(i + 1), CountValue: int64(100 + i),
+			Delta: e.delta, Anomaly: e.anomaly, ProcessID: e.pid, StyleID: 3}})
 	}
 
 	r := chi.NewRouter()
@@ -142,16 +141,13 @@ func TestCellState_TargetIsTheStreamMedianWithNoTargetRow(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForPages(t)
 	t0 := time.Date(2026, 1, 16, 8, 0, 0, 0, time.UTC)
-	testutil.MustNoErr(t, db.EnsureHeartbeatPartitions(t0), "partitions")
 	// One part a fire; gaps of 20, 20, 30 and 20 s, so the median is 20 s.
 	var evs []heartbeat.PartEvent
 	for i, sec := range []int{0, 20, 40, 70, 90} {
 		evs = append(evs, heartbeat.PartEvent{StationUID: "stn-target", RecordedAt: t0.Add(time.Duration(sec) * time.Second),
 			EdgeSnapshotID: int64(i + 1), CountValue: int64(100 + i), Delta: 1, ProcessID: 7, StyleID: 3})
 	}
-	if _, rejected := db.InsertCellPartEvents(evs); len(rejected) != 0 {
-		t.Fatalf("seed ticks: rejected %+v", rejected)
-	}
+	testdb.SeedReadingsHistory(t, db, evs)
 	want := heartbeat.EstimateTarget(evs)
 	if want != 20*time.Second {
 		t.Fatalf("fixture: the stream's median is %v, want 20s", want)
@@ -181,7 +177,7 @@ func TestCellState_TargetIsTheStreamMedianWithNoTargetRow(t *testing.T) {
 // process, one process, three, a stale cell and one with no bindings (neither
 // listed; ids fall back to the station grain), one label on two stations (both
 // listed; the first by name). Fixture rows name only the columns every shape
-// of edge_cells and cell_part_events has. Not parallel: it swaps the clock.
+// of edge_cells has. Not parallel: it swaps the clock.
 func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 	h, db := testHandlersForPages(t)
 	t0 := time.Date(2026, 1, 20, 8, 0, 0, 0, time.UTC)
@@ -189,7 +185,6 @@ func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 	prevClock := clock.Default()
 	clock.SetDefault(clock.NewManual(now))
 	t.Cleanup(func() { clock.SetDefault(prevClock) })
-	testutil.MustNoErr(t, db.EnsureHeartbeatPartitions(t0), "partitions")
 
 	const stnA, stnB = "stn-cellpin-a", "stn-cellpin-b"
 	bind := func(plc string, pids ...int64) string {
@@ -236,11 +231,9 @@ func TestCellsAPI_CatalogCellWithNoConfigRow(t *testing.T) {
 		{stnB, 25, 31, 1, ""}, {stnB, 45, 31, 1, ""},
 	}
 	for i, e := range evs {
-		if _, err := db.Exec(`INSERT INTO cell_part_events (station_uid, recorded_at, edge_snapshot_id, count_value, delta, anomaly, process_id, style_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, 3)`,
-			e.station, t0.Add(time.Duration(e.sec)*time.Second), i+1, 100+i, e.delta, e.anomaly, e.pid); err != nil {
-			t.Fatalf("seed: %v", err)
-		}
+		testdb.SeedReadingsHistory(t, db, []heartbeat.PartEvent{{StationUID: e.station,
+			RecordedAt: t0.Add(time.Duration(e.sec) * time.Second), EdgeSnapshotID: int64(i + 1), CountValue: int64(100 + i),
+			Delta: e.delta, Anomaly: e.anomaly, ProcessID: e.pid, StyleID: 3}})
 	}
 	boards := h.engine.DashboardService()
 	plantBoard, err := boards.Create(service.DashboardInput{Name: "Cells pin plant", Kind: "heartbeat", Enabled: true})

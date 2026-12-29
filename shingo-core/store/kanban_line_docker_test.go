@@ -29,7 +29,7 @@ func TestKanbanCounts_TopsAndBottomsIsNoStockOfTheLevel(t *testing.T) {
 	slots := make([]int64, 3)
 	for i := range slots {
 		testutil.MustNoErr(t, db.QueryRow(
-			`INSERT INTO nodes (name, is_synthetic, enabled, parent_id) VALUES ($1, false, true, $2) RETURNING id`,
+			`INSERT INTO nodes (name, is_synthetic, enabled, parent_id, depth) VALUES ($1, false, true, $2, 1) RETURNING id`,
 			fmt.Sprintf("CL-SLOT-%d", i+1), grpID).Scan(&slots[i]), "slot")
 	}
 	testutil.MustNoErr(t, db.QueryRow(

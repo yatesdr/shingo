@@ -9,18 +9,18 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
+	"shingocore/store/nodes"
 	"shingocore/store/orders"
 )
 
 // TestC2bPin_AReleaseAnotherPassMadeIsNotReportedAsThisCalls: SweepLaneWaiters
 // records only what its own call released, which holds only if every release
-// arm says "not mine" (ErrAppendNotOwed) when the reload shows another pass
-// already went. Each subtest holds the struct its pass read before the other
-// release landed, the losing side of the race.
+// arm says "not mine" (ErrAppendNotOwed) when its claim's read shows another
+// pass already went. Each subtest holds the struct its pass read before the
+// other release landed, the losing side of the race.
 //
-// MUTATION: return nil instead of ErrAppendNotOwed from appendGateTail's or
-// releaseDwellingDigLeg's "no longer awaiting a tail" arm; its subtest reports
-// the release as this call's.
+// MUTATION: return a claim instead of ErrAppendNotOwed from claimWait's "past
+// wait" arm; both subtests report the release as this call's.
 //
 // Scar: an own-dig resume appended an order's tail and the floor's evaluator
 // reached it 3 ms later, found no tail owed, and returned it as released
@@ -42,12 +42,14 @@ func TestC2bPin_AReleaseAnotherPassMadeIsNotReportedAsThisCalls(t *testing.T) {
 		lane, err := db.GetNode(laneID)
 		testutil.MustNoErr(t, err, "read the lane")
 		c := candidateFor(t, db, &stale, gateEntryIndexFor(t, &stale))
-		if in, _, failed := d.releaseAdmittedCandidate(c, lane); in || failed {
-			t.Fatalf("release of an order another pass already appended: in=%v failed=%v, want neither — "+
-				"this call sent nothing, and the floor records what its call reports as in", in, failed)
+		c.lane = lane
+		noPropose := func(gateCandidate, *nodes.Node, QueueCause) {}
+		if in, _, why := d.releaseRetrieveCandidate(c, noPropose); in || !errors.Is(why, ErrAppendNotOwed) {
+			t.Fatalf("release of an order another pass already appended: in=%v why=%v, want not in and not "+
+				"owed — this call sent nothing, and the floor records what its call reports as in", in, why)
 		}
-		if err := d.appendGateTail(&stale, "C2B171A probe"); !errors.Is(err, ErrAppendNotOwed) {
-			t.Fatalf("appendGateTail on an order whose tail is already appended returned %v, want "+
+		if _, err := d.claimWait(stale.ID, stale.WaitIndex); !errors.Is(err, ErrAppendNotOwed) {
+			t.Fatalf("a claim on an order whose tail is already appended returned %v, want "+
 				"ErrAppendNotOwed (the arm 171's floor pass logged)", err)
 		}
 	})
@@ -80,9 +82,9 @@ func TestC2bPin_AReleaseAnotherPassMadeIsNotReportedAsThisCalls(t *testing.T) {
 		}
 
 		c := gateCandidate{order: &stale, dwell: true}
-		if freed, _ := d.releaseDweller(c, dug); freed {
-			t.Fatal("releaseDweller reported freeing a leg the arrival had already released — the floor " +
-				"would record that release as its own")
+		if freed, _, why := d.releaseDweller(c, dug); freed {
+			t.Fatalf("releaseDweller reported freeing a leg the arrival had already released (why %v) — "+
+				"the floor would record that release as its own", why)
 		}
 	})
 }

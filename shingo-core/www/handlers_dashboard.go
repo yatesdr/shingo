@@ -49,9 +49,8 @@ func (h *Handlers) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	// Inventory count anomalies: the open report_divergence episodes, where the
 	// Edge's lineside report and Core's count disagree about a carrier or a
-	// seat. The same list the Inventory page shows.
-	// A failed read leaves the tile out rather than showing a zero it did not
-	// measure.
+	// seat. A failed read leaves the tile out rather than showing a zero it did
+	// not measure.
 	anomalies, err := h.engine.InventoryService().OpenReportDivergences()
 	if err != nil {
 		log.Printf("dashboard: count anomalies: %v", err)
@@ -166,7 +165,8 @@ type countAnomalyView struct {
 	Station   string
 }
 
-// countAnomalyClass is the same wording the Inventory page uses.
+// countAnomalyClass is the dashboard's words for each class of open report
+// divergence (store.OpenReportDivergence.Class).
 var countAnomalyClass = map[string]string{
 	"count":           "count differs",
 	"epoch":           "Edge counting an old load",

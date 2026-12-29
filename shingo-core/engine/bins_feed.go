@@ -26,8 +26,8 @@ func (e *Engine) SubscribeBinsFeed(h BinsFeedHooks) {
 		ev := evt.Payload
 		h.Changed(ev.BinID, ev.NodeID, ev.FromNodeID, ev.ToNodeID)
 	}, EventBinUpdated)
-	// The lift: the carrier left its node, and its generation ended with it
-	// (LiftToTransitTx). The node it left is the one that changed.
+	// The lift: the carrier left its node (LiftToTransitTx). The node it left
+	// is the one that changed.
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, BinEnteredTransitEvent]) {
 		h.Changed(evt.Payload.BinID, evt.Payload.FromNodeID)
 	}, EventBinEnteredTransit)

@@ -195,6 +195,16 @@ func (e *Engine) handleVendorStatusChange(ev OrderStatusChangedEvent) {
 
 	// Send dedicated staged notification when robot is dwelling
 	if newStatus == dispatch.StatusStaged {
+		// First the row is settled against the fleet: a segment the fleet took
+		// whose row write was lost puts the robot one wait past the row, and the
+		// Edge must be told the wait the robot is at.
+		e.dispatcher.SettleAtWait(order.ID)
+		// And a station release Core holds while it settles is asked again
+		// (dispatch/settle_hold.go), so the station is told where the robot is
+		// after the fleet has been read.
+		if e.dispatcher.HoldsUnsettledRelease(order) {
+			e.dispatcher.RedriveUnsettledReleases(order.ID)
+		}
 		// And put the reason on the row for a station-owned wait: with no code,
 		// cause or sentence it reads as an order nobody has evaluated. Only for
 		// station waits: a lane wait is Core's, and the evaluator writes its own

@@ -1,9 +1,13 @@
 package service
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"shingo/protocol"
+	"shingocore/store"
 	"shingocore/store/bins"
 )
 
@@ -24,34 +28,32 @@ import (
 // can arrive between the check and the write; locking the group for a modal
 // would be worse.
 
-// KanbanGuard is what the floor says about a pending change.
+// KanbanGuard is what a guard says about a pending change: the floor, for the
+// holds-bins guard; the kanbans' sources, for CheckLanesRemovedChange.
 type KanbanGuard struct {
 	// Blocked is the human sentence, empty when nothing is in the way.
 	Blocked string `json:"blocked,omitempty"`
 	// Drain names live orders that were already sourcing from this group when
 	// it was reserved. Reported, never blocking — see checkStrictDrain.
 	Drain []string `json:"drain,omitempty"`
+	// Kanbans names, for a removal of lanes, the kanbans that name one of
+	// them as a source (CheckLanesRemovedChange).
+	Kanbans []string `json:"kanbans,omitempty"`
 }
 
-// residents returns the carriers standing at a group's DIRECT children.
-//
-// Direct children only, which is exact rather than a shortcut: a kanban
-//
-//	is refused at save time unless it is flat, so its direct children are
-//
-// all of it. A recursive walk here would be code whose extra reach can never be
-// exercised, and the first person to make groups nestable would find it already
-// written and assume it had been thought about.
+// residents returns the carriers standing on a kanban's slots, its own
+// positions and its lanes' slots (store.DB.ListKanbanSlots).
+// PIN: TestKanbanGuard_ALaneKanbansCarts
 func (s *NodeService) residents(groupNodeID int64) ([]*bins.Bin, error) {
-	children, err := s.db.ListChildNodes(groupNodeID)
+	slots, err := s.db.ListKanbanSlots(groupNodeID)
 	if err != nil {
-		return nil, fmt.Errorf("read children of group %d: %w", groupNodeID, err)
+		return nil, fmt.Errorf("read slots of group %d: %w", groupNodeID, err)
 	}
-	if len(children) == 0 {
+	if len(slots) == 0 {
 		return nil, nil
 	}
-	ids := make([]int64, len(children))
-	for i, c := range children {
+	ids := make([]int64, len(slots))
+	for i, c := range slots {
 		ids[i] = c.ID
 	}
 	return s.db.ListBinsByNodes(ids)
@@ -197,18 +199,20 @@ func (s *NodeService) CheckKanbanTypesChange(groupNodeID int64, keeping []int64,
 // reserve goes up. It reports and does not block: the fence does not reach
 // back to cancel admitted orders, so the operator is told in advance that
 // they may still take carriers. Pre-dispatch states only, the set
-// ListActiveBySourceRef answers: an order past dispatch has its carrier.
+// ListActiveBySourceRef answers: an order past dispatch has its carrier. An
+// order sources from the group or any node below it, a lane or its slot.
+// PIN: TestKanbanGuard_StrictOnReportsDrain, TestKanbanGuard_ALaneKanbansCarts
 func (s *NodeService) checkStrictDrain(groupNodeID int64) ([]string, error) {
 	group, err := s.db.GetNode(groupNodeID)
 	if err != nil {
 		return nil, err
 	}
 	names := []string{group.Name}
-	children, err := s.db.ListChildNodes(groupNodeID)
+	below, err := s.db.ListNodesBelow(groupNodeID)
 	if err != nil {
-		return nil, fmt.Errorf("read children of %s: %w", group.Name, err)
+		return nil, fmt.Errorf("read the nodes below %s: %w", group.Name, err)
 	}
-	for _, c := range children {
+	for _, c := range below {
 		names = append(names, c.Name)
 	}
 	live, err := s.db.ListActiveOrdersBySourceRef(names)
@@ -220,4 +224,97 @@ func (s *NodeService) checkStrictDrain(groupNodeID int64) ([]string, error) {
 		out = append(out, fmt.Sprintf("order %d (%s, from %s)", o.ID, o.Status, o.SourceNode))
 	}
 	return out, nil
+}
+
+// ErrLaneSourced is a delete refused because a kanban names a lane it would
+// remove as a source, at a door with no confirm to carry force back.
+var ErrLaneSourced = errors.New("a kanban names the lane as a source")
+
+// LaneSourcedError is ErrLaneSourced with the guard's words.
+type LaneSourcedError struct{ Guard KanbanGuard }
+
+func (e *LaneSourcedError) Error() string { return e.Guard.Blocked }
+
+func (e *LaneSourcedError) Unwrap() error { return ErrLaneSourced }
+
+// CheckLanesRemovedChange runs the guard when a save removes lanes: a lane a
+// kanban names as a source leaves the kanban's sources with it (kanban_sources
+// cascades on the lane's delete), and the kanban's keeper stops pulling from
+// it. Unless force, Blocked names the lanes and the kanbans, and Kanbans lists
+// the kanbans by name. It reads the stored sources through the pool, so a
+// caller inside the removing transaction still sees the rows its delete
+// cascades.
+// PIN: TestApiWriteGroupLayout_TheSaveAndItsRefusals
+func (s *NodeService) CheckLanesRemovedChange(laneIDs []int64, force bool) (KanbanGuard, error) {
+	return lanesSourcedGuard(s.db, laneIDs, force)
+}
+
+// CheckNodeDeleteChange is CheckLanesRemovedChange for a node's delete: the
+// lanes it removes are the node itself when it is a lane, and the lanes below
+// it when it is a group (nodes.DeleteGroup deletes them).
+// PIN: TestGroupDeleteDoors_ALaneAKanbanNamesAsASource
+func (s *NodeService) CheckNodeDeleteChange(nodeID int64, force bool) (KanbanGuard, error) {
+	if force {
+		return KanbanGuard{}, nil
+	}
+	lanes, err := lanesGoingWith(s.db, nodeID)
+	if err != nil {
+		return KanbanGuard{}, err
+	}
+	return lanesSourcedGuard(s.db, lanes, false)
+}
+
+// lanesGoingWith is the lanes a delete of nodeID removes: itself when a lane,
+// the lanes below it when a group, else none.
+func lanesGoingWith(db *store.DB, nodeID int64) ([]int64, error) {
+	n, err := db.GetNode(nodeID)
+	if err != nil || n == nil {
+		return nil, err
+	}
+	switch n.NodeTypeCode {
+	case protocol.NodeClassLANE:
+		return []int64{n.ID}, nil
+	case protocol.NodeClassNGRP:
+		below, err := db.ListNodesBelow(nodeID)
+		if err != nil {
+			return nil, fmt.Errorf("read the nodes below %s: %w", n.Name, err)
+		}
+		var lanes []int64
+		for _, c := range below {
+			if c.NodeTypeCode == protocol.NodeClassLANE {
+				lanes = append(lanes, c.ID)
+			}
+		}
+		return lanes, nil
+	}
+	return nil, nil
+}
+
+// lanesSourcedGuard is the guard over laneIDs: nothing under force or when no
+// kanban names one of them as a source.
+func lanesSourcedGuard(db *store.DB, laneIDs []int64, force bool) (KanbanGuard, error) {
+	var g KanbanGuard
+	if force || len(laneIDs) == 0 {
+		return g, nil
+	}
+	named, err := db.ListKanbansSourcingFrom(laneIDs)
+	if err != nil || len(named) == 0 {
+		return g, err
+	}
+	var lanes []string
+	for _, n := range named {
+		if !slices.Contains(g.Kanbans, n.Kanban) {
+			g.Kanbans = append(g.Kanbans, n.Kanban)
+		}
+		if !slices.Contains(lanes, n.Source) {
+			lanes = append(lanes, n.Source)
+		}
+	}
+	slices.Sort(lanes)
+	g.Blocked = fmt.Sprintf("%s %s %s of %s %s: removing %s drops %s.",
+		plural(len(lanes), "Lane", "Lanes"), strings.Join(lanes, ", "),
+		plural(len(lanes), "is a source", "are sources"),
+		plural(len(g.Kanbans), "kanban", "kanbans"), strings.Join(g.Kanbans, ", "),
+		plural(len(lanes), "it", "them"), plural(len(lanes), "that source", "those sources"))
+	return g, nil
 }

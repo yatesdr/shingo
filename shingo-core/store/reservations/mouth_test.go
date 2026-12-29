@@ -351,69 +351,6 @@ func TestLaneForNode(t *testing.T) {
 	}
 }
 
-// TestAuditLaneGeometry: a clean LANE+slots and a flat position (depth 1 under a
-// group) draw no warning; an NGRP-direct tiered node and a lane nested under a
-// lane each draw one.
-func TestAuditLaneGeometry(t *testing.T) {
-	t.Parallel()
-	db := testdb.Open(t)
-	testdb.SetupStandardData(t, db)
-
-	// Clean lane — must NOT appear in the audit.
-	laneWithSlots(t, db, "LANE-OK", 3)
-	warnings, err := db.AuditLaneGeometry()
-	testutil.MustNoErr(t, err, "audit (clean)")
-	for _, w := range warnings {
-		if strings.Contains(w, "LANE-OK") {
-			t.Fatalf("clean lane flagged by audit: %q", w)
-		}
-	}
-
-	// NGRP-direct tiered node — a depth above 1 on a non-lane child. The node
-	// writes keep it at 1 (nodes.flattenOffLaneSQL), so it is written the way a
-	// row from before v177 or from outside the store arrives: by hand.
-	ngrpType, _ := db.GetNodeTypeByCode(protocol.NodeClassNGRP)
-	ngrp := &nodes.Node{Name: "NGRP-BAD", IsSynthetic: true, Enabled: true, NodeTypeID: &ngrpType.ID}
-	testutil.MustNoErr(t, db.CreateNode(ngrp), "create ngrp")
-	tiered := &nodes.Node{Name: "NGRP-BAD-TIER", Enabled: true, ParentID: &ngrp.ID}
-	testutil.MustNoErr(t, db.CreateNode(tiered), "create tiered ngrp child")
-	if _, err := db.Exec(`UPDATE nodes SET depth = 3 WHERE id = $1`, tiered.ID); err != nil {
-		t.Fatalf("tier the ngrp child by hand: %v", err)
-	}
-	one := 1
-	flat := &nodes.Node{Name: "NGRP-FLAT", Enabled: true, ParentID: &ngrp.ID, Depth: &one}
-	testutil.MustNoErr(t, db.CreateNode(flat), "create flat ngrp child")
-
-	// Lane nested under a lane.
-	laneType, _ := db.GetNodeTypeByCode(protocol.NodeClassLANE)
-	outer := &nodes.Node{Name: "LANE-OUTER", IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: testdb.MarkedGroup(t, db, "LANE-OUTER-GRP")}
-	testutil.MustNoErr(t, db.CreateNode(outer), "create outer lane")
-	testdb.MarkGroup(t, db, outer.ID)
-	inner := &nodes.Node{Name: "LANE-INNER", IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: &outer.ID}
-	testutil.MustNoErr(t, db.CreateNode(inner), "create nested lane")
-
-	warnings, err = db.AuditLaneGeometry()
-	testutil.MustNoErr(t, err, "audit (bad)")
-	var sawTier, sawNest bool
-	for _, w := range warnings {
-		if strings.Contains(w, "NGRP-FLAT") {
-			t.Errorf("a flat position (depth 1 under a group) was flagged: %q", w)
-		}
-		if strings.Contains(w, "NGRP-BAD-TIER") {
-			sawTier = true
-		}
-		if strings.Contains(w, "LANE-INNER") {
-			sawNest = true
-		}
-	}
-	if !sawTier {
-		t.Errorf("audit did not flag the NGRP-direct tiered node; warnings=%v", warnings)
-	}
-	if !sawNest {
-		t.Errorf("audit did not flag the nested lane; warnings=%v", warnings)
-	}
-}
-
 // TestMouth_BeneficiaryOwnHoldDoesNotRefuseItsOwnDig pins the rule at the row
 // layer: a dig raised on behalf of an order is not refused by that order's own
 // mouth hold, and is still refused by anybody else's. Two owners, two rows, one

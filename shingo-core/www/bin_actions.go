@@ -69,16 +69,43 @@ func (h *Handlers) binMaintenance(b *domain.Bin, _ json.RawMessage) error {
 	return nil
 }
 
+// binRetire is the retire verb of the action table; the line its page shows
+// is retireBin's (binActionAnswered).
 func (h *Handlers) binRetire(b *domain.Bin, _ json.RawMessage) error {
+	_, err := h.retireBin(b)
+	return err
+}
+
+// retireBin retires b and returns the line the bins page shows beside the
+// done retire: where the bin stood when a station claims that node, as the
+// retire read it in its own transaction (BinService.Retire), and to take it
+// off the floor; "" otherwise. Core then reads the node empty, so the next
+// delivery can be sent there with the carrier still standing in its way.
+// PIN: TestBinAction_Retire_AtANodeAStationClaimsSaysToRemoveTheBin
+func (h *Handlers) retireBin(b *domain.Bin) (string, error) {
 	// Retire sets status='retired' and node_id=NULL together
 	// (BinService.Retire), so the carrier frees its slot in the node-tile and
 	// capacity readers at once.
-	if err := h.engine.BinService().Retire(b.ID); err != nil {
-		return err
+	node, err := h.engine.BinService().Retire(b.ID)
+	if err != nil {
+		return "", err
 	}
 	h.engine.AuditService().Append("bin", b.ID, "status", b.Status.String(), string(domain.BinStatusRetired), protocol.AuditActorUI)
 	h.emitBinUpdate(b, engine.BinActionStatusChanged, "")
-	return nil
+	if node == "" {
+		return "", nil
+	}
+	return "Bin is at " + node + ". Remove it from the floor before the next delivery.", nil
+}
+
+// binActionAnswered runs one verb as executeBinAction does and returns the
+// line the bins page shows beside the done verb: a retire's (retireBin), ""
+// for every other verb.
+func (h *Handlers) binActionAnswered(b *domain.Bin, action string, params json.RawMessage) (string, error) {
+	if action == "retire" {
+		return h.retireBin(b)
+	}
+	return "", h.executeBinAction(b, action, params)
 }
 
 // binRelease releases a STAGED bin. A bin in any other status is refused with
@@ -132,8 +159,10 @@ func (h *Handlers) binUnlock(b *domain.Bin, _ json.RawMessage) error {
 }
 
 func (h *Handlers) binLoadPayload(b *domain.Bin, params json.RawMessage) error {
-	// UOPOverride is *int so an explicit zero survives the wire: absent =
-	// template capacity; present (0 included) = the operator's declared count.
+	// UOPOverride is *int so absent and 0 stay apart: absent = template
+	// capacity; present = the operator's declared count. A count under 1,
+	// typed or not, is refused (service.ErrLoadOfZero, ErrNoStandardPack),
+	// answered 400 as every action's refusal.
 	// Scar: www-load-explicit-zero
 	var p struct {
 		PayloadCode string `json:"payload_code"`

@@ -801,6 +801,10 @@ textarea { resize: vertical; min-height: 60px; }
    line break. */
 #bin-table td code { white-space: nowrap; }
 .bt-table td code { white-space: nowrap; }
+#edges-table td code, #edges-table td.edge-host { white-space: nowrap; }
+/* An older era's line under Behind ("+ era 1") is one token: split, the era
+   number stands alone and reads as a count. */
+#edges-table .edge-log-older { white-space: nowrap; }
 /* A family tab's key strip (bins-keystrip.js): one line at rest, each key
    with its small Change, the scene's sync time muted at the end; Save keys and
    Cancel only while a picked key is not saved. */
@@ -1242,9 +1246,6 @@ th.sort-desc::after { content: ' \2193'; color: var(--primary); }
   text-align: center;
 }
 .smkt-add-lane:hover { color: var(--primary); border-color: var(--primary); }
-/* A group without waiting spots cannot take a lane: the line is the control and
-   reads as a link to where its spots are set, not as the add button. */
-.smkt-add-lane-blocked { border: none; color: var(--text); text-decoration: underline; }
 .ngrp-direct .smkt-lane-slots {
   border: 1px dashed var(--border);
   border-radius: var(--radius);
@@ -1902,10 +1903,9 @@ body[data-dashboard-kind="node-report"] #dash-main {
 
 /* ═══ Inventory page ════════════════════════════════════════════════════════
  * /inventory is two tables, supermarket positions and lines (.loop-*): values
- * in cells, the meaning in the header and its ⓘ. /inventory/count-history
- * carries the count ledger lists (.ledger-*, .di-*, .rh-table, below). Tokens
- * only; rules from the substrate ramp, indigo as chrome, status in .badge-* and
- * the red of a row past its threshold. */
+ * in cells, the meaning in the header and its ⓘ. Tokens only; rules from the
+ * substrate ramp, indigo as chrome, status in .badge-* and the red of a row
+ * past its threshold. */
 
 /* The search + controls bar, under the page's tabs (the shared .tabs, whose
    rule separates the header) and right-aligned. ONE ROW: .form-input is
@@ -1916,8 +1916,11 @@ body[data-dashboard-kind="node-report"] #dash-main {
 .inv-page > section { scroll-margin-top: 4.5rem; }
 .inv-live-stamp { font-size: var(--font-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
-/* The doubt line: one line above the tables, only when a count is in doubt. */
-.loop-doubt { margin: 0 0 var(--sp-3); font-size: var(--font-sm); line-height: 1.8; }
+/* The doubt chip above the tables, only when a count is in doubt, and the short
+   list it opens (a card holding a .loop-table, as the tables below are). */
+.loop-doubt { margin: 0 0 var(--sp-3); font-size: var(--font-sm); }
+.loop-doubt-chip { border: 0; font: inherit; cursor: pointer; }
+.loop-doubt-list { margin-top: var(--sp-2); }
 
 /* The tables. Headers on the type scale, two weights; one value per cell,
    every numeric column right-aligned and tabular. */
@@ -1988,9 +1991,8 @@ body[data-dashboard-kind="node-report"] #dash-main {
 }
 }
 
-/* Count history and the pages that took its sections: the tables (the tick feed
-   on count history, Kanbans on the Nodes page, Lineside Buckets on the
-   Bins page) and the flagged-carrier link in count history's banner. */
+/* The tables of Kanbans on the Nodes page and Lineside Buckets on the Bins
+   page. */
 .rh-table { width: 100%; border-collapse: collapse; font-size: var(--font-sm); }
 .rh-table th { font-weight: 600; color: var(--text-muted); font-size: var(--font-xs); text-transform: uppercase; letter-spacing: 0.05em; text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); }
 .rh-table td { padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -1999,14 +2001,11 @@ body[data-dashboard-kind="node-report"] #dash-main {
    a green tick, it is nothing happening — so only the short case is marked. */
 .kanban-short { color: var(--warning); font-weight: 600; }
 .chev { display: inline-block; transition: transform var(--dur-fast, 0.15s) var(--ease, ease); color: var(--text-muted); }
-.alerts-banner .link-btn { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 
 /* Lineside bucket staleness. */
 .stale-7 { color: var(--viz-amber); }
 .stale-30 { color: var(--viz-coral); font-weight: 600; }
 tr.row-stale > td { background: color-mix(in srgb, var(--viz-coral) 7%, transparent); }
-
-.drill-narrative { margin-top: 0.75rem; color: var(--text-muted); font-size: var(--font-sm); }
 
 /* ── Core Health strip (dashboard) ─────────────────────────────────────────
    One horizontal band replacing the two grid-6 stat rows. The constraint the
@@ -2200,113 +2199,6 @@ a.cs-fig { color: inherit; text-decoration: none; }
    A gap is worse — a reader fills it with a guess. */
 .dwell-thin .dwell-val { opacity: 0.65; }
 .dwell-thin .dwell-count { color: var(--warning); }
-
-/* ── Ledger exceptions (count history) ─────────────────────────────────────────
-   Rendered only when the list is non-empty — the JS emits nothing otherwise.
-   An exception list that always shows something is not an exception list. */
-.ledger-exceptions {
-  border: 1px solid var(--danger);
-  border-radius: 4px;
-  padding: 0.6rem 0.75rem;
-  margin-bottom: 0.75rem;
-  background: color-mix(in srgb, var(--danger) 6%, transparent);
-}
-.ledger-exceptions__head { font-size: 0.85rem; margin-bottom: 0.35rem; }
-.ledger-exceptions__list {
-  margin: 0; padding-left: 1.1rem;
-  font-size: 0.8rem; color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.ledger-exceptions__list b { color: var(--danger); }
-
-/* ── Delta integrity (count history) ───────────────────────────────────────────
-   Sits directly under the ledger exceptions and is read WITH it. Deliberately
-   the quieter of the two: this panel names a MECHANISM, its neighbour names a
-   broken count. Amber, not red — nothing here is itself a fault. Blank on a
-   good day; the JS emits nothing when there is nothing to say. */
-.delta-integrity {
-  border: 1px solid var(--viz-amber);
-  border-radius: 4px;
-  padding: 0.6rem 0.75rem;
-  margin-bottom: 0.75rem;
-  background: color-mix(in srgb, var(--viz-amber) 5%, transparent);
-}
-.delta-integrity__head { font-size: 0.85rem; margin-bottom: 0.35rem; }
-
-.di-info {
-  cursor: help; opacity: 0.7; margin-left: 0.2rem;
-  border-bottom: 1px dotted currentColor;
-}
-.di-info:hover { opacity: 1; }
-
-/* ── Delta integrity rows ──────────────────────────────────────────────────
- * FOUR ALIGNED COLUMNS, NOT SENTENCES. Seventeen rows of prose restating the
- * same two clauses around two numbers made the numbers — the only part that
- * varies — the hardest thing to find, and impossible to compare down the
- * column because nothing lined up. The detail moved to the row tooltip.
- * tabular-nums is load-bearing: it is what lets the eye run the column. */
-.di-rows { font-size: 0.8rem; font-variant-numeric: tabular-nums; }
-.di-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 5.5rem 4.5rem minmax(4rem, auto);
-  gap: 0.5rem; align-items: baseline;
-  padding: 0.15rem 0.25rem; border-radius: 3px;
-}
-.di-row:hover { background: color-mix(in srgb, var(--viz-amber) 8%, transparent); }
-.di-row--head {
-  font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em;
-  color: var(--text-muted); border-bottom: 1px solid var(--border);
-  margin-bottom: 0.15rem; padding-bottom: 0.2rem;
-}
-.di-row--head:hover { background: none; }
-.di-pay { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.di-uop { text-align: right; color: var(--viz-amber); font-weight: 600; cursor: help; }
-.di-row--head .di-uop, .di-row--head .di-drops, .di-row--head .di-flags {
-  color: var(--text-muted); font-weight: inherit; cursor: default;
-}
-/* Direction rides the figure as a word (high / low). Colour is a
-   REINFORCEMENT, never the only carrier. */
-.di-dir { font-size: 0.85em; opacity: 0.85; }
-.di-dir--below { color: var(--danger); }
-.di-drops { text-align: right; color: var(--text-muted); }
-.di-flags { display: flex; gap: 0.3rem; align-items: baseline; justify-content: flex-end; }
-/* The ledger total printed beside the drop total — the comparison the panel
-   exists for, so it reads as a peer of the number before it, not an aside. */
-.di-ledger { color: var(--danger); font-variant-numeric: tabular-nums; font-weight: 600; }
-
-/* ── The two ledger panels, side by side ───────────────────────────────────
- * Read as a PAIR: the left names a broken count, the right names the count
- * that never landed. Stacked full-width, comparing them cost a scroll.
- *
- * Flex rather than grid so that when one panel is empty — which is the good
- * day, and the common case — `:empty` removes it and the survivor takes the
- * full width instead of sitting in a half-width column beside dead space. */
-.ledger-row {
-  display: flex; flex-wrap: wrap; gap: 0.75rem;
-  align-items: flex-start; margin-bottom: 0.75rem;
-}
-.ledger-row > div:empty { display: none; }
-.ledger-row > div { flex: 1 1 22rem; min-width: 0; }
-/* The row owns the spacing now; the panels keeping their own bottom margin
-   would double it against the flex gap. */
-.ledger-row .ledger-exceptions, .ledger-row .delta-integrity { margin-bottom: 0; }
-
-/* ── Strict-pack lists (count history): dropped holds, declared-full stamps ────
- * Routine records, not faults: a plain border, no chip, and a quiet line
- * rather than nothing when the window is empty. Node and time lead each row
- * because a dropped hold and the stamp of the next bin describe the same
- * parts, and those two columns are how a reader pairs them. */
-.ledger-routine {
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0.6rem 0.75rem;
-}
-.ledger-routine__head { font-size: 0.85rem; margin-bottom: 0.35rem; }
-.ledger-routine__list {
-  margin: 0; padding-left: 1.1rem;
-  font-size: 0.8rem; color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
 
 /* ── Demand episodes (Phase 6: 5.1, 5.4, 5.5, 5.6, 5.14) ──────────────────
  *
@@ -2731,3 +2623,66 @@ a.cs-fig { color: inherit; text-decoration: none; }
 .wiki-folder { margin: 1.6rem 0 .4rem; font-size: 1.05rem; }
 .wiki-list { list-style: none; padding: 0; margin: 0; }
 .wiki-list li { padding: .15rem 0; }
+
+/* ── A node group's pop-up (nodes-group.js), Make it a lane and Show on map
+   (nodes-group-map.js). The settings shape is shared/components.css's .set-ui;
+   these place the pop-up's own parts. ─────────────────────────────────── */
+.grp-modal { width: 880px; max-width: calc(100vw - 2rem); }
+.grp-head { display: flex; align-items: center; gap: 14px; margin-bottom: 4px; }
+.grp-head h2 { margin: 0; font-size: 1.25rem; }
+/* The In use switch, its one line under it in the fields' sub-label style
+   (components.css .set-fld small). */
+.grp-inuse { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.grp-inuse-row { display: flex; align-items: center; gap: 10px; }
+.set-ui .grp-inuse small { display: block; color: var(--text-muted); font-size: 11.5px; font-weight: 400; white-space: nowrap; }
+.grp-modal .set-sect { margin-top: 10px; }
+.grp-modal .set-fld { padding: 4px 0; }
+.grp-val { font-size: 13px; }
+.grp-rail-box, .grp-lane { padding: 8px 0 4px; }
+.grp-direct { border: 1px dashed var(--border); border-radius: 6px; width: fit-content; max-width: 100%; }
+.grp-rail { display: flex; align-items: center; gap: 8px; }
+.grp-lane-name { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+/* A popover in the pop-up (nodes-group-map.js placePop keeps it inside the
+   modal): its head and search box stay, and its list scrolls in what is left. */
+.grp-pop { position: fixed; z-index: var(--z-popover); display: flex; flex-direction: column; min-width: 300px;
+  max-width: min(420px, calc(100vw - 2rem)); max-height: 360px; overflow: hidden;
+  padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-lg, 0 8px 24px rgba(0,0,0,.25)); }
+.grp-pop[hidden] { display: none; }
+.grp-pop > :last-child { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.grp-pop .picker { flex: 1 1 auto; min-height: 0; }
+.grp-pop .picker-list { flex: 1 1 auto; min-height: 0; max-height: none; }
+.grp-pop-spots { width: 420px; }
+.grp-pop-head { flex: 0 0 auto; margin-bottom: 6px; color: var(--text-muted); font-size: 12px; }
+.grp-spot-chips { display: contents; }
+.set-ui .set-chip-x { padding: 0 0 0 2px; border: 0; background: none; color: inherit; cursor: pointer; }
+/* A waiting spot with no route to a lane's way in (nodes-group.js
+   spotChipsHTML): .chip-warn's fill and ink, its edge amber. */
+.set-ui .set-chip.warn { background: color-mix(in srgb, var(--viz-amber) 20%, transparent); border-color: var(--viz-amber); color: var(--chip-ink-near); }
+.grp-spot-list { width: 420px; max-width: 100%; }
+.grp-modal .grp-fld-top { align-items: start; }
+.grp-spot-list .picker-note, .grp-spot-list .picker-why,
+.grp-pop .picker-note, .grp-pop .picker-why { margin-left: auto; }
+.grp-contents-table { margin-top: 6px; font-size: 0.8rem; }
+.grp-kanban-editor { padding: 6px 0; }
+.smkt-lane-slots > .smkt-end { align-self: center; padding: 0 4px; font-size: var(--font-xs); }
+.grp-map-modal { width: 820px; max-width: calc(100vw - 2rem); }
+/* The shared scene look (scene-view.css, loaded on first use) on a light floor. */
+.grp-map-host { position: relative; height: 380px; overflow: hidden; border: 1px solid var(--border); border-radius: 0.5rem;
+  background: var(--bg); --map-floor: var(--bg); --map-aisle: var(--sub-4); }
+.grp-map-legend { display: flex; gap: 16px; margin-top: 8px; color: var(--text-muted); font-size: var(--font-sm); }
+.grp-map-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; vertical-align: -1px; box-sizing: border-box; }
+.grp-map-legend .lg-wait { background: var(--accent); }
+.grp-map-legend .lg-can { background: var(--surface); border: 2px solid var(--sub-4); }
+.grp-map-legend .lg-cannot { border: 2px dashed var(--sub-4); }
+.grp-map-wait { fill: var(--accent); }
+/* An aisle on a route through points the map leaves out (nodes-group-map.js
+   faintLanes): the scene's aisle, fainter (scene-view.css .map-aisle). */
+.grp-map-faint { stroke: var(--map-aisle, #56698a); stroke-linecap: round; stroke-opacity: 0.3; }
+.grp-map-can { fill: var(--surface); stroke: var(--sub-4); }
+.grp-map-cannot { fill: var(--bg); stroke: var(--sub-4); }
+.grp-map-slot { fill: var(--surface); stroke: var(--sub-4); }
+.grp-map-slot-name { fill: var(--text); font-weight: var(--fw-bold); }
+.grp-map-wayin { fill: var(--bg); stroke: var(--text-muted); }
+.grp-map-label { fill: var(--text); }
+.grp-map-strong { font-weight: var(--fw-bold); }
+.grp-map-note { fill: var(--text-muted); }

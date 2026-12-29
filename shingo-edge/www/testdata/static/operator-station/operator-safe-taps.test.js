@@ -317,8 +317,17 @@ function pressTile(id, role, o) {
         active_claim: { id: 40 + id, core_node_name: 'PLN_' + id, role: role, swap_mode: 'single_robot',
             payload_code: 'PART-A', allowed_payload_codes: ['PART-A'], uop_capacity: 20 },
         orders: o.orders || [], swap_ready: false, releases_as_pair: false,
+        release_offers: Object.fromEntries((o.orders || []).map(x => [String(x.id), offerOf(role, ['PART-A'])])),
         bin_state: { occupied: true, payload_code: 'PART-A', stocked: true, bin_label: 'BIN-1' },
     };
+}
+// offerOf is the offer the server ships for a leg at a press tile
+// (release.OfferFor): a consume release with a count asks, with PULL PARTS;
+// a produce release posts at the press.
+function offerOf(role, parts) {
+    return role === 'consume'
+        ? { header: 'steady', pull: true, parts: parts, count: true, buttons: ['release_partial', 'bin_empty'], asks: true }
+        : { header: '', pull: false, count: false, buttons: ['release'], asks: false };
 }
 // staged is an order standing at the node's wait, which offers RELEASE.
 function staged(id, nodeName) {
@@ -662,6 +671,7 @@ async function tap(node) { await node.click(); await flush(); }
     resetDOM();
     const quoted = pressTile(1, 'consume', { orders: [staged(951, 'PLN_1')] });
     quoted.active_claim.allowed_payload_codes = ['PART"A&B'];
+    quoted.release_offers['951'] = offerOf('consume', ['PART"A&B']);
     setView([quoted]);
     ctx.openModal(1);
     await tapModal('release-prompt:');

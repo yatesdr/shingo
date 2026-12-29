@@ -71,7 +71,9 @@ func (h *Handlers) handleRunningDashboard(w http.ResponseWriter, r *http.Request
 // apiRunningDashboard is the page's one read: the inventory loop grouped by
 // the rows' process. GET /api/running
 func (h *Handlers) apiRunningDashboard(w http.ResponseWriter, r *http.Request) {
-	v, err := h.engine.InventoryService().Loop(r.Context(), clock.Now(), h.engine.AppConfig().Sourceability.RateWindow)
+	disp := h.engine.AppConfig().DisplayConstants()
+	marks := service.LoopMarks{FarBelowZeroPct: disp.FarBelowZeroPct, OverRangePct: disp.OverRangePct}
+	v, err := h.engine.InventoryService().Loop(r.Context(), clock.Now(), h.engine.AppConfig().Sourceability.RateWindow, marks)
 	if err != nil {
 		http.Error(w, "running dashboard: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -222,7 +224,9 @@ func (h *Handlers) apiDashboardRunning(w http.ResponseWriter, r *http.Request) {
 			overrides = cfg.Cells
 		}
 	}
-	v, lerr := h.engine.InventoryService().Loop(r.Context(), clock.Now(), h.engine.AppConfig().Sourceability.RateWindow)
+	disp := h.engine.AppConfig().DisplayConstants()
+	marks := service.LoopMarks{FarBelowZeroPct: disp.FarBelowZeroPct, OverRangePct: disp.OverRangePct}
+	v, lerr := h.engine.InventoryService().Loop(r.Context(), clock.Now(), h.engine.AppConfig().Sourceability.RateWindow, marks)
 	if lerr != nil {
 		http.Error(w, "running dashboard: "+lerr.Error(), http.StatusInternalServerError)
 		return

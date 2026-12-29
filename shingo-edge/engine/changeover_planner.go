@@ -17,10 +17,10 @@ import (
 // fallbackAutoConfirm is the engine's auto-confirm flag, which an add's
 // retrieve honours. activePullByCoreNode says which side of a Sequential A/B
 // pair pulls now (resolveSequentialActivePull); an empty map takes its
-// tie-break. The diffs arrive after PlanPressPositions, so a press position
-// planned alone is its own diff. places is rule 6's reading of both styles
-// (changeoverPlaces), from the styles' claims, since a diff's claims may have
-// lost their spot to the leg (legDiffs).
+// tie-break. The diffs arrive after PlanPressPositions. places is rule 6's
+// reading of both styles (changeoverPlaces), from the styles' claims, since a
+// diff's claims may have lost their spot to the leg (legDiffs); tooling is the
+// tool change's facts, read at each position (toolingChangeover.at).
 func BuildChangeoverPlan(diffs []ChangeoverNodeDiff, nodes []processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool, tooling toolingChangeover, places changeoverPlaces) changeover.Plan {
 	plan, _ := BuildChangeoverPlanReporting(diffs, nodes, fallbackAutoConfirm, activePullByCoreNode, tooling, places)
 	return plan
@@ -36,6 +36,7 @@ func BuildChangeoverPlan(diffs []ChangeoverNodeDiff, nodes []processes.Node, fal
 func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool, tooling toolingChangeover, places changeoverPlaces) (changeover.Plan, []string) {
 	var actions []changeover.NodeAction
 	var skipped []string
+	carried := map[string]bool{} // hold nodes whose leaving spare a leg already carries out
 	for _, diff := range diffs {
 		if diff.Situation == SituationUnchanged {
 			continue
@@ -45,14 +46,11 @@ func BuildChangeoverPlanReporting(diffs []ChangeoverNodeDiff, nodes []processes.
 			skipped = append(skipped, diff.CoreNodeName)
 			continue
 		}
-		action := planNodeActionIn(places, diff, node, fallbackAutoConfirm, activePullByCoreNode)
+		action := planNodeActionIn(places, tooling.at(diff.CoreNodeName), diff, node, fallbackAutoConfirm, activePullByCoreNode)
+		tooling.carryOutFirst(&action, carried)
 		actions = append(actions, action)
 	}
-	// TOOLING RUNS LAST, over the finished plan. It is a decorator, not a
-	// planner: it edits legs the passes above produced rather than competing
-	// with them for the press. See changeover_tooling.go for why that placement
-	// is the fix and not merely a tidier arrangement.
-	plan := applyToolingChangeover(changeover.Plan{Actions: actions}, nodes, tooling, fallbackAutoConfirm)
+	plan := changeover.Plan{Actions: actions}
 	// Rule 12 over the whole plan, the tool change's legs included: a line
 	// position handled twice, left bare or set down on over its bin puts the
 	// actions that handle it in error.
@@ -90,14 +88,13 @@ func resolveSequentialActivePull(claim *processes.NodeClaim, activePull map[stri
 	return core, paired
 }
 
-// planNodeAction is planNodeActionIn with no places of the rest of either
-// style (changeoverPlaces' zero value): one diff planned alone.
-func planNodeAction(diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool) changeover.NodeAction {
-	return planNodeActionIn(changeoverPlaces{}, diff, node, fallbackAutoConfirm, activePullByCoreNode)
-}
-
-// planNodeActionIn plans one node's diff, with rule 6's places of both styles.
-func planNodeActionIn(places changeoverPlaces, diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool) changeover.NodeAction {
+// planNodeActionIn plans one node's diff, with rule 6's places of both styles
+// and the tool change at the node (at), which it reads before it asks the swap
+// type: a position its tool change clears and refills gets the tool change's
+// trip (planClearingAction), and its swap type's trip is never built. Every
+// other action is planned by its situation, then held for Tooling done where
+// the tool change holds the node (toolingAt.holdIncoming).
+func planNodeActionIn(places changeoverPlaces, at toolingAt, diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool) changeover.NodeAction {
 	action := changeover.NodeAction{
 		NodeID:       node.ID,
 		NodeName:     node.Name,
@@ -105,22 +102,27 @@ func planNodeActionIn(places changeoverPlaces, diff ChangeoverNodeDiff, node *pr
 		Situation:    string(diff.Situation),
 	}
 
-	switch diff.Situation {
-	case SituationSwap, SituationEvacuate:
-		// A tool change's node is planned as its mode's ordinary swap; the
-		// decorator (applyToolingChangeover) gives each marked position the
-		// clearing leg in its place. No builder writes a Tooling done wait.
+	swaps := diff.Situation == SituationSwap || diff.Situation == SituationEvacuate
+	switch {
+	case swaps && at.clears:
+		action = planClearingAction(action, at, diff, node, activePullByCoreNode)
+	case swaps:
 		action = planSwapAction(places, action, diff, node, activePullByCoreNode)
-	case SituationAdd:
-		action = planAddAction(action, diff, node, fallbackAutoConfirm, activePullByCoreNode)
-	case SituationDrop:
-		action = planDropAction(action, diff, node, fallbackAutoConfirm, activePullByCoreNode)
+	case diff.Situation == SituationAdd:
+		action = planAddAction(action, diff, fallbackAutoConfirm)
+	case diff.Situation == SituationDrop:
+		action = planDropAction(action, at, diff, node)
 	default:
 		return action
 	}
 	markChangeoverRefillEmpty(&action, diff.FromClaim, diff.ToClaim)
 	action.FollowOnPositions = followOnPositions(diff.ToClaim.Positions(), actionLegs(action)...)
 	action.FollowOns = len(action.FollowOnPositions)
+	if !(swaps && at.clears) {
+		// After the refill rule: a retrieve the hold makes complex keeps the
+		// empty flag holdInbound gives it, with no carrier named.
+		at.holdIncoming(&action)
+	}
 	return action
 }
 
@@ -130,9 +132,8 @@ func planNodeActionIn(places changeoverPlaces, diff ChangeoverNodeDiff, node *pr
 // it. refillPickup is the first half, where the step is built; this pass
 // catches a step built some other way (a struct literal, a hand-built list).
 // It writes what refillPickup writes (Empty, and refillCarrierPayload's
-// carrier), so the halves agree. A tool change's legs are built after this
-// pass (applyToolingChangeover) and rely on refillPickup alone. An add's
-// retrieve carries the rule in RetrieveOrderSpec.RetrieveEmpty (planAddAction).
+// carrier), so the halves agree. An add's retrieve carries the rule in
+// RetrieveOrderSpec.RetrieveEmpty (planAddAction).
 // PIN: TestEveryChangeoverRefillFetchesAnEmpty
 func markChangeoverRefillEmpty(action *changeover.NodeAction, fromClaim, toClaim *processes.NodeClaim) {
 	if toClaim == nil || toClaim.Role != protocol.ClaimRoleProduce || toClaim.InboundSource == "" {
@@ -244,8 +245,60 @@ func planSwapAction(places changeoverPlaces, action changeover.NodeAction, diff 
 	return action
 }
 
-// planAddAction plans a bare add: nothing to take away, so this is a staging or retrieve order.
-func planAddAction(action changeover.NodeAction, diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool) changeover.NodeAction {
+// planClearingAction plans a position its tool change clears and refills
+// (toolingAt.clears) by the tool change's trip, built once. A part the cell
+// carries over makes its round trip (setCarryoverRoundTrip); any other position
+// gets toolChangeTrip, fetching the incoming claim as its leg was decided
+// (toolingAt.incoming) and lifting at START: with no Ready press in front of
+// the lift, a live light curtain holds it (CurtainWaits, S7) and the departing
+// count is locked when the leg is made (ClearsAtStart, lockClearingCount). A
+// produce Sequential pair's parked side lifts its on-deck empty (onDeckEmpty).
+// A trip that lacks its own fields is refused for them (toolChangeTrip.needs).
+// PIN: TestChangeoverRules_ToolChange_AMarkedPositionNeedsOnlyItsTripsFields, TestChangeoverRules_ToolChange_ItsTripIsRefusedForItsOwnFields, TestPlanNodeAction_Sequential_AMarkedParkedProduceLiftsAnEmpty
+func planClearingAction(action changeover.NodeAction, at toolingAt, diff ChangeoverNodeDiff, node *processes.Node, activePullByCoreNode map[string]bool) changeover.NodeAction {
+	from, to := diff.FromClaim, diff.ToClaim
+	if from == nil || to == nil {
+		action.Err = fmt.Errorf("a tool change's trip requires both from and to claims")
+		return action
+	}
+	action.Situation = string(SituationEvacuate)
+	action.NextState = domain.NodeTaskStagingRequested
+	if at.roundTrip != "" {
+		setCarryoverRoundTrip(&action, at.roundTrip, from.PayloadCode)
+		return action
+	}
+	if at.incoming != nil {
+		to = at.incoming
+	}
+	trip := toolChangeTrip{position: diff.CoreNodeName, from: from, to: to, holdAt: at.holdAt}
+	if from.ABPartner() != "" && from.Role == protocol.ClaimRoleProduce {
+		parked, _ := resolveSequentialActivePull(from, activePullByCoreNode)
+		trip.onDeckEmpty = parked == from.CoreNodeName
+	}
+	if err := trip.needs(); err != nil {
+		var c *cannotPlanError
+		if errors.As(err, &c) {
+			c.Node, c.Trip = node.Name, "the tool change"
+		}
+		action.Err = err
+		return action
+	}
+	// The order opens by lifting the old bin, so it names the leaving payload, or
+	// the pickup filters for the new one and finds no bin (the ALN_001 shape).
+	// An on-deck empty's lift is flagged Empty and names none, as swap.trip's.
+	leaving := from.PayloadCode
+	if trip.onDeckEmpty {
+		leaving = ""
+	}
+	action.SupplyOrder = complexSpecWithPayload(diff.CoreNodeName, diff.CoreNodeName, buildToolingEvacSteps(trip), true, leaving)
+	action.SupplyOrder.Complex.CurtainWaits = true
+	action.LogTag = "evacuate_staged_position"
+	action.ClearsAtStart = true
+	return action
+}
+
+// planAddAction plans a bare add: nothing to take away, so this is one retrieve to the node.
+func planAddAction(action changeover.NodeAction, diff ChangeoverNodeDiff, fallbackAutoConfirm bool) changeover.NodeAction {
 	if diff.ToClaim == nil {
 		action.Err = fmt.Errorf("add requires to claim")
 		return action
@@ -270,7 +323,7 @@ func planAddAction(action changeover.NodeAction, diff ChangeoverNodeDiff, node *
 }
 
 // planDropAction plans a drop: the node leaves the style and its bin goes, with no replacement.
-func planDropAction(action changeover.NodeAction, diff ChangeoverNodeDiff, node *processes.Node, fallbackAutoConfirm bool, activePullByCoreNode map[string]bool) changeover.NodeAction {
+func planDropAction(action changeover.NodeAction, at toolingAt, diff ChangeoverNodeDiff, node *processes.Node) changeover.NodeAction {
 	if diff.FromClaim == nil {
 		action.Err = fmt.Errorf("drop requires from claim")
 		return action
@@ -283,24 +336,28 @@ func planDropAction(action changeover.NodeAction, diff ChangeoverNodeDiff, node 
 		action.Err = &cannotPlanError{Node: node.Name, Trip: "the drop", Side: flowspec.SideFrom, Field: flowspec.OutboundDestination}
 		return action
 	}
-	releaseSteps := BuildStagedReleaseSteps(diff.FromClaim)
-	if releaseSteps == nil {
+	action.LogTag = "drop"
+	if at.marked {
+		// Marked for a tool change, the drop is the trip's take-out alone,
+		// lifted at START as the trip's is (CurtainWaits, ClearsAtStart on
+		// the evac leg); the task stays at empty_requested until the bin
+		// leaves the line (advanceEvacDropOnPickup).
+		// PIN: TestPlanNodeAction_Drop_AtAMarkedNode
+		steps := toolChangeTrip{position: diff.CoreNodeName, from: diff.FromClaim}.takeOut()
+		action.EvacOrder = complexSpecWithPayload("", diff.CoreNodeName, steps, false, diff.FromClaim.PayloadCode)
+		action.EvacOrder.Complex.CurtainWaits = true
+		action.ClearsAtStart = true
+		action.NextState = domain.NodeTaskEmptyRequested
 		return action
 	}
-	// AutoConfirm=false so the staged-release flow gates on the operator's
-	// release click at the lineside. The operator confirms partial count
+	// The release click is gated by the steps' Ready wait
+	// (BuildStagedReleaseSteps), where the operator confirms the partial count
 	// via the standard release-prompt dialog before the robot picks up.
-	action.EvacOrder = complexSpecWithPayload("", diff.CoreNodeName, releaseSteps, false, diff.FromClaim.PayloadCode)
-	action.LogTag = "drop"
-	// Unmarked, cutover does not wait for the drop: the task is terminal
-	// from plan time and the order still runs. Marked for a tool change, the
-	// task stays at empty_requested until the bin leaves the line
-	// (advanceEvacDropOnPickup).
-	// PIN: TestPlanNodeAction_Drop, TestPlanNodeAction_Drop_AtAMarkedNode
-	if domain.MarksNode(diff.FromClaim, diff.CoreNodeName) {
-		action.NextState = domain.NodeTaskEmptyRequested
-	} else {
-		action.NextState = domain.NodeTaskLineCleared
-	}
+	// AutoConfirm=false asks for no auto-confirm of the delivery; it is not the gate.
+	action.EvacOrder = complexSpecWithPayload("", diff.CoreNodeName, BuildStagedReleaseSteps(diff.FromClaim), false, diff.FromClaim.PayloadCode)
+	// Unmarked, cutover does not wait for the drop: the task is terminal from
+	// plan time and the order still runs.
+	// PIN: TestPlanNodeAction_Drop
+	action.NextState = domain.NodeTaskLineCleared
 	return action
 }

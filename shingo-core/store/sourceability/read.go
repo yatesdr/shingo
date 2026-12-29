@@ -8,6 +8,7 @@ import (
 
 	"shingocore/store/internal/helpers"
 	"shingocore/store/plantclaims"
+	"shingocore/store/stationlog"
 )
 
 // BuildInputs assembles the plant snapshot Compute consumes, in plain reads:
@@ -231,14 +232,15 @@ type nodePayload struct {
 
 // consumptionRates derives velocities (UOP/sec) at two grains in one scan:
 // per payload plant-wide, and per (node name, payload), the claim's own
-// spelling, for one cell's line TTE. Consumption is a falling delta on
-// bin_uop_ledger (the (op, applied_at DESC) index covers it), by reason:
+// spelling, for one cell's line TTE. Consumption is a stroke that took parts
+// off a cart (stationlog.DrawsSQL, before a station's log and on it), by reason:
 //
 //   - consume_tick: ordinary consumption at the bin.
 //   - ab_fallthrough: real consumption stamped on the inactive node of an A/B
-//     pair (the wire carries no node; node_id is the bin's at apply time), so
-//     it counts plant-wide and not per node: an under-count on the active node
-//     beats a wrong node.
+//     pair (the old stream's wire carries no node; node_id is the bin's at
+//     apply time), so it counts plant-wide and not per node: an under-count on
+//     the active node beats a wrong node. A log's draw names its seat and is
+//     a consume_tick there.
 //   - operator_correction and capture_reduction are not consumption.
 //
 // lineside_drain_ledger is a second consumption source (a drain is
@@ -247,6 +249,8 @@ type nodePayload struct {
 // into consumption. A NULL node folds into the payload grain only.
 // PIN: TestRate_ABFallthroughCountsPlantWideOnly
 // PIN: TestRate_DrainsFoldIntoBothGrains
+// PIN: TestRate_TheDayAfterAnInPlaceUpgradeAnswersAsTheDayBefore
+// PIN: TestDraws_TheReadersReadTheSameBeforeAndAfterTheFlip
 func consumptionRates(db *sql.DB, window time.Duration) (ledgerRates, error) {
 	r := ledgerRates{consume: map[string]float64{}, consumeByNode: map[nodePayload]float64{},
 		produce: map[string]float64{}, produceByNode: map[nodePayload]float64{}}
@@ -254,33 +258,26 @@ func consumptionRates(db *sql.DB, window time.Duration) (ledgerRates, error) {
 	if secs <= 0 {
 		return r, nil
 	}
-	// Three arms in one statement: bin-ledger ticks and fallthrough, produce
+	// Three arms in one statement: the strokes' ticks and fallthrough, produce
 	// ticks, and lineside drains, keyed on the pile's node and so never NULL.
 	// Each sums its own units (UOP or qty), and the UNION keeps the Go fold
 	// below one spelling.
 	rows, err := db.Query(`
+		WITH draws AS (
+			SELECT d.payload_code, COALESCE(n.name, '') AS node_name, d.reason, d.parts
+			FROM (`+stationlog.DrawsSQL()+`) d
+			LEFT JOIN nodes n ON n.id = d.node_id
+			WHERE d.applied_at >= NOW() - make_interval(secs => $1))
 		SELECT payload_code, node_name, reason, consumed FROM (
-			SELECT l.payload_code, COALESCE(n.name, '') AS node_name, l.reason,
-			       COALESCE(SUM(l.before_uop - l.after_uop), 0) AS consumed
-			FROM bin_uop_ledger l
-			LEFT JOIN nodes n ON n.id = l.node_id
-			WHERE l.op = 'bin_uop_delta'
-			  AND l.reason IN ('consume_tick','ab_fallthrough')
-			  AND l.after_uop < l.before_uop
-			  AND l.payload_code <> ''
-			  AND l.applied_at >= NOW() - make_interval(secs => $1)
-			GROUP BY l.payload_code, n.name, l.reason
+			SELECT payload_code, node_name, reason, COALESCE(SUM(-parts), 0) AS consumed
+			FROM draws
+			WHERE reason IN ('consume_tick','ab_fallthrough') AND parts < 0 AND payload_code <> ''
+			GROUP BY payload_code, node_name, reason
 			UNION ALL
-			SELECT l.payload_code, COALESCE(n.name, ''), l.reason,
-			       COALESCE(SUM(l.after_uop - l.before_uop), 0)
-			FROM bin_uop_ledger l
-			LEFT JOIN nodes n ON n.id = l.node_id
-			WHERE l.op = 'bin_uop_delta'
-			  AND l.reason = 'produce_tick'
-			  AND l.after_uop > l.before_uop
-			  AND l.payload_code <> ''
-			  AND l.applied_at >= NOW() - make_interval(secs => $1)
-			GROUP BY l.payload_code, n.name, l.reason
+			SELECT payload_code, node_name, reason, COALESCE(SUM(parts), 0)
+			FROM draws
+			WHERE reason = 'produce_tick' AND parts > 0 AND payload_code <> ''
+			GROUP BY payload_code, node_name, reason
 			UNION ALL
 			SELECT d.payload_code, n.name, 'consume_drain',
 			       COALESCE(SUM(d.before_qty - d.after_qty), 0)

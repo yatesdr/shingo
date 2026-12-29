@@ -89,8 +89,8 @@ type Need struct {
 	// when asked (vacated.go). nil for every need that is not a swap leg's.
 	Sibling *Sibling
 
-	// LiftFrom narrows a dedicated-loader pick to bins standing on these
-	// position nodes: the spots a swap's returning carrier can land on once
+	// LiftFrom narrows a dedicated-loader pick, its source named by a position
+	// or by the loader's group, to bins standing on these position nodes: the spots a swap's returning carrier can land on once
 	// this leg lifts from one of them. FIFO ranks what is left, and when no
 	// eligible bin stands on them the pick is FIFO's own (the return then
 	// waits). nil for every need but the supply of a swap whose
@@ -248,6 +248,9 @@ type FinderDB interface {
 	FedPressFor(part, outside string) (string, error)
 
 	IsSlotAccessible(slotNodeID int64) (bool, error)
+	// IsSlotInTurn is the empty search's buried question (Finder tier 6):
+	// every cart in front of the slot is being collected by a sent order.
+	IsSlotInTurn(slotNodeID int64) (bool, error)
 	GetLoaderHomeByPositionNode(positionNodeID int64) (*loaders.Home, error)
 	// GetLoaderHomeCarriers is the home with the carrier types its payloads may
 	// ride (nil = any), one read: the type derivation's home read.

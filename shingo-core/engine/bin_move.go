@@ -322,6 +322,11 @@ func moveRefusal(r *plan.Refusal, bin *bins.Bin, source, dest *nodes.Node) *BinM
 	case plan.RefusedNotAtSource:
 		return refuse(BinMoveBadRequest, nil, "bin %s is not at %s", label, source.Name)
 	case plan.RefusedDestDisabled:
+		// A group's switch is In use on its pop-up; a node's is Enabled on its form.
+		// PIN: TestBinMove_AGroupNotInUseIsRefusedInItsScreensWords
+		if dest.NodeTypeCode == protocol.NodeClassNGRP {
+			return refuse(BinMoveBadRequest, nil, "%s is not in use, so nothing can be moved there", dest.Name)
+		}
 		return refuse(BinMoveBadRequest, nil, "%s is disabled, so nothing can be moved there", dest.Name)
 	case plan.RefusedCarrier:
 		if r.Err != nil {

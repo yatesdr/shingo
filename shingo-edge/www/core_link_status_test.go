@@ -12,6 +12,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/engine"
+	"shingoedge/logship"
 )
 
 // The real engine answers the /status assertion; without this a missing
@@ -216,6 +217,51 @@ func TestDiagnostics_ShowsTheRunningBuild(t *testing.T) {
 	}
 	if got := render("", ""); strings.Contains(got, "The running build") {
 		t.Error("the Logs page shows a build stamp with no build recorded")
+	}
+}
+
+// TestDiagnostics_ShowsTheStationLog: the Logs page's Station log card shows
+// the shipper's state, era, Core's applied row and how far behind, with a red
+// chip and the words "counts are not reaching Core" in a state where none
+// does; no card without a shipper.
+func TestDiagnostics_ShowsTheStationLog(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHandlers(t)
+	eng := h.orchestration.(*stubEngine)
+	tmpl := template.Must(template.New("").Funcs(templateFuncs()).
+		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
+	render := func() string {
+		var buf bytes.Buffer
+		data := map[string]any{"Page": "logs", "StationLog": h.diagnosticsStationLog()}
+		testutil.MustNoErr(t, tmpl.ExecuteTemplate(&buf, "diagnostics.html", data), "render diagnostics.html")
+		return buf.String()
+	}
+	if got := render(); strings.Contains(got, "data-station-log") {
+		t.Error("the Logs page shows a Station log card with no shipper")
+	}
+	for _, c := range []struct {
+		st    logship.Status
+		wants []string
+	}{
+		{logship.Status{State: logship.StateShipping, Says: "shipping: Core holds the log through row 40, 2 behind",
+			Era: 1, Head: 42, CoreEra: 1, Applied: 40, Behind: 2},
+			[]string{`chip chip-ok">Reaching Core`, "shipping: Core holds the log through row 40, 2 behind",
+				"State: shipping | Era: 1 | Core holds through row: 40 | Behind: 2"}},
+		{logship.Status{State: logship.StateGap, Says: "counts are not reaching Core: Core wants row 3, and the oldest row above Core's this Edge still holds is 9",
+			Era: 2, Head: 12, CoreEra: 2, Applied: 2},
+			[]string{`chip chip-err">Not reaching Core`, "counts are not reaching Core: Core wants row 3",
+				"State: gap | Era: 2 | Core holds through row: 2 | Behind: 0"}},
+		{logship.Status{State: logship.StateStarting, Says: "waiting for Core's first answer naming the log; nothing is sent before it", Era: 1},
+			[]string{`chip chip-muted">Starting`, "waiting for Core&#39;s first answer naming the log"}},
+	} {
+		st := c.st
+		eng.statusStationLog = &st
+		got := render()
+		for _, want := range c.wants {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: the Station log card is missing %q", c.st.State, want)
+			}
+		}
 	}
 }
 

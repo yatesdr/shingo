@@ -88,7 +88,7 @@ func TestKanbanSave_WhatTheChooserCannotRepay(t *testing.T) {
 	}
 
 	got = mgSaveLevel(t, svc, k, big, 1)
-	if !got.saved || !strings.Contains(said(got), "WCR-LENDER declares no level for WCR-BIG — a cart of it never repays that source") {
+	if !got.saved || !strings.Contains(said(got), "WCR-LENDER declares no level for WCR-BIG — a bin of it never repays that source") {
 		t.Errorf("a source of the family with no level of the type: saved=%v warnings=%v", got.saved, got.warnings)
 	}
 	if strings.Contains(said(got), "WCR-Z32") {

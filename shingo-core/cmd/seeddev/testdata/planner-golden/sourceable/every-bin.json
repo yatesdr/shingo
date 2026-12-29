@@ -982,6 +982,66 @@
       "sourceable_sql": true
     },
     {
+      "bin": "LK1-C1",
+      "node": "LK1N_001",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK1-C2",
+      "node": "LK1N_002",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK1-C3",
+      "node": "LK1N_003",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK1-C4",
+      "node": "LK1N_004",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK1-C5",
+      "node": "LK1N_005",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK1-C6",
+      "node": "LK1N_006",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK2-C1",
+      "node": "LK2N_001",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK2-C2",
+      "node": "LK2N_002",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK2-C3",
+      "node": "LK2N_003",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK2-C4",
+      "node": "LK2N_004",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK2-C5",
+      "node": "LK2N_005",
+      "sourceable_sql": false
+    },
+    {
+      "bin": "LK2-C6",
+      "node": "LK2N_006",
+      "sourceable_sql": false
+    },
+    {
       "bin": "P5-K-01",
       "node": "P5B_001",
       "sourceable_sql": false

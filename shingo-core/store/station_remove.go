@@ -16,7 +16,8 @@ import (
 // the stations left; a kanban that was its loses the station, and its keeper is
 // skipped out loud. Nothing else is touched (history, orders, bins, counts,
 // nodes, cells, loaders). Returns the processes whose mirror it cleared; a
-// station not stale is registry.ErrNotStale, nothing written. Eight statements.
+// station not stale is registry.ErrNotStale, nothing written. Ten statements,
+// nine when its claims freed no node another station was refused at.
 // PIN: TestScenario_RemovedStationIsAddressedByNothing
 // PIN: TestKanbanKeeper_AsksNothingOfARemovedStation
 func (db *DB) RemoveStaleStation(uid, actor string) ([]string, error) {

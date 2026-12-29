@@ -70,7 +70,7 @@ func TestAcquireLanesForOrder_ForeignDigRefuses(t *testing.T) {
 			"The dig row is written regardless of enforcement mode; on `none` — what both " +
 			"plants run — nothing on the plain-order path read it")
 	}
-	// The order's source lock meets the dig's row.
+	// The order's source hold meets the dig's row.
 	if cause != CauseLaneHeldDig {
 		t.Errorf("cause = %q, want %q", cause, CauseLaneHeldDig)
 	}
@@ -136,7 +136,7 @@ func TestAcquireLanesForOrder_OwnDigAdmitsItsOwnLeg(t *testing.T) {
 
 // TestAcquireLanesForOrder_NoDigUnaffected: with no dig on the lane, a plain
 // retrieve is admitted with no cause; the wiring adds a refusal where a dig
-// exists, not a new way for ordinary work to park. It takes its source lock in
+// exists, not a new way for ordinary work to park. It takes its source hold in
 // its hand, so the order rests `pending` with its ask open.
 func TestAcquireLanesForOrder_NoDigUnaffected(t *testing.T) {
 	t.Parallel()

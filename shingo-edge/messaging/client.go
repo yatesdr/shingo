@@ -1,8 +1,7 @@
 // Package messaging is the Edge's Kafka side: the Client (publish, the order
 // and dispatch readers, the ephemeral robot feed), the order-channel reply
-// handlers (EdgeHandler), the Heartbeater and its boot burst, and the two
-// publishers that ship the Edge's own facts to Core, the plant claims
-// (PlantClaimsPublisher) and the production tick feed (TickShipper).
+// handlers (EdgeHandler), the Heartbeater and its boot burst, and the
+// publisher that ships the Edge's plant claims to Core (PlantClaimsPublisher).
 package messaging
 
 import (
@@ -35,6 +34,21 @@ type DebugLogFunc = types.DebugLogFunc
 // error to drive its retry and dead-letter path, which Async would swallow.
 // Scar: messaging-writer-batch-timeout
 const writerBatchTimeout = 10 * time.Millisecond
+
+// newDurableWriter is the Client's writer to Core, built by Connect and
+// Reconnect. RequiredAcks is set because its zero value is RequireNone, which
+// reports success for a message the broker rejected, so the outbox drainer
+// would mark the row sent; kafka-go fills RequireAll only in NewWriter, which a
+// struct literal skips. BatchTimeout is writerBatchTimeout's.
+// PIN: TestKafkaWriterSetsRequiredAcks
+func newDurableWriter(brokers []string) *kafkago.Writer {
+	return &kafkago.Writer{
+		Addr:         kafkago.TCP(brokers...),
+		Balancer:     &kafkago.Hash{},
+		RequiredAcks: kafkago.RequireOne,
+		BatchTimeout: writerBatchTimeout,
+	}
+}
 
 // Client is the Kafka messaging client.
 type Client struct {
@@ -91,7 +105,8 @@ func NewClient(messaging func() config.MessagingConfig) *Client {
 	}
 }
 
-// Connect establishes the Kafka connection.
+// Connect builds the durable writer to Core from the configured brokers. It
+// does no I/O (IsConnected says why): nothing dials before the first publish.
 func (c *Client) Connect() error {
 	m := c.messaging() // outside c.mu: the config's lock is never taken under it
 	c.mu.Lock()
@@ -101,19 +116,15 @@ func (c *Client) Connect() error {
 		return fmt.Errorf("no kafka brokers configured")
 	}
 
-	c.kafkaW = &kafkago.Writer{
-		Addr:         kafkago.TCP(m.Kafka.Brokers...),
-		Balancer:     &kafkago.Hash{},
-		RequiredAcks: kafkago.RequireOne,
-		BatchTimeout: writerBatchTimeout,
-	}
+	c.kafkaW = newDurableWriter(m.Kafka.Brokers)
 	c.DebugLog.Log("connected to brokers %v", m.Kafka.Brokers)
 	return nil
 }
 
 // Reconnect closes the existing writer and creates a new one using the
 // current config values. This is needed after broker addresses are changed
-// at runtime because kafkago.TCP resolves the address at creation time.
+// at runtime, because a writer's Addr (kafkago.TCP of the brokers) is fixed
+// when it is built.
 func (c *Client) Reconnect() error {
 	m := c.messaging() // outside c.mu: the config's lock is never taken under it
 	c.mu.Lock()
@@ -127,12 +138,7 @@ func (c *Client) Reconnect() error {
 		c.kafkaW.Close()
 	}
 
-	c.kafkaW = &kafkago.Writer{
-		Addr:         kafkago.TCP(m.Kafka.Brokers...),
-		Balancer:     &kafkago.Hash{},
-		RequiredAcks: kafkago.RequireOne,
-		BatchTimeout: writerBatchTimeout,
-	}
+	c.kafkaW = newDurableWriter(m.Kafka.Brokers)
 
 	log.Printf("kafka writer reconnected to %v", m.Kafka.Brokers)
 	c.DebugLog.Log("reconnected to brokers %v", m.Kafka.Brokers)

@@ -76,9 +76,8 @@ func (s *ackingStore) AckOutbox(id int64) error {
 func TestCountSubjectFailedPublishKeepsItsBudget(t *testing.T) {
 	t.Parallel()
 	// The produce ingest is a count too: a full bin's manifest.
-	for _, subject := range []string{protocol.SubjectBinUOPDelta, protocol.SubjectLinesideBucketLevel, protocol.TypeOrderIngest,
-		"data." + protocol.SubjectBinPickedUp, "data." + protocol.SubjectBinLanded, protocol.TypeOrderRelease,
-		protocol.SubjectHoldDropped} {
+	for _, subject := range []string{protocol.SubjectLinesideBucketLevel, protocol.TypeOrderIngest,
+		"data." + protocol.SubjectBinPickedUp, "data." + protocol.SubjectBinLanded, protocol.TypeOrderRelease} {
 		store := &mockStore{pending: []Message{
 			{ID: 1, Payload: []byte("count"), MsgType: subject, Retries: MaxRetries - 1},
 		}}
@@ -111,7 +110,7 @@ func TestCountSubjectFailedPublishKeepsItsBudget(t *testing.T) {
 func TestPin_CountSubjectPanicIsExhausted(t *testing.T) {
 	t.Parallel()
 	store := &mockStore{pending: []Message{
-		{ID: 7, Payload: []byte("poison"), MsgType: protocol.SubjectBinUOPDelta},
+		{ID: 7, Payload: []byte("poison"), MsgType: protocol.SubjectLinesideBucketLevel},
 	}}
 	pub := &scriptedPublisher{panicOn: "poison"}
 	d := NewDrainer(store, pub, "orders", time.Hour, 50)
@@ -127,13 +126,15 @@ func TestPin_CountSubjectPanicIsExhausted(t *testing.T) {
 // TestPin_P0c_PartialFailureReordersAScope characterises a cause of reordering:
 // drain() keeps going past a failed row, so when row 1 of a scope fails once
 // the broker sees row 2 before row 1. Publish order: 1 fails, 2 lands, and the
-// next pass lands 1. The drainer does not prevent it; the running net
-// (BinUOPDelta.Net) is what makes the reorder harmless at Core.
+// next pass lands 1. The drainer does not prevent it; what makes the reorder
+// harmless at Core is that a pile level is the pile's whole state, and Core
+// skips one at or below the sequence it applied (uop
+// ApplyLinesideBucketLevel).
 func TestPin_P0c_PartialFailureReordersAScope(t *testing.T) {
 	t.Parallel()
 	store := &ackingStore{mockStore{pending: []Message{
-		{ID: 1, Payload: []byte("seq-1"), MsgType: protocol.SubjectBinUOPDelta},
-		{ID: 2, Payload: []byte("seq-2"), MsgType: protocol.SubjectBinUOPDelta},
+		{ID: 1, Payload: []byte("seq-1"), MsgType: protocol.SubjectLinesideBucketLevel},
+		{ID: 2, Payload: []byte("seq-2"), MsgType: protocol.SubjectLinesideBucketLevel},
 	}}}
 	pub := &scriptedPublisher{failures: map[string]int{"seq-1": 1}}
 	d := NewDrainer(store, pub, "orders", time.Hour, 50)
@@ -154,7 +155,7 @@ func TestPin_P0c_PartialFailureReordersAScope(t *testing.T) {
 }
 
 // neverDeadLetterWant is the drainer's never-dead-letter list; a key past the
-// first ten says why it is on it, and what a lost and a late copy of each cost
+// first eight says why it is on it, and what a lost and a late copy of each cost
 // is on its row in protocol/must_arrive.go. Each key is spelled as the outbox
 // row's msg_type is written on the side that sends it: the Edge writes a data
 // subject bare and an order message as its envelope type; Core writes a data
@@ -163,9 +164,7 @@ func TestPin_P0c_PartialFailureReordersAScope(t *testing.T) {
 // envelope type. The value names the sender. Literal strings, not the
 // constants, so a respelling of either side fails here too.
 var neverDeadLetterWant = map[string]string{
-	"inventory.bin_uop_delta":         "Edge (uop accumulator)",
 	"inventory.lineside_bucket_level": "Edge (uop accumulator)",
-	"inventory.hold_dropped":          "Edge (orders manager, with its ingest)",
 	"order.ingest":                    "Edge (order sender)",
 	"order.release":                   "Edge (orders manager)",
 	"order.cancel":                    "Edge (order sender)",
@@ -181,6 +180,9 @@ var neverDeadLetterWant = map[string]string{
 	"data.inventory.uop_adjustment": "Core (bin service and manifest, the count declarations)",
 	// A lost confirm leaves Core reading delivered until its sweep, or for good.
 	"order.receipt": "Edge (orders manager)",
+	// A lost correction is sent once and never again: the station keeps the
+	// count or cart Core corrected.
+	"data.log.correction": "Core (the correction sender)",
 }
 
 // msgTypeUniverse is every spelling a row's msg_type can take for a protocol

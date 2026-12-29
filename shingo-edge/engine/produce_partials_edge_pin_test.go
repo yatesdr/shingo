@@ -13,10 +13,10 @@ import (
 // The Edge's part of produce partials: it authors the route, carries the
 // operator's count and pick, and decides nothing about a carrier's contents.
 
-// TestProducePartials_TheMaterialPageSendsALineCountedAtNothing: the Material
-// page's RELEASE with no count typed carries the line's own count on the move
-// (commitMaterial reads the cache), and a produce line counted at nothing sends
-// 0, not no count. Core clears and claims a carrier released at 0, and gives
+// TestProducePartials_TheMaterialPageSendsALineCountedAtNothing: door 3's
+// RELEASE with no count typed (ReleaseNodePartial; the Material page's always
+// carries one) carries the line's own count on the move (commitMaterial reads
+// the cache), and a produce line counted at nothing sends 0, not no count. Core clears and claims a carrier released at 0, and gives
 // one released with no count a plain claim that keeps whatever its row held
 // (claimUnderReservationTx).
 func TestProducePartials_TheMaterialPageSendsALineCountedAtNothing(t *testing.T) {
@@ -28,7 +28,7 @@ func TestProducePartials_TheMaterialPageSendsALineCountedAtNothing(t *testing.T)
 	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, &bin), "the seat holds the line's carrier")
 	eng := testEngine(t, db)
 
-	release, err := eng.ReleaseNodeEmpty(nodeID)
+	release, err := eng.ReleaseNodePartial(nodeID, 1)
 	if err != nil || release == nil {
 		t.Fatalf("the Material page's RELEASE: %v", err)
 	}

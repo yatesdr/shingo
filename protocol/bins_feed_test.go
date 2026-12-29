@@ -161,18 +161,19 @@ func TestNodeBinsDigest_Golden(t *testing.T) {
 	t.Parallel()
 	d := digester(t)
 	row1 := NodeBinsRow{Node: "SMN_A1", State: BinsStateOccupied, Occupied: true, Bins: 1, BinID: 27, BinLabel: "TOTE-1",
-		BinTypeCode: "TOTE", PayloadCode: "PART-A", Epoch: 2, Stocked: true}
-	row2 := NodeBinsRow{Node: "SMN_A2", State: BinsStateEmpty}
+		BinTypeCode: "TOTE", PayloadCode: "PART-A", Epoch: 2, PlacedSeq: 41, Stocked: true}
+	row2 := NodeBinsRow{Node: "SMN_A2", State: BinsStateEmpty, PlacedSeq: 38}
 	const list = "49a5c6a5e2c14030" // BinWatchDigest of the two names
 	snap := NodeBinsSnapshot{ListDigest: list, Rows: []NodeBinsRow{row1, row2}}
 	// {"list_digest":<list>,"rows":[{"node":"SMN_A1","state":"occupied","occupied":true,"bins":1,
 	//   "bin_id":27,"bin_label":"TOTE-1","bin_type_code":"TOTE","payload_code":"PART-A","manifest_confirmed":false,
-	//   "epoch":2,"stocked":true,"partial":false},
-	//  {"node":"SMN_A2","state":"empty","occupied":false,"manifest_confirmed":false,"stocked":false,"partial":false}],
+	//   "epoch":2,"placed_seq":41,"stocked":true,"partial":false},
+	//  {"node":"SMN_A2","state":"empty","occupied":false,"manifest_confirmed":false,"placed_seq":38,"stocked":false,
+	//   "partial":false}],
 	//  "groups":[]}
 	base := digestTwice(t, func() (string, error) { return NodeBinsDigest(snap) })
-	if base != "fdcec8d0565e9248" {
-		t.Errorf("NodeBinsDigest = %s, want fdcec8d0565e9248", base)
+	if base != "23c984b79a581938" {
+		t.Errorf("NodeBinsDigest = %s, want 23c984b79a581938", base)
 	}
 
 	same := map[string]NodeBinsSnapshot{
@@ -230,8 +231,13 @@ func TestNodeBinsDigest_Golden(t *testing.T) {
 		"state":               changed(func(r *NodeBinsRow) { r.State = BinsStateGroup }),
 		"bins at the node":    changed(func(r *NodeBinsRow) { r.Bins = 2 }),
 		"epoch":               changed(func(r *NodeBinsRow) { r.Epoch = 3 }),
-		"partial":             changed(func(r *NodeBinsRow) { r.Partial = true }),
-		"members":             changed(func(r *NodeBinsRow) { r.Members = []string{"SMN_A1.X"} }),
+		// A new placement at a watched node: the seat repair compares the
+		// stamp with a seat's told stamp, so the Edge must be sent it.
+		"a new placement":          changed(func(r *NodeBinsRow) { r.PlacedSeq = 42 }),
+		"a new placement, no cart": {ListDigest: list, Rows: []NodeBinsRow{row1, {Node: "SMN_A2", State: BinsStateEmpty, PlacedSeq: 43}}},
+		"no stamp (an older Core)": changed(func(r *NodeBinsRow) { r.PlacedSeq = 0 }),
+		"partial":                  changed(func(r *NodeBinsRow) { r.Partial = true }),
+		"members":                  changed(func(r *NodeBinsRow) { r.Members = []string{"SMN_A1.X"} }),
 		"an order inbound": changed(func(r *NodeBinsRow) {
 			r.Inbound = []NodeBinsInbound{{OrderUUID: "ord-1"}}
 		}),

@@ -27,6 +27,7 @@ type stubNodesPageDataStore struct {
 	binTypes    []*bins.BinType
 	edges       []registry.Edge
 	robots      []fleet.RobotStatus
+	marks       map[int64]string
 }
 
 func (s *stubNodesPageDataStore) ListNodes() ([]*nodes.Node, error) { return s.nodes, nil }
@@ -41,6 +42,9 @@ func (s *stubNodesPageDataStore) ListScenePoints() ([]*scene.Point, error) {
 }
 func (s *stubNodesPageDataStore) ListBinTypes() ([]*bins.BinType, error)          { return s.binTypes, nil }
 func (s *stubNodesPageDataStore) GroupsWithWaitingSpots() (map[int64]bool, error) { return nil, nil }
+func (s *stubNodesPageDataStore) GroupMapMarks([]*nodes.Node, []*scene.Point) (map[int64]string, error) {
+	return s.marks, nil
+}
 func (s *stubNodesPageDataStore) ListEdges() ([]registry.Edge, error) {
 	return s.edges, nil
 }
@@ -307,5 +311,47 @@ func TestGetNodesPageData_ListsALocationsBinTaskKeys(t *testing.T) {
 	}
 	if got := pd.NodeInfo["LOC-2"]; got == nil || got.Tasks != "" || got.PointName != "AP2" {
 		t.Errorf("LOC-2 = %+v, want point AP2 and no tasks", got)
+	}
+}
+
+// TestGetNodesPageData_MapMarksFlowThrough: the cards' marks come through as
+// the store read them, and a failed or empty read is an empty map, never nil.
+func TestGetNodesPageData_MapMarksFlowThrough(t *testing.T) {
+	t.Parallel()
+	stub := &stubNodesPageDataStore{marks: map[int64]string{7: "row"}}
+	pd, err := getNodesPageData(stub)
+	testutil.MustNoErr(t, err, "getNodesPageData")
+	if len(pd.MapMarks) != 1 || pd.MapMarks[7] != "row" {
+		t.Errorf("MapMarks = %v, want map[7:row]", pd.MapMarks)
+	}
+	pd, err = getNodesPageData(&stubNodesPageDataStore{})
+	testutil.MustNoErr(t, err, "getNodesPageData")
+	if pd.MapMarks == nil || len(pd.MapMarks) != 0 {
+		t.Errorf("no marks read: MapMarks = %#v, want an empty map", pd.MapMarks)
+	}
+}
+
+// A group's tile carries its card's map mark for nodes-supermarket.js to draw;
+// a group with none carries an empty one.
+func TestNodesPage_AGroupTileCarriesItsMapMark(t *testing.T) {
+	t.Parallel()
+	pd, err := getNodesPageData(&stubNodesPageDataStore{
+		nodes: []*nodes.Node{{ID: 7, Name: "GRP-ROW", NodeTypeCode: "NGRP", Enabled: true},
+			{ID: 8, Name: "GRP-PLAIN", NodeTypeCode: "NGRP", Enabled: true}},
+		marks: map[int64]string{7: "row"},
+	})
+	testutil.MustNoErr(t, err, "getNodesPageData")
+	html := renderPageWithNamer(t, "nodes.html", &fakeNamer{byUID: map[string]string{}}, map[string]any{
+		"Page": "nodes", "Nodes": pd.Nodes, "Counts": pd.Counts, "TileStates": pd.TileStates,
+		"Zones": pd.Zones, "NodeLabels": pd.NodeLabels, "NodeInfo": pd.NodeInfo, "MapGroups": pd.MapGroups,
+		"ChildCounts": pd.ChildCounts, "Depths": pd.Depths, "WaitingSpots": pd.WaitingSpots,
+		"GroupMapMarks": pd.MapMarks,
+	})
+	for name, want := range map[string]string{"GRP-ROW": "row", "GRP-PLAIN": ""} {
+		at := strings.Index(html, `data-name="`+name+`"`)
+		end := strings.Index(html[at:], ">")
+		if at < 0 || end < 0 || !strings.Contains(html[at:at+end], `data-map-mark="`+want+`"`) {
+			t.Errorf("%s's tile: want data-map-mark=%q", name, want)
+		}
 	}
 }

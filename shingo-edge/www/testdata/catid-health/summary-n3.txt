@@ -3,22 +3,13 @@ GET /api/catid-health
 200 application/json
 [
   {
-    "process_id": 2,
-    "name": "CELL-HELD",
-    "worst": "info",
-    "count": 2,
-    "red": 0,
-    "amber": 0,
-    "headline": "3 held on CATID 4002"
-  },
-  {
     "process_id": 4,
     "name": "CELL-IDENT",
     "worst": "red",
-    "count": 7,
-    "red": 2,
-    "amber": 3,
-    "headline": "CATID 3003 maps to no style"
+    "count": 6,
+    "red": 1,
+    "amber": 4,
+    "headline": "Post-cutover check failed"
   },
   {
     "process_id": 5,

@@ -35,14 +35,16 @@ import (
 // holding at a gate for a fleet reason rather than a traffic one.
 const laneGateRetryQueueThreshold = 3
 
-// laneGateSerializer serializes evaluator passes per group key (the valve and
-// the pass take the same key). The event bus dispatches on the emitting
-// goroutine, so two emitters can run a pass for one group at once, and two
-// passes over one staged set would append the same tail; SEER rejects a
-// duplicate blockId. In-process rather than a Postgres advisory lock: Core is
-// one process, and a database lock would be held across the RDS append. The
-// durable half of the guard is the reload-and-recheck inside the critical
-// section (releaseStoreCandidate).
+// laneGateSerializer serializes evaluator passes per group key: the pass is
+// the one releaser that takes it, and a group's layout write holds it
+// (WithLaneGate); TestCensus_TheLaneHasOneReleaser names both. The event bus
+// dispatches on the emitting goroutine, so two emitters can run a pass for one
+// group at once, and two passes over one staged set would append the same
+// tail. In-process, not a Postgres advisory lock: Core is one process, and a
+// database lock would be held across the RDS append. The claim every releaser
+// takes at its top (waitClaim) stops a pass at a wait another releaser holds,
+// and its read under the claim one after another's append, from any releaser:
+// the vacate and turn re-drivers share no mutex with the pass.
 type laneGateSerializer struct {
 	mu    lockcheck.Mutex[lockorder.LaneGateMap]
 	locks map[int64]*lockcheck.Mutex[lockorder.LaneGate]
@@ -52,7 +54,8 @@ func newLaneGateSerializer() *laneGateSerializer {
 	return &laneGateSerializer{locks: make(map[int64]*lockcheck.Mutex[lockorder.LaneGate])}
 }
 
-// lock takes the per-lane mutex and returns its release func.
+// lock takes the mutex for one key (every caller passes a group id) and
+// returns its release func.
 func (s *laneGateSerializer) lock(laneID int64) func() {
 	s.mu.Lock()
 	m, ok := s.locks[laneID]
@@ -63,6 +66,15 @@ func (s *laneGateSerializer) lock(laneID int64) func() {
 	s.mu.Unlock()
 	m.Lock()
 	return m.Unlock
+}
+
+// WithLaneGate runs fn under group groupID's lane gate lock, the key the
+// release pass takes: a group's layout write (engine.WriteGroupLayout) holds it
+// so no pass of that group reads the group while its layout changes.
+func (d *Dispatcher) WithLaneGate(groupID int64, fn func()) {
+	unlock := d.laneGates.lock(groupID)
+	defer unlock()
+	fn()
 }
 
 // RedriveHeldCompoundLegs re-drives every compound parent holding a pending leg
@@ -134,8 +146,16 @@ func (d *Dispatcher) EvaluateGroupReleases(groupID int64) {
 // evaluateGroupReleases is EvaluateGroupReleases reporting the orders this call
 // released, the groups its appends left orders waiting at included.
 func (d *Dispatcher) evaluateGroupReleases(groupID int64) []int64 {
+	released, _ := d.runGroupPass(groupID)
+	return released
+}
+
+// runGroupPass is evaluateGroupReleases with the pass's own word on each
+// waiter of groupID it did not let in (groupPass.held), which the engineer's
+// release reports (askWaitsReleaser).
+func (d *Dispatcher) runGroupPass(groupID int64) (released []int64, held map[int64]error) {
 	if groupID == 0 {
-		return nil
+		return nil, nil
 	}
 	// The pass runs under the group's mutex and the heal after it: a dig's
 	// birth dispatches, emits, and the bus calls back into this evaluator on
@@ -150,8 +170,7 @@ func (d *Dispatcher) evaluateGroupReleases(groupID int64) []int64 {
 		// lane can be the last thing that dig had in it, and the claim should go with
 		// it — but releasing a lane wakes it, and waking it from inside the pass is
 		// the self-deadlock above. Same split, same reason.
-		d.maybeReleaseDigOnLastBlockerOut(laneID)
-		d.RedriveHeldCompoundLegs(laneID)
+		d.afterDwellerOut(laneID)
 	}
 	if res.digWanted {
 		d.summonOwnDigs(res.digLane, res.acceptance)
@@ -160,7 +179,7 @@ func (d *Dispatcher) evaluateGroupReleases(groupID int64) []int64 {
 	// next wait is that wait's group's waiter now, and its event already
 	// happened. Evaluated once per group.
 	done := map[int64]bool{}
-	released := res.released
+	released = res.released
 	for _, laneID := range res.next {
 		g := d.groupOfLane(laneID)
 		if g == 0 || done[g] {
@@ -169,7 +188,15 @@ func (d *Dispatcher) evaluateGroupReleases(groupID int64) []int64 {
 		done[g] = true
 		released = append(released, d.evaluateGroupReleases(g)...)
 	}
-	return released
+	return released, res.held
+}
+
+// afterDwellerOut is what a dweller's drive-out owes once no gate lock is
+// held: the dig's claim on the lane goes if that was its last blocker, and the
+// legs queued behind the dweller are re-driven.
+func (d *Dispatcher) afterDwellerOut(laneID int64) {
+	d.maybeReleaseDigOnLastBlockerOut(laneID)
+	d.RedriveHeldCompoundLegs(laneID)
 }
 
 // groupOfLane is the group a lane stands in, or 0.
@@ -183,7 +210,10 @@ func (d *Dispatcher) groupOfLane(laneID int64) int64 {
 
 // groupPass is what one group pass decided that has to happen after its mutex:
 // the one heal (and the lane it digs), the lanes a dweller drove out of, the
-// lanes an append left an order waiting at, and the orders it released.
+// lanes an append left an order waiting at, and the orders it released. held
+// is why each waiter it asked did not go in, in the release's own words (the
+// cause and the order it waits behind or the slot's holder); its one reader is
+// the engineer's release (askWaitsReleaser).
 type groupPass struct {
 	acceptance acceptanceRequest
 	digLane    *nodes.Node
@@ -191,6 +221,18 @@ type groupPass struct {
 	freed      []int64
 	next       []int64
 	released   []int64
+	held       map[int64]error
+}
+
+// heldBecause records why the pass did not let order in.
+func (p *groupPass) heldBecause(order int64, why error) {
+	if why == nil {
+		return
+	}
+	if p.held == nil {
+		p.held = map[int64]error{}
+	}
+	p.held[order] = why
 }
 
 // evaluateGroupReleasesPass is the pass proper: everything under the group's
@@ -257,19 +299,21 @@ func (d *Dispatcher) evaluateGroupReleasesPass(groupID int64) groupPass {
 	for _, c := range candidates {
 		// Nothing is appended mid-excavation: a candidate with an open dig
 		// chapter stands at its mark while its own children work the lane
-		// (lock, dig chapter, append). Its releaser is the chapter closing, and
-		// it is kept out of every other proposal on this pass.
+		// (lock, dig chapter, append). The chapter's close runs this pass, which
+		// releases it then; until then it is kept out of every other proposal.
 		if d.hasOpenDigChapter(c.order.ID) {
 			d.dbg("lane gate: order %d is digging %s open with its own children — not released, and "+
 				"not a candidate for anything else, until its chapter closes", c.order.ID, c.lane.Name)
 			continue
 		}
 		if c.dwell {
-			freedD, next := d.releaseDweller(c, c.lane)
+			freedD, next, why := d.releaseDweller(c, c.lane)
 			if freedD {
 				released++
 				out.freed = append(out.freed, c.lane.ID)
 				out.released = append(out.released, c.order.ID)
+			} else {
+				out.heldBecause(c.order.ID, why)
 			}
 			// The dweller's tail may enter a marked lane: its wait there is that
 			// group's event, evaluated after this group's mutex.
@@ -279,11 +323,12 @@ func (d *Dispatcher) evaluateGroupReleasesPass(groupID int64) groupPass {
 			continue
 		}
 		var (
-			in, failed bool
-			next       int64
+			in   bool
+			next int64
+			why  error
 		)
 		if c.retrieve {
-			in, next, failed = d.releaseRetrieveCandidate(c, propose)
+			in, next, why = d.releaseRetrieveCandidate(c, propose)
 		} else {
 			g := groupNode()
 			if g == nil {
@@ -292,14 +337,15 @@ func (d *Dispatcher) evaluateGroupReleasesPass(groupID int64) groupPass {
 			if reads == nil {
 				reads = d.db.GroupPassReads(groupID)
 			}
-			in, next, failed = d.releaseStoreCandidate(c, g, lanes, propose, 0, reads, "lane gate release")
+			in, next, why = d.releaseStoreCandidate(c, g, lanes, propose, reads, "lane gate release")
 		}
 		// An append that left the order at another wait is that wait's group's
 		// event, evaluated after the unlock.
 		if next != 0 {
 			out.next = append(out.next, next)
 		}
-		if failed || !in {
+		if !in {
+			out.heldBecause(c.order.ID, why)
 			continue
 		}
 		released++
@@ -312,12 +358,41 @@ func (d *Dispatcher) evaluateGroupReleasesPass(groupID int64) groupPass {
 	return out
 }
 
+// waitReason is a refusal a release left on the row, as the reason the order
+// did not go in: the cause, where, and the order it waits behind or the order
+// inside the lane. The engineer's release reports it (groupPass.held).
+func waitReason(v GateVerdict, where string) error {
+	if b := v.Blocker(); b != 0 {
+		return fmt.Errorf("it waits under %s at %s, behind order %d", v.Cause(), where, b)
+	}
+	if in := v.Inside(); in != 0 {
+		return fmt.Errorf("it waits under %s at %s, with order %d inside it", v.Cause(), where, in)
+	}
+	return fmt.Errorf("it waits under %s at %s", v.Cause(), where)
+}
+
 // releaseRetrieveCandidate is a gate-staged RETRIEVE's turn in its group's pass:
 // its lane is the lane its bin stands in, which no choice changes, so it asks
 // its own lane's admission and nothing else — the per-lane evaluator's arm.
+// It goes on that verdict; why is nil when the order went in, and otherwise
+// says why not.
 func (d *Dispatcher) releaseRetrieveCandidate(c gateCandidate,
-	propose func(gateCandidate, *nodes.Node, QueueCause)) (in bool, next int64, failed bool) {
+	propose func(gateCandidate, *nodes.Node, QueueCause)) (in bool, next int64, why error) {
+	// The claim first (waitClaim), before the verdict a wait is written from.
+	claim, err := d.claimWait(c.order.ID, c.order.WaitIndex)
+	if err != nil {
+		return false, 0, err
+	}
+	defer claim.release()
+	c.order = claim.order
+	if owed, in, next, why := d.gateReleaseOwed(claim, c.lane); !owed {
+		return in, next, why
+	}
 	v, cErr := d.gateEntryVerdict(c.lane, c.order, c.node, true)
+	if cErr == nil && v.Cause() == CauseLaneTargetBuried && d.reaimAtFront(claim, c.lane) {
+		c.order = claim.order
+		v, cErr = d.gateEntryVerdict(c.lane, c.order, c.node, true)
+	}
 	if cErr != nil {
 		// The cause goes on the row (CauseAdmissionError): a robot dwelling
 		// because Core could not read the lane must not read like one nobody
@@ -325,7 +400,7 @@ func (d *Dispatcher) releaseRetrieveCandidate(c gateCandidate,
 		log.Printf("lane gate: classifier error for order %d on lane %s: %v", c.order.ID, c.lane.Name, cErr)
 		d.setQueueReason(c.order, protocol.QueueWaitingForSlot, CauseAdmissionError,
 			QueueParams{Lane: c.lane.Name})
-		return false, 0, false
+		return false, 0, fmt.Errorf("Core could not read lane %s: %w", c.lane.Name, cErr)
 	}
 	if !v.Admitted() {
 		// STAYS A CANDIDATE, AND IT SAYS WHY ON THE ROW: the same code and cause
@@ -334,15 +409,15 @@ func (d *Dispatcher) releaseRetrieveCandidate(c gateCandidate,
 		d.recordLaneWait(c.order, c.lane, v)
 		d.dbg("lane gate: order %d still held at %s (%s)", c.order.ID, c.lane.Name, v.Cause())
 		propose(c, c.lane, v.Cause())
-		return false, 0, false
+		return false, 0, waitReason(v, c.lane.Name)
 	}
-	in, next, failed = d.releaseAdmittedCandidate(c, c.lane)
-	if failed {
-		// A FAILED RELEASE IS NOT A WALL — the classifier admitted it — but the
+	in, next, why = d.releaseAdmittedCandidate(claim, c, c.lane)
+	if why != nil && !errors.Is(why, ErrAppendNotOwed) {
+		// A FAILED RELEASE IS NOT A WALL — its verdict let it go — but the
 		// physics is still the question, so it is still a prompt.
 		propose(c, c.lane, CauseGateReleaseFailed)
 	}
-	return in, next, failed
+	return in, next, why
 }
 
 // wakeLanesOfSlots evaluates the group of each slot an order just stopped
@@ -363,75 +438,18 @@ func (d *Dispatcher) wakeLanesOfSlots(nodeIDs ...int64) {
 	}
 }
 
-// errOwnDigNotACandidate: the order whose own dig just closed is not a gate
-// candidate at the lane it waits for, so there is nothing to release it as.
-var errOwnDigNotACandidate = errors.New("not a gate candidate at its lane")
-
-// releaseAfterOwnDig is the own-dig resume's release: the robot that summoned
-// the dig stands at its mark, and its tail goes out through the gate's own
-// release (a store's drop chosen by releaseStoreCandidate, a retrieve's pickup
-// re-bound by releaseGatedRetrieve). The dig having opened its lane is that
-// lane's admission. nil when it went in; ErrAppendNotOwed when another pass
-// appended it; errOwnDigNotACandidate when the evaluator cannot see it; any
-// other error is a failed release whose cause is already on the row.
-func (d *Dispatcher) releaseAfterOwnDig(order *orders.Order) error {
-	fresh, err := d.db.GetOrder(order.ID)
-	if err != nil || fresh == nil {
-		return fmt.Errorf("own-dig release: reload order %d: %v", order.ID, err)
-	}
-	var steps []resolvedStep
-	if err := json.Unmarshal([]byte(fresh.StepsJSON), &steps); err != nil {
-		return fmt.Errorf("own-dig release: parse steps for order %d: %w", order.ID, err)
-	}
-	w, ok := waitAt(steps, fresh.WaitIndex)
-	if !ok || w.WaitKind != WaitKindLane {
-		return fmt.Errorf("%w: order %d waits at no lane", errOwnDigNotACandidate, order.ID)
-	}
-	groupID := w.WaitGroup
-	if groupID == 0 {
-		groupID = d.groupOfLane(w.WaitLane)
-	}
-	cands, lanes, err := d.gateStagedForGroup(groupID)
-	if err != nil {
-		return fmt.Errorf("own-dig release: candidates at group %d: %w", groupID, err)
-	}
-	for _, c := range cands {
-		if c.order.ID != order.ID {
-			continue
-		}
-		var in, failed bool
-		if c.retrieve {
-			in, _, failed = d.releaseAdmittedCandidate(c, c.lane)
-		} else {
-			group, gErr := d.db.GetNode(groupID)
-			if gErr != nil || group == nil {
-				return fmt.Errorf("own-dig release: group %d for order %d: %v", groupID, order.ID, gErr)
-			}
-			in, _, failed = d.releaseStoreCandidate(c, group, lanes, nil, c.lane.ID, nil, "lane gate release")
-		}
-		switch {
-		case in:
-			return nil
-		case failed:
-			return fmt.Errorf("own-dig release: order %d was not released from lane %s", order.ID, c.lane.Name)
-		}
-		return ErrAppendNotOwed
-	}
-	return fmt.Errorf("%w: order %d at lane %d", errOwnDigNotACandidate, order.ID, w.WaitLane)
-}
-
-// releaseAdmittedCandidate releases c, a retrieve the classifier admitted, into
-// lane: its pickup re-bound to where its bin sits now, then the tail. A store's
-// release is releaseStoreCandidate's. It returns whether the order went in, the
-// lane its append left it waiting at (0 for none), and whether the release
-// failed; the pass proposes on a failure.
-func (d *Dispatcher) releaseAdmittedCandidate(c gateCandidate, lane *nodes.Node) (in bool, next int64, failed bool) {
-	next, rErr := d.releaseGatedRetrieve(c.order, lane, c.entryIndex)
+// releaseAdmittedCandidate releases c, a retrieve its lane's verdict let go
+// (releaseRetrieveCandidate), into lane: its pickup re-bound to where its bin
+// sits now, then the tail. A store's release is releaseStoreCandidate's. It returns whether
+// the order went in, the lane its append left it waiting at (0 for none), and
+// why it did not go in (nil when it did); the pass proposes on a failure.
+func (d *Dispatcher) releaseAdmittedCandidate(claim *waitClaim, c gateCandidate, lane *nodes.Node) (in bool, next int64, why error) {
+	next, rErr := d.releaseGatedRetrieve(claim, lane, c.entryIndex)
 	if errors.Is(rErr, ErrAppendNotOwed) {
-		// The leg ended while it waited (or another pass appended it). It owes
-		// the lane nothing: no wait is written on it, nothing is proposed, and
-		// the next candidate behind it is still asked.
-		return false, next, false
+		// The leg ended while it waited. It owes the lane nothing: no wait is
+		// written on it, nothing is proposed, and the next candidate behind it
+		// is still asked.
+		return false, next, rErr
 	}
 	if rErr != nil {
 		// The cause goes on the row: this arm runs after the verdict admitted,
@@ -439,13 +457,13 @@ func (d *Dispatcher) releaseAdmittedCandidate(c gateCandidate, lane *nodes.Node)
 		// the next pass retries. Scar: dispatch-gate-release-failed-blank-row
 		log.Printf("lane gate: release order %d into lane %s: %v", c.order.ID, lane.Name, rErr)
 		d.setGateReleaseFailed(c.order, lane.Name, rErr)
-		return false, next, true
+		return false, next, rErr
 	}
 	// CLEARED ON ENTRY. The cause described a wait that is over; leaving it
 	// would put a stale "waiting for a slot" on a robot that is now driving,
 	// which is the same lie as the blank was, told the other way round.
 	d.setQueueReason(c.order, "", "", QueueParams{})
-	return true, next, false
+	return true, next, nil
 }
 
 // gateCandidate is one gate-staged order with what the ordering and the
@@ -472,9 +490,9 @@ type gateCandidate struct {
 	// APPEND rather than an entry, so it takes neither of the two release paths
 	// below and asks none of the entry questions — the robot is already in.
 	//
-	// Mutually exclusive with `retrieve` by construction: the direction walk only
-	// runs when there IS a step after the wait, and a dweller is defined by there
-	// not being one (waitGatesAnAppend).
+	// Mutually exclusive with `retrieve` by construction: the direction walk
+	// runs only for a wait that stands outside its lane, and a dweller is one
+	// that stands inside it (dwellsInItsLane).
 	dwell bool
 	// entryIndex is the steps_json index of THAT lane-entry step — the same walk
 	// that produced `node` and `retrieve` already knew it. The release needs it to
@@ -482,20 +500,20 @@ type gateCandidate struct {
 	// spliced plan two pickups, so "the last dropoff" and "the first pickup" name
 	// the wrong leg (see repoint).
 	//
-	// -1 for a dweller, and nothing reads it: there is no entry step to patch,
-	// which is the whole of what makes it a dweller. The release-time resolver
-	// APPENDS its step rather than re-binding one.
+	// -1 for a dweller, and nothing reads it: its tail enters no step of this
+	// lane to patch. The release-time resolver APPENDS its step (bindDwellTail)
+	// rather than re-binding one.
 	entryIndex int
 }
 
 // waitingAtLane is the one answer to "is this order waiting at a lane wait
-// now", read by everything that releases or counts lane waiters: the lane and
-// group evaluators (gateStagedForLane, gateStagedForGroup), the periodic lane
-// check (laneWaiters) and stagedAtMarkByLane; DwellerLanesSharingGroupWith,
+// now", read by everything that releases or finds lane waiters: the group
+// evaluator (gateStagedForGroup), the periodic lane check (laneWaiters) and
+// stagedAtMarkByLane; DwellerLanesSharingGroupWith,
 // which only tests call, reads it too. It returns the order's plan and the
 // wait it is parked at. An order waits when it is gate-staged and not
-// faulted, and a dig leg only once it has lifted its blocker
-// (digLegNotYetLifted), so every reader finds the same set.
+// faulted, and a dig leg sent in to lift its blocker only once it has lifted
+// it (digLegNotYetLifted), so every reader finds the same set.
 // PIN: TestC2bPin_AnUnliftedDigLegIsNotStandingOutside
 func waitingAtLane(c *orders.GateCandidate) ([]resolvedStep, resolvedStep, bool) {
 	o := c.Order
@@ -518,18 +536,23 @@ func waitingAtLane(c *orders.GateCandidate) ([]resolvedStep, resolvedStep, bool)
 	return steps, w, true
 }
 
-// digLegNotYetLifted reports whether c is a dig leg whose blocker is still in
-// the slot it is to be lifted from. A dig leg's plan is parked at its lane
-// wait from dispatch, but until the lift its robot is driving to the blocker,
-// and the lift is that leg's releaser. A lifted blocker has left its slot
-// (handlePickupBlockCompleted); the bin's node rides on the candidate row, so
-// this reads nothing. A leg with no cart, or a cart on no node, answers false.
+// digLegNotYetLifted reports whether c is a dig leg sent to lift its blocker
+// and not yet lifted: its pickup is behind the wait it is parked at, and the
+// blocker is still in the slot it is lifted from. Its plan is parked at its
+// dwell from dispatch, but until the lift its robot is driving to the blocker,
+// and the lift is that leg's releaser. A leg whose pickup is still ahead of
+// its wait stands at the mark: nothing has sent it in, and the pass is what
+// does. A lifted blocker has left its slot (handlePickupBlockCompleted); the
+// bin's node rides on the candidate row, so this reads nothing. A dig leg is a
+// leg whose destination is chosen at release (awaitsReleaseTimeDestination). A
+// leg with no cart, or a cart on no node, answers false.
+// PIN: TestWaitingAtLane_ADigLegAtItsMarkBeforeItsPickupIsReleased
 func digLegNotYetLifted(c *orders.GateCandidate, steps []resolvedStep) bool {
 	o := c.Order
-	if o.ParentOrderID == nil || len(o.Carts) == 0 || o.SourceNode == "" {
+	if !awaitsReleaseTimeDestination(o) || len(o.Carts) == 0 || o.SourceNode == "" {
 		return false
 	}
-	if !waitGatesAnAppend(steps, o.WaitIndex) {
+	if _, _, isPickup, ok := laneEntryAfterWait(steps, o.WaitIndex); ok && isPickup {
 		return false
 	}
 	return c.BinNode == o.SourceNode
@@ -537,7 +560,7 @@ func digLegNotYetLifted(c *orders.GateCandidate, steps []resolvedStep) bool {
 
 // stagedAtMarkOnLane is the set of orders parked at laneID's mark: the rows a
 // dig may ignore, because their robots stand outside the corridor. Unlike
-// gateStagedForLane it keeps an order whose tail cannot be built: that robot
+// gateStagedForGroup it keeps an order whose tail cannot be built: that robot
 // stands outside all the same. Faulted orders are excluded, so their rows keep
 // refusing. A read error returns nothing, which exempts nobody. One
 // ActiveGateCandidates scan per dig-lock decision.
@@ -595,7 +618,8 @@ func stagedAtMarkByLane(db *store.DB, laneIDs ...int64) reservations.StagedOutsi
 	out := reservations.StagedOutsideByLane{}
 	for _, c := range active {
 		// One spelling of "standing outside": waitingAtLane's, which leaves out
-		// a dig leg that has not lifted its blocker; its robot is inside.
+		// a dig leg sent in to lift its blocker and not yet lifted; its robot
+		// is inside.
 		_, w, ok := waitingAtLane(c)
 		if !ok {
 			continue
@@ -616,65 +640,28 @@ func stagedAtMarkByLane(db *store.DB, laneIDs ...int64) reservations.StagedOutsi
 	return out
 }
 
-// gateStagedForLane returns every order dwelling at this lane's gate, keyed on
-// the wait step (WaitKind/WaitLane, stamped when the wait is minted), not on an
-// endpoint column, so an order whose lane entry is interior to its plan is
-// seen. Direction comes from the first actionable step after the wait: a pickup
-// is a retrieve, a dropoff a store. Faulted orders are excluded: appending to
-// one would race its recovery (complex_release.go refuses the same).
-func (d *Dispatcher) gateStagedForLane(lane *nodes.Node) ([]gateCandidate, error) {
-	active, err := d.db.ActiveGateCandidates()
-	if err != nil {
-		return nil, err
-	}
-	var out []gateCandidate
-	for _, c := range active {
-		steps, w, ok := waitingAtLane(c)
-		if !ok || w.WaitLane != lane.ID {
-			continue // not waiting at a lane yet, or at somebody else's
-		}
-		cand, ok, cErr := d.gateCandidateAt(c, steps, w, lane)
-		if cErr != nil {
-			return nil, cErr
-		}
-		if ok {
-			out = append(out, cand)
-		}
-	}
-	return out, nil
-}
-
 // gateCandidateAt builds one waiter's candidate against the lane its wait names:
-// the per-lane derivation's body, shared with the group's (gateStagedForGroup)
-// so the two cannot disagree about who is releasable. ok=false drops a waiter
-// whose tail cannot be built, loudly.
+// the body of the group's derivation (gateStagedForGroup). ok=false drops a
+// waiter whose tail cannot be built, loudly.
 func (d *Dispatcher) gateCandidateAt(c *orders.GateCandidate, steps []resolvedStep, w resolvedStep,
 	lane *nodes.Node) (gateCandidate, bool, error) {
 	o := c.Order
+	// A wait standing inside the lane it names is a dig leg dwelling there: its
+	// tail is appended by the release-time resolver, bound already when an
+	// earlier pass's append was refused.
+	at, dwells, dErr := d.dwellsInItsLane(steps, o.WaitIndex)
+	if dErr != nil {
+		log.Printf("lane gate: order %d waits for lane %s: %v", o.ID, lane.Name, dErr)
+		return gateCandidate{}, false, nil
+	}
+	if dwells {
+		return gateCandidate{order: o, node: at, lane: lane, rank: c.Rank, dwell: true, entryIndex: -1}, true, nil
+	}
 	entry, entryIdx, isRetrieve, ok := laneEntryAfterWait(steps, o.WaitIndex)
 	if !ok {
-		// A lane wait with nothing actionable after it is a dig leg dwelling in
-		// the lane it digs: its tail is appended by the release-time resolver.
-		// Any other wait not followed by its entry is a mis-splice, reported.
-		if !waitGatesAnAppend(steps, o.WaitIndex) {
-			log.Printf("lane gate: order %d is parked at a wait for lane %s with no actionable step "+
-				"after it and no destination to choose — its tail cannot be built", o.ID, lane.Name)
-			return gateCandidate{}, false, nil
-		}
-		// The node the dweller stands in, the wait's own; resolving it asserts
-		// the dweller is inside the lane its wait names.
-		at, aErr := d.db.GetNodeByDotName(w.Node)
-		if aErr != nil || at == nil {
-			log.Printf("lane gate: dwelling leg %d waits at %q, which does not resolve: %v",
-				o.ID, w.Node, aErr)
-			return gateCandidate{}, false, nil
-		}
-		if at.ParentID == nil || *at.ParentID != lane.ID {
-			log.Printf("lane gate: dwelling leg %d names lane %s but stands at %q (parent %q) — "+
-				"mis-spliced plan, refusing to release it here", o.ID, lane.Name, w.Node, at.ParentName)
-			return gateCandidate{}, false, nil
-		}
-		return gateCandidate{order: o, node: at, lane: lane, rank: c.Rank, dwell: true, entryIndex: -1}, true, nil
+		log.Printf("lane gate: order %d is parked at %q, a wait for lane %s outside it, with no actionable "+
+			"step after it and no destination to choose — its tail cannot be built", o.ID, w.Node, lane.Name)
+		return gateCandidate{}, false, nil
 	}
 	node, nErr := d.db.GetNodeByDotName(entry.Node)
 	if nErr != nil || node == nil {
@@ -695,13 +682,17 @@ func (d *Dispatcher) gateCandidateAt(c *orders.GateCandidate, steps []resolvedSt
 }
 
 // gateEntryVerdict is the one question asked before a gate-staged order is let
-// into its lane: at the valve's check at create time and on every evaluator
-// pass. A retrieve asks the physical questions only (laneGateRetrieveCause):
-// retrieves free each other rather than wall. A store asks the physical
-// questions, then the ordering tiers (laneEntryCause): a lane that is open can
-// still be one this order should not enter before a deeper cross-origin store
-// places. skipsForGatedStoreEntry skips nothing, so a partner released earlier
-// in the pass is seen through its occupancy row.
+// into its lane, on every pass. A retrieve asks the physical questions only
+// (laneGateRetrieveCause): retrieves free each other rather than wall. A store
+// asks the physical questions (skipsForGatedStoreEntry skips nothing, so a
+// partner released earlier in the pass is seen through its occupancy row),
+// then the ordering tiers (laneEntryCause): an open lane can still be one it
+// should not enter before a deeper cross-origin store places. The tiers count
+// no order the lane's dig row keeps out (stillComingToLane), so a store the row
+// lets in never waits on one the row holds out, and the holder's own stores are
+// still ordered among themselves.
+// PIN: TestOwnDig_TheDiggerIsNotHeldBehindAStoreItsRowExcludes
+// PIN: TestOwnDig_TheHoldersOwnStoresGoDeeperFirst
 func (d *Dispatcher) gateEntryVerdict(lane *nodes.Node, order *orders.Order, entry *nodes.Node, isRetrieve bool) (GateVerdict, error) {
 	if isRetrieve {
 		return d.laneGateRetrieveCause(entry, order)
@@ -820,17 +811,14 @@ func (d *Dispatcher) pickupSlotNow(order *orders.Order, lane *nodes.Node) (slot 
 
 // releaseGatedRetrieve is the retrieve's release (a store's is releaseStoreCandidate): re-bind the
 // pickup against where the bin actually sits NOW, append the [pickup, dropoff]
-// tail, and seal. Same double-append guard (re-read + IsGateStaged re-check under
-// the per-lane mutex) — wait_index is the witness either way.
+// tail, and seal, under the caller's claim (waitClaim), whose one read of the
+// row it reads. The group's pass calls it, under the group's mutex.
 //
 // The pickup re-bind is the retrieve's reason to bind at release: a dig may have
 // moved the wanted bin while this order dwelled at the gate, so the slot the order
 // was born wanting is not necessarily the slot the bin occupies when the lane opens.
-func (d *Dispatcher) releaseGatedRetrieve(order *orders.Order, lane *nodes.Node, entryIndex int) (int64, error) {
-	fresh, err := d.db.GetOrder(order.ID)
-	if err != nil || fresh == nil {
-		return 0, err
-	}
+func (d *Dispatcher) releaseGatedRetrieve(claim *waitClaim, lane *nodes.Node, entryIndex int) (int64, error) {
+	fresh := claim.order
 	if !IsGateStaged(fresh) {
 		d.dbg("lane gate: retrieve %d no longer gate-staged (wait_index=%d status=%s) — another pass released it",
 			fresh.ID, fresh.WaitIndex, fresh.Status)
@@ -849,7 +837,7 @@ func (d *Dispatcher) releaseGatedRetrieve(order *orders.Order, lane *nodes.Node,
 		return 0, err
 	}
 
-	if err := d.appendGateTail(fresh, "lane gate release (retrieve)"); err != nil {
+	if err := d.appendGateTail(claim, "lane gate release (retrieve)"); err != nil {
 		if !errors.Is(err, ErrAppendNotOwed) {
 			d.noteGateAppendFailure(fresh, lane, err)
 		}
@@ -930,6 +918,13 @@ func nodeName(n *nodes.Node) string {
 // restart on purpose: a debounce, not a fact. err is the append's own error,
 // so the sentence carries the fleet's refusal when it answered with one.
 func (d *Dispatcher) noteGateAppendFailure(order *orders.Order, lane *nodes.Node, err error) {
+	if cause, p, ok := settleCause(err); ok {
+		// Not a refusal to debounce: the outcome is not known, or a person
+		// decides. Said at once.
+		p.Destination = lane.Name
+		d.setQueueReason(order, protocol.QueueFleetUnavailable, cause, p)
+		return
+	}
 	d.gateFailMu.Lock()
 	d.gateAppendFails[order.ID]++
 	n := d.gateAppendFails[order.ID]
@@ -941,6 +936,52 @@ func (d *Dispatcher) noteGateAppendFailure(order *orders.Order, lane *nodes.Node
 		QueueParams{Destination: lane.Name, FleetReason: FleetAnswer(err)})
 }
 
+// gateReleaseOwed is a gate-staged release's first act under its claim: the
+// order read under it must still be gate-staged, and an earlier try is settled
+// before anything is decided (settleLaneRelease). owed: the caller decides.
+// Otherwise the caller returns in (the row advanced on what the fleet holds),
+// next and why (nil when in), having decided nothing.
+func (d *Dispatcher) gateReleaseOwed(claim *waitClaim, lane *nodes.Node) (owed, in bool, next int64, why error) {
+	o := claim.order
+	if !IsGateStaged(o) {
+		d.dbg("lane gate: order %d no longer gate-staged (wait_index=%d status=%s) — another pass released it",
+			o.ID, o.WaitIndex, o.Status)
+		return false, false, 0, fmt.Errorf("order %d is no longer at its lane wait: %w", o.ID, ErrAppendNotOwed)
+	}
+	landed, err := d.settleLaneRelease(claim, lane)
+	switch {
+	case landed:
+		return false, true, laneWaitAfterAppend(o), nil
+	case err != nil:
+		return false, false, 0, err
+	}
+	return true, false, 0, nil
+}
+
+// settleLaneRelease is a lane releaser's first act under its claim, before it
+// decides or books (settleClaimed): a retry cannot book a second slot, or move
+// its drop, against a segment the robot may already be driving. landed: the row
+// advanced on what the fleet holds, on the books the earlier attempt kept (an
+// append that may have landed gives none back: appendMayHaveLanded). err:
+// nothing is decided, and the cause on the row says why, as a failed append
+// leaves it. Neither: the fleet holds none of it, and the release is decided
+// again, on those books.
+// PIN: TestSettle_ALaneRetrySettlesBeforeItDecides
+// PIN: TestSettle_ALaneTailNotYetHeldAfterATimeoutKeepsItsBooks
+func (d *Dispatcher) settleLaneRelease(claim *waitClaim, lane *nodes.Node) (landed bool, err error) {
+	landed, err = d.settleClaimed(claim, "lane release", true)
+	switch {
+	case err != nil:
+		d.setGateReleaseFailed(claim.order, lane.Name, err)
+		d.noteGateAppendFailure(claim.order, lane, err)
+		return false, err
+	case landed:
+		d.clearGateAppendFailures(claim.order.ID)
+		d.setQueueReason(claim.order, "", "", QueueParams{})
+	}
+	return landed, nil
+}
+
 // setGateReleaseFailed is the wait a failed gate release is left under. A
 // failure the fleet answered is a fleet wait in the fleet's words ("Fleet
 // refused: RDS error N: … — retrying"): the slot was found and the robot system
@@ -948,6 +989,10 @@ func (d *Dispatcher) noteGateAppendFailure(order *orders.Order, lane *nodes.Node
 // built) keeps the slot sentence. The cause on the row is display only: the
 // heal proposal is handed CauseGateReleaseFailed by its caller.
 func (d *Dispatcher) setGateReleaseFailed(order *orders.Order, lane string, err error) {
+	if cause, p, ok := settleCause(err); ok {
+		d.setQueueReason(order, protocol.QueueFleetUnavailable, cause, p)
+		return
+	}
 	if ans := FleetAnswer(err); ans != "" {
 		d.setQueueReason(order, protocol.QueueFleetUnavailable, CauseGateAppendFailed,
 			QueueParams{FleetReason: ans})
@@ -1227,61 +1272,35 @@ func (d *Dispatcher) EvaluateWaitLaneForStagedOrder(orderID int64) {
 	}
 }
 
-// GateStagedCount reports how many orders are dwelling at a lane's wait point,
-// for the admin surface's clear-the-mark confirmation. It answers from
-// gateStagedForLane, the evaluator's own derivation, so the number shown and
-// the set released are one answer. A lane nobody dwells at is zero.
-func (d *Dispatcher) GateStagedCount(laneID int64) (int, error) {
-	lane, err := d.db.GetNode(laneID)
-	if err != nil {
-		return 0, err
-	}
-	if lane == nil {
-		return 0, nil
-	}
-	staged, err := d.gateStagedForLane(lane)
-	if err != nil {
-		return 0, err
-	}
-	return len(staged), nil
-}
-
-// GroupGateStagedCount is GateStagedCount for a whole node group: the waiting
-// spots belong to the group, so clearing them stands down every lane in it,
-// and the confirmation counts every dweller in it. The same derivation, summed
-// over the group's lanes.
-func (d *Dispatcher) GroupGateStagedCount(groupID int64) (int, error) {
-	children, err := d.db.ListChildNodes(groupID)
-	if err != nil {
-		return 0, err
-	}
-	total := 0
-	for _, c := range children {
-		if c == nil || c.NodeTypeCode != protocol.NodeClassLANE {
-			continue
-		}
-		staged, err := d.gateStagedForLane(c)
-		if err != nil {
-			return 0, err
-		}
-		total += len(staged)
-	}
-	return total, nil
-}
-
 // releaseDweller resolves where a dwelling dig leg's blocker goes and releases
 // it, or records why it is still holding. Reports whether it drove out.
 //
 // A dweller asks a different question from an entrant -- it is already inside
 // the lane -- so it takes neither release path and proposes no heal. That rule
 // is why this is a function and not an arm of the entry classifier, and why it
-// touches neither the pass's acceptance nor its dig proposal.
-func (d *Dispatcher) releaseDweller(c gateCandidate, lane *nodes.Node) (freed bool, next int64) {
+// touches neither the pass's acceptance nor its dig proposal. It goes on the
+// destination's verdict; why is nil when it drove out.
+func (d *Dispatcher) releaseDweller(c gateCandidate, lane *nodes.Node) (freed bool, next int64, why error) {
 	// A dweller is already inside the lane, so it does not go through the
 	// entry classifier: what it waits on is where its blocker goes, which the
 	// resolver answers and acts on. It proposes no heal: a dig on this lane
-	// gives it no slot elsewhere in the group.
-	v, next, rErr := d.releaseDwellingDigLeg(c.order, lane)
+	// gives it no slot elsewhere in the group. The claim comes first
+	// (waitClaim), before the choice of where the blocker goes.
+	// PIN: TestDwell_ATurnedAwayReleaseTakesNothing
+	claim, err := d.claimWait(c.order.ID, c.order.WaitIndex)
+	if err != nil {
+		return false, 0, err
+	}
+	defer claim.release()
+	c.order = claim.order
+	switch landed, sErr := d.settleLaneRelease(claim, lane); {
+	case landed:
+		return true, laneWaitAfterAppend(c.order), nil
+	case sErr != nil:
+		return false, 0, sErr
+	}
+	v, next, rErr := d.releaseDwellingDigLeg(claim, lane)
+	why = rErr
 	switch {
 	case errors.Is(rErr, ErrAppendNotOwed):
 		// The leg ended while it dwelled; nothing is written on it.
@@ -1300,11 +1319,12 @@ func (d *Dispatcher) releaseDweller(c gateCandidate, lane *nodes.Node) (freed bo
 			QueueParams{Destination: where})
 		d.dbg("lane gate: dwelling leg %d still holding its blocker in %s (%s at %s)",
 			c.order.ID, lane.Name, v.Cause(), where)
+		why = waitReason(v, where)
 	default:
 		d.setQueueReason(c.order, "", "", QueueParams{})
 		freed = true
 	}
-	return freed, next
+	return freed, next, why
 }
 
 // laneOfStep is the lane a step's node stands in, or nil when it is not a lane
@@ -1358,10 +1378,19 @@ func (d *Dispatcher) rebindWaitLane(order *orders.Order, laneID, groupID int64) 
 }
 
 // recordLaneWait is the one write of a lane refusal on a gate-staged order's
-// row: the cause, the lane, and the order it waits behind. The evaluator
-// writes it on every refused pass, and the valve when it refuses a create at
-// its lane's wait.
+// row: the cause and the order it waits behind ("Waiting for a slot", which
+// does not name the lane), or, for a cart buried at the mark, the buried-cart
+// wait. The pass writes it on every refusal, the one the valve's pass makes at
+// create included.
 func (d *Dispatcher) recordLaneWait(order *orders.Order, lane *nodes.Node, v GateVerdict) {
+	if v.Cause() == CauseLaneTargetBuried {
+		// Its cart is buried at the mark: the wait for a buried cart, in the
+		// words and code every other one carries (buriedIn).
+		// PIN: TestReaim_APullKeptOnItsBuriedCartSaysWhatItWaitsFor
+		d.setQueueReason(order, protocol.QueueStorageRearranging, v.Cause(),
+			buriedIn(d.db, QueueParams{Lane: lane.Name, Payload: order.PayloadCode}))
+		return
+	}
 	d.setQueueReason(order, protocol.QueueWaitingForSlot, v.Cause(),
 		QueueParams{Lane: lane.Name, BehindOrderID: v.Blocker()})
 }
@@ -1386,10 +1415,26 @@ func laneWaitAfterAppend(order *orders.Order) int64 {
 	return w.WaitLane
 }
 
+// laneWaitGroup is the group of the lane wait order stands at, 0 for none: the
+// wait's group, else its lane's.
+func (d *Dispatcher) laneWaitGroup(order *orders.Order) int64 {
+	steps, ok := decodeSteps(order.StepsJSON)
+	if !ok {
+		return 0
+	}
+	w, ok := waitAt(steps, order.WaitIndex)
+	if !ok || w.WaitKind != WaitKindLane {
+		return 0
+	}
+	if w.WaitGroup != 0 {
+		return w.WaitGroup
+	}
+	return d.groupOfLane(w.WaitLane)
+}
+
 // evaluateLaneWaitAfterAppend evaluates the lane an append left order waiting
 // at, now. For a caller holding no lane's mutex: a caller inside one (the lane
-// release, the dwell) defers it through the pass's widened list, and the valve
-// after its unlock.
+// release, the dwell) defers it through the pass's widened list.
 func (d *Dispatcher) evaluateLaneWaitAfterAppend(order *orders.Order) {
 	if lane := laneWaitAfterAppend(order); lane != 0 {
 		d.EvaluateLaneReleases(lane)

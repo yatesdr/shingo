@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"shingocore/store/bins"
+	"shingocore/store/stationlog"
 )
 
 // measureBalance is [S.2] FIXTURE BALANCE: per payload, what it made and drew
@@ -51,18 +52,20 @@ func (b payloadBalance) flag() string {
 // fixtureBalance reads each ticked payload's made and drawn units, its carrier
 // type (the type most of its bins are), that type's pool, and how many of the
 // pool hold the payload with stock at the end, in one statement. Made and drawn
-// are the unit ledger's produce and consume ticks, the stations' own count:
+// are the carts' produce and consume strokes (stationlog.CartRowsSQL, each once
+// from the ledger or a station's log), the stations' own count:
 // simcalc's nameplate rate overstates a weld, which cycles only while every
 // carrier it needs is in place. A press ticks into an empty, unlabelled
 // carrier, so a produce tick with no code counts for the payload its node's
 // labelled ticks name most, and not at all at a node with none.
 // Scar: soakstat-balance-made-by-node
 // PIN: TestFixtureBalance_AnOverMadePayloadIsFlagged (the ledger read)
+// PIN: TestCartRows_TheSameRowsBeforeAndAfterTheFlip
 func fixtureBalance(db *sql.DB) ([]payloadBalance, error) {
 	rows, err := db.Query(`
 		WITH ticks AS (
-			SELECT node_id, reason, payload_code, ABS(after_uop - before_uop) AS u
-			FROM bin_uop_ledger WHERE reason IN ('produce_tick', 'consume_tick')),
+			SELECT node_id, reason, payload_code, ABS(parts) AS u
+			FROM (` + stationlog.CartRowsSQL() + `) c WHERE reason IN ('produce_tick', 'consume_tick')),
 		node_makes AS (
 			SELECT DISTINCT ON (node_id) node_id, payload_code AS p
 			FROM ticks WHERE reason = 'produce_tick' AND payload_code <> ''

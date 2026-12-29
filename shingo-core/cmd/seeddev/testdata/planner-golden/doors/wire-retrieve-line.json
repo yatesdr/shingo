@@ -15,7 +15,7 @@
       {
         "external": "g-retrieve",
         "blocks": [
-          "Lane_02-WAIT Wait"
+          "Lane_01-WAIT Wait"
         ]
       }
     ],
@@ -29,7 +29,7 @@
         "delivery": "SLN_001",
         "bin": "BIN-STUD-01",
         "steps": [
-          "wait Lane_02-WAIT",
+          "wait Lane_01-WAIT",
           "pickup SMN_016",
           "dropoff SLN_001"
         ],

@@ -126,8 +126,9 @@ func anyCovered(p release.ActPlan) bool {
 }
 
 // writeIntent records the act's promise to a leg for its station wait. An
-// intent already held for the same wait keeps its sent_at and re-send mark;
-// a re-evaluation never rewrites one.
+// intent already held for the same wait keeps what its release out carries
+// (sent_at, envelope, Core's hold, re-send mark); a re-evaluation never
+// rewrites one.
 func (e *Engine) writeIntent(act *releaseAct, d release.Decision, ll *legLoad) {
 	if act.Reevaluation || ll.order == nil || (!ll.point.HasWait && !ll.point.NoWaits) {
 		return
@@ -142,7 +143,7 @@ func (e *Engine) writeIntent(act *releaseAct, d release.Decision, ll *legLoad) {
 		},
 	}
 	if old := ll.snap.Intent; old != nil && old.StationWait == in.StationWait {
-		in.SentAt, in.Resent = old.SentAt, old.Resent
+		in.SentAt, in.Env, in.Unsettled, in.Resent = old.SentAt, old.Env, old.Unsettled, old.Resent
 	}
 	raw, err := in.Encode()
 	if err == nil {

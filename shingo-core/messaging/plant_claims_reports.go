@@ -15,17 +15,17 @@ import (
 // heartbeat ack. The Edge re-sends what differs; Core does not recompute a
 // digest from its mirror.
 
-// recordClaimsReport writes a report's row after its mirror replace succeeded.
-// A failed write is logged and left: the row then quotes an older digest (or
-// none), and the Edge re-sends on its next heartbeat, which retries the write.
-//
+// recordClaimsReport writes a report's row after its mirror replace succeeded,
+// with the nodes the replace refused, and says whether the station's refusals
+// changed (refused now, or before). A failed write is logged and left: the row
+// quotes an older digest, so the Edge re-sends, which retries the write.
 // The row is keyed by station and process, the mirror by process alone: a
 // second station reporting a process takes the mirror over (HandlePlantClaims)
 // and each keeps its own row, quoted its own digest, so neither re-sends what
 // it sent. An empty report replaced the process's mirror whole, so it deletes
 // every station's row for it, and a station that still has it re-sends.
 // PIN: TestScenario_TwoStationsOneProcess_EachSendsOnce
-func (s *CoreDataService) recordClaimsReport(env *protocol.Envelope, report *protocol.PlantClaimsReport) {
+func (s *CoreDataService) recordClaimsReport(env *protocol.Envelope, report *protocol.PlantClaimsReport, refused []string) (refusalsMoved bool) {
 	station := ""
 	if env != nil { // a message off the wire always has one; some tests pass nil
 		station = env.Src.Station
@@ -34,17 +34,20 @@ func (s *CoreDataService) recordClaimsReport(env *protocol.Envelope, report *pro
 		gone, err := s.db.DeletePlantClaimsReport(report.ProcessID)
 		if err != nil {
 			log.Printf("core_handler: plant.claims report row %s: delete: %v", report.ProcessID, err)
-			return
+			return false
 		}
 		if len(gone) > 0 && (len(gone) > 1 || gone[0] != station) {
 			log.Printf("core_handler: plant.claims %s emptied by %s; the report rows of %s go with the mirror, and a station that still has it re-sends it",
 				report.ProcessID, station, strings.Join(gone, ", "))
 		}
-		return
+		return len(gone) > 0 // a refused row may have gone with them
 	}
-	if err := s.db.RecordPlantClaimsReport(report.ProcessID, station, report.Digest, clock.Now().UTC()); err != nil {
+	wasRefused, err := s.db.RecordPlantClaimsReport(report.ProcessID, station, report.Digest, refused, clock.Now().UTC())
+	if err != nil {
 		log.Printf("core_handler: plant.claims report row %s: %v", report.ProcessID, err)
+		return len(refused) > 0
 	}
+	return wasRefused || len(refused) > 0
 }
 
 // claimsFlags is a station's Edges-page flag for each process it and another

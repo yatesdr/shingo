@@ -29,7 +29,7 @@ func TestClaimInsideForeignDugLane_NamesTheNodeInItsDetailNotAsAStation(t *testi
 	testutil.MustNoErr(t, nodes.Create(db.DB, lane), "create lane")
 	slot := &nodes.Node{Name: "DUG-LANE-S1", Enabled: true}
 	testutil.MustNoErr(t, nodes.Create(db.DB, slot), "create slot")
-	if _, err := db.DB.Exec(`UPDATE nodes SET parent_id = $1 WHERE id = $2`, lane.ID, slot.ID); err != nil {
+	if _, err := db.DB.Exec(`UPDATE nodes SET parent_id = $1, depth = 1 WHERE id = $2`, lane.ID, slot.ID); err != nil {
 		t.Fatalf("put the slot in the lane: %v", err)
 	}
 	bin := testdb.CreateBinAtNode(t, db, "DUG-PART", slot.ID, "DUG-BIN")

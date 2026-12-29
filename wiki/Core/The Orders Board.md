@@ -19,7 +19,7 @@ Each row carries the whole story:
 ## The detail page
 
 Tap a row for the order's full record: its steps (wait → pickup → dropoff,
-with the waits the system inserted), the carts it moved, the status history
+with the waits the system inserted), the bins it moved, the status history
 (every transition with its time and reason), and the sibling order for a
 coordinated pair (a swap's two robots).
 

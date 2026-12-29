@@ -4,6 +4,7 @@ package www
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"shingo/protocol/clock"
 	"shingoedge/plc/simwarlink"
+	"shingoedge/simrig"
 )
 
 // registerSimRoutes adds the dev-only sim control endpoints (the live speed
@@ -29,9 +31,15 @@ func (h *Handlers) registerSimRoutes(r chi.Router) {
 	r.Post("/sim/program-change", h.apiSimProgramChange)
 	r.Post("/sim/counting-slot", h.apiSimCountingSlot)
 	r.Post("/sim/pause-loading", h.apiSimPauseLoading)
+	r.Post("/sim/unreadable", h.apiSimUnreadable)
 	r.Get("/sim/line", h.apiSimLine)
 	r.Get("/sim/overrun", h.apiSimOverrunList)
 	r.Post("/sim/overrun", h.apiSimOverrun)
+	r.Get("/sim/rig", h.apiSimRigStatus)
+	r.Post("/sim/rig", h.apiSimRigArm)
+	r.Delete("/sim/rig", h.apiSimRigDisarm)
+	r.Post("/sim/rig/edge-backup", h.apiSimRigEdgeBackup)
+	r.Post("/sim/rig/edge-restore", h.apiSimRigEdgeRestore)
 }
 
 // apiSimStatus reports the edge sim-clock speed + simulated time.
@@ -367,6 +375,35 @@ func (h *Handlers) apiSimPauseLoading(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"plc_name": body.PLCName, "tag_name": body.TagName, "paused": *body.Paused})
 }
 
+// apiSimUnreadable makes a tag of the fake WarLink unreadable or readable
+// again: the sim's stand-in for a counter the Edge cannot read while its line
+// runs on. Body {"plc_name", "tag_name", "on"}: on, the poll reads the tag
+// with an error (the counted poll's read_failed stop) on a PLC that stays
+// connected; off, it reads again with every stroke made meanwhile. A tag the
+// PLC does not publish is refused by the fake (502).
+// PIN: TestSimUnreadable_RouteMakesATagUnreadableAndReadable
+func (h *Handlers) apiSimUnreadable(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		PLCName string `json:"plc_name"`
+		TagName string `json:"tag_name"`
+		On      *bool  `json:"on"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.PLCName == "" || body.TagName == "" || body.On == nil {
+		http.Error(w, "want {plc_name, tag_name, on}", http.StatusBadRequest)
+		return
+	}
+	mgr := h.engine.PLCManager()
+	if mgr == nil {
+		http.Error(w, "no PLC manager", http.StatusServiceUnavailable)
+		return
+	}
+	if err := mgr.WriteTagDirect(r.Context(), body.PLCName, body.TagName, simwarlink.Unreadable(*body.On)); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]any{"plc_name": body.PLCName, "tag_name": body.TagName, "on": *body.On})
+}
+
 // apiSimLine reads every sim process's line among the PLCs the Edge has
 // discovered: {"lines": [{plc_name, tag_name, loads, loads_by_identity,
 // in_flight, identity, counter, slot, slots, paused}]}, the loads a run checks
@@ -428,4 +465,102 @@ func (h *Handlers) apiSimOverrunList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"plcs": on})
+}
+
+// apiSimRigArm arms one of the Edge's rigs (simrig.Default), which acts on
+// the next words from Core it matches. Body {"action": "drop" | "delay" |
+// "kill", "kind" (a message type or a data subject), and to narrow it "node",
+// "bin", "order"; "count" (default 1); "delay" (a Go duration on the sim
+// clock, for a delay)}, or {"action": "kill-mid-poll", "statement": N}, which
+// kills the next counted poll that reaches its statement N+1 before it.
+// Answers the rig as armed; a spec that cannot fire as named is refused (400).
+func (h *Handlers) apiSimRigArm(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		simrig.Spec
+		Delay string `json:"delay"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "want {action, kind, node, bin, order, count, delay, statement}: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	spec := body.Spec
+	if body.Delay != "" {
+		d, err := time.ParseDuration(body.Delay)
+		if err != nil {
+			http.Error(w, "delay: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		spec.Delay = d
+	}
+	st, err := simrig.Default.Arm(spec)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, st)
+}
+
+// apiSimRigStatus lists every rig armed since the last disarm: {"rigs":
+// [{id, spec, delay_ms, fired, done, armed_at}]}. A rig with fired 0 has not
+// met a word it matches.
+func (h *Handlers) apiSimRigStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"rigs": simrig.Default.Status()})
+}
+
+// apiSimRigDisarm disarms every rig and answers them as they stood; the Edge
+// logs each one that had not acted on all its words.
+func (h *Handlers) apiSimRigDisarm(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"rigs": simrig.Default.Disarm()})
+}
+
+// apiSimRigEdgeBackup takes a backup through the Edge's own backup run and
+// keeps it under a name (backup.Service.SimBackupNow, in the directory the sim
+// keeps backups in). Body {"name"}. Answers {"name", "key"}.
+func (h *Handlers) apiSimRigEdgeBackup(w http.ResponseWriter, r *http.Request) {
+	name, ok := h.simRigBackupName(w, r)
+	if !ok {
+		return
+	}
+	key, err := h.backup.SimBackupNow(r.Context(), name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	log.Printf("%s edge backup %q taken: %s", simrig.LogPrefix, name, key)
+	writeJSON(w, map[string]any{"name": name, "key": key})
+}
+
+// apiSimRigEdgeRestore stages the backup taken under a name through the
+// Edge's own restore (backup.Service.StageRestore, as the Configuration page
+// stages one): the next boot puts it in place (backup.ApplyPendingRestore).
+// Body {"name"}. Answers {"name", "key"}.
+func (h *Handlers) apiSimRigEdgeRestore(w http.ResponseWriter, r *http.Request) {
+	name, ok := h.simRigBackupName(w, r)
+	if !ok {
+		return
+	}
+	key := h.backup.SimBackupKey(name)
+	if err := h.backup.StageRestore(r.Context(), key); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	log.Printf("%s edge restore %q staged: %s; the next boot applies it", simrig.LogPrefix, name, key)
+	writeJSON(w, map[string]any{"name": name, "key": key})
+}
+
+// simRigBackupName reads the backup rig's {"name"}, answering the request
+// itself when there is none or no backup service.
+func (h *Handlers) simRigBackupName(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
+		http.Error(w, "want {name}", http.StatusBadRequest)
+		return "", false
+	}
+	if h.backup == nil {
+		http.Error(w, "no backup service", http.StatusServiceUnavailable)
+		return "", false
+	}
+	return body.Name, true
 }

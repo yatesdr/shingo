@@ -57,9 +57,9 @@ func unsentPayloads(t *testing.T, db *sql.DB, msgType string) []string {
 func TestEnqueueSnapshot_SupersedesUnsentPredecessors(t *testing.T) {
 	db := snapshotTestDB(t)
 
-	// A delta enqueued between the snapshots. It must survive all of them.
-	if _, err := Enqueue(db, []byte("delta-1"), protocol.SubjectBinUOPDelta); err != nil {
-		t.Fatalf("enqueue delta: %v", err)
+	// A pile level enqueued between the snapshots. It must survive all of them.
+	if _, err := Enqueue(db, []byte("level-1"), protocol.SubjectLinesideBucketLevel); err != nil {
+		t.Fatalf("enqueue level: %v", err)
 	}
 
 	for _, body := range []string{"snap-1", "snap-2", "snap-3"} {
@@ -74,9 +74,9 @@ func TestEnqueueSnapshot_SupersedesUnsentPredecessors(t *testing.T) {
 			"snapshot has no value once a newer one exists", got)
 	}
 
-	if deltas := unsentPayloads(t, db, protocol.SubjectBinUOPDelta); len(deltas) != 1 {
-		t.Errorf("the bin_uop_delta was collaterally deleted (%v) — coalescing must "+
-			"never touch another msg_type; a deleted delta is a permanently wrong count", deltas)
+	if levels := unsentPayloads(t, db, protocol.SubjectLinesideBucketLevel); len(levels) != 1 {
+		t.Errorf("the lineside_bucket_level was collaterally deleted (%v) — coalescing must "+
+			"never touch another msg_type; a deleted level leaves Core's pile wrong", levels)
 	}
 }
 
@@ -126,9 +126,7 @@ func TestEnqueueSnapshot_RefusesNonSnapshotSubjects(t *testing.T) {
 	db := snapshotTestDB(t)
 
 	for _, subject := range []string{
-		protocol.SubjectBinUOPDelta,
 		protocol.SubjectLinesideBucketLevel,
-		protocol.SubjectProductionTicks,
 		protocol.SubjectDemandOrigin,
 		protocol.TypeComplexOrderRequest,
 		protocol.TypeOrderCancel,

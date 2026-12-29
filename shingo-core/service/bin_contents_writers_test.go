@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,8 +54,8 @@ var binContentsWriters = map[string]writerEntry{
 		"the LOAD write: the loader's LOAD (LoadAtLine) and the admin Load Payload " +
 			"(SetFromTemplate) pass refuseHeld and the check runs before it"},
 	"store/bins/bin_manifest.go:RecordProducedTx": {produceWrite,
-		"the produce writer: produce finalize (RecordProducedBin) and the produce tick's " +
-			"bind record what a station made onto the carrier in hand, including one an " +
+		"the produce writer: produce finalize (RecordProducedBin) and the produce stroke's " +
+			"bind (bindProduced) record what a station made onto the carrier in hand, including one an " +
 			"order is carrying away; not a person's LOAD"},
 	"store/bins/bin_manifest.go:SetManifest": {exemptWrite,
 		"fixtures and the dev seeder only (pinned below); no plant door reaches it"},
@@ -62,12 +63,18 @@ var binContentsWriters = map[string]writerEntry{
 		"empties a carrier (clear, clear-and-claim, consumed): no payload is stamped"},
 	"store/bins/bins.go:RecordCount": {notALoad,
 		"a count of what the carrier holds; the payload is unchanged"},
-	"uop/applier.go:ApplyBinUOPDelta": {notALoad,
-		"a produce or consume tick's delta on the count; the payload is unchanged"},
+	"store/stationlog/cutover.go:writeCartCounts": {notALoad,
+		"the draws of a station's log Core counts (countDraws), and a capture's count before its effects " +
+			"(runEffects), on the count; the payload is unchanged"},
+	"store/stationlog/cutover.go:writeCarry": {notALoad,
+		"a cutover row's carry of the old stream's deltas Core had not applied, on the count; the payload is unchanged"},
 	"service/bin_manifest.go:syncUOPAndClaimTx": {notALoad,
 		"a partial release's count, written by the order claiming the bin; payload unchanged"},
 	"service/bin_manifest.go:syncOrClearForReleased": {notALoad,
 		"a release's declared count (or its zero) and the payload's part list; payload unchanged"},
+	"service/bin_manifest.go:foldAtLogRowTx": {notALoad,
+		"a count declared at a station's log row, folded from that declaration with the strokes " +
+			"Core already holds after the row; payload unchanged"},
 	"service/bin_manifest.go:stampDeclaredFullTx": {notALoad,
 		"a station's RELEASE within its miscount tolerance raising the count just booked to the pack, inside the produce " +
 			"writer's transaction; the payload is the one the produce write set"},
@@ -244,7 +251,8 @@ func TestBinContentsWriters_EveryLoadDoorRunsTheHeldCheck(t *testing.T) {
 // check, and the exemption to its users: writeProductionTx calls
 // refuseHeldCarrierTx, producedInPlace is named only by RecordProducedBin, and
 // the produce writer (bins.RecordProducedTx) is called only by writeProductionTx
-// (on the producedInPlace arm) and the produce tick's bind in ApplyBinUOPDelta.
+// (on the producedInPlace arm) and the produce stroke's bind (bindProduced, the
+// count from the log's).
 // refuseHeld is what every other caller passes (the parameter is typed, so a
 // caller cannot pass neither).
 func TestBinContentsWriters_TheLoadWriteRunsTheCheck(t *testing.T) {
@@ -292,7 +300,7 @@ func TestBinContentsWriters_TheLoadWriteRunsTheCheck(t *testing.T) {
 		t.Error("RecordProducedBin no longer names producedInPlace: produce finalize would refuse " +
 			"a carrier its removal order holds, writing down that a fill which happened did not")
 	}
-	wantProduce := []string{"service/bin_manifest.go:writeProductionTx", "uop/applier.go:ApplyBinUOPDelta"}
+	wantProduce := []string{"service/bin_manifest.go:writeProductionTx", "uop/applier.go:bindProduced"}
 	for k := range produceCallers {
 		if k != wantProduce[0] && k != wantProduce[1] {
 			t.Errorf("%s calls bins.RecordProducedTx, the produce writer, which skips the held check. "+
@@ -333,4 +341,179 @@ func TestBinContentsWriters_SetManifestIsFixturesOnly(t *testing.T) {
 			return true
 		})
 	}
+}
+
+// ── The stored count is the fold's own ──
+
+// countWriter is how one writer of a bin's stored count (bins.uop_remaining)
+// keeps it the bin's fold (stationlog.Fold), by the calls in, each a
+// "path:function", must each make. An empty in is the writer itself.
+type countWriter struct {
+	in    []string
+	calls []string
+}
+
+// The three ways a stored count is the fold's own, by the calls that make it so.
+var (
+	// declares: the count written is declared in the same transaction, so the
+	// bin folds from it.
+	declares = []string{"AppendBinUOPDeclared"}
+	// declaresAtARow: declares, and where the count stands at a row of a
+	// station's log, is written folded from there.
+	declaresAtARow = []string{"AppendBinUOPDeclared", "foldAtLogRowTx"}
+	// charges: each part is added where the bin's latest declaration precedes
+	// it, the fold's own test.
+	charges = []string{"latestOf", "precedes"}
+)
+
+// binCountWriters is every function in non-test shingo-core source that writes
+// a bin's stored count, with how that count is the bin's fold.
+var binCountWriters = map[string]countWriter{
+	"service/bin_manifest.go:writeProductionTx":      {calls: declares},
+	"service/bin_manifest.go:stampDeclaredFullTx":    {calls: []string{"AppendBinUOP"}},
+	"service/bin_manifest.go:ClearForReuseAtTx":      {calls: declares},
+	"service/bin_manifest.go:clearAndClaimTx":        {calls: declaresAtARow},
+	"service/bin_manifest.go:syncUOPAndClaimTx":      {calls: declaresAtARow},
+	"service/bin_manifest.go:syncOrClearForReleased": {calls: declaresAtARow},
+	"service/bin_manifest.go:foldAtLogRowTx":         {calls: []string{"Fold"}},
+	"store/bins/bin_manifest.go:RecordProducedTx":    {in: []string{"service/bin_manifest.go:writeProductionTx"}, calls: declares},
+	"store/stationlog/cutover.go:writeCartCounts":    {in: []string{"store/stationlog/cutover.go:chargeCarts"}, calls: charges},
+	"store/stationlog/cutover.go:writeCarry":         {in: []string{"store/stationlog/cutover.go:applyCutover"}, calls: []string{"carry", "declareCarts"}},
+	"store/bins/bin_manifest.go:SetManifest":         {}, // fixtures and the dev seeder only: TestBinContentsWriters_SetManifestIsFixturesOnly
+	"store/bins/bins.go:RecordCount": {in: []string{"service/bin_service.go:recordCount",
+		"service/bin_service.go:DeclarePersonsCountTx"}, calls: []string{"foldAtLogRowTx"}},
+}
+
+var (
+	countColRe   = regexp.MustCompile(`(?i)\buop_remaining\s*=[^=]`)
+	countBirthRe = regexp.MustCompile(`(?is)\bINSERT\s+INTO\s+bins\s*\([^)]*\buop_remaining\b`)
+)
+
+// writesBinCount reports whether a SQL string literal writes a bin's stored
+// count: an UPDATE bins whose SET names it, a SET fragment that does, or a bin
+// made with one.
+func writesBinCount(lit string) bool {
+	if setFragmentRe.MatchString(lit) && countColRe.MatchString(lit) || countBirthRe.MatchString(lit) {
+		return true
+	}
+	for _, m := range binUpdateSetRe.FindAllStringSubmatch(lit, -1) {
+		if countColRe.MatchString(m[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestBinCountWriters_EveryStoredCountIsTheFoldsOwn: a bin's count has one
+// spelling, its fold (stationlog.Fold). Every function that writes the stored
+// count, by a statement of its own or one it splices in (emptiedCarrierSET), is
+// in binCountWriters and makes the calls that keep the two the same number. A
+// new writer fails until it does one of the three.
+func TestBinCountWriters_EveryStoredCountIsTheFoldsOwn(t *testing.T) {
+	t.Parallel()
+	files := parseCoreSource(t)
+	fragments, funcs := map[string]bool{}, map[string]*ast.FuncDecl{}
+	found := map[string]int{}
+	hasCount := func(n ast.Node) bool {
+		e, ok := n.(ast.Expr)
+		return ok && writesBinCount(sqlOf(t, e))
+	}
+	for _, pf := range files {
+		eachDecl(pf.file, func(name string, node ast.Node) {
+			if fd, ok := node.(*ast.FuncDecl); ok {
+				funcs[pf.rel+":"+name] = fd
+				return
+			}
+			ast.Inspect(node, func(n ast.Node) bool {
+				fragments[name] = fragments[name] || hasCount(n)
+				return true
+			})
+		})
+	}
+	for key, fd := range funcs {
+		ast.Inspect(fd, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if hasCount(n) || ok && fragments[id.Name] {
+				found[key]++
+			}
+			return true
+		})
+	}
+	for _, key := range sortedKeys(found) {
+		if _, ok := binCountWriters[key]; !ok {
+			t.Errorf("%s writes a bin's stored count (bins.uop_remaining) and is not in binCountWriters. A stored count is the "+
+				"bin's fold: in the same transaction declare the count (audit.AppendBinUOPDeclared), and where it stands at a "+
+				"row of a station's log write it folded from there (foldAtLogRowTx); then list it here", key)
+		}
+	}
+	for key, w := range binCountWriters {
+		if found[key] == 0 {
+			t.Errorf("binCountWriters lists %s, which no longer writes a bin's stored count: delete the entry", key)
+		}
+		in := w.in
+		if len(in) == 0 {
+			in = []string{key}
+		}
+		for _, f := range in {
+			if funcs[f] == nil {
+				t.Errorf("binCountWriters has %s kept by %s, which is gone: name the function that keeps it now", key, f)
+				continue
+			}
+			for _, call := range w.calls {
+				if !callsByName(funcs[f], call) {
+					t.Errorf("%s no longer calls %s, which is what keeps the count %s writes the bin's fold: the two "+
+						"numbers can differ from here on", f, call, key)
+				}
+			}
+		}
+	}
+	// A count written through the store's own door is declared by whoever calls it.
+	for key, fd := range funcs {
+		ast.Inspect(fd, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "RecordCount" {
+				return true
+			}
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "bins" && !slices.Contains(binCountWriters["store/bins/bins.go:RecordCount"].in, key) {
+				t.Errorf("%s calls bins.RecordCount, which declares nothing: declare the count and fold it as recordCount "+
+					"does, then list it in binCountWriters", key)
+			}
+			return true
+		})
+	}
+}
+
+// sqlOf is the text of a string literal, or of literals joined with +, as one
+// statement: a piece that is no literal reads as a space. "" for anything else.
+func sqlOf(t *testing.T, e ast.Expr) string {
+	t.Helper()
+	switch e := e.(type) {
+	case *ast.BasicLit:
+		if e.Kind == token.STRING {
+			s, err := strconv.Unquote(e.Value)
+			return testutil.Must(t, s, err, "unquote "+e.Value)
+		}
+	case *ast.BinaryExpr:
+		if e.Op == token.ADD {
+			return sqlOf(t, e.X) + " " + sqlOf(t, e.Y)
+		}
+	}
+	return ""
+}
+
+// callsByName reports whether fd calls a function or method called name.
+func callsByName(fd *ast.FuncDecl, name string) bool {
+	calls := false
+	ast.Inspect(fd, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			switch f := c.Fun.(type) {
+			case *ast.Ident:
+				calls = calls || f.Name == name
+			case *ast.SelectorExpr:
+				calls = calls || f.Sel.Name == name
+			}
+		}
+		return true
+	})
+	return calls
 }

@@ -166,8 +166,7 @@ func (d *Dispatcher) turnHoldAtRelease(o *orders.Order, steps []resolvedStep) bo
 // or set-down at a turn node with the table off its angle goes nowhere. Every
 // releaser checks before it appends, so reaching the refusal is a defect: it is
 // logged and audited on the order ("table_turn_refused"), so a plant can find
-// one. The hard release passes the door with the angle in its audit line
-// instead.
+// one. Nothing passes it: the engineer's release asks the turn's re-driver.
 func (d *Dispatcher) turnBackstop(order *orders.Order, what string) error {
 	if !d.hasTurnNodes() {
 		return nil // no node turns: every append is exactly as it was
@@ -280,8 +279,25 @@ func (d *Dispatcher) TableTurnPending() bool { return d.turnPending.Load() }
 func (d *Dispatcher) markTurnPending() { d.turnPending.Store(true) }
 
 // redriveTurnOrder re-drives one order's turn. appended is true when it sent
-// the lift; owes is true while the order still waits on a turn here.
+// the lift; owes is true while the order still waits on a turn here. A held
+// turn is a release Core owes, so it takes the claim first (waitClaim) and
+// decides on the row read under it; a station wait not yet pressed is only
+// pre-turned, unclaimed, so no station release is turned away by it.
 func (d *Dispatcher) redriveTurnOrder(o *orders.Order) (appended, owes bool) {
+	if steps, ok := decodeSteps(o.StepsJSON); ok && !protocol.IsTerminal(o.Status) && turnHeldOrTurnWait(steps, o.WaitIndex) {
+		claim, err := d.claimWait(o.ID, o.WaitIndex)
+		if err != nil {
+			return false, true // another releaser holds it; the next trigger or the floor asks again
+		}
+		defer claim.release()
+		return d.redriveTurnClaimed(claim.order, claim)
+	}
+	return d.redriveTurnClaimed(o, nil)
+}
+
+// redriveTurnClaimed is redriveTurnOrder's body. claim is nil for an order
+// whose turn is not held, which it never appends.
+func (d *Dispatcher) redriveTurnClaimed(o *orders.Order, claim *waitClaim) (appended, owes bool) {
 	key := turnKey{orderID: o.ID, waitIndex: o.WaitIndex}
 	if protocol.IsTerminal(o.Status) {
 		d.forgetTurn(key)
@@ -292,6 +308,9 @@ func (d *Dispatcher) redriveTurnOrder(o *orders.Order) (appended, owes bool) {
 		return false, false
 	}
 	held := turnHeldOrTurnWait(steps, o.WaitIndex)
+	if held && claim == nil {
+		return false, true // held since the caller read it: the next trigger claims it
+	}
 	node, t, applies := d.turnApplies(steps, o.WaitIndex)
 	if !applies {
 		d.forgetTurn(key)
@@ -299,7 +318,7 @@ func (d *Dispatcher) redriveTurnOrder(o *orders.Order) (appended, owes bool) {
 			// THE TURN IS MOOT: the node's angle was cleared while the order was
 			// held, or the segment no longer opens with the lift there. Nothing
 			// else would append it.
-			return d.appendTurned(o, steps, "table turn moot"), false
+			return d.appendHeldSegment(claim, steps, "table turn moot"), false
 		}
 		return false, false
 	}
@@ -328,7 +347,7 @@ func (d *Dispatcher) redriveTurnOrder(o *orders.Order) (appended, owes bool) {
 			return false, true // the vacate hold appends once its bin has left
 		}
 		d.forgetTurn(key)
-		return d.appendTurned(o, steps, "table turn release"), false
+		return d.appendHeldSegment(claim, steps, "table turn release"), false
 	}
 	d.sendTurn(o, key, node, t, held, r)
 	return false, held
@@ -395,7 +414,8 @@ func (d *Dispatcher) turnFailed(o *orders.Order, key turnKey, node string, t tur
 	d.setQueueReason(o, protocol.QueueWaitingForSlot, CauseTableTurnFailed,
 		QueueParams{TableNode: node, TableWantDeg: degrees(t.rad), TableReadsDeg: &reads, TableFailed: true})
 	detail := fmt.Sprintf("%d turns sent to %s at %s and its table reads %.1f°, wanted %.1f° — Core stopped "+
-		"sending; the order is held until someone hard-releases it, cancels it or clears the node's angle",
+		"sending; the order is held until someone cancels it or clears the node's angle, or the table comes "+
+		"to read the angle",
 		turnMaxSends, r.vehicle, node, reads, degrees(t.rad))
 	log.Printf("dispatch: TABLE TURN FAILED: order %d: %s", o.ID, detail)
 	d.db.AppendAudit("order", o.ID, "table_turn_failed", "", detail, "system")
@@ -451,20 +471,32 @@ func (d *Dispatcher) vacateStampsMet(o *orders.Order, steps []resolvedStep) bool
 	return true
 }
 
-// appendTurned appends the segment after the order's wait through the one
-// append path, then asks the lane its next wait is at, as every releaser does.
-func (d *Dispatcher) appendTurned(o *orders.Order, steps []resolvedStep, what string) bool {
+// appendHeldSegment appends the segment a held release was waiting on, once its
+// hold is met, through the one append path, then asks the lane its next wait is
+// at, as every releaser does. Both re-drivers end here: the vacate hold's
+// (redriveVacateOrder) and the table turn's (redriveTurnOrder). True when the
+// fleet has the segment, an append that landed included. The wait the row
+// names is over, so a refusal the fleet answered goes on the row in its words,
+// under the same code and cause (both are read back as state). A tail not owed
+// (ErrAppendNotOwed) and a table off its angle at the door (ErrTurnNotDone,
+// which turnBackstop logs and audits) are quiet.
+// PIN: TestVacate_TheLiftsAppendMeetsTheFleet, TestTableTurn_TheTurnedAppendMeetsTheFleet
+func (d *Dispatcher) appendHeldSegment(claim *waitClaim, steps []resolvedStep, what string) bool {
+	o := claim.order
 	segment, moreWaits, blockOffset := splitSegment(steps, o.WaitIndex)
 	if segment == nil {
 		return false
 	}
 	d.patchRedirectSegments(segment, o, moreWaits)
-	if err := d.appendSegmentAndAdvance(o, segment, moreWaits, blockOffset, what); err != nil {
+	if err := d.appendSegmentAndAdvance(claim, segment, moreWaits, blockOffset, what); err != nil {
 		if !errors.Is(err, ErrAppendNotOwed) && !errors.Is(err, ErrTurnNotDone) {
-			log.Printf("dispatch: %s: order %d: %v (still held; the next status change or the floor retries)", what, o.ID, err)
-			if ans := FleetAnswer(err); ans != "" && !IsAppendLanded(err) && o.QueueCode != "" {
-				d.setQueueReason(o, protocol.QueueCode(o.QueueCode), QueueCause(o.QueueCause),
-					QueueParams{FleetReason: ans})
+			log.Printf("dispatch: %s: order %d: %v (the hold's next event or the floor asks again)", what, o.ID, err)
+			p := QueueParams{FleetReason: FleetAnswer(err)}
+			if _, sp, ok := settleCause(err); ok {
+				p = sp
+			}
+			if (p.FleetReason != "" || p.FleetUnanswered) && !IsAppendLanded(err) && o.QueueCode != "" {
+				d.setQueueReason(o, protocol.QueueCode(o.QueueCode), QueueCause(o.QueueCause), p)
 			}
 		}
 		return IsAppendLanded(err)

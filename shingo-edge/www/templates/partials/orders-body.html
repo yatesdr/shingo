@@ -99,7 +99,11 @@
                 {{end}}
                 {{if eq .Status "staged"}}
                     {{if .StagedExpireAt}}<span class="text-muted orders-subtext" data-until="{{.StagedExpireAt.Format "2006-01-02T15:04:05Z07:00"}}" data-past="Expired"></span>{{end}}
-                    {{if not .ReleaseSent}}<button class="btn btn-sm btn-primary" data-action="releaseOrder:{{.ID}}" data-payload-code="{{.PayloadCode}}">Release</button>{{end}}
+                    {{/* data-release-keypad: "yes" where this release's offer shows the count
+                         keypad (release.Offer.Count), the one place orders.js asks a count;
+                         else "no", with the offer's one button in data-release-button, whose
+                         body orders.js posts. Both absent when the offer could not be read. */}}
+                    {{if not .ReleaseSent}}<button class="btn btn-sm btn-primary" data-action="releaseOrder:{{.ID}}" data-payload-code="{{.PayloadCode}}"{{if $.ReleaseOffers}}{{with index $.ReleaseOffers .ID}} data-release-keypad="{{if .Count}}yes{{else}}no{{end}}"{{if not .Count}}{{with .Buttons}} data-release-button="{{index . 0}}"{{end}}{{end}}{{end}}{{end}}>Release</button>{{end}}
                 {{end}}
                 {{if eq .Status "pending"}}
                     <button class="btn btn-sm btn-primary" data-action="submitOrder:{{.ID}}">Submit</button>

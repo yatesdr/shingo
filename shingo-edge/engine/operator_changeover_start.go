@@ -636,11 +636,11 @@ func (e *Engine) insertStartedChangeover(plan *changeoverPlan, toStyleID int64, 
 
 // binDrainedAtCoreNode returns a reader of whether the bin at a CoreNodeName
 // is drained (its Edge counter says no parts remain, RemainingUOPCached == 0)
-// for nodes of the process; the reuse-compatible-bins shortcut skips a swap
-// on it. Drained is not Core's empty (a carrier with no payload code). An
-// unwired counter reads 0 for want of ticks, so it answers DrainUnknown, and
-// unknown never skips a swap; a read error is not drained.
-// PIN: TestBinDrainState_UnwiredCounterIsUnknownNotDrained, TestApplyReuseCompatibleBinsShortcut_UnknownDrainStateNeverSkips
+// for nodes of the process: NodeState.Drain, which the planner reads
+// (holdsTheIncomingPart). Drained is not Core's empty (a carrier with no
+// payload code). An unwired counter reads 0 for want of ticks, so it answers
+// DrainUnknown, never drained; a read error is not drained.
+// PIN: TestBinDrainState_UnwiredCounterIsUnknownNotDrained
 func (e *Engine) binDrainedAtCoreNode(processID int64) func(coreNodeName string) DrainState {
 	state := e.nodeStateAt(processID)
 	return func(name string) DrainState { return state(name).Drain }

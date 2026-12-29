@@ -30,6 +30,7 @@ func TestWaitKindsPartition(t *testing.T) {
 		{WaitKindLane, true},
 		{WaitKindVacate, true},
 		{WaitKindTurn, true},
+		{WaitKindSettle, true},
 		{"supervisor", true}, // a kind added after this build
 		{"Station", true},    // not the station's spelling, so not the station's
 	} {
