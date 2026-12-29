@@ -749,18 +749,13 @@ func stationOrders(orders []Order, tileCore string, outbound string) []stationOr
 }
 
 // legDestinations reads a leg's endpoints and its own steps into the four
-// facts the board's order descriptions render: where the leg ends up
-// (destination), where it came from (source), whether it ends at this tile
-// (deliversHere — the board's inbound/outbound split), and whether what it
-// brings here was fetched as an empty carrier (deliversEmpty).
-//
-// The endpoint columns are Core's display word and are often blank on an
-// Edge-authored leg — a swap's evac carries neither — so the leg's own steps
-// are the honest read: its dropoffs name the places it sets down, in order,
-// and its first pickup names where the cart came from. A dropoff resolved
-// from a node group shows the group with the concrete node in parens, the
-// group alone when only it is named; the drop slot inside a market is Core's
-// to choose, never this Edge's to guess.
+// facts the board's order descriptions render: destination, source,
+// deliversHere (the board's split) and deliversEmpty. The endpoint columns
+// are Core's display word and are often blank on an Edge-authored leg — a
+// swap's evac carries neither — so the leg's own steps are the honest read:
+// its dropoffs name where it sets down, its first pickup where the cart came
+// from. A group-resolved dropoff shows group with node in parens; the drop
+// slot inside a market is Core's to choose, never this Edge's to guess.
 func legDestinations(o Order, tileCore string, outbound string) (dest, src string, here, emptyIn bool) {
 	dest, src = o.DeliveryNode, o.SourceNode
 	here = o.DeliveryNode != "" && o.DeliveryNode == tileCore
