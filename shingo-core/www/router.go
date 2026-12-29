@@ -323,7 +323,7 @@ func NewRouter(eng *engine.Engine, doors *Doors, dbg *debuglog.Logger) (http.Han
 			// the table, and a URL a monitor or script holds.
 			r.Get("/dashboards", h.apiListDashboards)
 			r.Get("/dashboards/{id}", h.apiGetDashboard)
-			r.Get("/dashboards/{id}/cells", h.apiDashboardCells) // per-dashboard heartbeat cells
+			r.Get("/dashboards/{id}/cells", h.apiDashboardCells)     // per-dashboard heartbeat cells
 			r.Get("/dashboards/{id}/running", h.apiDashboardRunning) // per-dashboard running-dashboard rows
 			r.Get("/dashboards/{id}/node-report", h.apiDashboardNodeReport)
 

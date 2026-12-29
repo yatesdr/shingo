@@ -27,7 +27,7 @@ func TestRunningDashboard_ServesOverTheWire(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /running = %d, want 200", rec.Code)
 	}
-	if !json.Valid([]byte(rec.Body.String())) && !strings.Contains(rec.Body.String(), "<html") {
+	if !json.Valid(rec.Body.Bytes()) && !strings.Contains(rec.Body.String(), "<html") {
 		t.Fatalf("the page is neither JSON nor HTML")
 	}
 }
