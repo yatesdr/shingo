@@ -59,6 +59,7 @@ func edgeMigrations() []migrate.Migration {
 		{Version: 83, Name: "drop_the_history_and_unread_columns", Fn: v83Up, Verify: v83Verify, Down: v83Down},
 		{Version: 84, Name: "station_log_acts_index", Fn: v84Up, Verify: v84Verify, Down: v84Down},
 		{Version: 85, Name: "one_table_of_counters", Fn: v85Up, Verify: v85Verify, Down: v85Down},
+		{Version: 86, Name: "closed_cart_on_the_seat", Fn: v86Up, Verify: v86Verify, Down: v86Down},
 	}
 }
 
@@ -132,9 +133,10 @@ func MigrateDown(path string, version int) error {
 }
 
 // Migrate brings the file at path to this build's versions and does nothing
-// else a start does: no schema verification, no startup step. It is the
-// baseline generator's door (internal/schemadump.GenerateBaseline), which
-// runs before the baseline it would be verified against exists.
+// else a start does: no schema verification, no startup step. It is the door
+// of `shingoedge migrate up`, which the installer runs before the start, and of
+// the baseline generator (internal/schemadump.GenerateBaseline), which runs
+// before the baseline it would be verified against exists.
 func Migrate(path string) error {
 	cur, err := checkFile(path, connectSQLite)
 	if err != nil {

@@ -162,12 +162,12 @@ func TestButtonStates_Load(t *testing.T) {
 		silent: buttonCell{
 			offered: "SYN-A TAP TO LOAD",
 			answer:  "202 notice: LOAD sent, waiting for Core since HH:MM",
-			shows:   "EMPTY · LOAD sent, waiting for Core since HH:MM | offers SYN-A TAP TO LOAD, NO PARTS AVAILABLE",
+			shows:   "SYN-A · LOAD sent, waiting for Core since HH:MM | offers NO PARTS AVAILABLE",
 		},
 		restarted: buttonCell{
 			offered: "SYN-A TAP TO LOAD",
 			answer:  "202 notice: LOAD sent, waiting for Core since HH:MM",
-			shows:   "EMPTY · LOAD sent, waiting for Core since HH:MM | offers SYN-A TAP TO LOAD, NO PARTS AVAILABLE",
+			shows:   "SYN-A · LOAD sent, waiting for Core since HH:MM | offers NO PARTS AVAILABLE",
 		},
 		refused: buttonCell{
 			offered: "SYN-A TAP TO LOAD",
@@ -206,12 +206,12 @@ func TestButtonStates_ReplacePartial(t *testing.T) {
 		silent: buttonCell{
 			offered: "REPLACE PARTIAL",
 			answer:  "202 notice: REPLACE PARTIAL sent, waiting for Core since HH:MM",
-			shows:   "SYN-B · REPLACE PARTIAL sent, waiting for Core since HH:MM | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
+			shows:   "SYN-B · REPLACE PARTIAL sent, waiting for Core since HH:MM | offers CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		restarted: buttonCell{
 			offered: "REPLACE PARTIAL",
 			answer:  "202 notice: REPLACE PARTIAL sent, waiting for Core since HH:MM",
-			shows:   "SYN-B · REPLACE PARTIAL sent, waiting for Core since HH:MM | offers REPLACE PARTIAL, CLEAR BIN, NO PARTS AVAILABLE",
+			shows:   "SYN-B · REPLACE PARTIAL sent, waiting for Core since HH:MM | offers CLEAR BIN, NO PARTS AVAILABLE",
 		},
 		refused: buttonCell{
 			offered: "REPLACE PARTIAL",
@@ -699,12 +699,12 @@ func TestButtonStates_ReleaseOne(t *testing.T) {
 		silent: buttonCell{
 			offered: "RELEASE",
 			answer:  "400 notice: waiting for Core",
-			shows:   "5 / 40 · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE",
+			shows:   "5 / 40 · Released · RELEASE at HH:MM held: waiting for Core | offers RELEASED · HELD (grey)",
 		},
 		restarted: buttonCell{
 			offered: "RELEASE",
 			answer:  "400 notice: waiting for Core",
-			shows:   "5 / 40 · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE",
+			shows:   "5 / 40 · Released · RELEASE at HH:MM held: waiting for Core | offers RELEASED · HELD (grey)",
 		},
 		refused: buttonCell{
 			offered: "RELEASE",
@@ -772,12 +772,12 @@ func TestButtonStates_ReleasePair(t *testing.T) {
 		silent: buttonCell{
 			offered: "RELEASE",
 			answer:  "400 notice: waiting for Core",
-			shows:   "NO BIN · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Released · RELEASE at HH:MM held: waiting for Core | offers RELEASED · HELD (grey), SEND TO QUALITY HOLD",
 		},
 		restarted: buttonCell{
 			offered: "RELEASE",
 			answer:  "400 notice: waiting for Core",
-			shows:   "NO BIN · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Released · RELEASE at HH:MM held: waiting for Core | offers RELEASED · HELD (grey), SEND TO QUALITY HOLD",
 		},
 		refused: buttonCell{
 			offered: "RELEASE",
@@ -1223,12 +1223,12 @@ func TestButtonStates_ChangeoverRelease(t *testing.T) {
 		silent: buttonCell{
 			offered: "RELEASE: READY",
 			answer:  "200",
-			shows:   "NO BIN · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE: READY, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Released · RELEASE at HH:MM held: waiting for Core | offers RELEASED · HELD (grey), SEND TO QUALITY HOLD",
 		},
 		restarted: buttonCell{
 			offered: "RELEASE: READY",
 			answer:  "200",
-			shows:   "NO BIN · Tap to release (blue) · RELEASE held: waiting for Core | offers RELEASE: READY, SEND TO QUALITY HOLD",
+			shows:   "NO BIN · Released · RELEASE at HH:MM held: waiting for Core | offers RELEASED · HELD (grey), SEND TO QUALITY HOLD",
 		},
 		refused: buttonCell{
 			offered: "RELEASE: READY",

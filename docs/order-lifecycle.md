@@ -244,15 +244,22 @@ Notes on the Core machine:
   itself (`ParkAndTell`). The station is not told `queued` for an order that
   never waited; a park sends one `order.update` `queued` with the reason, and a
   door asks for no scan pass of its own.
-- **Coming back.** What waited on `shingo.orders` while Core was away is read
-  before a robot is sent for any of it: a request's cancel may be behind it. An
-  order born then, or whose dig ends then, stays `pending`, and the pass Core
-  asks for after the last waiting message sends it (`messaging.Client.CatchingUp`,
-  `Scanner.HoldWhile`), or the 60 s sweep if the broker went away meanwhile. A
-  home's clear read then is recorded and chooses no arm: that pass sends a pull
-  that waits for its empty, and the clears' re-run, made then too
-  (`Engine.caughtUp`), chooses for the rest.
-  The hold ends after 30 s at most. One message alone waits for nothing.
+- **Coming back.** From its start Core sends no robot until it has read what
+  waited on `shingo.orders` while it was away: a request's cancel may be behind
+  it. An order born then, or whose dig ends then, stays `pending`
+  (`messaging.Client.CatchingUp`, `Scanner.HoldWhile`). A home's clear read then
+  is recorded and chooses no arm. Then each press that waited gets one try
+  (`acts.Runner.CaughtUp`), so a LOAD made meanwhile is done before a pull can
+  take its bin as an empty; and then the pass Core asks for sends the orders, and
+  the clears' re-run chooses for the homes (`Engine.caughtUp`).
+  - A message Core had to hold, its database away (`Client.Hold`), starts the
+    same wait again, for what came meanwhile.
+  - It ends without the rest 90 s after the start with no message, 30 s after the
+    last with no other, and 30 s into the presses' tries, each said in the
+    journal. A first message alone ends it at once. Past two minutes the freeze
+    alarm says how long robots have waited.
+  - A cancel still in its station's own outbox is not on the topic: Core cannot
+    wait for it.
 
 ---
 

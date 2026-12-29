@@ -105,7 +105,6 @@ var callerTable = []callerPattern{
 	{tag: tagLoop, file: "engine/containment_feed.go"},
 	{tag: tagLoop, file: "engine/handler_sourcing_state.go"},
 	{tag: tagLoop, fn: "shingoedge/store.(*DB).CheckpointWAL"},
-	{tag: tagLoop, fn: "shingoedge/store.(*DB).VacuumIfFragmented"},
 
 	// poll: the PLC manager's own reads and the tag monitors. After the tick
 	// row for pollCounter, which this package prefix would also match.

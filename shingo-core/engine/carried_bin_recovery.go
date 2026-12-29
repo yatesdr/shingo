@@ -236,7 +236,11 @@ func (e *Engine) orderCarriedBinDown(binID int64, robotID string, req onDeckRequ
 	// (dispatch.OneCarrierAt): the drop is then the recovery's window, held
 	// from its issue (Need.Window). Another order holding it refuses the
 	// recovery with nothing written.
-	if held, _ := dispatch.OneCarrierAt(e.db, dest); held {
+	held, err := dispatch.OneCarrierAt(e.db, dest)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %w", dispatch.ErrHomeUnread, err) // nothing is written yet: asked again
+	}
+	if held {
 		need.Window = dest
 	}
 	// Free the uuid a dead attempt holds. recoveryEdgeUUID is deterministic per
@@ -350,18 +354,18 @@ func (e *Engine) dispatchRecoveryOrder(order *orders.Order, binID int64, sourceN
 		return &CarriedBinNotRecoverable{BinID: binID, Reason: detail}
 	}
 	h, err := dispatch.HandHeld(e.dispatcher, order, binID, sourceNode)
+	// Core's own database, at any leg, is no answer: the order waits for it.
+	if unread := h.Unread(err); unread != nil {
+		return e.parkUnreadRecovery(order, binID, unread)
+	}
 	// The destination refusal, operator-facing: the verdict names the cause and
 	// recoveryDropoffRefusal maps it to the code and the sentence.
 	if dest := h.Dropoff; dest.Refused() {
 		code, sentence := recoveryDropoffRefusal(dest.Cause, order.DeliveryNode)
 		return fail(code, fmt.Sprintf("%s: %v", sentence, dest.Err), dest.Err)
 	}
-	// The lane: the source is synthetic and has no lane, and the destination's
-	// lane is marked, so the robot stops at the mark and the gate decides its
-	// entry. What is left is a lane that could not be read, which parks.
-	if h.Lanes != nil {
-		return e.queueRecoveryForUnreadableLane(order, h.Dropoff.Node, h.Lanes)
-	}
+	// No lane refuses: the source is synthetic and has none, and the destination's
+	// is marked, so the robot stops at the mark and the gate decides its entry.
 	// The hand: slot, bin, occupancy and status in one transaction, then the
 	// fleet. It takes no lane hold (the source has no lane), so a refusal is a
 	// slot or bin refusal, an ended order or a gone named bin, and held nothing.
@@ -378,52 +382,49 @@ func (e *Engine) dispatchRecoveryOrder(order *orders.Order, binID int64, sourceN
 	if _, refused := dispatch.AsHandRefusal(err); refused || dispatch.NotAWait(err) {
 		return fail("claim_failed", fmt.Sprintf("could not claim bin %d and slot %s: %v", binID, h.Dropoff.Node.Name, err), err)
 	}
+	if code, cause, params := dispatch.FleetRefusalCause(err, order.DeliveryNode); cause.Unread() {
+		// The fleet took the job and Core could not write that down, so it cancelled
+		// the job: the order waits and is sent again.
+		e.dispatcher.DemoteAfterFleetRefusal(order, err, code, cause, params)
+		return nil
+	}
 	if err != nil {
 		// A fleet refusal stays terminal: engineers handle it, and it is usually
 		// for a good reason. The person who pressed Recover is waiting, and the
-		// fleet's no is an answer; the lane arm parks because a corridor clears
-		// on its own, but nothing re-drives a plant whose fleet is down.
+		// fleet's no is an answer; a wait on the database ends on its own, but
+		// nothing re-drives a plant whose fleet is down.
 		// PIN: TestRecoveryFleetRefusalStaysTerminal
 		return fail("fleet_failed", fmt.Sprintf("the fleet did not accept the order: %v", err), err)
 	}
 	return nil
 }
 
-// queueRecoveryForUnreadableLane parks a recovery order whose lane could not be
-// read, instead of killing it: Core declining to answer is a wait, not a fault.
-// The scanner re-drives it: born holding its cart, it goes to dispatchHeldBin
-// (fulfillment/scanner.go), which reuses the cart and consults no finder.
+// parkUnreadRecovery parks a recovery order that a failed read or write of Core's
+// own stopped, instead of ending it: that is no answer. The scanner re-drives it:
+// born holding its cart, it goes to dispatchHeldBin, which reuses the cart and
+// consults no finder.
 // ListAcquiring selects {pending, queued}; with no StepsJSON and no parent it
 // takes the plain path; the carrier node `_ROBOT:<id>` has no dot, so
 // GetNodeByDotName finds it by name; the arm re-reserves the destination
 // (owner-idempotent), re-asks the lane and calls the same DispatchDirect.
-func (e *Engine) queueRecoveryForUnreadableLane(order *orders.Order, destNode *nodes.Node, aerr error) error {
-	code := protocol.QueueStorageRearranging
-	e.logFn("engine: carried bin recovery %d — lane admission could not be read: %v (holding)", order.ID, aerr)
-	cause := dispatch.CauseLaneAcquireError
-	params := dispatch.QueueParams{Lane: destNode.Name, Payload: order.PayloadCode}
+//
+// PIN: TestRecovery_AFailedReadEndsNothing
+func (e *Engine) parkUnreadRecovery(order *orders.Order, binID int64, unread error) error {
 	if lerr := e.dispatcher.ReleaseLanesForOrder(order.ID); lerr != nil {
 		e.logFn("engine: release lanes for parked recovery order %d: %v", order.ID, lerr)
 	}
-	// Through the dispatcher's helper so the sentence and the history row's code
-	// come from one computation: a direct store write would set the code without
-	// the history row that says why.
-	e.dispatcher.SetQueueReason(order, code, cause, params)
+	dispatch.ParkUnread(e.db, e.logFn, "engine: carried bin recovery", order, protocol.QueueWaitingForSlot, unread)
 	if err := e.dispatcher.Lifecycle().Park(order, "carried-bin-recovery"); err != nil {
 		// The park was refused (the order moved under us, or the cause did not
 		// land). Say so loudly and fail it rather than hand back a row whose wait
 		// nobody can read.
 		e.logFn("engine: parked recovery order %d could not be queued: %v", order.ID, err)
-		e.failOrderAndEmit(order.ID, "lane_park_failed", "the route was not clear and the order could not be queued")
-		cart := int64(0)
-		if held, _ := order.OnlyBin(); held != nil {
-			cart = *held
-			if rerr := e.db.ReleaseReservation(order.ID, cart); rerr != nil {
-				e.dbg("engine: carried bin recovery: release reservation for bin %d: %v", cart, rerr)
-			}
+		e.failOrderAndEmit(order.ID, "park_failed", "Core's database did not answer and the order could not be queued")
+		if rerr := e.db.ReleaseReservation(order.ID, binID); rerr != nil {
+			e.dbg("engine: carried bin recovery: release reservation for bin %d: %v", binID, rerr)
 		}
-		return &CarriedBinNotRecoverable{BinID: cart,
-			Reason: fmt.Sprintf("the route to %s was not clear and the order could not be queued: %v", destNode.Name, err)}
+		return &CarriedBinNotRecoverable{BinID: binID,
+			Reason: fmt.Sprintf("Core's database did not answer and the order could not be queued: %v", err)}
 	}
 	// No scan trigger: the periodic pass re-asks it.
 	return nil
@@ -559,15 +560,13 @@ func (e *Engine) stationClaiming(n *nodes.Node) string {
 // recoveryDropoffRefusal turns a ReserveStorageDropoff cause into the code and
 // the sentence the operator recovering a carried bin sees.
 //
-// THREE ANSWERS, THREE DIFFERENT THINGS TO DO. "No slot at X right now" is only
-// true for one of them, and it was printed for all three:
-//
 //	contended   a carrier is in the slot. Go and look; it will clear.
 //	unresolved  the destination is a GROUP and nothing in it can take the bin.
 //	            Looking at any one slot tells them nothing.
-//	unreadable  a read failed. Nothing about the slot is known, and telling
-//	            somebody it is occupied is inventing a fact.
+//	missing     no node has the destination's name.
 //
+// A failed read says nothing of the destination, and its order waits instead
+// (dispatch.HeldHand.Unread).
 // The default is the undetermined reading rather than the contended one: an
 // unrecognised cause has not earned a confident sentence.
 func recoveryDropoffRefusal(cause dispatch.QueueCause, deliveryNode string) (code, sentence string) {
@@ -576,6 +575,8 @@ func recoveryDropoffRefusal(cause dispatch.QueueCause, deliveryNode string) (cod
 		return "slot_unavailable", fmt.Sprintf("no slot at %s right now", deliveryNode)
 	case dispatch.CauseNGRPResolve:
 		return "dest_unresolved", fmt.Sprintf("%s is a set of positions and none of them can take this bin right now", deliveryNode)
+	case dispatch.CauseDestNodeUnresolved:
+		return "dest_unresolved", fmt.Sprintf("%s does not exist", deliveryNode)
 	default:
 		return "dest_check_failed", fmt.Sprintf("could not read whether %s can take this bin", deliveryNode)
 	}

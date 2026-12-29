@@ -137,21 +137,18 @@ func (e *Engine) counterEditAllowed(old *processes.Process, edit domain.ProcessC
 	if edit.PLCName == "" || edit.TagName == "" {
 		return nil
 	}
-	// The station counters keep their own PLCs when the production counter
-	// moves to another, unless it moves to an MES struct one of them reads:
-	// the two would count the same strokes (stationTagFree's rule, met from
-	// the other side).
+	// The station counters keep their own PLCs and tags wherever the production
+	// counter moves, but not into an MES struct one of them reads: the two would
+	// count the same strokes (stationTagFree's rule, met from the other side).
 	// PIN: TestProcessCounter_MovesPLCBesideItsStationCounters
-	if edit.PLCName != old.CounterPLCName {
-		lcs, err := e.db.ListLineCounters(old.ID)
-		if err != nil {
-			return err
-		}
-		for _, lc := range lcs {
-			for _, tag := range lc.Tags() {
-				if mes := inMESStruct(edit.PLCName, edit.TagName, lc.PLCName, tag); mes != "" {
-					return fmt.Errorf("%w: station counter %s reads %s, a member of %s on PLC %s", errStationTagRead, lc.Name(), tag, mes, lc.PLCName)
-				}
+	lcs, err := e.db.ListLineCounters(old.ID)
+	if err != nil {
+		return err
+	}
+	for _, lc := range lcs {
+		for _, tag := range lc.Tags() {
+			if mes := inMESStruct(edit.PLCName, edit.TagName, lc.PLCName, tag); mes != "" {
+				return fmt.Errorf("%w: station counter %s reads %s, a member of %s on PLC %s", errStationTagRead, lc.Name(), tag, mes, lc.PLCName)
 			}
 		}
 	}

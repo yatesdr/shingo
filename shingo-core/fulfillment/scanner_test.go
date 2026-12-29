@@ -527,8 +527,8 @@ func TestScannerSimpleSoftReserveFailStaysQueued(t *testing.T) {
 }
 
 // TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired: the
-// destination is resolved before the bin is acquired (slot first), so an
-// unresolvable destination waits holding no bin, under waiting_for_slot with a
+// destination is settled before the bin is acquired (slot first), so one that
+// names no node waits holding no bin, under waiting_for_slot with a
 // sentence that names the destination. Status trail: none (it stays queued).
 //
 // Scar: this failure once parked under waiting_for_material only to refresh the
@@ -537,12 +537,12 @@ func TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired(t *testing
 	t.Parallel()
 	f := newFakeStore()
 	// dest-09 is intentionally NOT registered: the capacity gate treats the lookup
-	// miss as "not blocked" (passes), then the dest resolve fails and the scanner
+	// miss as "not blocked" (passes), then the settle refuses it and the scanner
 	// requeues BEFORE acquiring a bin.
 	order := &orders.Order{ID: 9, Status: protocol.StatusQueued, PayloadCode: "PN-123", DeliveryNode: "dest-09"}
 	f.queued = append(f.queued, order)
 	f.ordersByID[9] = order
-	dispatcher := &recordingDispatcher{}
+	dispatcher := &recordingDispatcher{reserveErr: dispatch.ErrNoSuchDrop}
 	s := newScannerWith(t, f, foundFinder(44, "src-09"), dispatcher, func(int64, string, string) {})
 
 	if got := s.RunOnce(); got != 0 {

@@ -91,8 +91,7 @@ func (e *Engine) closedCartLeft(nodeID int64, nodeName, writer, by string, rt *p
 	}
 	switch ended, err := processes.EndClosedCart(e.countDB(), nodeID, binID, endedSeq, by); {
 	case err != nil:
-		e.logFn("closed cart: bin %d leaving %s: %v", binID, nodeName, err)
-		e.countFailed(err)
+		e.countFailed(fmt.Errorf("closed cart: bin %d leaving %s: %w", binID, nodeName, err))
 	case !ended:
 		e.afterCount(func() {
 			e.logRefusedCartWrite(writer, nodeID, nodeName, fmt.Sprintf("closed bin %d", binID), "")

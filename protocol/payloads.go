@@ -186,17 +186,13 @@ type EdgeHeartbeatAck struct {
 	// the ask pair.
 	// PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused
 	Asks []string `json:"asks,omitempty"`
-	// KeepPresses says every order that names the load it was pressed on
-	// (OrderRequest.Epoch) is safe at this Core however late it comes, so a station
-	// may send one off what Core last told it: Core does not act on one when that
-	// load has ended. Absent from an older Core, which acts on a late one. Additive:
-	// an older Edge ignores it.
-	// PIN: TestHeartbeatAck_SaysPressesMayBeKept, TestOrderButton_BeforeCoresFirstAck
-	KeepPresses bool `json:"keep_presses,omitempty"`
 	// Acts is every kind of act this Core takes from a station's log (acts.go),
 	// sorted, on every ack, also one that could not answer the log. Absent from a
 	// Core that takes none: the station sends its presses as asks, and answers
-	// itself those that wait in its log. Additive: an older Edge ignores it.
+	// itself those that wait in its log. A Core that takes any checks an order that
+	// names the load it was pressed on (OrderRequest.Epoch) however late it comes, so
+	// a station may send one off what Core last told it. Additive: an older Edge
+	// ignores it.
 	Acts []string `json:"acts,omitempty"`
 	// EphemeralTopic is the ephemeral topic (ephemeral.go) this Core created
 	// and whose retention it read back and verified; absent when it has none.

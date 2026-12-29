@@ -62,17 +62,17 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 
 	// Resolve steps up front, so the scanner does not re-resolve on the happy
 	// path. A group that cannot answer now, buried, dry or full, keeps its name in
-	// the plan for the acquire to ask; structural, unknown-action and unknown-node
-	// errors reject at once. The asker is reservations.Anyone: the order has no id
+	// the plan for the acquire to ask, and so does every step when a read failed;
+	// structural, unknown-action and unknown-node errors reject at once. The asker is reservations.Anyone: the order has no id
 	// a dig could be held for.
 	resolvedSteps, err := d.pure.ComplexSteps(p.Steps,
 		SourceNeed{PayloadCode: payloadCode, Asker: reservations.Anyone, ProcessNode: p.ProcessNode})
 	if err != nil {
 		switch class, _ := classifyResolutionError(err); class {
-		case ResolutionBuried, ResolutionCapacity:
+		case ResolutionBuried, ResolutionCapacity, ResolutionTransient:
 			resolvedSteps = stepsAsResolved(p.Steps)
 		default:
-			// Structural / transient / fatal — terminal at intake.
+			// Structural / fatal — terminal at intake.
 			d.refuseComplexIntake(env, p, "resolution_failed", err.Error())
 			return
 		}
@@ -149,6 +149,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 // is skipped once the line is bare. A request no pickup of which names a bin gets
 // a hold on none, which the issue refuses.
 // PIN: TestQualityHold_ACurtainedLinesHoldRidesItsOrder
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func pickupHold(p *protocol.ComplexOrderRequest) *store.HoldMark {
 	hold := &store.HoldMark{By: p.QualityHoldBy, Epoch: p.Epoch}
 	if i := slices.IndexFunc(p.Steps, func(s protocol.ComplexOrderStep) bool {

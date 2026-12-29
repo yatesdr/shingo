@@ -126,7 +126,7 @@ func TestScenario_AQualityButtonCoreReadsAnHourLate(t *testing.T) {
 				snap.Digest, err = protocol.ContainmentDigest(snap)
 				mustNil(t, err, "digest")
 				mustNil(t, c.edge.Engine.ApplyContainmentSnapshot(snap), "the station's copy of containment")
-				c.edge.Engine.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds(), KeepPresses: true,
+				c.edge.Engine.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds(), Acts: []string{protocol.AskBinLoad},
 					Feeds: map[string]string{protocol.FeedContainment: snap.Digest}})
 				c.settle()
 			}

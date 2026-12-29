@@ -123,10 +123,10 @@ func FindStoreSlotInLane(db *sql.DB, laneID int64) (*Node, error) {
 // PIN: TestBurialGuard_OrderPlacesRelativeToItsOwnClaim
 func FindStoreSlotInLaneExcluding(db *sql.DB, laneID, excludeOrderID int64) (*Node, error) {
 	n, err := findStoreSlot(db, laneID, excludeOrderID, true)
-	if err == nil {
-		return n, nil
+	if !errors.Is(err, sql.ErrNoRows) {
+		return n, err
 	}
-	// Why the miss, asked only on a miss: callers report a full lane (routine)
+	// Why the miss, asked only on a miss, and a read that failed is none: callers report a full lane (routine)
 	// and a claim-closed one (rare, watched) differently and cannot tell them
 	// apart from an empty result. A slot that appears with the burial clause off
 	// and not with it was refused by the clause alone.
@@ -241,7 +241,7 @@ func findStoreSlot(db *sql.DB, laneID, excludeOrderID int64, guard bool) (*Node,
 		helpers.ReachableSQL("n"), burial), laneID, excludeOrderID)
 	n, err := ScanNode(row)
 	if err != nil {
-		return nil, fmt.Errorf("no empty slot in lane %d", laneID)
+		return nil, fmt.Errorf("no empty slot in lane %d: %w", laneID, err)
 	}
 	return n, nil
 }

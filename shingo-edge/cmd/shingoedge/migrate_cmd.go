@@ -17,6 +17,7 @@ import (
 // migrateUsage is printed on stderr for a migrate command line this does not
 // read.
 const migrateUsage = `Usage: shingoedge migrate [-config PATH] check
+       shingoedge migrate [-config PATH] up
        shingoedge migrate [-config PATH] down N
 
   check    say what this build's start would do to the database, writing
@@ -24,6 +25,11 @@ const migrateUsage = `Usage: shingoedge migrate [-config PATH] check
            the Edge would start on it; exit 1 and the refusal on stderr when it
            would refuse it, or a restore staged for that start; exit 2 and the
            error when either cannot be read
+  up       ask check, then bring the database to this build's versions, as a
+           start does, and start nothing: exit 0 and
+           "database v<cur> -> v<target>: done"; exit 1 and the reason when
+           check refuses it or a step fails, which leaves the steps before it.
+           A staged restore is the next start's to apply and to migrate
   down N   run the down step of version N, the newest recorded; exit 0 on success
 
   -config PATH   config file path (default: shingoedge.yaml); it must exist
@@ -32,12 +38,12 @@ const migrateUsage = `Usage: shingoedge migrate [-config PATH] check
 `
 
 // runMigrate is `shingoedge migrate ...`: the installer's question before it
-// stops the service (install-edge.sh) and the rollback's first step, as
-// `shingocore migrate` is Core's. It returns the process's exit code. Exit 2
-// is a command line it does not read, a config file that is not there, a file
-// it cannot read, or a panic: exit 1 is only ever a refusal, which
-// install-edge.sh reads as "this build will not start on the database", or a
-// down step that did not run.
+// stops the service, its conversion before it starts the new one
+// (install-edge.sh) and the rollback's first step, as `shingocore migrate` is
+// Core's. It returns the process's exit code. Exit 2 is a command line it does
+// not read, a config file that is not there, a file it cannot read, or a
+// panic; exit 1 is a refusal, which install-edge.sh reads as "this build will
+// not start on the database", or a step up or down that did not run.
 func runMigrate(args []string, stdout, stderr io.Writer) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -58,7 +64,7 @@ func runMigrate(args []string, stdout, stderr io.Writer) (code int) {
 	rest := fs.Args()
 	var down int
 	switch {
-	case len(rest) == 1 && rest[0] == "check":
+	case len(rest) == 1 && (rest[0] == "check" || rest[0] == "up"):
 	case len(rest) == 2 && rest[0] == "down":
 		n, err := strconv.Atoi(rest[1])
 		if err != nil || n <= 0 {
@@ -110,6 +116,14 @@ func runMigrate(args []string, stdout, stderr io.Writer) (code int) {
 	if err != nil {
 		return answer(cfg.DatabasePath+": ", err)
 	}
-	fmt.Fprintf(stdout, "database v%d -> v%d\n", cur, target)
+	if rest[0] == "check" {
+		fmt.Fprintf(stdout, "database v%d -> v%d\n", cur, target)
+		return 0
+	}
+	if err := store.Migrate(cfg.DatabasePath); err != nil {
+		fmt.Fprintf(stderr, "%s: migrate up: %v\n", cfg.DatabasePath, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "database v%d -> v%d: done\n", cur, target)
 	return 0
 }

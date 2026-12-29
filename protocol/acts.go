@@ -5,9 +5,10 @@ import "encoding/json"
 // acts.go: a person's act (a LOAD, a CLEAR, a PUSH, a count, a hold taken off,
 // a home's clear, a request at a loader) as a row of the station's log. The row
 // ships with the strokes round it and in their order, so Core knows which of
-// them came before the press. Core runs the acts of a station in row order, one
-// at a time, and books each at its own row; the pages apply whole meanwhile.
-// The station names the acts that wait for an answer (LogActs) on each heartbeat
+// them came before the press. Core runs the acts of a station one at a time, each
+// after those before it at its window (Node), on its bin (Bin) and the one it was
+// pressed behind (Behind), and books each at its own row; the pages apply whole
+// meanwhile. The station names the acts that wait for an answer (LogActs) on each heartbeat
 // and on each page that carries one, and Core answers with an EdgeAnswer whose
 // Act is set. A station writes one only while Core takes its kind
 // (EdgeHeartbeatAck.Acts); to any other Core the press goes as an ask.

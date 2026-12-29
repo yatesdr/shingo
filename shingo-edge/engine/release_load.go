@@ -390,6 +390,11 @@ func (e *Engine) takeOrder(act *releaseAct, ll *legLoad, order *storeorders.Orde
 	}
 	s.Intent = in
 	ll.point = release.PointOf(order.Status, order.StationWait, order.WaitKind, in, e.legFactsOf(act, order).facts.Purposes)
+	// An order at no position is on no intent worker's round: a press on it is
+	// taken, as its row says (Order.ReleaseWaits).
+	if s.HasProcessNode && in.KeptAt(ll.point) {
+		s.Kept = domain.PressHeld("RELEASE", in.PressedAt, order.ReleaseHeld)
+	}
 }
 
 // loadFlip reads the sequential partner a release on the feeding side moves

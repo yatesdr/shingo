@@ -99,7 +99,9 @@ func (e *Engine) catchUpHeld(plcName, tagName string) bool {
 		return false
 	}
 	if clock.Now().Before(c.until) {
-		e.noteCountStop(plcName, tagName)
+		if err := e.noteCountStop(plcName, tagName); err != nil {
+			e.logFn("%v", err)
+		}
 		return true
 	}
 	if e.catchUps.CompareAndDelete(key, v) {

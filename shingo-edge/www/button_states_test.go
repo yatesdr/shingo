@@ -375,7 +375,7 @@ func (r *buttonRig) hearsBins(current bool) {
 		if current {
 			confirms = r.eng.FeedDigests()
 		}
-		r.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: confirms, Asks: protocol.AskKinds(), Acts: lbcActs, KeepPresses: true})
+		r.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: confirms, Asks: protocol.AskKinds(), Acts: lbcActs})
 		var ok bool
 		if ok, why = r.eng.BinsActable(); ok == current {
 			return

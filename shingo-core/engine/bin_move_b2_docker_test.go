@@ -3,9 +3,11 @@
 package engine
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -366,6 +368,34 @@ func TestAcquireOne_TriesOneOrderAndNotTheWaitingSet(t *testing.T) {
 	}
 }
 
+// TestBinMove_WaitsWhileCoreCatchesUp: a person's move asked for while Core still
+// reads what waited for it sends no robot, and is answered as waiting; the pass
+// that ends the wait sends it.
+func TestBinMove_WaitsWhileCoreCatchesUp(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	storageNode, lineNode, _ := testdb.SetupTestData(t, db)
+	createTestBinAtNode(t, db, "PART-A", storageNode.ID, "B2-CATCH")
+	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+	var catchingUp atomic.Bool
+	catchingUp.Store(true)
+	eng.fulfillment.Door(func() { eng.fulfillment.HoldWhile(catchingUp.Load) })
+
+	res, err := eng.CreateBinMove(BinMoveRequest{Selection: BinSelectionAuto,
+		SourceNodeID: storageNode.ID, DestNodeID: lineNode.ID, StationID: "b2-catch"})
+	testutil.MustNoErr(t, err, "move")
+	if !res.Queued || res.VendorOrderID != "" {
+		t.Errorf("while Core catches up the move is answered queued=%t with robot order %q, want it waiting with none", res.Queued, res.VendorOrderID)
+	}
+	catchingUp.Store(false)
+	eng.RunFulfillmentScan()
+	o, err := db.GetOrder(res.OrderID)
+	testutil.MustNoErr(t, err, "the move")
+	if o.VendorOrderID == "" {
+		t.Errorf("once Core had caught up the move is %s (%s) with no robot", o.Status, o.QueueCause)
+	}
+}
+
 // TestBinMoveAsItStands_ConfirmedIsCarriedOut: the door re-reads the move after
 // acquiring, and under load a fast robot has already delivered and confirmed it
 // by then. That move was carried out and is answered as dispatched, with its
@@ -401,15 +431,13 @@ func TestBinMoveAsItStands_ConfirmedIsCarriedOut(t *testing.T) {
 }
 
 // TestBinMove_IssuedWhileALayoutSaveChecksIsNotSeenByItsBoundCheck
-// characterises the window a door that issues outside the scanner's lock
-// leaves the layout save's bound-order check: the check reads the orders once,
-// inside the save's transaction, and the bin move's issue waits on no lock the
-// save holds, so a move born between that read and the commit is not seen and
-// the save commits. The move's acquire waits for the scanner's lock, held by
-// the save, and runs under the new layout. The save is paused after its bound
-// read by a lock on a table its kanban check reads next. The save reads the
-// bound orders again after its commit and names the move in its answer
-// (LayoutSaved.Issued, IssuedWhileSaving).
+// characterises the window a door that issues outside the scanner's lock leaves
+// the layout save's bound-order check: a move born between that read and the
+// commit is not seen, and runs under the new layout once it has the scanner's
+// lock. The save reads the bound orders again after its commit and names the move
+// (LayoutSaved.Issued, IssuedWhileSaving). It is paused after its bound read by a
+// lock on what its kanban's source declares, which its rules read next: taken
+// once the save is past its first read of it and waits for the group's row.
 func TestBinMove_IssuedWhileALayoutSaveChecksIsNotSeenByItsBoundCheck(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -422,6 +450,11 @@ func TestBinMove_IssuedWhileALayoutSaveChecksIsNotSeenByItsBoundCheck(t *testing
 	away := &nodes.Node{Name: "WIN-AWAY", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(away), "where the cart stands")
 	cart := testdb.CreateBinAtNode(t, db, sd.Payload.Code, away.ID, "WIN-CART")
+	source, err := db.CreateNodeGroup("WIN-SOURCE")
+	testutil.MustNoErr(t, err, "the kanban's source")
+	testdb.KanbanSources(t, db, grp, source)
+	testutil.MustNoErr(t, db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: grp, BinTypeID: cart.BinTypeID, BinTypeCode: cart.BinTypeCode, Want: 1}),
+		"a level, so the rules read what the source declares")
 	was, err := db.GroupLayoutVersion(grp)
 	testutil.MustNoErr(t, err, "the version")
 	within := func(what string, ok func() bool) {
@@ -435,11 +468,16 @@ func TestBinMove_IssuedWhileALayoutSaveChecksIsNotSeenByItsBoundCheck(t *testing
 		}
 	}
 
-	pause, err := db.Begin()
-	testutil.MustNoErr(t, err, "begin the pause")
-	defer pause.Rollback() //nolint:errcheck // released below; the defer covers a failed test
-	_, err = pause.Exec(`LOCK TABLE kanban_levels IN ACCESS EXCLUSIVE MODE`)
-	testutil.MustNoErr(t, err, "hold the kanban check's table")
+	hold := func(q string, args ...any) *sql.Tx {
+		t.Helper()
+		tx, err := db.Begin()
+		testutil.MustNoErr(t, err, "begin a hold")
+		t.Cleanup(func() { tx.Rollback() }) // released below; this covers a failed test
+		_, err = tx.Exec(q, args...)
+		testutil.MustNoErr(t, err, q)
+		return tx
+	}
+	atTheGroup := hold(`SELECT 1 FROM nodes WHERE id = $1 FOR UPDATE`, grp)
 
 	saved := make(chan error, 1)
 	var answer *service.LayoutSaved
@@ -448,6 +486,14 @@ func TestBinMove_IssuedWhileALayoutSaveChecksIsNotSeenByItsBoundCheck(t *testing
 		answer, err = eng.WriteGroupLayout(service.GroupLayoutWrite{GroupID: grp, Was: was, Direct: []int64{x.ID}}, false)
 		saved <- err
 	}()
+	within("the save to wait for the group's row", func() bool {
+		var waiting int
+		err := db.QueryRow(`SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE '%FOR NO KEY UPDATE%'`).Scan(&waiting)
+		return err == nil && waiting > 0
+	})
+	pause := hold(`LOCK TABLE kanban_levels IN ACCESS EXCLUSIVE MODE`)
+	testutil.MustNoErr(t, atTheGroup.Rollback(), "let the save write")
 	// At its kanban check: past its writes (it holds the row of the node it
 	// takes in) and a read of the paused table waits. Both, because the
 	// started engine's own loops may wait on that table too.

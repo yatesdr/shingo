@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 )
 
 // keeper_state.go — keeper state: whether a keeper's automatic asks run at a
@@ -226,7 +227,13 @@ func countHeld(c *NodeClaim, count int) KeeperHeld {
 	return KeeperHeld{}
 }
 
-// clockTime is a time of day as the board shows one, in the Edge's zone.
+// clockTime is a time as the board shows one, in the Edge's zone: of today its
+// hour, of any other day that day before it.
+// PIN: TestClockTime_ADayStandsBesideATimeThatIsNotTodays
 func clockTime(t time.Time) string {
-	return t.Local().Format("15:04")
+	t, now := t.Local(), clock.Now().Local()
+	if t.Year() != now.Year() || t.YearDay() != now.YearDay() {
+		return t.Format("Jan 2 15:04")
+	}
+	return t.Format("15:04")
 }

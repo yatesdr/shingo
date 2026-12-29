@@ -368,6 +368,7 @@ func TestLoaderPlacementPicks(t *testing.T) {
 // TestContainmentPlacementPicks pins quality containment's divert: a concrete
 // containment node takes the leg when the capacity gate passes and parks it
 // when a bin stands there or another order is on its way there.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func TestContainmentPlacementPicks(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -469,9 +470,9 @@ func TestLoaderPlacement_NoClaimDoor_ReservedHomeIsNotTaken(t *testing.T) {
 	fx := newPickFixture(t, db)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
-	if needs := d.allocator.slotNeedsOver(d.db, []resolvedStep{vsDrop(fx.home.Name)}); len(needs) != 0 {
-		t.Fatalf("precondition: %s has a claim door (%d slot need(s)); this pin is about a node without one",
-			fx.home.Name, len(needs))
+	if needs, err := d.allocator.slotNeedsOver(d.db, []resolvedStep{vsDrop(fx.home.Name)}); len(needs) != 0 || err != nil {
+		t.Fatalf("precondition: %s has a claim door (%d slot need(s), %v); this pin is about a node without one",
+			fx.home.Name, len(needs), err)
 	}
 	holder := strangerOrder(t, db, "no-door-holder")
 	testutil.MustNoErr(t, db.ReserveSlot(fx.home.ID, holder.ID), "another order reserves the home")

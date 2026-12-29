@@ -370,7 +370,10 @@ func (d *Dispatcher) dropAt(name string, bin *bins.Bin, own *orders.Order) (*nod
 
 // containmentHome is what rules 0 and 4 offer: the containment destination of
 // the line the bin was lifted off (store.DB.ContainmentRouteForNode), else a
-// refusal. Either refusal starts with held, the reason the rule applies.
+// refusal. Either refusal starts with held, the reason the rule applies. Rule 0's
+// is live with no containment set up: the carrier rule holds a bin too
+// (store.HoldBinForCarrierRule), and that bin is not to be sent on as stock.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (d *Dispatcher) containmentHome(bin *bins.Bin, lift string, line bool, held string) homeOffer {
 	if !line {
 		return homeOffer{no: held + ", and it was not lifted off a line that declares a containment destination"}

@@ -6,6 +6,7 @@ import (
 
 	"shingo/protocol"
 	"shingocore/dispatch"
+	"shingocore/dispatch/plan"
 	"shingocore/domain"
 	"shingocore/store/orders"
 )
@@ -70,11 +71,20 @@ func (e *OrderFinishedError) Error() string {
 	return fmt.Sprintf("cannot cancel this order: it has already ended (%s)", e.Status)
 }
 
+// errNotCancelled is what a person reads for a cancel that a failed read or write
+// of Core's stopped: the order is as it was.
+var errNotCancelled = errors.New("Core's database did not answer: the order is not cancelled. Try again.") //nolint:staticcheck // a sentence for a person
+
 // CancelOrder is Core's Orders page cancel (www apiCancelOrder, POST
 // /api/orders/cancel): it cancels an order, unclaims any payloads, and emits a
-// cancellation event.
+// cancellation event. An error says that the order is not cancelled, and why.
+// PIN: TestCancelOrder_SaysWhenItWasNotDone
 func (e *Engine) CancelOrder(orderID int64, actor string) error {
 	order, err := e.db.GetOrder(orderID)
+	if plan.ReadFailed(err) {
+		e.logFn("engine: cancel order %d for %s: %v", orderID, actor, err)
+		return errNotCancelled
+	}
 	if err != nil {
 		return fmt.Errorf("order not found")
 	}
@@ -88,6 +98,10 @@ func (e *Engine) CancelOrder(orderID int64, actor string) error {
 		return &OrderFinishedError{Status: order.Status}
 	}
 	trips, err := e.db.OrderTrips([]*orders.Order{order})
+	if plan.DatabaseFault(err) {
+		e.logFn("engine: cancel order %d for %s: %v", orderID, actor, err)
+		return errNotCancelled
+	}
 	if err != nil {
 		return fmt.Errorf("order %d: %w", orderID, err)
 	}
@@ -100,8 +114,11 @@ func (e *Engine) CancelOrder(orderID int64, actor string) error {
 	// children, then releases the lane and wakes the scanner, so a compound
 	// parent cancelled from the operations page leaves no leg driving. For a
 	// plain order it costs one SELECT. The actor is recorded as the actor.
-	e.dispatcher.CancelOrderWithCascade(order, order.Requester(), "cancelled by "+actor,
+	err = e.dispatcher.CancelOrderWithCascade(order, order.Requester(), "cancelled by "+actor,
 		dispatch.CancelCause{Code: protocol.TermOperatorCancelled, Actor: actor})
+	if err != nil && !dispatch.IsConcurrentTransition(err) {
+		return errNotCancelled // logged where it failed (LifecycleService.CancelOrder)
+	}
 	return nil
 }
 

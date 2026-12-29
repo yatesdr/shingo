@@ -532,6 +532,36 @@ func TestSSE_NodeBinsEventIsSentAsBins(t *testing.T) {
 	}
 }
 
+// saysBins is a station whose bins list reads as said.
+type saysBins struct {
+	ServiceAccess
+	said engine.NodeBinsState
+}
+
+func (s saysBins) LocalNodeBins() engine.NodeBinsState { return s.said }
+
+// TestStationView_ABinWhoseLoadWaitsOwesNoTrip: a window whose bin has no trip out says so
+// and offers PUSH, also while a PUSH there waits. While a LOAD there waits it does not:
+// Core sends the bin on as it answers that.
+func TestStationView_ABinWhoseLoadWaitsOwesNoTrip(t *testing.T) {
+	t.Parallel()
+	rig := newBinsRig(t)
+	for _, loading := range []bool{false, true} {
+		view, err := rig.eng.StationService().BuildView(t.Context(), rig.stations["UNL"])
+		testutil.MustNoErr(t, err, "the station's view")
+
+		stampStationBins(saysBins{rig.eng, engine.NodeBinsState{Held: true, Loading: map[string]bool{"ULN_1": loading},
+			Presses: map[string]*domain.TilePress{"ULN_1": {Text: "sent, waiting for Core"}},
+			Rows:    map[string]protocol.NodeBinsRow{"ULN_1": {Node: "ULN_1", State: protocol.BinsStateOccupied, Occupied: true, BinID: 7, BinTypeCode: "KD-1"}}}}, view)
+
+		for _, tile := range view.Nodes {
+			if tile.Node.CoreNodeName == "ULN_1" && tile.Loader.TripOwed == loading {
+				t.Errorf("a LOAD waits: %t; the window's bin owes a trip: %t, want %t", loading, tile.Loader.TripOwed, !loading)
+			}
+		}
+	}
+}
+
 // TestStationView_BinsFromTheCopyOnly walks one Edge through the mixed
 // versions of the node-bins feed. The bins are the copy's and nothing else's,
 // so no build calls Core:

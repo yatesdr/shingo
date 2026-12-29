@@ -73,7 +73,7 @@ func (db *DB) SetNodeLineCounter(nodeID int64, counterID *int64) error {
 // or none. The node generation moves once when any binding changed.
 func (db *DB) SetNodeLineCounters(bindings []counters.NodeCounter) error {
 	changed := false
-	err := db.InTx(func(tx *sql.Tx) error {
+	err := db.Transaction(func(tx *sql.Tx) error {
 		for _, b := range bindings {
 			c, err := counters.SetNodeLineCounter(tx, b.NodeID, b.CounterID)
 			if err != nil {

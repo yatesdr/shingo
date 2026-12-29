@@ -152,9 +152,9 @@ const (
 	// configuration failure (group has no enabled children, or no
 	// child accepts the payload). Terminal-fail.
 	ResolutionStructural
-	// ResolutionTransient covers wrapped DB errors the resolver surfaces
-	// ("list children of N: ...", "get target depth: ..."). They are treated
-	// as terminal here rather than looped on.
+	// ResolutionTransient is a read that failed on the way (plan.DatabaseFault):
+	// nothing was found out, so an order that waits asks again, under
+	// CauseReadFailed. PIN: TestSplice_OnlyARefusalEndsTheOrder
 	ResolutionTransient
 	// ResolutionFatal covers everything else — unknown shape, treat
 	// as terminal.
@@ -272,6 +272,11 @@ func classifyResolutionError(err error) (ResolutionErrorClass, any) {
 		// fatal rather than crashing.
 		return ResolutionFatal, nil
 	}
+	// Before the message shapes: a read that failed inside a group's resolve is
+	// wrapped in the same words as a group that has no room.
+	if databaseFault(err) {
+		return ResolutionTransient, nil
+	}
 	// Capacity-shaped errors (untyped strings from the resolver; the wrap
 	// "cannot resolve group X: <original>" keeps them). Two shapes per
 	// direction: a full dropoff group or a payload shortage, and a dry empty
@@ -300,12 +305,6 @@ func classifyResolutionError(err error) (ResolutionErrorClass, any) {
 		return detail(capacityPayload)
 	case plan.CapacityBin:
 		return detail(capacityBin)
-	}
-	// DB-layer wraps that aren't structural or capacity.
-	if strings.Contains(msg, "list children of") ||
-		strings.Contains(msg, "get target depth") ||
-		strings.Contains(msg, "list lane slots") {
-		return ResolutionTransient, nil
 	}
 	return ResolutionFatal, nil
 }

@@ -31,7 +31,8 @@ type Row struct {
 
 // Page is a log page as the apply takes it (DecodePage): the station, the era,
 // the first id, and every row of the page in id order, either to store (Rows)
-// or to set aside (Aside). Its ids are First to First+Len()-1. Effects runs
+// or to set aside (Aside). Its ids are First to First+Len()-1, and Gone is how many
+// rows just below First the station no longer holds (protocol.LogPage.Gone). Effects runs
 // beside each change the apply makes to a cart's count what the deleted delta
 // applier ran beside an applied delta; nil, as DecodePage leaves it, runs none.
 // Persons declares each person's count the page stored (declarePersons); nil,
@@ -41,6 +42,7 @@ type Page struct {
 	Station  string
 	Era      int64
 	First    int64
+	Gone     int64
 	Rows     []Row
 	Aside    []Aside
 	Effects  Effects
@@ -57,7 +59,7 @@ func (p Page) Len() int { return len(p.Rows) + len(p.Aside) }
 // kind, has a body that is not a JSON object, or is a start row with no mark.
 // PIN: TestDecodePage_SetsAsideEachRowItCannotRead
 func DecodePage(station string, p protocol.LogPage) Page {
-	out := Page{Station: station, Era: p.Era, First: p.First}
+	out := Page{Station: station, Era: p.Era, First: p.First, Gone: p.Gone}
 	for i, raw := range p.Rows {
 		id := p.First + int64(i)
 		row, reason := decodeRow(id, raw)
@@ -100,7 +102,8 @@ type Outcome string
 // era, the station's own or one Core holds open (pageEra), and a history page
 // by key; any other writes nothing.
 const (
-	// Stored: the page reached past the applied row with no gap; its rows
+	// Stored: the page reached past the applied row with no gap but the rows it
+	// says are gone, which are set aside as one lost range (lostBelow); its rows
 	// above the applied row are stored or set aside, the ones at or below it
 	// (Core holds them) are skipped, and the applied row is its last.
 	Stored Outcome = "stored"
@@ -108,8 +111,9 @@ const (
 	// era, the station's own or one Core left: rows Core already holds.
 	Repeat Outcome = "repeat"
 	// Refused: the page is in an era Core holds no record of, or leaves a
-	// gap (its first row is above the applied row plus one), or has rows past
-	// the applied row of an era Core closed.
+	// gap (its first row is above the applied row plus one, and so is the first
+	// of the rows it says are gone), or has rows past the applied row of an era
+	// Core closed.
 	Refused Outcome = "refused"
 	// Empty: the page carries no row.
 	Empty Outcome = "empty"
@@ -149,6 +153,7 @@ type Result struct {
 // runs last; its error rolls back.
 // PIN: TestApplyPage_ARepeatedPageIsANoOp
 // PIN: TestApplyPage_APageNotAtAppliedPlusOneIsRefusedAndWritesNothing
+// PIN: TestApplyPage_RowsTheStationNoLongerHoldsAreOneLostRange
 // PIN: TestApplyPage_APageOverlappingTheAppliedRowAppliesFromItsNewRows
 // PIN: TestScenario_StationLog_StaleAnswersAfterAnInboundStallRefuseAtMostOnePage
 // PIN: TestApplyPage_AFailedPageWritesNothing
@@ -197,11 +202,13 @@ func applyOnce(db *sql.DB, p Page, s *rowSteps, beforeCommit func(*sql.Tx) error
 	if out != Stored && out != History {
 		return Result{Outcome: out, Era: at.Era, Applied: at.Applied}, nil
 	}
+	var lost []Aside
 	if out == Stored {
+		lost = p.lostBelow(at.Applied)
 		p = p.above(at.Applied)
 	}
 	for _, r := range p.Aside {
-		if p.holds(r.ID, r.Kind) {
+		if holds(r.Kind) {
 			return Result{}, fmt.Errorf("station %s's row %d/%d, which its log cannot go on without: %s", p.Station, r.Era,
 				r.ID, r.Reason)
 		}
@@ -227,7 +234,7 @@ func applyOnce(db *sql.DB, p Page, s *rowSteps, beforeCommit func(*sql.Tx) error
 	if s.again {
 		return Result{}, nil
 	}
-	aside, err := s.setAside(p)
+	aside, err := s.setAside(p, lost)
 	if err != nil {
 		return Result{}, err
 	}
@@ -314,9 +321,9 @@ func storedRows(rows []Row, ids []int64) []Row {
 
 // judge is the page against an era and its applied row (pageEra's): a page in
 // a history era is applied by key, whatever the applied row; in the era, a
-// page with no row above the applied row is a repeat, and one whose first row
-// is at or below the applied row plus one is stored (from that row on,
-// Page.above); any other is refused: a gap, or another era.
+// page with no row above the applied row is a repeat, and one whose first row,
+// or first row gone below it, is at or below the applied row plus one is stored
+// (from that row on, Page.above); any other is refused: a gap, or another era.
 func judge(a helpers.StationApplied, p Page) Outcome {
 	last := p.First + int64(p.Len()) - 1
 	switch {
@@ -326,7 +333,7 @@ func judge(a helpers.StationApplied, p Page) Outcome {
 		return Refused
 	case last <= a.Applied:
 		return Repeat
-	case p.First <= a.Applied+1:
+	case p.First-p.Gone <= a.Applied+1:
 		return Stored
 	default:
 		return Refused
@@ -346,6 +353,18 @@ func (p Page) above(applied int64) Page {
 	p.Rows = slices.DeleteFunc(slices.Clone(p.Rows), func(r Row) bool { return r.ID <= applied })
 	p.Aside = slices.DeleteFunc(slices.Clone(p.Aside), func(a Aside) bool { return a.ID <= applied })
 	return p
+}
+
+// lostBelow is the rows between applied and the page's first as one row set
+// aside, none where there are none: the station no longer holds them (Gone), so
+// what they carried is on no bin at Core and never will be.
+func (p Page) lostBelow(applied int64) []Aside {
+	n := p.First - 1 - applied
+	if n <= 0 {
+		return nil
+	}
+	return []Aside{{Era: p.Era, ID: applied + 1, Kind: kindLost, Rows: n,
+		Reason: "never came: gone from the station's own log before Core had it"}}
 }
 
 // insertRows is the rows in one statement, in id order, and the ids it
@@ -388,32 +407,15 @@ func sortedIDs(rs *sql.Rows) ([]int64, error) {
 	return ids, rs.Err()
 }
 
-// PurgeOld deletes the log rows, the set-aside rows and the acts Core stored
-// before keepDays ago, but the rows a seat's closed cart is read from (HoldsClosed),
-// however old: the seat's latest cart row while it holds a cart closed, and
-// the RELEASE that closed that cart; and every cutover row, where its
-// station's count from the log starts (countDraws). Three statements.
-// PIN: TestStationLog_PurgeKeepsTheLastDays, TestSeatRepair_AClosedCartOutlivesTheCopysPurge
-// PIN: TestCount_TheCutoverRowOutlivesThePurge
+// PurgeOld deletes the log rows, the set-aside rows and the acts Core stored before
+// keepDays ago, but every cutover row, where its station's count from the log starts
+// (countDraws). Three statements.
+// PIN: TestStationLog_PurgeKeepsTheLastDays, TestCount_TheCutoverRowOutlivesThePurge
 func PurgeOld(db *sql.DB, keepDays int, now time.Time) (int64, error) {
 	cutoff := now.UTC().AddDate(0, 0, -keepDays)
 	var purged int64
 	for _, q := range []string{
-		`WITH latest AS (
-			SELECT DISTINCT ON (station_uid, body->'seat') station_uid, era, id, body->'seat' AS seat, body->'after' AS after
-			  FROM station_log WHERE kind IN (` + cartKinds + `)
-			 ORDER BY station_uid, body->'seat', era DESC, id DESC),
-		held AS (
-			SELECT station_uid, era, id FROM latest WHERE after->'closed' = 'true'::jsonb
-			UNION ALL
-			SELECT r.station_uid, r.era, r.id FROM latest c, LATERAL (
-				SELECT l.station_uid, l.era, l.id FROM station_log l
-				 WHERE l.station_uid = c.station_uid AND (l.era, l.id) <= (c.era, c.id) AND l.kind = 'release'
-				   AND l.body->'seat' = c.seat AND l.body->'close' = 'true'::jsonb AND l.body->'cart' = c.after->'cart'
-				 ORDER BY l.era DESC, l.id DESC LIMIT 1) r
-			 WHERE c.after->'closed' = 'true'::jsonb)
-		DELETE FROM station_log d WHERE d.applied_at < $1 AND d.kind <> '` + KindCutover + `'
-		   AND NOT EXISTS (SELECT 1 FROM held h WHERE h.station_uid = d.station_uid AND h.era = d.era AND h.id = d.id)`,
+		`DELETE FROM station_log WHERE applied_at < $1 AND kind <> '` + KindCutover + `'`,
 		`DELETE FROM station_log_exceptions WHERE set_aside_at < $1`,
 		`DELETE FROM station_acts WHERE COALESCE(stored_at, listed_at) < $1`,
 	} {
@@ -428,40 +430,4 @@ func PurgeOld(db *sql.DB, keepDays int, now time.Time) (int64, error) {
 		purged += n
 	}
 	return purged, nil
-}
-
-// cartKinds are the Edge's row kinds that can change the cart a seat holds
-// closed (shingo-edge stationlog.ClosedCartSQL): the RELEASE that closes it,
-// and the bind, leave, count, seat made and seat deleted that can end it.
-const cartKinds = `'release', 'bind', 'leave', 'count', 'seat_created', 'seat_deleted'`
-
-// HoldsClosed reports whether station's log, as Core's copy holds it, shows
-// cart binID closed at node (the Edge's name for nodeID): a RELEASE closing it
-// there since its latest placement onto nodeID for the station (the era and
-// applied row the placement recorded bound the scan), and that seat's latest
-// cart row since still holding it closed. False where the copy has no such
-// row: not applied yet, or the cart placed there with no station row (PurgeOld
-// keeps both rows while the seat holds the cart closed). One statement.
-// PIN: TestSeatRepair_TheClosedCartIsReadFromTheStationsLog
-func HoldsClosed(q helpers.QueryRower, station, node string, nodeID, binID int64) (bool, error) {
-	var closed bool
-	err := q.QueryRow(`WITH arrived AS (
-			SELECT to_era AS era, to_applied AS id FROM bin_placements
-			 WHERE bin_id = $3 AND to_node_id = $4 AND to_station_uid = $1 AND to_era IS NOT NULL
-			 ORDER BY seq DESC LIMIT 1),
-		released AS (
-			SELECT l.era, l.id, l.body->'seat' AS seat FROM station_log l, arrived a
-			 WHERE l.station_uid = $1 AND (l.era, l.id) > (a.era, a.id) AND l.kind = 'release'
-			   AND l.body->>'node' = $2 AND l.body->'close' = 'true'::jsonb AND l.body->'cart' = to_jsonb($3::bigint)
-			 ORDER BY l.era DESC, l.id DESC LIMIT 1)
-		SELECT COALESCE((
-			SELECT b.body->'after'->'closed' = 'true'::jsonb AND b.body->'after'->'cart' = to_jsonb($3::bigint)
-			  FROM station_log b, released r
-			 WHERE b.station_uid = $1 AND (b.era, b.id) >= (r.era, r.id) AND b.body->'seat' = r.seat
-			   AND b.kind IN (`+cartKinds+`)
-			 ORDER BY b.era DESC, b.id DESC LIMIT 1), false)`, station, node, binID, nodeID).Scan(&closed)
-	if err != nil {
-		return false, fmt.Errorf("read station %s's closed cart at %s: %w", station, node, err)
-	}
-	return closed, nil
 }

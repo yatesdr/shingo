@@ -179,6 +179,7 @@ type namedBin struct {
 // Core for its hold in the same act: Core checks the bin stands on sourceNode,
 // sets its hold marker attributed to heldBy and births the move in one
 // transaction, or refuses all three (protocol.OrderRequest.QualityHoldBy).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (m *Manager) CreateHoldMoveOrder(processNodeID *int64, sourceNode, deliveryNode, payloadCode string, bin SeenBin, heldBy string, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, payloadCode, nil, true, false, namedBin{SeenBin: bin, holdBy: heldBy}, "", origin)
 }
@@ -186,6 +187,7 @@ func (m *Manager) CreateHoldMoveOrder(processNodeID *int64, sourceNode, delivery
 // CreateHoldReleaseMoveOrder is CreateHoldMoveOrder's return: the move that takes
 // a verified bin out of quality containment and asks Core to end its hold in the
 // same act, or refuses both (protocol.OrderRequest.QualityRelease).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (m *Manager) CreateHoldReleaseMoveOrder(processNodeID *int64, sourceNode, deliveryNode, payloadCode string, bin SeenBin, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, payloadCode, nil, true, false, namedBin{SeenBin: bin, release: true}, "", origin)
 }
@@ -302,7 +304,7 @@ func (m *Manager) createAndQueueIn(msgType string, under func(func() error) erro
 		orderID = id
 		return nil
 	}
-	if err := under(func() error { return m.db.InTx(inTx) }); err != nil {
+	if err := under(func() error { return m.db.Transaction(inTx) }); err != nil {
 		m.DebugLog.Log("create failed: %s: %v (no row, nothing queued)", msgType, err)
 		return 0, err
 	}
@@ -324,6 +326,7 @@ func (m *Manager) CreateComplexOrder(processNodeID *int64, quantity int64, deliv
 // an order whose steps wait before they lift. Core sets the hold on the bin its
 // pickup names, bin, or refuses the order (protocol.ComplexOrderRequest.QualityHoldBy).
 // It is confirmed on this Edge at its delivery, as every move to containment is.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (m *Manager) CreateHoldComplexOrder(processNodeID *int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, payloadCode string, bin SeenBin, heldBy string, origin Origin) (*orders.Order, error) {
 	return m.createComplexOrder(processNodeID, 1, deliveryNode, processNodeName, steps, true, payloadCode, "", "", namedBin{SeenBin: bin, holdBy: heldBy}, origin)
 }

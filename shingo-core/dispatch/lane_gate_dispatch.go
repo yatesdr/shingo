@@ -154,9 +154,9 @@ func (d *Dispatcher) gateTargetForLane(lane *nodes.Node) (laneGateTarget, bool, 
 	}
 	// The mark is the whole answer: a lane is gated iff there is somewhere for its
 	// robots to stand.
-	points := d.laneWaitPoints(lane)
-	if len(points) == 0 {
-		return laneGateTarget{}, false, nil
+	points, err := d.laneWaitPoints(lane)
+	if err != nil || len(points) == 0 {
+		return laneGateTarget{}, false, err
 	}
 	// gatePoint is pre-filled with the first candidate so a target is never
 	// half-built: every reader that just wants "where does this lane's robot
@@ -203,9 +203,14 @@ func (d *Dispatcher) spliceLaneWait(r nodeReads, steps []resolvedStep, orderID i
 			continue
 		}
 		node, err := r.GetNodeByDotName(s.Node)
+		if readFailed(err) {
+			// Passed over, its trip would go whole into a lane.
+			// PIN: TestPass_AFailedStatementChangesNoOutcome (engine)
+			return nil, laneGateTarget{}, false, notRead(fmt.Sprintf("node %q for the splice", s.Node), err)
+		}
 		if err != nil || node == nil {
-			inside = 0 // somewhere we cannot classify is somewhere else
-			continue   // not a Core node we can classify; the claim path surfaces it
+			inside = 0 // a name that is no Core node of ours is in no lane of ours
+			continue
 		}
 		lane, err := r.LaneOf(node)
 		if err != nil {
@@ -389,6 +394,9 @@ func (d *Dispatcher) assertEachWaitGatesItsEntryFrom(steps []resolvedStep, from 
 		}
 		next := steps[i+1]
 		node, err := d.db.GetNodeByDotName(next.Node)
+		if readFailed(err) {
+			return notRead(fmt.Sprintf("the step after the wait (%q)", next.Node), err)
+		}
 		if err != nil || node == nil {
 			return fmt.Errorf("splice: step after the wait (%q) does not resolve: %v", next.Node, err)
 		}

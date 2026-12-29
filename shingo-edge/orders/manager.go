@@ -200,7 +200,7 @@ func (m *Manager) createAndQueue(env *protocol.Envelope, envErr error, write fun
 		return 0, fmt.Errorf("marshal envelope: %w", err)
 	}
 	var orderID int64
-	if err := m.db.InTx(func(tx *sql.Tx) error {
+	if err := m.db.Transaction(func(tx *sql.Tx) error {
 		id, err := write(tx)
 		if err != nil {
 			return err

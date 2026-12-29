@@ -10608,3 +10608,66 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### STALE — `TestLogShip_AGapInAnOlderEraCoreHoldsOpenShowsOnStatus`
+- test: `TestLogShip_AGapInAnOlderEraCoreHoldsOpenShowsOnStatus` · pkg `shingoedge/logship` · run `-run '^TestLogShip_AGapInAnOlderEraCoreHoldsOpenShowsOnStatus$'` · `shingo-edge/logship/logship_test.go:892` · tags `none`
+- code: STALE (rows gone no longer stop an era, so /status has no gap state: the page after them counts them, and Core sets them aside)
+- assertion map: an older era with rows gone sends nothing and reads gap → turned: its next rows go, the page counting the rows gone, and the status stays shipping → TestLogShip_RowsGoneAreCountedOnThePageAfterThem (case "an older era"); the words of the gap are gone with the state
+- mutation: `stationlog.RowsAfter` answering no rows where the next one held is not after+1 (the rule before), red in TestLogShip_RowsGoneAreCountedOnThePageAfterThem: "Core at row 0: the pages are \"2/1+1\", want \"1/3-2+2 2/1+1\""
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLogShip_ARowThePurgeKeepsHidesNoGap`
+- test: `TestLogShip_ARowThePurgeKeepsHidesNoGap` · pkg `shingoedge/logship` · run `-run '^TestLogShip_ARowThePurgeKeepsHidesNoGap$'` · `shingo-edge/logship/logship_test.go:720` · tags `none`
+- code: STALE (there is no gap state for a kept row to hide)
+- assertion map: a row the purge kept, with a hole above it → TestLogShip_AStationThatPurgedUnderAnOlderCoreShipsWhatItHolds: the kept row goes on a page of its own, and the page after the hole counts the rows gone ("1/10-6+4")
+- mutation: `stationlog.RowsAfter` answering no rows where the next one held is not after+1 (the rule before), red in TestLogShip_AStationThatPurgedUnderAnOlderCoreShipsWhatItHolds: "Core at row 3: sent \"\", want \"1/10-6+4\""
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLogShip_AnEraCoreHoldsNoneOfStartsAgainAtTheOldestRowHeld`
+- test: `TestLogShip_AnEraCoreHoldsNoneOfStartsAgainAtTheOldestRowHeld` · pkg `shingoedge/logship` · run `-run '^TestLogShip_AnEraCoreHoldsNoneOfStartsAgainAtTheOldestRowHeld$'` · `shingo-edge/logship/logship_test.go:562` · tags `none`
+- code: STALE (an era whose first rows are gone is not started again under the next number: it ships as it stands, under its own keys)
+- assertion map: an Edge that purged under an older Core sends every row held, once, none twice → TestLogShip_AStationThatPurgedUnderAnOlderCoreShipsWhatItHolds, in era 1 with its own numbers; the heartbeat goes on naming era 1 and its start row → the same test; the move into era 2 is gone
+- mutation: the pass not waiting for Core's answer after a page that counts rows gone, red in TestLogShip_AStationThatPurgedUnderAnOlderCoreShipsWhatItHolds: "Core at row 0: sent \"1/3-2+1 1/10-6+4\", want \"1/3-2+1\""
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestStationLog_RowsAfterStopsAtAHole`
+- test: `TestStationLog_RowsAfterStopsAtAHole` · pkg `shingoedge/store/stationlog` · run `-run '^TestStationLog_RowsAfterStopsAtAHole$'` · `shingo-edge/store/stationlog/ship_test.go:44` · tags `none`
+- code: STALE (the read starts at the next row held instead of stopping below a hole, and says whether more may be held)
+- assertion map: renamed TestStationLog_RowsAfterIsTheNextRunHeld (same file): id order, the limit, no hole inside a page, the start row's body and StartsIn carry over; a read just below a hole answers the run above it, where it answered none; `Oldest` is deleted with its two assertions (its callers were the gap state and the era started again)
+- mutation: `stationlog.RowsAfter` answering no rows where the next one held is not after+1 (the rule before), red in TestStationLog_RowsAfterIsTheNextRunHeld: "after 3 (limit 10): ids and more [] false, want [5 6 7] false"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom`
+- test: `TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom` · pkg `shingoedge/store/stationlog` · run `-run '^TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom$'` · `shingo-edge/store/stationlog/ship_test.go:188` · tags `none`
+- code: STALE (the seat's closed cart is on its own row (Edge v86 closed_cart), so the purge keeps no row for it)
+- assertion map: a cart a RELEASE closed stays closed through any purge, and a seat whose cart was lifted or that has one open holds none → TestStationLog_AClosedSeatKeepsItsCartThroughThePurge (same file), which also reads the cart the next stroke names; the RELEASE row kept is turned: it goes with the others
+- mutation: `AppendSeat` not writing the column, red in TestStationLog_AClosedSeatKeepsItsCartThroughThePurge: "after the purge seat 1 holds cart 0 closed and its next stroke names 0 closed, want 7001"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSeatRepair_TheClosedCartIsReadFromTheStationsLog`
+- test: `TestSeatRepair_TheClosedCartIsReadFromTheStationsLog` · pkg `shingocore/service` · run `-run '^TestSeatRepair_TheClosedCartIsReadFromTheStationsLog$'` · `shingo-core/service/carrier_landing_pending_docker_test.go:807` · tags `docker`
+- code: STALE (Core reads the closed cart from the ask for every station, and no more from its copy of a station's log)
+- assertion map: renamed TestSeatRepair_TheClosedCartIsReadFromTheAsk (same file): the two cases of a station with no log carry over; the cases of a station with a log are turned, for there too the ask alone decides, whether the copy has the RELEASE or not; the boot heartbeat that carries no log decided which of the two was read, and decides nothing now
+- mutation: `Reseat` not reading the ask's closed cart, red in TestSeatRepair_TheClosedCartIsReadFromTheAsk: "a log station whose copy has no RELEASE yet, the ask saw it closed: answered {Landed:true BinID:1 NotYours:false PlacedSeq:1} with 1 landings"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt`
+- test: `TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt` · pkg `shingoedge/store` · run `-run '^TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt$'` · `shingo-edge/store/retention_test.go:19` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: `store.VacuumIfFragmented` and its threshold, deleted: the station rebuilds its file no more. That a DELETE gives no disk back, and that the rows after it use the pages it freed → `TestPurge_TheRowsAfterItUseThePagesItFreed` (same file)
+- mutation: the purge deleting nothing, red in TestPurge_TheRowsAfterItUseThePagesItFreed: "after purge 1 and as many rows again the file is 312 pages, was 213 (one run of rows is 48)"
+- coverage Δ: none - the code is gone
+- citations rewritten: the PIN lines naming it sat on the deleted code and went with it; the retention ticker (cmd/shingoedge/main.go) names the new test
+- verified at: the commit that adds this row

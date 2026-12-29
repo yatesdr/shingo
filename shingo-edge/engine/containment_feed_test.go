@@ -144,6 +144,7 @@ func TestContainmentCopy_SurvivesARestart(t *testing.T) {
 // process's own heartbeat confirms it. Each ack goes through the gate and then
 // OnCoreAck, as main.go's ack closure takes it
 // (TestInboundGate_OnlyAnAnswerToThisProcessMovesAnything).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func TestContainmentCopy_ARestartDecidesOnlyAfterItsOwnAck(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

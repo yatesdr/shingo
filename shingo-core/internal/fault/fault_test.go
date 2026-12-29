@@ -56,6 +56,7 @@ func TestOf_EachFault(t *testing.T) {
 		{"a statement timeout", pg("57014"), fault.Connection},
 		{"a shutdown", pg("57P01"), fault.Connection},
 		{"a lock timeout", pg("55P03"), fault.Connection},
+		{"a session ended for standing idle in its transaction", pg("25P03"), fault.Connection},
 		{"too many connections", pg("53300"), fault.Connection},
 		{"the driver's bad connection", driver.ErrBadConn, fault.Connection},
 		{"a closed pool connection", sql.ErrConnDone, fault.Connection},

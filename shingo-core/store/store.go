@@ -46,7 +46,8 @@ type DB struct {
 
 // Timeout bounds for the Postgres driver, as session defaults in the startup
 // packet so they bound every statement on any pool connection. Without them
-// libpq waits forever on a bad host or a lock.
+// libpq waits forever on a bad host or a lock, and a lock is held as long as
+// whoever holds it.
 //
 //	connect_timeout:   the initial TCP connect.
 //	statement_timeout: each statement.
@@ -54,20 +55,27 @@ type DB struct {
 //	                   meeting an open transaction fails fast as 55P03 (naming
 //	                   the cause) instead of queueing every other client of a
 //	                   shared database behind it for 30s as 57014.
+//	idle_in_transaction_session_timeout: the time an open transaction may run
+//	                   nothing, 10s: past it Postgres ends the session, and what
+//	                   it had locked is free (fault.Of: the connection's fault).
 //
 // 3s sits ten times under statement_timeout and above every lock this codebase
-// holds, so nothing that commits today stops committing.
+// holds, so nothing that commits today stops committing. No transaction of Core's
+// should wait for anything but the database: not the fleet, a channel, a Go lock
+// or a second connection of the pool. One cut at 10s is to be mended, not the limit.
 // PIN: TestSessionTimeouts_LockWaitAbortsAsLockTimeout
+// PIN: TestActs_ADoorThatHangsHoldsNoCount (messaging)
 const (
 	connectTimeoutSeconds   = 5
 	statementTimeoutSeconds = 30
 	lockTimeoutSeconds      = 3
+	idleInTxTimeoutSeconds  = 10
 )
 
 func dsn(cfg *config.PostgresConfig) string {
-	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s password=%s sslmode=%s connect_timeout=%d statement_timeout=%d lock_timeout=%d",
+	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s password=%s sslmode=%s connect_timeout=%d statement_timeout=%d lock_timeout=%d idle_in_transaction_session_timeout=%d",
 		cfg.Host, cfg.Port, cfg.Database, cfg.User, cfg.Password, cfg.SSLMode,
-		connectTimeoutSeconds, statementTimeoutSeconds*1000, lockTimeoutSeconds*1000)
+		connectTimeoutSeconds, statementTimeoutSeconds*1000, lockTimeoutSeconds*1000, idleInTxTimeoutSeconds*1000)
 }
 
 // pgxConnConfig parses the DSN and pins two session settings. TimeZone is UTC:

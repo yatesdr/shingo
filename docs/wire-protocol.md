@@ -833,8 +833,7 @@ Acknowledges a heartbeat via `data` message with subject `edge.heartbeat_ack`. P
 | `feeds` | object (string → string) |  | Feeds is Core's current digest for each key the heartbeat named that Core could read. A key Core failed to read is absent, not "" (a digest of nothing), so the Edge confirms nothing it was not told. Not omitempty: a new Core sends at least {}, and nil is how the Edge recognises an older Core and keeps its own timers running. |
 | `owned` | object (string → [`OwnedAnswer`](#ownedanswer)) |  | Owned answers the heartbeat's Owned: per family it named that Core could read, Core's digest of what it holds from this Edge and, only when that differs from the heartbeat's, the members (OwnedAnswer). The Edge sends each member it holds that differs or that Core lacks, sends empty each member Core holds that it lacks, and confirms the rest. Absence, three ways, as on the heartbeat. nil (null; not omitempty) is no answer: the Edge sends and settles nothing. A family left off is one Core could not read (or does not serve): the Edge sends and confirms nothing for it. A family whose answer holds no members is Core holding none. |
 | `asks` | string[] | omitempty | Asks is every ask kind this Core answers (protocol.AskKinds, as registered), sorted. The Edge sends an ask of a kind only while the last ack named it, and refuses the act otherwise. nil (absent) is a Core without the ask pair. PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused |
-| `keep_presses` | boolean | omitempty | KeepPresses says every order that names the load it was pressed on (OrderRequest.Epoch) is safe at this Core however late it comes, so a station may send one off what Core last told it: Core does not act on one when that load has ended. Absent from an older Core, which acts on a late one. Additive: an older Edge ignores it. PIN: TestHeartbeatAck_SaysPressesMayBeKept, TestOrderButton_BeforeCoresFirstAck |
-| `acts` | string[] | omitempty | Acts is every kind of act this Core takes from a station's log (acts.go), sorted, on every ack, also one that could not answer the log. Absent from a Core that takes none: the station sends its presses as asks, and answers itself those that wait in its log. Additive: an older Edge ignores it. |
+| `acts` | string[] | omitempty | Acts is every kind of act this Core takes from a station's log (acts.go), sorted, on every ack, also one that could not answer the log. Absent from a Core that takes none: the station sends its presses as asks, and answers itself those that wait in its log. A Core that takes any checks an order that names the load it was pressed on (OrderRequest.Epoch) however late it comes, so a station may send one off what Core last told it. Additive: an older Edge ignores it. |
 | `ephemeral_topic` | string | omitempty | EphemeralTopic is the ephemeral topic (ephemeral.go) this Core created and whose retention it read back and verified; absent when it has none. An Edge touches the topic only while the last ack or registration named it: absent from a later one (an older Core, or one that could not verify it) stops the Edge's reader and writer. Additive: an older Edge ignores the key and does not read the topic. PIN: TestRobotWatch_SentOnlyWhileShownAndNamed |
 | `log` | [`LogAnswer`](#loganswer) | omitempty | Log answers the heartbeat's Log (LogAnswer): the log's capability, the station's era at Core and the row Core has applied in it. Absent when the heartbeat named no log, or Core could not read its applied row. An Edge should ship pages only while the last ack names the capability and an era. Additive: an older Edge ignores the key. |
 
@@ -2080,13 +2079,22 @@ station is the envelope's `src.station`; the body names none. Each element of `r
 (`protocol.LogRow`): `{"id": <integer>, "kind": "<string>", "body": {...}}`, the body being the row's JSON object
 as the Edge wrote it. A start row (kind `start`) carries its mark in its body (`{"mark": "..."}`). Core keys each
 row by its place in the page and applies a page in one transaction only from the station's applied row plus one
-in its era: a page that leaves a gap is refused, and the rows of a page at or below the applied row, which Core
-holds, are skipped; a row it cannot read, store, judge or count is kept, with the bytes received and why, in
-`station_log_exceptions`, and the page's other rows apply. A page whose cutover row, or whose era's first row, Core
-cannot store writes nothing, and the station's log waits there. A row of kind `act` is a person's press
+in its era, and the rows of a page at or below the applied row, which Core holds, are skipped; a row it cannot read,
+store, judge or count is kept, with the bytes received and why, in `station_log_exceptions`, and the page's other rows
+apply. A page whose cutover row Core cannot store writes nothing, and the station's log waits there. A page that leaves
+a gap it does not name is refused.
+
+`gone` names the gap: how many rows just below `first` the station no longer holds, since its purge took them or its
+file lost them. Core takes such a page where its applied row plus one is one of those rows, and keeps the rows from
+there to `first` as one lost range (one row of `station_log_exceptions`, whose `rows` says how many), which Core Health
+names. The station sends no more of that era until Core has answered for the page, so an older Core, which refuses it,
+gets one a heartbeat.
+
+A row of kind `act` is a person's press
 (`protocol.LogAct`): a uuid, the ask kind that says the same and its request body, the node, bin and placement stamp the
 person's tile showed, the seat and its count, when it was pressed, and the uuid of a press that still waited there
-(`behind`), on whose outcome Core judges it ([uop-architecture.md](uop-architecture.md#presses-in-the-stations-log)).
+(`behind`), on whose outcome Core judges it. Core runs it after the earlier presses at its node, on its bin and the one
+in `behind`, and waits for no other ([uop-architecture.md](uop-architecture.md#presses-in-the-stations-log)).
 The page that carries one carries the list of those that wait (`acts`, `LogActs`). An edge writes one only while Core's
 last ack named its kind (`acts`). Before the first ack after its start it writes one to a Core that took any kind in the
 run before, or to one it has no word of whose held list names a bin's load. One that waits when an ack does not name its
@@ -2098,6 +2106,7 @@ kind, the edge answers itself (`shingo-edge/engine/acts.go`, `answerUntaken`).
 |---|---|---|---|
 | `era` | integer |  |  |
 | `first` | integer |  |  |
+| `gone` | integer | omitempty |  |
 | `rows` | JSON[] |  |  |
 | `acts` | [`LogActs`](#logacts) | omitempty |  |
 
@@ -2238,7 +2247,8 @@ Requests cancellation of an in-progress order. With `intent` the cancel asks: th
 and waits for Core's word, which is the terminal write's own `order.update` when Core cancels, or one `order.error`
 (`cancel_refused_set_down`, `cancel_refused_ended`) with a sentence for a person when it does not: Core refuses an
 order whose cart is set down or that had already ended, and cancels one still on its way. Without it the station
-ended its row before it sent, and Core follows the cancel, answering `order.cancelled`.
+ended its row before it sent, and Core follows the cancel, answering `order.cancelled`. A cancel that Core's
+database did not answer for gets no answer: the order is as it was, and the station asks again.
 
 ```json
 {

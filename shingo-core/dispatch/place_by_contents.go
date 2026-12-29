@@ -346,6 +346,7 @@ func readFailure(err error) error {
 // routes it to containment: the case where containment, not the partial home,
 // owns the carrier's drop. Two claims disagreeing about the route read as
 // routed (placeForContainment then leaves the leg alone and warns).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func containedAt(db *store.DB, lineNode, payloadCode string) (bool, error) {
 	active, err := db.PayloadContainmentActive(payloadCode)
 	if err != nil || !active {

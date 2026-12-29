@@ -2016,13 +2016,8 @@ func TestCatchingUp_ACancelBehindItsRequestSendsNoRobot(t *testing.T) {
 					}
 				}
 				catchingUp.Store(false)
-				var woke int
-				eng.SetActsCaughtUpFunc(func() { woke++ })
-				eng.msgClient.CaughtUp()
+				eng.caughtUp()
 				eng.after.settle()
-				if woke != 1 {
-					t.Errorf("the presses that waited were started %d times as Core caught up, want once", woke)
-				}
 				if cancelled {
 					eng.RunFulfillmentScan()
 				}
@@ -2074,7 +2069,7 @@ func TestCatchingUp_ADigThatEndsSendsNoRobotBeforeItsOrdersCancelIsRead(t *testi
 				eng.dispatcher.HandleOrderCancel(testEnvelope(), &protocol.OrderCancel{OrderUUID: "th-dig", Reason: "cancelled by operator"})
 			}
 			catchingUp.Store(false)
-			eng.msgClient.CaughtUp()
+			eng.caughtUp()
 			eng.RunFulfillmentScan()
 			if o := dig(); (o.VendorOrderID == "") != cancelled {
 				t.Errorf("once Core had caught up the order is %s with robot %q, cancelled=%t", o.Status, o.VendorOrderID, cancelled)

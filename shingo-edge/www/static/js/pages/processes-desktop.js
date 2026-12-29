@@ -9098,6 +9098,7 @@ async function openScreenSheet(stationID) {
 // picks, is greyed with why (the stamp writes a claim leg, and no leg names
 // one: legExclusion); "-- None --" is the blank that means no route yet, and
 // the save refuses the switch on with none picked.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 async function openContainmentPicker(btn) {
     // loadCoreNodes does not reject: a failed read leaves S.coreNodes null,
     // and the page says so rather than opening on "-- None --" alone.

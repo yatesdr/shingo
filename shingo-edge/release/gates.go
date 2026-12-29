@@ -27,6 +27,7 @@ const (
 	G8  = "G8"  // one robot per bin
 	G9  = "G9"  // a pull the release does not offer (g9Name)
 	G10 = "G10" // an order that is being ended
+	G11 = "G11" // a release pressed already
 )
 
 // g9Name is G9's row name, and the opening of its refusal.
@@ -135,4 +136,8 @@ var Gates = []Gate{
 		"a press refuses, recording nothing (ErrChangeoverCancelling, OldOrderAt, ErrCancelSent, NotOrderedAt); a sweep leaves out the press with the cancelled leg instead; a re-evaluated intent holds until the cancel ends or is answered, or the changeover has cleared or taken back; a changeover row that cannot be read refuses the press (G4)",
 		[]string{"refuse:cancelling", "hold:cancelling", "refuse:old-robots", "hold:old-robots", "refuse:cancel-sent", "hold:cancel-sent",
 			"out:cancel-sent", "refuse:not-ordered"}},
+	{G11, "a release pressed already",
+		"every leg a press covers, at doors 1, 2, 5 and 6, when a person's release of it is remembered and has not gone (Intent.KeptAt)",
+		"the leg keeps the first press's answer: this one declares, moves and records nothing for it, and wakes the first; a press with no other leg to release answers when the first was made and what it waits on",
+		[]string{"hold:pressed"}},
 }

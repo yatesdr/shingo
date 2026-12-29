@@ -74,13 +74,10 @@ func (e *Engine) manualRequests() (out []domain.TilePress) {
 	return out
 }
 
-// requestWords is a request as the screens name it.
+// requestWords is a request as the screens name it, "REQUEST" for one that does not say
+// of what (placeOfAct).
 func requestWords(r *protocol.LoaderRetrieveRequest) string {
-	words := "REQUEST FULL"
-	if r.Direction == protocol.LoaderRetrieveEmpty {
-		words = "REQUEST EMPTY"
-	}
-	return strings.TrimSpace(words + " " + r.PayloadCode)
+	return strings.TrimSpace(strings.TrimSpace("REQUEST "+strings.ToUpper(r.Direction)) + " " + r.PayloadCode)
 }
 
 // requestAt sends a person's request at loader dl (askPress), saying what its

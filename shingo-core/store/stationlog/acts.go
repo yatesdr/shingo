@@ -14,17 +14,28 @@ import (
 // acts.go: what Core knows of each act of a station's log (station_acts), a
 // person's press as a row of it (protocol/acts.go). A page opens the acts it
 // stored (openActs), the station's list says which wait (TakeActs), and
-// shingocore/acts runs an act that is both, one at a time in row order
-// (NextAct), and closes it once (CloseAct). The request is the log row's body;
-// no copy of it is kept here.
+// shingocore/acts runs an act that is both, one at a time, after each one before
+// it that it waits for (NextAct), and closes it once (CloseAct). The request is
+// the log row's body; no copy of it is kept here.
 
 // unreadSentence is what a person is told of an act whose row Core has passed
 // and could not read or keep.
 const unreadSentence = "Core could not read this press. Press again."
 
-// ActTries is how often Core tries an act before it gives the act up. The
-// partial index idx_station_acts_given_up and CountGivenUp say the same number.
-const ActTries = 3
+// ActTries is how often Core tries an act before it gives the act up.
+// ActGivenBack is how often a try the connection failed is taken back
+// (GiveBackActTry) before the act is given up all the same: about a quarter of an
+// hour, at a try with each of the station's lists.
+const (
+	ActTries     = 3
+	ActGivenBack = 15
+)
+
+// gaveUpSQL says act a was tried, or its try taken back, to the last. It should
+// read as the partial index idx_station_acts_given_up does, which serves no bound
+// number.
+// PIN: TestCountGivenUp_ReadsItsIndex
+var gaveUpSQL = fmt.Sprintf(`(a.tries >= %d OR a.given_back >= %d)`, ActTries, ActGivenBack)
 
 // ErrActClosed is what CloseAct answers for an act no longer open at the row it
 // was run at: it was closed, or its row has moved.
@@ -244,20 +255,30 @@ type OpenAct struct {
 	Body      []byte
 }
 
-// NextAct takes station's lowest open act, in row order, to be run at now, and
+// NextAct takes the lowest of station's open acts that may run at now, and
 // counts the try, committed before any door runs: an act that stops Core is
-// tried ActTries times and no more. nil where there is none, or the lowest may
-// not run yet: its row is not here, no list has named it there, or it was tried
-// less than every ago. It holds the acts above it back meanwhile, so a station's
-// acts run in the order they were pressed. One statement.
+// tried ActTries times and no more. nil where none may. One may once its row is
+// here, a list has named it there, and its last try is every ago. It waits, too,
+// for each open act before it at its window (LogAct.Node) or on its bin, and for
+// the one it was pressed behind (LogAct.Behind), and for no other: an act Core
+// cannot do holds up its own window and bin, not the station. One that names no
+// window or no bin is on none of them. One statement.
 // PIN: TestNextAct_TheLowestOnlyOnceItMayRun
+// PIN: TestNextAct_WaitsForItsWindowItsBinAndTheOneItWasPressedBehind
 func NextAct(db *sql.DB, station string, now time.Time, every time.Duration) (*OpenAct, error) {
 	var a OpenAct
-	err := db.QueryRow(`UPDATE station_acts a SET tries = a.tries + 1, tried_at = $2
-		 WHERE a.station_uid = $1 AND a.closed_at IS NULL AND a.listed_at IS NOT NULL AND a.stored_at IS NOT NULL
-		   AND a.act = (SELECT l.act FROM station_acts l WHERE l.station_uid = $1 AND l.closed_at IS NULL
-		                 ORDER BY l.era, l.row_id LIMIT 1)
-		   AND (a.tried_at IS NULL OR a.tried_at NOT BETWEEN $3 AND $2)
+	err := db.QueryRow(`WITH waiting AS MATERIALIZED (
+		       SELECT o.act, o.era, o.row_id, o.bin_id, s.body->>'node' AS node, s.body->>'behind' AS behind,
+		              o.stored_at IS NOT NULL AND o.listed_at IS NOT NULL AND (o.tried_at IS NULL OR o.tried_at NOT BETWEEN $3 AND $2) AS may
+		         FROM station_acts o
+		         LEFT JOIN LATERAL (`+ByKeySQL("station_log", "o.station_uid", "o.era", "o.row_id")+`) s ON o.stored_at IS NOT NULL
+		        WHERE o.station_uid = $1 AND o.closed_at IS NULL)
+		UPDATE station_acts a SET tries = a.tries + 1, tried_at = $2
+		 WHERE a.station_uid = $1 AND a.act = (
+		       SELECT l.act FROM waiting l
+		        WHERE l.may AND NOT EXISTS (SELECT 1 FROM waiting e WHERE (e.era, e.row_id) < (l.era, l.row_id)
+		              AND (e.node = l.node AND l.node <> '' OR e.bin_id = l.bin_id AND l.bin_id <> 0 OR e.act = l.behind))
+		        ORDER BY l.era, l.row_id LIMIT 1)
 		RETURNING a.act, a.kind, a.era, a.row_id, a.tries,
 		       COALESCE((SELECT s.body::text FROM (`+ByKeySQL("station_log", "a.station_uid", "a.era", "a.row_id")+`) s), '')`,
 		station, now.UTC(), now.Add(-every).UTC()).Scan(&a.Act, &a.Kind, &a.Era, &a.Row, &a.Tries, &a.Body)
@@ -271,13 +292,16 @@ func NextAct(db *sql.DB, station string, now time.Time, every time.Duration) (*O
 }
 
 // GiveBackActTry takes back try tries of an open act: the connection failed it,
-// not the act. One statement.
-func GiveBackActTry(db *sql.DB, station, act string, tries int) error {
-	if _, err := db.Exec(`UPDATE station_acts SET tries = tries - 1
-		 WHERE station_uid = $1 AND act = $2 AND tries = $3 AND closed_at IS NULL`, station, act, tries); err != nil {
-		return fmt.Errorf("give station %s's act %s its try back: %w", station, act, err)
+// not the act. It returns how often the act's tries have been, 0 where that try is
+// not its last or it is closed. One statement.
+func GiveBackActTry(db *sql.DB, station, act string, tries int) (times int, err error) {
+	err = db.QueryRow(`UPDATE station_acts SET tries = tries - 1, given_back = given_back + 1
+		 WHERE station_uid = $1 AND act = $2 AND tries = $3 AND closed_at IS NULL RETURNING given_back`,
+		station, act, tries).Scan(&times)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("give station %s's act %s its try back: %w", station, act, err)
 	}
-	return nil
+	return times, nil
 }
 
 // CloseAct closes a with its answer (what the wire carries, less the bins' rows,
@@ -400,11 +424,11 @@ func SilentPresses(q querier) (map[string]int, error) {
 		SilentAfter.Seconds(), protocol.AskBinLoad)
 }
 
-// CountGivenUp is how many acts of each station Core gave up, tried ActTries
-// times, in the last d. One statement, on idx_station_acts_given_up.
+// CountGivenUp is how many acts of each station Core gave up (gaveUpSQL) in the
+// last d. One statement, on idx_station_acts_given_up.
 // PIN: TestCoreHealth_TheStripCountsThePressesGivenUp
 func CountGivenUp(q querier, d time.Duration) (map[string]int, error) {
-	return countByStation(q, "count the presses Core gave up", `SELECT station_uid, count(*) FROM station_acts
-		 WHERE tries >= 3 AND status >= $2 AND closed_at > now() - make_interval(secs => $1) GROUP BY station_uid`,
+	return countByStation(q, "count the presses Core gave up", `SELECT a.station_uid, count(*) FROM station_acts a
+		 WHERE `+gaveUpSQL+` AND a.status >= $2 AND a.closed_at > now() - make_interval(secs => $1) GROUP BY a.station_uid`,
 		d.Seconds(), protocol.AnswerFailed)
 }

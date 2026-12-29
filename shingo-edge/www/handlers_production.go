@@ -134,6 +134,7 @@ func curtainPointReleased(cache curtainTagCache, p domain.CurtainPoint) bool {
 // when the Edge has containment claims, reports known false, which the
 // station view says (domain.ContainmentKnown) and the Production page ignores.
 // PIN: TestContainmentStamp_ReadsTheHeldCopyOnly
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStationView) (known bool) {
 	claims, err := eng.StyleService().ListContainmentClaims()
 	if err != nil {
@@ -186,6 +187,7 @@ func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStat
 // destinationHas reports whether a containment destination is a node, or a group
 // with it among kids, its children: Core names those by the group and the child,
 // and a node may carry the child's own name.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func destinationHas(kids map[string][]string) func(dest, node string) bool {
 	return func(dest, node string) bool {
 		return dest == node || slices.ContainsFunc(kids[dest], func(k string) bool {
@@ -200,6 +202,7 @@ func destinationHas(kids map[string][]string) func(dest, node string) bool {
 // the containment feed and nothing else. No
 // copy held is not known (a Core without the feed never sends one): no chip,
 // and a tile under a group destination has no target.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func containmentFromCore(eng ServiceAccess, coverage map[string]map[string]string) (kids map[string][]string, flagged map[string]bool, holds map[int64]*time.Time, known bool) {
 	kids = make(map[string][]string, len(coverage))
 	flagged = make(map[string]bool)
@@ -224,6 +227,7 @@ func containmentFromCore(eng ServiceAccess, coverage map[string]map[string]strin
 // bin's payload is flagged renders the CONTAINED chip: its next FG-bound
 // delivery diverts automatically, and the operator sees that coming instead of
 // being surprised by a robot headed somewhere unexpected.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func markFlagged(flagged map[string]bool, rows []engine.ContainmentRow) {
 	for _, row := range rows {
 		if row.Active {
@@ -235,6 +239,7 @@ func markFlagged(flagged map[string]bool, rows []engine.ContainmentRow) {
 // containmentCoverage maps each containment destination and payload to the
 // outbound destination its producing claims name, leaving out a payload whose
 // claims disagree.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func containmentCoverage(claims []domain.NodeClaim) map[string]map[string]string {
 	// Per (destination, payload): a shared hold group is legitimate, and the
 	// bin's payload picks the outbound shown, as the release verb resolves

@@ -27,8 +27,9 @@ func crashLedger(kind string) func(h *relHarness) {
 }
 
 // crashThenRetry is the operator's release, crashed, then retried once the
-// Edge is back: if the first attempt's envelope went out, Core refuses it (a manifest sync it could not make) and
-// the leg is staged again; the trigger is gone (the restart); the operator
+// Edge is back: if the first attempt's envelope went out, Core refuses it (a
+// manifest sync it could not make) and the leg is staged again; the trigger is
+// gone (the restart); the operator
 // presses RELEASE again with the same quantities.
 func crashThenRetry(leg string, disp ReleaseDisposition) func(h *relHarness) error {
 	return func(h *relHarness) error {
@@ -49,9 +50,10 @@ func TestReleaseLedgerPins(t *testing.T) {
 	S, D := protocol.StatusStaged, protocol.StatusDispatched
 	runRelCells(t, []relCell{
 		// PULL PARTS 5: the pile gains 5 once, and the log carries one capture
-		// of 5, however the first attempt died.
+		// of 5, however the first attempt died. That release is remembered, so
+		// the second press is answered with it and sends it.
 		{name: "ledger/capture crashes before its record, then the release is retried",
-			want: "ok | evac=in_transit supply=dispatched | rel=evac | ingest=0 capred=-5 | pile=5",
+			want: "hold:pressed | evac=in_transit supply=dispatched | rel=evac | ingest=0 capred=-5 | pile=5",
 			build: func(h *relHarness) {
 				pairAt(twoRobotConsume, "evac", S, "supply", D)(h)
 				crashLedger("capture")(h)

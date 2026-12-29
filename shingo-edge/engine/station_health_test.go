@@ -299,7 +299,7 @@ func (p *polledStation) out(plcName, tag string) {
 	p.t.Helper()
 	p.eng.plcMgr.SetTagValueForTest(plcName, tag, "unread")
 	p.eng.plcMgr.PollPassForTest()
-	if _, _, bad := p.eng.stationHealth.unreadable(plcName, tag); !bad {
+	if _, bad := p.eng.stationHealth.dead(plcName, tag); !bad {
 		p.t.Fatalf("%s/%s reads after a value that is no number", plcName, tag)
 	}
 }

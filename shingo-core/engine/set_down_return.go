@@ -238,7 +238,12 @@ func (e *Engine) issueSetDownReturn(carrier *orders.Order, binID int64) (*orders
 		Cart:        bin.ID,
 		Recovers:    &recovers,
 	}
-	if held, _ := dispatch.OneCarrierAt(e.db, dest); held {
+	held, err := dispatch.OneCarrierAt(e.db, dest)
+	if err != nil {
+		e.logFn("engine: set-down return: where bin %d of order %d goes: %v (asked again at the next sweep)", binID, carrier.ID, err)
+		return nil, nil, ""
+	}
+	if held {
 		need.Window = dest
 	}
 	order, _, err := e.dispatcher.IssueOrder(need, p)

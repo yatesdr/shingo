@@ -238,22 +238,17 @@ func (e *Engine) startFulfillment(resolver dispatch.NodeResolver) {
 	e.dispatcher.SetAcquirer(e.fulfillment)
 	if e.msgClient != nil {
 		e.fulfillment.HoldWhile(e.msgClient.CatchingUp)
-		e.msgClient.CaughtUp = e.caughtUp
+		e.msgClient.OnCaughtUp(e.caughtUp)
 	}
 }
 
-// caughtUp wakes, in order, what the catch-up held (messaging.Client.CaughtUp):
-// the pass, the home's clears that chose no arm, and the presses the stations'
-// logs brought (SetActsCaughtUpFunc), which run on goroutines of their own. It
-// runs on the one inbound reader, so what takes the scan lock is handed to the
-// after-queue.
+// caughtUp wakes what the catch-up held, once the presses that waited have been
+// tried (messaging.Client.OnCaughtUp): the pass, and the home's clears that chose
+// no arm.
 // PIN: TestCatchingUp_ACancelBehindItsRequestSendsNoRobot
 func (e *Engine) caughtUp() {
 	e.fulfillment.Trigger()
 	e.after.later(func() { e.dispatcher.RerunClears() })
-	if fn := e.actsCaughtUp.Load(); fn != nil {
-		(*fn)()
-	}
 }
 
 // startDispatch builds the dispatcher, with the synthetic node resolver, and the

@@ -159,7 +159,7 @@ func (e *Engine) LoadBin(nodeID int64, seen ordermgr.SeenBin, payloadCode string
 		return err
 	}
 	// Behind a CLEAR that waits in the log it carries none, a partial of the part too.
-	row = e.asks.emptied(row)
+	row, _ = e.asks.emptied(row)
 	if row.PayloadCode != "" && seen.ID == row.BinID && seen.Epoch == row.Epoch {
 		return e.loadOntoLabelledCarrier(node, claim, row, payloadCode, uopCount, manifest)
 	}

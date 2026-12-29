@@ -216,8 +216,6 @@ for this: the Edge has the counter.
   `orders.created_at` is never read: it is SQLite's wall clock.
 - **It stands down**, with no limit, while a changeover is open, and while the counter has not read since this Edge
   started or has failed since (`stationHealthTracker.readSinceBoot`): a silence it cannot hear is not a stopped line.
-  The station's rebuild of its database file (`store.VacuumIfFragmented`, at the six-hour retention tick) asks the
-  same of every line (`Engine.LinesStopped`) and waits for a tick when none is running.
 - **What it sends back** is a parked group, a lone order or a whole swap pair, every live leg staged at a station
   wait this Edge authored (`parkedLeg`): never an order no robot has reached, one moving, one Core released, or a leg
   Core made. Cancelling a leg makes Core cancel its partner, so a pair goes back only whole.

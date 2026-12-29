@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/liveness"
 	"shingo/protocol/testutil"
 
 	"shingocore/asks"
@@ -52,19 +54,30 @@ func newRunner(t *testing.T, db *store.DB, doors map[string]Door) *Runner {
 
 func newStation(t *testing.T, uid string, doors map[string]Door) *station {
 	t.Helper()
-	db := testdb.OpenShared(t, testdb.FileKey(t))
+	return newStationOn(t, testdb.OpenShared(t, testdb.FileKey(t)), uid, doors)
+}
+
+// newStationOn is newStation at a Core whose database is db.
+func newStationOn(t *testing.T, db *store.DB, uid string, doors map[string]Door) *station {
+	t.Helper()
 	s := &station{t: t, db: db, uid: uid, r: newRunner(t, db, doors)}
 	_, err := db.Exec(`INSERT INTO station_log_applied (station_uid, era, applied_id) VALUES ($1, 1, 0)`, uid)
 	testutil.MustNoErr(t, err, "the station at era 1")
 	return s
 }
 
-// press writes act, of kind, behind another ("" for none), and brings it to Core
-// on a page of its own; Core takes no list yet.
+// press writes act, of kind, behind another ("" for none), at window N-1 and on
+// no bin, and brings it to Core on a page of its own; Core takes no list yet.
 func (s *station) press(act, kind, behind string) {
 	s.t.Helper()
+	s.pressAt(act, kind, "N-1", 0, behind)
+}
+
+// pressAt is press at window node ("" for a request that names none) and on bin.
+func (s *station) pressAt(act, kind, node string, bin int64, behind string) {
+	s.t.Helper()
 	s.row++
-	body, err := json.Marshal(protocol.LogAct{Act: act, Kind: kind, Node: "N-1", Seat: 11, Behind: behind, Ask: json.RawMessage(`{}`)})
+	body, err := json.Marshal(protocol.LogAct{Act: act, Kind: kind, Node: node, Seat: 11, Bin: bin, Behind: behind, Ask: json.RawMessage(`{}`)})
 	testutil.MustNoErr(s.t, err, "the act")
 	row, err := json.Marshal(protocol.LogRow{ID: s.row, Kind: protocol.LogKindAct, Body: body})
 	testutil.MustNoErr(s.t, err, "its row")
@@ -72,7 +85,7 @@ func (s *station) press(act, kind, behind string) {
 	if err != nil || res.Outcome != stationlog.Stored || len(res.Aside) != 0 {
 		s.t.Fatalf("the page of %s: %+v, %v", act, res, err)
 	}
-	s.waits = append(s.waits, protocol.LogActWait{Act: act, Kind: kind, Era: 1, Row: s.row})
+	s.waits = append(s.waits, protocol.LogActWait{Act: act, Kind: kind, Era: 1, Row: s.row, Bin: bin})
 }
 
 // take has Core take the station's list as it stands, a heartbeat's (beat) or a
@@ -88,6 +101,23 @@ func (s *station) list() {
 	s.r.running.Wait()
 }
 
+// caughtUp is the end of Core's reading, and waits for every press to have had its
+// try.
+func (s *station) caughtUp() {
+	tried := make(chan struct{})
+	s.r.CaughtUp(func() { close(tried) })
+	<-tried
+}
+
+// hears has the station take each answer Core has sent: its next list names the
+// acts that wait yet.
+func (s *station) hears() {
+	s.t.Helper()
+	for _, a := range s.answers() {
+		s.waits = slices.DeleteFunc(s.waits, func(w protocol.LogActWait) bool { return w.Act == a.Act.Act })
+	}
+}
+
 // aMinuteOn moves the station's last tries and its closed acts a minute back.
 func (s *station) aMinuteOn() {
 	s.t.Helper()
@@ -96,12 +126,14 @@ func (s *station) aMinuteOn() {
 	testutil.MustNoErr(s.t, err, "a minute on")
 }
 
-// acts is each act of the station: "uuid open, try n" or "uuid status, try n".
+// acts is each act of the station: "uuid open, try n" or "uuid status, try n",
+// with how often a try of it was given back where one was.
 func (s *station) acts() string {
 	s.t.Helper()
 	var out string
 	testutil.MustNoErr(s.t, s.db.QueryRow(`SELECT COALESCE(string_agg(act || CASE WHEN closed_at IS NULL THEN ' open' ELSE ' ' ||
-		COALESCE(status::text, 'unrun') END || ', try ' || tries, '; ' ORDER BY era, row_id), '')
+		COALESCE(status::text, 'unrun') END || ', try ' || tries ||
+		CASE WHEN given_back = 0 THEN '' ELSE ', given back ' || given_back END, '; ' ORDER BY era, row_id), '')
 		FROM station_acts WHERE station_uid = $1`, s.uid).Scan(&out), "the acts")
 	return out
 }
@@ -178,11 +210,12 @@ func answers(res asks.Result) Door { return func(Act, Close) asks.Result { retur
 // refused one are closed and answered at the first list, and the second runs at
 // once. One Core could not do, one its door panics on, and one its door says it
 // took and did not close, are tried three times, the second press waiting, then
-// answered as could not. A try the connection failed counts as none.
+// answered as could not. A try the connection failed is given back.
 func TestRunner_WhatEachAnswerLeavesOfAnAct(t *testing.T) {
 	t.Parallel()
 	refused := asks.Result{Status: protocol.AnswerRefused, Sentence: "another bin stands there", Rows: []protocol.NodeBinsRow{{Node: "N-9"}}}
 	const waits, second = "a-1 open, try %d; a-2 open, try 0", "a-2 200"
+	back := func(n int) string { return fmt.Sprintf("a-1 open, try 0, given back %d; a-2 open, try 0", n) }
 	for name, c := range map[string]struct {
 		first Door
 		// acts and said are what is so after each list, a minute apart.
@@ -202,7 +235,7 @@ func TestRunner_WhatEachAnswerLeavesOfAnAct(t *testing.T) {
 			[4]string{fmt.Sprintf(waits, 1), fmt.Sprintf(waits, 2), "a-1 500, try 3; a-2 200, try 1"},
 			[4][]string{{}, {}, {"a-1 500: Core could not do this. Press again.", second}}},
 		"the connection lost": {answers(asks.CouldNot("load the bin", fmt.Errorf("begin: %w", sql.ErrConnDone))),
-			[4]string{fmt.Sprintf(waits, 0), fmt.Sprintf(waits, 0), fmt.Sprintf(waits, 0), fmt.Sprintf(waits, 0)}, [4][]string{}},
+			[4]string{back(1), back(2), back(3), back(4)}, [4][]string{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -234,6 +267,110 @@ func TestRunner_WhatEachAnswerLeavesOfAnAct(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRunner_APressCoreCannotDoHoldsItsOwnWindowAndBinAlone: a CLEAR at window 1
+// fails each time it is tried. Behind it there are a LOAD and a request that
+// names no bin, its bin has a COUNT at another node, and a request for the whole
+// loader was pressed behind it. Window 2's LOAD and request, and a request for
+// the whole loader behind nothing, were pressed last, and are done at the first
+// list. The rest wait. The CLEAR ends as could not, at the 15th try where the
+// connection fails it, and at the third where its door panics or no try can be
+// given back; what waited is done then, the LOAD told why the CLEAR was not. A
+// Core that starts again in between has the count of tries.
+func TestRunner_APressCoreCannotDoHoldsItsOwnWindowAndBinAlone(t *testing.T) {
+	t.Parallel()
+	lost := answers(asks.CouldNot("clear the bin", fmt.Errorf("begin: %w", sql.ErrConnDone)))
+	const could, unsure = "Core could not clear the bin. Press again.", "Core could not finish this. Press again."
+	for name, c := range map[string]struct {
+		clear Door
+		fault string // what the database refuses
+		ends  int    // the list that ends it
+		why   string
+	}{
+		"the connection fails it":       {lost, "", 15, could},
+		"its door panics":               {func(Act, Close) asks.Result { panic("no bin") }, "", 3, unsure},
+		"no give-back of it is written": {lost, "NEW.tries < OLD.tries", 3, could},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			if c.fault != "" {
+				for _, q := range []string{
+					`CREATE FUNCTION no_give_back() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'not written'; END $$`,
+					`CREATE TRIGGER no_give_back BEFORE UPDATE ON station_acts FOR EACH ROW WHEN (` + c.fault + `) EXECUTE FUNCTION no_give_back()`,
+				} {
+					_, err := db.Exec(q)
+					testutil.MustNoErr(t, err, q)
+				}
+			}
+			told := ""
+			ok := takes(func() *store.DB { return db }, nil)
+			doors := map[string]Door{protocol.AskBinClear: c.clear, protocol.AskBinCount: ok, protocol.AskLoaderRetrieve: ok,
+				protocol.AskBinLoad: func(a Act, close Close) asks.Result {
+					if a.Before != nil {
+						told = a.Before.Why
+					}
+					return ok(a, close)
+				}}
+			s := newStationOn(t, db, "edge-lines", doors)
+			s.pressAt("w1-clear", protocol.AskBinClear, "W-1", 101, "")
+			s.pressAt("w1-load", protocol.AskBinLoad, "W-1", 101, "w1-clear")
+			s.pressAt("w1-request", protocol.AskLoaderRetrieve, "W-1", 0, "")
+			s.pressAt("count", protocol.AskBinCount, "ELSEWHERE", 101, "")
+			s.pressAt("behind-w1", protocol.AskLoaderRetrieve, "", 0, "w1-clear")
+			s.pressAt("w2-load", protocol.AskBinLoad, "W-2", 202, "")
+			s.pressAt("w2-request", protocol.AskLoaderRetrieve, "W-2", 0, "")
+			s.pressAt("loader", protocol.AskLoaderRetrieve, "", 0, "")
+			first := []string{"w2-load 200", "w2-request 200", "loader 200"}
+			for i := 1; i < c.ends; i++ {
+				s.list()
+				if got := s.said(); !reflect.DeepEqual(got, first) {
+					t.Fatalf("list %d: Core has said %q, want %q: %s", i, got, first, s.acts())
+				}
+				s.hears()
+				s.aMinuteOn()
+				if i == c.ends/2 {
+					s.r = newRunner(t, db, doors)
+				}
+			}
+			s.list()
+			want := append(first, "w1-clear 500: "+c.why, "w1-load 200", "w1-request 200", "count 200", "behind-w1 200")
+			if got := s.said(); !reflect.DeepEqual(got, want) || told != c.why {
+				t.Errorf("list %d: Core has said %q, and why to the LOAD %q, want %q and %q: %s", c.ends, got, told, want, c.why, s.acts())
+			}
+		})
+	}
+}
+
+// TestRunner_CoresDatabaseAway: Core's database goes away in the middle of a
+// press's door, with a press behind it and one at another window. While it is
+// away the station's lists have nothing run, counted or closed, and once it is
+// back the next list has all three done, and answered once.
+func TestRunner_CoresDatabaseAway(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	ok := takes(func() *store.DB { return db }, nil)
+	var back func()
+	s := newStationOn(t, db, "edge-away", map[string]Door{protocol.AskBinPush: ok,
+		protocol.AskBinLoad: func(a Act, close Close) asks.Result {
+			if back == nil {
+				back = testdb.Outage(t, cfg)
+			}
+			return ok(a, close)
+		}})
+	s.pressAt("w1-load", protocol.AskBinLoad, "W-1", 101, "")
+	s.pressAt("w1-push", protocol.AskBinPush, "W-1", 101, "w1-load")
+	s.pressAt("w2-push", protocol.AskBinPush, "W-2", 202, "")
+	for range 5 {
+		s.list()
+		s.caughtUp()
+	}
+	back()
+	s.want("the database is back", "w1-load open, try 1; w1-push open, try 0; w2-push open, try 0")
+	s.aMinuteOn()
+	s.list()
+	s.want("the next list", "w1-load 200, try 2; w1-push 200, try 1; w2-push 200, try 1", "w1-load 200", "w1-push 200", "w2-push 200")
 }
 
 // TestRunner_AnActOfAKindNoDoorTakes: it is refused at once and by name, as an
@@ -461,7 +598,8 @@ func TestRunner_AnActThatStopsCoreIsTriedThreeTimes(t *testing.T) {
 
 // TestRunner_ADoorThatHangsHoldsItsStationsActsAlone: one station's door hangs.
 // Its later press waits, and so does nobody else: another station's press is
-// done and answered, and both stations' lists are taken meanwhile.
+// done and answered, and both stations' lists are taken meanwhile. The freeze watch says that a press runs long once it has run its
+// limit, and no more once the door came back.
 func TestRunner_ADoorThatHangsHoldsItsStationsActsAlone(t *testing.T) {
 	t.Parallel()
 	var a *station
@@ -477,6 +615,9 @@ func TestRunner_ADoorThatHangsHoldsItsStationsActsAlone(t *testing.T) {
 		}})
 	b := newStation(t, "edge-hang-b", nil)
 	b.r = a.r
+	watch := liveness.New(t.Logf)
+	a.r.Watch(watch)
+	began := time.Now()
 	a.press("a-1", protocol.AskBinLoad, "")
 	a.take(false)
 	<-in
@@ -487,8 +628,17 @@ func TestRunner_ADoorThatHangsHoldsItsStationsActsAlone(t *testing.T) {
 	testutil.Eventually(t, 10*time.Second, func() bool { return b.acts() == "b-1 200, try 1" })
 	b.want("while the other station's door hangs", "b-1 200, try 1", "b-1 200")
 	a.want("its own door hangs", "a-1 open, try 1; a-2 open, try 0")
+	if got := watch.Frozen(); len(got) != 0 {
+		t.Errorf("a door that has run for %s: the watch says %q, want nothing", time.Since(began), liveness.Sentences(got))
+	}
+	if got, ran := a.r.runningLong(time.Now().Add(liveness.Limit)), time.Since(began)+liveness.Limit; got < liveness.Limit || got > ran {
+		t.Errorf("at the limit the press has run for %s, want from %s to %s", got, liveness.Limit, ran)
+	}
 	close(out)
 	a.r.running.Wait()
+	if got := a.r.runningLong(time.Now().Add(time.Hour)); got != 0 {
+		t.Errorf("with no door running a press has run for %s, want none", got)
+	}
 	a.want("the door came back", "a-1 200, try 1; a-2 200, try 1", "a-1 200", "a-2 200")
 }
 
@@ -521,30 +671,39 @@ func TestRunner_StopWaitsForTheActInHandAndStartsNoMore(t *testing.T) {
 	s.want("a list after the stop", "a-1 200, try 1; a-2 open, try 0", "a-1 200")
 }
 
-// TestRunner_WaitsWhileCoreCatchesUp: a press comes while Core still reads what
-// waited for it. It is not run; the end of the wait runs it, with no list more.
-// A wait that ends with no word (its limit) is over at the station's next list.
+// TestRunner_WaitsWhileCoreCatchesUp: presses at two windows come while Core still
+// reads what waited for it. None is run; the end of the reading runs both, with no
+// list more, and says so only once each has had its try, the one Core could not do
+// as well.
 func TestRunner_WaitsWhileCoreCatchesUp(t *testing.T) {
 	t.Parallel()
-	for _, told := range []bool{true, false} {
-		t.Run(fmt.Sprintf("told %v", told), func(t *testing.T) {
-			t.Parallel()
-			var s *station
-			s = newStation(t, fmt.Sprintf("edge-catch-up-%v", told), map[string]Door{
-				protocol.AskBinLoad: takes(func() *store.DB { return s.db }, nil)})
-			catching := true
-			s.r.HoldWhile(func() bool { return catching })
-			s.press("a-1", protocol.AskBinLoad, "")
-			s.list()
-			s.want("while Core catches up", "a-1 open, try 0")
-			catching = false
-			if told {
-				s.r.CaughtUp()
-				s.r.running.Wait()
-			} else {
-				s.list()
-			}
-			s.want("once it has", "a-1 200, try 1", "a-1 200")
-		})
+	var s *station
+	in, out := make(chan struct{}), make(chan struct{})
+	ok := takes(func() *store.DB { return s.db }, nil)
+	s = newStation(t, "edge-catch-up", map[string]Door{
+		protocol.AskBinPush: func(Act, Close) asks.Result { return asks.CouldNot("push", errors.New("no")) },
+		protocol.AskBinLoad: func(a Act, done Close) asks.Result {
+			close(in)
+			<-out
+			return ok(a, done)
+		}})
+	reading := true
+	s.r.HoldWhile(func() bool { return reading })
+	s.pressAt("w1-push", protocol.AskBinPush, "W-1", 101, "")
+	s.pressAt("w2-load", protocol.AskBinLoad, "W-2", 202, "")
+	s.list()
+	s.want("while Core reads", "w1-push open, try 0; w2-load open, try 0")
+
+	reading = false
+	tried := make(chan struct{})
+	go func() { defer close(tried); s.caughtUp() }()
+	<-in
+	select {
+	case <-tried:
+		t.Error("the presses are called tried while one is at its door")
+	case <-time.After(50 * time.Millisecond):
 	}
+	close(out)
+	<-tried
+	s.want("once it has read", "w1-push open, try 1; w2-load 200, try 1", "w2-load 200")
 }

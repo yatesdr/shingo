@@ -1756,10 +1756,11 @@ CREATE TABLE public.station_acts (
     status integer,
     sentence text DEFAULT ''::text NOT NULL,
     answer jsonb,
-    epoch bigint
+    epoch bigint,
+    given_back integer DEFAULT 0 NOT NULL
 );
 
-COMMENT ON TABLE public.station_acts IS 'Each act of a station''s log (v221): a person''s LOAD, CLEAR, PUSH, count, hold taken off, home''s clear or request, one row an act by its uuid, with the log row it is at (era, row_id) and the bin it names (0 for none). The request itself is the log row''s body. Core runs an act once it is stored and listed, in row order, and closes it once.';
+COMMENT ON TABLE public.station_acts IS 'Each act of a station''s log (v221): a person''s LOAD, CLEAR, PUSH, count, hold taken off, home''s clear or request, one row an act by its uuid, with the log row it is at (era, row_id) and the bin it names (0 for none). The request itself is the log row''s body. Core runs an act once it is stored and listed and no act before it that it waits for is open, and closes it once.';
 
 COMMENT ON COLUMN public.station_acts.listed_at IS 'When the station named the act as waiting for its answer; NULL where a page has opened it at this row and no list since has named it. Core runs no act the station does not name.';
 
@@ -1770,6 +1771,8 @@ COMMENT ON COLUMN public.station_acts.status IS 'What the act was closed with, a
 COMMENT ON COLUMN public.station_acts.answer IS 'What the answer carried beside its status and sentence: the ask''s response body and the number told to the seat. The bins'' rows of a refusal are read when it is sent.';
 
 COMMENT ON COLUMN public.station_acts.epoch IS 'The load (bins.delta_epoch) the act''s bin was on when Core closed it as one it could not do; NULL else. A bin''s trip out waits while a LOAD Core could not do holds it on that load.';
+
+COMMENT ON COLUMN public.station_acts.given_back IS 'How often a try the connection failed was taken back off tries: the connection failed it, not the act. The act is given up at the fifteenth.';
 
 CREATE TABLE public.station_log (
     station_uid text NOT NULL,
@@ -1845,10 +1848,13 @@ CREATE TABLE public.station_log_exceptions (
     kind text NOT NULL,
     raw bytea NOT NULL,
     reason text NOT NULL,
-    set_aside_at timestamp with time zone DEFAULT now() NOT NULL
+    set_aside_at timestamp with time zone DEFAULT now() NOT NULL,
+    rows integer DEFAULT 1 NOT NULL
 );
 
-COMMENT ON TABLE public.station_log_exceptions IS 'The rows of a station''s log Core set aside (v200): a row it could not store in station_log, and one it stored and could not read, judge or count, whose effect is left out. One per row, keyed by its station, era and place in the page, with the kind it named ('''' when unreadable), the bytes received (raw) and the reason. The page''s other rows apply, and its applied row counts these.';
+COMMENT ON TABLE public.station_log_exceptions IS 'The rows of a station''s log Core set aside (v200): a row it could not store in station_log, and one it stored and could not read, judge or count, whose effect is left out. One per row, or for a run of rows that never came (rows), keyed by its station, era and place in the log, with the kind it named ('''' when unreadable), the bytes received (raw) and the reason. The page''s other rows apply, and its applied row counts these.';
+
+COMMENT ON COLUMN public.station_log_exceptions.rows IS 'How many rows of the log the record stands for, from id on: 1, or a run of rows the station no longer held and Core never had.';
 
 CREATE TABLE public.station_log_first_since_close (
     station_uid text NOT NULL,
@@ -2892,7 +2898,7 @@ CREATE INDEX idx_sourceability_events_payload_time ON public.sourceability_event
 
 CREATE INDEX idx_station_acts_bin ON public.station_acts USING btree (bin_id) WHERE (bin_id <> 0);
 
-CREATE INDEX idx_station_acts_given_up ON public.station_acts USING btree (closed_at) WHERE (tries >= 3);
+CREATE INDEX idx_station_acts_given_up ON public.station_acts USING btree (closed_at) WHERE ((tries >= 3) OR (given_back >= 15));
 
 CREATE INDEX idx_station_acts_open ON public.station_acts USING btree (station_uid, era, row_id) WHERE (closed_at IS NULL);
 

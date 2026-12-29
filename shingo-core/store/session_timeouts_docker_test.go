@@ -21,7 +21,7 @@ import (
 // path. The Edge once ran for months with SQLite pragmas its driver ignored
 // while every DSN-string test passed.
 
-// TestSessionTimeouts_AreHonouredByPostgres reads the two timeouts back out of
+// TestSessionTimeouts_AreHonouredByPostgres reads the timeouts back out of
 // a real server. current_setting is what the backend will actually enforce.
 func TestSessionTimeouts_AreHonouredByPostgres(t *testing.T) {
 	t.Parallel()
@@ -30,6 +30,7 @@ func TestSessionTimeouts_AreHonouredByPostgres(t *testing.T) {
 	for _, tc := range []struct{ setting, want string }{
 		{"lock_timeout", "3s"},
 		{"statement_timeout", "30s"},
+		{"idle_in_transaction_session_timeout", "10s"},
 	} {
 		var got string
 		if err := db.QueryRow(`SELECT current_setting($1)`, tc.setting).Scan(&got); err != nil {

@@ -83,9 +83,9 @@ const (
 	// hand writes the ask and the dispatch's tell (one INSERT outbox) in its
 	// transaction, and the fleet's yes writes `dispatched`, its history and its
 	// tell in a transaction of its own. The lane questions ask LaneOf of the nodes
-	// the pass holds, and the destination's settle reads its node once
+	// the pass holds, and the destination's node is read once, by its settle
 	// (dispatch.settleDropoff).
-	parkedPass = 48
+	parkedPass = 47
 	// cancelReturnDoor is the cancel-return's store of a window's cancelled push into
 	// K, Z45 short: the position's loader, the door's one read, Z45's three.
 	cancelReturnDoor = 5

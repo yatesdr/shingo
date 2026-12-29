@@ -2,6 +2,7 @@ package stationlog
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -26,12 +27,14 @@ func (a *Answer) OK() bool { return a != nil && a.Status == protocol.AnswerOK }
 
 // Act is one act as the log holds it: its row's key, what was pressed, and what
 // it was answered, nil while it waits. After is its seat as it stood, nil for a
-// press at none.
+// press at none. Unread is why the row, or its answer's, is not all here, nil for one
+// that read whole: each field that read has its value.
 type Act struct {
 	Ref Ref `json:"-"`
 	protocol.LogAct
 	After  *Seat   `json:"after"`
 	Answer *Answer `json:"-"`
+	Unread error   `json:"-"`
 }
 
 // AppendAct writes act's row about its seat, as AppendSeat does, and answers the
@@ -70,10 +73,11 @@ func waits(d string) string {
 	return `(` + d + `.kind = 'act' AND NOT EXISTS (SELECT 1 FROM station_log a WHERE ` + answerOf(d) + `))`
 }
 
-// ReadActs is every act the log holds with its answer, in key order. One
-// statement, on the acts' index: it is sorted here, for an ORDER BY on the key
-// would have SQLite read the whole log.
-// PIN: TestReadActs_EveryActWithItsAnswer
+// ReadActs is every act the log holds with its answer, in key order. A row whose body
+// is JSON of another shape than an act's is one as far as it reads (Act.Unread); none
+// is no JSON, for the index refuses it. One statement, on the acts' index: it is sorted
+// here, for an ORDER BY on the key would have SQLite read the whole log.
+// PIN: TestReadActs_EveryActWithItsAnswer, TestReadActs_ARowThatDoesNotReadIsReadAsFarAsItGoes
 func ReadActs(ex DBTX) ([]Act, error) {
 	rows, err := ex.Query(`SELECT d.era, d.id, d.body, a.body, COALESCE(a.era, 0), COALESCE(a.id, 0) FROM station_log d
 		LEFT JOIN station_log a ON ` + answerOf("d") + `
@@ -90,13 +94,10 @@ func ReadActs(ex DBTX) ([]Act, error) {
 		if err := rows.Scan(&a.Ref.Era, &a.Ref.ID, &body, &answer, &at.Era, &at.ID); err != nil {
 			return nil, fmt.Errorf("station log: read an act: %w", err)
 		}
-		err := json.Unmarshal(body, &a)
-		if err == nil && answer != nil {
+		a.Unread = json.Unmarshal(body, &a)
+		if answer != nil {
 			a.Answer = &Answer{Ref: at}
-			err = json.Unmarshal(answer, a.Answer)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("station log: read the act of row %d/%d: %w", a.Ref.Era, a.Ref.ID, err)
+			a.Unread = errors.Join(a.Unread, json.Unmarshal(answer, a.Answer))
 		}
 		out = append(out, a)
 	}

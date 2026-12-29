@@ -24,18 +24,21 @@ import (
 	"shingoedge/store/catalog"
 	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
+	"shingoedge/uop"
 )
 
 // acts_test.go: a press that is a row of the station's log: read back at boot,
 // named to Core while it waits, and ended by its answer's row.
 
 // actAt is an act of kind at the seat of process node id, pressed min minutes past
-// ten, as a row of the log: its uuid, and its row.
+// ten, as a row of the log: its uuid, and its row. It names the node its ask does.
 func actAt(t *testing.T, db *store.DB, id int64, uuid, kind string, bin int64, ask any, min int) stationlog.Ref {
 	t.Helper()
 	raw, err := json.Marshal(ask)
 	testutil.MustNoErr(t, err, "the ask")
-	ref, err := stationlog.AppendSeat(db.DB, stationlog.KindAct, id, protocol.LogAct{Act: uuid, Kind: kind, Seat: id, Bin: bin,
+	p, err := pressOf(kind, raw, time.Time{})
+	testutil.MustNoErr(t, err, "the press")
+	ref, err := stationlog.AppendSeat(db.DB, stationlog.KindAct, id, protocol.LogAct{Act: uuid, Kind: kind, Node: p.NodeName, Seat: id, Bin: bin,
 		At: stationlog.Stamp(pressedAtTen(min)), Ask: raw})
 	testutil.MustNoErr(t, err, "the act's row")
 	return ref
@@ -65,9 +68,12 @@ func answersIn(t *testing.T, db *store.DB) (out []string) {
 }
 
 // shipsItsLog has eng hold a shipper of its log that sends nowhere, and its book of
-// the presses in it, as a station that has started does.
+// the presses in it as it is now, as a station that has started does.
 func shipsItsLog(eng *Engine) {
 	eng.SetStationLogShipper(logship.New(eng.db.DB, func([]byte) error { return nil }, "edge.a"))
+	eng.asks.mu.Lock()
+	eng.asks.read = false // a fixture's ack may have had it read before the rows were there
+	eng.asks.mu.Unlock()
 	adoptActs(eng)
 }
 
@@ -216,12 +222,6 @@ func TestActs_WhichCoreGetsThePressAsARow(t *testing.T) {
 			shipsItsLog(again)
 			return again
 		}, 1, 0},
-		{"silent since a restart, and took none", func(eng *Engine, _ int64) *Engine {
-			eng.OnCoreAck(coreSaidAck(protocol.AskKinds()))
-			again := silentAfterARestart(t, eng)
-			shipsItsLog(again)
-			return again
-		}, 0, 1},
 		{"silent since a restart, and took a LOAD alone", func(eng *Engine, _ int64) *Engine {
 			ack := coreSaidAck(protocol.AskKinds())
 			ack.Acts = []string{protocol.AskBinLoad}
@@ -401,8 +401,8 @@ func loadedWindow(t *testing.T, window string, count int) (*Engine, int64) {
 // and presses LOAD before Core has done the CLEAR. From the CLEAR on the screen
 // draws the bin empty, so it offers the LOAD, which goes as the LOAD of an empty bin
 // and names the CLEAR, whatever stood in the bin before and also after a restart.
-// Once the LOAD waits too, or Core has refused the CLEAR, the bin is drawn as Core
-// has it.
+// Once the LOAD waits too the bin is drawn with what that puts in it, and once Core has
+// refused the CLEAR as Core has it.
 func TestActs_ALoadBehindAClearIsSent(t *testing.T) {
 	t.Parallel()
 	const window = "ACTS-REFILL"
@@ -423,13 +423,18 @@ func TestActs_ALoadBehindAClearIsSent(t *testing.T) {
 			t.Parallel()
 			eng, id := loadedWindow(t, window, c.count)
 			takesActs(eng, actKinds...)
-			drawnAs := func(when, part string) {
+			testutil.MustNoErr(t, eng.db.UpsertPayloadCatalog(&catalog.CatalogEntry{ID: 9101, Name: "PART-W", Code: "PART-W", UOPCapacity: 100}), "the part's pack")
+			drawnAs := func(when string, count int) {
 				t.Helper()
-				if row := eng.LocalNodeBins().Rows[window]; row.PayloadCode != part || row.Stocked != (part != "") || row.Partial != (part != "" && c.count < 100) || row.BinID != 77 {
-					t.Errorf("%s the screen draws %+v, want bin 77 with %q in it", when, row, part)
+				part := ""
+				if count > 0 {
+					part = "PART-W"
+				}
+				if row := eng.LocalNodeBins().Rows[window]; row.PayloadCode != part || row.Stocked != (part != "") || row.Partial != (part != "" && count < 100) || row.BinID != 77 {
+					t.Errorf("%s the screen draws %+v, want bin 77 with %d of %q in it", when, row, count, part)
 				}
 			}
-			drawnAs("before any press", "PART-W")
+			drawnAs("before any press", c.count)
 			waits := func(what string, err error) {
 				t.Helper()
 				if !errors.Is(err, ErrAskPending) {
@@ -437,10 +442,10 @@ func TestActs_ALoadBehindAClearIsSent(t *testing.T) {
 				}
 			}
 			waits("CLEAR", eng.ClearBin(id, drawn(eng, id), "", c.unload, nil))
-			drawnAs("behind the CLEAR", "")
+			drawnAs("behind the CLEAR", 0)
 			for _, other := range []protocol.NodeBinsRow{{BinID: 88, Epoch: 5}, {BinID: 77, Epoch: 6}} {
 				other.Node, other.PayloadCode = window, "PART-W"
-				if row := eng.asks.emptied(other); row.PayloadCode != "PART-W" {
+				if row, _ := eng.asks.asPressed(other); row.PayloadCode != "PART-W" {
 					t.Errorf("bin %d at its load %d is drawn empty, want it as Core has it: the CLEAR was of another", other.BinID, other.Epoch)
 				}
 			}
@@ -450,7 +455,7 @@ func TestActs_ALoadBehindAClearIsSent(t *testing.T) {
 			if c.restart {
 				eng = silentAfterARestart(t, eng)
 				shipsItsLog(eng)
-				drawnAs("after a restart", "")
+				drawnAs("after a restart", 0)
 			}
 
 			waits("LOAD", eng.LoadBin(id, drawn(eng, id), "PART-W", declaredUOP(60), scManifest))
@@ -462,7 +467,7 @@ func TestActs_ALoadBehindAClearIsSent(t *testing.T) {
 			if load.Kind != protocol.AskBinLoad || req.Expect != protocol.LoadExpectBare || load.Behind != last.Act {
 				t.Errorf("it is a %s of a bin that is %q behind %q, want the LOAD of a bare one behind %q", load.Kind, req.Expect, load.Behind, last.Act)
 			}
-			drawnAs("with the LOAD behind it", "PART-W")
+			drawnAs("with the LOAD behind it", 60)
 		})
 	}
 	t.Run("the CLEAR refused", func(t *testing.T) {
@@ -479,6 +484,82 @@ func TestActs_ALoadBehindAClearIsSent(t *testing.T) {
 			t.Errorf("a LOAD then = %v, want it refused at the window: the bin is loaded", err)
 		}
 	})
+}
+
+// TestActs_AWaitingLoadIsDrawnLoaded: while a LOAD of a bin waits, the bins list draws the
+// bin with the LOAD's part and the count declared, or the part's pack where none was, and
+// nothing of what stood in it before, on a restarted station too. A cart that was bare has
+// a bin on it. Refused, the bin is drawn as Core has it.
+func TestActs_AWaitingLoadIsDrawnLoaded(t *testing.T) {
+	t.Parallel()
+	const window = "ACTS-DRAWN"
+	count := func(n int) *int { return &n }
+	for _, c := range []struct {
+		name            string
+		holds           string // what Core has in the bin, 30 of 100, "" for nothing
+		declared        *int64
+		pack            int // PART-W's in the station's catalog, 0 for a part that is not in it
+		count, capacity *int
+		partial         bool
+	}{
+		{name: "an empty bin", declared: declaredUOP(60), pack: 100, count: count(60), capacity: count(100), partial: true},
+		{name: "an empty bin, a full pack", declared: declaredUOP(100), pack: 100, count: count(100), capacity: count(100)},
+		{name: "no count declared", pack: 100, count: count(100), capacity: count(100)},
+		{name: "a part with no pack", declared: declaredUOP(60), count: count(60), capacity: count(0)},
+		{name: "no count and no pack", capacity: count(0)},
+		{name: "a partial of the part, replaced", holds: "PART-W", declared: declaredUOP(100), pack: 100, count: count(100), capacity: count(100)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			eng, core, id := sayingWindow(t, window, func(l *protocol.LoaderInfo) { l.Payloads = []protocol.LoaderPayloadInfo{{PayloadCode: "PART-W"}} })
+			core.set(window, true, "")
+			if c.holds != "" {
+				core.setPartial(window, c.holds, 30, 100)
+			}
+			coreAnswersNone(eng, true)
+			shipsItsLog(eng)
+			takesActs(eng, actKinds...)
+			if c.pack > 0 {
+				testutil.MustNoErr(t, eng.db.UpsertPayloadCatalog(&catalog.CatalogEntry{ID: 9101, Name: "PART-W", Code: "PART-W", UOPCapacity: c.pack}), "the part's pack")
+			}
+			before := eng.LocalNodeBins().Rows[window]
+			act := waitingAct(t, eng, id, func(e *Engine, id int64) error { return e.LoadBin(id, drawn(e, id), "PART-W", c.declared, scManifest) })
+
+			drawnLoaded := func(when string) {
+				t.Helper()
+				held := eng.LocalNodeBins()
+				row := held.Rows[window]
+				if !held.Loading[window] || row.PayloadCode != "PART-W" || !row.Stocked || row.Partial != c.partial || row.UOPCapacity != *c.capacity || row.BinID != before.BinID || row.Epoch != before.Epoch {
+					t.Errorf("%s the bin is drawn as %+v, want bin %d with PART-W in it, stocked, partial %t, of %d", when, row, before.BinID, c.partial, *c.capacity)
+				}
+				if (row.DisplayUOP == nil) != (c.count == nil) || (c.count != nil && *row.DisplayUOP != *c.count) {
+					t.Errorf("%s it is drawn with %s parts, want %s", when, countSaid(row.DisplayUOP), countSaid(c.count))
+				}
+			}
+			drawnLoaded("pressed,")
+			eng = silentAfterARestart(t, eng)
+			shipsItsLog(eng)
+			drawnLoaded("after a restart")
+			cart := before
+			cart.Bare, cart.BinTypeCode, cart.HeldSince, cart.LockedAt = true, "KD-1-BARE", "2026-01-02T10:00:00Z", "2026-01-02T10:00:00Z"
+			if got, _ := eng.asks.asPressed(cart); got.Bare || got.BinTypeCode != "" || got.PayloadCode != "PART-W" || got.HeldSince != "" || got.LockedAt != "" {
+				t.Errorf("a bare cart with the LOAD waiting is drawn as %+v, want a bin of PART-W on it, of no type said, held for nothing", got)
+			}
+
+			actAnswered(t, eng, act, protocol.AnswerRefused, nil, "the bin changed", nil, act.Ref)
+			if held := eng.LocalNodeBins(); held.Loading[window] || held.Rows[window].PayloadCode != before.PayloadCode || held.Rows[window].Stocked != before.Stocked {
+				t.Errorf("the LOAD refused, the bin is drawn as %+v, want %+v as Core has it", held.Rows[window], before)
+			}
+		})
+	}
+}
+
+// countSaid is a count a row may not have.
+func countSaid(n *int) string {
+	if n == nil {
+		return "no count of"
+	}
+	return strconv.Itoa(*n)
 }
 
 // TestActs_OneThatIsNotWrittenDoesNotWait: a press whose row cannot be written is
@@ -510,9 +591,8 @@ func TestActs_OneThatIsNotWrittenDoesNotWait(t *testing.T) {
 
 // TestActs_AreReadBackAtBoot: a station started since says of each window what it
 // said before: every press that waits, in the order made, and Core's refusal until
-// the next press made there after it. A press whose number Core's own word has brought to the seat
-// is done, and its answer's row is written then; one made at Core as of that same
-// row is another count, and the press waits on.
+// the next press made there after it. A press whose number Core's own word has brought
+// to the seat waits on: its answer has not come, and Core alone gives it.
 func TestActs_AreReadBackAtBoot(t *testing.T) {
 	t.Parallel()
 	const window = "ACTS-BOOT"
@@ -520,7 +600,7 @@ func TestActs_AreReadBackAtBoot(t *testing.T) {
 	load := protocol.BinLoadRequest{NodeName: window, BinID: 77, Epoch: 5, PayloadCode: "PART-W", CoreSends: true}
 	count := protocol.BinCountRequest{NodeName: window, BinID: 77, Epoch: 5, ActualUOP: 31, Actor: "pat"}
 	clearWaits, loadWaits := domain.PressWaits("CLEAR", pressedAtTen(1)), domain.PressWaits("LOAD", pressedAtTen(2))
-	clearRefused := "CLEAR at " + pressedAtTen(1).Local().Format("15:04") + " on bin 77 refused: the bin changed"
+	clearRefused := "CLEAR at " + pressedAtTen(1).Local().Format("Jan 2 15:04") + " on bin 77 refused: the bin changed"
 	// told is Core's own word of bin 77 at load, as of the act's row, with 2 parts
 	// drawn between the press and it.
 	told := func(t *testing.T, db *store.DB, id int64, at stationlog.Ref, load int64, n int, onto processes.CountOnto) {
@@ -567,13 +647,13 @@ func TestActs_AreReadBackAtBoot(t *testing.T) {
 			actAt(t, db, id, "a2", protocol.AskBinLoad, 77, load, 2)
 			answerRow(t, db, "a1", protocol.AnswerRefused, "the bin changed")
 		}},
-		{name: "a LOAD's number at the seat", answers: []string{"a2 200 "}, log: func(t *testing.T, db *store.DB, id int64) {
+		{name: "a LOAD's number at the seat", says: loadWaits, waits: 1, log: func(t *testing.T, db *store.DB, id int64) {
 			told(t, db, id, actAt(t, db, id, "a2", protocol.AskBinLoad, 77, load, 2), 6, 60, processes.OntoAny)
 		}},
 		{name: "a count at Core as of a LOAD's row", says: loadWaits, waits: 1, log: func(t *testing.T, db *store.DB, id int64) {
 			told(t, db, id, actAt(t, db, id, "a2", protocol.AskBinLoad, 77, load, 2), 5, 60, processes.OntoHeld)
 		}},
-		{name: "a COUNT's number at the seat", answers: []string{"a3 200 "}, log: func(t *testing.T, db *store.DB, id int64) {
+		{name: "a COUNT's number at the seat", says: domain.PressWaits("COUNT", pressedAtTen(3)), waits: 1, log: func(t *testing.T, db *store.DB, id int64) {
 			told(t, db, id, actAt(t, db, id, "a3", protocol.AskBinCount, 77, count, 3), 5, 31, processes.OntoHeld)
 		}},
 		{name: "another number at a COUNT's row", says: domain.PressWaits("COUNT", pressedAtTen(3)), waits: 1, log: func(t *testing.T, db *store.DB, id int64) {
@@ -597,6 +677,342 @@ func TestActs_AreReadBackAtBoot(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestActs_AnAnswerLostWithTheStationIsCoresAgain: a LOAD's number comes to the seat by
+// Core's announcement, and the station stops before Core's answer. Started again, the
+// press waits and the list names it, however often it starts. Core, told so, sends its
+// answer again, and that does what it would have: the supply refusal of the part ends,
+// the bin's trip out is the window's, and the seat keeps the number, less what was drawn.
+func TestActs_AnAnswerLostWithTheStationIsCoresAgain(t *testing.T) {
+	t.Parallel()
+	const window = "ACTS-LOST"
+	eng, id := seatHolding(t, window, false)
+	shipsItsLog(eng)
+	takesActs(eng, actKinds...)
+	testutil.MustNoErr(t, eng.db.OpenSupplyRefusal(window, "PART-W", "pat"), "the part is refused at the window")
+	trip, err := eng.db.CreateOrder("u", protocol.OrderTypeMove, nil, false, 1, "SUPER", "", window, protocol.Height{}, false, "PART-W", "", "")
+	testutil.MustNoErr(t, err, "the trip Core wrote with the LOAD")
+	act := waitingAct(t, eng, id, seatLoad)
+	eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: 77, CoreNodeName: window, NewRemaining: 60, Epoch: 6,
+		Actor: protocol.ActorCoreLifecycle, LogEra: act.Ref.Era, LogID: act.Ref.ID})
+	drawsFrom(t, eng, id)(2)
+
+	for range 2 {
+		eng = startedSince(t, eng)
+	}
+	if l := eng.asks.Through(logHead(t, eng)); len(l.Acts) != 1 || l.Acts[0].Act != act.Act || len(answersIn(t, eng.db)) != 0 {
+		t.Errorf("started again, Core is told that %+v wait and the log holds the answers %q, want the LOAD and none", l.Acts, answersIn(t, eng.db))
+	}
+
+	sixty := 60
+	actAnswered(t, eng, act, protocol.AnswerOK, loadedSixty(77, 6), "", &sixty, act.Ref)
+
+	if _, err := eng.db.GetSupplyRefusal(window, "PART-W"); !errors.Is(err, store.ErrNoOpenRefusal) {
+		t.Errorf("the supply refusal reads %v, want it ended: the part was loaded", err)
+	}
+	rt := runtimeOf(t, eng, id)
+	if rt.ActiveOrderID == nil || *rt.ActiveOrderID != trip {
+		t.Errorf("the window's order is %s, want the bin's trip out, %d", orderRef(rt.ActiveOrderID), trip)
+	}
+	if rt.RemainingUOPCached != 58 || rt.ActiveBinEpoch != 6 {
+		t.Errorf("the seat reads %d of load %d, want 58 of load 6", rt.RemainingUOPCached, rt.ActiveBinEpoch)
+	}
+	if got := answersIn(t, eng.db); fmt.Sprint(got) != fmt.Sprint([]string{act.Act + " 200 "}) || eng.PendingAsks() != 0 || tileSays(eng, window) != "" {
+		t.Errorf("the log holds the answers %q with %d waiting and the tile says %q, want Core's yes alone", got, eng.PendingAsks(), tileSays(eng, window))
+	}
+}
+
+// TestActs_AReadThatFailedAtTheStartIsDoneAtAnAck: a station whose first read of the
+// presses in its log failed reads them again at each ack until it can. Until then it
+// tells Core of no list, holds no press, and drops Core's answer to one. From then on it
+// is as one that read them at its start: the LOAD is listed, the tile says it waits and
+// counts the strokes since it, and Core's answer, sent again, is taken once. Core's
+// refusal of an older press is said then, but not where a person has pressed since.
+func TestActs_AReadThatFailedAtTheStartIsDoneAtAnAck(t *testing.T) {
+	t.Parallel()
+	const window = "ACTS-UNREAD"
+	clear := protocol.BinClearRequest{NodeName: window, BinID: 77, Epoch: 5, CoreSends: true}
+	for _, c := range []struct {
+		name    string
+		refused bool                                                           // the log holds a CLEAR that Core refused, and no LOAD
+		between func(t *testing.T, eng *Engine, id int64, load stationlog.Act) // the start and the read that succeeds
+		reads   int                                                            // the tile's count after it, with 60 loaded
+		says    string                                                         // and what it says of the refused CLEAR
+	}{
+		{name: "strokes between", reads: 55, between: func(t *testing.T, eng *Engine, id int64, _ stationlog.Act) {
+			drawsFrom(t, eng, id)(5)
+		}},
+		{name: "Core's answer between", reads: 60, between: func(t *testing.T, eng *Engine, _ int64, load stationlog.Act) {
+			sixty := 60
+			actAnswered(t, eng, load, protocol.AnswerOK, loadedSixty(77, 6), "", &sixty, load.Ref)
+		}},
+		{name: "strokes, Core's answer and strokes between", reads: 55, between: func(t *testing.T, eng *Engine, id int64, load stationlog.Act) {
+			sixty := 60
+			drawsFrom(t, eng, id)(2)
+			actAnswered(t, eng, load, protocol.AnswerOK, loadedSixty(77, 6), "", &sixty, load.Ref)
+			drawsFrom(t, eng, id)(3)
+		}},
+		{name: "a refusal, and nothing between", refused: true, between: func(*testing.T, *Engine, int64, stationlog.Act) {},
+			says: domain.PressEnded("CLEAR", pressedAtTen(1), "77", true, "the bin changed")},
+		{name: "a refusal, and a press between", refused: true, between: func(t *testing.T, eng *Engine, id int64, _ stationlog.Act) {
+			if err := pressDoors[1].press(eng, id); !errors.Is(err, ErrAskPending) {
+				t.Errorf("CLEAR = %v, want it sent", err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			before, id := seatHolding(t, window, false)
+			var load stationlog.Act
+			if c.refused {
+				actAt(t, before.db, id, "a1", protocol.AskBinClear, 77, clear, 1)
+				answerRow(t, before.db, "a1", protocol.AnswerRefused, "the bin changed")
+			} else {
+				shipsItsLog(before)
+				takesActs(before, actKinds...)
+				load = waitingAct(t, before, id, seatLoad)
+			}
+			held := len(actsIn(t, before))
+			var file string
+			testutil.MustNoErr(t, before.db.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file), "the station's file")
+			db, statements, err := store.OpenCounting(file)
+			testutil.MustNoErr(t, err, "the station's file, opened again")
+			t.Cleanup(func() { _ = db.Close() })
+			statements.SetFault(func(query string) error {
+				if strings.Contains(query, "LEFT JOIN station_log a") {
+					return errKilled
+				}
+				return nil
+			})
+			eng := silentAfterARestart(t, &Engine{db: db})
+			eng.SetInventoryDeltaSink(uop.New(db, "test.station", db, db))
+			ack := coreSaidAck(protocol.AskKinds())
+			ack.Acts = actKinds
+			eng.OnCoreAck(ack)
+			shipsItsLog(eng)
+			says := func(when string, listed int, tile string) {
+				t.Helper()
+				l := eng.asks.Through(logHead(t, eng))
+				if (l == nil) != (listed < 0) || l != nil && len(l.Acts) != listed {
+					t.Errorf("%s: Core is told %+v, want %d presses (-1: no word)", when, l, listed)
+				}
+				if got := tileSays(eng, window); got != tile {
+					t.Errorf("%s: the tile says %q, want %q", when, got, tile)
+				}
+			}
+			says("started", -1, "")
+			eng.OnCoreAck(ack)
+			c.between(t, eng, id, load)
+			eng.OnCoreAck(ack)
+			says("the read failing still", -1, "")
+
+			statements.SetFault(nil)
+			nudged := boardNudges(eng)
+			eng.OnCoreAck(ack)
+
+			if says := !c.refused || c.says != ""; (*nudged > 0) != says {
+				t.Errorf("the boards were told %d times to draw again, want it only where a tile says more", *nudged)
+			}
+			if n := len(actsIn(t, eng)); n != held {
+				t.Errorf("the log holds %d presses, want the %d it held: the others go the old road", n, held)
+			}
+			if c.refused {
+				says("read", 0, c.says)
+				return
+			}
+			says("read", 1, domain.PressWaits("LOAD", pressedOf(t, load)))
+			if got := asPressed(eng, runtimeOf(t, eng, id)); got.RemainingUOPCached != c.reads {
+				t.Errorf("the tile counts %d in the bin, want %d", got.RemainingUOPCached, c.reads)
+			}
+			if got := answersIn(t, db); len(got) != 0 {
+				t.Errorf("the log holds the answers %q to a press the station did not hold, want none", got)
+			}
+			sixty := 60
+			for range 2 {
+				actAnswered(t, eng, load, protocol.AnswerOK, loadedSixty(77, 6), "", &sixty, load.Ref)
+			}
+			eng.OnCoreAck(ack)
+			says("answered", 0, "")
+			if rt := runtimeOf(t, eng, id); rt.RemainingUOPCached != c.reads || rt.ActiveBinEpoch != 6 {
+				t.Errorf("the seat reads %d of load %d, want %d of load 6", rt.RemainingUOPCached, rt.ActiveBinEpoch, c.reads)
+			}
+			if got := answersIn(t, db); fmt.Sprint(got) != fmt.Sprint([]string{load.Act + " 200 "}) {
+				t.Errorf("the log holds the answers %q, want Core's yes once", got)
+			}
+		})
+	}
+}
+
+// changeRow sets field of the body of the log's row at to value, as JSON.
+func changeRow(t *testing.T, db *store.DB, at stationlog.Ref, field, value string) {
+	t.Helper()
+	_, err := db.Exec(`UPDATE station_log SET body = json_set(body, '$.' || ?, json(?)) WHERE era = ? AND id = ?`, field, value, at.Era, at.ID)
+	testutil.MustNoErr(t, err, "a row that says "+field+" "+value)
+}
+
+// TestActs_ARowThatDoesNotReadHidesNoOther: a station starts on a log in which a CLEAR, a
+// LOAD and a COUNT wait and one field of the LOAD's row does not read. The other two are
+// held and listed, and the LOAD with them where its uuid and its kind read: the tile
+// says that it waits. Each press keeps its own answer: of the two answered, one before
+// the LOAD and one after it, the tile says the refusal of the second, and the answer of
+// the first, which does not read either, hides nothing.
+func TestActs_ARowThatDoesNotReadHidesNoOther(t *testing.T) {
+	t.Parallel()
+	const window = "ACTS-BAD"
+	waits, noTime := domain.PressWaits("LOAD", pressedAtTen(2)), "LOAD sent, waiting for Core"
+	for _, c := range []struct {
+		name, field, value string
+		says               string // of the LOAD, "" for one that is not held
+	}{
+		{"a time that is none", "at", `"noon"`, noTime},
+		{"a number for its time", "at", `10`, noTime},
+		{"a word for its request", "ask", `"LOAD"`, waits},
+		{"no request", "ask", `null`, waits},
+		{"a word for its seat", "seat", `"one"`, waits},
+		{"a word for its seat's count", "after", `{"count":"twelve"}`, waits},
+		{"a number for its kind", "kind", `7`, ""},
+		{"no kind", "kind", `""`, ""},
+		{"no uuid", "act", `null`, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			before, id := seatHolding(t, window, false)
+			db := before.db
+			at := func(uuid, kind string, min int, ask any) stationlog.Ref {
+				return actAt(t, db, id, uuid, kind, 77, ask, min)
+			}
+			at("a0", protocol.AskBinPush, 0, protocol.BinPushRequest{NodeName: window, BinID: 77, Epoch: 5})
+			_, err := stationlog.Append(db.DB, stationlog.KindAnswer, map[string]any{"act": "a0", "status": "no"})
+			testutil.MustNoErr(t, err, "an answer whose status is a word")
+			at("a1", protocol.AskBinClear, 1, protocol.BinClearRequest{NodeName: window, BinID: 77, Epoch: 5, CoreSends: true})
+			bad := at("a2", protocol.AskBinLoad, 2, protocol.BinLoadRequest{NodeName: window, BinID: 77, Epoch: 5, PayloadCode: "PART-W", CoreSends: true})
+			at("a3", protocol.AskBinCount, 3, protocol.BinCountRequest{NodeName: window, BinID: 77, Epoch: 5, ActualUOP: 31, Actor: "pat"})
+			at("a4", protocol.AskBinPush, 4, protocol.BinPushRequest{NodeName: window, BinID: 77, Epoch: 5})
+			answerRow(t, db, "a4", protocol.AnswerRefused, "the bin changed")
+			changeRow(t, db, bad, c.field, c.value)
+
+			eng := startedSince(t, before)
+
+			listed, says := []string{"a1 bin.clear 77"}, []string{domain.PressWaits("CLEAR", pressedAtTen(1))}
+			switch {
+			case c.says == noTime: // said first: the tile's order is by time
+				says = append([]string{c.says}, says...)
+			case c.says != "":
+				says = append(says, c.says)
+			}
+			if c.says != "" {
+				listed = append(listed, "a2 bin.load 77")
+			}
+			listed = append(listed, "a3 bin.count 77")
+			says = append(says, domain.PressWaits("COUNT", pressedAtTen(3)),
+				domain.PressEnded("PUSH", pressedAtTen(4), "77", true, "the bin changed"))
+			l := eng.asks.Through(stationlog.Ref{Era: 9})
+			if l == nil {
+				t.Fatal("Core is told nothing of the presses that wait")
+			}
+			var got []string
+			for _, a := range l.Acts {
+				got = append(got, fmt.Sprintf("%s %s %d", a.Act, a.Kind, a.Bin))
+			}
+			if !slices.Equal(got, listed) {
+				t.Errorf("Core is told that %q wait, want %q", got, listed)
+			}
+			if got, want := tileSays(eng, window), strings.Join(says, "; "); got != want {
+				t.Errorf("the tile says %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
+// TestActs_ARowThatDoesNotReadIsSaidWithItsNumber: the journal of a station's start names,
+// once each, the rows of its log that do not read whole, one it holds and one that reads
+// as nothing, and no row that does.
+// serial: the stdlib logger (captureLog)
+func TestActs_ARowThatDoesNotReadIsSaidWithItsNumber(t *testing.T) {
+	const window = "ACTS-SAID"
+	before, id := seatHolding(t, window, false)
+	clears := func(uuid string, min int) stationlog.Ref {
+		return actAt(t, before.db, id, uuid, protocol.AskBinClear, 77, protocol.BinClearRequest{NodeName: window, BinID: 77, Epoch: 5, CoreSends: true}, min)
+	}
+	good, held := clears("a1", 1), clears("a2", 2)
+	changeRow(t, before.db, held, "ask", `7`)
+	nothing, err := stationlog.Append(before.db.DB, stationlog.KindAct, map[string]any{"kind": protocol.AskBinClear})
+	testutil.MustNoErr(t, err, "an act with no uuid")
+
+	journal := captureLog(t)
+	startedSince(t, before)
+	said := journal.String()
+
+	for _, c := range []struct {
+		row  stationlog.Ref
+		want int
+	}{{good, 0}, {held, 1}, {nothing, 1}} {
+		if got := strings.Count(said, fmt.Sprintf("row %d/%d of the log does not read whole", c.row.Era, c.row.ID)); got != c.want {
+			t.Errorf("the journal names row %d/%d %d times, want %d:\n%s", c.row.Era, c.row.ID, got, c.want, said)
+		}
+	}
+}
+
+// TestActs_AnAnswerToAPressTheStationCannotReadIsWritten: Core's answer to a press of each
+// kind that a started station holds by its uuid, kind and place alone, its request not
+// reading, is a row of the log, and ends it: a refusal is said at its place. A yes sets
+// nothing at the seat, which Core's own announcements tell. One whose time alone does not
+// read is a press like any other, and Core's yes to it sets the seat.
+func TestActs_AnAnswerToAPressTheStationCannotReadIsWritten(t *testing.T) {
+	t.Parallel()
+	const window = "ACTS-STUB"
+	yes := map[string]any{"status": "ok", "bin_id": 77, "delta_epoch": 6, "uop_remaining": 60, "created": []string{"u"}, "sent_order": "u"}
+	start := func(t *testing.T, kind, field, value string) (*Engine, int64, stationlog.Act) {
+		t.Helper()
+		before, id := seatHolding(t, window, false)
+		at := map[string]any{"node_name": window, "home_node": window, "member_node": window, "bin_id": 77, "epoch": 5, "payload_code": "PART-W"}
+		if kind == protocol.AskQualityHold {
+			delete(at, "node_name") // pressed on its bin's row, at no node
+		}
+		row := actAt(t, before.db, id, "bad", kind, 77, at, 1)
+		changeRow(t, before.db, row, field, value)
+		eng := startedSince(t, before)
+		return eng, id, actsIn(t, eng)[0]
+	}
+	sixty := 60
+	for _, kind := range actKinds {
+		for _, status := range []int{protocol.AnswerOK, protocol.AnswerRefused} {
+			t.Run(fmt.Sprintf("%s, answered %d", kind, status), func(t *testing.T) {
+				t.Parallel()
+				eng, id, act := start(t, kind, "ask", `"?"`)
+				before := seatSays(t, eng, id)
+				sentence := ""
+				if status != protocol.AnswerOK {
+					sentence = "Core could not read this press. Press again."
+				}
+
+				actAnswered(t, eng, act, status, yes, sentence, &sixty, act.Ref)
+
+				if got, want := answersIn(t, eng.db), fmt.Sprintf("bad %d %s", status, sentence); len(got) != 1 || got[0] != want || eng.PendingAsks() != 0 {
+					t.Errorf("the log holds the answers %q with %d waiting, want %q and none", got, eng.PendingAsks(), want)
+				}
+				if got := seatSays(t, eng, id); got != before {
+					t.Errorf("the seat holds %s, want %s as it was", got, before)
+				}
+				said := ""
+				for _, p := range eng.LocalNodeBins().Presses {
+					said += p.Text
+				}
+				if (sentence == "") != (said == "") || !strings.HasSuffix(said, sentence) {
+					t.Errorf("the screens say %q of it, want Core's sentence %q", said, sentence)
+				}
+			})
+		}
+	}
+	t.Run("its time alone does not read", func(t *testing.T) {
+		t.Parallel()
+		eng, id, act := start(t, protocol.AskBinLoad, "at", `"noon"`)
+		actAnswered(t, eng, act, protocol.AnswerOK, yes, "", &sixty, act.Ref)
+		if rt := runtimeOf(t, eng, id); rt.RemainingUOPCached != 60 || rt.ActiveBinEpoch != 6 || eng.PendingAsks() != 0 {
+			t.Errorf("the seat reads %d of load %d with %d waiting, want 60 of load 6 and none", rt.RemainingUOPCached, rt.ActiveBinEpoch, eng.PendingAsks())
+		}
+	})
 }
 
 // pressedOf is when act was pressed.
@@ -764,13 +1180,12 @@ func TestActs_ACoreThatTakesNoneIsAnsweredForHere(t *testing.T) {
 // a list leaves out.
 func TestActs_TheListIsTheOnesThatWait(t *testing.T) {
 	t.Parallel()
-	list := func(t *testing.T, log func(db *store.DB, id int64)) *protocol.LogActs {
+	list := func(t *testing.T, log func(db *store.DB, id int64), start func(eng *Engine)) *protocol.LogActs {
 		t.Helper()
 		before, _, id := pressWindow(t, "ACTS-LIST", true)
 		log(before.db, id)
 		eng := New(Config{AppConfig: &config.Config{}, DB: before.db, LogFunc: t.Logf})
-		eng.Start()
-		t.Cleanup(eng.Stop)
+		start(eng)
 		sh := logship.New(before.db.DB, func([]byte) error { return nil }, "edge.a")
 		eng.SetStationLogShipper(sh)
 		testutil.MustNoErr(t, sh.ShipPending(), "the shipper's walk")
@@ -788,7 +1203,7 @@ func TestActs_TheListIsTheOnesThatWait(t *testing.T) {
 		actAt(t, db, id, "c", protocol.AskBinClear, 77, clear, 2)
 		answerRow(t, db, "c", protocol.AnswerOK, "")
 		last = actAt(t, db, id, "a", protocol.AskBinClear, 77, clear, 3)
-	})
+	}, func(eng *Engine) { eng.Start(); t.Cleanup(eng.Stop) })
 	if got == nil || got.Row < last.ID {
 		t.Fatalf("the list is %+v, want one through row %d or later", got, last.ID)
 	}
@@ -799,8 +1214,12 @@ func TestActs_TheListIsTheOnesThatWait(t *testing.T) {
 	}
 	if got := list(t, func(db *store.DB, id int64) {
 		actAt(t, db, id, "b", protocol.AskBinClear, 77, clear, 1)
-		_, err := stationlog.Append(db.DB, stationlog.KindAct, json.RawMessage(`{"act":"c","at":"no time"}`))
-		testutil.MustNoErr(t, err, "an act nobody can read")
+	}, func(eng *Engine) {
+		_, err := eng.db.Exec(`ALTER TABLE station_log RENAME COLUMN body TO away`)
+		testutil.MustNoErr(t, err, "a log whose rows cannot be read")
+		adoptActs(eng)
+		_, err = eng.db.Exec(`ALTER TABLE station_log RENAME COLUMN away TO body`)
+		testutil.MustNoErr(t, err, "the log as it was")
 	}); got != nil {
 		t.Errorf("a station that could not read its presses lists %+v, want no list", got)
 	}
@@ -937,10 +1356,10 @@ func TestActs_TheSeatTakesTheNumberOnce(t *testing.T) {
 							t.Errorf("the seat reads %d of load %d (bin %s), want %d of load %d", rt.RemainingUOPCached, rt.ActiveBinEpoch,
 								orderRef(rt.ActiveBinID), want, load)
 						}
-						stated, of, ok, err := stationlog.StatedAt(eng.db.DB, id, act.Bin, row)
+						stated, ok, err := stationlog.StatedAt(eng.db.DB, id, act.Bin, row)
 						testutil.MustNoErr(t, err, "what Core said")
-						if says := c.says[len(c.says)-1]; holds && (!ok || stated != says || of != load) {
-							t.Errorf("the log has Core saying %d of load %d (%t), want %d of load %d", stated, of, ok, says, load)
+						if says := c.says[len(c.says)-1]; holds && (!ok || stated != says) {
+							t.Errorf("the log has Core saying %d (%t), want %d", stated, ok, says)
 						}
 						var twice int
 						testutil.MustNoErr(t, eng.db.QueryRow(`SELECT COUNT(*) - COUNT(DISTINCT json_extract(body, '$.gen')) FROM station_log
@@ -976,8 +1395,8 @@ func TestActs_TheSeatTakesTheNumberOnce(t *testing.T) {
 
 // TestActs_AnAnswerThatCouldNotBeSavedComesAgain: where the number, the part or the
 // answer's own row cannot be written, the seat is as it was, the log has no answer,
-// and the press waits on, on the tile and on the heartbeat. So does one whose seat
-// could not be read. Core, told that it waits, sends the answer again, and that one
+// and the press waits on, on the tile, in the bin's number there, and on the heartbeat.
+// So does one whose seat could not be read. Core, told that it waits, sends the answer again, and that one
 // is taken whole.
 func TestActs_AnAnswerThatCouldNotBeSavedComesAgain(t *testing.T) {
 	t.Parallel()
@@ -998,6 +1417,7 @@ func TestActs_AnAnswerThatCouldNotBeSavedComesAgain(t *testing.T) {
 				actAnswered(t, eng, act, protocol.AnswerOK, loadedSixty(act.Bin, 6), "", &sixty, act.Ref)
 			}
 			before, head, waits := seatSays(t, eng, id), logHead(t, eng), tileSays(eng, "ACT-UNSAVED")
+			drawn := asPressed(eng, runtimeOf(t, eng, id)).RemainingUOPCached
 			_, err := eng.db.Exec(sql)
 			testutil.MustNoErr(t, err, "a database that takes no "+name)
 
@@ -1014,6 +1434,9 @@ func TestActs_AnAnswerThatCouldNotBeSavedComesAgain(t *testing.T) {
 			}
 			if l := eng.asks.Through(act.Ref); len(l.Acts) != 1 || tileSays(eng, "ACT-UNSAVED") != waits {
 				t.Errorf("Core is told that %+v wait and the tile says %q, want the press and %q", l.Acts, tileSays(eng, "ACT-UNSAVED"), waits)
+			}
+			if got := asPressed(eng, runtimeOf(t, eng, id)).RemainingUOPCached; got != drawn || drawn != 60 {
+				t.Errorf("the tile draws the bin at %d, want the 60 pressed (%d before the answer)", got, drawn)
 			}
 			answer()
 			if rt := runtimeOf(t, eng, id); rt.RemainingUOPCached != 60 || rt.LinesidePayloadCode != "PART-W" || tileSays(eng, "ACT-UNSAVED") != "" {

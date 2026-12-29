@@ -2,13 +2,13 @@ package www
 
 // handlers_containment.go — the Edge side of quality containment. The page is
 // a shop-floor screen (public, like the stations) rendering the Edge's held
-// copy of Core's containment feed (LocalContainment), grouped by this Edge's
-// claims that declare a containment route, with the three verbs:
+// copy of Core's containment feed (LocalContainment): the held bins, and what
+// stands on each route this Edge's claims declare, with the three verbs:
 //
 //	Verify Good  — a bin at a containment node, verified, walks to its
 //	               claim's ordinary outbound (the FG drop). Per bin.
-//	Hold         — parked here for the produce node's OWN station screen;
-//	               this page shows the resulting state, it does not hold.
+//	Unhold       — a held bin's marker comes off, with no move: a stray's, or
+//	               one Core's carrier rule held. It needs no route.
 //	Recall       — a contained payload's bins still sitting at their FG
 //	               outbound nodes walk into containment. Covers what landed
 //	               at FG before/while the flag flipped (in-transit bins land
@@ -44,6 +44,7 @@ const (
 // containmentFlagRow and containmentHeldRow are the feed's rows as the page and
 // its JSON twin render them: the times as the RFC 3339 text Core's JSON
 // carries, and "" for none.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 type containmentFlagRow struct {
 	PayloadCode   string `json:"payload_code"`
 	Active        bool   `json:"active"`
@@ -73,6 +74,7 @@ type containmentHeldRow struct {
 
 // containmentBin is one bin at one containment node as the page renders it —
 // the feed's destination bin, named by its suffix under a group destination.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 type containmentBin struct {
 	NodeName    string `json:"node_name"`
 	BinID       int64  `json:"bin_id"`
@@ -90,6 +92,7 @@ type containmentBin struct {
 
 // containmentMove is a bin whose order a button of this page sent and Core has not
 // taken, or refused, with what the page says of it.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 type containmentMove struct {
 	Button      string            `json:"button"`
 	Node        string            `json:"node"`
@@ -105,6 +108,7 @@ type containmentMove struct {
 // bins standing there. For a GROUP destination the children render beside the
 // group name (the parenthetical) and the bins read across the children —
 // Core's group node has no bins of its own.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 type containmentSection struct {
 	NodeName  string           `json:"node_name"`
 	Children  []string         `json:"children,omitempty"`
@@ -201,6 +205,7 @@ func (h *Handlers) containmentPicture() (containmentView, error) {
 
 // placeMove puts m on the row it was pressed on: a VERIFY GOOD's bin's, or a
 // recall's part's while it is contained. False when the page has no such row.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (v *containmentView) placeMove(m containmentMove) bool {
 	if m.Button == domain.ButtonRecall {
 		for i := range v.Flags {
@@ -224,6 +229,7 @@ func (v *containmentView) placeMove(m containmentMove) bool {
 
 // containmentMoves is this page's two buttons' orders that Core has not taken,
 // from the station's own rows, and those it refused, from the engine.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (h *Handlers) containmentMoves(claims []domain.NodeClaim, dests map[string]protocol.ContainmentDestination) ([]containmentMove, error) {
 	live, err := h.engine.OrderService().ListActive()
 	if err != nil {
@@ -265,6 +271,7 @@ func (h *Handlers) containmentMoves(claims []domain.NodeClaim, dests map[string]
 // each destination's outbounds from the claims and its children and bins from
 // the feed. Children render by SUFFIX only (the model names group children
 // "Group.Child"; the prefix is the parent's, printed beside them already).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func containmentSections(claimRows []domain.NodeClaim, dests map[string]protocol.ContainmentDestination) []containmentSection {
 	byNode := map[string]*containmentSection{}
 	var order []string
@@ -311,6 +318,7 @@ func containmentAsOf(st *engine.ContainmentState, now time.Time) string {
 	return current.In(plantLocation()).Format("15:04")
 }
 
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func containmentFlagRows(rows []protocol.PayloadContainmentRow) []containmentFlagRow {
 	out := make([]containmentFlagRow, len(rows))
 	for i, r := range rows {
@@ -346,6 +354,7 @@ func wireTimeText(t *time.Time) string {
 // childDisplaySuffix renders a group child's name for a screen that already
 // prints the parent: "Quality Hold.PLK_X1" beside "Quality Hold" reads as
 // "PLK_X1". A child not prefixed with the parent renders verbatim.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func childDisplaySuffix(parent, child string) string {
 	if prefix := parent + "."; strings.HasPrefix(child, prefix) {
 		return child[len(prefix):]
@@ -365,6 +374,7 @@ func contains(list []string, s string) bool {
 // apiQualityHoldNode is the station screen's "Send to Quality Hold": the bin its
 // tile drew at this produce node goes to its claim's containment destination,
 // now, as a move order.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (h *Handlers) apiQualityHoldNode(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
@@ -391,6 +401,7 @@ func (h *Handlers) apiQualityHoldNode(w http.ResponseWriter, r *http.Request) {
 
 // apiContainmentRelease is Verify Good: one verified bin leaves containment
 // for its claim's outbound.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (h *Handlers) apiContainmentRelease(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		binSeen
@@ -459,6 +470,7 @@ func (h *Handlers) apiContainmentUnhold(w http.ResponseWriter, r *http.Request) 
 // apiContainmentRecall walks a contained payload's bins still at their FG
 // outbound nodes into containment. Partial success is the honest shape: the
 // response carries the count created AND the per-bin refusals.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (h *Handlers) apiContainmentRecall(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PayloadCode string `json:"payload_code"`

@@ -753,16 +753,15 @@ func main() {
 	})
 
 	// ── Retention ticker ───────────────────────────────────────────────
-	// The station log ages out (logship.Shipper.Purge), then
-	// VacuumIfFragmented reclaims the pages, at a tick with no line running;
-	// each step logs and continues. Its own ticker, not the drainer's cycle,
-	// so a drain interval does not set it; it fires on the tick, not at boot.
+	// The station log ages out (logship.Shipper.Purge), on a ticker of its own:
+	// a drain interval does not set it, and it does not fire at boot. The rows
+	// written next use the pages it frees. A rebuild of the file would hold the
+	// store's one connection, and every tap and stroke, while it copies.
+	// PIN: TestPurge_TheRowsAfterItUseThePagesItFreed
 	retentionStop := make(chan struct{})
 	defer close(retentionStop)
 	goSafe("store-retention", func() {
-		// Six hours: four passes a day against a 14-day window. auto_vacuum
-		// stays NONE: INCREMENTAL needs the same full VACUUM once, then
-		// charges every SD write for pointer-map upkeep, and never defragments.
+		// Six hours: four passes a day against a 14-day window.
 		ticker := time.NewTicker(6 * time.Hour)
 		defer ticker.Stop()
 		for {
@@ -774,10 +773,6 @@ func main() {
 					log.Printf("retention: purge the station log: %v", err)
 				} else if n > 0 {
 					log.Printf("retention: purged %d station log rows older than %s", n, logship.Keep)
-				}
-
-				if _, err := db.VacuumIfFragmented(store.VacuumFreeFraction, eng.LinesStopped); err != nil {
-					log.Printf("retention: vacuum: %v", err)
 				}
 			}
 		}

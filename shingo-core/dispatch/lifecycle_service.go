@@ -251,18 +251,25 @@ func (s *LifecycleService) createInbound(stationID string, p *protocol.OrderRequ
 		}
 		if named {
 			need.Cart = cart.ID
-			// And its drop, when the decision settled it on a position that takes
-			// one carrier at a time (OneCarrierAt): the move's window, held from
-			// its issue (Need.Window; holdWindow). The settled drop is pl.Dest, else
-			// the node the station named by its own name; a drop the gate held (no
-			// plan) or one named in dot notation holds nothing here.
+			// And its drop, when one carrier's at a time (OneCarrierAt): its window from
+			// its issue (Need.Window; holdWindow). The settled drop is pl.Dest, else the
+			// node the station named by its own name; one the gate held (no plan), named
+			// in dot notation or not read is held by its acquire (holdPosition).
 			drop := pl.Dest
+			var held bool
+			var err error
 			if drop == nil && pl.Outcome == plan.OutcomeFound {
-				if n, err := s.db.GetNodeByDotName(order.DeliveryNode); err == nil && n != nil && n.Name == order.DeliveryNode {
-					drop = n
+				if drop, err = s.db.GetNodeByDotName(order.DeliveryNode); err != nil || drop.Name != order.DeliveryNode {
+					drop = nil
 				}
 			}
-			if held, _ := OneCarrierAt(s.db, drop); held {
+			if err == nil {
+				held, err = OneCarrierAt(s.db, drop)
+			}
+			if err != nil {
+				log.Printf("dispatch: move %s holds no window at its issue: %v", order.EdgeUUID, err)
+			}
+			if held {
 				need.Window, need.Delivery = drop, ""
 			}
 		}
@@ -456,10 +463,14 @@ func (s *LifecycleService) logWindowTaken(taken Taken, by *orders.Order) {
 // writes nothing, so any door may call it. It hands back the delivery node it
 // looked up, so a caller that resolves a synthetic destination does not query
 // twice. A blank delivery node is not an error (a complex order's last dropoff
-// may be deferred): nil with no error means nothing was named.
+// may be deferred): nil with no error means nothing was named, or that the read of
+// it failed. A failed read refuses nothing: the order is issued as it names things,
+// and its acquire asks again. PIN: TestDoor_AFailedStatementEndsNoNewOrder (engine)
 func (s *LifecycleService) checkOrderRefs(order *orders.Order) (*nodes.Node, *lifecycleError) {
 	if order.PayloadCode != "" {
-		if _, err := s.db.GetPayloadByCode(order.PayloadCode); err != nil {
+		if _, err := s.db.GetPayloadByCode(order.PayloadCode); readFailed(err) {
+			log.Printf("dispatch: order %s is taken with its payload %q unread: %v", order.EdgeUUID, order.PayloadCode, err)
+		} else if err != nil {
 			return nil, lifecycleErr("payload_error", fmt.Sprintf("payload %q not found", order.PayloadCode), err)
 		}
 	}
@@ -467,6 +478,10 @@ func (s *LifecycleService) checkOrderRefs(order *orders.Order) (*nodes.Node, *li
 		return nil, nil
 	}
 	destNode, err := s.db.GetNodeByDotName(order.DeliveryNode)
+	if readFailed(err) {
+		log.Printf("dispatch: order %s is taken with its destination %q unread: %v", order.EdgeUUID, order.DeliveryNode, err)
+		return nil, nil
+	}
 	if err != nil {
 		return nil, lifecycleErr("invalid_node", fmt.Sprintf("delivery node %q not found", order.DeliveryNode), err)
 	}
@@ -547,9 +562,14 @@ func (s *LifecycleService) resolveSyntheticDestination(order *orders.Order, dest
 	if err != nil {
 		// A full group (ResolutionCapacity) does not fail the operator's
 		// action: the synthetic destination stays, and the dropoff gate parks
-		// the order in `queued` until a slot frees. Structural or transient
-		// failures still fail, so a misconfiguration surfaces.
-		if class, _ := classifyResolutionError(err); class != ResolutionCapacity {
+		// the order in `queued` until a slot frees. So does one that did not read,
+		// which is not known to be full: no overflow. A misconfiguration fails.
+		class, _ := classifyResolutionError(err)
+		if class == ResolutionTransient {
+			log.Printf("dispatch: order %s is taken for group %s, which did not read: %v", order.EdgeUUID, requested, err)
+			return time.Time{}, nil
+		}
+		if class != ResolutionCapacity {
 			return time.Time{}, lifecycleErr("resolution_failed", fmt.Sprintf("cannot resolve synthetic node %s: %v", requested, err), err)
 		}
 

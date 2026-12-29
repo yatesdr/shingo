@@ -377,13 +377,15 @@ func (s *Scanner) scan(untilStop bool) int {
 // AcquireOne tries one order once, as a door births it, without walking the
 // waiting set: acquiring is one act, and a demand's arrival is a scheduling
 // event. The periodic pass stays the re-asker for whatever this parks. It takes
-// the scan lock, so it does not run beside a pass. Reports whether the order
-// was dispatched.
+// the scan lock, so it does not run beside a pass. While Core catches up it
+// asks nothing, as a pass does (HoldWhile). Reports whether the order was
+// dispatched.
 // PIN: TestAcquireOne_TriesOneOrderAndNotTheWaitingSet
+// PIN: TestBinMove_WaitsWhileCoreCatchesUp
 func (s *Scanner) AcquireOne(orderID int64) bool {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
-	return s.acquireLocked(orderID, nil)
+	return !s.CatchingUp() && s.acquireLocked(orderID, nil)
 }
 
 // Door runs fn, a door's birth, apply and acquire, under the scan lock, so no
@@ -524,8 +526,7 @@ func (s *Scanner) waitsForItsPress(order *orders.Order) bool {
 	hold, err := s.db.HoldsTrip(*cart, time.Since(s.born))
 	switch {
 	case err != nil:
-		s.logFn("fulfillment: order %d: %v — waiting", order.ID, err)
-		s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseReadFailed, dispatch.QueueParams{})
+		s.parkUnread(order, protocol.QueueWaitingForMaterial, err)
 	case hold == nil:
 		return false
 	default:
@@ -537,8 +538,9 @@ func (s *Scanner) waitsForItsPress(order *orders.Order) bool {
 
 // waitsForItsLock parks an order whose own cart, named or held, is locked where
 // the order lifts it: no lock lets a robot take it, so the order asks for no
-// drop until the lock comes off. A cart that has left the source is the hold
-// statement's to refuse (skipForNamedBin).
+// drop until the lock comes off. A read that fails parks it too, as
+// waitsForItsPress does. A cart that has left the source is the hold statement's to
+// refuse (skipForNamedBin).
 // PIN: TestWindowTrip_AHeldCartHoldsNoSlotUntilThePush (dispatch)
 func (s *Scanner) waitsForItsLock(order *orders.Order) bool {
 	cart := ownCart(order)
@@ -546,10 +548,18 @@ func (s *Scanner) waitsForItsLock(order *orders.Order) bool {
 		return false
 	}
 	bin, err := s.db.GetBin(*cart)
+	if plan.DatabaseFault(err) {
+		s.parkUnread(order, protocol.QueueWaitingForMaterial, plan.NotRead("its cart", err))
+		return true
+	}
 	if err != nil || !bin.Locked || bin.NodeID == nil {
 		return false
 	}
 	source, err := s.db.GetNodeByDotName(order.SourceNode)
+	if plan.DatabaseFault(err) {
+		s.parkUnread(order, protocol.QueueWaitingForMaterial, plan.NotRead("its source "+order.SourceNode, err))
+		return true
+	}
 	if err != nil || source.ID != *bin.NodeID {
 		return false
 	}
@@ -838,27 +848,14 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 	// parks keeps its soft holds and re-enters through the held-bin arm, which
 	// reuses its bin. PIN: TestRule1_NoHardClaimWhileWaitingForSlot
 
-	// The destination is read before the reserve for the disposition this read
-	// owns: one that does not resolve parks under CauseDestNodeUnresolved, which
-	// the settle's generic error would not say. The node is discarded:
-	// ReserveStorageDropoff settles the destination and returns it.
-	if _, err := s.db.GetNodeByDotName(order.DeliveryNode); err != nil {
-		s.logFn("fulfillment: dest node %q not found for order %d: %v", order.DeliveryNode, order.ID, err)
-		// A destination failure parks under waiting_for_slot with DestUnresolved,
-		// so the sentence names the node, not inventory. No bin is held yet.
-		// PIN: TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired
-		s.setQueueReason(order, protocol.QueueWaitingForSlot, dispatch.CauseDestNodeUnresolved,
-			dispatch.QueueParams{Destination: order.DeliveryNode, DestUnresolved: true})
-		return false
-	}
-	// destNode comes from the settle, not from a read taken before it, and a
-	// refusal parks under the verdict's own cause (dispatch.StorageDropoff), so a
-	// failed read does not read as a contended slot.
+	// The destination comes settled, and a refusal parks under the verdict's own
+	// cause (dispatch.StorageDropoff): a slot that is taken, a node that does not
+	// exist and a read that failed each say so. No bin is held yet.
+	// PIN: TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired
 	// Scar: core-fulfillment-unread-dest-parked-as-contended
 	dest := s.dispatcher.ReserveStorageDropoff(order)
 	if dest.Refused() {
-		s.setQueueReason(order, protocol.QueueWaitingForSlot, dest.Cause,
-			dispatch.QueueParams{Destination: order.DeliveryNode})
+		s.parkRefusedDrop(order, dest)
 		return false
 	}
 	destNode := dest.Node
@@ -879,12 +876,9 @@ func (s *Scanner) fulfill(order *orders.Order, pick *dispatch.SourceResult) bool
 		if s.debugLog != nil {
 			s.debugLog("fulfillment: soft-reserve bin %d for order %d failed: %v", bin.ID, order.ID, err)
 		}
-		// The bin was reserved by a concurrent order in the Find→Reserve window —
-		// the order IS waiting on material again, so park it under that code (the
-		// race is the cause). The slot soft-reserve above is retained; it is
-		// owner-aware and harmless to hold across the retry.
-		s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseBinLockRace,
-			dispatch.QueueParams{Payload: order.PayloadCode})
+		// The slot soft-reserve above is retained; it is owner-aware and harmless to
+		// hold across the retry.
+		s.parkUnheldBin(order, err)
 		return false
 	}
 
@@ -1034,9 +1028,13 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 	cart := *held
 	sourceNode, err := s.db.GetNodeByDotName(order.SourceNode)
 	if err != nil {
+		if plan.DatabaseFault(err) {
+			s.parkUnread(order, protocol.QueueWaitingForMaterial, plan.NotRead("its source "+order.SourceNode, err))
+			return false
+		}
 		s.logFn("fulfillment: held-bin order %d source node %q not found: %v", order.ID, order.SourceNode, err)
-		s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseReadFailed,
-			dispatch.QueueParams{Payload: order.PayloadCode})
+		s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseFinderSourceMissing,
+			dispatch.QueueParams{Group: order.SourceNode, SourceMissing: true})
 		return false
 	}
 	// A bin the order cannot lift where it lifts from is let go, and the finder
@@ -1050,17 +1048,6 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 		s.forgetHeldBin(order, cart, "no robot can lift it at "+sourceNode.Name)
 		return false
 	}
-	// Node value discarded — the settle below returns the authoritative one. The
-	// read stays for the disposition it owns (see the fresh-bin arm).
-	if _, err := s.db.GetNodeByDotName(order.DeliveryNode); err != nil {
-		// The destination's vocabulary, as at the fresh arm's dest read: a
-		// delivery-node failure under waiting_for_material would point the
-		// operator at inventory.
-		s.logFn("fulfillment: held-bin order %d dest node %q not found: %v", order.ID, order.DeliveryNode, err)
-		s.setQueueReason(order, protocol.QueueWaitingForSlot, dispatch.CauseDestNodeUnresolved,
-			dispatch.QueueParams{Destination: order.DeliveryNode, DestUnresolved: true})
-		return false
-	}
 	// The destination, the lanes and the hand, in one call (dispatch.HandHeld);
 	// the held bin is soft until the hand takes it. What follows is this
 	// caller's disposition of each refusal.
@@ -1068,12 +1055,7 @@ func (s *Scanner) dispatchHeldBin(order *orders.Order) bool {
 	if dest := h.Dropoff; dest.Refused() {
 		// A loser, or a slot that filled, waits holding its bin rather than drop
 		// into an occupied slot.
-		s.setQueueReason(order, protocol.QueueWaitingForSlot, dest.Cause,
-			dispatch.QueueParams{Destination: order.DeliveryNode})
-		if s.debugLog != nil {
-			s.debugLog("fulfillment: held-bin order %d holding — destination not secured (%s): %v",
-				order.ID, dest.Cause, dest.Err)
-		}
+		s.parkRefusedDrop(order, dest)
 		return false
 	}
 	if h.Lanes != nil {
@@ -1151,20 +1133,44 @@ func (s *Scanner) forgetHeldBin(order *orders.Order, cart int64, why string) {
 		dispatch.QueueParams{Payload: order.PayloadCode})
 }
 
-// statusWriteFailed answers an order not sent because a write before the
-// fleet's ask failed (dispatch.StatusWriteFailed: its plan, its carts or the
-// ask): nothing was taken and the fleet was not asked, so it is not a fleet
-// refusal. The order waits under read-failed,
-// keeping its soft holds, and the next pass asks again.
+// parkUnread is dispatch.ParkUnread in this package's name.
+func (s *Scanner) parkUnread(order *orders.Order, code protocol.QueueCode, err error) {
+	dispatch.ParkUnread(s.db, s.logFn, "fulfillment", order, code, err)
+}
+
+// statusWriteFailed answers an order not sent because a read or a write before the
+// fleet's ask failed (dispatch.StatusWriteFailed): nothing was taken and the fleet
+// was not asked, so it is not a fleet refusal, and the order waits, keeping its
+// soft holds.
 func (s *Scanner) statusWriteFailed(order *orders.Order, err error) bool {
-	var swf *dispatch.StatusWriteFailed
-	if !errors.As(err, &swf) {
+	if !dispatch.IsStatusWriteFailed(err) {
 		return false
 	}
-	s.logFn("fulfillment: order %d: %v — waiting (soft holds kept)", order.ID, err)
-	s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseReadFailed,
-		dispatch.QueueParams{Payload: order.PayloadCode})
+	s.parkUnread(order, protocol.QueueWaitingForMaterial, err)
 	return true
+}
+
+// parkRefusedDrop parks an order whose destination the settle did not give it.
+func (s *Scanner) parkRefusedDrop(order *orders.Order, dest dispatch.StorageDropoff) {
+	if dest.Cause.Unread() {
+		s.parkUnread(order, protocol.QueueWaitingForSlot, dest.Err)
+		return
+	}
+	s.setQueueReason(order, protocol.QueueWaitingForSlot, dest.Cause, dest.Params(order))
+	if s.debugLog != nil {
+		s.debugLog("fulfillment: order %d waits, destination not secured (%s): %v", order.ID, dest.Cause, dest.Err)
+	}
+}
+
+// parkUnheldBin parks an order whose bin the hold statement did not give it: another
+// order holds it (the race between the find and the hold), or the statement failed.
+func (s *Scanner) parkUnheldBin(order *orders.Order, err error) {
+	if plan.DatabaseFault(err) {
+		s.parkUnread(order, protocol.QueueWaitingForMaterial, err)
+		return
+	}
+	s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseBinLockRace,
+		dispatch.QueueParams{Payload: order.PayloadCode})
 }
 
 // stillHoldsBin reports whether order still has a live reservation on cart, the
@@ -1209,8 +1215,7 @@ func (s *Scanner) reholdNamedCart(order *orders.Order, cart int64, source string
 	case errors.Is(err, reservations.ErrNotTheNamedBin):
 		s.skipForNamedBin(order, cart, source)
 	default:
-		s.setQueueReason(order, protocol.QueueWaitingForMaterial, dispatch.CauseBinLockRace,
-			dispatch.QueueParams{Payload: order.PayloadCode})
+		s.parkUnheldBin(order, err)
 	}
 }
 

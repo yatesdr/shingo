@@ -21,6 +21,7 @@ const (
 // that name a containment destination, and holds says whether one is, or has
 // among its spots, a node.
 // PIN: TestQualityButton_IsToldByTheRoute
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func QualityButton(o *Order, claims []NodeClaim, holds func(dest, node string) bool) string {
 	move := o.OrderType == protocol.OrderTypeMove
 	for i := range claims {

@@ -64,6 +64,7 @@ func (s *ProcessService) List() ([]processes.Process, error) {
 // source of truth — Core's divert reads the claim through the mirror — and
 // a process-level copy of the same fact is exactly the second source that
 // drifts. The settings toggle reads this and writes through SetContainment.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *ProcessService) ContainmentState(processID int64) (bool, string, error) {
 	dests, err := s.db.ListProduceContainmentDestinations()
 	if err != nil {
@@ -76,6 +77,7 @@ func (s *ProcessService) ContainmentState(processID int64) (bool, string, error)
 // ContainmentStates is the list read: every process's derived containment
 // state in one query, keyed by process id — what the process list stamps
 // into its rows for the settings draft.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *ProcessService) ContainmentStates() (map[int64]string, error) {
 	return s.db.ListProduceContainmentDestinations()
 }
@@ -87,6 +89,7 @@ func (s *ProcessService) ContainmentStates() (map[int64]string, error) {
 // destination is asked of Core's list (kinds) as a claim's leg is, and nothing
 // is written when it is refused; what else a claim names is not the switch's
 // to judge (processes.SetContainmentDestination).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *ProcessService) SetContainment(kinds domain.CoreNodeKinds, processID int64, enabled bool, destination, by string) error {
 	dest := strings.TrimSpace(destination)
 	if enabled && dest == "" {

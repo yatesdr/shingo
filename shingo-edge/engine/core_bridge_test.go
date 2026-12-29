@@ -264,7 +264,7 @@ func ackSays(eng *Engine, kinds []string, keeps bool) {
 	if at.IsZero() {
 		at = eng.feeds.clock()
 	}
-	ack := &protocol.EdgeHeartbeatAck{ServerTS: stamp, Asks: kinds, Acts: actsOf(kinds, keeps), KeepPresses: keeps}
+	ack := &protocol.EdgeHeartbeatAck{ServerTS: stamp, Asks: kinds, Acts: actsOf(kinds, keeps)}
 	if eng.CoreSpeaksFeeds() {
 		ack.Feeds = map[string]string{}
 	}
@@ -279,9 +279,17 @@ func (e *Engine) setAskKinds(kinds []string) {
 }
 
 // actsOf is the kinds of act a Core that answers kinds takes from a station's log:
-// each it has of them, or none at one that takes no press so.
+// each it has of them, or none at one that takes no press so. One that has none of
+// them takes some other: every Core that checks a late press takes acts.
 func actsOf(kinds []string, keeps bool) []string {
-	return slices.DeleteFunc(slices.Clone(actKinds), func(k string) bool { return !keeps || !slices.Contains(kinds, k) })
+	if !keeps {
+		return nil
+	}
+	acts := slices.DeleteFunc(slices.Clone(actKinds), func(k string) bool { return !slices.Contains(kinds, k) })
+	if len(acts) == 0 {
+		return []string{"an act of another kind"}
+	}
+	return acts
 }
 
 // coreTakesPresses is an ack saying whether Core takes a press from the station's
@@ -309,7 +317,7 @@ func coreAnswersToo(eng *Engine, kinds ...string) {
 // kinds it answered and whether it took presses from the log. It has no station name,
 // so the word the next ack brings is not the same one and gets its row.
 func restoreWord(eng *Engine, kinds []string, keeps bool) {
-	body, err := json.Marshal(map[string]any{"asks": kinds, "acts": actsOf(kinds, keeps), "keep_presses": keeps})
+	body, err := json.Marshal(map[string]any{"asks": kinds, "acts": actsOf(kinds, keeps)})
 	if err == nil {
 		err = eng.link.Restore(string(body))
 	}

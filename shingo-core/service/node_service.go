@@ -291,8 +291,9 @@ func (s *NodeService) LogSetAside() (map[string]stationlog.SetAsideRows, error) 
 }
 
 // CountLogSetAside is how many rows of each station's log Core set aside in the
-// last d (stationlog.CountSetAside), for the Core Health strip.
-func (s *NodeService) CountLogSetAside(d time.Duration) (map[string]int, error) {
+// last d, and which never came (stationlog.CountSetAside), for the Core Health
+// strip.
+func (s *NodeService) CountLogSetAside(d time.Duration) (map[string]stationlog.SetAsideCount, error) {
 	return stationlog.CountSetAside(s.db.DB, d)
 }
 

@@ -269,10 +269,10 @@ func (d *Dispatcher) rowsAt(nodes []string) []protocol.NodeBinsRow {
 
 // takeOrder issues the plain order p asks for on behalf of env's station and
 // asks for its hand once, inside the door. A refusal wrote no row; an order the
-// planner cannot serve is issued and failed. asked is an ask's order, which is
-// refused instead when what stopped the planner is a read that failed (failedIn),
-// since an ask's door can answer that Core could not and an order message cannot.
-// PIN: TestDoors_AFaultIsNeverARefusal, TestOrderMessage_ADropThatCannotBeReadFailsItsOrder (www)
+// planner cannot serve is issued and failed. One whose planner was stopped by a read
+// that failed (failedIn) is issued and waits, unless it is an ask's (asked): an ask's
+// door can answer that Core could not, and a person presses again.
+// PIN: TestDoors_AFaultIsNeverARefusal, TestOrderMessage_ADropThatCannotBeReadWaits (www)
 func (d *Dispatcher) takeOrder(env *protocol.Envelope, p *protocol.OrderRequest, asked bool) (*orders.Order, *lifecycleError) {
 	// The planner decides before the row is born, so the pick rides the INSERT
 	// (orders.plan) and the scanner does not pick again. The decision is
@@ -661,6 +661,9 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 	// [pickup, wait@shallowest-slot] and ships unsealed whatever its lane's
 	// mark; a marked lane adds the inbound wait in front of the pickup.
 	plan, _, dwelling, err := d.digDwellPlan(order, sourceNode)
+	if databaseFault(err) {
+		return "", &StatusWriteFailed{OrderID: order.ID, Err: err}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -687,6 +690,9 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 		}
 	}
 	spliced, target, gated, err := d.spliceCoreWaits(d.db, plan, order.ID)
+	if databaseFault(err) {
+		return "", &StatusWriteFailed{OrderID: order.ID, Err: err}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -835,10 +841,14 @@ func (d *Dispatcher) DemoteAfterFleetRefusal(order *orders.Order, refusal error,
 // FleetRefusalCause names the wait a fleet-refused order parks under. It is
 // fleet-error ("Robot system not responding — retrying") unless the fleet was
 // never asked: a synthetic destination is refused at the commit seam before
-// any create, and parks under the cause planning writes for the same fact. A
-// fleet that answered (fleet.VendorError) has its words carried onto the
-// wait, since "not responding" is false of a system that responded.
+// any create, and parks under the cause planning writes for the same fact; or it said
+// yes and Core could not write that down (handoverToFleet), which is no answer of
+// the fleet's. A fleet that answered (fleet.VendorError) has its words carried onto
+// the wait, since "not responding" is false of a system that responded.
 func FleetRefusalCause(err error, destination string) (protocol.QueueCode, QueueCause, QueueParams) {
+	if errors.Is(err, plan.ErrReadFailed) { // the mark, for a fleet that times out reads as a fault of the connection
+		return protocol.QueueFleetUnavailable, CauseReadFailed, QueueParams{}
+	}
 	if IsSyntheticLocation(err) {
 		return protocol.QueueWaitingForSlot, CauseNGRPResolve, QueueParams{Destination: destination}
 	}
@@ -867,7 +877,11 @@ func (d *Dispatcher) DispatchDirect(order *orders.Order, sourceNode, destNode *n
 	// group's pass releases it. It takes nothing here.
 	var hand Hand
 	if destNode != nil && destNode.Name == order.DeliveryNode {
-		if storage, lane := storageDropoffOf(d.db, destNode); storage && plainGroupDrop(order, lane) {
+		storage, lane, err := storageDropoffOf(d.db, destNode)
+		if err != nil {
+			return "", &StatusWriteFailed{OrderID: order.ID, Err: err}
+		}
+		if storage && plainGroupDrop(order, lane) {
 			hand.DropGroup = lane.ParentName
 		}
 	}
@@ -890,18 +904,25 @@ func (d *Dispatcher) DispatchHand(order *orders.Order, binID int64, sourceNode, 
 	// has no slot reservation, and a loader window's row stays pending
 	// (holdPosition). A group drop keeps its slot as paper, as a complex group
 	// drop does (handFromComplexPlan).
-	if destNode != nil {
-		if destNode.Name != order.DeliveryNode {
-			if isStorageDropoff(d.db, order.DeliveryNode) {
-				hand.Slots = []HandSlot{{Node: destNode}}
-			}
-		} else if storage, lane := storageDropoffOf(d.db, destNode); storage {
-			if plainGroupDrop(order, lane) {
-				hand.DropGroup = lane.ParentName
-			} else {
-				hand.Slots = []HandSlot{{Node: destNode}}
-			}
-		}
+	var (
+		storage bool
+		lane    *nodes.Node
+		err     error
+	)
+	switch {
+	case destNode == nil:
+	case destNode.Name != order.DeliveryNode:
+		storage, err = isStorageDropoff(d.db, order.DeliveryNode)
+	default:
+		storage, lane, err = storageDropoffOf(d.db, destNode)
+	}
+	switch {
+	case err != nil:
+		return "", &StatusWriteFailed{OrderID: order.ID, Err: err}
+	case storage && plainGroupDrop(order, lane):
+		hand.DropGroup = lane.ParentName
+	case storage:
+		hand.Slots = []HandSlot{{Node: destNode}}
 	}
 	holds, err := d.resolveOrderLaneHolds(sourceNode)
 	if err != nil {
@@ -988,9 +1009,10 @@ func refusedOrder(err error) string {
 // ended its row: Core decides it (cancelRefusal) and answers with the terminal
 // write's own tell, or one order.error. One that does not ask (an older Edge,
 // a raw Kafka Direct envelope) is a decision already applied, which Core
-// follows, answer and all.
-// PIN: TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs
-// PIN: TestRunTwice_Cancel
+// follows, answer and all. One that Core could not decide or write is not
+// answered, and the station asks it again.
+// PIN: TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs, TestRunTwice_Cancel
+// PIN: TestHandleOrderCancel_AFailedStatementIsNotAnswered
 func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.OrderCancel) {
 	stationID := env.Src.Station
 	d.dbg("cancel request: station=%s uuid=%s reason=%s asks=%t", stationID, p.OrderUUID, p.Reason, p.Intent)
@@ -1020,7 +1042,12 @@ func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.Order
 		return
 	}
 	if p.Intent {
-		if code, why, refused := d.cancelRefusal(order); refused {
+		code, why, err := d.cancelRefusal(order)
+		if err != nil {
+			log.Printf("dispatch: cancel %s is not answered: where its bin is: %v", p.OrderUUID, err)
+			return
+		}
+		if code != "" {
 			d.dbg("cancel request: uuid=%s refused (%s): %s", p.OrderUUID, code, why)
 			d.replies.SendError(env, p.OrderUUID, code, why)
 			return
@@ -1033,7 +1060,9 @@ func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.Order
 	// cascade is unconditional.
 	// Scar: dispatch-cancel-parent-first
 	// PIN: TestCancelOrder_CascadesAfterResume
-	d.CancelOrderWithCascade(order, stationID, p.Reason, cause)
+	if err := d.CancelOrderWithCascade(order, stationID, p.Reason, cause); err != nil && !IsConcurrentTransition(err) {
+		return // logged where it failed (LifecycleService.CancelOrder)
+	}
 	if !p.Intent {
 		d.replies.SendCancelled(env, p.OrderUUID, p.Reason)
 	}
@@ -1078,27 +1107,31 @@ func (d *Dispatcher) finishCutCascade(env *protocol.Envelope, parent *orders.Ord
 }
 
 // cancelRefusal is Core's "cannot" to a cancel that asks (OrderCancel.Intent):
-// the order.error code and the sentence a person reads, or refused=false when
+// the order.error code and the sentence a person reads, or no code when
 // the cancel goes ahead. It decides on the order's row and where its cart is
 // (store.DB.OrderTrips), not on the station's copy of the status:
 //   - ended another way (confirmed, failed, skipped): CancelRefusedEnded;
 //   - its cart set down where the order takes it: CancelRefusedSetDown;
-//   - not lifted, carried, or a trip that cannot be read: no refusal.
+//   - not lifted, carried, or a stored plan that names no trip: no refusal.
 //
+// err is the database not answering where the cart is.
 // PIN: TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs
-func (d *Dispatcher) cancelRefusal(order *orders.Order) (code, why string, refused bool) {
+func (d *Dispatcher) cancelRefusal(order *orders.Order) (code, why string, err error) {
 	if protocol.IsTerminal(order.Status) {
-		return protocol.CancelRefusedEnded, d.endedSentence(order), true
+		return protocol.CancelRefusedEnded, d.endedSentence(order), nil
 	}
 	trips, err := d.db.OrderTrips([]*orders.Order{order})
+	if databaseFault(err) {
+		return "", "", err
+	}
 	if err != nil {
 		log.Printf("dispatch: cancel %s: where its cart is: %v (the cancel goes ahead)", order.EdgeUUID, err)
-		return "", "", false
+		return "", "", nil
 	}
 	if trips[order.ID] != domain.TripSetDown {
-		return "", "", false
+		return "", "", nil
 	}
-	return protocol.CancelRefusedSetDown, d.setDownSentence(order), true
+	return protocol.CancelRefusedSetDown, d.setDownSentence(order), nil
 }
 
 // setDownSentence is a set-down refusal's sentence: where the order set its

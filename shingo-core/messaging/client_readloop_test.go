@@ -14,6 +14,7 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
+	"shingo/protocol/testutil"
 	"shingocore/config"
 )
 
@@ -73,7 +74,8 @@ func (r *orderRecordingReader) CommitMessages(_ context.Context, msgs ...kafka.M
 	return nil
 }
 
-func (r *orderRecordingReader) Close() error { return nil }
+func (r *orderRecordingReader) Stats() kafka.ReaderStats { return kafka.ReaderStats{} }
+func (r *orderRecordingReader) Close() error             { return nil }
 
 func (r *orderRecordingReader) snapshot() []string {
 	r.mu.Lock()
@@ -158,51 +160,6 @@ func TestReadLoop_HandlerPanicIsRecoveredAndTheLoopMovesOn(t *testing.T) {
 	}
 }
 
-// TestReadLoop_CatchingUpUntilWhatWaitedIsRead: with several messages waiting
-// when the reader starts, Core is catching up while each of those is handled,
-// and the pass is asked for once, after the last; what arrives meanwhile does
-// not lengthen it. One message alone waits for nothing, and a reader that never
-// gets the rest holds robots no longer than the limit.
-// MUTATION: compare each message with its own high-water mark: the message that
-// came meanwhile is counted too.
-func TestReadLoop_CatchingUpUntilWhatWaitedIsRead(t *testing.T) {
-	t.Parallel()
-	msg := func(offset, end int64) kafka.Message {
-		return kafka.Message{Topic: "shingo.orders", Offset: offset, HighWaterMark: end, Value: []byte("m")}
-	}
-	for _, tc := range []struct {
-		name  string
-		msgs  []kafka.Message
-		limit time.Duration
-		begun bool // an earlier reader began the wait and lost its broker
-		want  []string
-	}{
-		{"three waited, and a fourth came meanwhile", []kafka.Message{msg(5, 8), msg(6, 8), msg(7, 9), msg(8, 9)}, time.Minute, false,
-			[]string{"catching up", "catching up", "catching up", "pass", "caught up"}},
-		{"one alone", []kafka.Message{msg(5, 6), msg(6, 7)}, time.Minute, false, []string{"caught up", "caught up"}},
-		{"the rest never came", []kafka.Message{msg(5, 8)}, 0, false, []string{"caught up"}},
-		{"the next reader finds one left", []kafka.Message{msg(7, 8), msg(8, 9)}, time.Minute, true,
-			[]string{"catching up", "pass", "caught up"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			c := NewClient(&config.MessagingConfig{})
-			c.catchUpWait = tc.limit
-			if tc.begun {
-				c.catchingUpUntil.Store(time.Now().Add(tc.limit).UnixNano())
-			}
-			var got []string
-			c.CaughtUp = func() { got = append(got, "pass") }
-			runClientReadLoopOver(t, c, newOrderRecordingReader(tc.msgs...), func(string, []byte) {
-				got = append(got, map[bool]string{true: "catching up", false: "caught up"}[c.CatchingUp()])
-			})
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("handled as %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 // TestHold_KeepsTheMessageUntilTheReadAnswers: a gate that cannot read holds
 // its message where it is. The handler runs once the read answers, nothing
 // behind the message is fetched before that, and the log says it is holding once
@@ -236,6 +193,8 @@ func TestHold_KeepsTheMessageUntilTheReadAnswers(t *testing.T) {
 	if got := r.snapshot(); !reflect.DeepEqual(got, want) {
 		t.Errorf("readLoop call order = %v, want %v", got, want)
 	}
+	// The hold's own wait writes its last line on a goroutine of its own.
+	testutil.Eventually(t, 5*time.Second, func() bool { return !c.CatchingUp() })
 	for _, line := range []string{"messaging: holding the message in hand", "messaging: going on after"} {
 		if n := strings.Count(out.String(), line); n != 1 {
 			t.Errorf("%q logged %d time(s) over three failed reads, want once", line, n)

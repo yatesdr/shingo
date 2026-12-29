@@ -705,8 +705,8 @@ func TestStorageDropoff_RoleGate(t *testing.T) {
 		{"missing node", "NO-SUCH-NODE", false},
 	}
 	for _, c := range cases {
-		if got := isStorageDropoff(d.db, c.node); got != c.want {
-			t.Errorf("%s: isStorageDropoff(%q) = %v, want %v", c.name, c.node, got, c.want)
+		if got, err := isStorageDropoff(d.db, c.node); got != c.want || err != nil {
+			t.Errorf("%s: isStorageDropoff(%q) = %v, %v, want %v", c.name, c.node, got, err, c.want)
 		}
 	}
 }

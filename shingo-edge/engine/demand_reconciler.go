@@ -194,9 +194,10 @@ func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.Runtime
 	}
 	// manual_swap nodes (loaders, unloaders) have no PLC tag on their
 	// contents, so their count is a declaration, not a measurement; loader
-	// replenishment is Core's. The guard sits with the decision, which has
-	// two callers.
-	if claim.IsLoaderNode() {
+	// replenishment is Core's, and Core's loaders are asked too: one drawn over
+	// a position leaves the claim stored there (synthLoaderClaim).
+	// PIN: TestLevelSweep_AWindowOfCoresLoadersIsNotAskedFor
+	if claim.IsLoaderNode() || e.synthLoaderClaim(node.CoreNodeName) != nil {
 		return
 	}
 	// The claim's part on hand (RuntimeState.ClaimPartOnHand): none where a

@@ -67,6 +67,8 @@ var seatLogExempt = map[string]string{
 		"table, each kept column's value as it was, so no seat's state changes",
 	"store/migration_v75.go:v75Down": "a migration's way back: puts the keeper holds back into the runtime row's " +
 		"hold columns, which this build reads no column of",
+	"store/migration_v86.go:v86Up": "a migration: sets each seat's closed cart (closed_cart) to what the log's rows " +
+		"already say it is",
 }
 
 // seatLogTestOnly are writers no production code calls: the test fixtures

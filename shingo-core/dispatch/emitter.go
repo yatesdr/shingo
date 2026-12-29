@@ -25,6 +25,7 @@ type Emitter interface {
 	// (a station's order into containment or out of it), or its end put one back
 	// (store.Ended.HeldAgain), so the containment snapshot is pushed, as the hold
 	// door's write pushes it.
+	// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 	EmitBinHeld(binID int64)
 
 	// ProjectOrder pushes a whole order row down to the station that owns it, so

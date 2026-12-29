@@ -206,6 +206,7 @@ func holdOfBin(t *testing.T, db interface {
 // A STATION'S HOLD IS ONE ACT: the move that takes the bin to containment, the
 // check that the bin stands where the station read it, and the hold marker are
 // born together (protocol.OrderRequest.QualityHoldBy).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func TestNamedBinMove_HoldMarksTheBinAtBirth(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -246,6 +247,7 @@ func TestNamedBinMove_HoldMarksTheBinAtBirth(t *testing.T) {
 
 // A hold whose bin is not on the source the station read is refused at
 // intake with the sentence, and nothing is born: no order, no marker.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func TestNamedBinMove_HoldOfABinNotAtTheSourceIsRefused(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -286,6 +288,7 @@ func TestNamedBinMove_HoldOfABinNotAtTheSourceIsRefused(t *testing.T) {
 // The hold makes the move wait for nothing, and a move that is refused leaves it
 // on.
 // cost: 3 leaves, each its own database: a move born, and the two refusals.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func TestQualityHold_AReleaseRidesItsMove(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -366,6 +369,7 @@ func TestQualityHold_AReleaseRidesItsMove(t *testing.T) {
 // bare. An order whose bin a person moved before Core read it is refused in the
 // plain line's words, and one that names no bin to hold is refused: nothing is born.
 // cost: 5 leaves, each its own database: a born hold, a locked bin's two ends, two refusals.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func TestQualityHold_ACurtainedLinesHoldRidesItsOrder(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

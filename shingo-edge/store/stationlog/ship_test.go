@@ -39,12 +39,12 @@ func put(t *testing.T, db *store.DB, era, id int64, kind, body string) {
 	testutil.MustNoErr(t, err, fmt.Sprintf("row %d/%d", era, id))
 }
 
-// TestStationLog_RowsAfterStopsAtAHole pins the page read: the rows after a
-// key in id order, at most the limit, cut before a missing id, so a page is
-// never sent across a hole; a start row's mark is read back by StartsIn, and
-// Oldest is the lowest id above a key. The fixture's hole at 4 stands in for
-// rows a purge took.
-func TestStationLog_RowsAfterStopsAtAHole(t *testing.T) {
+// TestStationLog_RowsAfterIsTheNextRunHeld pins the page read: the next run of rows
+// above a key wherever it starts, in id order, at most the limit, cut before a
+// missing id, so no hole is inside a page, and whether a row above it may be held; a
+// start row's mark is read back by StartsIn. The fixture's holes at 1 and 4 stand
+// in for rows a purge took.
+func TestStationLog_RowsAfterIsTheNextRunHeld(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	for _, id := range []int64{2, 3, 5, 6} {
@@ -63,15 +63,16 @@ func TestStationLog_RowsAfterStopsAtAHole(t *testing.T) {
 		limit int
 		want  string
 	}{
-		{1, 10, "[2 3]"}, {3, 10, "[]"}, {4, 10, "[5 6 7]"}, {4, 2, "[5 6]"}, {7, 10, "[]"},
+		{0, 10, "[2 3] true"}, {1, 10, "[2 3] true"}, {3, 10, "[5 6 7] false"}, {4, 10, "[5 6 7] false"},
+		{4, 2, "[5 6] true"}, {7, 10, "[] false"},
 	} {
-		rows, err := stationlog.RowsAfter(db.DB, 1, c.after, c.limit)
+		rows, more, err := stationlog.RowsAfter(db.DB, 1, c.after, c.limit)
 		testutil.MustNoErr(t, err, "rows after")
-		if got := fmt.Sprint(ids(rows)); got != c.want {
-			t.Errorf("after %d (limit %d): ids %s, want %s", c.after, c.limit, got, c.want)
+		if got := fmt.Sprint(ids(rows), more); got != c.want {
+			t.Errorf("after %d (limit %d): ids and more %s, want %s", c.after, c.limit, got, c.want)
 		}
 	}
-	rows, err := stationlog.RowsAfter(db.DB, 1, 6, 1)
+	rows, _, err := stationlog.RowsAfter(db.DB, 1, 6, 1)
 	testutil.MustNoErr(t, err, "row 7")
 	if len(rows) != 1 || rows[0].Kind != protocol.LogKindStart || string(rows[0].Body) != `{"mark":"m7","at":"x"}` {
 		t.Errorf("row 7 read as %+v", rows)
@@ -80,12 +81,6 @@ func TestStationLog_RowsAfterStopsAtAHole(t *testing.T) {
 	testutil.MustNoErr(t, err, "starts")
 	if fmt.Sprint(starts) != "[{7 m7}]" {
 		t.Errorf("starts %v, want [{7 m7}]", starts)
-	}
-	if oldest, err := stationlog.Oldest(db.DB, 1, 0); err != nil || oldest != 2 {
-		t.Errorf("oldest = %d, %v; want 2", oldest, err)
-	}
-	if oldest, err := stationlog.Oldest(db.DB, 2, 0); err != nil || oldest != 0 {
-		t.Errorf("oldest of an empty era = %d, %v; want 0", oldest, err)
 	}
 }
 
@@ -182,45 +177,46 @@ func TestStationLog_PurgeKeepsTheFloorTheHeadAndTheLastDays(t *testing.T) {
 	}
 }
 
-// TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom pins the purge's
-// one keep below the floor and the cutoff: the row a seat with no cart open
-// reads its closed cart from (ClosedCartSQL), however old, so a cart a RELEASE
-// closed stays closed through any purge. Seat 1's cart 7001 is closed at row
-// 2; seat 2's 7002 at row 3, lifted at row 5; seat 3's 7003 at row 4, with a
-// cart open now. Every row is older than the cutoff but the head (row 9).
-func TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom(t *testing.T) {
+// TestStationLog_AClosedSeatKeepsItsCartThroughThePurge: a cart a RELEASE closed stays
+// closed on its seat when the purge takes every row that says so, the RELEASE's too,
+// and the seat's next rows name it closed still. Seat 1's cart 7001 is closed, seat 2's
+// 7002 was closed and has left, seat 3 has a cart open since 7003 was closed there.
+func TestStationLog_AClosedSeatKeepsItsCartThroughThePurge(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	day := func(d int) string {
-		return stationlog.Stamp(time.Date(2026, 12, d, 12, 0, 0, 0, time.UTC))
+	_, err := db.Exec(`INSERT INTO process_node_runtime_states (process_node_id, active_bin_id) VALUES (1, NULL), (2, NULL), (3, NULL)`)
+	testutil.MustNoErr(t, err, "three seats")
+	row := func(kind stationlog.Kind, seat int64, body any) {
+		t.Helper()
+		_, err := stationlog.AppendSeat(db.DB, kind, seat, body)
+		testutil.MustNoErr(t, err, "append "+string(kind))
 	}
-	_, err := db.Exec(`INSERT INTO process_node_runtime_states (process_node_id, active_bin_id) VALUES (1, NULL), (2, NULL), (3, 7300)`)
-	testutil.MustNoErr(t, err, "seats 1 and 2 with no cart open, seat 3 with one")
-	closes := func(seat, cart int) string {
-		return fmt.Sprintf(`{"seat":%d,"cart":%d,"close":true,"after":{"cart":%d,"closed":true}}`, seat, cart, cart)
+	for seat, cart := range map[int64]int64{1: 7001, 2: 7002, 3: 7003} {
+		row(stationlog.KindRelease, seat, stationlog.Release{Seat: seat, Cart: cart, Close: true})
 	}
-	put(t, db, 1, 1, "reading", `{"at":"`+day(1)+`"}`)
-	put(t, db, 1, 2, "release", closes(1, 7001))
-	put(t, db, 1, 3, "release", closes(2, 7002))
-	put(t, db, 1, 4, "release", closes(3, 7003))
-	put(t, db, 1, 5, "leave", `{"seat":2,"cart":7002,"after":{"cart":null,"closed":false}}`)
-	put(t, db, 1, 6, "reading", `{"at":"`+day(2)+`"}`)
-	put(t, db, 1, 7, "draw", `{"seat":1}`)
-	put(t, db, 1, 8, "reading", `{"at":"`+day(3)+`"}`)
-	put(t, db, 1, 9, "reading", `{"at":"`+day(9)+`"}`)
-	n, _, err := stationlog.Purge(db.DB, stationlog.Ref{Era: 9, ID: 99}, time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
+	row(stationlog.KindLeave, 2, stationlog.Change{Seat: 2, Cart: 7002})
+	_, err = db.Exec(`UPDATE process_node_runtime_states SET active_bin_id = 7300 WHERE process_node_id = 3`)
+	testutil.MustNoErr(t, err, "seat 3's next cart")
+	row(stationlog.KindBind, 3, stationlog.Change{Seat: 3, Cart: 7300})
+	old, now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	put(t, db, 1, 6, "reading", `{"at":"`+stationlog.Stamp(old)+`"}`)
+	put(t, db, 1, 7, "reading", `{"at":"`+stationlog.Stamp(now)+`"}`)
+
+	n, _, err := stationlog.Purge(db.DB, stationlog.Ref{Era: 9, ID: 99}, now.AddDate(0, 0, -3))
 	testutil.MustNoErr(t, err, "purge")
-	left := keys(t, db)
-	if n != 7 || fmt.Sprint(left) != "[{1 2} {1 9}]" {
-		t.Errorf("purged %d, left %v; want 7 purged and seat 1's RELEASE row and the head left", n, left)
+	if left := keys(t, db); n != 6 || fmt.Sprint(left) != "[{1 7}]" {
+		t.Errorf("purged %d, left %v; want 6 purged and the head alone left", n, left)
 	}
 	for seat, want := range map[int64]int64{1: 7001, 2: 0, 3: 0} {
-		var closed int64
-		testutil.MustNoErr(t, db.QueryRow(`SELECT COALESCE(`+stationlog.ClosedCartSQL("rs")+`, 0)
-			FROM process_node_runtime_states rs WHERE process_node_id = ?`, seat).Scan(&closed), "the closed cart")
-		if closed != want {
-			t.Errorf("after the purge seat %d reads closed cart %d, want %d: the purge took the row the seat "+
-				"reads its closed cart from, and the cart a RELEASE closed reads as gone", seat, closed, want)
+		ref, err := stationlog.AppendDraw(db.DB, stationlog.Draw{Seat: seat})
+		testutil.MustNoErr(t, err, "the seat's next stroke")
+		var closed, said int64
+		testutil.MustNoErr(t, db.QueryRow(`SELECT COALESCE(`+stationlog.ClosedCartSQL("rs")+`, 0),
+			(SELECT CASE WHEN json_extract(body, '$.closed') THEN json_extract(body, '$.cart') ELSE 0 END FROM station_log WHERE era = ?1 AND id = ?2)
+			FROM process_node_runtime_states rs WHERE process_node_id = ?3`, ref.Era, ref.ID, seat).Scan(&closed, &said), "the closed cart")
+		if closed != want || said != want {
+			t.Errorf("after the purge seat %d holds cart %d closed and its next stroke names %d closed, want %d: a "+
+				"seat repair would open the cart again", seat, closed, said, want)
 		}
 	}
 }
@@ -312,6 +308,42 @@ func TestReadActs_EveryActWithItsAnswer(t *testing.T) {
 		if strings.Contains(step, "SCAN") && !strings.Contains(step, "idx_station_log_act") {
 			t.Errorf("a step of it is %q: it reads the log's other rows", step)
 		}
+	}
+}
+
+// TestReadActs_ARowThatDoesNotReadIsReadAsFarAsItGoes: a row of another shape than an
+// act's, or an answer's, gives what of it reads and why the rest does not, and hides no
+// row after it. An act that an answer names does not wait, whatever that answer says.
+func TestReadActs_ARowThatDoesNotReadIsReadAsFarAsItGoes(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	put(t, db, 1, 1, "act", `{"act":"answered","kind":"bin.push","at":"x"}`)
+	put(t, db, 1, 2, "answer", `{"act":"answered","status":"no","sentence":"the bin changed"}`)
+	put(t, db, 1, 3, "act", `{"act":"a time","kind":"bin.load","seat":1,"bin":77,"at":10,"ask":{"bin_id":77}}`)
+	put(t, db, 1, 4, "act", `[]`)
+	put(t, db, 1, 5, "act", `{"act":"a seat","kind":"bin.load","seat":"one","bin":78,"after":7}`)
+	put(t, db, 1, 6, "act", `{"act":"whole","kind":"bin.count","seat":1,"bin":77,"at":"y","ask":{"bin_id":77}}`)
+	put(t, db, 1, 7, "answer", `{"act":"whole","status":409,"sentence":"counted since"}`)
+
+	acts, err := stationlog.ReadActs(db.DB)
+
+	testutil.MustNoErr(t, err, "read the acts")
+	var got []string
+	for _, a := range acts {
+		said := "waits"
+		if a.Answer != nil {
+			said = fmt.Sprintf("%d %q at %d", a.Answer.Status, a.Answer.Sentence, a.Answer.Ref.ID)
+		}
+		got = append(got, fmt.Sprintf("%d %q %s seat %d bin %d whole %t: %s", a.Ref.ID, a.Act, a.Kind, a.Seat, a.Bin, a.Unread == nil, said))
+	}
+	if want := []string{
+		`1 "answered" bin.push seat 0 bin 0 whole false: 0 "the bin changed" at 2`,
+		`3 "a time" bin.load seat 1 bin 77 whole false: waits`,
+		`4 ""  seat 0 bin 0 whole false: waits`,
+		`5 "a seat" bin.load seat 0 bin 78 whole false: waits`,
+		`6 "whole" bin.count seat 1 bin 77 whole true: 409 "counted since" at 7`,
+	}; !slices.Equal(got, want) {
+		t.Errorf("the acts read\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

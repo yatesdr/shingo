@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/liveness"
 	"shingo/protocol/lockcheck"
 	"shingoedge/corelink"
@@ -27,14 +28,15 @@ import (
 //  1. a refused act changes nothing;
 //  2. the press: an operator's act declares what it declares whether its legs
 //     go now or hold — the departing produce bin's count splits at the press,
-//     and a sequential line moves to its partner (the held press);
+//     and a sequential line moves to its partner (the held press). A leg an
+//     earlier press released (release.Kept) is declared by that one alone;
 //  3. the intents, for every leg the act covers, before any envelope;
 //  4. each leg that goes, lifters first: its paperwork, the flush, the
 //     envelope with its echo, and the intent's sent_at in the outbox's
 //     transaction; each leg that holds: the sentence for the panel.
 //
-// A failure is I/O only, after every gate: the unsent intents remain and the
-// worker retries them.
+// A failure is I/O only, after every gate: the unsent intents remain, the panel
+// says why, and the worker retries them.
 func (e *Engine) commitAct(act *releaseAct, p release.ActPlan, lls []*legLoad) error {
 	e.emitLogs(p.Logs)
 	if p.Refusal != nil {
@@ -79,6 +81,9 @@ func (e *Engine) commitAct(act *releaseAct, p release.ActPlan, lls []*legLoad) e
 			released, err := e.commitLeg(act, trunk, ll)
 			if err != nil {
 				act.fail(d.OrderID, err)
+				if ll.order != nil && ll.order.ReleaseHeld != err.Error() {
+					e.setReleaseHeld(d.OrderID, err.Error())
+				}
 				continue
 			}
 			if released {
@@ -105,6 +110,9 @@ func (e *Engine) commitAct(act *releaseAct, p release.ActPlan, lls []*legLoad) e
 				}
 			}
 			e.logRelease("order=%d held at %s: %s", d.OrderID, d.Gate, d.Sentence)
+		case release.Kept:
+			// The earlier press is planned again now, not on the next floor.
+			e.wakeOrderNodes(ll.order, "pressed again")
 		default:
 			e.emitLogs(d.Logs)
 		}
@@ -141,6 +149,7 @@ func (e *Engine) writeIntent(act *releaseAct, d release.Decision, ll *legLoad) {
 		Purpose:     ll.point.Purpose,
 		Origin:      act.Origin,
 		CalledBy:    act.CalledBy,
+		PressedAt:   clock.Now().UTC(),
 		Choices: release.Choices{
 			Mode: string(ll.disp.Mode), Captures: ll.disp.LinesideCapture, PartialCount: ll.disp.TypedCount(),
 		},

@@ -242,19 +242,18 @@ type StationNodeView struct {
 	AutoReorderChip    string `json:"auto_reorder_chip,omitempty"`
 	AutoReorderRestart bool   `json:"auto_reorder_restart,omitempty"`
 	// ContainmentReleaseTarget marks this node as a QUALITY CONTAINMENT
-	// position: non-empty when some producing claim names this node as its
-	// containment destination, and carries that claim's OutboundDestination —
-	// where a verified bin walks when the inspector releases it. The tile's
-	// modal renders Verify Good off this field and nothing else: the
-	// containment position itself carries no claim (it must stay inert to
-	// demand and sourcing), so this stamp is the only way the screen knows
-	// what the spot is. Refused-stamp rule: claims DISAGREEING about the
-	// outbound (two producers, two FG drops) leave the field empty — a tile
-	// with no action is the safe rendering of a config problem.
+	// position, some producing claim's containment destination, and carries that
+	// claim's OutboundDestination: where a bin verified good is released to. The
+	// position itself carries no claim (it stays inert to demand and sourcing), so
+	// this stamp is how the tile knows what the spot is. Claims that disagree about
+	// the outbound (two producers, two FG drops) leave it empty: a tile with no
+	// action is the safe rendering of a config problem.
+	// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 	ContainmentReleaseTarget string `json:"containment_release_target,omitempty"`
 	// ContainmentHoldAt is when the hold on the bin of such a position was put on
 	// (protocol.ContainmentBin.HoldAt), absent for none: the page's Verify Good
 	// sends it with the bin, so Core ends that hold and no later one.
+	// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 	ContainmentHoldAt *time.Time `json:"containment_hold_at,omitempty"`
 	// ContainmentFlagged is the FLAG's presence on the floor: the bin on this
 	// tile carries a payload whose containment flag is ACTIVE on Core, so its
@@ -262,6 +261,7 @@ type StationNodeView struct {
 	// operator watching the tile sees the state and the coming divert instead
 	// of being surprised by a robot heading somewhere unexpected. Empty/false
 	// on everything else.
+	// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 	ContainmentFlagged bool `json:"containment_flagged,omitempty"`
 	// BufferPartial names the buffer spot a clear of this home would bring
 	// home: set on a dedicated home holding a stocked bin of its part when a
@@ -408,6 +408,7 @@ type OperatorStationView struct {
 	// be stamped. Absent otherwise. The station's sign says it. Stamped by www
 	// apiGetOperatorStationView.
 	// PIN: TestStationView_SaysWhenContainmentIsNotKnown.
+	// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 	Containment *ContainmentKnown `json:"containment,omitempty"`
 	// Catalog says when the Edge's copy of Core's payload catalog (each
 	// part's capacity and manifest lines; the load modal reads them) is old:
@@ -436,6 +437,7 @@ type CatalogKnown struct {
 }
 
 // ContainmentKnown is whether a view's containment is known.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 type ContainmentKnown struct {
 	Known bool `json:"known"`
 }
@@ -751,6 +753,10 @@ type stationOrder struct {
 	// "Released" and the panel that it waits on the robot system. Absent while
 	// false.
 	ReleaseUnsettled bool `json:"release_unsettled,omitempty"`
+	// ReleaseWaits: released here by a person, and the release waits to go
+	// (Order.ReleaseWaits). The board drops RELEASE, the tile says "Released",
+	// and ReleasePress what it waits on. Absent while false.
+	ReleaseWaits bool `json:"release_waits,omitempty"`
 	// SentHome: Core's changeover act sends the leg home with its bins
 	// (Order.SentHome); the tile says "Robot going home". Absent while false.
 	SentHome bool `json:"sent_home,omitempty"`
@@ -776,19 +782,33 @@ type TilePress struct {
 	Refused bool   `json:"refused,omitempty"`
 }
 
-// PressWaits is the sentence of a press sent at and not answered by Core.
+// PressWaits is the sentence of a press sent at (the zero time: not known) and not
+// answered by Core.
 func PressWaits(press string, at time.Time) string {
-	return press + " sent, waiting for Core since " + clockTime(at)
+	press += " sent, waiting for Core"
+	if !at.IsZero() {
+		press += " since " + clockTime(at)
+	}
+	return press
 }
 
 // PressRefused is the sentence of a press Core refused, with Core's reason.
 func PressRefused(press, why string) string { return press + " refused: " + why }
 
+// pressedAt is a press with when it was made; the zero time is not known, and
+// nothing is said of it.
+func pressedAt(press string, at time.Time) string {
+	if at.IsZero() {
+		return press
+	}
+	return press + " at " + clockTime(at)
+}
+
 // PressEnded is the sentence of a press of the station's log that was not done: the
-// press, when it was made, the bin it was on ("" for none) and why, as Core's refusal
-// or, not refused, as what became of it.
+// press, when it was made (pressedAt), the bin it was on ("" for none) and why, as
+// Core's refusal or, not refused, as what became of it.
 func PressEnded(press string, at time.Time, bin string, refused bool, why string) string {
-	said := press + " at " + clockTime(at)
+	said := pressedAt(press, at)
 	if bin != "" {
 		said += " on bin " + bin
 	}
@@ -796,6 +816,16 @@ func PressEnded(press string, at time.Time, bin string, refused bool, why string
 		return PressRefused(said, why)
 	}
 	return said + ": " + why
+}
+
+// PressHeld is the sentence of a press that is remembered and goes by itself:
+// when it was made (pressedAt) and what it waits on ("": not known).
+func PressHeld(press string, at time.Time, waitsOn string) string {
+	press = pressedAt(press, at) + " held"
+	if waitsOn != "" {
+		press += ": " + waitsOn
+	}
+	return press
 }
 
 // CoreWait is what a line's card says while an order of the line's waits for
@@ -820,7 +850,7 @@ func stationOrders(orders []Order) []stationOrder {
 			SourceNode: o.SourceNode, DeliveryNode: o.DeliveryNode, ETA: o.ETA, AutoConfirm: o.AutoConfirm,
 			QueueReason: o.QueueReason, QueueCode: o.QueueCode, SiblingOrderID: o.SiblingOrderID, LaneHeld: o.LaneHeld,
 			Departed: o.Departed, Elsewhere: o.Elsewhere, CreatedAt: o.CreatedAt, FaultLine: stationFaultLine(o, now),
-			RobotID: o.RobotID, ReleaseSent: o.ReleaseSent, ReleaseUnsettled: o.ReleaseUnsettled, SentHome: o.SentHome,
+			RobotID: o.RobotID, ReleaseSent: o.ReleaseSent, ReleaseUnsettled: o.ReleaseUnsettled, ReleaseWaits: o.ReleaseWaits, SentHome: o.SentHome,
 			CancelSent: o.CancelSent, CancelRefused: o.CancelRefused, AwaitsCore: o.AwaitsCore(),
 		}
 	}

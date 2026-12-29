@@ -387,11 +387,15 @@ func TestStationCounterDoors_AProductionCounterIsNotOne(t *testing.T) {
 
 // TestProcessCounter_MovesPLCBesideItsStationCounters: the production counter
 // moves to another PLC while its process has station counters, and each stays
-// on the PLC and tag it reads. The one move refused is to the MES struct a
-// station counter reads there: the two would count the same strokes.
+// on the PLC and tag it reads. The one move refused is to the MES struct a station
+// counter reads there, from another PLC or from another tag of the same one: the
+// two would count the same strokes.
 func TestProcessCounter_MovesPLCBesideItsStationCounters(t *testing.T) {
 	t.Parallel()
-	eng, pid, _, _ := stationRig(t)
+	eng, pid, _, wl := stationRig(t)
+	wl.tags = append(wl.tags,
+		plc.WarlinkTagInfo{Name: "mes_cell.Prod_Counter_01", Type: "DINT"},
+		plc.WarlinkTagInfo{Name: "MES_Third.Prod_Counter_01", Type: "DINT"})
 	lc, err := eng.CreateStationCounter(pid, "load station", "", "Sta010.Prod_Tool_1_CNT.ACC", "")
 	testutil.MustNoErr(t, err, "station counter")
 	_, err = eng.db.CreateLineCounter(pid, "end station", "plc-2", "MES_Cell.Prod_Counter_03", "")
@@ -412,6 +416,13 @@ func TestProcessCounter_MovesPLCBesideItsStationCounters(t *testing.T) {
 	if got, err := eng.db.GetLineCounter(lc.ID); err != nil || got.PLCName != "plc" || got.TagName != "Sta010.Prod_Tool_1_CNT.ACC" {
 		t.Errorf("load station after the move = %+v (%v), want it on plc still", got, err)
 	}
+	if err := move("mes_cell.Prod_Counter_01"); err == nil || !strings.Contains(err.Error(), "end station") {
+		t.Errorf("a new tag on the same PLC, in the struct end station reads = %v, want a refusal naming it", err)
+	}
+	if p := mustProcess(t, eng.db, pid); p.CounterTagName != "MES_Other.Prod_Counter_01" {
+		t.Errorf("a refused edit wrote the tag: %q", p.CounterTagName)
+	}
+	testutil.MustNoErr(t, move("MES_Third.Prod_Counter_01"), "a new tag on the same PLC, in a struct nobody reads")
 }
 
 // TestBind_ManyIsAllOrNothing: Position settings' Counted at saves every row

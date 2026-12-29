@@ -154,6 +154,22 @@ type HeldHand struct {
 	Vendor string
 }
 
+// Unread is the error of a hand that a failed read or write of Core's own stopped,
+// at whichever leg, before the fleet was asked; nil for every other answer. err is
+// HandHeld's.
+func (h HeldHand) Unread(err error) error {
+	r, refused := AsHandRefusal(err)
+	switch {
+	case h.Dropoff.Cause.Unread():
+		return h.Dropoff.Err
+	case h.Lanes != nil:
+		return h.Lanes
+	case IsStatusWriteFailed(err), refused && r.Cause.Unread():
+		return err
+	}
+	return nil
+}
+
 // HandHeld hands a plain order that already holds its bin (its row), in
 // the one sequence both such doors use: secure and settle the destination slot
 // (ReserveStorageDropoff, owner-idempotent: a slot the order reserved earlier
@@ -189,7 +205,8 @@ func HandHeld(d heldHand, order *orders.Order, binID int64, sourceNode *nodes.No
 //     or the one bin it names has left its source; nothing is held; not a wait;
 //   - ConcurrentTransition: the order moved under us, or another caller is
 //     asking for it; nothing is held; yield;
-//   - any other error: a database fault; nothing is held.
+//   - *StatusWriteFailed: a database fault; nothing is held, and the fleet was
+//     not asked. PIN: TestHand_ADatabaseFaultIsNotTheFleetsRefusal
 func (d *Dispatcher) acquireHand(order *orders.Order, h Hand, entering []*nodes.Node, ask string) error {
 	_, err := d.acquireHands([]handTake{{order: order, hand: h, entering: entering, ask: ask}})
 	return err
@@ -216,9 +233,19 @@ type handTake struct {
 // test only its own row (OwnerLiveSQL), and the partner cascade runs after a
 // terminalize commits.
 func (d *Dispatcher) acquireHands(takes []handTake) (int, error) {
+	// The lanes each take enters, before the transaction opens: a read past an
+	// open one waits for a second connection.
+	// PIN: TestHand_ReadsNothingPastItsTransaction
+	inside := make([][]int64, len(takes))
+	for i, t := range takes {
+		var err error
+		if inside[i], err = d.lanesFor(t.entering...); err != nil {
+			return i, &StatusWriteFailed{OrderID: t.order.ID, Err: err}
+		}
+	}
 	tx, err := d.db.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("hand: begin for order %d: %w", takes[0].order.ID, err)
+		return 0, &StatusWriteFailed{OrderID: takes[0].order.ID, Err: fmt.Errorf("begin the hand: %w", err)}
 	}
 	defer tx.Rollback() // no-op once committed
 
@@ -236,20 +263,19 @@ func (d *Dispatcher) acquireHands(takes []handTake) (int, error) {
 	}
 	if len(laneIDs) > 0 {
 		if err := reservations.LockLanesTx(tx, laneIDs...); err != nil {
-			return lockFor, &HandRefusal{OrderID: takes[lockFor].order.ID, Leg: HandLegLane,
-				Code: protocol.QueueWaitingForMaterial, Cause: CauseLaneAcquireError, Err: err}
+			return lockFor, legStopped(takes[lockFor].order.ID, HandLegLane, CauseLaneAcquireError, err)
 		}
 	}
 	finishes := make([]func(), 0, len(takes))
 	for i, t := range takes {
-		finish, err := d.takeHandTx(tx, t)
+		finish, err := d.takeHandTx(tx, t, inside[i])
 		if err != nil {
 			return i, err
 		}
 		finishes = append(finishes, finish)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("hand: commit for order %d: %w", takes[0].order.ID, err)
+		return 0, &StatusWriteFailed{OrderID: takes[0].order.ID, Err: fmt.Errorf("commit the hand: %w", err)}
 	}
 	for _, finish := range finishes {
 		finish()
@@ -264,9 +290,9 @@ func (d *Dispatcher) acquireHands(takes []handTake) (int, error) {
 
 // takeHandTx is one take on the hand's transaction, after its lanes' advisory
 // locks: the ask's compare-and-swap, the stations of its counted bins, slots,
-// bins, lane mouths, occupancy. It returns what to do to the order in hand
-// after the commit.
-func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake) (func(), error) {
+// bins, lane mouths, the occupancy of inside, the lanes it enters. It returns
+// what to do to the order in hand after the commit.
+func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake, inside []int64) (func(), error) {
 	order := t.order
 	if t.ask == "" {
 		return nil, &StatusWriteFailed{OrderID: order.ID, Err: errors.New("the hand names no vendor order id to ask for")}
@@ -302,15 +328,11 @@ func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake) (func(), error) {
 		}
 	}
 	if err := audit.LockAnchorsTx(tx, counted...); err != nil {
-		return nil, fmt.Errorf("hand: order %d: %w", order.ID, err)
+		return nil, &StatusWriteFailed{OrderID: order.ID, Err: err}
 	}
 	for _, s := range t.hand.Slots {
 		if err := store.ConfirmSlotClaimWithPartnerTx(tx, s.Node.ID, order.ID, s.TakenFirst, s.Partner, s.PartnerTaken); err != nil {
-			if NotAWait(err) {
-				return nil, fmt.Errorf("hand: confirm slot %s for order %d: %w", s.Node.Name, order.ID, err)
-			}
-			return nil, &HandRefusal{OrderID: order.ID, Leg: HandLegSlot, Code: protocol.QueueWaitingForMaterial,
-				Cause: CauseClaimFailed, Err: fmt.Errorf("confirm slot %s for order %d: %w", s.Node.Name, order.ID, err)}
+			return nil, legStopped(order.ID, HandLegSlot, CauseClaimFailed, fmt.Errorf("confirm slot %s for order %d: %w", s.Node.Name, order.ID, err))
 		}
 	}
 	for _, b := range t.hand.Bins {
@@ -325,26 +347,18 @@ func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake) (func(), error) {
 					return nil, &HandRefusal{OrderID: order.ID, Leg: HandLegBin, Code: protocol.QueueStorageRearranging,
 						Cause: digBlockerCause(err), Err: err}
 				}
-				return nil, fmt.Errorf("hand: claim leg bin %d for order %d: %w", b.BinID, order.ID, err)
+				return nil, &StatusWriteFailed{OrderID: order.ID, Err: err}
 			}
 			continue
 		}
 		if err := d.binManifest.ConfirmClaimAtLogRowTx(tx, b.BinID, order.ID, b.RemainingUOP, countRowOf(order)); err != nil {
-			if NotAWait(err) {
-				return nil, fmt.Errorf("hand: confirm bin %d for order %d: %w", b.BinID, order.ID, err)
-			}
-			return nil, &HandRefusal{OrderID: order.ID, Leg: HandLegBin, Code: protocol.QueueWaitingForMaterial,
-				Cause: CauseClaimFailed, Err: fmt.Errorf("confirm bin %d for order %d: %w", b.BinID, order.ID, err)}
+			return nil, legStopped(order.ID, HandLegBin, CauseClaimFailed, fmt.Errorf("confirm bin %d for order %d: %w", b.BinID, order.ID, err))
 		}
 	}
 	if len(t.hand.Lanes) > 0 {
-		conflict, lerr := d.acquireLanesTx(tx, order.ID, t.hand.Lanes)
+		conflict, lerr := d.acquireLanesTx(tx, order, t.hand.Lanes)
 		if lerr != nil {
-			if NotAWait(lerr) {
-				return nil, fmt.Errorf("hand: lanes for order %d: %w", order.ID, lerr)
-			}
-			return nil, &HandRefusal{OrderID: order.ID, Leg: HandLegLane, Code: protocol.QueueWaitingForMaterial,
-				Cause: CauseLaneAcquireError, Err: lerr}
+			return nil, legStopped(order.ID, HandLegLane, CauseLaneAcquireError, fmt.Errorf("lanes for order %d: %w", order.ID, lerr))
 		}
 		if conflict {
 			// Named after the rollback, so the refusal describes the lane as it
@@ -355,12 +369,24 @@ func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake) (func(), error) {
 				Cause: cause, Lane: lane, Err: reservations.ErrReservationConflict}
 		}
 	}
-	for _, laneID := range d.lanesFor(t.entering...) {
+	for _, laneID := range inside {
 		if _, err := reservations.AcquireOccupancy(tx, order.ID, laneID); err != nil {
-			return nil, fmt.Errorf("take occupancy for order %d on lane %d: %w", order.ID, laneID, err)
+			return nil, &StatusWriteFailed{OrderID: order.ID, Err: fmt.Errorf("take occupancy of lane %d: %w", laneID, err)}
 		}
 	}
 	return func() { order.AskedVendorOrderID = t.ask }, nil
+}
+
+// legStopped is the hand's answer to a leg whose statement answered err: the
+// database's fault, an order that is over (NotAWait), or the leg's refusal.
+func legStopped(orderID int64, leg HandLeg, cause QueueCause, err error) error {
+	switch {
+	case databaseFault(err):
+		return &StatusWriteFailed{OrderID: orderID, Err: err}
+	case NotAWait(err):
+		return fmt.Errorf("hand: %w", err)
+	}
+	return &HandRefusal{OrderID: orderID, Leg: leg, Code: protocol.QueueWaitingForMaterial, Cause: cause, Err: err}
 }
 
 // countRowOf is the row of the order's station's log its count stands at
@@ -377,20 +403,20 @@ func countRowOf(order *orders.Order) *audit.LogAnchor {
 	return &audit.LogAnchor{Station: order.StationUID, Era: order.RemainingUOPLogEra, ID: order.RemainingUOPLogID}
 }
 
-// StatusWriteFailed is an order not sent because a write before the fleet's
-// ask failed: its plan's or its carts' (planNotWritten), or the ask's own, for
-// a reason that is not a lost CAS (no vendor order id, a status that may not go
-// to dispatched, a database error). Nothing was taken and the fleet was never
-// asked: it is not a fleet refusal, and a caller that took anything before
-// the hand (a dig leg's lane occupancy) releases it — the rule is "release on
-// every failure except a lost CAS" (commitToFleet).
+// StatusWriteFailed is an order not sent because the database failed before the
+// fleet's ask: a write of its plan or its carts (planNotWritten), a statement of
+// its hand, a read of the lanes it enters; or because its ask could not be opened
+// (no vendor order id, a status that may not go to dispatched). Nothing was taken
+// and the fleet was never asked: it is not a fleet refusal, and a caller that took
+// anything before the hand releases it — the rule is "release on every failure
+// except a lost CAS" (commitToFleet).
 type StatusWriteFailed struct {
 	OrderID int64
 	Err     error
 }
 
 func (e *StatusWriteFailed) Error() string {
-	return fmt.Sprintf("order %d not sent, a write before the fleet's ask failed: %v", e.OrderID, e.Err)
+	return fmt.Sprintf("order %d not sent, Core failed before the fleet's ask: %v", e.OrderID, e.Err)
 }
 
 func (e *StatusWriteFailed) Unwrap() error { return e.Err }
@@ -427,8 +453,8 @@ func handLaneIDs(holds []laneHold) []int64 {
 // acquireLanesTx is acquireOrderLanes on the hand's transaction, for lanes whose
 // advisory locks the hand already holds (handLaneIDs, taken first). A conflict is
 // reported, not released: the caller's rollback releases every lane this call
-// took, which is what acquireOrderLanes had to do by hand.
-func (d *Dispatcher) acquireLanesTx(tx *sql.Tx, orderID int64, holds []laneHold) (conflict bool, err error) {
+// took, where acquireOrderLanes releases them itself.
+func (d *Dispatcher) acquireLanesTx(tx *sql.Tx, order *orders.Order, holds []laneHold) (conflict bool, err error) {
 	byMode := map[reservations.Mode][]int64{}
 	var modes []reservations.Mode
 	for _, h := range holds {
@@ -437,14 +463,13 @@ func (d *Dispatcher) acquireLanesTx(tx *sql.Tx, orderID int64, holds []laneHold)
 		}
 		byMode[h.mode] = append(byMode[h.mode], h.laneID)
 	}
-	owner, _ := d.laneOwnerFor(orderID)
-	asker := reservations.AskerFor(orderID, owner)
+	asker := digAskerFor(order)
 	for _, mode := range modes {
 		// No staged set, as in acquireOrderLanes: the order's own hold is the
 		// shared outbound row, which a holder at the spot shares.
 		// PIN: TestDigMarkExemption_TheInLaneMoveCycleBreaksEndToEnd
 		lanes := byMode[mode]
-		if aErr := reservations.AdmitLockedLanesTx(tx, orderID, mode, asker, nil, laneGateReservedBy, lanes...); aErr != nil {
+		if aErr := reservations.AdmitLockedLanesTx(tx, order.ID, mode, asker, nil, laneGateReservedBy, lanes...); aErr != nil {
 			if errors.Is(aErr, reservations.ErrReservationConflict) {
 				return true, nil
 			}

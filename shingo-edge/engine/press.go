@@ -60,9 +60,11 @@ type press struct {
 	at       time.Time // when it was pressed
 	nodeID   int64     // the process node tapped
 	// act is the row of the station's log it is, whose key is then row; nil
-	// for one that is an ask. bin is the name of the bin it was made on (nameBin).
-	act *protocol.LogAct
-	bin string
+	// for one that is an ask. bin is the name of the bin it was made on, and pack the
+	// pack of the part a LOAD puts in it, 0 for one the station has not (nameBin).
+	act  *protocol.LogAct
+	bin  string
+	pack int
 	// seen is its seat's count at the act. counted: the seat has had a later count of
 	// the bin since; corrected: a correction of Core's may have set its count since.
 	seen               int
@@ -311,10 +313,24 @@ func (b *askBook) dropLocked(gone func(*press) bool) {
 	}
 }
 
+// forgetRefused is forgetRefusedLocked under b's lock.
+func (b *askBook) forgetRefused(at string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.forgetRefusedLocked(at)
+}
+
 // forgetRefusedLocked drops what Core refused of the presses shown at at
-// (press.shownAt): a refusal is said until the next press there. Caller holds
-// b.mu.
+// (press.shownAt): a refusal is said until the next press there, and one of a
+// request until the next bin there, too. Caller holds b.mu.
+// PIN: TestRequest_ItsRefusalGoesWithTheNextBin
 func (b *askBook) forgetRefusedLocked(at string) {
+	if !b.read {
+		if b.passed == nil {
+			b.passed = map[string]bool{}
+		}
+		b.passed[at] = true
+	}
 	b.dropLocked(func(p *press) bool { return p.answered && p.shownAt() == at })
 }
 

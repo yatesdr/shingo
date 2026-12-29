@@ -2,13 +2,11 @@ package store
 
 import (
 	"database/sql"
-	"fmt"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingocore/domain"
-	"shingocore/store/internal/helpers"
 	"shingocore/store/stationlog"
 )
 
@@ -101,28 +99,11 @@ func (db *DB) ReadAct(station, act string) (stationlog.ActRow, bool, error) {
 }
 
 // GiveBackActTry takes back a try of a station's act (stationlog.GiveBackActTry).
-func (db *DB) GiveBackActTry(station, act string, tries int) error {
+func (db *DB) GiveBackActTry(station, act string, tries int) (int, error) {
 	return stationlog.GiveBackActTry(db.DB, station, act, tries)
 }
 
 // HoldsTrip is the press that holds the trip out of bin (stationlog.HoldsTrip).
 func (db *DB) HoldsTrip(bin int64, up time.Duration) (*stationlog.TripHold, error) {
 	return stationlog.HoldsTrip(db.DB, bin, up)
-}
-
-// OnOldStream reports whether station is on the old stream: Core has never
-// held a live era for it (helpers.OldStreamSQL), whatever its last heartbeat
-// carried. One statement.
-func OnOldStream(q helpers.QueryRower, station string) (bool, error) {
-	var old bool
-	if err := q.QueryRow(`SELECT `+helpers.OldStreamSQL("$1::text"), station).Scan(&old); err != nil {
-		return false, fmt.Errorf("read station %s's stream: %w", station, err)
-	}
-	return old, nil
-}
-
-// HoldsClosed reads a station's closed cart from Core's copy of its log
-// (stationlog.HoldsClosed).
-func HoldsClosed(q helpers.QueryRower, station, node string, nodeID, binID int64) (bool, error) {
-	return stationlog.HoldsClosed(q, station, node, nodeID, binID)
 }

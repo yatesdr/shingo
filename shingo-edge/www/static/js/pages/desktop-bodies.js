@@ -82,6 +82,7 @@ function processGate(enabled) {
 // storage (the divert reads the claim); this body is the batch editor's
 // intent, and destination is required whenever enabled is true - the server
 // refuses an on-toggle with nowhere to send bins.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 function processContainment(enabled, destination) {
     return { enabled: !!enabled, destination: String(destination || '') };
 }

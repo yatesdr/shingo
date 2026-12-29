@@ -889,8 +889,8 @@ func generateNodeCode(db *sql.DB, processID int64, coreNodeName, name string) (s
 
 // --- process node runtime states ---
 
-// closedCart is a runtime row's closed cart in its writes' guards, read from
-// the log (runtimeSelect reads it for ClosedBinID under its alias).
+// closedCart is a runtime row's closed cart in its writes' guards
+// (runtimeSelect reads it for ClosedBinID under its alias).
 var closedCart = stationlog.ClosedCartSQL("process_node_runtime_states")
 
 // runtimeSelect is a runtime row and its position's auto-reorder keeper row

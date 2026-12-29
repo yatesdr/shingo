@@ -650,6 +650,8 @@ func (r *partitionReader) CommitMessages(_ context.Context, msgs ...kafka.Messag
 	return nil
 }
 
+func (r *partitionReader) Stats() kafka.ReaderStats { return kafka.ReaderStats{} }
+
 func (r *partitionReader) Close() error {
 	r.once.Do(func() { close(r.closed) })
 	return nil

@@ -58,7 +58,7 @@ func (e *Engine) HandleBinLanded(l protocol.BinLanded) {
 	if e.landCarrier(node, processes.LandingBind{
 		BinID: l.BinID, Epoch: l.Epoch, Count: l.Count, PlacedSeq: &seq, By: by,
 	}, carrier, src, by, e.strangerBy(order, l.CoreNodeName)) {
-		e.buttonSent(requestsAt(node.CoreNodeName)) // the line has its bin, whatever became of its request
+		e.asks.forgetRefused(requestsAt(node.CoreNodeName)) // the line has its bin, whatever became of its request
 	}
 }
 
@@ -246,46 +246,45 @@ func (e *Engine) landCarrier(node *processes.Node, l processes.LandingBind, carr
 	// Under countMu, as every write of a seat's count: a tick that read the
 	// seat before the bind is refused by its own WHERE and re-applied to the
 	// carrier that landed (applyHoldAndReplay).
-	e.countMu.Lock()
-	// One read of the seat under the lock, before the word's transaction, for
-	// the told stamp and the bind's ending (writeEndingHold).
-	rt, err := e.db.GetProcessNodeRuntime(node.ID)
-	if err != nil {
-		rt = nil
-	}
-	// The told stamp before this word tells its own: the keep-or-take for the
-	// cart the seat holds reads it (processes.LandingBind.Told). Every writer
-	// of it holds countMu (tellSeats), so the read is the word's start.
-	if rt != nil {
-		l.Told = rt.ToldSeq
-	}
-	word := stationlog.WordLanding
-	if l.Repair != nil {
-		word = stationlog.WordRepair
-	}
 	var landed, activePull bool
-	err = e.inWord(word, func() error {
-		// The landing's stamp is told to every seat at the node, whether the
-		// bind lands or not, so a stroke that reads the cart it binds reads
-		// the stamp too; the identity rides the bind.
-		if l.PlacedSeq != nil {
-			e.tellSeats(node.CoreNodeName, *l.PlacedSeq, word, l.BinID)
+	var err error
+	underCount(e, func() {
+		// One read of the seat under the lock, before the word's transaction, for
+		// the told stamp and the bind's ending (writeEndingHold).
+		var rt *processes.RuntimeState
+		if rt, err = e.db.GetProcessNodeRuntime(node.ID); err != nil {
+			return
 		}
-		var err error
-		landed, err = e.writeEndingHold(node, rt, l.BinID, holdEnd{by: by}, func(ex processes.DBTX) (bool, error) {
-			landed, ap, err := sink.Land(ex, node.ID, l)
-			activePull = ap
-			return landed, err
+		// The told stamp before this word tells its own: the keep-or-take for the
+		// cart the seat holds reads it (processes.LandingBind.Told). Every writer
+		// of it holds countMu (tellSeats), so the read is the word's start.
+		l.Told = rt.ToldSeq
+		word := stationlog.WordLanding
+		if l.Repair != nil {
+			word = stationlog.WordRepair
+		}
+		err = e.inWord(word, func() error {
+			// The landing's stamp is told to every seat at the node, whether the
+			// bind lands or not, so a stroke that reads the cart it binds reads
+			// the stamp too; the identity rides the bind.
+			if l.PlacedSeq != nil {
+				e.tellSeats(node.CoreNodeName, *l.PlacedSeq, word, l.BinID)
+			}
+			var err error
+			landed, err = e.writeEndingHold(node, rt, l.BinID, holdEnd{by: by}, func(ex processes.DBTX) (bool, error) {
+				landed, ap, err := sink.Land(ex, node.ID, l)
+				activePull = ap
+				return landed, err
+			})
+			if err != nil || !landed {
+				return err
+			}
+			return e.recordBoundCarrierIn(node.ID, rt, carrier, src)
 		})
-		if err != nil || !landed {
-			return err
+		if err == nil && landed && !activePull {
+			e.lightDarkSequentialPair(node)
 		}
-		return e.recordBoundCarrierIn(node.ID, rt, carrier, src)
 	})
-	if err == nil && landed && !activePull {
-		e.lightDarkSequentialPair(node)
-	}
-	e.countMu.Unlock()
 	if err != nil {
 		log.Printf("bin_landed: bind bin %d at %s (%s): %v", l.BinID, node.CoreNodeName, why, err)
 		return false

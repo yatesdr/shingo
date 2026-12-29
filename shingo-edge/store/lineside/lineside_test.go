@@ -49,7 +49,7 @@ CREATE TABLE node_lineside_bucket (
 CREATE TABLE station_log (era INTEGER NOT NULL, id INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
     PRIMARY KEY (era, id)) WITHOUT ROWID;
 CREATE TABLE process_node_runtime_states (
-    process_node_id INTEGER PRIMARY KEY, active_bin_id INTEGER, closed_bin_id INTEGER,
+    process_node_id INTEGER PRIMARY KEY, active_bin_id INTEGER, closed_cart INTEGER,
     remaining_uop_cached INTEGER NOT NULL DEFAULT 0, pending_uop_delta INTEGER NOT NULL DEFAULT 0,
     pending_uop_payload TEXT NOT NULL DEFAULT '', hold_stopped INTEGER NOT NULL DEFAULT 0, told_seq INTEGER
 );

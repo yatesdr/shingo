@@ -694,14 +694,15 @@ func TestEdgesPage_TheLogLineNamesEachEraClose(t *testing.T) {
 // row, the rows of its log Core set aside (station_log_exceptions) in every
 // live era Core holds, its own and one Core closed, said only when there is
 // one, linking to them in the Rows set aside list below the table (station,
-// era, row, kind, reason), the station's rows in log order. A history era's
+// era, row, kind, reason), the station's rows in log order. A run of rows that
+// never came is one line of the list, and each of its rows is counted. A history era's
 // row is not counted: it recorded a count that reached Core before the log.
 // Past stationlog.SetAsideListed the line says "more than" and the list holds
 // the newest. With no row set aside anywhere, no line and no list.
 func TestEdgesPage_TheLogLineCountsTheRowsSetAside(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
-	stations := []string{"stn-aside-some", "stn-aside-one", "stn-aside-history", "stn-aside-many"}
+	stations := []string{"stn-aside-some", "stn-aside-one", "stn-aside-history", "stn-aside-many", "stn-aside-lost"}
 	for _, uid := range stations {
 		testutil.MustNoErr(t, enrollAndRegister(db, uid, "host-"+uid, sql.NullInt64{}), "seed "+uid)
 		_, err := db.DB.Exec(`UPDATE edge_registry SET log_era = 2, log_head = 9, log_core_era = 2, log_applied = 9
@@ -717,7 +718,7 @@ func TestEdgesPage_TheLogLineCountsTheRowsSetAside(t *testing.T) {
 	}
 	before := renderEdgesPage(t, h)
 	if got := applied(before); !reflect.DeepEqual(got, map[string]string{"stn-aside-some": "9", "stn-aside-one": "9",
-		"stn-aside-history": "9", "stn-aside-many": "9"}) || strings.Contains(before, "edges-set-aside") {
+		"stn-aside-history": "9", "stn-aside-many": "9", "stn-aside-lost": "9"}) || strings.Contains(before, "edges-set-aside") {
 		t.Errorf("with no row set aside, the Applied cells = %q and the list drawn = %v, want each its row alone and none",
 			got, strings.Contains(before, "edges-set-aside"))
 	}
@@ -732,6 +733,8 @@ func TestEdgesPage_TheLogLineCountsTheRowsSetAside(t *testing.T) {
 			('stn-aside-history', -2, 8, 'draw', '\x00', 'the body is not a JSON object')`,
 		`INSERT INTO station_log_exceptions (station_uid, era, id, kind, raw, reason)
 			SELECT 'stn-aside-many', 2, g, 'draw', '\x00', 'the body is not a JSON object' FROM generate_series(1, 51) g`,
+		`INSERT INTO station_log_exceptions (station_uid, era, id, kind, raw, reason, rows)
+			VALUES ('stn-aside-lost', 2, 3, 'never_came', '', 'never came: gone', 5)`,
 	} {
 		_, err := db.DB.Exec(q)
 		testutil.MustNoErr(t, err, "set rows aside")
@@ -742,6 +745,7 @@ func TestEdgesPage_TheLogLineCountsTheRowsSetAside(t *testing.T) {
 		"stn-aside-one":     "9 1 row set aside",
 		"stn-aside-history": "9",
 		"stn-aside-many":    fmt.Sprintf("9 more than %d rows set aside", stationlog.SetAsideListed),
+		"stn-aside-lost":    "9 5 rows set aside",
 	}
 	if got := applied(body); !reflect.DeepEqual(got, want) {
 		t.Errorf("the Applied cells = %q, want %q", got, want)
@@ -789,6 +793,9 @@ func TestEdgesPage_TheLogLineCountsTheRowsSetAside(t *testing.T) {
 		{"stn-aside-some", "2", "7", "draw", "Postgres refused the body: unsupported Unicode escape sequence"},
 	}; !reflect.DeepEqual(got, w) {
 		t.Errorf("stn-aside-some's rows set aside =\n%q\nwant\n%q", got, w)
+	}
+	if got, w := rows("stn-aside-lost"), [][]string{{"stn-aside-lost", "2", "3 to 7", "—", "never came: gone"}}; !reflect.DeepEqual(got, w) {
+		t.Errorf("stn-aside-lost's rows =\n%q\nwant\n%q", got, w)
 	}
 	if got := rows("stn-aside-history"); got != nil {
 		t.Errorf("stn-aside-history lists %q, want no rows: a history era's row is not counted", got)

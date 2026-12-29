@@ -61,15 +61,15 @@ const (
 
 // carrierComing asks whether a live order is placing a carrier at the node,
 // for an unbound produce seat about to hold (store.DB.LiveOrderPlacing: one
-// statement, only on that path; a bound tick never asks). It fails closed: a
-// read that errors, or a live leg whose release facts cannot be read, answers
-// yes, so nothing is dropped on a guess, and says so. Caller holds countMu.
+// statement, only on that path; a bound tick never asks). A live leg whose
+// release facts cannot be read answers yes, so nothing is dropped on a guess,
+// and says so; so does a read that errors, which fails the open count
+// (countFailed). Caller holds countMu.
 func (e *Engine) carrierComing(node *processes.Node) bool {
 	p, err := orders.PlacingAt(e.countDB(), node.CoreNodeName)
 	switch {
 	case err != nil:
-		log.Printf("produce hold: node %s: %v -- read as a carrier coming: the hold is kept and nothing is dropped",
-			node.CoreNodeName, err)
+		e.countFailed(fmt.Errorf("produce hold: node %s: whether a carrier is coming: %w", node.CoreNodeName, err))
 		return true
 	case p == orders.PlacingUnreadable:
 		e.noteCarrier(node, holdNoteUnreadable, "a live order's release facts cannot be read, so one may be placing a "+
@@ -119,7 +119,7 @@ func betweenBins(rt *processes.RuntimeState, part string, capN, input int) (hold
 // (hold_cap) row of pile (none for 0), naming by, beside the rows
 // in also; stroke, the strokes past the pack, is named in its log line and set
 // aside nowhere. written false: the seat refused write; committed false: the
-// transaction failed (logged). Caller holds countMu.
+// transaction failed (countFailed). Caller holds countMu.
 func (e *Engine) throwAwayPile(node *processes.Node, pile int, pilePart string, stroke int, also []protocol.HoldDropped,
 	by string, write func(processes.DBTX) (bool, error)) (committed, written bool) {
 	drops := also
@@ -134,8 +134,7 @@ func (e *Engine) throwAwayPile(node *processes.Node, pile int, pilePart string, 
 		return true, processes.StopSeatHold(ex, node.ID, by)
 	})
 	if err != nil {
-		log.Printf("produce hold: node %s: throw away %d of part %q past one pack: %v", node.CoreNodeName, pile, pilePart, err)
-		e.countFailed(err)
+		e.countFailed(fmt.Errorf("produce hold: node %s: throw away %d of part %q past one pack: %w", node.CoreNodeName, pile, pilePart, err))
 		return false, true
 	}
 	if !ok {
@@ -146,8 +145,10 @@ func (e *Engine) throwAwayPile(node *processes.Node, pile int, pilePart string, 
 	if stroke > 0 {
 		more = fmt.Sprintf(", with %d more,", stroke)
 	}
-	log.Printf("produce hold: node %s: %d of part %s set aside%s would pass one pack -- the pile is thrown "+
-		"away (hold_cap) and the seat sets nothing aside until another cart binds here or a person counts", node.CoreNodeName, pile, pilePart, more)
+	e.afterCount(func() {
+		log.Printf("produce hold: node %s: %d of part %s set aside%s would pass one pack -- the pile is thrown "+
+			"away (hold_cap) and the seat sets nothing aside until another cart binds here or a person counts", node.CoreNodeName, pile, pilePart, more)
+	})
 	return true, true
 }
 
@@ -164,8 +165,7 @@ func (e *Engine) dropPileAndLogTick(node *processes.Node, seat processes.SeatAsR
 			return processes.SetSeatHoldBesideDrops(ex, out.Hold, out.HoldPart, seat, true)
 		})
 		if err != nil {
-			log.Printf("produce hold: node %s: drop %d of part %q with no carrier coming: %v", node.CoreNodeName, in.Held, in.HeldPart, err)
-			e.countFailed(err)
+			e.countFailed(fmt.Errorf("produce hold: node %s: drop %d of part %q with no carrier coming: %w", node.CoreNodeName, in.Held, in.HeldPart, err))
 			return false, 0, true
 		}
 		if !ok {

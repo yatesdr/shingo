@@ -180,6 +180,7 @@ func TestSSE_ContainmentEventIsDurable(t *testing.T) {
 // the page that Core has not taken says so on the row it was pressed on, and
 // Core's refusal stands there in its place: a VERIFY GOOD's bin's row, and a
 // recall's part's, a line for each bin. One whose row is gone is said on its own.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func TestContainmentPage_AMoveThatWaitsOrWasRefused(t *testing.T) {
 	t.Parallel()
 	h, _ := newContainmentPinHandlers(t)

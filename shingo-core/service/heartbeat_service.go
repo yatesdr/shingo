@@ -2,8 +2,10 @@ package service
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
+	"shingo/protocol"
 	"shingocore/store"
 	"shingocore/store/heartbeat"
 )
@@ -127,25 +129,28 @@ func (s *HeartbeatService) derivedCatalogCells() ([]heartbeat.CellConfig, error)
 }
 
 // deriveCellConfig maps one catalog cell to a CellConfig. cell_id = the PLC
-// label (PLC names are plant-unique in practice); the first binding's process
-// is the primary pulse, the rest satellites — an operator refines this via the
-// per-dashboard setup. Returns false when the cell has no
-// process bindings (nothing to pulse).
+// label (PLC names are plant-unique in practice). The first process that runs a
+// style is the primary pulse, and the first of all where none does: a process is
+// in the catalog once it has a counter, so one that never ran would have the cell
+// read "no data" while its line runs. The rest are satellites, in their order.
+// Returns false when the cell has no process bindings (nothing to pulse).
+// PIN: TestDeriveCellConfig_TheFirstThatRunsAStyleIsPrimary
 func deriveCellConfig(c store.EdgeCell) (heartbeat.CellConfig, bool) {
-	var bindings []struct {
-		ProcessID int64 `json:"process_id"`
-	}
+	var bindings []protocol.CellProcessBinding
 	if err := json.Unmarshal(c.Bindings, &bindings); err != nil || len(bindings) == 0 {
 		return heartbeat.CellConfig{}, false
 	}
+	primary := max(0, slices.IndexFunc(bindings, func(b protocol.CellProcessBinding) bool { return b.StyleID != 0 }))
 	subs := make([]int64, 0, len(bindings)-1)
-	for _, b := range bindings[1:] {
-		subs = append(subs, b.ProcessID)
+	for i, b := range bindings {
+		if i != primary {
+			subs = append(subs, b.ProcessID)
+		}
 	}
 	return heartbeat.CellConfig{
 		CellLabel:        c.CellLabel,
 		StationUID:       c.StationUID,
-		PrimaryProcessID: bindings[0].ProcessID,
+		PrimaryProcessID: bindings[primary].ProcessID,
 		SubProcessIDs:    subs,
 		DisplayName:      c.CellLabel,
 	}, true

@@ -81,20 +81,24 @@ func ComputeSwapReady(db *DB, claim *processes.NodeClaim, runtime *processes.Run
 	if gerr != nil || evac == nil {
 		return false
 	}
-	// The evac alone gates: a supply gate would take the button away while
-	// the supply faults, which the release already holds through. A leg whose
-	// release for its wait has gone out stays staged until Core says its robot
-	// moves (release.ReleasedFromWait), and is not ready again; Order.ReleaseSent
-	// should read the same of a leg Core's changeover act sends home.
+	// The evac alone gates: a supply gate would take the button away while the
+	// supply faults, which the release already holds through. A leg whose release
+	// went out (Order.ReleaseSent) or waits to go (Order.ReleaseWaits) stands
+	// staged until Core says its robot moves, and is not ready again.
 	// PIN: TestVersionedRelease_TheTapLeavesTheLegStagedWithItsReleaseSent
-	if evac.Status == "staged" && !evac.ReleaseSent {
+	releasable := func(o *domain.Order) bool {
+		return o.Status == "staged" && !o.ReleaseSent && !o.ReleaseWaits
+	}
+	if releasable(evac) {
 		return true
 	}
 	// press-index: role labels are inverted and the legs are fleet-sequenced,
 	// so accept the pair as release-ready when the SIBLING leg is parked too.
-	if claim.IsPressIndex() && supplyOrderID != nil {
-		if sib, serr := db.GetOrder(*supplyOrderID); serr == nil && sib != nil && sib.Status == "staged" && !sib.ReleaseSent {
-			return true
+	// So is a pair whose evac is released already: the tap is the sibling's.
+	// PIN: TestRelease_APressBesideAKeptOneReleasesTheOtherRobot
+	if (claim.IsPressIndex() || evac.ReleaseWaits) && supplyOrderID != nil {
+		if sib, serr := db.GetOrder(*supplyOrderID); serr == nil && sib != nil {
+			return releasable(sib)
 		}
 	}
 	return false

@@ -279,6 +279,7 @@ func (s *PayloadService) List() ([]*payloads.Payload, error) {
 // flag that changes nothing — the floor would believe the part is held while
 // every FG delivery keeps flowing. Zero routed claims refuses the activation
 // with a readable reason; deactivation always passes.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *PayloadService) SetContainment(payloadCode, reason, by string, active bool) error {
 	if active {
 		routed, err := s.db.CountContainmentRoutedPayloads(payloadCode)
@@ -297,6 +298,7 @@ func (s *PayloadService) SetContainment(payloadCode, reason, by string, active b
 }
 
 // ListContainment returns every containment row (active first).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *PayloadService) ListContainment() ([]domain.PayloadContainmentRow, error) {
 	return s.db.ListPayloadContainment()
 }
@@ -326,11 +328,6 @@ func (s *PayloadService) ClearSeenHold(binID, epoch int64, holdAt time.Time, the
 	}
 	s.notifyContainmentChanged()
 	return nil
-}
-
-// ListHeldBins returns every bin carrying the hold marker.
-func (s *PayloadService) ListHeldBins() ([]domain.HeldBinRow, error) {
-	return s.db.ListHeldBins()
 }
 
 // UnroutedProducersByPayload names, per payload code, the processes that

@@ -38,15 +38,9 @@ var ErrSlotContended = errors.New("store slot contended")
 // fact about the slot.
 var ErrSlotUnreadable = errors.New("store slot state unreadable")
 
-// errRead wraps a read failure so classification survives the message wrap. A
-// nil err still yields a non-nil sentinel: the two call sites that use it both
-// fire on `err != nil || node == nil`, and a missing node with no error is
-// exactly as unreadable as an error is.
+// errRead wraps a read failure so classification survives the message wrap.
 func errRead(err error) error {
-	if err == nil {
-		return ErrSlotUnreadable
-	}
-	return fmt.Errorf("%w: %v", ErrSlotUnreadable, err)
+	return fmt.Errorf("%w: %w", ErrSlotUnreadable, err)
 }
 
 // StorageDropoff is one ReserveStorageDropoff decision: where the order is
@@ -61,6 +55,12 @@ type StorageDropoff struct {
 	Err   error
 }
 
+// Params is what a refused order's wait names: its destination, which the settle
+// may have aimed back at a group, or found to be no node at all.
+func (r StorageDropoff) Params(order *orders.Order) QueueParams {
+	return QueueParams{Destination: order.DeliveryNode, DestUnresolved: r.Cause == CauseDestNodeUnresolved}
+}
+
 // Refused reports whether the reserve failed. Callers park on true.
 func (r StorageDropoff) Refused() bool { return r.Err != nil }
 
@@ -72,6 +72,10 @@ func (r StorageDropoff) Refused() bool { return r.Err != nil }
 // earned. CauseCapacityCheckFailed is the existing member of that family.
 func causeForStorageDropoff(err error) QueueCause {
 	switch {
+	case databaseFault(err): // before the group's refusal, which may wrap it
+		return CauseCapacityCheckFailed
+	case errors.Is(err, ErrNoSuchDrop):
+		return CauseDestNodeUnresolved
 	case IsSyntheticUnresolved(err):
 		return CauseNGRPResolve
 	case errors.Is(err, ErrSlotContended):
@@ -85,8 +89,8 @@ func causeForStorageDropoff(err error) QueueCause {
 // error the callee produced: a contended slot and an unreadable read end
 // differently, so they keep their own causes (CauseStoreSlotContended,
 // CauseReadFailed) on the order row a board renders. It maps directly rather
-// than through causeForStorageDropoff, whose default folds an unreadable read
-// into CauseCapacityCheckFailed. The default, CauseGateRebindUnavailable, is
+// than through causeForStorageDropoff, which says CauseCapacityCheckFailed of a
+// failed read. The default, CauseGateRebindUnavailable, is
 // reached when FindStoreSlotInLaneExcluding found nothing, the refusal that
 // cause names. PIN: TestCauseForGateRebind_DefersToTheCallee
 func causeForGateRebind(err error) QueueCause {
@@ -95,7 +99,7 @@ func causeForGateRebind(err error) QueueCause {
 		return CauseGateRebindUnavailable
 	case errors.Is(err, ErrSlotContended):
 		return CauseStoreSlotContended
-	case errors.Is(err, ErrSlotUnreadable):
+	case errors.Is(err, ErrSlotUnreadable), databaseFault(err):
 		return CauseReadFailed
 	default:
 		return CauseGateRebindUnavailable
@@ -127,11 +131,8 @@ func claimStoreSlotAs(db *store.DB, order *orders.Order, node *nodes.Node, paper
 	// Occupancy guard: never dispatch a store into an occupied single-bin node.
 	cnt, err := db.CountBinsByNode(node.ID)
 	if err != nil {
-		// UNREADABLE IS NOT CONTENDED. The caller parks either way, but under
-		// different causes and with different releasers: a contended slot clears
-		// when a carrier leaves, and an unreadable one clears when the database
-		// answers. Collapsing them told an operator to go and look at a slot that
-		// was probably empty.
+		// UNREADABLE IS NOT CONTENDED. The caller parks either way, but a contended
+		// slot clears when a carrier leaves, and this when the database answers.
 		return fmt.Errorf("store order %d: count bins at %s: %w", order.ID, node.Name, errRead(err))
 	}
 	if cnt > 0 {
@@ -139,7 +140,9 @@ func claimStoreSlotAs(db *store.DB, order *orders.Order, node *nodes.Node, paper
 	}
 	// Cross-order exclusivity via a pending slot reservation. Owner-aware: reuse
 	// one this order already holds so a replay tick doesn't self-conflict.
-	if orderHoldsSlotReservation(db, order.ID, node.ID) {
+	if held, err := orderHoldsSlotReservation(db, order.ID, node.ID); err != nil {
+		return fmt.Errorf("store order %d: read its holds: %w", order.ID, errRead(err))
+	} else if held {
 		return nil
 	}
 	reserve := db.ReserveSlot
@@ -162,30 +165,37 @@ func claimStoreSlotAs(db *store.DB, order *orders.Order, node *nodes.Node, paper
 }
 
 // orderHoldsSlotReservation reports whether orderID already holds a slot
-// reservation on nodeID (the owner-aware reuse the replay path needs).
-func orderHoldsSlotReservation(db *store.DB, orderID, nodeID int64) bool {
+// reservation on nodeID (the owner-aware reuse the replay path needs). Holds that do
+// not read are an error: the order's own row would refuse it as another's.
+func orderHoldsSlotReservation(db *store.DB, orderID, nodeID int64) (bool, error) {
 	rows, err := db.ListReservationsByOrder(orderID)
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, r := range rows {
 		if r.Kind == reservations.KindSlot && r.NodeID == nodeID {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // isStorageDropoff is storageDropoffOf for a node named by its dot-name: a
 // storage slot a plain order exclusively occupies (a STOR node, or a child of a
-// LANE or an NGRP). A missing or unreadable node is not one.
-func isStorageDropoff(db nodeReads, deliveryNode string) bool {
+// LANE or an NGRP). A missing node is not one; one that does not read is an error.
+func isStorageDropoff(db nodeReads, deliveryNode string) (bool, error) {
 	if deliveryNode == "" {
-		return false
+		return false, nil
 	}
 	node, err := db.GetNodeByDotName(deliveryNode)
-	storage, _ := storageDropoffOf(db, node)
-	return err == nil && storage
+	if readFailed(err) {
+		return false, notRead("drop "+deliveryNode, err)
+	}
+	if err != nil {
+		return false, nil
+	}
+	storage, _, err := storageDropoffOf(db, node)
+	return storage, err
 }
 
 // holdPosition is the acquire's hold on a plain order's drop
@@ -199,48 +209,42 @@ func isStorageDropoff(db nodeReads, deliveryNode string) bool {
 // GroupRoomTag (plainGroupDrop), where the plain path keeps the group it chose
 // from until its plan is written.
 func holdPosition(db *store.DB, order *orders.Order, at settleRead) error {
-	if order.DeliveryNode == "" {
-		return nil // no dest — nothing to hold
+	held, err := oneCarrierGiven(db, at.node, at.storage)
+	if err != nil || !held {
+		return err // line / consume point — nothing to hold
 	}
-	if at.node == nil {
-		// Not readable is not a position to hold here; the caller's
-		// settle-read reports it with the order's id.
-		return nil
-	}
-	held, lane := oneCarrierGiven(db, at.node, at.storage, at.lane)
-	if !held {
-		return nil // line / consume point — nothing to hold
-	}
-	return claimStoreSlotAs(db, order, at.node, plainGroupDrop(order, lane))
+	return claimStoreSlotAs(db, order, at.node, plainGroupDrop(order, at.lane))
 }
 
 // OneCarrierAt is holdPosition's rule for a node in hand: a drop there is one
 // carrier's at a time when it is a storage dropoff (storageDropoffOf) or a
-// loader's window (its home row, GetLoaderHomeByPositionNode), and the lane it
-// stands in comes with it. Exported for the doors that declare their window at
-// issue (Need.Window): the station's move of its settled drop
-// (CreateInboundOrder) and the engine's carried-bin recovery. The home is read
-// only for a node that is not storage; an unreadable home row answers not a
-// window. The complex family asks the storage half only (slotNeedsOver): a
-// swap's evac leg names a loader's home as its drop, and whether a complex
-// step's hold on a window would deadlock an evac and its supply is not known.
-func OneCarrierAt(db *store.DB, node *nodes.Node) (bool, *nodes.Node) {
-	storage, lane := storageDropoffOf(db, node)
-	return oneCarrierGiven(db, node, storage, lane)
+// loader's window (its home row, GetLoaderHomeByPositionNode). Exported for the
+// doors that declare their window at issue (Need.Window): the station's move of its
+// settled drop (CreateInboundOrder) and the engine's two returns. The home is read
+// only for a node that is not storage; a question that does not read is an error.
+// The complex family asks the storage half only (slotNeedsOver): a swap's evac leg
+// names a loader's home as its drop, and whether a complex step's hold on a window
+// would deadlock an evac and its supply is not known.
+func OneCarrierAt(db *store.DB, node *nodes.Node) (bool, error) {
+	storage, _, err := storageDropoffOf(db, node)
+	if err != nil {
+		return false, err
+	}
+	return oneCarrierGiven(db, node, storage)
 }
 
 // oneCarrierGiven is OneCarrierAt with its storage half already answered for
-// node (storageDropoffOf's storage and lane), so a caller holding that answer
-// reads only the loader home, and only for a node that is not storage.
-func oneCarrierGiven(db *store.DB, node *nodes.Node, storage bool, lane *nodes.Node) (bool, *nodes.Node) {
-	if storage {
-		return true, lane
-	}
-	if node == nil || node.IsSynthetic {
-		return false, nil
+// node (storageDropoffOf), so a caller holding that answer reads only the loader
+// home, and only for a node that is not storage.
+func oneCarrierGiven(db *store.DB, node *nodes.Node, storage bool) (bool, error) {
+	if storage || node == nil || node.IsSynthetic {
+		return storage, nil
 	}
 	home, err := db.GetLoaderHomeByPositionNode(node.ID)
-	return err == nil && home != nil, nil
+	if err != nil {
+		return false, notRead("whether "+node.Name+" is a loader's window", err)
+	}
+	return home != nil, nil
 }
 
 // storageDropoffOf reports whether a node in hand is a storage dropoff, the one
@@ -248,34 +252,37 @@ func oneCarrierGiven(db *store.DB, node *nodes.Node, storage bool, lane *nodes.N
 // family's slot reserve and final-drop capacity gate, the dug-lane re-aim),
 // and the lane the node stands in (nil for a flat child or a top-level node):
 // one read, the parent's. A storage dropoff is a STOR-typed node or a child of
-// a LANE or an NGRP; an unreadable parent answers by the type alone. It does
+// a LANE or an NGRP; a parent that does not read is an error. It does
 // not cover staging: a staging node is a parentless STATION Core cannot tell
 // from a line, and gating lines re-creates a deadlock
 // (reserveComplexDestination), so a complex plan's author declares a staging
 // drop exclusive instead (protocol.ComplexOrderStep.ExclusiveSlot).
-func storageDropoffOf(db nodeReads, node *nodes.Node) (storage bool, lane *nodes.Node) {
+func storageDropoffOf(db nodeReads, node *nodes.Node) (storage bool, lane *nodes.Node, err error) {
 	if node == nil || node.IsSynthetic {
-		return false, nil
+		return false, nil, nil
 	}
 	stor := node.NodeTypeCode == protocol.NodeClassSTOR
 	if node.ParentID == nil {
-		return stor, nil
+		return stor, nil, nil
 	}
 	parent, err := db.GetNode(*node.ParentID)
+	if readFailed(err) {
+		return stor, nil, notRead("what "+node.Name+" stands in", err)
+	}
 	if err != nil || parent == nil {
-		return stor, nil
+		return stor, nil, nil
 	}
 	switch parent.NodeTypeCode {
 	case protocol.NodeClassLANE:
-		return true, parent
+		return true, parent, nil
 	case protocol.NodeClassNGRP:
-		return true, nil
+		return true, nil, nil
 	}
-	return stor, nil
+	return stor, nil, nil
 }
 
 // settleRead is a plain order's destination as one settle reads it: the node by
-// its dot-name, nil when the read failed, and storageDropoffOf's answer for it.
+// its dot-name, nil when there is none, and storageDropoffOf's answer for it.
 // The settle reads it once and hands it to the dug-lane check, the hold and the
 // back-to-group arm (settleDropoff).
 type settleRead struct {
@@ -286,16 +293,20 @@ type settleRead struct {
 
 // dropAt is the settle's read of the destination named name: held when the
 // resolve already read that node, else by its dot-name (no read for no name),
-// then its storage answer, one read of the parent. A failed read is a nil node;
-// the settle asks again and reports it with the order's id, as it always did.
-func dropAt(db *store.DB, name string, held *nodes.Node) settleRead {
-	at := settleRead{node: held}
+// then its storage answer, one read of the parent. Either read failing is an error.
+func dropAt(db *store.DB, name string, held *nodes.Node) (at settleRead, err error) {
+	at.node = held
 	if held == nil && name != "" {
-		at.node, _ = db.GetNodeByDotName(name)
+		if at.node, err = db.GetNodeByDotName(name); readFailed(err) {
+			return settleRead{}, notRead("drop "+name, err)
+		}
 	}
-	at.storage, at.lane = storageDropoffOf(db, at.node)
-	return at
+	at.storage, at.lane, err = storageDropoffOf(db, at.node)
+	return at, err
 }
+
+// ErrNoSuchDrop is the settle's refusal of a destination that names no node.
+var ErrNoSuchDrop = errors.New("the destination does not exist")
 
 // ReserveStorageDropoff is the scanner's hold on a plain order's destination
 // before a fleet dispatch (holdPosition). A non-nil error means the position is
@@ -331,9 +342,15 @@ func (d *Dispatcher) settleDropoff(order *orders.Order, resolve func(*orders.Ord
 		return refuse(err)
 	}
 	resolved := order.DeliveryNode != asked
-	at := dropAt(d.db, order.DeliveryNode, held)
-	if d.redirectStoreOffDugLane(order, at) {
-		at = dropAt(d.db, order.DeliveryNode, nil)
+	at, err := dropAt(d.db, order.DeliveryNode, held)
+	if err == nil && d.redirectStoreOffDugLane(order, at) {
+		at, err = dropAt(d.db, order.DeliveryNode, nil)
+	}
+	if err != nil {
+		return refuse(err)
+	}
+	if at.node == nil {
+		return refuse(fmt.Errorf("destination %q of order %d: %w", order.DeliveryNode, order.ID, ErrNoSuchDrop))
 	}
 	if err := holdPosition(d.db, order, at); err != nil {
 		// A slot lost to a race goes back to its group, as does a group drop's paper
@@ -349,19 +366,7 @@ func (d *Dispatcher) settleDropoff(order *orders.Order, resolve func(*orders.Ord
 		}
 		return refuse(err)
 	}
-	node := at.node
-	if node == nil {
-		node, err = d.db.GetNodeByDotName(order.DeliveryNode)
-	}
-	if err != nil {
-		return refuse(fmt.Errorf("read settled destination %q for order %d: %w",
-			order.DeliveryNode, order.ID, errRead(err)))
-	}
-	if node == nil {
-		return refuse(fmt.Errorf("settled destination %q for order %d does not exist: %w",
-			order.DeliveryNode, order.ID, ErrSlotUnreadable))
-	}
-	return StorageDropoff{Node: node}
+	return StorageDropoff{Node: at.node}
 }
 
 // aimBackAtGroup sends a plain order back to group, so its next look chooses
@@ -403,7 +408,11 @@ func (d *Dispatcher) BackToGroupOnSlotBlock(order *orders.Order, block CapacityB
 		return ""
 	}
 	cause := block.Cause
-	at := dropAt(d.db, order.DeliveryNode, block.Node)
+	at, err := dropAt(d.db, order.DeliveryNode, block.Node)
+	if err != nil {
+		log.Printf("dispatch: order %d keeps waiting on %s, its group is asked for again: %v", order.ID, order.DeliveryNode, err)
+		return ""
+	}
 	group := groupOfSlot(d.db, at)
 	if group == "" {
 		return ""
@@ -492,10 +501,11 @@ func (d *Dispatcher) resolveSyntheticDropoff(order *orders.Order) (*nodes.Node, 
 		return nil, nil
 	}
 	node, err := d.db.GetNodeByDotName(order.DeliveryNode)
+	if readFailed(err) {
+		return nil, notRead("destination "+order.DeliveryNode, err)
+	}
 	if err != nil || node == nil {
-		// A read error is left to the settle-read below, which reports it with
-		// the order id attached rather than swallowing it here.
-		return nil, nil
+		return nil, nil // the settle-read says that no node has the name
 	}
 	if !node.IsSynthetic {
 		return node, nil // the settle carries the node it would read again

@@ -33,12 +33,14 @@ const (
 )
 
 // stationLogLines is a line for each active station whose log waits at a row,
-// with since when and why where a page of it failed (LogPageFault), and one for
-// each station with rows set aside, or presses Core could not do, in
-// logAsideWindow. What could not be read (edgesErr: the registry the edges are of)
+// with since when and why where a page of it failed (LogPageFault), and in
+// logAsideWindow one for each era of a log with rows that never came, which
+// degrades by itself (lostRowsSaid), and one for each station with rows set aside
+// or presses Core could not do. What could not be read (edgesErr: the registry the edges are of)
 // is said, and degrades nothing: it is neither a fault nor its absence.
 // PIN: TestCoreHealth_TheStripNamesAStationWhoseLogWaits
 // PIN: TestCoreHealth_TheStripCountsTheRowsSetAside
+// PIN: TestCoreHealth_RowsThatNeverCameDegradeByThemselves
 // PIN: TestCoreHealth_TheStripCountsThePressesGivenUp
 func (h *Handlers) stationLogLines(edges []domain.RegistryEdge, edgesErr error) []StationLogLine {
 	svc := h.engine.NodeService()
@@ -68,15 +70,21 @@ func (h *Handlers) stationLogLines(edges []domain.RegistryEdge, edgesErr error) 
 		out = append(out, StationLogLine{Text: "could not read the presses given up: " + err.Error()})
 	}
 	both := map[string]int{}
-	for _, counts := range []map[string]int{aside, gaveUp} {
-		for uid, n := range counts {
-			both[uid] += n
-		}
+	maps.Copy(both, gaveUp)
+	for uid, c := range aside {
+		both[uid] += c.Rows
 	}
 	for _, uid := range slices.Sorted(maps.Keys(both)) {
+		for _, l := range aside[uid].Lost {
+			said := svc.StationName(uid) + ": " + lostRowsSaid(int(l.First), int(l.Last), int(l.Rows))
+			out = append(out, StationLogLine{Text: said, Reason: said})
+		}
+		if both[uid] == 0 {
+			continue
+		}
 		var what []string
 		lost := ""
-		if n := aside[uid]; n > 0 {
+		if n := aside[uid].Rows; n > 0 {
 			what = append(what, fmt.Sprintf("%d %s of its log set aside", n, plural(n, "row", "rows")))
 			lost = plural(n, ", what it counted is on no bin", ", what they counted is on no bin")
 		}
@@ -91,4 +99,19 @@ func (h *Handlers) stationLogLines(edges []domain.RegistryEdge, edgesErr error) 
 		out = append(out, l)
 	}
 	return out
+}
+
+// lostRowsSaid is what the strip says of n rows of a station's log, from first to
+// last, that never came: a person can count the bins, since what those rows counted
+// is not at Core.
+func lostRowsSaid(first, last, n int) string {
+	from, to, rows := FormatCount(first), FormatCount(last), FormatCount(n)
+	said := fmt.Sprintf("rows %s to %s of its log never came (%s)", from, to, rows)
+	switch {
+	case n == 1:
+		said = fmt.Sprintf("row %s of its log never came", from)
+	case n <= last-first: // rows between them did
+		said = fmt.Sprintf("%s rows of its log between %s and %s never came", rows, from, to)
+	}
+	return said + ". Count this line's bins."
 }

@@ -61,27 +61,47 @@ func (db *DB) migrate() error {
 }
 
 // sharedMigrations is migrationList as the shared runner takes it, for Run and
-// Down. Its entries have verify taking schema.Querier; migrate.Querier has the
-// identical method set, so the wrap is a closure, not a rewrite.
-func sharedMigrations() []migrate.Migration {
-	ms := migrationList()
+// Down.
+func sharedMigrations() []migrate.Migration { return forRunner(migrationList()) }
+
+// forRunner is ms as the shared runner takes them, each step with no limit on a
+// statement (unhurried). An entry's verify takes schema.Querier; migrate.Querier
+// has the identical method set, so the wrap is a closure, not a rewrite.
+func forRunner(ms []migration) []migrate.Migration {
 	wrapped := make([]migrate.Migration, 0, len(ms))
 	for _, m := range ms {
 		verify := m.verify
 		wrapped = append(wrapped, migrate.Migration{
 			Version: m.version,
 			Name:    m.name,
-			Fn:      m.fn,
+			Fn:      unhurried(m.fn),
 			Verify: func(q migrate.Querier) bool {
 				if verify == nil {
 					return true
 				}
 				return verify(q)
 			},
-			Down: m.down,
+			Down: unhurried(m.down),
 		})
 	}
 	return wrapped
+}
+
+// unhurried is step with the session's limit on a statement (statement_timeout,
+// dsn) lifted for its transaction: an index over a plant's whole log takes as
+// long as it takes, and cut short it would fail at every start. The limit on a
+// wait for a lock stays, and so does the session's own limit after. nil for nil.
+// PIN: TestMigrate_AStepRunsPastTheStatementLimit
+func unhurried(step func(*sql.Tx) error) func(*sql.Tx) error {
+	if step == nil {
+		return nil
+	}
+	return func(tx *sql.Tx) error {
+		if err := migrationExec(tx, "lift the statement limit", `SET LOCAL statement_timeout = 0`); err != nil {
+			return err
+		}
+		return step(tx)
+	}
 }
 
 // A Refusal is migrate's refusal of a database it will not bring up: the
@@ -240,7 +260,7 @@ func migrationList() []migration {
 		{218, "orders.recovers_order_id's comment: a cancelled or failed order's deck or set-down return, or the bins page's Return of an ended order's bin; down puts v185's text back", v218Up, nil, v218Down},
 		{219, "idx_orders_home_clear: the live home clears' orders by delivery node, partial on the clear's prefix and a status not terminal, so a live clear's read (helpers.LiveClearOnNodeSQL) reads the clears running and not every order; down drops it", v219Up, v219Verify, v219Down},
 		{220, "idx_station_log_person_count: the log rows a person counted a seat by, by station, seat and row, so whether a seat's disagreement closed (helpers.SeatClosedSQL) reads the seat's counts since and not every row the station wrote; down drops it", v220Up, v220Verify, v220Down},
-		{221, "station_acts: each act of a station's log (a person's press) as Core knows it: its row, whether the station has listed it, the tries and what it was closed with; station_log_exceptions' comment; down drops the table and puts v200's comment back", v221Up, v221Verify, v221Down},
+		{221, "station_acts: each act of a station's log (a person's press) as Core knows it: its row, whether the station has listed it, the tries, those given back and what it was closed with; station_log_exceptions.rows, how many rows a record stands for, and its comment; down drops the table and the column and puts v200's comment back", v221Up, v221Verify, v221Down},
 	}
 }
 

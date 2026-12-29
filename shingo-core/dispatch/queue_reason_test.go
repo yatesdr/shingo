@@ -3,6 +3,7 @@ package dispatch
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -622,6 +623,28 @@ type queueDetailRecorder struct{ reason string }
 func (r *queueDetailRecorder) SetOrderQueueDetail(_ int64, reason string, _ protocol.QueueCode, _ string) error {
 	r.reason = reason
 	return nil
+}
+
+// TestWriteQueueDetail_AFailedReadSaysSoUnderEveryCode: a wait whose cause is a
+// failed read says that Core's database did not answer, whatever it was asked for
+// and whatever the site passed, and no other cause says it: the one names no
+// shortage nobody found, and the other sends nobody away from a real one.
+func TestWriteQueueDetail_AFailedReadSaysSoUnderEveryCode(t *testing.T) {
+	t.Parallel()
+	const silent = "Core's database did not answer. Core tries again by itself."
+	unread := []string{"admission-error", "capacity-check-failed", "finder-accessibility-unreadable", "finder-source-unreadable",
+		"lane-acquire-error", "lane-held-unreadable", "loader-source-unreadable", "read-failed"}
+	o := &orders.Order{ID: 9, PayloadCode: "SYN-PART06A.06", SourceIntent: SourceIntentFull}
+	for _, cause := range DeclaredQueueCauses() {
+		for _, code := range protocol.AllQueueCodes() {
+			rec := &queueDetailRecorder{}
+			WriteQueueDetail(rec, func(string, ...any) {}, "test", o, code, QueueCause(cause),
+				QueueParams{Payload: o.PayloadCode, Destination: "LINE1", Lane: "L12"})
+			if got, want := rec.reason == silent, slices.Contains(unread, cause); got != want {
+				t.Errorf("under %s, %s reads %q; want the database's sentence: %t", code, cause, rec.reason, want)
+			}
+		}
+	}
 }
 
 // TestWriteQueueDetail_AnEmptyPullsWaitNamesNoPart: whichever site parks an

@@ -90,6 +90,7 @@ func Start(ctx context.Context) (*Instance, error) {
 					"-c", "fsync=off",
 					"-c", "synchronous_commit=off",
 					"-c", "full_page_writes=off",
+					"-c", "max_connections=500", // its lock table: many baselines at once
 				},
 				Tmpfs: map[string]string{"/var/lib/postgresql/data": "rw,size=1g"},
 			},

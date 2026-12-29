@@ -139,7 +139,8 @@ func TestResolveHeldReservations_AgreesWithTheRowsOneAtATime(t *testing.T) {
 	}
 	check := func(label string, rows []reservations.Reservation, wantNode []string) {
 		t.Helper()
-		got := d.allocator.resolveHeldReservations(rows)
+		got, err := d.allocator.resolveHeldReservations(rows)
+		testutil.MustNoErr(t, err, label)
 		if len(got) != len(rows) || len(rows) != len(wantNode) {
 			t.Fatalf("%s: %d holds for %d rows, %d named", label, len(got), len(rows), len(wantNode))
 		}

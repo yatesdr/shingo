@@ -69,9 +69,9 @@ var coreBusSites = []busSite{
 		"EventOrderStatusChanged e.recordMissionEvent",
 		"EventOrderRobotChanged e.handleVendorRobotChange",
 		"EventOrderFailed e.dispatcher.HandleChildOrderFailure",
-		"EventOrderSkipped e.dispatcher.HandleSwapPeerTerminal",
+		"EventOrderSkipped e.unwindSwapPeer",
 		"EventOrderCompleted e.handleOrderCompletedFor",
-		"EventOrderCancelled e.dispatcher.HandleSwapPeerTerminal",
+		"EventOrderCancelled e.unwindSwapPeer",
 		"EventOrderReceived e.db.AppendAudit",
 		"EventBinUpdated e.db.AppendAudit",
 		"EventNodeUpdated e.db.AppendAudit",
@@ -279,8 +279,9 @@ var coreKafkaReads = map[string]int{
 	"messaging/client.go:restoreSubscriptions subscribe topic":        1, // each topic's handler, once, after a late connect (Subscribe made no reader before it)
 	"messaging/client.go:Reconfigure subscribe topic":                 1, // each topic's handler, once, after Close stopped the old loops
 	"messaging/client.go:Subscribe go readLoop":                       1, // one read loop a subscribe
-	"messaging/client.go:Subscribe newGroupReader":                    1, // that loop's reader
-	"messaging/client.go:readLoop newGroupReader":                     1, // the same loop's, in place of its own after a read error
+	"messaging/client.go:Subscribe openGroup":                         1, // that loop's reader
+	"messaging/client.go:readLoop openGroup":                          1, // the same loop's, in place of its own after a read error
+	"messaging/client.go:NewClient newGroupReader":                    1, // what both open, through the client's openGroup
 	"messaging/client.go:NewClient newEphemeralReader":                1, // the ephemeral topic's (the robot feed), no group, through the client's openEphemeral
 	"messaging/reader.go:newReader kafka.NewReader":                   1, // the one place a reader is built (TestKafkaReaders_AreBuiltOnlyInReaderGo)
 }
@@ -328,8 +329,8 @@ func TestCoreReadsTheOrdersTopicOnOneReader(t *testing.T) {
 // <topic>" for a call named Subscribe with two arguments (the Kafka clients'
 // Subscribe takes a topic and a handler, the bus's one handler), "go
 // readLoop" for a go statement that starts a read loop, "kafka.NewReader" for
-// a reader made, and the reader constructor's name (messaging/reader.go) for a
-// call of one. "" otherwise.
+// a reader made, and the name of a reader's constructor (messaging/reader.go), or
+// of the client's openGroup, for a call of one. "" otherwise.
 func kafkaRead(n ast.Node) string {
 	switch n := n.(type) {
 	case *ast.GoStmt:
@@ -343,7 +344,7 @@ func kafkaRead(n ast.Node) string {
 		if types.ExprString(n.Fun) == "kafka.NewReader" {
 			return "kafka.NewReader"
 		}
-		if f := busCallee(n.Fun); f == "newGroupReader" || f == "newEphemeralReader" {
+		if f := busCallee(n.Fun); f == "newGroupReader" || f == "openGroup" || f == "newEphemeralReader" {
 			return f
 		}
 	}

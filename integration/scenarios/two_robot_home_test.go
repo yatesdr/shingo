@@ -1624,7 +1624,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 	// The card's panel is still open on the bin that left.
 	status, said = clearBin(saw)
 	t.Logf("lifted: CLEAR BIN answers %d %q", status, said)
-	if want := "clear bin: no bin at node " + ksrHomeA; status != http.StatusBadRequest || said != want {
+	if want := "clear bin: Core has bin KSR-HOME-A-FULL on a robot. If it is here, move it on Core's page first."; status != http.StatusBadRequest || said != want {
 		t.Errorf("lifted: CLEAR BIN answers %d %q; want %d %q", status, said, http.StatusBadRequest, want)
 	}
 

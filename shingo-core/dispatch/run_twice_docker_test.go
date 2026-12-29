@@ -99,7 +99,12 @@ type twiceRig struct {
 
 func newTwiceRig(t *testing.T) twiceRig {
 	t.Helper()
-	db := testDB(t)
+	return newTwiceRigOn(t, testDB(t))
+}
+
+// newTwiceRigOn is newTwiceRig on a database of the caller's.
+func newTwiceRigOn(t *testing.T, db *store.DB) twiceRig {
+	t.Helper()
 	tellToStations(db)
 	backend := testdb.NewSuccessBackend()
 	e := &cutEmitter{mockEmitter: &mockEmitter{}}

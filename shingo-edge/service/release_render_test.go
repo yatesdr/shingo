@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -248,6 +249,21 @@ func TestReleasePress(t *testing.T) {
 	quiet := []orders.Order{{Status: protocol.StatusCancelled, ReleaseHeld: "an ended leg says nothing"}, {Status: protocol.StatusInTransit}}
 	if got := releasePress(quiet); got != nil {
 		t.Errorf("no leg has one: %+v, want nothing", got)
+	}
+	pressed := release.Intent{PressedAt: time.Now()}
+	raw, err := pressed.Encode()
+	testutil.MustNoErr(t, err, "encode")
+	timed := held
+	timed.ReleaseIntent = raw
+	at := "RELEASE at " + pressed.PressedAt.Format("15:04") + " held"
+	if got := releasePress([]orders.Order{timed}); got == nil || got.Text != at+": waiting for the bin on SYN-PRESS to be lifted" {
+		t.Errorf("a press whose time is kept = %+v, want it said", got)
+	}
+	// Remembered, and nothing has said yet what holds it: the button is gone, so
+	// the press is said all the same.
+	timed.ReleaseHeld, timed.ReleaseWaits = "", true
+	if got := releasePress([]orders.Order{timed}); got == nil || got.Text != at {
+		t.Errorf("a press with no reason yet = %+v, want %q", got, at)
 	}
 	const says = "RELEASE held: waiting for the bin on SYN-PRESS to be lifted"
 	if got := releasePress(append(quiet, held, held)); got == nil || *got != (domain.TilePress{Text: says}) {

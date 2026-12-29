@@ -4,8 +4,8 @@ import "shingoedge/store/stationlog"
 
 // catch_up.go: which counted reads are catch-ups (stationlog.Reading.CatchUp).
 // A counter's strokes stop being counted as they happen at a start, at a read
-// that failed (a lost transport among them: warlinkLost) and while its point
-// is held (SetPointHold). The first read after the stop, moved or not, is
+// that failed (a lost transport among them: warlinkLost) or whose count did
+// (pollCounter), and while its point is held (SetPointHold). The first read after the stop, moved or not, is
 // counted as a catch-up and ends it. A jump with no stop open is no catch-up:
 // the PLC is the truth, and it counts like any read. A seed (a counter's first
 // read) ends a stop with no catch-up, the engine's told stamps for it with it

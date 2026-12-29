@@ -177,8 +177,12 @@ A row at fault as it is stored, judged or counted (bad data, a broken constraint
 applied again without it, so every other row counts what it would have, and the row is kept in
 `station_log_exceptions` with why (`stationlog.rowSteps`). So is a row that counts parts and whose body Core cannot
 read. Its parts are on no bin until the bin is next loaded or counted. A fault no one row owns, a lost connection, and
-a cutover row or an era's first row that cannot be stored fail the page: nothing of it is written, and the station's
-log waits there.
+a cutover row that cannot be stored fail the page: nothing of it is written, and the station's log waits there.
+
+Rows the station itself no longer holds do not stop its log. Its purge takes what Core has applied, so a Core put back
+from an older copy, or a new one, asks for rows that are gone. The station sends the next rows it holds and says how
+many are gone below them (`LogPage.gone`); Core keeps those as one lost range beside the rows set aside and goes on.
+Core Health names it at once, for what the rows counted is on no bin.
 
 For a draw D (id d, told stamp t) and a placement P that left or reached the node (stamp s, applied row a): P is
 **before** D when s <= t or P is the upgrade's row; **after** D when d <= a with a in D's era; otherwise
@@ -360,13 +364,20 @@ and uuid; the request is the log row's body, and no copy of it is kept.
 |---|---|---|
 | open | the page's transaction (`stationlog.openActs`) | the press is kept at its row. One Core cannot read is set aside alone, as any row is |
 | list | after the page commits, and on each heartbeat whose log Core answered (`stationlog.TakeActs`) | the station names the presses that wait. Only a press a list has named since its row came is run. One the station no longer names is closed and never run |
-| run | a goroutine of the station's own (`acts.Runner`), started by the list | one at a time, in row order, through the door of its kind. A page or a heartbeat waits for none, and one station's press for no other's |
+| run | a goroutine of the station's own (`acts.Runner`), started by the list | one at a time, through the door of its kind, the lowest row that may run first (`stationlog.NextAct`). A page or a heartbeat waits for none, and one station's press for no other's |
 | close | the door's own transaction (`stationlog.CloseAct`) | once, at the row it was run at, with its answer on the outbox beside it: Core may stop anywhere, and the press is done and answered or neither |
-| answer again | a heartbeat that still names it 55 seconds or more after the close; never a page | a closed press is answered as it was, with no door run |
+| answer again | a heartbeat that still names it 55 seconds or more after the close; never a page | a closed press is answered as it was, with no door run. So a station that stopped before the answer reached it has it after its next start: it names every press of its log with no answer, one whose row it cannot read whole too (`engine.adoptActs`) |
+
+**A press waits for the earlier ones at its window, on its bin, and the one it was pressed behind, and for no other.** So
+a press that Core cannot do holds up its own window, and the rest of the station's presses are done meanwhile. A request
+that names no bin waits at its window; one for a whole loader names no window either, and waits only for the one it was
+pressed behind. Pinned by `TestNextAct_WaitsForItsWindowItsBinAndTheOneItWasPressedBehind`.
 
 A refusal closes the press at once. A press Core could not do is tried three times, 55 seconds apart or more, on the
 station's next lists, and the third try closes it: the health strip counts it, beside the rows set aside. A try that
-the database connection failed counts as none.
+the database connection failed is given back, fifteen times at the most (`stationlog.ActGivenBack`), about a quarter of
+an hour of lists, and then the press is closed and counted the same way. While Core or its database is away nothing is
+tried and nothing is closed.
 
 **A press behind another is judged on what that one left.** The station names the press that still waited at the place
 (`behind`). Where Core took that one, the later press stands on the load it left; where Core did not, the later press is

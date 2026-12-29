@@ -2163,15 +2163,21 @@ func TestV220_UpAndDown(t *testing.T) {
 }
 
 // TestV221_UpAndDown: v221's table (station_acts) is there at this build with
-// its columns, its key and its three indexes, and the exceptions' comment says
-// what a row there may be. Down drops the table and puts v200's comment back;
-// up brings both again, twice without error.
+// its columns, its key and its three indexes, a set-aside record says how many
+// rows of the log it stands for (1 where nobody says), and the exceptions'
+// comment says what a row there may be. Down drops the table and the count and
+// puts v200's comment back; up brings all of it again, twice without error. A
+// database an earlier build of v221 made, with neither column and the index on
+// the tries alone, is brought to the same shape by the next start.
 func TestV221_UpAndDown(t *testing.T) {
 	t.Parallel()
 	db, cfg := testdb.OpenWithConfig(t)
 	there := func() string {
 		return strings.Join(rowsOf(t, db.DB, `SELECT column_name || ' ' || data_type || CASE is_nullable WHEN 'NO' THEN ' not null' ELSE '' END
 			  FROM information_schema.columns WHERE table_name = 'station_acts' ORDER BY ordinal_position`), "\n") + "\n" +
+			strings.Join(rowsOf(t, db.DB, `SELECT column_name || ' ' || data_type || ' default ' || column_default FROM information_schema.columns
+			  WHERE table_name = 'station_acts' AND column_name = 'given_back'
+			     OR table_name = 'station_log_exceptions' AND column_name = 'rows' ORDER BY 1`), "\n") + "\n" +
 			strings.Join(rowsOf(t, db.DB, `SELECT indexdef FROM pg_indexes WHERE tablename = 'station_acts' ORDER BY indexname`), "\n")
 	}
 	const want = `station_uid text not null
@@ -2189,8 +2195,11 @@ status integer
 sentence text not null
 answer jsonb
 epoch bigint
+given_back integer not null
+given_back integer default 0
+rows integer default 1
 CREATE INDEX idx_station_acts_bin ON public.station_acts USING btree (bin_id) WHERE (bin_id <> 0)
-CREATE INDEX idx_station_acts_given_up ON public.station_acts USING btree (closed_at) WHERE (tries >= 3)
+CREATE INDEX idx_station_acts_given_up ON public.station_acts USING btree (closed_at) WHERE ((tries >= 3) OR (given_back >= 15))
 CREATE INDEX idx_station_acts_open ON public.station_acts USING btree (station_uid, era, row_id) WHERE (closed_at IS NULL)
 CREATE UNIQUE INDEX station_acts_pkey ON public.station_acts USING btree (station_uid, act)`
 	if got := there(); got != want {
@@ -2201,20 +2210,34 @@ CREATE UNIQUE INDEX station_acts_pkey ON public.station_acts USING btree (statio
 		t.Errorf("station_log_exceptions' comment says only what Core could not store: %q", aside)
 	}
 	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 221), "down through 221")
-	if schema.TableExists(db, "station_acts") {
-		t.Error("after down station_acts is there")
+	if schema.TableExists(db, "station_acts") || schema.ColumnExists(db, "station_log_exceptions", "rows") {
+		t.Error("after down station_acts or station_log_exceptions.rows is there")
 	}
 	if got := tableComment(t, db.DB, "station_log_exceptions"); !strings.Contains(got, "could not store in station_log (v200)") {
 		t.Errorf("after down station_log_exceptions' comment is %q, want v200's", got)
 	}
-	for boot := 1; boot <= 2; boot++ {
+	start := func(when string) {
+		t.Helper()
 		up, err := store.Open(cfg)
 		if err != nil {
-			t.Fatalf("up (boot %d): %v", boot, err)
+			t.Fatalf("%s: %v", when, err)
 		}
 		up.Close()
 		if got := there(); got != want || tableComment(t, db.DB, "station_log_exceptions") != aside {
-			t.Errorf("boot %d: after up station_acts is\n%s\nwant\n%s", boot, got, want)
+			t.Errorf("%s: station_acts is\n%s\nwant\n%s", when, got, want)
 		}
+	}
+	start("the start after down")
+	start("the start after that")
+	for _, earlier := range [][]string{
+		{`ALTER TABLE station_acts DROP COLUMN given_back`,
+			`CREATE INDEX idx_station_acts_given_up ON station_acts (closed_at) WHERE tries >= 3`},
+		{`ALTER TABLE station_log_exceptions DROP COLUMN rows`},
+	} {
+		for _, q := range earlier {
+			_, err := db.Exec(q)
+			testutil.MustNoErr(t, err, q)
+		}
+		start("the start after " + earlier[0])
 	}
 }

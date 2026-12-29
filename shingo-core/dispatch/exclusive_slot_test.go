@@ -95,8 +95,8 @@ func TestExclusiveSlot_IsDropoffOnly(t *testing.T) {
 		{Action: protocol.ActionDropoff, Node: "", ExclusiveSlot: true}, // deferred destination
 	}
 	a := &Allocator{} // nil db is safe: no arm below reaches isStorageDropoff
-	if needs := a.slotNeedsOver(a.db, steps); len(needs) != 0 {
-		t.Errorf("slotNeedsOver returned %+v for a set with no concrete dropoff — a declared PICKUP or "+
-			"WAIT must not reserve a node, and a blank dropoff has no node to reserve", needs)
+	if needs, err := a.slotNeedsOver(a.db, steps); len(needs) != 0 || err != nil {
+		t.Errorf("slotNeedsOver returned %+v, %v for a set with no concrete dropoff — a declared PICKUP or "+
+			"WAIT must not reserve a node, and a blank dropoff has no node to reserve", needs, err)
 	}
 }

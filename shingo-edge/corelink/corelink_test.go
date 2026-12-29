@@ -36,3 +36,40 @@ func TestCoreSays_AWriteThatFailedIsTriedAgain(t *testing.T) {
 		t.Errorf("the two acks after a failed write wrote %d rows, want 1", wrote)
 	}
 }
+
+// TestChecksLate_IsWhetherCoreTakesAnyAct: a Core that takes a press as a row of
+// the station's log, of whatever kind, checks one that comes late, and one that
+// takes none does not. So does the word the run before kept. With no word at all
+// it is what the held list shows.
+func TestChecksLate_IsWhetherCoreTakesAnyAct(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name      string
+		ack       *protocol.EdgeHeartbeatAck
+		namesLoad bool
+		want      bool
+	}{
+		{"it takes one kind", &protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds(), Acts: []string{protocol.AskBinLoad}}, false, true},
+		{"it takes none, and an older held list names a load", &protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds()}, true, false},
+		{"no word, and the held list names a load", nil, true, true},
+		{"no word, and it names none", nil, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var row store.FeedCopy
+			keeps := func(f store.FeedCopy) error { row = f; return nil }
+			l := New(time.Now, keeps, func() bool { return c.namesLoad })
+			if c.ack != nil {
+				l.Ack(c.ack, time.Now(), time.Time{})
+				testutil.MustNoErr(t, l.Keep(), "the word's row")
+			}
+			next := New(time.Now, keeps, func() bool { return c.namesLoad })
+			if c.ack != nil {
+				testutil.MustNoErr(t, next.Restore(row.Body), "the next run reads it")
+			}
+			if now, later := l.ChecksLate(), next.ChecksLate(); now != c.want || later != c.want {
+				t.Errorf("checks a late press: %v, and after a restart %v, want %v", now, later, c.want)
+			}
+		})
+	}
+}

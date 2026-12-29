@@ -20,7 +20,7 @@ import (
 // the station's name.
 func coreSaidAck(kinds []string) *protocol.EdgeHeartbeatAck {
 	name := "SYN STATION"
-	return &protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: kinds, KeepPresses: true, DisplayName: &name}
+	return &protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: kinds, Acts: actsOf(kinds, true), DisplayName: &name}
 }
 
 // silentAfterARestart is eng's database read by the next run, with every tap's
@@ -111,7 +111,7 @@ func TestCoreSays_OneThatCannotBeReadIsDropped(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
 		"cut off":                 `{"asks":["bin.lo`,
-		"a later version's shape": `{"asks":{"bin.load":1},"keep_presses":true}`,
+		"a later version's shape": `{"asks":{"bin.load":1},"acts":["bin.load"]}`,
 	} {
 		db := testEngineDB(t)
 		testutil.MustNoErr(t, db.SaveFeedCopy(store.FeedCopy{Feed: corelink.Key, Body: body}), "the kept row")

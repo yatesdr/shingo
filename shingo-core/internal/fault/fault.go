@@ -54,10 +54,11 @@ var rowClasses = map[string]bool{"21": true, "22": true, "23": true, "54": true,
 // shutdown).
 var connectionClasses = map[string]bool{"08": true, "40": true, "57": true}
 
-// connectionCodes are the SQLSTATEs of a clash or a full house whose class is
-// not one of connectionClasses: a lock timeout, an object in use, too many
-// connections.
-var connectionCodes = map[string]bool{"55P03": true, "55006": true, "53300": true}
+// connectionCodes are the SQLSTATEs of a clash, a full house or a session the
+// server ended whose class is not one of connectionClasses: a lock timeout, an
+// object in use, too many connections, a transaction left idle past
+// idle_in_transaction_session_timeout.
+var connectionCodes = map[string]bool{"55P03": true, "55006": true, "53300": true, "25P03": true}
 
 // Of is whose fault err is. An error Postgres answered is read by its SQLSTATE,
 // and one of a class named in neither list is the page's: a loud stop is a

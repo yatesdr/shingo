@@ -507,13 +507,13 @@ func TestKeepSpot_ATakeHomeThatCannotBePlannedIsNotMade(t *testing.T) {
 	}
 }
 
-// TestOrderMessage_ADropThatCannotBeReadFailsItsOrder: a station's order message
-// has no answer that says could not, so an order whose drop did not read as it was
-// planned is issued and failed, and the station is told so. Refused at its birth,
-// it would say so on the tile and take a SEND BACK's pull with it (Edge's
+// TestOrderMessage_ADropThatCannotBeReadWaits: a station's order message has no
+// answer that says could not, so an order whose drop did not read as it was planned
+// is issued and waits, and the station is told of no error. Refused at its birth, it
+// would say so on the tile and take a SEND BACK's pull with it (Edge's
 // TestSendBack_RefusedTakesItsPullWithIt). A kept spot's ask is answered instead
 // (TestDoors_AFaultIsNeverARefusal).
-func TestOrderMessage_ADropThatCannotBeReadFailsItsOrder(t *testing.T) {
+func TestOrderMessage_ADropThatCannotBeReadWaits(t *testing.T) {
 	t.Parallel()
 	w, counter := faultWindow(t)
 	testdb.CreateBinAtNode(t, w.db, w.sd.Payload.Code, w.node(t, "DF-FULLS").ID, "DF-FULL")
@@ -530,7 +530,8 @@ func TestOrderMessage_ADropThatCannotBeReadFailsItsOrder(t *testing.T) {
 	var told int
 	testutil.MustNoErr(t, w.db.QueryRow(`SELECT count(*) FROM outbox WHERE msg_type = $1 AND dst_station = 'line-1'`,
 		protocol.TypeOrderError).Scan(&told), "what line-1 is told")
-	if o.Status != protocol.StatusFailed || told == 0 {
-		t.Errorf("the order is %s, and line-1 is told of an error %d times; want failed, and told", o.Status, told)
+	const why = "Core's database did not answer. Core tries again by itself."
+	if o.Status != protocol.StatusQueued || o.QueueReason != why || told != 0 {
+		t.Errorf("the order is %s for %q, and line-1 is told of an error %d times; want it queued for %q, and nobody told", o.Status, o.QueueReason, told, why)
 	}
 }

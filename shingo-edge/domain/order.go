@@ -145,6 +145,11 @@ type Order struct {
 	// the board reads this to drop RELEASE at the tap and say the release went
 	// out. Set when the row is read.
 	ReleaseSent bool `json:"release_sent,omitempty"`
+	// ReleaseWaits: the order stands staged at a station wait, a person has
+	// released it there, and the release waits to go
+	// (release.KeptWhereItStands): RELEASE is not offered again, and the tile
+	// says what it waits on (ReleaseHeld). Set when the row is read.
+	ReleaseWaits bool `json:"release_waits,omitempty"`
 	// SentHome: Core's changeover act sends the leg home with its bins
 	// (release.Facts.SentHome); the station says it is going home, not
 	// that it arrived. Set when the row is read.

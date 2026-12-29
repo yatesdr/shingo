@@ -169,6 +169,74 @@ func TestApplyPage_APageNotAtAppliedPlusOneIsRefusedAndWritesNothing(t *testing.
 	}
 }
 
+// TestApplyPage_RowsTheStationNoLongerHoldsAreOneLostRange: a page that says how
+// many rows just below its first are gone is taken where the row Core wants next is
+// one of them, in the station's era and in one Core holds open: its rows are stored,
+// and the rows Core never had are one row set aside that says how many. The page
+// again stores nothing. One whose rows gone begin above the row Core wants, as when
+// the page before it failed, is refused whole. A page that reaches down to rows
+// Core holds has lost none.
+func TestApplyPage_RowsTheStationNoLongerHoldsAreOneLostRange(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	const station = "edge-lost.line"
+	for _, q := range []string{
+		`INSERT INTO station_log_applied (station_uid, era, applied_id) VALUES ($1, 2, 3)`,
+		`INSERT INTO station_log_eras (station_uid, era, closed_before, applied_id) VALUES ($1, 1, NULL, 5)`,
+	} {
+		_, err := db.Exec(q, station)
+		testutil.MustNoErr(t, err, q)
+	}
+	stored := map[int64]int{}
+	for _, c := range []struct {
+		what             string
+		era, first, gone int64
+		n                int
+		out              stationlog.Outcome
+		applied          int64
+	}{
+		{"rows gone from above the row Core wants", 2, 9, 4, 2, stationlog.Refused, 3},
+		{"rows 4-8 gone", 2, 9, 5, 2, stationlog.Stored, 10},
+		{"the page again", 2, 9, 5, 2, stationlog.Repeat, 10},
+		{"a page that counts none gone", 2, 13, 0, 1, stationlog.Refused, 10},
+		{"a second hole, counted from a row Core holds", 2, 13, 6, 1, stationlog.Stored, 13},
+		{"a page down to a row Core holds", 2, 12, 3, 4, stationlog.Stored, 15},
+		{"an era Core holds open, one row gone", 1, 7, 1, 2, stationlog.Stored, 8},
+		{"the row after it", 2, 16, 0, 1, stationlog.Stored, 16},
+	} {
+		p := wirePage(t, c.era, c.first, c.n)
+		p.Gone = c.gone
+		res := apply(t, db, station, p)
+		if res.Outcome != c.out || res.Era != c.era || res.Applied != c.applied {
+			t.Errorf("%s: %+v, want %s at era %d row %d", c.what, res, c.out, c.era, c.applied)
+		}
+		stored[c.era] += len(res.Stored)
+	}
+	lost := []string{"1|6|1", "2|4|5", "2|11|2"}
+	if got := rows(t, db, `SELECT era || '|' || id || '|' || rows FROM station_log_exceptions WHERE station_uid = $1
+		ORDER BY era, id`, station); !slices.Equal(got, lost) {
+		t.Errorf("the rows set aside are %q, want each lost range once, with its rows: %q", got, lost)
+	}
+	if got := rows(t, db, `SELECT era || '|' || count(*) FROM station_log WHERE station_uid = $1 GROUP BY era ORDER BY era`,
+		station); fmt.Sprint(got) != "[1|2 2|6]" || stored[1] != 2 || stored[2] != 6 {
+		t.Errorf("Core holds rows %q and says it stored %v, want era 1's 7-8 and era 2's 9-10 and 13-16", got, stored)
+	}
+
+	// The page before the hole fails, so what follows it is counted from rows Core
+	// does not have.
+	before := wirePage(t, 2, 17, 2)
+	if _, err := db.ApplyLogPage(stationlog.DecodePage(station, before), func(*sql.Tx) error {
+		return errors.New("the database went away")
+	}); err == nil {
+		t.Fatal("fixture: the page before the hole did not fail")
+	}
+	after := wirePage(t, 2, 25, 1)
+	after.Gone = 6
+	if res := apply(t, db, station, after); res.Outcome != stationlog.Refused || res.Applied != 16 {
+		t.Errorf("the page after one that failed: %+v, want it refused at row 16", res)
+	}
+}
+
 // TestApplyPage_AFailedPageWritesNothing: a page whose transaction fails after
 // its rows are written (the fault runs last, before the commit; it reads its
 // own rows, so the inserts did run) stores no row, sets none aside and moves

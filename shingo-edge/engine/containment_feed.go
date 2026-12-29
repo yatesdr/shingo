@@ -90,6 +90,7 @@ func (e *Engine) dropEndedHoldRefusals() {
 // it may be decided from (corecopy.Copies.ActableContainment), and a
 // *BinsNotCurrent naming node otherwise. A copy kept across a restart is not
 // actable until an ack confirms it. Memory only.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (e *Engine) containmentForDecision(node string) (*protocol.ContainmentSnapshot, error) {
 	snap, why := e.copies.ActableContainment()
 	if snap == nil {

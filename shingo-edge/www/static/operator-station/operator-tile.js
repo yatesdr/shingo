@@ -10,7 +10,7 @@
 // One status, the most important one, in this order; the panel has the rest:
 //   1 blue   a robot or a bin waits on the operator
 //   2 red    a bin a person must move off the spot; a robot that has faulted
-//   3        a RELEASE that went out, until its robot leaves; a robot on the move
+//   3        a RELEASE pressed here, until its robot leaves; a robot on the move
 //   4 amber  a loader that has said it has no parts for this line
 //   5        a request Core has not taken, or an order in its queue
 //   6 blue   a line run out that nothing will bring a bin to by itself
@@ -195,7 +195,7 @@ export function robotWords(o, binHere) {
         case 'dispatched': return 'Robot coming';
         case 'staged':
             if (o.sent_home) return 'Robot going home';
-            return o.release_sent || o.release_unsettled ? 'Released' : 'Robot waiting';
+            return o.release_sent || o.release_unsettled || o.release_waits ? 'Released' : 'Robot waiting';
         case 'in_transit': {
             if (binHere) return 'Robot on its way';
             const eta = formatETA(o.eta);

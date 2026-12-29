@@ -944,8 +944,9 @@ func CatchUpPlacementSeq(db *sql.DB, high int64) (from int64, moved bool, err er
 	return from, err == nil, err
 }
 
-// Get fetches a bin by ID with its joined bin_type code and node name.
-func Get(db *sql.DB, id int64) (*Bin, error) {
+// Get fetches a bin by ID with its joined bin_type code and node name, on the
+// database or on a caller's transaction.
+func Get(db helpers.QueryRower, id int64) (*Bin, error) {
 	row := db.QueryRow(fmt.Sprintf(`%s WHERE b.id=$1`, BinJoinQuery), id)
 	return ScanBin(row)
 }

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"log"
 	"time"
 
@@ -56,8 +57,7 @@ func (ht *HourlyTracker) HandleDelta(ex counters.DBTX, delta CounterDeltaEvent) 
 	bucket := counters.HourBucket(clock.Now())
 
 	if err := counters.UpsertHourly(ex, delta.ProcessID, delta.StyleID, bucket, delta.Delta); err != nil {
-		log.Printf("hourly tracker upsert: %v", err)
-		return err
+		return fmt.Errorf("hourly tracker upsert: %w", err)
 	}
 	return nil
 }

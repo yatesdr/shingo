@@ -181,6 +181,8 @@ func (d *Doors) AskBinClear(station string, raw json.RawMessage) asks.Result {
 
 // AskQualityHold answers protocol.AskQualityHold: the hold marker's body
 // (binQualityHold).
+// Live with no containment set up: the carrier rule holds a bin too
+// (store.HoldBinForCarrierRule), and UNHOLD is how a person lifts it.
 func (d *Doors) AskQualityHold(station string, raw json.RawMessage) asks.Result {
 	return askDoor(raw, errText, func(req protocol.QualityHoldRequest) asks.Result {
 		return d.binQualityHold(press{station: station}, req)

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
 	"time"
 
@@ -46,8 +45,7 @@ func keepWaitsOfOldRequest(steps []resolvedStep, env *protocol.Envelope) {
 func (d *Dispatcher) fitToFloor(order *orders.Order, sent []resolvedStep, pc *pairPass) ([]resolvedStep, dispatchStep) {
 	floor, partner, err := d.floorOf(order, sent, pc)
 	if err != nil {
-		log.Printf("dispatch: complex order %d: the floor was not read: %v (holding)", order.ID, err)
-		d.setQueueReason(order, protocol.QueueWaitingForMaterial, CauseReadFailed, QueueParams{Payload: order.PayloadCode})
+		d.parkUnread(order, protocol.QueueWaitingForMaterial, fmt.Errorf("the floor was not read: %w", err))
 		return nil, dispatchStep{done: true, err: err}
 	}
 	fitted, waitsAt := plan.Fit(sent, partner, floor)

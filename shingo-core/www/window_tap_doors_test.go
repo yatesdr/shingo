@@ -208,22 +208,22 @@ func TestWindowPressDoors_ACopyThatLandsAnHourLate(t *testing.T) {
 				Expect: protocol.LoadExpectBare, PayloadCode: w.sd.Payload.Code, UOPCount: &seven, CoreSends: true}
 		},
 			again: late{nothing: "first answer", another: "first answer", left: "first answer"},
-			first: late{nothing: "200, wrote", another: "409", left: "400"}},
+			first: late{nothing: "200, wrote", another: "409", left: "409"}},
 		{name: "CLEAR", kind: protocol.AskBinClear, full: true, body: func(w *pressWindow, b *bins.Bin) any {
 			return protocol.BinClearRequest{NodeName: w.sd.StorageNode.Name, BinID: b.ID, Epoch: b.DeltaEpoch, CoreSends: true}
 		},
 			again: late{nothing: "first answer", another: "first answer", left: "first answer"},
-			first: late{nothing: "200, wrote", another: "409", left: "400"}},
+			first: late{nothing: "200, wrote", another: "409", left: "409"}},
 		{name: "an older station's CLEAR, naming no generation", kind: protocol.AskBinClear, full: true, body: func(w *pressWindow, b *bins.Bin) any {
 			return protocol.BinClearRequest{NodeName: w.sd.StorageNode.Name, BinID: b.ID, CoreSends: true}
 		},
 			again: late{nothing: "first answer", another: "first answer", left: "first answer"},
-			first: late{nothing: "200, wrote", another: "200, wrote", left: "400"}},
+			first: late{nothing: "200, wrote", another: "200, wrote", left: "409"}},
 		{name: "count", kind: protocol.AskBinCount, full: true, body: func(w *pressWindow, b *bins.Bin) any {
 			return protocol.BinCountRequest{NodeName: w.sd.StorageNode.Name, BinID: b.ID, Epoch: b.DeltaEpoch, ActualUOP: 7, Actor: "line-1"}
 		},
 			again: late{nothing: "first answer", another: "first answer", left: "first answer"},
-			first: late{nothing: "200, wrote", another: "409", left: "400"}},
+			first: late{nothing: "200, wrote", another: "409", left: "409"}},
 		{name: "PUSH", kind: protocol.AskBinPush, full: true, body: func(w *pressWindow, b *bins.Bin) any {
 			return protocol.BinPushRequest{NodeName: w.sd.StorageNode.Name, BinID: b.ID, Epoch: b.DeltaEpoch}
 		},

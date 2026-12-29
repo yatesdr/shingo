@@ -113,10 +113,10 @@ func fakeCoreBinServer(t *testing.T, occupied bool, payload string) *httptest.Se
 			return
 		}
 		if r.URL.Path == "/api/telemetry/bin-clear" && !occupied {
-			// Core refuses to clear a node that holds no bin
-			// (TestApiBinClear_NodeWithoutBin_Refuses).
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(map[string]string{"error": "no bin at node"})
+			// Core refuses to clear a bin that has left the node
+			// (TestWindowPressDoors_ACopyThatLandsAnHourLate).
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]string{"error": "Core has bin 91 on a robot"})
 			return
 		}
 		if r.URL.Path == "/api/telemetry/bin-clear" {
@@ -166,8 +166,8 @@ func TestClearBin_ConfirmsTheFullItEmptied(t *testing.T) {
 	}
 }
 
-// TestClearBin_NoEmptyOut_WhenWindowEmpty: Core refuses to clear a window the
-// bin has left ("no bin at node"), and the operator gets that sentence.
+// TestClearBin_NoEmptyOut_WhenWindowEmpty: Core refuses to clear a bin that has
+// left the window, and the operator gets Core's sentence.
 func TestClearBin_NoEmptyOut_WhenWindowEmpty(t *testing.T) {
 	t.Parallel()
 	srv := fakeCoreBinServer(t, false, "")
@@ -179,7 +179,7 @@ func TestClearBin_NoEmptyOut_WhenWindowEmpty(t *testing.T) {
 	bridgeCore(t, eng, srv.URL)
 	holdProcessNodes(t, eng, false, "")
 
-	if err := eng.ClearBin(unloaderNodeID, orders.SeenBin{ID: 91, Epoch: 1}, "", false, nil); err == nil || !strings.Contains(err.Error(), "no bin at node") {
-		t.Errorf("ClearBin on an empty window = %v, want Core's no-bin refusal", err)
+	if err := eng.ClearBin(unloaderNodeID, orders.SeenBin{ID: 91, Epoch: 1}, "", false, nil); err == nil || !strings.Contains(err.Error(), "Core has bin 91 on a robot") {
+		t.Errorf("ClearBin on an empty window = %v, want Core's refusal", err)
 	}
 }

@@ -151,21 +151,26 @@ type slotNeed struct {
 // tell a staging station from a LINE node (one node type, the staging role
 // lives in the Edge cell config), and gating LINE nodes deadlocks (see
 // reserveComplexDestination). It asks r the storage question: a complex
-// attempt's read of its plan (attemptNodes).
+// attempt's read of its plan (attemptNodes); one that does not read is an error,
+// for a drop taken for no storage lets go of the slot the order holds there.
 // PIN: TestComplexDropOnAStandaloneStorNodeIsHeldAsAPlainDropThereIs
-func (a *Allocator) slotNeedsOver(r nodeReads, steps []resolvedStep) []slotNeed {
+func (a *Allocator) slotNeedsOver(r nodeReads, steps []resolvedStep) ([]slotNeed, error) {
 	var out []slotNeed
 	for i := range steps {
 		s := steps[i]
 		if s.Action != protocol.ActionDropoff || s.Node == "" {
 			continue
 		}
-		if !s.ExclusiveSlot && !isStorageDropoff(r, s.Node) {
-			continue
+		if !s.ExclusiveSlot {
+			if storage, err := isStorageDropoff(r, s.Node); err != nil {
+				return nil, err
+			} else if !storage {
+				continue
+			}
 		}
 		out = append(out, slotNeed{stepIndex: i, nodeName: s.Node, group: s.Group})
 	}
-	return out
+	return out, nil
 }
 
 // heldReservations is the order's own holds, resolved for matching to its needs.
@@ -174,7 +179,7 @@ func (a *Allocator) heldReservations(orderID int64) ([]*heldReservation, error) 
 	if err != nil {
 		return nil, fmt.Errorf("list reservations for order %d: %w", orderID, err)
 	}
-	return a.resolveHeldReservations(rows), nil
+	return a.resolveHeldReservations(rows)
 }
 
 // letGoOfStrays lets go of every bin the order holds that no pickup of steps
@@ -573,13 +578,14 @@ func (a *Allocator) reanchorVacantPickup(order *orders.Order, cp *ComplexPlan, s
 // Held slots matching no need are released. reserveComplete iff every slot
 // need is reserved. r answers the steps' nodes (attemptNodes, or the store).
 func (a *Allocator) reserveComplexSlots(order *orders.Order, resolvedSteps []resolvedStep, r nodeReads) (reserveOutcome, error) {
-	needs := a.slotNeedsOver(r, resolvedSteps)
-
-	rows, err := a.db.ListReservationsByOrder(order.ID)
+	needs, err := a.slotNeedsOver(r, resolvedSteps)
 	if err != nil {
-		return reserveHolding, fmt.Errorf("list reservations (slots) for order %d: %w", order.ID, err)
+		return reserveHolding, err
 	}
-	held := a.resolveHeldReservations(rows)
+	held, err := a.heldReservations(order.ID)
+	if err != nil {
+		return reserveHolding, err
+	}
 
 	missing := 0
 	reverted := false
@@ -592,8 +598,11 @@ func (a *Allocator) reserveComplexSlots(order *orders.Order, resolvedSteps []res
 		}
 		// 2. Acquire a fresh slot reservation.
 		node, gerr := r.GetNodeByDotName(sn.nodeName)
+		if readFailed(gerr) {
+			return reserveHolding, notRead("slot "+sn.nodeName, gerr)
+		}
 		if gerr != nil || node == nil {
-			missing++ // node unresolvable → hold and retry
+			missing++ // no such node: the order holds what it has and says so
 			continue
 		}
 		// A group drop's row is paper: the same pending row, tagged groupRoom,
@@ -672,16 +681,14 @@ func (a *Allocator) reserveComplexSlots(order *orders.Order, resolvedSteps []res
 
 // resolveHeldReservations loads each held reservation's bin and current node so
 // the reconcile can match by (node, empty-status). A bin sits at its source node
-// until the order dispatches; an unresolvable one is left with an empty node so it
-// matches nothing and gets released as a stray.
-func (a *Allocator) resolveHeldReservations(rows []reservations.Reservation) []*heldReservation {
+// until the order dispatches; one that is gone is left with an empty node, so it
+// matches nothing and is released as a stray, and one that did not read is an
+// error, so nothing is released on it.
+// PIN: TestReserve_AFailedReadLetsGoOfNothing
+func (a *Allocator) resolveHeldReservations(rows []reservations.Reservation) ([]*heldReservation, error) {
 	out := make([]*heldReservation, 0, len(rows))
 	for _, r := range rows {
 		hb := &heldReservation{kind: r.Kind, confirmed: r.State == reservations.StateConfirmed}
-		// A lookup error degrades the hold to a stray (empty nodeName → matches no
-		// need → released) rather than crashing the reconcile — but log it, so a
-		// transient DB blip that silently drops a held resource is diagnosable and
-		// not mistaken for a legitimate re-resolution.
 		switch r.Kind {
 		case reservations.KindSlot:
 			// A slot row matches a need by node directly. The node's name comes
@@ -692,9 +699,10 @@ func (a *Allocator) resolveHeldReservations(rows []reservations.Reservation) []*
 		default: // bin
 			hb.binID = r.BinID
 			b, err := a.db.GetBin(r.BinID)
-			if err != nil {
-				log.Printf("dispatch: resolveHeld bin=%d lookup failed: %v (degrading to stray)", r.BinID, err)
-			} else if b != nil {
+			if readFailed(err) {
+				return nil, notRead(fmt.Sprintf("held bin %d", r.BinID), err)
+			}
+			if err == nil && b != nil {
 				hb.empty = b.PayloadCode == ""
 				if b.NodeID != nil {
 					// nodeID is carried for bin rows too: the reachability re-check
@@ -722,7 +730,7 @@ func (a *Allocator) resolveHeldReservations(rows []reservations.Reservation) []*
 		}
 		seen[k] = true
 	}
-	return out
+	return out, nil
 }
 
 // matchHeldToNeed returns the unused held bin that satisfies the need: one at
@@ -790,8 +798,11 @@ func matchHeldSlot(held []*heldReservation, nodeName string) *heldReservation {
 func (a *Allocator) findAvailableForNeed(pk pickupNeed, payloadCode string, r nodeReads) (bin *binsstore.Bin, nodeHadBins bool, err error) {
 	step := pk.step
 	node, err := r.GetNodeByDotName(step.Node)
+	if readFailed(err) {
+		return nil, false, notRead("pickup "+step.Node, err)
+	}
 	if err != nil || node == nil {
-		return nil, false, nil // node unresolvable → treat as empty (miss), retry next tick
+		return nil, false, nil // no such node holds no bin
 	}
 	bins, err := a.db.ListBinsByNode(node.ID)
 	if err != nil {

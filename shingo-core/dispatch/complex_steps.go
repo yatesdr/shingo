@@ -364,14 +364,10 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 	// A need the order already holds is the reconcile's: the finder is owner-blind
 	// and would park the order on its own bin. If the holds cannot be read, no
 	// widening this pass. PIN: TestWidenSupplyPickups_OwnHoldSkipsFinder
-	rows, rerr := d.db.ListReservationsByOrder(order.ID)
+	held, rerr := d.allocator.heldReservations(order.ID)
 	if rerr != nil {
-		log.Printf("dispatch: widen order %d: list own reservations: %v (skipping widening this tick)", order.ID, rerr)
+		log.Printf("dispatch: widen order %d: %v (skipping widening this tick)", order.ID, rerr)
 		return steps, false, nil
-	}
-	var held []*heldReservation
-	if len(rows) > 0 {
-		held = d.allocator.resolveHeldReservations(rows)
 	}
 	out := slices.Clone(steps)
 	changed := false

@@ -377,7 +377,7 @@ func tableSentence(p QueueParams) string {
 // slotSentence names the destination and, when known, WHY it is unavailable.
 // The bin count and the inbound count are both computed at the capacity gate;
 // carrying them here is what makes "go clear it" and "wait, one is coming"
-// distinguishable without reading queue_cause (which no surface renders).
+// distinguishable without queue_cause, which only Core's order page shows.
 func slotSentence(p QueueParams) string {
 	// A HELD RELEASE THE FLEET REFUSED, or whose outcome is not known, says
 	// so: its hold is met (the bin has left, the table is turned) and the

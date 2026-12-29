@@ -462,7 +462,7 @@ func errClass(err error) string {
 	var held *release.HeldError
 	if errors.As(err, &held) {
 		return "hold:" + map[string]string{release.G1: "wait", release.G2: "lane-wait", release.G3: "core", release.G6: "curtain",
-			release.G7: "lift", release.G10: "cancelling"}[held.Gate]
+			release.G7: "lift", release.G10: "cancelling", release.G11: "pressed"}[held.Gate]
 	}
 	if errors.Is(err, release.ErrPullsNoParts) {
 		return "refuse:pulls-no-parts"

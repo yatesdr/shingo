@@ -139,7 +139,7 @@ func TestReleaseS5Pins(t *testing.T) {
 		// A bypass can last a shift, and the held legs are re-planned on every
 		// press and every floor: the sentence is written and noted once.
 		{name: "S5/a curtain hold is noted once, however often it is re-planned",
-			want:  "ok | evac=staged supply=staged | rel=- | ingest=1 capred=0 | click=held:G6 | click=held:G6 | notes:evac=1 | notes:supply=1",
+			want:  "ok | evac=staged supply=staged | rel=- | ingest=1 capred=0 | click=held:G6 | click=held:G11 | notes:evac=1 | notes:supply=1",
 			build: withCurtain(curtainLive, pairAt(twoRobot, "evac", S, "supply", S)),
 			act:   seq(held(pairClick(dispEmpty)), floor, floor, held(pairClick(dispEmpty)), floor),
 			probe: pCurtainNotes},
@@ -208,7 +208,7 @@ func TestReleaseS5Pins(t *testing.T) {
 		// supply keeps the intent the first press wrote. No envelope, no paperwork.
 		{name: "S5/a second pair press over a leg at a lane wait declares nothing",
 			gate:  "G2",
-			want:  "ok | evac=in_transit supply=staged | rel=- | ingest=0 capred=0 | intent:evac=sent@0 | intent:supply=held@0 | supply-pressed-by=first",
+			want:  "hold:pressed | evac=in_transit supply=staged | rel=- | ingest=0 capred=0 | intent:evac=sent@0 | intent:supply=held@0 | supply-pressed-by=first",
 			build: pairAt(twoRobot, "evac", S, "supply", S),
 			act: seq(stagesAtLane("supply"), pairClick(pressedBy(dispEmpty, "first")), remarks,
 				pairClick(pressedBy(dispEmpty, "second"))),

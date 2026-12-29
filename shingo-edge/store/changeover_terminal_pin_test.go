@@ -209,7 +209,7 @@ func TestChangeoverCancelling_MarkedFromActiveAndReopenedFromCancellingOnly(t *t
 	mark := func(id int64) bool {
 		t.Helper()
 		var marked bool
-		testutil.MustNoErr(t, db.InTx(func(tx *sql.Tx) error {
+		testutil.MustNoErr(t, db.Transaction(func(tx *sql.Tx) error {
 			var err error
 			marked, err = MarkChangeoverCancellingIn(tx, id)
 			return err

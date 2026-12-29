@@ -45,7 +45,7 @@ const (
 
 // v206Up is migration 206's apply function.
 func v206Up(tx *sql.Tx) error {
-	steps := []string{`SET LOCAL statement_timeout = 0`}
+	var steps []string
 	for _, ix := range v206Indexes {
 		steps = append(steps, `CREATE INDEX IF NOT EXISTS `+ix.name+` ON `+ix.def)
 	}
@@ -75,10 +75,9 @@ func v206Verify(q schema.Querier) bool {
 
 // v206Down drops the four indexes, puts back the prefix index, and puts
 // back v203's key: of the corrections that share it (a sent one and its
-// successors), the newest stays. Like v206Up it lifts the statement timeout:
-// the prefix index is built over the whole ledger.
+// successors), the newest stays.
 func v206Down(tx *sql.Tx) error {
-	steps := []string{`SET LOCAL statement_timeout = 0`}
+	var steps []string
 	for _, ix := range v206Indexes {
 		steps = append(steps, `DROP INDEX IF EXISTS `+ix.name)
 	}

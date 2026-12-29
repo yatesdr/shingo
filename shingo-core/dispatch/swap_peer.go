@@ -31,24 +31,22 @@ const (
 // state, so a half-completed swap does not strand the line (the evac pulled
 // the resident, no replacement coming) or collide two bins on it (a supply
 // dropping onto an uncleared line); it covers what the pair rule cannot once
-// both legs are in flight. The peer is the sibling link's
-// (sibling_order_uuid). terminalKind is the dead leg's terminal
-// (SwapTerminal*). It re-checks the peer is live, acts once (a cancel or a
-// surface, never a re-creation), and ends it only through
-// LifecycleService.CancelOrder, a compare-and-swap on "still live".
+// both legs are in flight. terminalKind is the dead leg's (SwapTerminal*). It acts
+// once on a live peer (a cancel or a surface, never a re-creation), and ends it
+// through LifecycleService.CancelOrder, a compare-and-swap on "still live". An error
+// is the database not answering: the peer is as it was, and the caller asks again.
+//
 // PIN: TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob
-func (d *Dispatcher) HandleSwapPeerTerminal(deadOrderID int64, terminalKind string) {
+//
+// PIN: TestSwapPeerTerminal_AStatementThatFailsLeavesThePartnerToTheNextAsking
+func (d *Dispatcher) HandleSwapPeerTerminal(deadOrderID int64, terminalKind string) error {
 	dead, err := d.db.GetOrder(deadOrderID)
-	if err != nil || dead == nil {
-		return
+	if err != nil || dead.SiblingOrderUUID == "" { // no leg of a pair
+		return ifUnread(fmt.Sprintf("ended order %d", deadOrderID), err)
 	}
-	sibUUID, err := d.db.OrderSiblingUUID(deadOrderID)
-	if err != nil || sibUUID == "" {
-		return // not a two-robot swap leg
-	}
-	peer, err := d.db.GetOrderByUUID(sibUUID)
-	if err != nil || peer == nil {
-		return
+	peer, err := d.db.GetOrderByUUID(dead.SiblingOrderUUID)
+	if err != nil {
+		return ifUnread("the partner of ended order "+dead.EdgeUUID, err)
 	}
 
 	// legTakesLineBin reads the role off the steps: the evac lifts the line's bin
@@ -69,7 +67,7 @@ func (d *Dispatcher) HandleSwapPeerTerminal(deadOrderID int64, terminalKind stri
 		d.db.AppendAudit("order", peer.ID, "swap_half_accepted", "",
 			fmt.Sprintf("supply (order %d) abandoned by operator accepting the half-swap; partner left to complete", dead.ID), "system")
 		log.Printf("dispatch: swap supply %d abandoned (accept-half-swap) — partner %d left to complete", dead.ID, peer.ID)
-		return
+		return nil
 	}
 
 	// A moot skip is not a death: a skipped evac found no bin to clear, so the
@@ -77,7 +75,7 @@ func (d *Dispatcher) HandleSwapPeerTerminal(deadOrderID int64, terminalKind stri
 	// empty for the level keeper to re-ask one cycle later. Every other terminal
 	// on either side is a death. PIN: TestSwapPeerTerminal_EvacSkipped_LeavesSupply
 	if deadIsEvac && terminalKind == SwapTerminalSkipped {
-		return
+		return nil
 	}
 
 	// A home clear's trade leg whose drop is already appended finishes: Core
@@ -88,7 +86,7 @@ func (d *Dispatcher) HandleSwapPeerTerminal(deadOrderID int64, terminalKind stri
 			dead.ID, terminalKind, peer.ID)
 		d.db.AppendAudit("order", peer.ID, "trade_leg_kept", "",
 			fmt.Sprintf("partner order %d ended %s after this leg's drop was appended; this leg finishes", dead.ID, terminalKind), "system")
-		return
+		return nil
 	}
 
 	// The death rule, whole: a leg that goes terminal takes its sibling with it
@@ -116,7 +114,7 @@ func (d *Dispatcher) HandleSwapPeerTerminal(deadOrderID int64, terminalKind stri
 		reason = fmt.Sprintf("the other leg of this trade (order %d) %s%s; cancelling this one, whose drop waits on that leg's lift",
 			dead.ID, terminalKind, why)
 	}
-	d.resolveSwapPeer(peer, dead, reason)
+	return d.resolveSwapPeer(peer, dead, reason)
 }
 
 // deadLegWhy is the dead leg's own terminal reason, in parentheses, for the
@@ -145,31 +143,41 @@ func deadLegWhy(dead *orders.Order) string {
 // a live one is left to its confirm. A live peer that has departed (an evac
 // carrying the line's bin away, a leg Core sent home) finishes. A peer that
 // also ended is a clean double-abort. Statements: one trip read, and one
-// positions read for a live peer not set down.
+// positions read for a live peer not set down; either not answering settles
+// nothing, and is the error, as is a cancel that was not written.
 // PIN: TestStillWorksTheProcess, TestSwapPeerTerminal_EvacDies_ASupplyThatSetItsBinDownIsSurfaced
-func (d *Dispatcher) resolveSwapPeer(peer, dead *orders.Order, reason string) {
+func (d *Dispatcher) resolveSwapPeer(peer, dead *orders.Order, reason string) error {
 	setDown := peer.Status == protocol.StatusConfirmed
 	process := !protocol.IsTerminal(peer.Status)
 	if process {
 		trips, err := d.db.OrderTrips([]*orders.Order{peer})
+		if databaseFault(err) {
+			return notRead(fmt.Sprintf("where the bins of swap peer %d are", peer.ID), err)
+		}
 		if err != nil {
-			// Unreadable is not set down: the peer is cancelled.
+			// A plan nobody can read is not one set down: the peer is cancelled.
 			log.Printf("dispatch: swap peer %d of dead leg %d: %v (cancelling it)", peer.ID, dead.ID, err)
 		}
 		setDown = err == nil && trips[peer.ID] == domain.TripSetDown
-		process = !setDown && (err != nil || d.stillWorksTheProcess(peer))
+		if process = !setDown; err == nil && process {
+			if process, err = d.stillWorksTheProcess(peer); err != nil {
+				return err
+			}
+		}
 	}
 	switch {
 	case process:
 		// TermPeerTerminal codes this cascade ("a swap sibling died and this leg was
 		// unwound with it"); it is in ClassifyTermCode's deliberate bucket, so coding
 		// it moves nothing and keeps the cascade distinct from a person's cancel.
-		d.lifecycle.CancelOrder(peer, peer.Requester(), reason,
-			CancelCause{Code: protocol.TermPeerTerminal})
-		return
+		if err := d.lifecycle.CancelOrder(peer, peer.Requester(), reason,
+			CancelCause{Code: protocol.TermPeerTerminal}); databaseFault(err) {
+			return err
+		}
+		return nil // cancelled, or it ended first
 	case setDown:
 	case protocol.IsTerminal(peer.Status):
-		return
+		return nil
 	default:
 		// Departed and live: it carries its bin away from the line, or goes
 		// home, and finishes. Nothing at the line waits on it.
@@ -177,7 +185,7 @@ func (d *Dispatcher) resolveSwapPeer(peer, dead *orders.Order, reason string) {
 			peer.ID, dead.ID, dead.Status, deadLegWhy(dead))
 		d.db.AppendAudit("order", peer.ID, "swap_partner_departed", "",
 			fmt.Sprintf("sibling %d ended %s%s after this leg had departed the line; it finishes", dead.ID, dead.Status, deadLegWhy(dead)), "system")
-		return
+		return nil
 	}
 	// The peer has set its bin down, so the half-swap happened with its sibling
 	// now dead: surface it so the operator checks the line (reason says this leg
@@ -188,25 +196,25 @@ func (d *Dispatcher) resolveSwapPeer(peer, dead *orders.Order, reason string) {
 		"the line needs an operator to check it", peer.ID, peer.Status, dead.ID, dead.Status, deadLegWhy(dead))
 	d.db.AppendAudit("order", peer.ID, "swap_half_completed", "",
 		fmt.Sprintf("sibling %d ended %s%s after this leg had set its bin down", dead.ID, dead.Status, deadLegWhy(dead)), "system")
+	return nil
 }
 
 // stillWorksTheProcess reports whether a live swap leg is still the process's: a
 // step it has still to run (its stored plan from steps_done) sets a bin on, or
 // lifts one from, its process node or a position paired with it
-// (protocol.Departed; store.DB.PairedPositions). An unreadable plan or
-// positions, or a leg with no process node, answers true: the leg is
-// cancelled. PIN: TestStillWorksTheProcess
-func (d *Dispatcher) stillWorksTheProcess(o *orders.Order) bool {
-	plan, ok := domain.PlanSteps(o.StepsJSON)
+// (protocol.Departed; store.DB.PairedPositions). A plan nobody can read, or a leg
+// with no process node, answers true: the leg is cancelled. Positions that do not
+// read are an error. PIN: TestStillWorksTheProcess
+func (d *Dispatcher) stillWorksTheProcess(o *orders.Order) (bool, error) {
+	steps, ok := domain.PlanSteps(o.StepsJSON)
 	if !ok || o.ProcessNode == "" {
-		return true
+		return true, nil
 	}
 	nodes, err := d.db.PairedPositions(o.ProcessNode)
 	if err != nil {
-		log.Printf("dispatch: swap peer %d: positions paired with %s: %v (reading it as the process's)", o.ID, o.ProcessNode, err)
-		return true
+		return false, notRead("the positions paired with "+o.ProcessNode, err)
 	}
-	return !protocol.Departed(restOf(plan, o.StepsDone), nodes...)
+	return !protocol.Departed(restOf(steps, o.StepsDone), nodes...), nil
 }
 
 // restOf is a plan's steps still to run, from done (steps_done), as the wire's

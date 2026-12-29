@@ -117,19 +117,31 @@ func (m *Manager) pollCounter(lc counters.LineCounter) {
 	// counter re-pointed since the list seeds on its next read): not written,
 	// nothing is counted, and the next pass reads these strokes again.
 	// PIN: TestPoll_FailedWriteDoesNotEmit, TestPoll_RepointMidPassKeepsTheSeed
+	repointed := false
 	read.Write = func(ex counters.DBTX, reading stationlog.Ref) (bool, error) {
 		for i, t := range moved {
 			wrote, err := counters.UpdateLineCounterRead(ex, lc.ID, lc.PLCName, t.name, t.key.second, read.Tags[i].Value, read.At, read.Delta > 0, reading)
-			if err != nil || !wrote {
-				log.Printf("update %s: written=%t %v -- not counted", counterName(lc, t.name), wrote, err)
-				return false, err
+			if err != nil {
+				return false, fmt.Errorf("update %s: %w", counterName(lc, t.name), err)
+			}
+			if !wrote {
+				log.Printf("%s was pointed at another tag as it was read -- not counted", counterName(lc, t.name))
+				repointed = true
+				return false, nil
 			}
 		}
 		return true, nil
 	}
-	if m.emitter.CountRead(read) {
-		for _, t := range moved {
+	counted := m.emitter.CountRead(read)
+	for _, t := range moved {
+		switch {
+		case counted:
 			m.counted(t.key)
+		case !repointed:
+			// A count that failed is a stop, as a read that failed is: the next
+			// one that commits counts what the counter did meanwhile.
+			// PIN: TestCountedPoll_ACountThatAlwaysFailsIsShown (shingo-edge engine)
+			m.stopCounting(t.key, stationlog.CatchUpFailed)
 		}
 	}
 }

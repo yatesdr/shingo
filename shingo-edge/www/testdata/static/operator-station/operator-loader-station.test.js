@@ -2006,6 +2006,35 @@ const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 },
     eq(modalButtons().indexOf('REPLACE PARTIAL'), -1, 'a full: no REPLACE PARTIAL in the node modal');
 }
 
+// ── 23b. What the panel of a loader's window says is in its bin ──────────────
+{
+    // The seat's count, where the bin is the seat's: the server gives it with what
+    // the presses there left. A bin the seat does not have, as one the station was
+    // not told of, is said as its row has it, which the tile draws: a LOAD that
+    // waits is loaded there. Nothing is said where the row has no count.
+    const head = (bin, seat) => {
+        const t = loaderTile(1, 'GRP.SMN_029', { dedicated: true, outbound: '', parts: ['PART-A'], bin: bin,
+            press: { text: 'LOAD sent, waiting for Core since 10:42' } });
+        Object.assign(t.runtime, seat);
+        setView([t], { serves: [row('CELL-1', 'PART-A', 30)] });
+        render();
+        ctx.openModal(1);
+        const said = /<div class="modal-fill-text"[^>]*>([^<]*)</.exec(document.getElementById('node-modal-content').innerHTML);
+        return said && said[1];
+    };
+    const LOADED = n => Object.assign(FULL('PART-A'), { partial: n < 24, uop_capacity: 24, display_uop: n });
+    eq(head(LOADED(24), { active_bin_id: null }), 'LOADED (12 UoP · 24 parts)', 'a bin the seat does not have: its row\'s count');
+    eq(head(LOADED(24), { active_bin_id: 60, remaining_uop_cached: 5 }), 'LOADED (12 UoP · 24 parts)', 'a seat that still has the bin before it: the row\'s count');
+    eq(head(FULL('PART-A'), { active_bin_id: null }), null, 'a row with no count: nothing said');
+    eq(head(EMPTY, { active_bin_id: null }), 'EMPTY', 'a bin with no part');
+    eq(head(LOADED(24), { active_bin_id: 71, remaining_uop_cached: 9 }), 'LOADED (4 UoP · 9 parts)', 'the seat\'s bin: the seat\'s count');
+    eq(head(LOADED(24), { active_bin_id: 71 }), 'EMPTY', 'the seat\'s bin at 0: EMPTY, whatever the row has');
+    // Core does a LOAD behind another in its turn, so a wrong count is put right
+    // while the first waits.
+    head(LOADED(12), { active_bin_id: 71, remaining_uop_cached: 12 });
+    eq(modalButtons().indexOf('REPLACE PARTIAL') >= 0, true, 'a partial whose LOAD waits: REPLACE PARTIAL');
+}
+
 // ── 24. Show all: a partial home that can bring a buffer partial home ──────
 {
     // Show all draws the home in its Bring partials home card's words and the

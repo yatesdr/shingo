@@ -157,22 +157,23 @@ func (e *Engine) releasedWord(adj protocol.UOPAdjustment) {
 		return
 	}
 	left := false
-	e.countMu.Lock()
-	err := e.inWord(stationlog.WordRetire, func() error {
-		switch {
-		case closed:
-			e.closedCartLeft(node.ID, adj.CoreNodeName, "Released's end of a closed cart", stationlog.WordRetire, rt, adj.BinID, adj.PlacedSeq)
-		case open:
-			var err error
-			if left, err = e.leaveSeat(node.ID, adj.CoreNodeName, "a named cart's leave",
-				processes.Leave{BinID: &adj.BinID, EndedSeq: adj.PlacedSeq, By: stationlog.WordRetire}); err != nil {
-				return err
+	var err error
+	underCount(e, func() {
+		err = e.inWord(stationlog.WordRetire, func() error {
+			switch {
+			case closed:
+				e.closedCartLeft(node.ID, adj.CoreNodeName, "Released's end of a closed cart", stationlog.WordRetire, rt, adj.BinID, adj.PlacedSeq)
+			case open:
+				var err error
+				if left, err = e.leaveSeat(node.ID, adj.CoreNodeName, "a named cart's leave",
+					processes.Leave{BinID: &adj.BinID, EndedSeq: adj.PlacedSeq, By: stationlog.WordRetire}); err != nil {
+					return err
+				}
 			}
-		}
-		e.tellSeats(adj.CoreNodeName, adj.PlacedSeq, stationlog.WordRetire, adj.BinID)
-		return nil
+			e.tellSeats(adj.CoreNodeName, adj.PlacedSeq, stationlog.WordRetire, adj.BinID)
+			return nil
+		})
 	})
-	e.countMu.Unlock()
 	if err != nil {
 		log.Printf("uop_adjustment: release active bin %d from node %s: %v", adj.BinID, adj.CoreNodeName, err)
 		return

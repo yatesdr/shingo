@@ -51,10 +51,12 @@ const SetAsideListed = 50
 
 // SetAsideRow is a row of a station's log Core set aside
 // (station_log_exceptions): its era, its place in the log, the kind it named
-// ("" when it could not be read) and what Core could not do with it, and why.
+// ("" when it could not be read) and what Core could not do with it, and why. One
+// that stands for a run of rows that never came is ID to Last, of no kind.
 type SetAsideRow struct {
 	Era    int64
 	ID     int64
+	Last   int64
 	Kind   string
 	Reason string
 }
@@ -66,6 +68,15 @@ type SetAsideRows struct {
 	More bool
 }
 
+// Count is how many rows of the log Rows are, each row of a run that never came
+// counted.
+func (s SetAsideRows) Count() (n int64) {
+	for _, r := range s.Rows {
+		n += r.Last - r.ID + 1
+	}
+	return n
+}
+
 // SetAside is the rows each registered station's log has set aside in its
 // live eras, every one Core holds: a row set aside is never counted, so what it
 // carried is on no cart whatever its era. A history era's rows are not
@@ -74,10 +85,11 @@ type SetAsideRows struct {
 // SetAsideListed+1 rows, read backwards on the table's key.
 // PIN: TestEdgesPage_TheLogLineCountsTheRowsSetAside
 func SetAside(q querier) (map[string]SetAsideRows, error) {
-	rows, err := q.Query(`SELECT e.station_uid, x.era, x.id, x.kind, x.reason
+	rows, err := q.Query(`SELECT e.station_uid, x.era, x.id, x.last, x.kind, x.reason
 		  FROM edge_registry e
 		 CROSS JOIN LATERAL (
-			SELECT s.era, s.id, s.kind, s.reason FROM station_log_exceptions s
+			SELECT s.era, s.id, s.id + s.rows - 1 AS last, CASE WHEN s.kind = '`+kindLost+`' THEN '' ELSE s.kind END AS kind,
+			       s.reason FROM station_log_exceptions s
 			 WHERE s.station_uid = e.station_uid AND s.era > 0
 			 ORDER BY s.era DESC, s.id DESC LIMIT $1) x
 		 ORDER BY e.station_uid, x.era, x.id`, SetAsideListed+1)
@@ -91,7 +103,7 @@ func SetAside(q querier) (map[string]SetAsideRows, error) {
 			station string
 			r       SetAsideRow
 		)
-		if err := rows.Scan(&station, &r.Era, &r.ID, &r.Kind, &r.Reason); err != nil {
+		if err := rows.Scan(&station, &r.Era, &r.ID, &r.Last, &r.Kind, &r.Reason); err != nil {
 			return nil, fmt.Errorf("read the rows set aside: %w", err)
 		}
 		s := out[station]
@@ -109,13 +121,51 @@ func SetAside(q querier) (map[string]SetAsideRows, error) {
 	return out, nil
 }
 
-// CountSetAside is how many rows of each station's log Core set aside in the
-// last d, by Postgres's clock, which stamped them, whatever their era. One
-// statement, on idx_station_log_exceptions_set_aside_at.
+// LostRows is the rows of one era of a station's log that never came to Core: how
+// many, and the first and the last of them.
+type LostRows struct {
+	Era, First, Last, Rows int64
+}
+
+// SetAsideCount is what Core set aside of a station's log in a time: how many rows
+// it had and could not take, and the ones that never came, an era each.
+type SetAsideCount struct {
+	Rows int
+	Lost []LostRows
+}
+
+// CountSetAside is each station's SetAsideCount of the last d, by Postgres's
+// clock, which stamped them, whatever their era. One statement, on
+// idx_station_log_exceptions_set_aside_at.
 // PIN: TestCoreHealth_TheStripCountsTheRowsSetAside
-func CountSetAside(q querier, d time.Duration) (map[string]int, error) {
-	return countByStation(q, "count the rows set aside", `SELECT station_uid, count(*) FROM station_log_exceptions
-		WHERE set_aside_at > now() - make_interval(secs => $1) GROUP BY station_uid`, d.Seconds())
+// PIN: TestCoreHealth_RowsThatNeverCameDegradeByThemselves
+func CountSetAside(q querier, d time.Duration) (map[string]SetAsideCount, error) {
+	rows, err := q.Query(`SELECT station_uid, era, kind = '`+kindLost+`' AS lost, min(id), max(id + rows - 1), sum(rows)
+		  FROM station_log_exceptions WHERE set_aside_at > now() - make_interval(secs => $1)
+		 GROUP BY station_uid, era, lost ORDER BY station_uid, era`, d.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("count the rows set aside: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]SetAsideCount{}
+	for rows.Next() {
+		var (
+			station string
+			lost    bool
+			l       LostRows
+		)
+		if err := rows.Scan(&station, &l.Era, &lost, &l.First, &l.Last, &l.Rows); err != nil {
+			return nil, fmt.Errorf("count the rows set aside: %w", err)
+		}
+		c := out[station]
+		if lost {
+			c.Lost = append(c.Lost, l)
+		} else {
+			c.Rows += int(l.Rows)
+		}
+		out[station] = c
+	}
+	return out, rows.Err()
 }
 
 // countByStation reads a count for each station; what names the read.

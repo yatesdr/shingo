@@ -112,8 +112,8 @@ const v75Moved = `1 auto_reorder 'retry' '2026-01-02 10:00:00' 'a person' 'a per
 func TestV75_TodaysHoldsMoveAndTheColumnsGo(t *testing.T) {
 	t.Parallel()
 	path := v75Fixture(t)
-	db, err := Open(path)
-	testutil.MustNoErr(t, err, "this build on the v74 file")
+	db, err := openAt(path, 75)
+	testutil.MustNoErr(t, err, "v75 on the v74 file")
 	defer db.Close()
 	before := seatsOver(t, rawDB(t, path), v75RuntimeColumns)
 

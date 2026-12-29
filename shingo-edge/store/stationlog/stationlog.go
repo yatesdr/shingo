@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"shingo/protocol"
@@ -145,60 +146,46 @@ func Append(ex DBTX, kind Kind, body any) (Ref, error) {
 	return r, nil
 }
 
-// cartKindsSQL are the kinds whose rows can change the cart a seat holds
-// closed, as SQL: the RELEASE that closes it, and the bind, leave, count, seat
-// made and seat deleted that can end it. Each row of these kinds records the
-// seat after it (Seat), so a seat's latest one says what it holds closed.
-// store/migration_v70.go's index on them carries the same list, frozen there.
+// cartKindsSQL are the kinds whose rows can change the cart a seat holds, open or
+// closed, as SQL: the RELEASE that closes it, and the bind, leave, count, seat made
+// and seat deleted that can end it. store/migration_v70.go's index on them, by
+// seat, carries the same list, frozen there.
 const cartKindsSQL = `'release', 'bind', 'leave', 'count', 'seat_created', 'seat_deleted'`
 
-// latestCartRow selects cols (SQL over l) of the latest cart row of seat (SQL
-// naming a process node's id): the row the seat's closed cart is read from.
-// One lookup on idx_station_log_seat_cart; the unary plus keeps a column's
-// affinity off the comparison, which would bar the index.
-func latestCartRow(cols, seat string) string {
-	return `(SELECT ` + cols + ` FROM station_log l
-		WHERE l.kind IN (` + cartKindsSQL + `) AND json_extract(l.body, '$.seat') = +` + seat + `
-		ORDER BY l.era DESC, l.id DESC LIMIT 1)`
-}
-
-// closedOf is the cart the log shows seat (SQL naming a process node's id)
-// holding closed: the "after" of the seat's latest cart row, NULL for none.
-func closedOf(seat string) string {
-	return latestCartRow(`CASE WHEN json_extract(l.body, '$.after.closed') THEN json_extract(l.body, '$.after.cart') END`, seat)
-}
-
-// keptForClosed is true for station_log row d (SQL naming it) when a seat with
-// no cart open reads a closed cart from it (ClosedCartSQL): the seat's latest
-// cart row, holding a cart closed. Purge keeps it however old.
-// PIN: TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom
-func keptForClosed(d string) string {
-	seat := `json_extract(` + d + `.body, '$.seat')`
-	return `COALESCE(` + d + `.kind IN (` + cartKindsSQL + `) AND json_extract(` + d + `.body, '$.after.closed')
-		AND EXISTS (SELECT 1 FROM process_node_runtime_states s WHERE s.process_node_id = ` + seat + ` AND s.active_bin_id IS NULL)
-		AND (` + d + `.era, ` + d + `.id) = ` + latestCartRow(`l.era, l.id`, seat) + `, 0)`
-}
+// closing are the kinds AppendSeat writes a seat's closed cart (closed_cart) for: the
+// RELEASE that closes one, and the bind, leave and count that can end it. A seat's row
+// is made with none, and goes with its seat.
+var closing = []Kind{KindRelease, KindBind, KindLeave, KindCount}
 
 // ClosedCartSQL is the cart the seat of runtime row rt (SQL naming a
 // process_node_runtime_states row) holds closed, NULL for none: none while it
-// holds a cart open (active_bin_id), else what the log shows (closedOf). The
-// closed state's one home is the log: a produce RELEASE's row (Release.Close)
-// closes the cart, and the seat's next bind, leave or seat row, or a count
-// naming that cart, ends it (afterClosedSQL).
-// PIN: TestV70_UpDownUpKeepsEverySeatsClosedCart, TestArch_TheClosedCartHasOneReader
+// holds a cart open (active_bin_id), else its closed_cart, which AppendSeat alone
+// writes, with the row that closes or ends it.
+// PIN: TestV86_UpDownUpKeepsEverySeatsClosedCart, TestArch_TheClosedCartHasOneReader
 func ClosedCartSQL(rt string) string {
-	return `(CASE WHEN ` + rt + `.active_bin_id IS NULL THEN ` + closedOf(rt+`.process_node_id`) + ` END)`
+	return `(CASE WHEN ` + rt + `.active_bin_id IS NULL THEN ` + rt + `.closed_cart END)`
 }
 
-// afterClosedSQL is the cart seat s (its runtime row) holds closed once a row
-// of kind ?1 with body ?2 is written about it: a RELEASE that closes (its
-// cart, none for 0), none after a bind, a leave or a seat row, the closed cart
-// but the one a count names, and otherwise what the log showed before.
-var afterClosedSQL = `(CASE WHEN s.active_bin_id IS NOT NULL THEN NULL
-		WHEN ?1 = 'release' AND json_extract(?2, '$.close') THEN NULLIF(json_extract(?2, '$.cart'), 0)
-		WHEN ?1 IN ('bind', 'leave', 'seat_created', 'seat_deleted') THEN NULL
-		WHEN ?1 = 'count' THEN NULLIF(` + closedOf("s.process_node_id") + `, json_extract(?2, '$.cart'))
-		ELSE ` + closedOf("s.process_node_id") + ` END)`
+// closeCartSQL sets the closed cart of seat ?3 as a row of kind ?1 (closing) with body
+// ?2 leaves it: the cart of a RELEASE that closes (none for 0), none after a bind or a
+// leave, the closed cart but the one a count names, none where a cart is open.
+const closeCartSQL = `UPDATE process_node_runtime_states SET closed_cart = CASE
+		WHEN active_bin_id IS NOT NULL OR ?1 IN ('bind', 'leave') THEN NULL
+		WHEN ?1 = 'count' THEN NULLIF(closed_cart, json_extract(?2, '$.cart'))
+		WHEN json_extract(?2, '$.close') THEN NULLIF(json_extract(?2, '$.cart'), 0)
+		ELSE closed_cart END
+	WHERE process_node_id = ?3`
+
+// afterJSON is the seat's row s as a row's "after" (Seat), with more fields.
+func afterJSON(more string) string {
+	return `json_object(
+		'cart', COALESCE(s.active_bin_id, ` + ClosedCartSQL("s") + `),
+		'closed', json(CASE WHEN ` + ClosedCartSQL("s") + ` IS NOT NULL THEN 'true' ELSE 'false' END),
+		'count', s.remaining_uop_cached,
+		'held', s.pending_uop_delta,
+		'held_part', s.pending_uop_payload,
+		'stopped', json(CASE WHEN s.hold_stopped THEN 'true' ELSE 'false' END)` + more + `)`
+}
 
 // seatJSON is a seat's row as the fields a draw reads of it: the cart (the
 // bound one, else the one a RELEASE closed), whether it is the closed one, its
@@ -207,13 +194,7 @@ var seatJSON = `'$.cart', COALESCE(s.active_bin_id, ` + ClosedCartSQL("s") + `),
 	'$.closed', json(CASE WHEN ` + ClosedCartSQL("s") + ` IS NOT NULL THEN 'true' ELSE 'false' END),
 	'$.gen', s.active_bin_epoch,
 	'$.told', s.told_seq,
-	'$.after', json_object(
-		'cart', COALESCE(s.active_bin_id, ` + ClosedCartSQL("s") + `),
-		'closed', json(CASE WHEN ` + ClosedCartSQL("s") + ` IS NOT NULL THEN 'true' ELSE 'false' END),
-		'count', s.remaining_uop_cached,
-		'held', s.pending_uop_delta,
-		'held_part', s.pending_uop_payload,
-		'stopped', json(CASE WHEN s.hold_stopped THEN 'true' ELSE 'false' END))`
+	'$.after', ` + afterJSON("")
 
 // appendDrawSQL is appendSQL with the body's seat fields set from the seat's
 // row (seatJSON), in the same statement.
@@ -241,28 +222,23 @@ func AppendDraw(ex DBTX, d Draw) (Ref, error) {
 	return r, nil
 }
 
-// appendSeatSQL is appendSQL with the seat as the row leaves it set in the
-// body's "after" (Seat, with its told stamp) from its runtime row, in the same
-// statement: null for a seat with no row (one deleted). Its closed cart is the
-// one the row leaves (afterClosedSQL). Numbered parameters: kind, body, the
-// first era, the seat.
+// appendSeatSQL is appendSQL with the seat as it stands set in the body's
+// "after" (Seat, with its told stamp) from its runtime row, in the same
+// statement: null for a seat with no row (one deleted). Numbered parameters:
+// kind, body, the first era, the seat.
 var appendSeatSQL = `INSERT INTO station_log (era, id, kind, body)
 	SELECT h.era, COALESCE((SELECT MAX(id) FROM station_log WHERE era = h.era), 0) + 1, ?1,
-	       json_set(?2, '$.after', CASE WHEN s.process_node_id IS NULL THEN NULL ELSE json_object(
-		'cart', COALESCE(s.active_bin_id, ` + afterClosedSQL + `),
-		'closed', json(CASE WHEN ` + afterClosedSQL + ` IS NOT NULL THEN 'true' ELSE 'false' END),
-		'count', s.remaining_uop_cached,
-		'held', s.pending_uop_delta,
-		'held_part', s.pending_uop_payload,
-		'stopped', json(CASE WHEN s.hold_stopped THEN 'true' ELSE 'false' END),
-		'told', s.told_seq) END)
+	       json_set(?2, '$.after', CASE WHEN s.process_node_id IS NULL THEN NULL ELSE ` + afterJSON(`, 'told', s.told_seq`) + ` END)
 	  FROM (SELECT COALESCE(MAX(era), ?3) AS era FROM station_log) h
 	  LEFT JOIN process_node_runtime_states s ON s.process_node_id = ?4
 	RETURNING era, id`
 
 // AppendSeat writes a row of kind about seat (a process node's id) with body
 // encoded as JSON and the seat as it stands in the transaction set in its
-// "after": a seat writer's row, written after its write. One statement.
+// "after": a seat writer's row, written after its write. A row that can close or
+// end the seat's closed cart (closing) writes that cart first: one statement, or two
+// in the caller's transaction (ex).
+// PIN: TestCartWord_AKillBetweenAnyTwoStatementsLosesNothing
 func AppendSeat(ex DBTX, kind Kind, seat int64, body any) (Ref, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -270,6 +246,11 @@ func AppendSeat(ex DBTX, kind Kind, seat int64, body any) (Ref, error) {
 	}
 	if len(b) == 0 || b[0] != '{' {
 		return Ref{}, fmt.Errorf("station log: %s's body %.40s is not a JSON object", kind, b)
+	}
+	if slices.Contains(closing, kind) {
+		if _, err := ex.Exec(closeCartSQL, string(kind), string(b), seat); err != nil {
+			return Ref{}, fmt.Errorf("station log: the closed cart after %s: %w", kind, err)
+		}
 	}
 	var r Ref
 	if err := ex.QueryRow(appendSeatSQL, string(kind), string(b), FirstEra, seat).Scan(&r.Era, &r.ID); err != nil {

@@ -461,7 +461,6 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 				Feeds:       feeds,
 				Owned:       owned,
 				Asks:        s.asksFor(),
-				KeepPresses: true,
 				// Core's verified topic, afresh on every ack: absent, the Edge
 				// closes its ephemeral reader and writer (protocol/ephemeral.go).
 				EphemeralTopic: s.ephemeralTopicName(),

@@ -323,6 +323,10 @@ request; its disabled label says why:
   robots are parked, or `ROBOTS COMING`, or `RELEASED · SENT` until a released
   robot leaves, with every distinct cause across the pair under it
   (`pairWaitAction`)
+- `RELEASED · HELD` — a RELEASE pressed here that has not gone
+  (`Order.ReleaseWaits`); the panel says when it was pressed and what it waits
+  on, and it goes by itself (`fireIntents`). A second press is answered with that
+  and changes nothing
 
 ### Anomaly recovery
 

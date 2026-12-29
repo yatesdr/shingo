@@ -168,8 +168,8 @@ func (e *Engine) releaseChangeoverNode(pl *pairLoad, disp ReleaseDisposition) er
 // ReleaseChangeoverWaitResult reports a release-wait click: Released is the
 // legs whose envelopes were queued; Pending the legs a later click is owed for
 // (not yet at a wait, or a position the line still pulls from); Deferred the
-// legs held with an intent, which go by themselves when they can. Terminal
-// legs count nowhere.
+// legs held with an intent, by this press or an earlier one, which go by
+// themselves when they can. Terminal legs count nowhere.
 type ReleaseChangeoverWaitResult struct {
 	Released int `json:"released"`
 	Pending  int `json:"pending"`
@@ -254,6 +254,7 @@ func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp R
 	unlock := e.lockNodes(nodesOfTasks(cl))
 	defer unlock()
 	p, _, err := e.runAct(act, legs)
+	kept := 0
 	var failures []error
 	var held *release.HeldError
 	if err != nil && !errors.As(err, &held) {
@@ -263,7 +264,10 @@ func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp R
 		switch {
 		case d.Verdict == release.Go && !act.failed[d.OrderID]:
 			res.Released++
-		case d.Verdict == release.Hold:
+		case d.Verdict == release.Hold, d.Verdict == release.Kept:
+			if d.Verdict == release.Kept {
+				kept++
+			}
 			res.Deferred++
 			res.Held = append(res.Held, d.Sentence)
 			if res.HeldGate == "" {
@@ -272,6 +276,11 @@ func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp R
 		case d.Verdict == release.Skip && d.Trunk.Skip == release.SkipNotReleasable:
 			res.Pending++
 		}
+	}
+	if onlyNodeID != 0 && kept > 0 && kept == res.Deferred && res.Released == 0 && len(failures) == 0 {
+		// Every robot the press names was released before: the tile's button is
+		// answered as the line's own is, not as a press that was taken.
+		return res, release.NewHeldError(res.HeldGate, res.Held)
 	}
 	return res, errors.Join(failures...)
 }

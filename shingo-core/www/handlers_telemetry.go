@@ -172,7 +172,7 @@ func (d *Doors) binAt(node string, binID int64) (int64, *domain.Bin, *asks.Resul
 	switch {
 	case err != nil:
 		return no(d.couldNotAt(node, "read what stands at "+node, err))
-	case len(there) == 0:
+	case binID == 0 && len(there) == 0:
 		return no(d.refuseAt(node, http.StatusBadRequest, "no bin at node "+node))
 	case binID == 0 && len(there) > 1:
 		return no(d.refuseAt(node, http.StatusConflict, fmt.Sprintf("node %s holds %d bins; specify bin_id to disambiguate", node, len(there))))
@@ -204,10 +204,24 @@ func (d *Doors) noBin(node string, err error) asks.Result {
 	return d.couldNotAt(node, "read the bin at "+node, err)
 }
 
-// notAt refuses a request at node for a bin that stands somewhere else.
+// notAt refuses a request at node for a bin that Core has somewhere else, on a robot,
+// or nowhere it can say. The person may well stand before it (a Core put back from an
+// older copy), so it says where Core has the bin and what helps then.
+// PIN: TestBinCountDoor_Arms
 func (d *Doors) notAt(node string, bin *domain.Bin) asks.Result {
-	away := &dispatch.NotAtSourceError{BinID: bin.ID, Label: bin.Label, Source: node}
-	return d.refuseAt(node, http.StatusConflict, away.Error())
+	robot := strings.TrimPrefix(bin.NodeName, carrierNodePrefix)
+	has := "Core has bin " + bin.Label + " "
+	switch {
+	case bin.NodeID == nil, bin.LostByHand, bin.NodeName == domain.TransitNodeName && bin.ClaimedBy == nil:
+		has = "Core does not know where bin " + bin.Label + " is"
+	case bin.NodeName == domain.TransitNodeName:
+		has += "on a robot"
+	case robot != bin.NodeName:
+		has += "on robot " + robot
+	default:
+		has += "at " + bin.NodeName
+	}
+	return d.refuseAt(node, http.StatusConflict, has+". If it is here, move it on Core's page first.")
 }
 
 // binNotHere is notAt for a bin known by its id alone.

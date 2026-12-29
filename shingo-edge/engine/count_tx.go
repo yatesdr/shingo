@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
 
 	"shingo/protocol"
 	"shingoedge/plc"
@@ -29,7 +30,7 @@ type countTx struct {
 	tx *sql.Tx
 	// after is the memory changes, run in order after the commit.
 	after []func()
-	// err is the first failed write: the count rolls back.
+	// err is the first statement that failed: the count rolls back.
 	err error
 	// reading is the reading row's id in the newest era, 0 for a count no
 	// counter read made (a hold's charge).
@@ -47,8 +48,8 @@ type countTx struct {
 var errCountRefused = errors.New("the point's rows were not written")
 
 // inCountTx runs fn as one count: under countMu, in one transaction, with
-// the memory changes it defers run after the commit. fn's error, a write that
-// failed (countFailed) or a panic rolls the transaction back and runs none of
+// the memory changes it defers run after the commit. fn's error, a statement
+// that failed (countFailed) or a panic rolls the transaction back and runs none of
 // them; a panic goes on up. Not under countMu.
 func (e *Engine) inCountTx(fn func() error) error {
 	e.countMu.Lock()
@@ -64,10 +65,20 @@ func (e *Engine) inCountTx(fn func() error) error {
 func (e *Engine) inWord(word string, fn func() error) error {
 	if e.countTx != nil {
 		err := fn()
-		e.countFailed(err)
+		if err != nil {
+			e.countFailed(err)
+		}
 		return err
 	}
 	return e.runCountTx(word, fn)
+}
+
+// underCount runs fn under countMu, given back when fn returns or panics.
+// PIN: TestCountLock_APanicUnderItGivesItBack
+func underCount(e *Engine, fn func()) {
+	e.countMu.Lock()
+	defer e.countMu.Unlock()
+	fn()
 }
 
 // runCountTx is inCountTx's transaction, for a caller holding countMu.
@@ -143,11 +154,15 @@ func (e *Engine) afterCount(fn func()) {
 	fn()
 }
 
-// countFailed marks the open count failed by err, so it rolls back; outside a
-// count it does nothing (the caller has logged it, as before). Caller holds
-// countMu.
+// countFailed marks the open count or word failed by err, a read's as much as a
+// write's: it rolls back, and who opened it logs the first such err. With none
+// open it logs err itself. Caller holds countMu.
+// PIN: TestCountedPoll_AStatementThatFailsOnceLosesNothing
 func (e *Engine) countFailed(err error) {
-	if ct := e.countTx; ct != nil && ct.err == nil && err != nil {
+	switch ct := e.countTx; {
+	case ct == nil:
+		log.Print(err)
+	case ct.err == nil:
 		ct.err = err
 	}
 }
@@ -168,12 +183,6 @@ func (ct *countTx) savepoint(fn func() (bool, error)) (bool, error) {
 		err = rerr
 	}
 	return ok, err
-}
-
-// partRatio is the ratio of part in the catalog copy, read when stale on the
-// count's handle (countDB). Caller holds countMu.
-func (e *Engine) partRatio(part string) int {
-	return e.stationService.PartRatioOn(e.countDB(), part)
 }
 
 // drawRow writes a draw: one seat's share of the count as the rule decided it
@@ -199,8 +208,7 @@ func (e *Engine) drawRow(node *processes.Node, in protocol.StrokeInput, out prot
 		_, err = stationlog.AppendDraw(e.countDB(), d)
 	}
 	if err != nil {
-		log.Printf("station log: draw at node %d: %v", d.Seat, err)
-		e.countFailed(err)
+		e.countFailed(fmt.Errorf("station log: draw at node %d: %w", d.Seat, err))
 	}
 }
 
@@ -210,8 +218,9 @@ func (e *Engine) drawRow(node *processes.Node, in protocol.StrokeInput, out prot
 // hour's row and the walk (countDelta), and the run-out a station's click ends
 // (endRunOut). After the commit the strokes go on the bus, for the pages, and a
 // production counter's tell the CATID monitor (noteCountedTick). Reports
-// whether the count committed. A kill or a panic inside it rolls it back with
-// the counter's last count, and the next pass counts the strokes once. The
+// whether the count committed. A statement that fails, a kill or a panic inside
+// it rolls it back with the counter's last count, and the next pass counts the
+// strokes once; one that fails is shown until a count commits (notCounted). The
 // sim's mid-poll kill rig hears of it (pollBegun).
 // PIN: TestCountedPoll_AKillBetweenAnyTwoStatementsLosesNothing
 // PIN: TestCountedPoll_APanicInTheCountRollsThePollBack
@@ -222,7 +231,13 @@ func (e *Engine) countRead(r plc.CountedRead) bool {
 		delta.NewCount = r.Tags[0].Value
 	}
 	strokes := r.ID.StyleID != 0 && r.Delta > 0
-	err := e.inCountTx(func() error {
+	var stack []byte
+	err := e.inCountTx(func() (err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				err, stack = fmt.Errorf("a panic: %v", p), debug.Stack()
+			}
+		}()
 		pollBegun(r)
 		reading, err := e.readingRow(r)
 		if err != nil {
@@ -256,12 +271,13 @@ func (e *Engine) countRead(r plc.CountedRead) bool {
 	pollEnded()
 	if err != nil {
 		if !errors.Is(err, errCountRefused) {
-			log.Printf("ERROR: counted read of %s rolled back, read again next pass: %v", delta.source(), err)
+			notCounted(e, r, delta.source(), err, stack)
 		}
 		return false
 	}
 	for _, t := range r.Tags {
 		e.endCountStop(r.PLCName, t.Name)
+		e.stationHealth.onCount(r.PLCName, t.Name, "")
 	}
 	if strokes {
 		e.Events.Emit(Event{Type: EventCounterDelta, Payload: delta})
@@ -272,6 +288,26 @@ func (e *Engine) countRead(r plc.CountedRead) bool {
 		}
 	}
 	return true
+}
+
+// notCounted is a read r of source whose count err rolled back: on the strip
+// (stationHealthItems), its counter stopped as by a read that failed, and in
+// the journal at the first of a streak, with stack where a panic failed it. The
+// next pass reads the strokes again. Not under countMu.
+// PIN: TestCountedPoll_ACountThatAlwaysFailsIsShown
+func notCounted(e *Engine, r plc.CountedRead, source string, err error, stack []byte) {
+	first := false
+	why := err.Error()
+	for _, t := range r.Tags {
+		if e.stationHealth.onCount(r.PLCName, t.Name, why) {
+			first = true
+		}
+		err = errors.Join(err, e.noteCountStop(r.PLCName, t.Name))
+	}
+	if first {
+		log.Printf("ERROR: counted read of %s rolled back; nothing is counted until a pass can, and it counts the strokes since: %v\n%s",
+			source, err, stack)
+	}
 }
 
 // endRunOut ends the run-out a station counter's read ends, on the open count:

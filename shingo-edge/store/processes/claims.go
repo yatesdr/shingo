@@ -166,6 +166,7 @@ func logUnreachableProduceReorderPoint(c NodeClaim) {
 // the claim whose ordinary outbound is where a verified bin goes; more than
 // one DISTINCT outbound among the rows is an ambiguity the caller refuses
 // (the same rule the Core divert applies).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func ListClaimsByContainmentDest(db *sql.DB, dest string) ([]NodeClaim, error) {
 	rows, err := db.Query(`SELECT `+claimSelect+`
 		FROM style_node_claims
@@ -191,6 +192,7 @@ func ListClaimsByContainmentDest(db *sql.DB, dest string) ([]NodeClaim, error) {
 // that declares a containment destination — the recall path's work list: for
 // each claim, bins of that payload sitting at the claim's outbound get walked
 // into containment.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func ListContainmentClaimsForPayload(db *sql.DB, payloadCode string) ([]NodeClaim, error) {
 	rows, err := db.Query(`SELECT `+claimSelect+`
 		FROM style_node_claims
@@ -216,6 +218,7 @@ func ListContainmentClaimsForPayload(db *sql.DB, payloadCode string) ([]NodeClai
 // containment destination, across all styles. The containment screen groups
 // its nodes from this: each distinct containment destination is a screen
 // section, each claim its outbound release target.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func ListAllContainmentClaims(db *sql.DB) ([]NodeClaim, error) {
 	rows, err := db.Query(`SELECT ` + claimSelect + `
 		FROM style_node_claims
@@ -242,6 +245,7 @@ func ListAllContainmentClaims(db *sql.DB) ([]NodeClaim, error) {
 // Quality Hold toggle's derived state (service ProcessService.ContainmentState
 // says what a disagreement shows). Only produce rows count: the divert scopes
 // to FG-bound legs, which ride produce claims.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func ListProduceContainmentDestinations(db DBTX) (map[int64]string, error) {
 	rows, err := db.Query(`SELECT s.process_id, c.containment_destination
 		FROM style_node_claims c
@@ -274,6 +278,7 @@ func ListProduceContainmentDestinations(db DBTX) (map[int64]string, error) {
 // other field takes the Quality Hold switch like any other. The caller asks
 // Core's list about dest.
 // PIN: TestProcessContainment_WritesItsOneColumn
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func SetContainmentDestination(db DBTX, processID int64, dest, calledBy string) error {
 	_, err := db.Exec(`UPDATE style_node_claims
 		SET containment_destination = ?1, called_by = ?2, updated_at = datetime('now')

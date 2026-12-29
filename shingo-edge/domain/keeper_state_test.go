@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 )
 
 // TestAutoReorderHeld is the decider's table: what holds an armed position's
@@ -263,5 +264,26 @@ func TestHoldsAnotherPartsParts(t *testing.T) {
 	var none *RuntimeState
 	if none.HoldsAnotherPartsParts(claim) || none.EmptyOfAnotherPart(claim) {
 		t.Error("no seat: holds another part's parts or is an empty of one, want neither")
+	}
+}
+
+// TestClockTime_ADayStandsBesideATimeThatIsNotTodays: a sentence of today's says
+// the hour, and one of another day says which, a year ago as well as yesterday.
+func TestClockTime_ADayStandsBesideATimeThatIsNotTodays(t *testing.T) {
+	t.Parallel()
+	now := clock.Now().Local()
+	at := func(daysAgo int) time.Time {
+		return time.Date(now.Year(), now.Month(), now.Day()-daysAgo, 14, 2, 0, 0, time.Local)
+	}
+	for daysAgo, want := range map[int]string{0: "14:02", 1: at(1).Format("Jan 2") + " 14:02", 365: at(365).Format("Jan 2") + " 14:02"} {
+		if got := PressHeld("RELEASE", at(daysAgo).UTC(), "waiting for Core"); got != "RELEASE at "+want+" held: waiting for Core" {
+			t.Errorf("%d days ago reads %q, want the time as %q", daysAgo, got, want)
+		}
+	}
+	if got := PressHeld("RELEASE", time.Time{}, ""); got != "RELEASE held" {
+		t.Errorf("with neither the time nor the reason known: %q", got)
+	}
+	if got := PressEnded("LOAD", time.Time{}, "SYN-7", true, "the bin changed"); got != "LOAD on bin SYN-7 refused: the bin changed" {
+		t.Errorf("a refused press whose time is not known says %q", got)
 	}
 }

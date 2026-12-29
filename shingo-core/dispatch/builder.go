@@ -480,8 +480,12 @@ func (d *Dispatcher) PlanMove(g plan.Given) plan.Plan {
 	return d.pure.ChooseMove(g.Source, g.Dest)
 }
 
-// CapacitySentence is the operator sentence for a blocked capacity verdict, as
-// the preview says it.
+// CapacitySentence is the operator sentence for a blocked capacity verdict that
+// refuses a person's ask, as the preview says it; nothing asks again for the person
+// where the read failed.
 func CapacitySentence(v plan.CapacityVerdict) string {
+	if v.Cause.Unread() {
+		return "Core's database did not answer. Try again."
+	}
 	return FormatQueueSentence(protocol.QueueWaitingForSlot, queueParamsOf(v.Params))
 }

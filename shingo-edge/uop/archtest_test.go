@@ -317,16 +317,15 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	}
 }
 
-// TestArch_TheClosedCartHasOneReader pins who reads a seat's closed cart, now
-// the log's (stationlog.ClosedCartSQL: the "after" of the seat's latest cart
-// row): the store's statements, the log's own rows and its purge (which keeps
-// that row), the verbs that end it (engine/carrier_left.go, through the
-// field), and nothing else. Every other reader reads ActiveBinID, which a
+// TestArch_TheClosedCartHasOneReader pins who reads and writes a seat's closed cart
+// (closed_cart, read by stationlog.ClosedCartSQL and written by AppendSeat): the
+// store's statements, the log's own rows, the verbs that end it
+// (engine/carrier_left.go, through the field), and nothing else. Every other reader reads ActiveBinID, which a
 // produce RELEASE clears, so it reads the seat empty, as the board shows it.
 // It reads code, not comments: a field read (x.ClosedBinID), a call of
-// ClosedCartSQL, or a string naming the log's closed flag or the dropped
-// column (closed_bin_id, left only in the migrations that made and moved it
-// and the boot's shape check). Tests are exempt.
+// ClosedCartSQL, or a string naming the column, a log row's closed flag, or the
+// column v70 dropped (closed_bin_id, left only in the migrations that made and moved
+// it and the boot's shape check). Tests are exempt.
 func TestArch_TheClosedCartHasOneReader(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
@@ -336,11 +335,13 @@ func TestArch_TheClosedCartHasOneReader(t *testing.T) {
 	}
 	readAllowed := map[string]bool{
 		filepath.Join("store", "processes", "processes.go"):   true, // the statements
-		filepath.Join("store", "stationlog", "stationlog.go"): true, // the read, a row's seat after it, the purge's keep
+		filepath.Join("store", "stationlog", "stationlog.go"): true, // the read, its one writer, a row's seat after it
 	}
 	columnAllowed := map[string]bool{
 		filepath.Join("store", "migration_v67.go"): true, // its DDL
 		filepath.Join("store", "migration_v70.go"): true, // the move to the log, and its way back
+		filepath.Join("store", "migration_v86.go"): true, // the move to the seat's row, and its way back
+		filepath.Join("store", "migrations.go"):    true, // the migrations' names
 		filepath.Join("store", "boot_check.go"):    true, // the pre-merge numbering's shape, read before a start
 	}
 	var bad []string
@@ -368,7 +369,7 @@ func TestArch_TheClosedCartHasOneReader(t *testing.T) {
 				}
 			case *ast.Ident:
 				if x.Name == "ClosedCartSQL" && !readAllowed[rel] {
-					bad = append(bad, fmt.Sprintf("%s reads the log's closed cart (ClosedCartSQL)", fset.Position(x.Pos())))
+					bad = append(bad, fmt.Sprintf("%s reads the seat's closed cart (ClosedCartSQL)", fset.Position(x.Pos())))
 				}
 			case *ast.BasicLit:
 				if x.Kind != token.STRING {
@@ -376,6 +377,10 @@ func TestArch_TheClosedCartHasOneReader(t *testing.T) {
 				}
 				if strings.Contains(x.Value, "closed_bin_id") && !columnAllowed[rel] {
 					bad = append(bad, fmt.Sprintf("%s names closed_bin_id, the closed cart's old home", fset.Position(x.Pos())))
+				}
+				if strings.Contains(x.Value, "closed_cart") && !strings.Contains(x.Value, "closed_cart_left") &&
+					rel != filepath.Join("store", "stationlog", "stationlog.go") && !columnAllowed[rel] {
+					bad = append(bad, fmt.Sprintf("%s names closed_cart", fset.Position(x.Pos())))
 				}
 				if strings.Contains(x.Value, "after.closed") && !readAllowed[rel] && !columnAllowed[rel] {
 					bad = append(bad, fmt.Sprintf("%s reads the log's closed flag", fset.Position(x.Pos())))
@@ -414,5 +419,92 @@ func edgeRepoRoot(t *testing.T) string {
 			t.Fatalf("no shingoedge go.mod found walking up from %s", cwd)
 		}
 		dir = parent
+	}
+}
+
+// rawCountReaders is every function that reads a seat's stored count
+// (RuntimeState.RemainingUOPCached, or its column in a statement outside the
+// store). That number does not know of a COUNT, LOAD or CLEAR pressed at the
+// seat that Core has not answered.
+var rawCountReaders = []string{
+	"domain.ClaimPartOnHand",
+	"domain.EmptyOfAnotherPart",
+	"domain.HoldsAnotherPartsParts",
+	"engine.SimMachineReady",
+	"engine.asOfItsRow",
+	"engine.binNotDone",
+	"engine.carryFlipBucket",
+	"engine.drainOf",
+	"engine.evacDispositionForTask",
+	"engine.finalizeDepartingProduce",
+	"engine.flipTargetReady",
+	"engine.materialCount",
+	"engine.pressed",
+	"engine.produceOrigin",
+	"engine.produceRequest",
+	"engine.requestAtLoader",
+	"engine.runtimeRemaining",
+	"engine.seatInput",
+	"engine.writeAct",
+	"service.SeatOfferFacts",
+	"service.servedHave",
+	"store/processes.SeatAsReadOf",
+	"store/processes.scanRuntime",
+	"uop.BuildProtocolDisposition",
+	"uop.ComputeReleaseRemainingUOP",
+}
+
+// TestArch_TheSeatsRawCountHasNoNewReader: rawCountReaders is who reads the raw
+// count, and it only shrinks. A reader that decides something takes the seat as
+// its people left it (engine asPressed). The store's own SQL is not looked at,
+// nor are tests.
+func TestArch_TheSeatsRawCountHasNoNewReader(t *testing.T) {
+	t.Parallel()
+	root := edgeRepoRoot(t)
+	reads := map[string]bool{}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		rel, err := filepath.Rel(root, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		for _, decl := range f.Decls {
+			name := "a declaration of " + filepath.Base(path)
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				name = fn.Name.Name
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				field, _ := n.(*ast.SelectorExpr)
+				sql, _ := n.(*ast.BasicLit)
+				if field != nil && field.Sel.Name == "RemainingUOPCached" ||
+					sql != nil && sql.Kind == token.STRING && strings.Contains(sql.Value, "remaining_uop_cached") &&
+						!strings.HasPrefix(rel, "store") && !strings.HasPrefix(sql.Value, "`json:") {
+					reads[rel+"."+name] = true
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	testutil.MustNoErr(t, err, "walk")
+	listed := map[string]bool{}
+	for _, r := range rawCountReaders {
+		listed[r] = true
+		if !reads[r] {
+			t.Errorf("%s no longer reads the raw count: take it off rawCountReaders", r)
+		}
+	}
+	for r := range reads {
+		if !listed[r] {
+			t.Errorf("%s reads the raw count of a seat, which a waiting press has changed already: read the seat as pressed (engine asPressed)", r)
+		}
 	}
 }

@@ -150,9 +150,13 @@ type askBook struct {
 	// one or of a button's order (buttonRefused), until the next press there. Memory
 	// only; boot reads them off the log (adoptActs).
 	presses map[string][]*pendingAsk
-	// read: boot has read the log's acts (adoptActs), so the book can say which of
-	// them wait.
+	// read: the log's acts have been read (adoptActs, at boot or at the first ack that
+	// can), so the book can say which of them wait.
 	read bool
+	// passed is each place (press.shownAt) whose refusals ended while the log's acts were
+	// not read (forgetRefusedLocked): the read, once done, says none of them there.
+	// PIN: TestActs_AReadThatFailedAtTheStartIsDoneAtAnAck
+	passed map[string]bool
 }
 
 // waitsOn is the clock a tap's wait runs on: the wall clock unless a test set

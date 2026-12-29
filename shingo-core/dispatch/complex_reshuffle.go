@@ -27,8 +27,7 @@ func (d *Dispatcher) handleComplexBurial(order *orders.Order, buried *BuriedErro
 	// acquiring set, so the fulfillment scanner's ordinary retry brings it back.
 	lane, err := d.db.GetNode(buried.LaneID)
 	if readFailed(err) {
-		d.dbg("complex: could not read buried lane %d for demand %d (%v) — holding", buried.LaneID, order.ID, err)
-		park(protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{Payload: payloadCode})
+		d.parkUnread(order, protocol.QueueWaitingForSlot, fmt.Errorf("read buried lane %d: %w", buried.LaneID, err))
 		return false
 	}
 	if err != nil || lane == nil {
@@ -127,9 +126,7 @@ func (d *Dispatcher) handleComplexBurial(order *orders.Order, buried *BuriedErro
 
 	case laneClearReadFailed:
 		// A failed read is not a fact about the lane: hold and retry.
-		d.dbg("complex: could not read %s while planning a dig for demand %d (%v) — holding",
-			lane.Name, order.ID, res.err)
-		park(protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{Payload: payloadCode})
+		d.parkUnread(order, protocol.QueueWaitingForSlot, fmt.Errorf("read %s while planning a dig: %w", lane.Name, res.err))
 
 	case laneClearNoGroup:
 		d.failOrderInternal(order, codeInvalidNode, fmt.Sprintf(

@@ -31,6 +31,7 @@ func (c *Copies) Containment() *protocol.ContainmentSnapshot { return c.containm
 // ActableContainment is the containment copy when it may be decided from, else
 // nil and Actable's reason. The feed is plant-wide, so there is no watch list to
 // answer.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (c *Copies) ActableContainment() (*protocol.ContainmentSnapshot, string) {
 	snap := c.containment.Load()
 	if ok, why := c.actable(protocol.FeedContainment, snap != nil, "", ""); !ok {

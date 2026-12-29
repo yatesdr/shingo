@@ -1,5 +1,7 @@
 package dispatch
 
+import "shingocore/dispatch/plan"
+
 // QueueCause is the engineer-facing tag that lands on orders.queue_cause:
 // where in the pipeline a wait arose, beside protocol.QueueCode, which says
 // why in words an operator reads. Every cause a Core wait can carry is a
@@ -287,12 +289,11 @@ const (
 	// admission declined to answer and the caller held the move. Without it a
 	// compound leg held on an unreadable lane carries a blank row.
 	CauseAdmissionError QueueCause = "admission-error"
-	// CauseReadFailed — a read Core needed to make a decision did not answer, so
-	// the order is holding until it does. NOT lane-busy, and the separation is
-	// the point: during a database outage dozens of orders park at once, and an
-	// operator surface that renders that as congestion sends someone to look at
-	// lanes. This says "the system could not read", which is a different
-	// investigation and a different fix.
+	// CauseReadFailed — a read or a write of Core's own did not go through, so the
+	// order holds until the database answers (ParkUnread). It is no lane-busy: in a
+	// database outage dozens of orders park at once, and a wait that read as
+	// congestion would send someone to look at lanes. The row's sentence is
+	// databaseSilent's, as for every cause of a failed read (Unread).
 	CauseReadFailed QueueCause = "read-failed"
 	// CauseLoaderSourceUnreadable — the dedicated-loader pool could not be read
 	// (the source node, the loader home, the loader, its members, or the bins on
@@ -483,6 +484,17 @@ const (
 	// CauseCapacityCheckFailed — the capacity read failed; undetermined, not full.
 	CauseCapacityCheckFailed QueueCause = "capacity-check-failed"
 )
+
+// Unread reports whether c says no fact about the plant: a read or a write of
+// Core's own failed, and the wait ends when the database answers. One sentence
+// says it for all of them (waitSentence); the cause still names what was not read.
+func (c QueueCause) Unread() bool {
+	switch c {
+	case CauseLaneHeldUnreadable, CauseLaneAcquireError, CauseAdmissionError:
+		return true
+	}
+	return plan.Cause(c).Unread()
+}
 
 // waitsOnOthersCarts reports whether c is a dig refused because the carts in
 // front of its target are other orders' to collect: hard-claimed by an order

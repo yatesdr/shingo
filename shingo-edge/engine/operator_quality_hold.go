@@ -2,7 +2,7 @@ package engine
 
 // operator_quality_hold.go — the operator side of quality containment.
 //
-// Three verbs, all riding machinery that already exists:
+// Three verbs that move a bin (UNHOLD, ClearBinQualityHold, moves none):
 //
 //	SendBinToQualityHold   — the station's "Send to Quality Hold": the bin
 //	                       its tile drew at a produce node goes to the claim's
@@ -51,6 +51,7 @@ import (
 
 // SendBinToQualityHold parks the bin the page drew at a produce node (seen) into
 // its claim's containment destination. See the file header for the shape.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (e *Engine) SendBinToQualityHold(nodeID int64, seen ordermgr.SeenBin, actor string) (*orders.Order, error) {
 	node, _, claim, err := e.loadActiveNode(nodeID)
 	if err != nil {
@@ -137,7 +138,7 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, seen ordermgr.SeenBin, actor
 			return nil, fmt.Errorf("create containment move: %w", err)
 		}
 	}
-	e.buttonSent(node.CoreNodeName)
+	e.asks.forgetRefused(node.CoreNodeName)
 	// Point the runtime at the move so the station shows it next, the way the
 	// U2 empty-out does.
 	if err := e.db.UpdateProcessNodeRuntimeOrders(node.ID, &order.ID, nil); err != nil {
@@ -157,6 +158,7 @@ func (e *Engine) SendBinToQualityHold(nodeID int64, seen ordermgr.SeenBin, actor
 // feed (store ListContainmentDestinations). No copy held, or a destination the
 // copy does not name, answers false, which routes to the caller's "no claim
 // covers this" refusal — visible, not guessed.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (e *Engine) containmentNodeMatches(dest, nodeName string) bool {
 	if dest == "" || nodeName == "" {
 		return false
@@ -188,6 +190,7 @@ func (e *Engine) containmentNodeMatches(dest, nodeName string) bool {
 // some claim's Quality Containment section named, and that same claim's
 // outbound is where a verified bin goes. seen is the bin the person verified, as
 // the page drew it: the bin, its load and its hold.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (e *Engine) ReleaseFromContainment(containmentNodeName string, seen ordermgr.SeenBin, actor string) (*orders.Order, error) {
 	if actor == "" {
 		actor = "operator"
@@ -260,7 +263,7 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, seen ordermg
 	if err != nil {
 		return nil, fmt.Errorf("create release move: %w", err)
 	}
-	e.buttonSent(cont.CoreNodeName)
+	e.asks.forgetRefused(cont.CoreNodeName)
 	if err := e.db.UpdateProcessNodeRuntimeOrders(nodeID, &order.ID, nil); err != nil {
 		log.Printf("quality-hold: update runtime orders for containment node %d: %v", nodeID, err)
 	}
@@ -275,6 +278,7 @@ func (e *Engine) ReleaseFromContainment(containmentNodeName string, seen ordermg
 // and Core decides, at a Core that checks a late press
 // (corelink.Link.ChecksLate). Else it refuses with its sentence.
 // PIN: TestOrderButton_WhileCoreIsSilent, TestOrderButton_BeforeCoresFirstAck
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (e *Engine) containedBin(node string, binID int64) (protocol.ContainmentBin, error) {
 	snap, err := e.containmentForDecision(node)
 	if err != nil && e.link.ChecksLate() {
@@ -298,6 +302,7 @@ func (e *Engine) containedBin(node string, binID int64) (protocol.ContainmentBin
 
 // sameSpot reports whether two names are one node's: a group's spot is named by
 // itself, or by its group and itself.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func sameSpot(a, b string) bool {
 	return a == b || strings.HasSuffix(a, "."+b) || strings.HasSuffix(b, "."+a)
 }
@@ -305,6 +310,7 @@ func sameSpot(a, b string) bool {
 // processNodeOfSpot is the station's process node for a containment node, under
 // the name it was pressed by, or either of the names Core's name for it gives.
 // PIN: TestReleaseFromContainment_AGroupsSpotByEitherName
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (e *Engine) processNodeOfSpot(pressed, core string) (*processes.Node, error) {
 	node, err := e.db.GetProcessNodeByCoreNodeName(pressed)
 	for _, name := range []string{core, core[strings.LastIndex(core, ".")+1:]} {
@@ -323,6 +329,7 @@ func (e *Engine) processNodeOfSpot(pressed, core string) (*processes.Node, error
 // operator's sentence, not an error code. Each move is a press of its own: Core
 // may refuse one and take the next, and each says so where it was made from
 // (buttonRefused).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (e *Engine) RecallContainedPayload(payloadCode, actor string) (int, []string, error) {
 	if actor == "" {
 		actor = "operator"
@@ -372,7 +379,7 @@ func (e *Engine) RecallContainedPayload(payloadCode, actor string) (int, []strin
 			refusals = append(refusals, fmt.Sprintf("bin %d at %s: %v", b.BinID, claim.OutboundDestination, merr))
 			continue
 		}
-		e.buttonSent(claim.OutboundDestination)
+		e.asks.forgetRefused(claim.OutboundDestination)
 		if uerr := e.db.UpdateProcessNodeRuntimeOrders(nodeID, &order.ID, nil); uerr != nil {
 			log.Printf("quality-hold: update runtime orders for node %d: %v", nodeID, uerr)
 		}
@@ -387,7 +394,8 @@ func (e *Engine) RecallContainedPayload(payloadCode, actor string) (int, []strin
 // bin no VERIFY GOOD reaches: UNHOLD on the containment page, a press made on
 // that bin (askPress). seen is the bin, its load and its hold as the page's row
 // drew them, so Core refuses it for another of either. A row that says no load,
-// an older Core's, goes as a question.
+// an older Core's, goes as a question. Live with no containment set up: Core's
+// carrier rule holds a bin too (HoldBinForCarrierRule).
 // PIN: TestUnhold_SaysWhatBecameOfItOnItsRow
 func (e *Engine) ClearBinQualityHold(seen ordermgr.SeenBin, by string) error {
 	a, _, err := askPress(e, 0, protocol.AskQualityHold, protocol.QualityHoldRequest{BinID: seen.ID, Epoch: seen.Epoch, HoldAt: seen.HoldAt, By: by}, nil)

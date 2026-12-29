@@ -54,6 +54,14 @@ eq(words([{ id: 1, status: 'staged', release_sent: true }, { id: 2, status: 'sta
     'a pair released, its robots still here: the release went out, not that robots come');
 eq(words([{ id: 1, status: 'staged', release_sent: true }, { id: 2, status: 'in_transit' }]), 'RELEASED · SENT', 'and until the last of them leaves');
 eq(words([{ id: 1, status: 'in_transit' }, { id: 2, status: 'in_transit' }]), 'ROBOTS COMING', 'both on the move');
+// Released here and held: parked no more, and not sent.
+const HELD = { id: 1, status: 'staged', release_waits: true };
+eq(words([HELD, { id: 2, status: 'staged', release_waits: true }]), 'RELEASED · HELD', 'a pair released, neither gone');
+eq(words([HELD, { id: 2, status: 'staged', release_sent: true }]), 'RELEASED · HELD', 'one of them sent: the other is what is left to go');
+eq(words([HELD, { id: 2, status: 'in_transit' }]), 'RELEASED · HELD', 'and one on the move');
+eq(words([HELD, { id: 2, status: 'staged' }]), '1 OF 2 PARKED', 'the other not released');
+eq(words([HELD, { id: 2, status: 'staged', release_waits: true }], { curtain_ok: false }),
+    'RELEASED · HELD | The robot goes by itself when the light curtain is clear.', 'at a light curtain it needs no second press');
 
 // ── A PAIR CORE HOLDS FOR A BIN ON ITS SPOT ────────────────────────────
 // The bin has a line of its own that says who must move it, so what waits for

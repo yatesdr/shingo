@@ -101,7 +101,7 @@ func (e *Engine) markCancelling(co *processes.Changeover, ask protocol.Changeove
 	if err != nil {
 		return nil, err
 	}
-	err = e.db.InTx(func(tx *sql.Tx) error {
+	err = e.db.Transaction(func(tx *sql.Tx) error {
 		marked, err := store.MarkChangeoverCancellingIn(tx, co.ID)
 		if err != nil {
 			return err

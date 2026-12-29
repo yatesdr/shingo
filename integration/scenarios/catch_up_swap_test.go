@@ -326,7 +326,7 @@ func TestScenario_CatchUp_TheFirstCountAfterAnUpdateCountsInARestoredEra(t *test
 
 	r.edge.Engine.Stop()
 	mustNil(t, db.Close(), "close the file")
-	mustNil(t, edgestore.MigrateDown(backup, 85), "the file as the release before left it")
+	edgeDownTo(t, backup, 84) // the file as the release before left it
 	start(backup, "after the update")
 	r.read(119, "the five parts made over the update")
 	r.shipAll()

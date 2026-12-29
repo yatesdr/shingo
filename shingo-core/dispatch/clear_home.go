@@ -815,48 +815,21 @@ func (d *Dispatcher) clearChapterEnd(parent *orders.Order, children []*orders.Or
 // failing ends the job (the empty's move, if it has not lifted, goes with it);
 // the empty's move failing ends nothing — the partial's move stays, and the
 // re-run is keyed on the state that leaves (the empty on the home, held by
-// nobody). A trade leg is the exception on both counts: its failure is the
-// swap's death (HandleSwapPeerTerminal, the one rule its cancel and skip already
-// reach through the engine), and the job ends when both legs have.
+// nobody). A trade leg is the exception on both counts: its end is the swap's
+// death (HandleSwapPeerTerminal, which the engine has asked by now, as for any
+// leg's), and the job ends when both legs have.
 func (d *Dispatcher) clearLegFailed(parent *orders.Order, childID int64) {
 	children, err := d.db.ListChildOrders(parent.ID)
 	if err != nil {
 		log.Printf("dispatch: clear %d: list children after leg %d failed: %v", parent.ID, childID, err)
 		return
 	}
-	for _, c := range children {
-		if c.ID == childID && c.SiblingOrderUUID != "" && holdsAfterLift(c) {
-			d.endTradeLeg(parent, childID, SwapTerminalFailed)
-			return
-		}
-	}
-	if p := clearPartialOf(children); p != nil && p.ID == childID {
+	p := clearPartialOf(children)
+	if p != nil && p.ID == childID && (p.SiblingOrderUUID == "" || !holdsAfterLift(p)) {
 		d.EndClear(parent, "the partial's move failed")
 		return
 	}
 	if err := d.clearChapterEnd(parent, children); err != nil {
-		log.Printf("dispatch: clear %d: %v", parent.ID, err)
-	}
-}
-
-// endTradeLeg is the trade's death, from the clear's side: the swap's rule
-// ends the dead leg's partner (HandleSwapPeerTerminal — cancelled with
-// TermPeerTerminal, unless its drop is already appended), and the job ends
-// once both legs have (clearChapterEnd). kind is the dead leg's terminal
-// (SwapTerminal*).
-func (d *Dispatcher) endTradeLeg(parent *orders.Order, deadID int64, kind string) {
-	d.HandleSwapPeerTerminal(deadID, kind)
-	fresh, err := d.db.GetOrder(parent.ID)
-	if err != nil || fresh == nil {
-		log.Printf("dispatch: clear %d: reload after trade leg %d ended: %v", parent.ID, deadID, err)
-		return
-	}
-	children, err := d.db.ListChildOrders(parent.ID)
-	if err != nil {
-		log.Printf("dispatch: clear %d: list children after trade leg %d ended: %v", parent.ID, deadID, err)
-		return
-	}
-	if err := d.clearChapterEnd(fresh, children); err != nil {
 		log.Printf("dispatch: clear %d: %v", parent.ID, err)
 	}
 }
@@ -876,9 +849,8 @@ func (d *Dispatcher) tradePartnerReady(leg *orders.Order) bool {
 		return true
 	}
 	sib, err := d.db.GetOrderByUUID(leg.SiblingOrderUUID)
-	if err != nil || sib == nil {
-		log.Printf("dispatch: trade leg %d: could not read its partner %s (%v) — holding", leg.ID, leg.SiblingOrderUUID, err)
-		d.setQueueReason(leg, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
+	if err != nil {
+		d.parkUnread(leg, protocol.QueueWaitingForSlot, fmt.Errorf("read its trade partner %s: %w", leg.SiblingOrderUUID, err))
 		return false
 	}
 	if protocol.IsTerminal(sib.Status) {
@@ -888,8 +860,12 @@ func (d *Dispatcher) tradePartnerReady(leg *orders.Order) bool {
 	if sib.VendorOrderID != "" {
 		return true
 	}
-	code, cause, params, ok := d.tradeLegSendable(sib, leg)
-	if ok {
+	code, cause, params, err := d.tradeLegSendable(sib, leg)
+	if err != nil {
+		d.parkUnread(leg, protocol.QueueWaitingForSlot, fmt.Errorf("whether its trade partner %d can go: %w", sib.ID, err))
+		return false
+	}
+	if cause == "" {
 		return true
 	}
 	log.Printf("dispatch: trade leg %d held: its partner %d cannot go (%s), and neither goes without the other",
@@ -900,47 +876,62 @@ func (d *Dispatcher) tradePartnerReady(leg *orders.Order) bool {
 
 // tradeLegSendable asks of an unsent trade leg what advanceCompound will ask
 // at its turn, short of the hand: its nodes resolve, admission admits, and its
-// bin is free or held by its own clear (ClaimCompoundLegBinTx's rule).
-func (d *Dispatcher) tradeLegSendable(o, partner *orders.Order) (protocol.QueueCode, QueueCause, QueueParams, bool) {
-	src, err := d.db.GetNodeByDotName(o.SourceNode)
-	if err != nil || src == nil {
-		return protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{}, false
+// bin is free or held by its own clear (ClaimCompoundLegBinTx's rule). It answers
+// the wait of one that cannot go, no cause for one that can, and an error for a
+// question that did not read.
+func (d *Dispatcher) tradeLegSendable(o, partner *orders.Order) (protocol.QueueCode, QueueCause, QueueParams, error) {
+	var ends [2]*nodes.Node
+	for i, name := range []string{o.SourceNode, o.DeliveryNode} {
+		n, err := d.db.GetNodeByDotName(name)
+		if readFailed(err) {
+			return "", "", QueueParams{}, notRead(name, err)
+		}
+		if err != nil && i == 0 {
+			return protocol.QueueWaitingForMaterial, CauseFinderSourceMissing, QueueParams{Group: name, SourceMissing: true}, nil
+		}
+		if err != nil {
+			return protocol.QueueWaitingForSlot, CauseDestNodeUnresolved, QueueParams{Destination: name, DestUnresolved: true}, nil
+		}
+		ends[i] = n
 	}
-	dst, err := d.db.GetNodeByDotName(o.DeliveryNode)
-	if err != nil || dst == nil {
-		return protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{}, false
-	}
-	v, err := d.admit(admissionSituation{order: o, sourceNode: src, destNode: dst})
+	v, err := d.admit(admissionSituation{order: o, sourceNode: ends[0], destNode: ends[1]})
 	if err != nil {
-		return protocol.QueueWaitingForSlot, CauseAdmissionError, QueueParams{Destination: dst.Name}, false
+		return "", "", QueueParams{}, err
 	}
 	if !v.Admitted() {
 		p := QueueParams{Lane: v.Lane(), Payload: o.PayloadCode}
 		if v.Cause() == CauseLaneTargetBuried {
 			p = buriedIn(d.db, p) // the buried-cart wait's words, as every other one's
 		}
-		return protocol.QueueStorageRearranging, v.Cause(), p, false
+		return protocol.QueueStorageRearranging, v.Cause(), p, nil
 	}
-	if cart, cerr := o.OnlyBin(); cerr != nil {
-		return protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{}, false
-	} else if cart != nil {
-		b, err := d.db.GetBin(*cart)
-		if err != nil || b == nil {
-			return protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{}, false
-		}
-		if c := b.ClaimedBy; c != nil && (o.ParentOrderID == nil || *c != *o.ParentOrderID) && *c != o.ID && *c != partner.ID {
-			return protocol.QueueStorageRearranging, CauseDigBlockerClaimed, QueueParams{Payload: o.PayloadCode}, false
-		}
+	part := QueueParams{Payload: o.PayloadCode}
+	cart, err := o.OnlyBin()
+	if err != nil {
+		return protocol.QueueWaitingForMaterial, CauseHeldBinMissing, part, nil
 	}
-	return "", "", QueueParams{}, true
+	if cart == nil {
+		return "", "", QueueParams{}, nil
+	}
+	b, err := d.db.GetBin(*cart)
+	if readFailed(err) {
+		return "", "", QueueParams{}, notRead(fmt.Sprintf("bin %d", *cart), err)
+	}
+	if err != nil {
+		return protocol.QueueWaitingForMaterial, CauseHeldBinMissing, part, nil
+	}
+	if c := b.ClaimedBy; c != nil && (o.ParentOrderID == nil || *c != *o.ParentOrderID) && *c != o.ID && *c != partner.ID {
+		return protocol.QueueStorageRearranging, CauseDigBlockerClaimed, part, nil
+	}
+	return "", "", QueueParams{}, nil
 }
 
 // tradeSecondLegRefused is parkLegOnFleetRefusal's trade arm: the fleet
 // refused a trade leg's create while its partner is already with the fleet.
 // That is a death, not a demote: the partner's robot would otherwise stand
 // under its lifted bin waiting on a lift no robot is coming for. The refused
-// leg is cancelled (TermPeerTerminal, it holds nothing the fleet has), and the
-// death rule takes the partner (endTradeLeg). A refusal of the first leg sent
+// leg is cancelled (TermPeerTerminal, it holds nothing the fleet has), and its
+// end takes the partner as any leg's does (clearLegFailed). A refusal of the first leg sent
 // is the ordinary demote: nothing of the trade is with the fleet, and the
 // vacate floor sends both again (redriveVacate). Every other pair keeps its
 // demote (commitPairToFleet). True when it ended the trade.
@@ -961,6 +952,6 @@ func (d *Dispatcher) tradeSecondLegRefused(parentOrderID int64, leg *orders.Orde
 	d.lifecycle.CancelOrder(leg, leg.Requester(),
 		fmt.Sprintf("the fleet refused this trade leg (%v) after its partner order %d was sent; the trade ends", cause, sib.ID),
 		CancelCause{Code: protocol.TermPeerTerminal})
-	d.endTradeLeg(parent, leg.ID, SwapTerminalCancelled)
+	d.clearLegFailed(parent, leg.ID)
 	return true
 }

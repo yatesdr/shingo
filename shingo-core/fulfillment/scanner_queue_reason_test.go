@@ -127,9 +127,8 @@ func TestScanner_RequeuePaths_SetQueueCode(t *testing.T) {
 	})
 
 	// --- An unreadable destination is not a contended one ---
-	// A failed read parks under the reserve verdict's own cause, not "the slot is
-	// contended". No fixture produces a hard DB error, which is why this seam
-	// exists.
+	// A failed read parks as one (parkUnread), not as "the slot is contended". No
+	// fixture produces a hard DB error, which is why this seam exists.
 	t.Run("unreadable destination is not contention", func(t *testing.T) {
 		f := newFakeStore()
 		order := seedQueuedRetrieve(f, 14, "LINE-E")
@@ -149,9 +148,8 @@ func TestScanner_RequeuePaths_SetQueueCode(t *testing.T) {
 					"telling an operator it is contended invents a fact and points them at the "+
 					"wrong end of the plant", qr.Cause)
 			}
-			if qr.Cause != string(dispatch.CauseCapacityCheckFailed) {
-				t.Fatalf("an unreadable destination parked under %q, want %q — the undetermined "+
-					"family", qr.Cause, dispatch.CauseCapacityCheckFailed)
+			if qr.Cause != string(dispatch.CauseReadFailed) {
+				t.Fatalf("an unreadable destination parked under %q, want %q", qr.Cause, dispatch.CauseReadFailed)
 			}
 			return
 		}

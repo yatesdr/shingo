@@ -1,7 +1,7 @@
 // station_health.go — the station counters' health lines on the process's
-// strip: stopped while the line produces, not one click per part, unreadable
-// (the production counter's tag too), and a bound position that became an A/B
-// pair. Tracked in memory as the strokes are counted, but for the deepest
+// strip: stopped while the line produces, not one click per part, unreadable or
+// not counted (the production counter's tag too), and a bound position that
+// became an A/B pair. Tracked in memory as the strokes are counted, but for the deepest
 // recent run-out, which is kept on the counter's row
 // (line_counters.deepest_run_out, endRunOut). A counter's clicks are what the
 // poll emits for it, the sum of its tags' for a two-tag counter, so the stop
@@ -83,10 +83,13 @@ func (r runOuts) ended(strokes int64, at time.Time, kept int64) runOuts {
 	return r
 }
 
-// readState is a tag's last good read and last failure.
+// readState is a tag's last good read and last failure, and why what it read
+// could not be counted, since when ("" once a count committed).
 type readState struct {
 	okAt, errAt time.Time
 	err         string
+	uncounted   string
+	uncountedAt time.Time
 }
 
 // stationHealthTracker is the engine's in-memory account; the zero value works.
@@ -174,6 +177,29 @@ func (h *stationHealthTracker) endRunOut(counterID, processID int64, r runOuts) 
 func (h *stationHealthTracker) onRead(plcName, tagName string, failure string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	r, now := h.read(plcName, tagName), clock.Now()
+	if failure == "" {
+		r.okAt = now
+		return
+	}
+	r.errAt, r.err = now, failure
+}
+
+// onCount is what became of the count of a tag's read: failure is why it rolled
+// back, "" for one that committed. first: the failure begins a streak.
+func (h *stationHealthTracker) onCount(plcName, tagName, failure string) (first bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	r := h.read(plcName, tagName)
+	if first = failure != "" && r.uncounted == ""; first {
+		r.uncountedAt = clock.Now()
+	}
+	r.uncounted = failure
+	return first
+}
+
+// read is a tag's read state, begun empty. Caller holds mu.
+func (h *stationHealthTracker) read(plcName, tagName string) *readState {
 	if h.reads == nil {
 		h.reads = map[string]*readState{}
 	}
@@ -182,12 +208,7 @@ func (h *stationHealthTracker) onRead(plcName, tagName string, failure string) {
 		r = &readState{}
 		h.reads[plcName+"/"+tagName] = r
 	}
-	now := clock.Now()
-	if failure == "" {
-		r.okAt = now
-		return
-	}
-	r.errAt, r.err = now, failure
+	return r
 }
 
 // snapshot copies one counter's track. A counter with none has not clicked
@@ -205,14 +226,26 @@ func (h *stationHealthTracker) snapshot(counterID, processID int64) stationTrack
 	return c
 }
 
-func (h *stationHealthTracker) unreadable(plcName, tagName string) (string, time.Time, bool) {
+// deadTag is why a tag's strokes are not counted, and since when: it cannot be
+// read ("unreadable"), or what it reads cannot be counted ("not counted").
+type deadTag struct {
+	is, why string
+	at      time.Time
+}
+
+// dead is a tag's deadTag, false for one whose strokes are counted.
+func (h *stationHealthTracker) dead(plcName, tagName string) (deadTag, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	r, ok := h.reads[plcName+"/"+tagName]
-	if !ok || r.errAt.IsZero() || !r.errAt.After(r.okAt) {
-		return "", time.Time{}, false
+	switch {
+	case !ok:
+	case r.errAt.After(r.okAt):
+		return deadTag{is: "unreadable", why: r.err, at: r.errAt}, true
+	case r.uncounted != "":
+		return deadTag{is: "not counted", why: r.uncounted, at: r.uncountedAt}, true
 	}
-	return r.err, r.errAt, true
+	return deadTag{}, false
 }
 
 // median of the ratios (none: 0, false).
@@ -237,9 +270,9 @@ func (e *Engine) stationHealthItems(processID int64) []CatidHealthItem {
 	}
 	var items []CatidHealthItem
 	if proc.CounterPLCName != "" && proc.CounterTagName != "" {
-		if why, at, bad := e.stationHealth.unreadable(proc.CounterPLCName, proc.CounterTagName); bad {
+		if dead, bad := e.stationHealth.dead(proc.CounterPLCName, proc.CounterTagName); bad {
 			items = append(items, CatidHealthItem{Kind: counterKindUnreadable, Severity: CatidHealthRed,
-				Headline: fmt.Sprintf("Production counter %s unreadable", proc.CounterTagName), Detail: why, Since: &at,
+				Headline: fmt.Sprintf("Production counter %s %s", proc.CounterTagName, dead.is), Detail: dead.why, Since: &dead.at,
 				Data: map[string]any{"plc_name": proc.CounterPLCName, "tag_name": proc.CounterTagName}})
 		}
 	}
@@ -260,16 +293,16 @@ func (e *Engine) stationHealthItems(processID int64) []CatidHealthItem {
 		// Each of a two-tag counter's tags is read on its own, and either
 		// failing loses that hand's clicks: each is its own line.
 		for _, tag := range lc.Tags() {
-			why, at, bad := e.stationHealth.unreadable(lc.PLCName, tag)
+			dead, bad := e.stationHealth.dead(lc.PLCName, tag)
 			if !bad {
 				continue
 			}
-			headline := fmt.Sprintf("Station counter %s unreadable", name)
+			headline := fmt.Sprintf("Station counter %s %s", name, dead.is)
 			if lc.TagName2 != "" {
-				headline = fmt.Sprintf("Station counter %s: %s unreadable", name, tag)
+				headline = fmt.Sprintf("Station counter %s: %s %s", name, tag, dead.is)
 			}
 			items = append(items, CatidHealthItem{Kind: counterKindUnreadable, Severity: CatidHealthRed,
-				Headline: headline, Detail: why, Since: &at,
+				Headline: headline, Detail: dead.why, Since: &dead.at,
 				Data: map[string]any{"counter_id": lc.ID, "plc_name": lc.PLCName, "tag_name": tag}})
 		}
 		for _, p := range pairedBindings(proc, nodes, styles, claims, lc.ID) {
@@ -337,11 +370,11 @@ func (e *Engine) ListStationCounters(processID int64) ([]StationCounterCard, err
 }
 
 // stopped: more judged strokes since the station's last click than its deepest
-// recent run-out, and than stationStopFloor, with each of its tags readable:
-// one that cannot be read has a line of its own, and says nothing of clicks.
+// recent run-out, and than stationStopFloor, with each of its tags counted: a
+// dead one has a line of its own, and says nothing of clicks.
 func (h *stationHealthTracker) stopped(lc counters.LineCounter, s stationTrack) bool {
 	for _, tag := range lc.Tags() {
-		if _, _, bad := h.unreadable(lc.PLCName, tag); bad {
+		if _, bad := h.dead(lc.PLCName, tag); bad {
 			return false
 		}
 	}
@@ -400,8 +433,8 @@ func pairedBindings(p *processes.Process, nodes []processes.Node, styles []proce
 // stoppedSince is when the line last counted, by its production counter
 // (made), once it has counted nothing for idle. stopped is false for a line that
 // counted within it, and for one whose counter has not read since this Edge
-// started or has failed since (readSinceBoot): a silence the station cannot hear
-// is not a stopped line.
+// started, or is dead (readSinceBoot): a silence the station cannot hear is not
+// a stopped line.
 func (h *stationHealthTracker) stoppedSince(made *counters.LineCounter, now time.Time, idle time.Duration) (last time.Time, stopped bool) {
 	if made.LastPollAt == nil || !h.readSinceBoot(made.PLCName, made.TagName) {
 		return time.Time{}, false
@@ -410,12 +443,15 @@ func (h *stationHealthTracker) stoppedSince(made *counters.LineCounter, now time
 }
 
 // readSinceBoot reports whether a counter tag has read a number since this Edge
-// started and has not failed since: the counter the idle rule may trust
-// (stoppedSince). unreadable alone cannot answer it, since it reads a tag
-// with no read yet as readable, and that is every tag at boot.
+// started and is not dead: the counter the idle rule may trust (stoppedSince).
+// dead alone cannot answer it, since it reads a tag with no read yet as
+// counted, and that is every tag at boot.
 func (h *stationHealthTracker) readSinceBoot(plcName, tagName string) bool {
+	if _, bad := h.dead(plcName, tagName); bad {
+		return false
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	r, ok := h.reads[plcName+"/"+tagName]
-	return ok && !r.okAt.IsZero() && !r.errAt.After(r.okAt)
+	return ok && !r.okAt.IsZero()
 }

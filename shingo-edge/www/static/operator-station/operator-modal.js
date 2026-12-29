@@ -131,6 +131,16 @@ export function closeModalFrom(from) {
     if (from && from === opening) closeModal();
 }
 
+// inWindow is how many parts the panel says are in the bin at a loader's window: the
+// seat's count, or for a bin the seat does not have the count of the bins row, which the
+// tile draws, with a LOAD that waits there; null where that row has none.
+// PIN: TestJSUnits/operator-loader-station.test.js
+function inWindow(bin, runtime, remaining) {
+    const seats = runtime.active_bin_id;
+    if (!bin || !bin.payload_code || seats === bin.bin_id || (seats == null && remaining > 0)) return remaining;
+    return typeof bin.display_uop === 'number' ? bin.display_uop : null;
+}
+
 export function renderModal(entry) {
     // A press is in flight — defer, so the button under the finger survives
     // long enough to fire its click (the block above PRESS_MAX_MS).
@@ -167,8 +177,11 @@ export function renderModal(entry) {
         const roleLabel = tileRole(entry) === 'produce' ? 'Loader' : 'Unloader';
         html += '<div class="modal-payload">' + roleLabel + ' - Bin: ' + esc(binLabel) + (binPayload ? ' (' + esc(binPayload) + ')' : '') + '</div>';
         html += '<div class="modal-fill-row">';
-        const loaded = countSaid(remaining, ratioFor((getView() || {}).load_templates, entry, binPayload), remaining + ' UoP');
-        html += '<div class="modal-fill-text" style="font-size:18px;font-weight:600">' + (remaining > 0 ? 'LOADED (' + esc(loaded) + ')' : 'EMPTY') + '</div>';
+        const held = inWindow(binState, runtime, remaining);
+        if (held !== null) {
+            const loaded = countSaid(held, ratioFor((getView() || {}).load_templates, entry, binPayload), held + ' UoP');
+            html += '<div class="modal-fill-text" style="font-size:18px;font-weight:600">' + (held > 0 ? 'LOADED (' + esc(loaded) + ')' : 'EMPTY') + '</div>';
+        }
         html += '</div>';
     } else {
         const binState = entry.bin_state;
@@ -493,6 +506,7 @@ export function renderModal(entry) {
                 html += sendBackCard(entry.send_back, entry.node.id, !binsKnown(getView()));
             }
 
+            // POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
             // Quality containment: a produce node whose claim declares a
             // containment route can park the bin standing here into it, one
             // button on the present bin (the engine refuses when none is
@@ -506,6 +520,7 @@ export function renderModal(entry) {
             }
         }
     } else if (entry.containment_release_target) {
+        // POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
         // A containment position carries no claim (it stays inert to demand
         // and sourcing); the view stamps it because a producing claim names it
         // as a containment destination. Its one verb, Verify Good, walks a
@@ -704,6 +719,7 @@ export function cellCardAction(entry, claim, remaining) {
             // stays until Core says it is ended.
             return { label: 'CANCEL SENT', cls: 'close', enabled: false, action: '' };
         }
+        if (active.some(o => o.release_waits && !o.cancel_sent)) return releasedHeld(entry);
         if (inFlight.status !== 'delivered' && !robotWords(inFlight, false)) {
             return { label: 'IN QUEUE', cls: 'close', enabled: false, action: '', why: causesOf(entry, [inFlight]) };
         }
@@ -803,16 +819,31 @@ function changeoverReleaseAction(entry, purpose) {
 // release on, so it gets no button: it drops to the waiting arm, which shows
 // its status and Core's reason (the control goes, the information stays). A
 // leg whose release has gone out (release_sent) is released, still staged
-// until Core says its robot moves. One whose cancel has gone out (cancel_sent)
-// may be ending, and its door refuses the tap until Core answers.
+// until Core says its robot moves, and so is one whose release waits to go
+// (release_waits). One whose cancel has gone out (cancel_sent) may be ending, and
+// its door refuses the tap until Core answers.
 // PIN: TestJSUnits/operator-modal-lane-held.test.js
 function isStationReleasable(o) {
-    return o.status === 'staged' && !o.lane_held && !o.release_sent && !o.cancel_sent;
+    return o.status === 'staged' && !o.lane_held && !o.release_sent && !o.release_waits && !o.cancel_sent;
 }
 
 // CURTAIN_HELD is a RELEASE the FG light curtain holds.
 const CURTAIN_HELD = { label: 'RELEASE (CURTAIN)', cls: 'close', enabled: false, action: '',
     why: 'Clear the light curtain, then release.', tile: 'Clear light curtain' };
+
+// releasedHeld is the button of a RELEASE pressed here that waits to go
+// (release_waits): dead, since the door answers a second press with the first.
+// The panel's own line says what it waits on (release_press). At a light curtain
+// clearing it is still the operator's move, so the tile keeps its blue.
+// PIN: TestJSUnits/operator-modal-departed.test.js
+function releasedHeld(entry) {
+    const btn = { label: 'RELEASED · HELD', cls: 'close', enabled: false, action: '' };
+    if (entry.curtain_ok === false) {
+        btn.why = 'The robot goes by itself when the light curtain is clear.';
+        btn.tile = CURTAIN_HELD.tile;
+    }
+    return btn;
+}
 
 // pairWaitAction is a held pair as one wait: the pair is one object at the
 // release click and two at rest, and the rest state is what a person reads when
@@ -823,17 +854,19 @@ const CURTAIN_HELD = { label: 'RELEASE (CURTAIN)', cls: 'close', enabled: false,
 // parked, and the one robot still moving when there is one.
 // PIN: TestJSUnits/operator-modal-pair-wait.test.js
 function pairWaitAction(entry, legs) {
-    // A leg released here and sent is parked no more: its robot leaves as soon as
-    // Core has the release, and until then the button says it went out.
-    const moving = legs.filter(function (o) { return o.status !== 'staged' || o.release_sent; });
+    // A leg released here is parked no more: its robot leaves as soon as Core has
+    // the release, and until then the button says it went out, or that it is held.
+    const moving = legs.filter(function (o) { return o.status !== 'staged' || o.release_sent || o.release_waits; });
     const parked = legs.length - moving.length;
     let label = parked + ' OF ' + legs.length + ' PARKED';
     if (parked === 0) {
         if (legs.some(function (o) { return o.status === 'staged'; })) label = RELEASED_SENT_LABEL;
         else label = legs.some(function (o) { return robotWords(o, false); }) ? 'ROBOTS COMING' : 'IN QUEUE';
     }
-    return { label: label, cls: 'close', enabled: false, action: '', why: causesOf(entry, legs),
-        pair: { parked: parked, moving: moving.length === 1 ? moving[0] : null } };
+    const held = parked === 0 && legs.some(function (o) { return o.release_waits; }) ? releasedHeld(entry) : {};
+    return Object.assign({ label: label, cls: 'close', enabled: false, action: '' }, held, {
+        why: [held.why, causesOf(entry, legs)].filter(Boolean).join('\n'),
+        pair: { parked: parked, moving: moving.length === 1 ? moving[0] : null } });
 }
 
 // causesOf is what holds a set of orders, each of Core's sentences once and on a
@@ -1073,6 +1106,7 @@ const ACTION_HANDLERS = {
     // stays, and its line goes with the next view.
     'restart': async (url) => { await postAction(url, {}, loadViewRef); },
 
+    // POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
     // Quality containment: Verify Good on a containment tile, for the bin and
     // the hold the panel drew. The station id is the actor.
     'release-containment': async () => {

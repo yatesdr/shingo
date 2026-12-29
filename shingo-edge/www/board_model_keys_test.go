@@ -257,7 +257,7 @@ func fullOrder() domain.Order {
 		QueueReason: "r", QueueCode: "c", FaultSince: &at, FaultDeadline: &at, FaultNoticeAfterS: 1,
 		AuthoredBy: "a", OriginID: "o", OriginClass: "c", LaneHeld: true, StationWait: &wait, WaitKind: "k",
 		ReleaseHeld: "h", DepartedAt: &at, Departed: true, Elsewhere: true, CreatedAt: at, UpdatedAt: at, RobotID: "r", ReleaseSent: true,
-		ReleaseUnsettled: true, SentHome: true, CancelSent: true, CancelRefused: "c",
+		ReleaseUnsettled: true, ReleaseWaits: true, SentHome: true, CancelSent: true, CancelRefused: "c",
 		ProcessName: "p", ProcessNodeName: "pn", StationName: "sn"}
 }
 
@@ -271,7 +271,7 @@ func fullOrder() domain.Order {
 var stationOrderKeys = []string{
 	"auto_confirm", "awaits_core", "cancel_refused", "cancel_sent", "created_at", "delivery_node", "departed", "elsewhere", "eta", "fault_line", "id",
 	"lane_held", "order_type",
-	"payload_code", "queue_code", "queue_reason", "release_sent", "release_unsettled", "robot_id", "sent_home",
+	"payload_code", "queue_code", "queue_reason", "release_sent", "release_unsettled", "release_waits", "robot_id", "sent_home",
 	"sibling_order_id", "source_node", "status",
 }
 

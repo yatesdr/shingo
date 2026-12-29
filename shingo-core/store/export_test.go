@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"shingo/protocol/migrate"
 	"shingocore/config"
 )
 
@@ -50,12 +51,18 @@ func ResetPublicObjectsForTest(cfg *config.DatabaseConfig) error {
 // the test that reads which schema the guard lands in.
 const V185JSONGuardOnForTest = v185JSONGuardOn
 
+// ForRunnerForTest is one migration of a test's own as the shared runner takes
+// Core's (forRunner).
+func ForRunnerForTest(version int, name string, up, down func(*sql.Tx) error) []migrate.Migration {
+	return forRunner([]migration{{version: version, name: name, fn: up, down: down}})
+}
+
 // RunMigrationStepForTest runs migration version's up (or, with down, its
 // down step) in its own transaction, leaving schema_migrations alone: a
 // migration run a second time over the state it left.
 func RunMigrationStepForTest(db *DB, version int, down bool) error {
-	for _, m := range migrationList() {
-		if m.version != version {
+	for _, m := range sharedMigrations() {
+		if m.Version != version {
 			continue
 		}
 		tx, err := db.Begin()
@@ -63,9 +70,9 @@ func RunMigrationStepForTest(db *DB, version int, down bool) error {
 			return err
 		}
 		defer tx.Rollback()
-		fn := m.fn
+		fn := m.Fn
 		if down {
-			fn = m.down
+			fn = m.Down
 		}
 		if err := fn(tx); err != nil {
 			return err

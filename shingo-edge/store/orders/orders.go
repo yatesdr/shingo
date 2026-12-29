@@ -215,45 +215,9 @@ func scanOrders(rows *sql.Rows) ([]Order, error) {
 	var out []Order
 	for rows.Next() {
 		var o Order
-		var stagedExpireAt sql.NullString
-		var faultSince, faultDeadline, faultRef sql.NullString
-		var departedAt, cellLeftAt, stagedAt sql.NullString
-		var binID, siblingID, stationWait sql.NullInt64
-		var createdAt, updatedAt, want string
-		var laneHeld int
-		if err := rows.Scan(&o.ID, &o.UUID, &o.OrderType, &o.Status, &o.ProcessNodeID, &o.RetrieveEmpty, &o.Quantity,
-			&o.DeliveryNode, &o.StagingNode, &o.SourceNode, &want,
-			&o.WaybillID, &o.RobotID, &o.FinalCount,
-			&o.CountConfirmed, &o.ETA, &o.AutoConfirm, &stagedExpireAt, &binID, &o.DeliveredDest, &o.PayloadCode, &o.PayloadDesc, &siblingID, &o.QueueReason, &o.QueueCode, &o.AuthoredBy, &o.OriginID, &o.OriginClass,
-			&faultSince, &faultDeadline, &o.FaultNoticeAfterS, &faultRef, &departedAt, &cellLeftAt, &stationWait, &o.WaitKind, &o.ReleaseFacts, &o.ReleaseIntent, &o.ReleaseHeld, &o.CancelIntent, &stagedAt, &o.CoreVersion, &createdAt, &updatedAt,
-			&o.ProcessName, &o.ProcessNodeName, &o.StationName, &laneHeld); err != nil {
+		if err := scanOrder(&o, rows); err != nil {
 			return nil, err
 		}
-		readWant(&o, want)
-		o.StagedAt = helpers.ScanTimePtr(stagedAt)
-		o.SentHome = release.SentHomeIn(o.ReleaseFacts)
-		o.ReleaseSent = o.Status == protocol.StatusStaged &&
-			(o.SentHome || release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent))
-		o.ReleaseUnsettled = o.ReleaseSent && release.Unsettled(o.ReleaseIntent)
-		applyCancelIntent(&o)
-		o.LaneHeld = laneHeld == 1
-		o.StationWait = nullInt(stationWait)
-		applyFaultClock(&o, faultSince, faultDeadline, faultRef)
-		applyDeparture(&o, departedAt, cellLeftAt)
-		if stagedExpireAt.Valid {
-			t := helpers.ScanTime(stagedExpireAt.String)
-			o.StagedExpireAt = &t
-		}
-		if binID.Valid {
-			v := binID.Int64
-			o.BinID = &v
-		}
-		if siblingID.Valid {
-			v := siblingID.Int64
-			o.SiblingOrderID = &v
-		}
-		o.CreatedAt = helpers.ScanTime(createdAt)
-		o.UpdatedAt = helpers.ScanTime(updatedAt)
 		out = append(out, o)
 	}
 	return out, rows.Err()
@@ -289,6 +253,10 @@ func scanOrder(o *Order, scanner interface{ Scan(...any) error }) error {
 	o.ReleaseSent = o.Status == protocol.StatusStaged &&
 		(o.SentHome || release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent))
 	o.ReleaseUnsettled = o.ReleaseSent && release.Unsettled(o.ReleaseIntent)
+	// An order at no position is on no intent worker's round, so no release of
+	// it goes by itself: it is pressed again.
+	o.ReleaseWaits = o.ProcessNodeID != nil && o.ReleaseIntent != "" &&
+		release.KeptWhereItStands(o.Status, nullInt(stationWait), o.WaitKind, o.ReleaseIntent, o.ReleaseFacts)
 	applyCancelIntent(o)
 	o.LaneHeld = laneHeld == 1
 	o.StationWait = nullInt(stationWait)

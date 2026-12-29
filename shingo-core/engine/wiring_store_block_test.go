@@ -504,6 +504,7 @@ func TestHandleStoreBlockCompleted_IntermediateDropoffCarriesRealFromNode(t *tes
 // so the contained part lands at an interior drop, stored on its block and
 // skipped by the finished path as already there. It is held where it lands,
 // or the sourcing engine hands it straight back into production.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func TestHandleStoreBlockCompleted_AContainedPartAtAnInteriorDropIsHeld(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

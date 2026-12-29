@@ -111,6 +111,7 @@ func (h *Handlers) apiListProcesses(w http.ResponseWriter, r *http.Request) {
 // the containment destination on every live style's produce claims of the
 // process. The claim stays the storage (the divert reads it); this endpoint
 // is the batch editor. Fires the coalesced Core spec sync on any change.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (h *Handlers) apiProcessContainmentSetting(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {

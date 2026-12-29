@@ -45,15 +45,15 @@
 #                                a person's RELEASE at N: the line counting on PLC TAG paused as the
 #                                seat's cart reaches N, held until its swap is staged, RELEASE
 #                                pressed (with DISPOSITION), loading resumed once the cart has left
-#   upgrade TAG idle|running     the stopped-Edge deploy (CS9's ten steps) rehearsed on a TAG pair
-#                                seeded from copies of one plant's databases (SIM_RIG_PLANT_*),
-#                                to this tree's pair; the line idled before the stop, or running
-#                                through it with Core held behind; every step timed and checked
-#                                (scripts/sim-rig-upgrade.sh). Exits 1 when a check is red
-#   rollback [WORK]              the last upgrade's pair (or WORK's) put back: the TAG builds, Core
-#                                from step 0's dump, the Edge from the installer's backup; checked
-#   judge-flip [WORK]            the last upgrade's (or WORK's) flip checks judged again from its
-#                                files, with no stack. Exits 1 when a check is red or had no input
+#   upgrade TAG                  a TAG pair, seeded (or on copies of one plant's databases,
+#                                SIM_RIG_PLANT_*), taken to this tree's as the installers do: Core
+#                                first, then each station, each database converted by `migrate up`;
+#                                every step timed and checked (scripts/sim-rig-upgrade.sh). Exits 1
+#                                when a check is red or had no input
+#   rollback [WORK]              the last upgrade's pair (or WORK's) back to TAG by the down steps:
+#                                the stations, then Core
+#   lost-core                    this tree's pair (`up` first) on a Core database older than the
+#                                oldest row its stations hold, then on an empty one
 #   page-fault STATION [nth=N|first=ID] [count=N]
 #                                Core fails the station's Nth log page from now (default the next)
 #                                or its page at row ID, in the page's transaction, which rolls back
@@ -676,7 +676,7 @@ verb_up() {
 }
 
 # ── The in-place upgrade and its rollback ─────────────────────────────────────────────────────────
-# The stopped-Edge deploy rehearsed, in its own file for its length.
+# One push rehearsed, in its own file for its length.
 # shellcheck source=scripts/sim-rig-upgrade.sh
 . "$ROOT/scripts/sim-rig-upgrade.sh"
 
@@ -704,7 +704,7 @@ case "$VERB" in
   release-at) verb_release_at "$@" ;;
   upgrade) verb_upgrade "$@" ;;
   rollback) verb_rollback "$@" ;;
-  judge-flip) verb_judge_flip "$@" ;;
+  lost-core) verb_lost_core "$@" ;;
   page-fault) verb_page_fault "$@" ;;
   page-rigs) verb_page_rigs "$@" ;;
   page-disarm) verb_page_disarm "$@" ;;

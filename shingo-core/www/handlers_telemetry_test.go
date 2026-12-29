@@ -389,7 +389,7 @@ func TestApiBinClear_BinIDNotAtNode_Returns409(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status: got %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
-	assertJSONError(t, rec.Body.Bytes(), "BIN-ELSEWHERE is not at ")
+	assertJSONError(t, rec.Body.Bytes(), "Core has bin BIN-ELSEWHERE at "+sd.LineNode.Name+".")
 }
 
 // --- apiEMaintRobotTelemetry (+ download) -----------------------------------

@@ -3,6 +3,7 @@ package release
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"shingo/protocol"
 )
@@ -19,8 +20,11 @@ type Intent struct {
 	Purpose     Purpose `json:"purpose"`
 	Origin      Origin  `json:"origin"`
 	CalledBy    string  `json:"called_by,omitempty"`
-	Choices     Choices `json:"choices"`
-	SentAt      string  `json:"sent_at,omitempty"`
+	// PressedAt is when a person pressed for it. Zero for a creation's intent,
+	// and for one written before the time was kept.
+	PressedAt time.Time `json:"pressed_at,omitzero"`
+	Choices   Choices   `json:"choices"`
+	SentAt    string    `json:"sent_at,omitempty"`
 	// Env is the envelope id of the release that went out, written with
 	// SentAt: Core's refusal answers the release it names (its correlation
 	// id), and one naming another envelope is not this release's.
@@ -144,6 +148,40 @@ func (i *Intent) OnStaged(ordinal *int, purpose Purpose) StageEffect {
 		return StageResend
 	}
 	return StageKeep
+}
+
+// standsAt reports whether the intent is for the wait the leg is at or heading
+// to: its number, still carrying the decision the intent was written for. An
+// intent or a wait with no purpose (written before purposes) is not compared.
+func (i *Intent) standsAt(p StaticPoint) bool {
+	return i != nil && p.Ordinal == i.StationWait &&
+		(i.Purpose == "" || p.Purpose == "" || p.Purpose == i.Purpose)
+}
+
+// Kept reports whether a person's release is remembered and has not gone. A
+// release nobody pressed (System, Standing) is not kept.
+// PIN: TestRelease_OneNobodyPressedStillInvitesTheTap
+func (i *Intent) Kept() bool { return i != nil && !i.Sent() && !i.System && !i.Standing }
+
+// KeptAt is Kept for the wait the leg is at or heading to: the intent worker
+// sends it when nothing holds it.
+// PIN: TestRelease_ASecondPressKeepsTheFirst
+func (i *Intent) KeptAt(p StaticPoint) bool { return i.Kept() && i.standsAt(p) }
+
+// KeptWhereItStands is KeptAt for an order row: the leg is staged at a wait of
+// the station's, and its release is kept there. intent and facts are the row's
+// release_intent and release_facts; one that will not decode is none.
+func KeptWhereItStands(status protocol.Status, stationWait *int, waitKind, intent, facts string) bool {
+	if status != protocol.StatusStaged {
+		return false
+	}
+	in, err := DecodeIntent(intent)
+	if err != nil || in == nil {
+		return false
+	}
+	f, _ := DecodeFacts(facts)
+	p := PointOfLeg(status, stationWait, waitKind, in, f)
+	return p.AtWait && in.KeptAt(p)
 }
 
 // SentFor reports whether the intent's release has gone out for the station

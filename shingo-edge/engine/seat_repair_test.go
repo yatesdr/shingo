@@ -917,6 +917,26 @@ func TestSeatRepair_ARepairThatCannotHealIsAskedOnce(t *testing.T) {
 	}
 }
 
+// TestSeatRepair_WhatItCannotHealSaysWhatHelps: the journal's line on such a seat names
+// what a person does. A count alone does not help: Core refuses it for a bin it has
+// somewhere else (its refusal says the same), so the bin is moved on Core's page first.
+func TestSeatRepair_WhatItCannotHealSaysWhatHelps(t *testing.T) {
+	logged := captureLog(t)
+	const a, b = int64(9563), int64(9564)
+	const node = "SRW-NODE"
+	eng := seatRepairEngine(t, protocol.AskSeatRepair)
+	_, nodeID, _, _ := emptySeat(t, eng, "SRW", "PART-SRW", 100)
+	eng.HandleBinLanded(landing(node, a, 1, 30, "PART-SRW", 10))
+	ackHeld(eng)
+	testutil.MustNoErr(t, pushBins(eng, stampedRow(node, b, 2, 3)), "Core's copy")
+	eng.reconcileActiveBinAfterCancel(nodeID)
+	answerSeatRepairs(t, eng, stampedCartAt(node, b, 2, 40, "PART-SRW", 3), false)
+	const helps = "on Core's page, move the bin that stands at SRW-NODE there first, and bin 9564 off it where that is another; then count it"
+	if got := logged.String(); strings.Count(got, helps) != 1 {
+		t.Errorf("the journal says\n%s\nwant once: %s", got, helps)
+	}
+}
+
 // TestSeatRepair_ASharedNameAsksForTheSeatALandingBinds: two seats at one node
 // name compare as one. Neither asks while either holds Core's cart (here the
 // seat an order of its process brought it to); when neither does, only the

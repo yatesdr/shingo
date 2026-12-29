@@ -282,12 +282,11 @@ func TestApplyPage_AFaultOnEveryDrawSetsEachAside(t *testing.T) {
 	}
 }
 
-// TestApplyPage_ARowTheLogCannotGoWithoutHoldsIt: a cutover row whose carry
-// panics, a cutover row and a row 1 of a live era that Postgres refuses, and
-// each unreadable as it came. None is set aside: every later count of the
-// station would stand on what it does not say, so the page fails, nothing of
-// it is written, and it applies once the cause is gone.
-func TestApplyPage_ARowTheLogCannotGoWithoutHoldsIt(t *testing.T) {
+// TestApplyPage_ACutoverRowCoreCannotTakeHoldsTheLog: a cutover row whose carry
+// panics, one that Postgres refuses, and one unreadable as it came. None is set
+// aside: every later count of the station would stand on what it does not say, so
+// the page fails, nothing of it is written, and it applies once the cause is gone.
+func TestApplyPage_ACutoverRowCoreCannotTakeHoldsTheLog(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	reading := json.RawMessage(`{"point":7,"delta":1}`)
@@ -302,8 +301,6 @@ func TestApplyPage_ARowTheLogCannotGoWithoutHoldsIt(t *testing.T) {
 		}, 2},
 		{"a refused cutover row", func(int64) []any { return []any{"reading", reading, "cutover", nul} }, 0},
 		{"an unreadable cutover row", func(int64) []any { return []any{"reading", reading, "cutover", json.RawMessage(`[]`)} }, 0},
-		{"a refused first row", func(int64) []any { return []any{"reading", nul, "reading", reading} }, 0},
-		{"an unreadable first row", func(int64) []any { return []any{"reading", json.RawMessage(`[]`), "reading", reading} }, 0},
 	} {
 		w := newJudgedWorld(t, db, fmt.Sprintf("edge-holds-%d.line", i), fmt.Sprintf("HOLDS-%d", i))
 		page := w.page(1, c.rows(w.cart("PART-A"))...)
@@ -315,6 +312,29 @@ func TestApplyPage_ARowTheLogCannotGoWithoutHoldsIt(t *testing.T) {
 			if res, err := w.applyWith(page, panicAt(0)); err != nil || res.Outcome != stationlog.Stored || res.Cutover == nil {
 				t.Errorf("%s: sent again with the cause gone the page is %+v (%v), want it stored with its cutover", c.name, res, err)
 			}
+		}
+	}
+}
+
+// TestApplyPage_ABadFirstRowIsSetAsideAsAnyOther: the row that opens a live era,
+// which Postgres refuses or which is unreadable as it came, does not hold the log
+// for good: it is set aside, the page's other row counts, and the next page applies.
+func TestApplyPage_ABadFirstRowIsSetAsideAsAnyOther(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	for i, body := range []string{`{"mark":"m\u0000"}`, `[]`} {
+		w := newJudgedWorld(t, db, fmt.Sprintf("edge-first-%d.line", i), fmt.Sprintf("FIRST-%d", i))
+		a := w.cart("PART-A")
+		w.setCount(a, 10)
+		w.arrive(int64(500+i), a, 0)
+		stroke := w.consumeDraw(a, int64(500+i))
+		for first, rows := range [][]any{{"start", json.RawMessage(body), "draw", stroke}, {"draw", stroke}} {
+			if res, err := w.applyWith(w.page(int64(1+2*first), rows...), nil); err != nil || res.Outcome != stationlog.Stored {
+				t.Errorf("a first row %s: page %d is %+v (%v), want it stored", body, first+1, res, err)
+			}
+		}
+		if got := setAside(t, db, w.station); len(got) != 1 || !strings.HasPrefix(got[0], "1|1|start|") || w.count(a) != 8 {
+			t.Errorf("a first row %s: set aside %q and the bin at %d, want that row alone and 8", body, got, w.count(a))
 		}
 	}
 }

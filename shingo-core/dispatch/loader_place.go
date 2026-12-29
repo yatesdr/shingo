@@ -360,9 +360,9 @@ func (d *Dispatcher) placeVacated(order *orders.Order, homeName string, pl place
 // contained bin to FG; the re-point goes through repoint, in the plan this pass
 // sends. Only the carrier lifted at the press whose drop is the claim's
 // outbound is diverted; swap returns, evacs and refills pass through. A full
-// concrete containment node parks the order (fail-closed); a read error lets
-// it through (fail-open: the scanner re-asks every tick, and parking the line
-// on a flaky read trades a bounded quality risk for an unbounded stoppage).
+// concrete containment node parks the order (fail-closed); a read error lets it
+// go on to FG (fail-open: a bounded quality risk, not an unbounded stoppage).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (d *Dispatcher) placeForContainment(order *orders.Order, steps []resolvedStep) *dispatchStep {
 	f := containedSetDown(order, steps)
 	if f < 0 {
@@ -424,6 +424,7 @@ func (d *Dispatcher) placeForContainment(order *orders.Order, steps []resolvedSt
 // back position, where the refill goes, and the full went to finished goods
 // before it. -1 when the order lifts nothing at its press (a supply leg) or
 // sets it down nowhere.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func containedSetDown(order *orders.Order, steps []resolvedStep) int {
 	if order.ProcessNode == "" {
 		return -1
@@ -452,10 +453,10 @@ func authoredDrop(s resolvedStep) string {
 // it. It diverts only when the payload is contained, the claim at the order's
 // process node declares a route, final is that claim's outbound as asked for,
 // and the destination resolves; a failed read, an ambiguous route or an
-// unresolved destination keeps the drop and says so. memberOf is the group
-// when the destination is a member of one: the caller parks, since the group
-// would pick the spot and the arrival hold (store.StampContainmentArrival)
-// would miss it. It writes nothing.
+// unresolved destination keeps the drop and says so. memberOf is the group the
+// destination is a member of: the caller parks, since the group would pick the
+// spot and miss the arrival hold (store.StampContainmentArrival). Writes nothing.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func containmentDivert(db *store.DB, order *orders.Order, final string, dbg func(string, ...any)) (dest, memberOf *nodes.Node) {
 	payload := order.PayloadCode
 	if payload == "" || order.ProcessNode == "" {
@@ -525,6 +526,7 @@ func containmentDivert(db *store.DB, order *orders.Order, final string, dbg func
 
 // containmentMemberBlock is the park for a containment destination inside a
 // group (containmentDivert's memberOf).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func containmentMemberBlock(order *orders.Order, dest, group *nodes.Node) CapacityBlock {
 	return CapacityBlock{Cause: CauseContainmentMember,
 		Params: QueueParams{Destination: dest.Name, MemberOf: group.Name, Payload: order.PayloadCode}}

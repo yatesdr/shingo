@@ -61,12 +61,10 @@ func (err *NotTaken) Error() string {
 func (err *NotTaken) Unwrap() error { return err.why }
 
 // word is what Core says of itself: the ask kinds it answers, the kinds of act it
-// takes from a station's log, whether it checks a late press, and the station's
-// name for people.
+// takes from a station's log, and the station's name for people.
 type word struct {
 	Asks        []string `json:"asks"`
 	Acts        []string `json:"acts,omitempty"`
-	KeepPresses bool     `json:"keep_presses"`
 	StationName string   `json:"station_name"`
 }
 
@@ -133,7 +131,7 @@ func (l *Link) Ack(ack *protocol.EdgeHeartbeatAck, now, asked time.Time) (turn T
 	if ack.DisplayName != nil { // none is no answer: the name held stands
 		name = *ack.DisplayName
 	}
-	l.said = &word{Asks: ack.Asks, Acts: ack.Acts, KeepPresses: ack.KeepPresses, StationName: name}
+	l.said = &word{Asks: ack.Asks, Acts: ack.Acts, StationName: name}
 	l.speaksFeeds = ack.Feeds != nil
 	l.lastAck, l.lastServerTS = now, ack.ServerTS
 	l.readClockLocked(now, asked, ack.ServerTS)
@@ -245,17 +243,17 @@ func (l *Link) TakesAct(kind string) bool {
 }
 
 // ChecksLate reports whether Core is known to check a press against what it
-// names however late it comes (EdgeHeartbeatAck.KeepPresses): by its last word,
-// else by a held list that names a load. A bins row that names one shows
-// nothing: an older Core names it there too, and acts on a late CLEAR whatever
-// stands there by then.
-// PIN: TestCoreAnswers_WithNoWordOfCore, TestUnhold_IsTakenBeforeCoresFirstAck
+// names however late it comes, as every Core does that takes one from the
+// station's log (EdgeHeartbeatAck.Acts): by its last word, else by a held list
+// that names a load. A bins row that names one shows nothing: an older Core
+// names it there too, and acts on a late CLEAR whatever stands there by then.
+// PIN: TestChecksLate_IsWhetherCoreTakesAnyAct
 func (l *Link) ChecksLate() bool {
 	l.mu.Lock()
 	said := l.said
 	l.mu.Unlock()
 	if said != nil {
-		return said.KeepPresses
+		return len(said.Acts) > 0
 	}
 	return l.namesLoad()
 }

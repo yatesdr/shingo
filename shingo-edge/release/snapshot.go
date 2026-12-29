@@ -68,7 +68,11 @@ type Leg struct {
 	PressCount bool
 
 	// NeedOrder
-	Intent      *Intent // the leg's release intent, if any
+	Intent *Intent // the leg's release intent, if any
+	// Kept is what a press on this leg is answered while an earlier one is
+	// remembered and has not gone (Intent.KeptAt): when that was made and what
+	// it waits on. "" for none.
+	Kept        string
 	ReadErr     error
 	Status      protocol.Status
 	QueueReason string

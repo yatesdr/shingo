@@ -280,6 +280,40 @@ func TestCancelOrder_MissingOrder(t *testing.T) {
 	}
 }
 
+// TestCancelOrder_SaysWhenItWasNotDone: whichever one statement of a person's cancel
+// fails, the order is cancelled, or the person reads that it is not and why.
+//
+// cost: an order for every statement of the cancel, on one database whose connection is lost each time.
+func TestCancelOrder_SaysWhenItWasNotDone(t *testing.T) {
+	t.Parallel()
+	db, counter := testdb.OpenCounted(t)
+	storage, line, bp := testdb.SetupTestData(t, db)
+	eng := newTestEngine(t, db, simulator.New())
+	refused := 0
+	for n := 1; ; n++ {
+		o := testdb.CreateOrder(t, db, func(o *orders.Order) {
+			o.EdgeUUID, o.Status = fmt.Sprintf("cnd-%d", n), protocol.StatusInTransit
+			o.SourceNode, o.DeliveryNode, o.PayloadCode = storage.Name, line.Name, bp.Code
+		})
+		testdb.SeedCartRow(t, db, o.ID, testdb.CreateBinAtNode(t, db, bp.Code, storage.ID, o.EdgeUUID).ID, 0, 1)
+		var err error
+		failed := testdb.FailNth(counter, n, func() { err = eng.CancelOrder(o.ID, "op") })
+		if failed == "" {
+			break
+		}
+		ended := testdb.RequireOrder(t, db, o.EdgeUUID).Status == protocol.StatusCancelled
+		if err != nil {
+			refused++
+		}
+		if ended != (err == nil) || err != nil && err.Error() != "Core's database did not answer: the order is not cancelled. Try again." {
+			t.Errorf("statement %d failed: cancelled %t, and the person reads %v\n   %.200s", n, ended, err, failed)
+		}
+	}
+	if refused == 0 {
+		t.Fatal("no statement kept the cancel from being done")
+	}
+}
+
 // TestCancelOrder_ACancelReadBeforeTheYesStopsTheFleetJob: an order the UI
 // cancel ends naming a fleet job has had a stop sent to the fleet for that job,
 // when the handover's yes lands between the cancel's read of the order and its

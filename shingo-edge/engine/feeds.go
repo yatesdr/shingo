@@ -284,7 +284,8 @@ func (e *Engine) ClockOffsetMS() *int64 { return e.link.ClockOffsetMS() }
 func (e *Engine) CoreAnswers(kind string) bool { return e.link.Takes(kind) == nil }
 
 // OnCoreAck takes Core's answer to a heartbeat: what it says of Core
-// (corelink.Link.Ack), before anyone is woken; the acts it takes no more
+// (corelink.Link.Ack), before anyone is woken; the acts of the station's log, where
+// they have not been read yet (adoptActs); the acts Core takes no more
 // (answerUntaken); the feeds it confirms
 // (corecopy.Copies.Confirm; the bins copy's is counted on each seat repair
 // difference: confirmSeatWatches, and the seats compared with a copy a restart
@@ -309,6 +310,9 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	turn, silent := e.link.Ack(ack, now, asked)
 	held := e.copies.Confirm(now, ack.Feeds)
 	asksOnAck(e)
+	if adoptActs(e) {
+		e.announceCrossings(true, true)
+	}
 	answerUntaken(e, ack)
 	e.logLink(turn)
 	e.copies.Settle(held)

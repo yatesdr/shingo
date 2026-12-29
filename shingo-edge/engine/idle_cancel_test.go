@@ -279,37 +279,3 @@ func TestIdleCancel_APartAfterTheStopEndsTheOff(t *testing.T) {
 		})
 	}
 }
-
-// TestLinesStopped_TheStoreIsRebuiltOnlyWithNoLineRunning: the station's rebuild of
-// its file, which every tap and stroke waits for, is left while a line has counted a
-// part inside its idle hour, or its counter does not read; it runs once none has. A
-// station with no line has none running.
-func TestLinesStopped_TheStoreIsRebuiltOnlyWithNoLineRunning(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		name  string
-		ago   time.Duration // the line's last part; zero for a station with no line
-		deaf  bool          // its counter does not read
-		built bool
-	}{
-		{name: "a part ten minutes ago", ago: 10 * time.Minute},
-		{name: "a part an hour ago", ago: 61 * time.Minute, built: true},
-		{name: "a part an hour ago, and the counter does not read", ago: 61 * time.Minute, deaf: true},
-		{name: "no line", built: true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			l := newIdleLine(t, c.ago)
-			if c.deaf {
-				l.eng.stationHealth.onRead("PLC1", "COUNT", "not connected")
-			}
-			if c.ago == 0 {
-				_, err := l.db.Exec(`DELETE FROM line_counters`)
-				testutil.MustNoErr(t, err, "no line")
-			}
-			if ran, err := l.db.VacuumIfFragmented(0, l.eng.LinesStopped); err != nil || ran != c.built {
-				t.Errorf("rebuilt %v (%v), want %v", ran, err, c.built)
-			}
-		})
-	}
-}

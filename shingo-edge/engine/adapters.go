@@ -60,18 +60,21 @@ func (e *plcEmitter) EmitPLCHealthRecover(plcName string) {
 
 func (e *plcEmitter) EmitCounterReadError(rpID int64, plcName, tagName, errMsg string) {
 	if e.eng != nil {
-		e.eng.noteCountStop(plcName, tagName)
+		if err := e.eng.noteCountStop(plcName, tagName); err != nil {
+			e.eng.logFn("%v", err)
+		}
 	}
 	e.bus.Emit(Event{Type: EventCounterReadError, Payload: CounterReadErrorEvent{
 		ReportingPointID: rpID, PLCName: plcName, TagName: tagName, Error: errMsg,
 	}})
 }
 
-// EmitCounterSeeded ends the engine's told stamps for plcName/tagName's stop:
-// a seed ends the stop as a counted read does (endCountStop).
+// EmitCounterSeeded ends the engine's account of plcName/tagName's stop: a seed
+// ends the stop as a counted read does (endCountStop, onCount).
 func (e *plcEmitter) EmitCounterSeeded(plcName, tagName string) {
 	if e.eng != nil {
 		e.eng.endCountStop(plcName, tagName)
+		e.eng.stationHealth.onCount(plcName, tagName, "")
 	}
 }
 

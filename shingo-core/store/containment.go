@@ -1,32 +1,14 @@
 package store
 
-// containment.go — the quality-containment state (v100): the per-payload
-// containment flag and the per-bin hold marker, plus the reads dispatch and
-// the UIs consume.
+// containment.go: a part's containment flag and a bin's hold. The flag
+// (payload_containment.active) has the divert take the part's bins to containment
+// (dispatch's placeForContainment); Core's payloads page writes it, and clearing it
+// lets go of no bin.
 //
-// OWNERSHIP MAP, because this state is read from three places:
-//
-//	payload_containment.active  — dispatch's divert reads it at resolution
-//	                              time (placeForContainment); the Core
-//	                              payloads screen writes it (a quality alert
-//	                              on a part turns it on; clearing turns it
-//	                              off, which RELEASES NOTHING — held bins are
-//	                              individually verified).
-//	bins.quality_hold           — the station's "Send to Quality Hold" sets
-//	                              it, and "Verify Good" clears it, in the
-//	                              birth transaction of the order that takes
-//	                              the bin away (HoldMark, MarkHoldTx), and
-//	                              a release that ends before its lift puts
-//	                              it back (holdAgainTx); the
-//	                              containment screen's unhold, and an Edge
-//	                              that predates that, write it through the
-//	                              Core API's hold door. The source finder
-//	                              refuses held bins so a held bin cannot be
-//	                              quietly sourced back into the ordinary
-//	                              flow while it waits.
-//
-// Every write stamps who and when. Containment nobody can attribute is
-// containment nobody can defend — these are not optional columns.
+// The hold (bins.quality_hold) keeps one bin from every finder, and is not only
+// containment's: HoldBinForCarrierRule sets it on a full stored on a carrier its
+// part may not ride. A person takes it off: UNHOLD (ClearSeenHold), or a station's
+// Verify Good (MarkHoldTx). Each write says who and when.
 
 import (
 	"database/sql"
@@ -54,6 +36,7 @@ type PayloadContainmentRow = domain.PayloadContainmentRow
 // upserting the row and stamping the audit columns for THIS transition only —
 // activating clears the deactivation pair and vice versa, so the row always
 // names the most recent action on each side of its history.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) SetPayloadContainment(payloadCode, reason, by string, active bool) error {
 	if payloadCode == "" {
 		return fmt.Errorf("payload code is required")
@@ -81,6 +64,7 @@ func (db *DB) SetPayloadContainment(payloadCode, reason, by string, active bool)
 // PayloadContainmentActive reports whether containment is ACTIVE for a payload.
 // The dispatch divert reads this on the hot path; an unknown payload reads as
 // not-contained, which is the standing default.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) PayloadContainmentActive(payloadCode string) (bool, error) {
 	if payloadCode == "" {
 		return false, nil
@@ -101,6 +85,7 @@ func (db *DB) PayloadContainmentActive(payloadCode string) (bool, error) {
 // ListPayloadContainment returns every containment row, active first, then by
 // most recently touched. The payloads screen's containment section and the
 // containment admin page both read this.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ListPayloadContainment() ([]PayloadContainmentRow, error) {
 	rows, err := db.DB.Query(`SELECT payload_code, active, reason, activated_by, activated_at,
 		deactivated_by, deactivated_at FROM payload_containment
@@ -415,6 +400,7 @@ ORDER BY m.dest, m.member`
 // bins at it or at its children (containmentDestinationsSQL says how each part
 // is read). Children and Bins are never nil, so a destination with none sends
 // [] like every other empty list in the snapshot.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ListContainmentDestinations() ([]protocol.ContainmentDestination, error) {
 	rows, err := db.DB.Query(containmentDestinationsSQL)
 	if err != nil {
@@ -458,6 +444,7 @@ func (db *DB) ListContainmentDestinations() ([]protocol.ContainmentDestination, 
 // for this node (claims disagreeing about where containment is). The caller
 // refuses to divert on it: a wrong-parked bin is worse than an unparked one,
 // and the operator fixes the config.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ContainmentRouteForNode(coreNodeName string) (outbound, containment string, ambiguous bool, err error) {
 	if coreNodeName == "" {
 		return "", "", false, nil
@@ -488,6 +475,7 @@ func (db *DB) ContainmentRouteForNode(coreNodeName string) (outbound, containmen
 // ContainmentClaimsAt names, as "process / style", each claim at coreNodeName
 // whose containment destination is containment: the claims a person corrects
 // when that destination is wrong.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ContainmentClaimsAt(coreNodeName, containment string) ([]string, error) {
 	rows, err := db.DB.Query(`SELECT DISTINCT process_id || ' / ' || style_id FROM style_claims
 		WHERE core_node_name = $1 AND containment_destination = $2 ORDER BY 1`, coreNodeName, containment)
@@ -512,6 +500,7 @@ func (db *DB) ContainmentClaimsAt(coreNodeName, containment string) ([]string, e
 // route would silently do nothing — the FG deliveries would keep flowing —
 // and a containment toggle that does nothing is the worst kind, because the
 // floor believes the part is held. Zero → the caller refuses the toggle.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) CountContainmentRoutedPayloads(payloadCode string) (int, error) {
 	var n int
 	err := db.DB.QueryRow(`SELECT COUNT(*) FROM style_claims
@@ -535,6 +524,7 @@ type ProducerRoute struct {
 // hold on those processes) instead of a hole they discover by a shipped bin.
 //
 // One read of the produce claims serves the whole Payloads table.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ListProducersByPayload() (map[string][]ProducerRoute, error) {
 	rows, err := db.DB.Query(`SELECT process_id, payload_code, allowed_payload_codes, containment_destination
 		FROM style_claims WHERE role = 'produce'`)
@@ -590,6 +580,7 @@ func (db *DB) ListProducersByPayload() (map[string][]ProducerRoute, error) {
 // GetByDotName as the divert resolved them, so a child of a group destination
 // finds the group's claim. The flag is re-checked at arrival, and the stamp
 // leaves an existing hold alone. PIN: TestStampContainmentArrival
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) StampContainmentArrival(binID, landedNodeID int64, payloadCode, by string) (bool, error) {
 	if binID <= 0 || landedNodeID <= 0 || payloadCode == "" {
 		return false, nil

@@ -52,6 +52,17 @@ const (
 	CauseCapacityCheckFailed Cause = "capacity-check-failed"
 )
 
+// Unread reports a cause that says no fact about the plant: a read failed, so the
+// answer is not known, and the wait ends when the database answers.
+func (c Cause) Unread() bool {
+	switch c {
+	case CauseReadFailed, CauseLoaderSourceUnreadable, CauseFinderAccessibilityUnreadable,
+		CauseFinderSourceUnreadable, CauseCapacityCheckFailed:
+		return true
+	}
+	return false
+}
+
 // Causes enumerates every Cause the planner can return, for the drift test.
 var Causes = []Cause{
 	CauseReadFailed, CauseLoaderSourceUnreadable,

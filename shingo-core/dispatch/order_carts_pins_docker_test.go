@@ -98,6 +98,7 @@ func TestOrderCartsPin_BinForStepResolvesARelayFromItsRow(t *testing.T) {
 // the press's own, diverted to containment. The plan writer re-points that cart's
 // dropoff (repoint); each cart's record after the divert must be the node its own
 // drop step names in the plan.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func TestOrderCartsPin_AContainmentDivertKeepsEachCartsDropWithItsPlan(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)

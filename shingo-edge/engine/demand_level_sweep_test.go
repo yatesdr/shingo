@@ -182,6 +182,37 @@ func TestLevelSweep_AsksOnceForAWedgedCell(t *testing.T) {
 	}
 }
 
+// TestLevelSweep_AWindowOfCoresLoadersIsNotAskedFor: a position that Core has
+// drawn into a loader keeps the claim its style stored, auto-reorder on and at
+// zero. Its bins are the loader's, which Core refills, so neither the periodic
+// pass nor the check at a flip orders for it, or opens an episode. Taken out of
+// the loader again, the stored claim is what asks.
+func TestLevelSweep_AWindowOfCoresLoadersIsNotAskedFor(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{"produce", "consume"} {
+		t.Run("a "+role+" loader's", func(t *testing.T) {
+			t.Parallel()
+			eng, db, nodeID, claimID := keeperFixture(t)
+			setLevel(t, db, nodeID, claimID, 0)
+			seedCoreLoader(t, eng, sharedLoaderInfo("ALN_003", role, "operator", "PANEL-B", 0, 0))
+
+			eng.sweepCellLevels()
+			eng.sweepNodeLevelNow(nodeID)
+
+			below, err := db.GetClaimBelowReorderSince(claimID)
+			testutil.MustNoErr(t, err, "the claim's episode")
+			if got := countOrders(t, db); got != 0 || below != nil {
+				t.Errorf("a loader's window at zero was asked for: %d orders, below its level since %v; want none", got, below)
+			}
+			seedCoreLoader(t, eng)
+			eng.sweepCellLevels()
+			if got := countOrders(t, db); got != 1 {
+				t.Errorf("control: out of the loader the pass made %d orders, want 1", got)
+			}
+		})
+	}
+}
+
 // ── 3. THE DEDUP SEES A SYNCHRONOUS CREATE ────────────────────────────────
 //
 // The second sweep, with no Core round trip, no projection and no outbox drain

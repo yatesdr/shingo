@@ -81,7 +81,8 @@ func (s *CoreDataService) HandleLogPage(env *protocol.Envelope, p *protocol.LogP
 		return
 	}
 	for _, a := range res.Aside {
-		log.Printf("core_handler: log row set aside station=%s era=%d id=%d kind=%q: %s", station, a.Era, a.ID, a.Kind, a.Reason)
+		log.Printf("core_handler: log row set aside station=%s era=%d id=%d rows=%d kind=%q: %s", station, a.Era, a.ID,
+			max(a.Rows, 1), a.Kind, a.Reason)
 	}
 	s.resp.dbg("log page station=%s era=%d first=%d rows=%d %s (%d set aside, %d counts moved)", station, p.Era,
 		p.First, len(p.Rows), res.Outcome, len(res.Aside), len(res.Counted))

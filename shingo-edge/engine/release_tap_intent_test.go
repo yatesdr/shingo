@@ -967,7 +967,7 @@ func TestReleaseRefused_PutsTheSeatsCountBack(t *testing.T) {
 			in, err := release.DecodeIntent(h.order("evac").ReleaseIntent)
 			testutil.MustNoErr(h.t, err, "the intent")
 			h.eng.holdAgain(h.leg("evac"), in)
-			return h.eng.ReleaseOrderWithLineside(h.leg("evac"), dispEmpty)
+			return held(orderClick("evac", dispEmpty))(h)
 		}, refused), "uop=20"},
 		{"refused twice", 0, seq(refused, ticks(3), refused), "uop=17"},
 		{"counted since", 0, seq(func(h *relHarness) error {

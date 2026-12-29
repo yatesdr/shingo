@@ -154,18 +154,19 @@ func (e *Engine) applyLeg(act *releaseAct, p release.LegPlan, ll *legLoad) error
 // seat between the carry and the line moving.
 func (e *Engine) commitFlip(ll *legLoad) error {
 	node, partner, why := ll.node, ll.partner, ll.snap.Flip.NotReady
-	e.countMu.Lock()
-	// MarkAttributionBoundary is synchronous — an error means the flush
-	// failed, and the pull must not move.
-	if sink := e.deltaSink(); sink != nil {
-		if err := sink.MarkAttributionBoundary(partner.ID); err != nil {
-			e.countMu.Unlock()
-			return fmt.Errorf("attribution boundary flush failed: %w", err)
+	var err error
+	underCount(e, func() {
+		// MarkAttributionBoundary is synchronous — an error means the flush
+		// failed, and the pull must not move.
+		if sink := e.deltaSink(); sink != nil {
+			if err = sink.MarkAttributionBoundary(partner.ID); err != nil {
+				err = fmt.Errorf("attribution boundary flush failed: %w", err)
+				return
+			}
 		}
-	}
-	e.carryFlipBucket(node, partner)
-	err := e.writePullSide(partner.ID, node.ID)
-	e.countMu.Unlock()
+		e.carryFlipBucket(node, partner)
+		err = e.writePullSide(partner.ID, node.ID)
+	})
 	if err != nil {
 		return err
 	}
@@ -280,26 +281,27 @@ func (e *Engine) releaseOrderWithFullLineside(order *storeorders.Order, node *pr
 		// capture's own transaction. countMu holds the read, the capture and
 		// the record as one change to the seat for the lineside report.
 		// PIN: TestReleaseLedgerPins
-		e.countMu.Lock()
-		captureDisp, prior, err := e.captureOnce(order.ID, disp, isSupply)
-		if err != nil {
-			e.countMu.Unlock()
-			return err
-		}
-		ev := uop.CaptureEvent{
-			NodeID:           node.ID,
-			CoreNodeName:     node.CoreNodeName,
-			Disposition:      captureDisp,
-			BinID:            resolvedBinID,
-			PayloadCode:      order.PayloadCode,
-			BinEpoch:         binEpoch,
-			SuppressBinDelta: isSupply,
-		}
-		if rec, ok := capturedRecord(disp, prior, resolvedBinID, binEpoch, isSupply); ok {
-			ev.InTx = func(tx *sql.Tx) error { return store.PutReleaseCapture(tx, order.ID, rec) }
-		}
-		_, err = sink.CaptureToLineside(ev)
-		e.countMu.Unlock()
+		var captureDisp ReleaseDisposition
+		var prior *store.ReleaseCaptureRecord
+		var err error
+		underCount(e, func() {
+			if captureDisp, prior, err = e.captureOnce(order.ID, disp, isSupply); err != nil {
+				return
+			}
+			ev := uop.CaptureEvent{
+				NodeID:           node.ID,
+				CoreNodeName:     node.CoreNodeName,
+				Disposition:      captureDisp,
+				BinID:            resolvedBinID,
+				PayloadCode:      order.PayloadCode,
+				BinEpoch:         binEpoch,
+				SuppressBinDelta: isSupply,
+			}
+			if rec, ok := capturedRecord(disp, prior, resolvedBinID, binEpoch, isSupply); ok {
+				ev.InTx = func(tx *sql.Tx) error { return store.PutReleaseCapture(tx, order.ID, rec) }
+			}
+			_, err = sink.CaptureToLineside(ev)
+		})
 		if err != nil {
 			return err
 		}
@@ -524,7 +526,7 @@ func (e *Engine) finalizeDepartingProduce(node *processes.Node, departing *store
 	// release is retried.
 	producedAt := time.Now().UTC().Format(time.RFC3339)
 	refused := false
-	if err := e.db.InTx(func(tx *sql.Tx) error {
+	if err := e.db.Transaction(func(tx *sql.Tx) error {
 		// The count now belongs to the departing bin: the seat closes it. Its
 		// hold stays: parts set aside before the release carry to the next
 		// cart, and the strokes from here join them, up to one pack
@@ -627,14 +629,19 @@ func runtimeRemaining(runtime *processes.RuntimeState) int {
 // commitPairPaperwork is the pair click's press paperwork: the departing bin
 // is finalized FIRST, before either release envelope, whether its legs go on
 // this click or hold — the operator's RELEASE is the declaration that the bin
-// is full (the held press).
+// is full (the held press). An evac an earlier press released was declared by
+// that one.
+// PIN: TestRelease_ASecondPressRunsNoPaperwork
 func (e *Engine) commitPairPaperwork(act *releaseAct, p release.PairPlan, pl *pairLoad) error {
-	if p.Finalize {
-		by := byAct(act)
-		by.claim = pl.claim
-		return e.finalizeDepartingProduce(pl.node, pl.evac, by)
+	if !p.Finalize {
+		return nil
 	}
-	return nil
+	if in, _ := release.DecodeIntent(pl.evac.ReleaseIntent); in.Kept() {
+		return nil
+	}
+	by := byAct(act)
+	by.claim = pl.claim
+	return e.finalizeDepartingProduce(pl.node, pl.evac, by)
 }
 
 // noteRelease records a count the release did not apply in the order's history
@@ -674,7 +681,7 @@ func (e *Engine) commitMaterial(p release.MaterialPlan, ml *materialLoad, qty in
 	if err != nil {
 		return nil, err
 	}
-	e.buttonSent(requestsAt(node.CoreNodeName))
+	e.asks.forgetRefused(requestsAt(node.CoreNodeName))
 	if err := e.db.SetProcessNodeRuntimeActiveOrder(nodeID, &order.ID); err != nil {
 		e.logFn("station: update runtime orders for node %d: %v", nodeID, err)
 	}

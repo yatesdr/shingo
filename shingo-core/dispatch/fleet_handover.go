@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"shingo/protocol"
+	"shingocore/dispatch/plan"
 	"shingocore/fleet"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -77,8 +78,12 @@ func IsSyntheticLocation(err error) bool {
 // soakstat's phantom-entrant check stays as the backstop.
 func (d *Dispatcher) assertDeclaredEveryLaneItEnters(orderID int64, req fleet.CreateOrderRequest, declared []*nodes.Node,
 	r nodeReads) error {
-	held := make(map[int64]bool, len(declared))
-	for _, laneID := range d.lanesFor(declared...) {
+	lanes, err := d.lanesFor(declared...)
+	if err != nil {
+		return &StatusWriteFailed{OrderID: orderID, Err: err}
+	}
+	held := make(map[int64]bool, len(lanes))
+	for _, laneID := range lanes {
 		held[laneID] = true
 	}
 	for _, b := range req.Blocks {
@@ -100,8 +105,7 @@ func (d *Dispatcher) assertDeclaredEveryLaneItEnters(orderID int64, req fleet.Cr
 			// An unreadable lane is a lane we cannot prove we declared. Fail closed:
 			// the same rule TakeLaneOccupancy applies to a presence it could not
 			// write, and for the same reason.
-			return fmt.Errorf("commit: resolve lane for block location %q on order %d: %w",
-				b.Location, orderID, err)
+			return &StatusWriteFailed{OrderID: orderID, Err: fmt.Errorf("read the lane of block location %q: %w", b.Location, err)}
 		}
 		if lane == nil || held[lane.ID] {
 			continue
@@ -174,6 +178,7 @@ func (d *Dispatcher) handoverToFleet(order *orders.Order, req fleet.CreateOrderR
 	// taken the cancel, and until then it is the one record of the job.
 	log.Printf("dispatch: order %d: the fleet took vendor order %s but the yes could not be written: %v — "+
 		"cancelling the fleet order Core cannot name", order.ID, vendorOrderID, err)
+	err = fmt.Errorf("the fleet's yes was not written: %w: %w", plan.ErrReadFailed, err)
 	if cerr := d.backend.CancelOrder(vendorOrderID); cerr != nil {
 		log.Printf("ERROR dispatch: ORPHAN MISSION — order %d has no vendor id recorded and vendor "+
 			"order %s could not be cancelled: %v (robot may still be moving; cancel it in the fleet manager; "+

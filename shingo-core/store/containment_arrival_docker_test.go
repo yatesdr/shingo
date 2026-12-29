@@ -1,5 +1,7 @@
 //go:build docker
 
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+
 package store_test
 
 import (

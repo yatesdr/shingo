@@ -9,6 +9,7 @@
   {{if .Notice}}
   <div class="card mb-2"><div class="card-body text-muted">{{.Notice}}</div></div>
   {{else if .Containment}}
+  {{/* POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination. */ -}}
   <div class="card mb-2">
     <div class="card-header"><strong>Contained payloads</strong></div>
     <div class="card-body">
@@ -38,6 +39,7 @@
   <div class="card mb-2"><div class="card-body text-muted">Nothing is currently contained. Set a payload's containment flag on Core's Payloads screen.</div></div>
   {{end}}
 
+  {{/* POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination. */ -}}
   {{if .Moves}}
   <div class="card mb-2">
     <div class="card-header"><strong>Sent from this page</strong></div>
@@ -45,6 +47,7 @@
   </div>
   {{end}}
 
+  {{/* POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination. */ -}}
   {{if .Sections}}
   <div class="card mb-2">
     <div class="card-header"><strong>Containment locations</strong></div>

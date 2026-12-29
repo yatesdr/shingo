@@ -16,6 +16,12 @@ import (
 // refuses one whose bin has changed since (protocol.OrderRequest.Epoch), and its
 // refusal stands where the button was pressed, as a press's does (tilePresses).
 
+// WHICH ROAD A PRESS TAKES: a press that changes what a bin holds, or that Core
+// sizes and sends itself, is a row of the station's log (acts.go). One that makes
+// an order of the station's own goes with the station's orders, as these do and a
+// line's REQUEST: it can be called off while it waits, and Core reads it in line
+// with the line's other orders.
+
 // oneMoveAtATime refuses button at node while a move from there is live: the
 // order layer has no dedup for moves, so a second tap would file a second move of
 // the bin. One of button's own to dest that Core has not taken is answered with
@@ -44,13 +50,6 @@ func buttonWaits(button, dest string, live []domain.Order) error {
 		}
 	}
 	return nil
-}
-
-// buttonSent forgets what became of the last press at place: there is a new one.
-func (e *Engine) buttonSent(place string) {
-	e.asks.mu.Lock()
-	defer e.asks.mu.Unlock()
-	e.asks.dropLocked(func(p *press) bool { return p.answered && p.place == place })
 }
 
 // buttonRefused shows where it was pressed, until the next press there, that Core
@@ -140,8 +139,9 @@ func (e *Engine) cancelRefusedPull(move *domain.Order) {
 	e.cancelSendBack(legs, "SEND BACK was refused at Core")
 }
 
-// refusedButtons is every button of quality containment that Core refused, for
-// the containment page, which shows those of the ones pressed on it. Memory only.
+// refusedButtons is every button whose order Core refused, a SEND BACK and a
+// line's REQUEST with them, for the containment page, which shows those of its own
+// two (www containmentMoves). Memory only.
 func (e *Engine) refusedButtons() (out []domain.RefusedButton) {
 	e.asks.mu.Lock()
 	defer e.asks.mu.Unlock()

@@ -181,7 +181,6 @@ func NewCore(t testing.TB, eng *engine.Engine, opts ...CoreOption) *Core {
 	actRunner.Register(doors.ActDoors())
 	if o.on(HookActs) {
 		coreDataService.SetActs(actRunner)
-		eng.SetActsCaughtUpFunc(actRunner.CaughtUp)
 	}
 	t.Cleanup(actRunner.Stop)
 	subjectRouter := buildSubjectRouter(coreDataService, askServer, o)

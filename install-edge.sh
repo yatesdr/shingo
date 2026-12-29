@@ -103,8 +103,8 @@ REPO_ROOT="$(pwd)"
 # local edits and commits saved first (deploy/sync-checkout.sh).
 # shellcheck source=deploy/sync-checkout.sh
 . "$REPO_ROOT/deploy/sync-checkout.sh"
-# The rollback slot and the way back both installers print
-# (deploy/rollback-slot.sh: slot_fill, slot_keep_next, print_rollback). The
+# What both installers do around the new binary (deploy/rollback-slot.sh): the
+# rollback slot, the conversion before the start, the way back, the backups kept. The
 # Edge's v60 has no down step (it deleted columns), so the way back stops above
 # it: SLOT_DOWN_FLOOR is TestEdgeMigrations_Shape's lastWithoutDown
 # (scripts/check-install-rollback.sh holds the two to one number).
@@ -632,10 +632,8 @@ fi
 
 # print_rollback (deploy/rollback-slot.sh) prints the way back to the build in
 # the rollback slot. It runs at the end of a good install, and from the EXIT
-# trap when the install fails after the binary swap (SWAPPED), with STARTED
-# saying whether the Edge has started on the new build.
+# trap when the install fails after the binary swap (SWAPPED).
 SWAPPED=no
-STARTED=no
 
 # ----------------------------------------------------------------------
 # FHS directories
@@ -672,7 +670,7 @@ touch "$DEPLOY_MARKER"
 # swap (print_rollback, deploy/rollback-slot.sh). A rerun of the same build keeps the rollback slot,
 # but a run of another build would fill it with this one, so the recipe printed
 # here is the one to keep.
-trap 'rc=$?; rm -f "$DEPLOY_MARKER"; if [ "$rc" -ne 0 ] && [ "$SWAPPED" = yes ]; then echo ""; echo "The install stopped after the new binary went in (exit $rc). To go back to the previous build:"; print_rollback "$STARTED"; fi' EXIT
+trap 'rc=$?; rm -f "$DEPLOY_MARKER"; if [ "$rc" -ne 0 ] && [ "$SWAPPED" = yes ]; then echo ""; echo "The install stopped after the new binary went in (exit $rc). To go back to the previous build:"; print_rollback; fi' EXIT
 
 # ----------------------------------------------------------------------
 # Stop existing edge
@@ -820,13 +818,11 @@ BACKUP_TS=$(date +%Y%m%d-%H%M%S)
 BACKUP_PATH="${BACKUP_DIR}/shingo-pre-install-${BACKUP_TS}.tar.gz"
 echo "==> Creating backup at ${BACKUP_PATH}"
 
-# Prune older backups before creating the new one — keep the most
-# recent 3. On Pi SD cards the SQLite DB makes each tarball meaningful
-# (tens to hundreds of MB) and nothing else cleans this directory. ls -t
-# orders by mtime newest-first; tail -n +4 skips the first 3 and
-# emits everything older. xargs -r is a no-op when input is empty
-# (fresh install, no prior backups).
-ls -1t "$BACKUP_DIR"/shingo-pre-install-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f || true
+# The newest three are kept, and the one from before the first try of the update
+# under way (THE BACKUPS, deploy/rollback-slot.sh). On Pi SD cards the SQLite DB
+# makes each tarball meaningful (tens to hundreds of MB) and nothing else cleans
+# this directory.
+backup_prune
 
 BACKUP_FILES=()
 for f in "$LEGACY_DB" "${LEGACY_DB}-wal" "${LEGACY_DB}-shm" "${LEGACY_DB}-journal" \
@@ -1096,10 +1092,12 @@ if [ "$NEED_UNIT_INSTALL" = "yes" ]; then
 fi
 
 # ----------------------------------------------------------------------
-# Start service
+# Convert the database, then start the service
 # ----------------------------------------------------------------------
+# Stopped here, the EXIT trap prints the way back from where the database stands.
+slot_migrate_up || { echo "The install FAILED. Backup: $BACKUP_PATH"; exit 1; }
+
 echo "==> Starting shingo-edge..."
-STARTED=yes
 systemctl start shingo-edge
 # The restart counter is read AFTER the start: a manual start resets NRestarts
 # to 0. Only a rise from here is a crash loop.
@@ -1117,10 +1115,11 @@ install_failed() {
 
 # WAIT FOR THE EDGE TO ANSWER /status, NOT FOR is-active. The unit is
 # Type=simple with Restart=always, so it reads active the moment the process
-# exists: while it is still migrating, and while it crash-loops on a database
-# it refuses (every 5 s, active each time). The web server starts after the
-# database is open (cmd/shingoedge main), so /status answering 200 means the
-# schema is settled. A fresh box answers too: the Edge serves with nothing
+# exists, and while it crash-loops (every 5 s, active each time). The web server
+# starts after the database is open (cmd/shingoedge main), so /status answering
+# 200 means the Edge is up on it. The database was converted above, so this is
+# the wait for a start, but for a staged restore, which the start puts in place
+# and converts. A fresh box answers too: the Edge serves with nothing
 # configured. A restart counter that rises while waiting is a crash loop: stop
 # there and show why.
 WEB_PORT=8081
@@ -1138,7 +1137,6 @@ fi
 STATUS_URL="http://${WEB_HOST}:${WEB_PORT}/status"
 STATUS_WAIT_S=300
 echo "==> Waiting up to ${STATUS_WAIT_S}s for the Edge to answer ${STATUS_URL}"
-echo "    (a release that migrates the database answers only when the migration is done)"
 ANSWERED=no
 wait_start=$SECONDS
 next_note=$((SECONDS + 30))
@@ -1249,6 +1247,7 @@ else
     echo "==> journald restarted: $(systemctl is-active systemd-journald)"
 fi
 
+backup_update_done
 echo ""
 echo "============================================================"
 echo " shingo-edge install complete"
@@ -1262,7 +1261,7 @@ echo " Version: ${BUILD_VERSION} (${BUILD_COMMIT})"
 sync_checkout_source_line
 echo " Logs:    sudo journalctl -u shingo-edge -f"
 if [ -n "$DB_FROM" ]; then
-    print_rollback yes
+    print_rollback
 fi
 if [ "$MODE" = "FRESH" ]; then
     echo ""

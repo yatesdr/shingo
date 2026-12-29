@@ -285,7 +285,7 @@ func (p *Planner) waitStep(steps []protocol.ComplexOrderStep, i int, payloadCode
 	}
 	node, rerr := p.db.GetNodeByDotName(step.Node)
 	if rerr != nil {
-		return w, false, fmt.Errorf("node %q not found", step.Node)
+		return w, false, nodeLookupFailure(step.Node, rerr)
 	}
 	if p.resolvesGroup(node) {
 		w.Node, w.Group = step.Node, step.Node
@@ -355,6 +355,9 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 			continue
 		}
 		node, lookupErr := w.GetNodeByDotName(step.Node)
+		if ReadFailed(lookupErr) {
+			return steps, false, fmt.Errorf("step %d: %w", i, nodeLookupFailure(step.Node, lookupErr))
+		}
 		if lookupErr != nil || node == nil {
 			// Node vanished from Core — unrecoverable. Fall through to
 			// the original step; the claim path will surface a usable
@@ -752,6 +755,9 @@ func (p *Planner) stepNodeOver(r stepReader, step protocol.ComplexOrderStep, ord
 	// operator chose it (a held partial to finish), so no other is sought.
 	if step.Action == protocol.ActionPickup && step.BinID != 0 && p.finder != nil {
 		b, err := p.finder.db.GetBin(step.BinID)
+		if ReadFailed(err) {
+			return "", "", NotRead(fmt.Sprintf("the bin the pickup names (%d)", step.BinID), err)
+		}
 		if err != nil || b == nil || b.NodeName == "" {
 			return "", "", fmt.Errorf("the bin the pickup names (%d) is not standing anywhere", step.BinID)
 		}
@@ -759,7 +765,7 @@ func (p *Planner) stepNodeOver(r stepReader, step protocol.ComplexOrderStep, ord
 	}
 	node, err := r.GetNodeByDotName(step.Node)
 	if err != nil {
-		return "", "", fmt.Errorf("node %q not found", step.Node)
+		return "", "", nodeLookupFailure(step.Node, err)
 	}
 	return p.stepNodeAt(node, step, orderPayload, leg, cart)
 }
@@ -825,8 +831,11 @@ func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, o
 						return slot, step.Node, nil
 					}
 				}
-				// Wait and Structural both answer the resolution error below; a DB
-				// error and no bin read alike, as the finder folds both into Wait.
+				// Wait and Structural both answer a resolution error: a group that
+				// was not read is no group without an empty.
+				if res.Cause.Unread() {
+					return "", "", fmt.Errorf("find an empty carrier in group %s: %w", step.Node, ErrReadFailed)
+				}
 				return "", "", fmt.Errorf("no empty carrier in group %s", step.Node)
 			}
 		}

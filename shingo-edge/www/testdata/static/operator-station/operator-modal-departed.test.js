@@ -33,7 +33,8 @@ function card(orders, opts) {
     opts = opts || {};
     return cellCardAction(
         { node: NODE, orders, swap_ready: !!opts.swapReady, releases_as_pair: !!opts.releasesAsPair,
-            bin_state: opts.binState, release_short: opts.releaseShort, release_refused: opts.releaseRefused },
+            bin_state: opts.binState, release_short: opts.releaseShort, release_refused: opts.releaseRefused,
+            curtain_ok: opts.curtainOK },
         opts.claim || PRODUCE,
         opts.remaining != null ? opts.remaining : 40);
 }
@@ -246,6 +247,23 @@ btn = card([], { releaseRefused: REFUSED });
 eq(btn.label, 'REQUEST SWAP', 'and an idle cell keeps its own arm');
 btn = card([stagedLeg]);
 eq(btn.enabled, true, 'no release_refused: the staged leg offers its RELEASE, as before');
+
+// ── A RELEASE THAT WAITS TO GO ───────────────────────────────────────────
+//
+// Pressed here and not gone (release_waits): the button says so, and is no
+// second press. What it waits on is a line of the panel's (panelRows).
+
+const keptLeg = { id: 303, status: 'staged', release_waits: true };
+btn = card([keptLeg]);
+eq([btn.label, btn.enabled, btn.action, btn.why || ''].join('|'), 'RELEASED · HELD|false||', 'a leg released here whose release is held');
+eq(said([Object.assign({ robot_id: 'AMR-07' }, keptLeg)], btn.label), 'AMR-07: released', 'and its robot is released, not waiting');
+btn = card([keptLeg], { curtainOK: false });
+eq([btn.label, btn.enabled, btn.why].join('|'), 'RELEASED · HELD|false|The robot goes by itself when the light curtain is clear.',
+    'at a light curtain a press already made says that the robot goes by itself');
+btn = card([{ id: 304, status: 'staged' }], { curtainOK: false });
+eq([btn.label, btn.enabled, btn.why].join('|'), 'RELEASE (CURTAIN)|false|Clear the light curtain, then release.', 'with none made it is asked for, as before');
+btn = card([keptLeg], { releaseRefused: REFUSED });
+eq(btn.label, 'RELEASED · HELD', 'nor is it offered greyed while the changeover is being cancelled');
 
 // ── CONFIRM ──────────────────────────────────────────────────────────────
 //

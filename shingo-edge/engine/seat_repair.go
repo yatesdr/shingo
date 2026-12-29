@@ -113,7 +113,9 @@ func applySeatRepair(e *Engine, a *protocol.EdgeAnswer, seat *seatAsk, _ *press)
 // is not asked about it again while it stands (seatAnsweredStandsLocked). The
 // answer does not say which: the seat refused a landing older than its own
 // placement (a restored Core's can be), or Core sent none, judging that the
-// seat holds the cart closed (heldClosed, Core's Reseat). One read.
+// seat holds the cart closed (heldClosed, Core's Reseat). It says what a person does:
+// Core refuses a count of a bin it has somewhere else. One read.
+// PIN: TestSeatRepair_WhatItCannotHealSaysWhatHelps
 func (e *Engine) sayUnhealed(seat *seatAsk, r *protocol.SeatRepairAnswer) {
 	rt, err := e.db.GetProcessNodeRuntime(seat.nodeID)
 	if err != nil || rt == nil {
@@ -129,8 +131,9 @@ func (e *Engine) sayUnhealed(seat *seatAsk, r *protocol.SeatRepairAnswer) {
 	if !answered {
 		return
 	}
-	log.Printf("seat repair: %s holds %s and Core has bin %d there, placed at stamp %d; no landing bound it at the "+
-		"seat, so the repair did not heal it and does not ask again while both stand — a person's count settles it",
+	log.Printf("seat repair: %[1]s holds %[2]s and Core has bin %[3]d there, placed at stamp %[4]d; no landing bound it at "+
+		"the seat, so the repair did not heal it and does not ask again while both stand — on Core's page, move the bin "+
+		"that stands at %[1]s there first, and bin %[3]d off it where that is another; then count it",
 		seat.node, sawText(saw), r.BinID, r.PlacedSeq)
 }
 
@@ -795,8 +798,7 @@ func (e *Engine) notePlacedSeq(seq int64) {
 func (e *Engine) tellSeats(node string, seq int64, word string, cart int64) {
 	moved, err := e.db.TellProcessNodeSeats(e.countDB(), node, seq, word, cart)
 	if err != nil {
-		log.Printf("%s: tell the seats at %s stamp %d: %v", word, node, seq, err)
-		e.countFailed(err)
+		e.countFailed(fmt.Errorf("%s: tell the seats at %s stamp %d: %w", word, node, seq, err))
 		return
 	}
 	if moved {

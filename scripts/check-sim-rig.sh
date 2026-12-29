@@ -4,14 +4,11 @@
 # check-sim-rig.sh — every verb of scripts/sim-rig.sh on a dry run (SIM_RIG_DRY_RUN=1): the
 # commands it would send the stack, in the order that makes the rig the one it names (the Edge
 # stopped before the hand move and started after it; Core stopped across a seed and a restore;
-# the link cut, held and restored; on the upgrade, CS9's ten steps in order: the Edge stopped and
-# its file read before Core is upgraded, this tree's Edge started after Core; on the rollback, both
-# stopped, Core restored and the Edge's backup put back before the old pair starts), and none of
-# them sent: docker and curl on the PATH here are fakes that record any call, and one is a
-# failure. A malformed rig is refused before anything is printed. A project of its own runs on the
-# ports it names. The upgrade's flip checks are judged from run folders made here (judge-flip): a
-# flip as it should go (each HELD), today's run with no cutover row (each NO INPUT), one that went
-# wrong (each RED), and a folder without the reads (NO INPUT).
+# the link cut, held and restored; on the upgrade, Core converted and started before any station is
+# stopped, and each database converted between its service's stop and its start; on the rollback,
+# the stations before Core), and none of them sent: docker and curl on the PATH here are fakes that
+# record any call, and one is a failure. A malformed rig is refused before anything is printed. A
+# project of its own runs on the ports it names.
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -197,138 +194,53 @@ expect up "+ $DC --profile tools down -v --remove-orphans" "+ bash scripts/sim-a
 
 tag="$(git -C "$ROOT" tag --list 'v*' | head -1)"
 if [ -n "$tag" ]; then
-  export SIM_RIG_PLANT_EDGE_DB="$T/plant/edge.db" SIM_RIG_PLANT_CORE_DUMP="$T/plant/core.dump"
-  plan upgrade "$tag" idle
-  expect "upgrade idle" "+ sha256sum $T/plant/edge.db $T/plant/core.dump" \
-    "+ git archive --format=tar $tag | docker build -f Dockerfile.dev -t shingo-rig:$tag -" "+ $DC build core edge" \
-    "+ $DC --profile tools down -v --remove-orphans" "+ $DC up -d --wait postgres kafka" \
-    "pg_restore -U shingocore -d shingocore --no-owner --no-privileges" "old.yml run --rm --no-deps -v" \
-    "old.yml up -d --no-deps --no-build core" "+ wait for http://127.0.0.1:8083/login" \
-    "old.yml up -d --no-deps --no-build edge" "+ curl -X POST $EDGE1/api/sim/overrun" "+ check warm" \
-    "step 0:" "old.yml pause core" "pg_dump -U shingocore -d shingocore -Fc" "old.yml unpause core" \
-    "step 1:" "exec -T edge touch /run/shingo-deploy-in-progress" \
-    "step 2: the line idle" "+ curl -X POST $EDGE1/api/sim/pause" \
-    "step 3:" "+ curl $EDGE1/status" \
-    "step 4:" "old.yml stop -t 90 edge" "+ docker inspect" "+ check 4 stop" \
-    "step 5:" "SELECT msg_type, count(*) FROM outbox WHERE sent_at IS NULL GROUP BY msg_type;" \
-    "AND delta > 0 AND style_id <> 0;" \
-    "WHERE s.scope_kind = 'bin' AND s.epoch = (SELECT max(t.epoch) FROM inventory_delta_seq t WHERE t.scope_kind = 'bin' AND t.scope_key = s.scope_key);" \
-    "FROM catid_holds WHERE resolved_at IS NULL" \
-    "step 6:" "FROM inventory_delta_dedup" \
-    "step 7:" "old.yml stop core" "kafka-consumer-groups.sh" "new.yml up -d --no-deps --no-build core" \
-    "+ wait for http://127.0.0.1:8083/login" \
-    "step 8:" "tar czf /out/edge-pre-install.tar.gz" "new.yml up -d --no-deps --no-build edge" \
-    "+ wait for $EDGE1/status" \
-    "step 9:" "+ check 9" "kind = 'cutover'" "+ check R1" "+ check sim 11" "+ check flip reads"
-  plan upgrade "$tag" running
-  expect "upgrade running" "step 0:" "pg_dump" "step F2" "old.yml stop core" "step 1:" "step 2: skipped" \
-    "step 3:" "step 4:" "old.yml stop -t 90 edge" "step 5:" "step 6:" "step 7:" "kafka-consumer-groups.sh" \
-    "new.yml up -d --no-deps --no-build core" "step 8:" "new.yml up -d --no-deps --no-build edge" "step 9:"
-  case "$out" in *"network disconnect"*) fail "upgrade running: the Edge was cut off with no SIM_RIG_UPGRADE_CUT; out:"$'\n'"$out" ;; esac
-  SIM_RIG_UPGRADE_CUT=10 plan upgrade "$tag" running
-  expect "upgrade running with a cut" "step 3:" "+ curl $EDGE1/status" "step L" \
-    "+ docker network disconnect shingo-dev_default <edge-container>" "step 4:" "old.yml stop -t 90 edge" \
-    "+ docker network connect --alias edge shingo-dev_default <edge-container>" "step 5:"
-  plan rollback "$T/runs/up"
-  expect rollback "step R1:" "+ $DC stop -t 90 edge" "tar czf /out/edge-after-upgrade.tar.gz" \
-    "step R2:" "+ $DC stop core" "step R3:" "DROP DATABASE IF EXISTS shingocore" \
-    "pg_restore -U shingocore -d shingocore --no-owner --no-privileges < $T/runs/up/core-step0.dump" \
-    "+ check rollback: Core is as it was at the dump" \
-    "step R4:" "tar xzf /in/edge-pre-install.tar.gz" "step R5:" "old.yml up -d --no-deps --no-build core" \
-    "step R6:" "old.yml up -d --no-deps --no-build edge" "step R7:" "+ check rollback: the old pair counts again"
-  plan upgrade "$tag" later
-  refused "upgrade in a mode it has not" "mode later: want idle or running"
   plan upgrade "$tag"
-  refused "upgrade with no mode" "sim-rig.sh <verb>"
-  unset SIM_RIG_PLANT_CORE_DUMP
+  expect upgrade "+ git archive --format=tar $tag | docker build -f Dockerfile.dev -t shingo-rig:$tag -" \
+    "+ docker build -f Dockerfile.dev -t shingo-rig:this ." "+ $DC --profile tools down -v --remove-orphans" \
+    "old.yml up -d postgres kafka core edge edge2" "old.yml --profile tools run --no-deps --rm seed" \
+    "old.yml --profile tools run --no-deps --rm seed-edge2" "old.yml restart edge edge2" "+ check 0" \
+    "step 1:" "pg_dump -U shingocore -d shingocore -Fc" \
+    "step 2:" "old.yml stop core" "+ curl -X POST $EDGE1/api/orders/<sqlite>/cancel" \
+    "new.yml run --rm --no-deps -T core shingocore migrate -config /etc/shingo/rig/shingocore.yaml up" \
+    "new.yml up -d --no-deps --no-build core" "+ wait for http://127.0.0.1:8083/login" \
+    "step 3:" "+ check 3 edge is heard" "+ check 3 edge2 is heard" "+ check 3 an order cancelled while Core was down" \
+    "step 4:" "+ check 4 a swap cancelled while its robot waits" "+ check 4 an old station on the new Core: edge2" \
+    "step 5 edge:" "old.yml stop -t 90 edge" "tar czf /out/edge-before.tar.gz" \
+    "new.yml run --rm --no-deps -T edge shingoedge migrate -config /etc/shingo/rig/edge.yaml up" \
+    "+ check 5 edge's counters are the same across v85" "new.yml up -d --no-deps --no-build edge" \
+    "+ check 5 edge's strokes while it was down are counted once" "step 5 edge2:" "old.yml stop -t 90 edge2" \
+    "step 6:" "new.yml stop core" "/record-count" "new.yml start core" "+ check 6 a press made with Core stopped" \
+    "new.yml stop core" "/record-count" "new.yml restart edge" "new.yml start core" "+ check 6 a press waiting over the station's restart" \
+    "FOR UPDATE; SELECT pg_sleep(25)" "new.yml restart -t 5 core" "+ check 6 a press waiting over Core's restart" "+ check plant size"
+  export SIM_RIG_PLANT_EDGE_DB="$T/plant/edge.db"
+  plan upgrade "$tag"
+  refused "upgrade with one of a plant's two copies" "a plant's copies are a pair"
+  export SIM_RIG_PLANT_CORE_DUMP="$T/plant/core.dump"
+  plan upgrade "$tag"
+  expect "upgrade on a plant's copies" "+ cp $T/plant/edge.db" "+ cp $T/plant/core.dump" "old.yml up -d --wait postgres kafka" \
+    "pg_restore -U shingocore -d shingocore --no-owner --no-privileges" "-c DELETE FROM admin_users" \
+    "/seed/edge.db DELETE FROM admin_users" "SELECT station_uid FROM edge_registry" "cp /seed/edge.db /data/shingoedge.db" \
+    "old.yml up -d --no-deps --no-build core edge" "step 2:" "step 5 edge:" "+ check plant size"
+  case "$out" in *"step 5 edge2"* | *"run --no-deps --rm seed"*) fail "upgrade on a plant's copies: it seeded, or ran EDGE 2; out:"$'\n'"$out" ;; esac
+  unset SIM_RIG_PLANT_EDGE_DB SIM_RIG_PLANT_CORE_DUMP
+  plan rollback "$T/runs/up"
+  expect rollback "step R1:" "FOR UPDATE; SELECT pg_sleep(40)" "+ check R1 an open press shows at Core" \
+    "step R2 edge:" "new.yml stop -t 90 edge" "shingoedge migrate -config /etc/shingo/rig/edge.yaml down" "old.yml up -d --no-deps --no-build edge" \
+    "+ check R2 no press is open" "step R2 edge2:" "new.yml stop -t 90 edge2" "old.yml up -d --no-deps --no-build edge2" \
+    "step R3:" "new.yml stop core" "shingocore migrate -config /etc/shingo/rig/shingocore.yaml down" "old.yml up -d --no-deps --no-build core" \
+    "+ check R3 the <tag> pair works on"
+  plan lost-core
+  expect lost-core "step L1:" "pg_dump" "step L2:" "new.yml stop -t 90 edge edge2 core" "DELETE FROM station_log" \
+    "DROP DATABASE IF EXISTS shingocore" "pg_restore" "new.yml up -d --no-deps --no-build core edge edge2" \
+    "+ check L2 a Core older than the station's oldest row" "/record-count" "+ check L2 a press on the Core put back" \
+    "step L3:" "DROP DATABASE IF EXISTS shingocore" "shingocore migrate -config /etc/shingo/shingocore.dev.yaml up" "+ check L3 an empty Core"
   plan upgrade "$tag" idle
-  refused "upgrade with no plant copies" "no input: the upgrade seeds from copies of one plant's databases"
-  unset SIM_RIG_PLANT_EDGE_DB
+  refused "upgrade with a word too many" "sim-rig.sh <verb>"
 else
   fail "no v* tag in the clone: the upgrade's dry run was not checked"
 fi
-plan upgrade v0.0.0-none idle
+plan upgrade v0.0.0-none
 refused "upgrade of a tag that does not exist" "no tag v0.0.0-none"
-SIM_RIG_EDGE=edge2 plan upgrade v0.22.0 idle
-refused "upgrade aimed at EDGE 2" "the upgrade runs EDGE 1's pair"
-
-# The flip's checks judged from a run folder's files (judge-flip; no dry run: the fake docker records
-# any call). flip_fixture DIR: a run whose flip went as it should: of three carried scopes Core adds
-# one (cart 11: its net -5 less the -3 applied, declared at 40 - 2) and lists two (cart 12 at
-# another generation, flagged; cart 13 gone); two seats' open holds dropped by the migration.
-flip_fixture() {
-  local d=$1
-  mkdir -p "$d"
-  printf 'edge1.line1\n' >"$d/station"
-  printf 'idle\n' >"$d/mode"
-  printf '11\t2\t9\t-5\n12\t1\t4\t-4\n13\t1\t2\t-1\n' | tee "$d/step5-3.tsv" >"$d/flip-carried.tsv"
-  printf '21\tPART-A\t4\t2\n22\tPART-B\t3\t1\n' >"$d/step5-holds.tsv"
-  printf '3\t480\n' >"$d/step5-loghead.tsv"
-  printf 'ledger_max\t900\n' >"$d/step7.tsv"
-  printf '11\t40\t2\n12\t30\t2\n' >"$d/step7-bins.tsv"
-  printf '11\t2\t7\t-3\n12\t1\t4\t-1\n' >"$d/step7-dedup.tsv"
-  printf '3\t500\t2026-01-01 10:00:00.000000\n' >"$d/flip-cutover.tsv"
-  printf '%s\n' \
-    "core_handler: station edge1.line1's cutover row 3/500: cart 12's carry (epoch 1, net -4) listed for a look: the cart is at generation 2, the carry at 1" \
-    "core_handler: station edge1.line1's cutover row 3/500: cart 13's carry (epoch 1, net -1) listed for a look: no such cart" \
-    "core_handler: station edge1.line1 counts from its log above row 3/500: 3 carries, 1 applied (-2 parts), 2 listed; 2 carts declared [11 12]" \
-    >"$d/flip-core-log.txt"
-  printf '11\tNULL\tPLN_1\n12\t2026-01-01 10:00:00.000000\tPLN_2\n' >"$d/flip-anomaly.tsv"
-  printf '11\t38\t1\n12\t30\t1\n' >"$d/flip-declared.tsv"
-  : >"$d/flip-moved.tsv"
-  printf '0\t6\n' >"$d/flip-after.tsv"
-  : >"$d/flip-due.tsv"
-  printf 'due_wait_s\t0\n' >"$d/flip.tsv"
-  printf '3\t498\thold_dropped\t21\tPART-A\t4\tflip\n3\t499\thold_dropped\t22\tPART-B\t3\tflip\n3\t500\tcutover\t0\t\t0\t\n' \
-    >"$d/flip-migration.tsv"
-  printf '3\t498\n3\t499\n3\t500\n' >"$d/flip-core-mig.tsv"
-}
-# judge WANT WORK: judge-flip on WORK; $rc is 0 when it exited WANT.
-judge() {
-  local want=$1
-  shift
-  out="$(PATH="$T/bin:$PATH" SIM_RIG_DIR="$T/runs" bash "$ROOT/scripts/sim-rig.sh" judge-flip "$@" 2>&1)"
-  rc=$?
-  if [ "$rc" = "$want" ]; then rc=0; elif [ "$rc" = 0 ]; then rc=98; fi
-}
-flip_fixture "$T/flip/held"
-judge 0 "$T/flip/held"
-expect "judge-flip of a flip that went as it should" "flip forecast (flip-carried.tsv): 3 scope(s) carried: 1 to add -2 part(s), 2 to list" \
-  "HELD flip counts line: station edge1.line1 counts from its log above row 3/500" "HELD flip listed: Core listed 2 carried cart(s)" \
-  "HELD flip carry once: each of 1 carried cart(s)" "HELD flip era -2" "HELD flip corrections" \
-  "HELD flip hold-dropped: 2 row(s) at 2 seat(s), 7 part(s)" "judge-flip: 6 held, 0 red, 0 no input"
-flip_fixture "$T/flip/today"
-for f in flip-cutover.tsv flip-carried.tsv flip-core-log.txt flip-anomaly.tsv flip-declared.tsv flip-due.tsv \
-  flip-migration.tsv flip-core-mig.tsv flip.tsv; do : >"$T/flip/today/$f"; done
-printf '0\t0\n' >"$T/flip/today/flip-after.tsv"
-judge 1 "$T/flip/today"
-expect "judge-flip of today's upgrade, no cutover row" "flip forecast (step5-3.tsv)" \
-  "NO INPUT flip counts line: no cutover row at Core" "NO INPUT flip listed" "NO INPUT flip carry once" \
-  "NO INPUT flip era -2" "NO INPUT flip corrections" "NO INPUT flip hold-dropped: the upgraded Edge's migration wrote no cutover row" \
-  "judge-flip: 0 held, 0 red, 6 no input"
-flip_fixture "$T/flip/noholds"
-: >"$T/flip/noholds/step5-holds.tsv"
-judge 1 "$T/flip/noholds"
-expect "judge-flip of a flip with no open hold" "HELD flip carry once" "NO INPUT flip hold-dropped: the Edge held no open catid hold"
-mkdir -p "$T/flip/short" && printf 'edge1.line1\n' >"$T/flip/short/station"
-judge 1 "$T/flip/short"
-expect "judge-flip of a folder without the reads" "NO INPUT flip counts line: the run folder $T/flip/short has no step5-3.tsv" \
-  "NO INPUT flip hold-dropped: the run folder"
-flip_fixture "$T/flip/broken"
-sed -i '/cart 13/d' "$T/flip/broken/flip-core-log.txt"
-printf '11\t40\t1\n12\t30\t1\n' >"$T/flip/broken/flip-declared.tsv"
-printf '2\t6\n' >"$T/flip/broken/flip-after.tsv"
-printf '7\t21\tPLN_1\tdraw\t3\t510\n' >"$T/flip/broken/flip-due.tsv"
-sed -i '1s/\tflip$/\tcutover/' "$T/flip/broken/flip-migration.tsv"
-judge 1 "$T/flip/broken"
-expect "judge-flip of a flip that went wrong" \
-  "RED flip counts line: the line reads row, carries, listed as '3/500 3 2'; want '3/500 3 1'" \
-  "RED flip listed: of the forecast's listings, not listed: 13 (no such cart)" \
-  "RED flip carry once: of 1 carried cart(s) (-2 part(s) to add): 11 (declared 40, want 40 + -2 = 38)" \
-  "RED flip era -2: 2 era -2 row(s)" "RED flip corrections: 1 correction(s) still due" \
-  "RED flip hold-dropped: 2 row(s) at 2 seat(s), 7 part(s), reasons" "judge-flip: 0 held, 6 red"
-judge 2 "$T/flip/held" extra
-expect "judge-flip with two folders" "sim-rig.sh <verb>"
 
 SIM_RIG_PROJECT=shingo-x plan rigs
 refused "a project of its own on the dev stack's ports" "a project of its own needs ports of its own"

@@ -97,11 +97,55 @@ func TestCoreHealth_TheStripCountsTheRowsSetAside(t *testing.T) {
 	}
 }
 
-// TestCoreHealth_TheStripCountsThePressesGivenUp: a press Core tried three times
-// and could not do is counted for 24 hours, beside its station's rows set aside
-// and toward the same three. One it refused, one whose row it could not read,
-// one the station no longer named, one done at the third try and one still being
-// tried are not.
+// TestCoreHealth_RowsThatNeverCameDegradeByThemselves: rows of a station's log that
+// were gone before Core had them degrade the verdict at one, by the line that says
+// which they are, an era each, and what to do about them. They are not among the
+// station's rows set aside, and a run of them older than 24 hours is not said.
+func TestCoreHealth_RowsThatNeverCameDegradeByThemselves(t *testing.T) {
+	t.Parallel()
+	h, db := testHandlersForRendering(t)
+	for _, uid := range []string{"stn-lost", "stn-one", "stn-holes", "stn-old"} {
+		testutil.MustNoErr(t, enrollAndRegister(db, uid, "host-"+uid, sql.NullInt64{}), "seed "+uid)
+	}
+	lose := func(uid string, applied, first int64) {
+		t.Helper()
+		_, err := db.Exec(`INSERT INTO station_log_applied (station_uid, era, applied_id) VALUES ($1, 1, $2)
+			ON CONFLICT (station_uid) DO NOTHING`, uid, applied)
+		testutil.MustNoErr(t, err, "Core's row of "+uid)
+		res, err := db.ApplyLogPage(stationlog.DecodePage(uid, protocol.LogPage{Era: 1, First: first, Gone: first - applied - 1,
+			Rows: []json.RawMessage{json.RawMessage(fmt.Sprintf(`{"id":%d,"kind":"core_heard","body":{}}`, first)),
+				json.RawMessage(fmt.Sprintf(`{"id":%d,"kind":"","body":{}}`, first+1))}}), nil)
+		if err != nil || res.Outcome != stationlog.Stored {
+			t.Fatalf("%s's page from row %d: %+v (%v)", uid, first, res, err)
+		}
+	}
+	lose("stn-lost", 14287, 14421)
+	lose("stn-one", 6, 8)
+	lose("stn-holes", 10, 1201)
+	lose("stn-holes", 1202, 1301)
+	lose("stn-old", 0, 5)
+	_, err := db.Exec(`UPDATE station_log_exceptions SET set_aside_at = now() - interval '25 hours' WHERE station_uid = 'stn-old'`)
+	testutil.MustNoErr(t, err, "a day ago")
+	lost := []string{
+		"stn-holes: 1,288 rows of its log between 11 and 1,300 never came. Count this line's bins.",
+		"stn-lost: rows 14,288 to 14,420 of its log never came (133). Count this line's bins.",
+		"stn-one: row 7 of its log never came. Count this line's bins.",
+	}
+	aside := func(uid, n string) string {
+		return uid + ": " + n + " of its log set aside in the last 24 hours, what " +
+			map[bool]string{true: "it", false: "they"}[n == "1 row"] + " counted is on no bin"
+	}
+	want := []string{lost[0], aside("stn-holes", "2 rows"), lost[1], aside("stn-lost", "1 row"), lost[2], aside("stn-one", "1 row")}
+	if s, lines := readStripLogs(t, h); s.Verdict != verdictDegraded || !slices.Equal(lines, want) || !slices.Equal(s.Reasons, lost) {
+		t.Errorf("the strip is %q for\n%q\nand names\n%q\nwant degraded for\n%q\nand\n%q", s.Verdict, s.Reasons, lines, lost, want)
+	}
+}
+
+// TestCoreHealth_TheStripCountsThePressesGivenUp: a press Core gave up, tried
+// three times or its try given back fifteen, is counted for 24 hours, beside its
+// station's rows set aside and toward the same three. One it refused, one whose
+// row it could not read, one the station no longer named, one done at the third
+// try or after the fifteenth give-back, and one still being tried are not.
 func TestCoreHealth_TheStripCountsThePressesGivenUp(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
@@ -110,14 +154,15 @@ func TestCoreHealth_TheStripCountsThePressesGivenUp(t *testing.T) {
 	}
 	acts := func(rows string) {
 		t.Helper()
-		_, err := db.Exec(`INSERT INTO station_acts (station_uid, act, kind, era, row_id, stored_at, tries, status, closed_at)
-			SELECT x.uid, x.act, 'bin.load', 1, 1, now(), x.tries, x.status, now() - x.age::interval
-			  FROM (VALUES ` + rows + `) x(uid, act, tries, status, age)`)
+		_, err := db.Exec(`INSERT INTO station_acts (station_uid, act, kind, era, row_id, stored_at, tries, given_back, status, closed_at)
+			SELECT x.uid, x.act, 'bin.load', 1, 1, now(), x.tries, x.back, x.status, now() - x.age::interval
+			  FROM (VALUES ` + rows + `) x(uid, act, tries, back, status, age)`)
 		testutil.MustNoErr(t, err, "acts")
 	}
-	acts(`('stn-both', 'b-1', 3, 500, '1 hour'), ('stn-both', 'b-2', 3, 500, '25 hours'), ('stn-presses', 'p-1', 3, 500, '1 minute'),
-		('stn-presses', 'p-2', 3, 500, '1 minute'), ('stn-fine', 'f-1', 1, 409, '1 minute'), ('stn-fine', 'f-2', 0, 500, '1 minute'),
-		('stn-fine', 'f-3', 3, NULL, '1 minute'), ('stn-fine', 'f-4', 3, 200, '1 minute'), ('stn-fine', 'f-5', 3, NULL, NULL)`)
+	acts(`('stn-both', 'b-1', 3, 0, 500, '1 hour'), ('stn-both', 'b-2', 3, 0, 500, '25 hours'), ('stn-presses', 'p-1', 3, 2, 500, '1 minute'),
+		('stn-presses', 'p-2', 0, 15, 500, '1 minute'), ('stn-fine', 'f-1', 1, 0, 409, '1 minute'), ('stn-fine', 'f-2', 0, 14, 500, '1 minute'),
+		('stn-fine', 'f-3', 3, 0, NULL, '1 minute'), ('stn-fine', 'f-4', 3, 0, 200, '1 minute'), ('stn-fine', 'f-5', 3, 0, NULL, NULL),
+		('stn-fine', 'f-6', 1, 15, 200, '1 minute')`)
 	_, err := db.Exec(`INSERT INTO station_log_exceptions (station_uid, era, id, kind, raw, reason) VALUES
 		('stn-both', 1, 7, 'draw', '\x00', 'Core could not read the row')`)
 	testutil.MustNoErr(t, err, "a row set aside")
@@ -126,7 +171,7 @@ func TestCoreHealth_TheStripCountsThePressesGivenUp(t *testing.T) {
 	if s, lines := readStripLogs(t, h); !slices.Equal(lines, want) || s.Verdict != verdictOK {
 		t.Errorf("the strip is %q and names %q, want ok and %q", s.Verdict, lines, want)
 	}
-	acts(`('stn-both', 'b-3', 3, 500, '1 minute')`)
+	acts(`('stn-both', 'b-3', 3, 0, 500, '1 minute')`)
 	three := strings.Replace(both, "1 press ", "2 presses ", 1)
 	if s, _ := readStripLogs(t, h); s.Verdict != verdictDegraded || !slices.Equal(s.Reasons, []string{three}) {
 		t.Errorf("at three together the strip is %q for %q, want degraded for %q", s.Verdict, s.Reasons, three)

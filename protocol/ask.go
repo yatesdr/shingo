@@ -27,7 +27,7 @@ const (
 // AskTTL is how long a question stays answerable: long enough to cross a broker
 // hiccup, short enough that a tile waiting on it ends while the person who
 // tapped is still there. A press takes it only at a Core that would act on a
-// late one (EdgeHeartbeatAck.KeepPresses).
+// late one (EdgeHeartbeatAck.Acts).
 const AskTTL = 25 * time.Second
 
 // The ask kinds Core answers, each with its request body and its answer body

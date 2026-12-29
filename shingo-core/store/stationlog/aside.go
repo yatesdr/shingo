@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"math"
 	"slices"
 	"strings"
 
@@ -23,14 +24,20 @@ import (
 // Aside is a row the apply sets aside: its era, its place in the log, the kind
 // it named ("" when the row could not be read), the bytes received (nil for a
 // row of an earlier page: the exception row takes the body Core holds), and
-// why.
+// why. One that stands for a run of rows that never came (Page.lostBelow) names
+// kindLost and how many from ID on they are; for any other Rows is 0.
 type Aside struct {
 	Era    int64
 	ID     int64
 	Kind   string
 	Raw    []byte
 	Reason string
+	Rows   int64
 }
+
+// kindLost is the kind of a run of rows that never came, which no row a station
+// writes is of.
+const kindLost = "never_came"
 
 // What Core could not do with a row, as its reason opens. A row at fault as it
 // was stored is in no table but the exceptions'; any other stays in the log,
@@ -118,7 +125,7 @@ func recovered(station string, f func() error) (err error) {
 // stored. A refusal is the row's, but a row the log cannot go on without
 // (holds) fails the page. The first pass's one statement names no row, so its
 // refusal asks for a pass by row.
-// PIN: TestApplyPage_ARowTheLogCannotGoWithoutHoldsIt
+// PIN: TestApplyPage_ACutoverRowCoreCannotTakeHoldsTheLog
 func (s *rowSteps) store(p Page) ([]int64, error) {
 	rows := slices.DeleteFunc(slices.Clone(p.Rows), func(r Row) bool {
 		return s.out[verdictKey{p.Era, r.ID}].at == atStore
@@ -136,7 +143,7 @@ func (s *rowSteps) store(p Page) ([]int64, error) {
 			return err
 		}
 		var err error
-		if p.holds(r.ID, r.Kind) {
+		if holds(r.Kind) {
 			err = insert()
 		} else {
 			_, err = s.run(verdictKey{p.Era, r.ID}, r.Kind, atStore, insert)
@@ -148,14 +155,11 @@ func (s *rowSteps) store(p Page) ([]int64, error) {
 	return stored, nil
 }
 
-// holds reports whether the station's log cannot go on without row id of kind:
-// a cutover row, from which its count starts (cutoverAt), and the row that
-// opens a live era. Set aside, every later count of the station would be wrong,
-// so a page that cannot store it fails.
-// PIN: TestApplyPage_ARowTheLogCannotGoWithoutHoldsIt
-func (p Page) holds(id int64, kind string) bool {
-	return kind == KindCutover || liveEra(p.Era) && id == 1
-}
+// holds reports whether the station's log cannot go on without a row of kind: a
+// cutover row, from which its count starts (cutoverAt). Set aside, every later
+// count of the station would be wrong, so a page that cannot store it fails.
+// PIN: TestApplyPage_ACutoverRowCoreCannotTakeHoldsTheLog
+func holds(kind string) bool { return kind == KindCutover }
 
 // counting is a page's stored rows less the ones left out, for the judging and
 // the counting. The page's other steps read every stored row.
@@ -166,13 +170,13 @@ func (s *rowSteps) counting(era int64, rows []Row) []Row {
 	})
 }
 
-// setAside stores an exception row for each row the page could not read, or
-// left out, in one statement, and returns them in log order; a repeat is
-// skipped by key.
+// setAside stores an exception row for each row the page could not read or left
+// out, and for the run of rows lost below it, in one statement, and returns them
+// in log order; a repeat is skipped by key.
 // PIN: TestApplyPage_ABadRowIsSetAsideAndTheRestApplies
 // PIN: TestApplyPage_ARowWhoseKindOrPartsCoreCannotHold
-func (s *rowSteps) setAside(p Page) ([]Aside, error) {
-	aside := slices.Clone(p.Aside)
+func (s *rowSteps) setAside(p Page, lost []Aside) ([]Aside, error) {
+	aside := slices.Concat(lost, p.Aside)
 	for k, o := range s.out {
 		a := Aside{Era: k.era, ID: k.id, Kind: o.kind, Reason: o.at + o.fault}
 		if i := slices.IndexFunc(p.Rows, func(r Row) bool { return r.ID == k.id }); i >= 0 && k.era == p.Era {
@@ -186,15 +190,18 @@ func (s *rowSteps) setAside(p Page) ([]Aside, error) {
 	slices.SortFunc(aside, func(a, b Aside) int { return cmp.Or(cmp.Compare(a.Era, b.Era), cmp.Compare(a.ID, b.ID)) })
 	n := len(aside)
 	eras, ids, kinds, raws, reasons := make([]int64, n), make([]int64, n), make([]string, n), make([][]byte, n), make([]string, n)
+	stands := make([]int64, n)
 	for i, a := range aside {
 		eras[i], ids[i], kinds[i], raws[i], reasons[i] = a.Era, a.ID, textColumn(a.Kind), a.Raw, textColumn(a.Reason)
+		stands[i] = min(max(a.Rows, 1), math.MaxInt32)
 	}
-	if _, err := s.tx.Exec(`INSERT INTO station_log_exceptions (station_uid, era, id, kind, raw, reason)
+	if _, err := s.tx.Exec(`INSERT INTO station_log_exceptions (station_uid, era, id, kind, raw, reason, rows)
 		SELECT $1, r.era, r.id, r.kind, COALESCE(r.raw, (SELECT convert_to(l.body::text, 'UTF8') FROM station_log l
-		       WHERE l.station_uid = $1 AND l.era = r.era AND l.id = r.id), ''), r.reason
-		  FROM unnest($2::bigint[], $3::bigint[], $4::text[], $5::bytea[], $6::text[]) AS r(era, id, kind, raw, reason)
+		       WHERE l.station_uid = $1 AND l.era = r.era AND l.id = r.id), ''), r.reason, r.stands
+		  FROM unnest($2::bigint[], $3::bigint[], $4::text[], $5::bytea[], $6::text[], $7::bigint[])
+		       AS r(era, id, kind, raw, reason, stands)
 		 ORDER BY r.era, r.id
-		ON CONFLICT (station_uid, era, id) DO NOTHING`, s.station, eras, ids, kinds, raws, reasons); err != nil {
+		ON CONFLICT (station_uid, era, id) DO NOTHING`, s.station, eras, ids, kinds, raws, reasons, stands); err != nil {
 		return nil, fmt.Errorf("set aside station %s's rows: %w", s.station, err)
 	}
 	return aside, nil

@@ -308,7 +308,9 @@ func SeatPartsSinceAct(ex DBTX, seat, cart int64, at Ref) (parts int, ok bool, e
 		  FROM station_log d JOIN process_node_runtime_states s ON s.process_node_id = ?1
 		 WHERE d.era = ?2 AND d.id = ?3 AND d.kind = 'act' AND json_extract(d.body, '$.seat') = ?1
 		   AND s.active_bin_id = ?4 AND json_extract(d.body, '$.after.cart') = ?4
-		   AND COALESCE((d.era, d.id) > `+latestCartRow("l.era, l.id", "?1")+`, 1)`, seat, at.Era, at.ID, cart).Scan(&parts)
+		   AND COALESCE((d.era, d.id) > (SELECT l.era, l.id FROM station_log l
+		        WHERE l.kind IN (`+cartKindsSQL+`) AND json_extract(l.body, '$.seat') = +?1
+		        ORDER BY l.era DESC, l.id DESC LIMIT 1), 1)`, seat, at.Era, at.ID, cart).Scan(&parts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -337,24 +339,24 @@ func HeldSince(ex DBTX, seat int64, at Ref) (int64, error) {
 }
 
 // StatedAt is the number of cart that Core's last word as of row at gave seat, before
-// the seat's own rows since were added (Change.Parts), and the load it is of; ok false
-// for a seat that has taken none. One statement, over the seat's rows after at in
+// the seat's own rows since were added (Change.Parts); ok false for a seat that has
+// taken none. One statement, over the seat's rows after at in
 // idx_station_log_seat_cart, so it reads no stroke.
-// PIN: TestActs_TheSeatTakesTheNumberOnce, TestActs_AreReadBackAtBoot
-func StatedAt(ex DBTX, seat, cart int64, at Ref) (count int, load int64, ok bool, err error) {
-	err = ex.QueryRow(`SELECT json_extract(body, '$.count') - COALESCE(json_extract(body, '$.parts'), 0), COALESCE(json_extract(body, '$.gen'), 0)
+// PIN: TestActs_TheSeatTakesTheNumberOnce
+func StatedAt(ex DBTX, seat, cart int64, at Ref) (count int, ok bool, err error) {
+	err = ex.QueryRow(`SELECT json_extract(body, '$.count') - COALESCE(json_extract(body, '$.parts'), 0)
 		  FROM station_log
 		 WHERE kind IN (`+cartKindsSQL+`) AND json_extract(body, '$.seat') = +?1 AND (era, id) > (?2, ?3)
 		   AND kind IN ('count', 'bind') AND json_extract(body, '$.cart') = ?4 AND json_extract(body, '$.count') IS NOT NULL
 		   AND json_extract(body, '$.as_of.era') = ?2 AND json_extract(body, '$.as_of.id') = ?3
-		 ORDER BY era DESC, id DESC LIMIT 1`, seat, at.Era, at.ID, cart).Scan(&count, &load)
+		 ORDER BY era DESC, id DESC LIMIT 1`, seat, at.Era, at.ID, cart).Scan(&count)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, false, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("station log: read what Core said of seat %d as of %d/%d: %w", seat, at.Era, at.ID, err)
+		return 0, false, fmt.Errorf("station log: read what Core said of seat %d as of %d/%d: %w", seat, at.Era, at.ID, err)
 	}
-	return count, load, true, nil
+	return count, true, nil
 }
 
 // countSupersedes reports whether rows[i], one of a seat's rows after at, is a

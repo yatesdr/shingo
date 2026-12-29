@@ -77,16 +77,19 @@ type LogRow struct {
 	Body json.RawMessage `json:"body"`
 }
 
-// LogPage is SubjectLogPage's body: rows First, First+1, ... of the sender's
-// log in era Era, in id order. Each element of Rows is one LogRow's JSON,
-// kept raw so that Core sets a row it cannot decode aside with the bytes it
-// received and applies the rest; Core keys each row by its place in the page.
-// Acts, on a page that carries an act's row, is the list of the acts that wait,
-// read after the page's rows: no act of the page should run before Core has it.
-// Absent on any other page. Additive: an older Core ignores it.
+// LogPage is SubjectLogPage's body: rows First, First+1, ... of the sender's log in
+// era Era, in id order. Each element of Rows is one LogRow's JSON, kept raw so that
+// Core sets a row it cannot decode aside with the bytes it received and applies the
+// rest; Core keys each row by its place in the page. Gone is how many rows just below
+// First the sender no longer holds: Core takes the page where its applied row plus one
+// is one of them or First, and sets them aside as one lost range. Acts, absent on a page
+// with no act's row, is the list of the acts that wait, read after the page's rows: no
+// act of the page should run before Core has it. An older Core ignores Gone and Acts,
+// and refuses a page whose First is above its applied row plus one.
 type LogPage struct {
 	Era   int64             `json:"era"`
 	First int64             `json:"first"`
+	Gone  int64             `json:"gone,omitempty"`
 	Rows  []json.RawMessage `json:"rows"`
 	Acts  *LogActs          `json:"acts,omitempty"`
 }

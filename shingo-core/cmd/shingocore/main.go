@@ -392,10 +392,11 @@ func main() {
 	}
 
 	// ── Messaging (Kafka) ───────────────────────────────────────────────
-	// The freeze alarm, alarm only: the inbound consumer, the scan lock and
-	// the after-emit queue mark their turns; a turn past liveness.Limit logs
-	// the goroutine dump and shows on the Core Health strip, as does a
-	// stopped or long-running scan (Engine.WatchScanWorker).
+	// The freeze alarm, alarm only: the inbound consumer, the scan lock and the
+	// after-emit queue mark their turns; a turn past liveness.Limit logs the
+	// goroutine dump and shows on the Core Health strip, as does a stopped or long
+	// scan (Engine.WatchScanWorker) or a long press (acts.Runner.Watch).
+	// PIN: TestFreezeWatch_RunsOnceEverythingIsOnIt
 	watch := liveness.New(log.Printf)
 	watchStop := make(chan struct{})
 	defer close(watchStop)
@@ -428,6 +429,7 @@ func main() {
 		DebugLog:   dbg.Func("engine"),
 	})
 
+	msgClient.ExpectBacklog() // before anything can send a robot
 	eng.Start()
 	// The consumer closes before the engine stops: Close waits for the
 	// message in hand, so it finishes with the engine and database up and
@@ -445,7 +447,6 @@ func main() {
 	eng.StartScanProbe(watch.Loop("the scan lock"))
 	eng.WatchAfterQueue(watch.Loop("the after-emit queue"))
 	eng.WatchScanWorker(watch)
-	go watch.Run(watchStop)
 	if cfg.Sim.Enabled {
 		simWatch(eng) // sim_watch_*.go (sim build) / sim_disabled.go (!sim build)
 	}
@@ -570,12 +571,16 @@ func main() {
 
 	// The acts of the stations' logs (protocol/acts.go): a press that came as a
 	// row of its station's log is run off the message reader, at its row, and
-	// answered on the outbox. While Core reads what waited for it, none runs.
+	// answered on the outbox. While Core reads what waited for it, none runs; then
+	// each that waited is tried, before the robots go (messaging/backlog.go).
 	actRunner := acts.NewRunner(db, coreHandler.ReplyAct, coreDataService.NodeBinsRows)
 	actRunner.Register(doors.ActDoors())
-	actRunner.HoldWhile(msgClient.CatchingUp)
+	actRunner.HoldWhile(msgClient.Reading)
+	msgClient.PressesFirst(actRunner.CaughtUp)
+	msgClient.Watch(watch)
+	actRunner.Watch(watch)
+	go watch.Run(watchStop) // everything it watches is on it
 	coreDataService.SetActs(actRunner)
-	eng.SetActsCaughtUpFunc(actRunner.CaughtUp)
 	// Deferred here, it runs while the engine and the database are up; a list
 	// the consumer still reads after it is kept, and starts nothing.
 	// PIN: TestShutdown_TheConsumerClosesBeforeTheEngineStops

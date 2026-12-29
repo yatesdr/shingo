@@ -151,7 +151,7 @@ func (e *Engine) SendBack(nodeID int64, seen ordermgr.SeenBin) (*SendBackResult,
 	if err != nil {
 		return nil, fmt.Errorf("send back %s: %w", f.Paired, err)
 	}
-	e.buttonSent(claim.CoreNodeName)
+	e.asks.forgetRefused(claim.CoreNodeName)
 	// The pull: an empty of the press's part from its inbound source, wanted
 	// at exactly tops & bottoms, auto-confirmed (the outside has no tile and
 	// no operator receives it).

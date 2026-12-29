@@ -2,6 +2,8 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -160,10 +162,13 @@ func TestProductionCounter_WhatThePollReads(t *testing.T) {
 }
 
 // TestCatalog_KeepsADisabledCounter: a process whose counter is switched off is
-// still a cell Core shows, under its running style; one that names no tag, or is deleted, is not.
+// still a cell Core shows, under its running style, and so is one that runs no
+// style, under none; one that names no tag, or is deleted, is not.
 func TestCatalog_KeepsADisabledCounter(t *testing.T) {
 	t.Parallel()
 	db := coverageDB(t)
+	never, _ := seedProcessStyle(t, db, "NEVER RAN", "RUN")
+	testutil.MustNoErr(t, db.SetProcessCounter(never, "plc", "TAG_N", true, "", false), "counter of the one that never ran")
 	pid, style := seedProcessStyle(t, db, "CELL", "RUN")
 	testutil.MustNoErr(t, db.SetProcessCounter(pid, "plc", "TAG_A", false, "", false), "counter off")
 	testutil.MustNoErr(t, db.SetActiveStyle(pid, &style), "run it")
@@ -174,7 +179,13 @@ func TestCatalog_KeepsADisabledCounter(t *testing.T) {
 
 	made, err := db.ListProductionCounters()
 	testutil.MustNoErr(t, err, "catalog")
-	if len(made) != 1 || made[0].ProcessID != pid || made[0].TagName != "TAG_A" || made[0].StyleID != style {
-		t.Errorf("catalog = %+v, want only process %d's switched-off counter, under style %d", made, pid, style)
+	var got []string
+	for _, c := range made {
+		got = append(got, fmt.Sprintf("process %d %s style %d", c.ProcessID, c.TagName, c.StyleID))
+	}
+	want := []string{fmt.Sprintf("process %d TAG_N style 0", never), fmt.Sprintf("process %d TAG_A style %d", pid, style)}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("catalog = %q, want %q", got, want)
 	}
 }

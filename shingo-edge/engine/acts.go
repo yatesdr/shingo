@@ -26,6 +26,8 @@ import (
 // acts.go: a press that is a row of the station's log (protocol.LogAct), where
 // Core takes its kind. It is a press as any other (press.go), held under its own
 // uuid, and waits until the log holds Core's answer to it (stationlog.KindAnswer).
+// Which presses go here and which as an order: WHICH ROAD A PRESS TAKES, at the head
+// of order_buttons.go.
 
 // asAct reports whether p goes to Core as a row of the station's log: Core takes its
 // kind so, p names what it was pressed on, the log has a shipper and the book was
@@ -152,20 +154,20 @@ func answerAct(e *Engine, held *pendingAsk, a *protocol.EdgeAnswer) bool {
 	}
 	landed, say, err := false, func() {}, l.unread
 	if err == nil {
-		e.countMu.Lock()
-		err = e.inWord("", func() (err error) {
-			if l.seat != nil {
-				landed, say, err = landCount(e, l.seat)
-			}
-			if err == nil && landed && l.part != nil {
-				err = e.recordLinesideCarrierIn(e.countDB(), l.seat.node.ID, domain.KnownCarrier(domain.LinesidePayloadCode(*l.part)), domain.CarrierFromOperator)
-			}
-			if err == nil {
-				_, err = stationlog.Append(e.countDB(), stationlog.KindAnswer, row)
-			}
-			return err
+		underCount(e, func() {
+			err = e.inWord("", func() (err error) {
+				if l.seat != nil {
+					landed, say, err = landCount(e, l.seat)
+				}
+				if err == nil && landed && l.part != nil {
+					err = e.recordLinesideCarrierIn(e.countDB(), l.seat.node.ID, domain.KnownCarrier(domain.LinesidePayloadCode(*l.part)), domain.CarrierFromOperator)
+				}
+				if err == nil {
+					_, err = stationlog.Append(e.countDB(), stationlog.KindAnswer, row)
+				}
+				return err
+			})
 		})
-		e.countMu.Unlock()
 	}
 	if err != nil {
 		log.Printf("%s at %s: Core's answer (%d) could not be saved: %v; it waits on, and Core sends it again", p.what(), p.shownAt(), a.Status, err)
@@ -203,12 +205,21 @@ func answerUntaken(e *Engine, ack *protocol.EdgeHeartbeatAck) {
 	}
 }
 
-// nameBin gives p the name of the bin it was made on, for what the tile says of it
-// once the bin has left: its label where the station has its row, else its number.
-// PIN: TestActs_TheTileSaysWhatBecameOfEach
+// nameBin gives p what the screens say of its bin while Core says nothing: its name, for
+// once it has left (its label where the station has its row, else its number), and the pack
+// of the part a LOAD puts in it, one statement (asPressed).
+// PIN: TestActs_TheTileSaysWhatBecameOfEach, TestActs_AWaitingLoadIsDrawnLoaded
 func nameBin(e *Engine, p *press) {
 	if p.act.Bin == 0 {
 		return
+	}
+	if p.kind == protocol.AskBinLoad {
+		switch part, err := e.db.GetPayloadCatalogByCode(p.PayloadCode); {
+		case err == nil:
+			p.pack = part.UOPCapacity
+		case !errors.Is(err, sql.ErrNoRows):
+			log.Printf("acts: %s at %s: read the pack of %s: %v; its bin is drawn with none", p.what(), p.shownAt(), p.PayloadCode, err)
+		}
 	}
 	p.bin = strconv.FormatInt(p.act.Bin, 10)
 	if row, ok := e.copies.BinsRow(p.NodeName); ok && row.BinID == p.act.Bin && row.BinLabel != "" {
@@ -242,36 +253,49 @@ func (p *press) sameAs(q *press) bool {
 
 // adoptActs holds the acts of the station's log in the ask book again, as they
 // stood: each that has no answer waits, and Core's refusal is said until a press
-// there made after it. One whose number the seat has (actLanded) has lost its answer
-// alone, which is written now. One read, and two more for each act that waits.
-// Boot runs it before the station takes Core's messages.
-// PIN: TestActs_AreReadBackAtBoot
-func adoptActs(e *Engine) {
+// there made after it. One whose number the seat already has waits too: Core, told that
+// it does, sends its answer again (shingocore/acts, Runner.Take). A row that does not
+// read whole hides no other, and is held as far as it reads (pressOfAct). One read, and
+// one more for each act that waits, and for each LOAD. Boot runs it before the station
+// takes Core's messages, and each ack where that read failed (OnCoreAck), until one is
+// done. The count lock is held over what is read of a seat, so no count falls between.
+// True once it has read any that the screens then say.
+// PIN: TestActs_AreReadBackAtBoot, TestActs_ARowThatDoesNotReadHidesNoOther
+// PIN: TestActs_AnAnswerLostWithTheStationIsCoresAgain, TestActs_AReadThatFailedAtTheStartIsDoneAtAnAck
+func adoptActs(e *Engine) bool {
+	e.asks.mu.Lock()
+	read := e.asks.read
+	e.asks.mu.Unlock()
+	if read {
+		return false
+	}
 	acts, err := stationlog.ReadActs(e.db.DB)
-	held := make([]*press, 0, len(acts))
-	for i := 0; i < len(acts) && err == nil; i++ {
-		var p *press
-		if p, err = pressOfAct(&acts[i]); err == nil {
-			held = append(held, p)
+	if err != nil {
+		log.Printf("acts: %v; the station holds none, and tells Core of none, until an ack of Core's on which it can read them", err)
+		return false
+	}
+	type pressed struct {
+		p      *press
+		answer *stationlog.Answer
+	}
+	held := make([]pressed, 0, len(acts))
+	for i := range acts {
+		p, err := pressOfAct(&acts[i])
+		if err != nil {
+			log.Printf("acts: row %d/%d of the log does not read whole: %v", acts[i].Ref.Era, acts[i].Ref.ID, err)
+		}
+		if p != nil {
+			held = append(held, pressed{p, acts[i].Answer})
 		}
 	}
-	if err != nil {
-		log.Printf("acts: %v; the station holds none, and tells Core of none, until its next start", err)
-		return
-	}
-	for i, p := range held {
-		answer := acts[i].Answer
-		if answer != nil && slices.ContainsFunc(held[i+1:], func(q *press) bool {
-			return q.shownAt() == p.shownAt() && q.row.After(answer.Ref)
+	e.countMu.Lock()
+	defer e.countMu.Unlock()
+	for i, h := range held {
+		p, answer := h.p, h.answer
+		if answer != nil && slices.ContainsFunc(held[i+1:], func(q pressed) bool {
+			return q.p.shownAt() == p.shownAt() && q.p.row.After(answer.Ref)
 		}) {
 			continue
-		}
-		if answer == nil && actLanded(e, p) {
-			answer = &stationlog.Answer{Act: p.act.Act, Status: protocol.AnswerOK}
-			if _, err := stationlog.Append(e.db.DB, stationlog.KindAnswer, answer); err != nil {
-				log.Printf("acts: %s at %s is done, and its answer could not be saved: %v", p.what(), p.shownAt(), err)
-				answer = nil
-			}
 		}
 		if n, says := p.leaves(); answer == nil && says && p.nodeID != 0 {
 			if _, p.counted, err = stationlog.SeatPartsAfter(e.db.DB, p.nodeID, p.BinID, p.row, n); err != nil {
@@ -283,36 +307,62 @@ func adoptActs(e *Engine) {
 		e.asks.adoptAct(p, answer)
 	}
 	e.asks.mu.Lock()
-	e.asks.read = true
-	e.asks.mu.Unlock()
+	defer e.asks.mu.Unlock()
+	e.asks.read, e.asks.passed = true, nil
+	return len(e.asks.presses) > 0
 }
 
-// pressOfAct reads an act of the log as the press it is.
+// pressOfAct reads an act of the log as the press it is, and says what of it did not
+// read. One without its time is that press with none (the zero time). One whose request
+// did not read, or is not of the row's node and bin, is held by its uuid, kind and place
+// alone: Core, told that it waits, answers it, and the answer is written and sets no
+// seat, for the press is at none. nil for a row with no uuid or no kind, which Core could
+// not answer.
+// PIN: TestActs_AnAnswerToAPressTheStationCannotReadIsWritten
 func pressOfAct(a *stationlog.Act) (*press, error) {
-	at, err := time.Parse(protocol.LogTimeLayout, a.At)
-	if err != nil {
-		return nil, fmt.Errorf("read when the act of row %d/%d was pressed: %w", a.Ref.Era, a.Ref.ID, err)
+	if a.Act == "" || a.Kind == "" {
+		return nil, errors.Join(errors.New("it names no press or no kind of one, and nothing is done with it"), a.Unread)
 	}
+	at, noTime := time.Parse(protocol.LogTimeLayout, a.At)
 	p, err := pressOf(a.Kind, a.Ask, at)
-	if err != nil {
-		return nil, fmt.Errorf("row %d/%d: %w", a.Ref.Era, a.Ref.ID, err)
+	if err == nil && (p.NodeName != a.Node || p.BinID != a.Bin) {
+		err = fmt.Errorf("its request is for bin %d at %q, and the row for bin %d at %q", p.BinID, p.NodeName, a.Bin, a.Node)
 	}
-	p.act, p.nodeID = &a.LogAct, a.LogAct.Seat
-	if a.After != nil {
+	if err = errors.Join(a.Unread, err); err != nil {
+		p = placeOfAct(a, at)
+	} else if p.nodeID = a.Seat; a.After != nil {
 		p.seen = a.After.Count
 	}
+	p.act, p.row = &a.LogAct, a.Ref
 	p.corrected = true // for all that memory holds
-	p.row = a.Ref
-	return p, nil
+	return p, errors.Join(err, noTime)
 }
 
-// adoptAct holds p with what it was answered, nil while it waits.
+// placeOfAct is the press of a's kind, at the node and on the bin its row names, with
+// nothing more of what was pressed.
+func placeOfAct(a *stationlog.Act, at time.Time) *press {
+	p := &press{kind: a.Kind, at: at, NodeName: a.Node, BinID: a.Bin, place: cmp.Or(a.Node, binPlace(a.Bin))}
+	switch a.Kind {
+	case protocol.AskBinCount:
+		p.count = &protocol.BinCountRequest{}
+	case protocol.AskLoaderRetrieve:
+		p.req = &protocol.LoaderRetrieveRequest{MemberNode: a.Node}
+		p.place = requestPlace(p.req)
+	}
+	return p
+}
+
+// adoptAct holds p with what it was answered, nil while it waits. A refusal at a place
+// that something has ended since the start (askBook.passed) is not said again.
 func (b *askBook) adoptAct(p *press, answer *stationlog.Answer) {
 	if answer != nil && answer.Sentence == "" {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if answer != nil && b.passed[p.shownAt()] {
+		return
+	}
 	held := &pendingAsk{kind: p.kind, press: p}
 	if answer == nil {
 		if b.pending == nil {
@@ -466,9 +516,9 @@ func pressedCount(e *Engine, ex processes.DBTX, node *processes.Node, rt *proces
 
 // emptied is row as a CLEAR of its bin that waits in the log leaves it: the person
 // has taken the parts out, and Core has not heard. row as it is where no CLEAR
-// waits there, or a LOAD waits behind it.
+// waits there, or a LOAD waits behind it: load, nil for none.
 // PIN: TestActs_ALoadBehindAClearIsSent
-func (b *askBook) emptied(row protocol.NodeBinsRow) protocol.NodeBinsRow {
+func (b *askBook) emptied(row protocol.NodeBinsRow) (_ protocol.NodeBinsRow, load *press) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, held := range slices.Backward(b.presses[row.Node]) {
@@ -478,14 +528,45 @@ func (b *askBook) emptied(row protocol.NodeBinsRow) protocol.NodeBinsRow {
 		}
 		switch p.kind {
 		case protocol.AskBinLoad:
-			return row
+			return row, p
 		case protocol.AskBinClear:
-			row.PayloadCode, row.Manifest, row.ManifestConfirmed = "", nil, false
-			row.Stocked, row.Partial, row.UOPCapacity, row.DisplayUOP = false, false, 0, nil
-			row.HeldSince, row.HeldFor, row.HeldUOP, row.LockedAt = "", "", 0, ""
-			return row
+			return nothingIn(row), nil
 		}
 	}
+	return row, nil
+}
+
+// asPressed is row as the presses of its bin that wait in the log leave it, for the
+// screens: emptied, or with the part of the LOAD that waits and the count it declares,
+// the part's pack where it declares none, as Core counts it. A bare cart has then a bin
+// on it, and its type and the manifest are Core's to say. loading is whether a LOAD
+// waits. Memory only.
+// PIN: TestActs_AWaitingLoadIsDrawnLoaded
+func (b *askBook) asPressed(row protocol.NodeBinsRow) (_ protocol.NodeBinsRow, loading bool) {
+	row, load := b.emptied(row)
+	if load == nil {
+		return row, false
+	}
+	row = nothingIn(row)
+	if row.Bare {
+		row.Bare, row.BinTypeCode = false, ""
+	}
+	row.PayloadCode, row.Stocked, row.UOPCapacity = load.PayloadCode, true, load.pack
+	count := load.pack
+	if load.UOPCount != nil {
+		count = int(*load.UOPCount)
+	}
+	if count > 0 {
+		row.DisplayUOP, row.Partial = &count, count < load.pack
+	}
+	return row, true
+}
+
+// nothingIn is row with no parts in its bin.
+func nothingIn(row protocol.NodeBinsRow) protocol.NodeBinsRow {
+	row.PayloadCode, row.Manifest, row.ManifestConfirmed = "", nil, false
+	row.Stocked, row.Partial, row.UOPCapacity, row.DisplayUOP = false, false, 0, nil
+	row.HeldSince, row.HeldFor, row.HeldUOP, row.LockedAt = "", "", 0, ""
 	return row
 }
 
@@ -522,24 +603,4 @@ func (b *askBook) Moved(era, from, to int64) {
 			p.row = stationlog.Ref{Era: to, ID: p.row.ID - from + 1}
 		}
 	}
-}
-
-// actLanded reports whether the seat p was pressed at took what p sets, by Core's
-// own announcement, before the station stopped: the number at p's row, of the load
-// p makes, or of a COUNT the number pressed. Another count can stand at that row:
-// one made at Core is as of the last row Core had.
-// PIN: TestActs_AreReadBackAtBoot
-func actLanded(e *Engine, p *press) bool {
-	if p.nodeID == 0 || p.act.Bin == 0 {
-		return false
-	}
-	count, load, ok, err := stationlog.StatedAt(e.db.DB, p.nodeID, p.act.Bin, p.row)
-	switch {
-	case err != nil:
-		log.Printf("acts: %s at %s: %v; it waits on", p.what(), p.shownAt(), err)
-		return false
-	case p.kind == protocol.AskBinCount:
-		return ok && count == p.count.ActualUOP
-	}
-	return ok && load > p.Epoch
 }

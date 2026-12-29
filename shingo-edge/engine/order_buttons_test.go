@@ -262,9 +262,9 @@ func TestOrderButton_BeforeCoresFirstAck(t *testing.T) {
 // When Core refuses the cart's move and a cart still stands outside, the tops &
 // bottoms are called off, since they have nowhere to go and would keep SEND BACK
 // off the screen; with the outside bare they still come. A move that Core issued
-// and then failed is not refused: the tile says nothing of it and the pull stands,
-// which is why Core issues and fails an order it could not plan (Core's
-// TestOrderMessage_ADropThatCannotBeReadFailsItsOrder).
+// and then failed is not refused: the tile says nothing of it and the pull stands.
+// Core refuses none for a drop it could not read: it issues the move, which waits
+// (Core's TestOrderMessage_ADropThatCannotBeReadWaits).
 func TestSendBack_RefusedTakesItsPullWithIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

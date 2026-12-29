@@ -43,6 +43,8 @@ var mainOnly = map[string]string{
 	"defer func() { done := stopStage(\"core handler stop\"": "coreHandler.Start's pair",
 	"subjectRouter, err := buildSubjectRouter(":              "NewCore's takes the cell's routes (harnessOnly)",
 	"actRunner.HoldWhile(msgClient.":                         "no Kafka client: nothing waits for a harness's Core",
+	"actRunner.Watch(watch)":                                 "no freeze watch: a harness's Core lives as long as its test",
+	"msgClient.PressesFirst(actRunner.":                      "no Kafka client: nothing waits for a harness's Core",
 	"defer func() { done := stopStage(\"acts stop\"":         "NewCore's stops it when the test ends (harnessOnly)",
 	"coreDataService.StartHeartbeatMaintenance(":             "a 24-hour loop: no test runs a day",
 	"ingestor.DebugLog =":                                    "no debug log",

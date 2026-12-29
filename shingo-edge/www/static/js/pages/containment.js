@@ -11,6 +11,7 @@ import { postAct, binSeen } from '/static/js/ask-act.js';
 // refuses one, the row the button stands on says so (the server's words), so a
 // toast says sent and never done.
 
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 async function verifyContainmentBin(el) {
     var node = el.dataset.node;
     var binID = parseInt(el.dataset.binId, 10);
@@ -33,6 +34,7 @@ async function verifyContainmentBin(el) {
     }
 }
 
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 async function recallContained(el) {
     var payload = el.dataset.payload;
     if (!payload) return;

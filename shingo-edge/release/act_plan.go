@@ -142,7 +142,8 @@ type Decision struct {
 	Point    StaticPoint
 	Logs     []Log
 	// DropIntent: the hold ends the leg's intent (a system-created hold at a
-	// live curtain); the next RELEASE press writes a new one.
+	// live curtain, a pull the release does not offer); the next RELEASE press
+	// writes a new one.
 	DropIntent bool
 }
 
@@ -154,10 +155,15 @@ const Out Verdict = 10
 // lift, a sibling's end, the 15 s floor), whatever the hold.
 const Hold Verdict = 11
 
+// Kept is a leg a person has released already, whose release has not gone
+// (Leg.Kept): the act leaves it its first answer and does nothing for it.
+const Kept Verdict = 12
+
 // HeldError is an operator act that released nothing and held at least one
-// leg: not a refusal (the press is remembered, the robot goes by itself), so
-// it is advisory, and its text is the hold's sentence for the toast. Sentences
-// has one for each leg held; the text says a reason two legs share once.
+// leg, or found it held by an earlier press (Kept): not a refusal (the press is
+// remembered, the robot goes by itself), so it is advisory, and its text is the
+// hold's sentence for the toast. Sentences has one for each leg held; the text
+// says a reason two legs share once.
 // PIN: TestHeldRelease_SaysOnceWhatHoldsBothRobots
 type HeldError struct {
 	Gate      string
@@ -184,7 +190,7 @@ func NewHeldError(gate string, sentences []string) error {
 }
 
 // Held returns the plan's HeldError when the act let nothing go and held a
-// leg, else nil.
+// leg or left one its earlier press, else nil.
 func (p ActPlan) Held() error {
 	if p.Refusal != nil {
 		return nil
@@ -194,7 +200,7 @@ func (p ActPlan) Held() error {
 		switch d.Verdict {
 		case Go:
 			return nil
-		case Hold:
+		case Hold, Kept:
 			if held == nil {
 				held = &HeldError{Gate: d.Gate}
 			}
@@ -236,7 +242,9 @@ func PurposeOrder() []Purpose { return append([]Purpose(nil), purposeOrder...) }
 //     it covers, and a sweep leaves out the press whose leg's cancel is sent;
 //  1. scope: a leg is covered when its current or next station wait carries
 //     the act's purpose (an act with no purpose takes the earliest decision
-//     its legs owe); a re-evaluation covers a leg at its intent's wait;
+//     its legs owe); a re-evaluation covers a leg at its intent's wait. G11: a
+//     covered leg a person has released already, whose release has not gone,
+//     is left as it is;
 //  2. the trunk's gates per covered leg (G4, G5, G1 releasable);
 //  3. G1: a leg not yet moving holds when another leg goes on the same act
 //     (remembered for the other robot of the same press), and is otherwise
@@ -268,8 +276,8 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 	decisions := make([]Decision, len(legs))
 	for i, l := range legs {
 		d := Decision{OrderID: l.Leg.OrderID, Index: i, Point: l.Point}
-		if a.Origin == OriginChangeoverSweep && cancelSentIn(legs, l.Press) {
-			decisions[i] = Decision{OrderID: d.OrderID, Index: i, Point: l.Point, Verdict: Out, Gate: G10}
+		if leaveAsItIs(a, purpose, explicit, legs, l, &d) {
+			decisions[i] = d
 			continue
 		}
 		if l.Leg.ReadErr == nil && l.Point.CoreHeld {
@@ -324,8 +332,7 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 			d.Verdict, d.Gate = Skip, G1
 		case Refuse:
 			if !operator {
-				d.Verdict, d.Gate = Hold, trunk.Gate
-				d.Sentence = trunk.Refusal.Error()
+				holdForTheTrunk(trunk, &d)
 				break
 			}
 			return ActPlan{Purpose: purpose, NeedLeg: -1, Refusal: trunk.Refusal, Gate: trunk.Gate, Logs: trunk.Logs}
@@ -342,6 +349,33 @@ func PlanAct(a Act, f ActFacts, legs []ActLeg) ActPlan {
 
 	plan.Decisions = commitOrder(f, decisions)
 	return plan
+}
+
+// leaveAsItIs decides in d, before the other gates, a leg this act does not
+// touch: in a sweep, one of a press whose cancel is sent (G10); in a person's
+// press, a covered one a person has released already, whose release has not gone
+// (G11).
+func leaveAsItIs(a Act, purpose Purpose, explicit bool, legs []ActLeg, l ActLeg, d *Decision) bool {
+	switch {
+	case a.Origin == OriginChangeoverSweep && cancelSentIn(legs, l.Press):
+		d.Verdict, d.Gate = Out, G10
+	case !a.Reevaluation && l.Leg.Kept != "" && l.Leg.ReadErr == nil && covered(a, purpose, explicit, l):
+		d.Verdict, d.Gate, d.Sentence = Kept, G11, l.Leg.Kept
+	default:
+		return false
+	}
+	return true
+}
+
+// holdForTheTrunk is a re-evaluation of a leg its own gates refuse: it holds and
+// says why. A pull its release does not offer (G9) is mended by no wait: the
+// press is dropped with it, and RELEASE is offered again.
+// PIN: TestRelease_AKeptPullTheReleaseNoLongerOffersIsRefused
+func holdForTheTrunk(trunk LegPlan, d *Decision) {
+	d.Verdict, d.Gate, d.Sentence = Hold, trunk.Gate, trunk.Refusal.Error()
+	if trunk.Gate == G9 {
+		d.DropIntent, d.Sentence = true, "RELEASE refused: "+ErrPullsNoParts.Error()
+	}
 }
 
 // endingGate is G10: a leg of the act is being ended. It answers the gate, the
@@ -370,9 +404,10 @@ func cancelSentIn(legs []ActLeg, press string) bool {
 }
 
 // holdForThePress is G1's remembering: a leg not yet moving, whose partner on
-// the same press goes on this act, holds, and a re-evaluation keeps holding it
-// while it is not releasable. A pair's leg at a wait Core releases is
-// remembered the same way, and stays out (G2) when nothing of its press goes.
+// the same press goes on this act or by an earlier press (Kept), holds, and a
+// re-evaluation keeps holding it while it is not releasable. A pair's leg at a
+// wait Core releases is remembered the same way, and stays out (G2) when nothing
+// of its press goes.
 // The held intent goes on the node's first re-plan once the leg is moving:
 // Core posts the blocks past the station wait to its order, so the robot goes
 // to its wait and drives in.
@@ -380,7 +415,7 @@ func cancelSentIn(legs []ActLeg, press string) bool {
 func holdForThePress(a Act, legs []ActLeg, decisions []Decision) {
 	pressGoes := map[string]bool{}
 	for i, d := range decisions {
-		if d.Verdict == Go && legs[i].Press != "" {
+		if (d.Verdict == Go || d.Verdict == Kept) && legs[i].Press != "" {
 			pressGoes[legs[i].Press] = true
 		}
 	}
@@ -447,17 +482,14 @@ func gatesOnThePoint(a Act, f ActFacts, legs []ActLeg, decisions []Decision) *Ac
 // one, and covers only those: a leg released past a wait and driving to a
 // later one is covered only by an act naming that wait's purpose, not by a
 // second press of the first. A re-evaluation covers a leg at its intent's wait
-// when that wait still carries the decision the intent was written for; an
-// intent or a wait with no purpose (written before purposes) is not compared.
+// (Intent.standsAt).
 // PIN: TestPlanGolden ("the intent's wait number now carries another decision")
 func covered(a Act, purpose Purpose, explicit bool, l ActLeg) bool {
 	if protocol.IsTerminal(l.Leg.Status) {
 		return false
 	}
 	if a.Reevaluation {
-		in := l.Leg.Intent
-		return in != nil && l.Point.Ordinal == in.StationWait &&
-			(in.Purpose == "" || l.Point.Purpose == "" || l.Point.Purpose == in.Purpose)
+		return l.Leg.Intent.standsAt(l.Point)
 	}
 	if l.Point.NoWaits {
 		// A plan with no station wait: the station's own doors cover it as they

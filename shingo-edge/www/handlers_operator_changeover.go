@@ -233,8 +233,8 @@ func (h *Handlers) apiReleaseChangeoverProcess(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		// Partial failure surfaces as an error with the failing nodes named —
 		// the engine joins them rather than reporting a success that left one
-		// cell's material where it was.
-		writeError(w, http.StatusBadRequest, err.Error())
+		// cell's material where it was. A press already made there is a notice.
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("release", processID)})

@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"os"
@@ -105,6 +106,27 @@ func TestQueueCause_NoFamilyLiteralsRemain(t *testing.T) {
 	}
 }
 
+// TestCauseForStorageDropoff_AFailedReadIsNoShortage: a settle that was refused
+// says which refusal it was, and a read that failed is none of them, though a
+// group's own refusal is what carries it.
+func TestCauseForStorageDropoff_AFailedReadIsNoShortage(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"a full group":              {SyntheticUnresolved{Err: errors.New("no available slot")}, "ngrp-resolve"},
+		"a group that did not read": {SyntheticUnresolved{Err: notRead("the group", driver.ErrBadConn)}, "capacity-check-failed"},
+		"a taken slot":              {fmt.Errorf("%w: occupied", ErrSlotContended), "slot-reserved"},
+		"a slot that did not read":  {errRead(driver.ErrBadConn), "capacity-check-failed"},
+		"no such node":              {fmt.Errorf("X: %w", ErrNoSuchDrop), "dest-node-unresolved"},
+	} {
+		if got := string(causeForStorageDropoff(tc.err)); got != tc.want {
+			t.Errorf("%s: cause = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 // TestCauseForGateRebind_DefersToTheCallee pins that the release-time re-bind
 // keeps the callee's cause rather than stamping CauseGateRebindUnavailable ("no
 // slot in this lane to rebind to") on any error: a contended slot clears when a
@@ -122,6 +144,7 @@ func TestCauseForGateRebind_DefersToTheCallee(t *testing.T) {
 	}{
 		{"a carrier is standing on the slot", fmt.Errorf("%w: occupied", ErrSlotContended), "slot-reserved"},
 		{"the database did not answer", errRead(errors.New("conn reset")), "read-failed"},
+		{"the database did not answer, under a group's refusal", fmt.Errorf("no slot: %w", notRead("the slots", driver.ErrBadConn)), "read-failed"},
 		{"no slot at all — the cause this was written for", errors.New("no reachable empty slot"), "gate-rebind-unavailable"},
 		{"no error is not a refusal", nil, "gate-rebind-unavailable"},
 	} {

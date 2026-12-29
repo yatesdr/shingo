@@ -152,6 +152,7 @@ func (s *StyleService) ListClaims(styleID int64) ([]processes.NodeClaim, error) 
 // destination. The containment screen groups its nodes from this: each
 // distinct containment destination is a section, each claim its outbound
 // release target.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *StyleService) ListContainmentClaims() ([]processes.NodeClaim, error) {
 	return s.db.ListAllContainmentClaims()
 }

@@ -65,7 +65,7 @@ func (m *Manager) ReleaseOrderWithDisposition(orderID int64, remainingUOP *int, 
 	if err != nil {
 		return fmt.Errorf("enqueue release: marshal envelope: %w", err)
 	}
-	if err := m.db.InTx(func(tx *sql.Tx) error {
+	if err := m.db.Transaction(func(tx *sql.Tx) error {
 		if _, err := store.EnqueueOutboxIn(tx, data, env.Type); err != nil {
 			return err
 		}
@@ -314,7 +314,7 @@ func (m *Manager) sendCancel(c *protocol.OrderCancel, row func(tx *sql.Tx, envID
 	if err != nil {
 		return fmt.Errorf("enqueue cancel message: marshal envelope: %w", err)
 	}
-	if err := m.db.InTx(func(tx *sql.Tx) error {
+	if err := m.db.Transaction(func(tx *sql.Tx) error {
 		if err := storemsg.TakeBackRequestIn(tx, c.OrderUUID); err != nil {
 			return fmt.Errorf("take back the request: %w", err)
 		}

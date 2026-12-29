@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/segmentio/kafka-go"
@@ -54,9 +53,6 @@ type Client struct {
 	// Turnover marks each handled message as one turn of the inbound consumer
 	// (the freeze alarm). Set before Subscribe; nil marks nothing.
 	Turnover *liveness.Loop
-	// CaughtUp runs once the last message that waited for a reader has been
-	// handled (backlog.go). Set before Subscribe; nil runs nothing.
-	CaughtUp func()
 
 	// PartitionKey is stamped on every outbound message as the Kafka record
 	// key. The Edge sets it to its station uid; Core sets none, an empty key,
@@ -95,11 +91,11 @@ type Client struct {
 	// (closeWaitLimit); a field so a test can wedge a handler without waiting
 	// that long. Set once, in NewClient.
 	closeWait time.Duration
-	// catchingUpUntil is until when robots wait for the backlog, in unix
-	// nanoseconds, 0 for no wait (CatchingUp); catchUpWait is catchUpLimit, a
-	// field so a test need not wait that long. Set once, in NewClient.
-	catchingUpUntil atomic.Int64
-	catchUpWait     time.Duration
+	// wait is Core's wait for what came while it was away (backlog.go).
+	wait catchUp
+	// openGroup opens a topic's reader in Core's group (newGroupReader); a field
+	// so a test can lose one reader and give the next. Set once, in NewClient.
+	openGroup func(topic string) kafkaReader
 }
 
 // closeWaitLimit is the longest Close waits for the message in hand. A safety
@@ -125,11 +121,12 @@ type kafkaState struct {
 type kafkaReader interface {
 	FetchMessage(ctx context.Context) (kafka.Message, error)
 	CommitMessages(ctx context.Context, msgs ...kafka.Message) error
+	Stats() kafka.ReaderStats // for its queue: what it has fetched ahead (backlog)
 	Close() error
 }
 
 func NewClient(cfg *config.MessagingConfig) *Client {
-	return &Client{
+	c := &Client{
 		cfg:      cfg,
 		handlers: make(map[string]MessageHandler),
 		stopChan: make(chan struct{}),
@@ -140,8 +137,12 @@ func NewClient(cfg *config.MessagingConfig) *Client {
 		ephemeralRetry:   ephemeralRetryEvery,
 		ephemeralClock:   clock.Real(),
 		closeWait:        closeWaitLimit,
-		catchUpWait:      catchUpLimit,
+		wait:             catchUp{look: make(chan struct{}, 1)},
 	}
+	c.openGroup = func(topic string) kafkaReader {
+		return newGroupReader(c.cfg.Kafka, topic, c.groupLog, c.groupErrorLog)
+	}
+	return c
 }
 
 func (c *Client) dbg(format string, args ...any) {
@@ -286,7 +287,7 @@ func (c *Client) Subscribe(topic string, handler MessageHandler) error {
 	if c.kafka == nil {
 		return fmt.Errorf("kafka not connected")
 	}
-	reader := newGroupReader(c.cfg.Kafka, topic, c.groupLog, c.groupErrorLog)
+	reader := c.openGroup(topic)
 	c.kafka.readers[topic] = reader
 	c.dbg("subscribe: topic=%s group=%s", topic, c.cfg.Kafka.GroupID)
 	go c.readLoop(topic, reader, handler)
@@ -324,14 +325,17 @@ var errLeftAtStop = errors.New("messaging: stopped while holding a message")
 // Hold does not return: the read loop leaves the message uncommitted for the
 // next reader, and Close is not kept waiting. It logs once when it holds and
 // once when it goes on; one that lasts raises the inbound consumer's frozen
-// alarm (Turnover).
+// alarm (Turnover). Robots wait from here until what came meanwhile is read, each
+// failed try a sign that the wait goes on (backlog.go).
 // PIN: TestHold_KeepsTheMessageUntilTheReadAnswers
+// PIN: TestCatchUp_NoRobotGoesBeforeTheCancelThatWaited
 // PIN: TestHold_AStopLeavesTheMessageForTheNextReader
 func (c *Client) Hold(what string, err error, try func() error) {
 	c.mu.RLock()
 	stop := c.stopChan
 	c.mu.RUnlock()
 
+	c.wait.hold()
 	start := time.Now()
 	log.Printf("messaging: holding the message in hand, and every one behind it: %s: %v", what, err)
 	bo := newReadBackoff()
@@ -344,6 +348,7 @@ func (c *Client) Hold(what string, err error, try func() error) {
 		case <-timer.C:
 		}
 		err = try()
+		c.wait.goesOn()
 	}
 	log.Printf("messaging: going on after %s: %s", time.Since(start).Round(time.Millisecond), what)
 }
@@ -367,7 +372,7 @@ func (c *Client) readLoop(topic string, reader kafkaReader, handler MessageHandl
 	c.mu.RLock()
 	stop := c.stopChan
 	c.mu.RUnlock()
-	waited := backlog{}
+	waited := &backlog{ends: map[int]int64{}}
 
 	for {
 		// Fetch, handle, then commit: the offset moves only after the handler has
@@ -398,12 +403,13 @@ func (c *Client) readLoop(topic string, reader kafkaReader, handler MessageHandl
 			// Recreate the reader
 			c.mu.Lock()
 			reader.Close()
-			reader = newGroupReader(c.cfg.Kafka, topic, c.groupLog, c.groupErrorLog)
+			reader = c.openGroup(topic)
 			if c.kafka != nil {
 				c.kafka.readers[topic] = reader
 			}
 			c.mu.Unlock()
-			waited = backlog{}
+			waited = &backlog{ends: map[int]int64{}}
+			c.wait.readerLost()
 
 			// No Reset here: a reset on the error path would retry a down
 			// broker at the base interval forever. The backoff resets on a
@@ -425,7 +431,7 @@ func (c *Client) readLoop(topic string, reader kafkaReader, handler MessageHandl
 		// Reset backoff on successful read.
 		bo.Reset()
 		c.dbg("received: topic=%s size=%d", msg.Topic, len(msg.Value))
-		last := c.takeBacklog(waited, msg)
+		c.take(waited, msg)
 		left := false
 		func() {
 			defer func() {
@@ -441,9 +447,7 @@ func (c *Client) readLoop(topic string, reader kafkaReader, handler MessageHandl
 			c.inHand.RUnlock()
 			return // not handled, so not committed: the next reader is given it
 		}
-		if last {
-			c.caughtUp()
-		}
+		c.took(waited, msg, reader)
 		// Committed whether the handler returned or panicked: a message that
 		// panics every time must not wedge the partition. One whose gate did not
 		// read is held (Hold). A failed commit is not a loss: the message was

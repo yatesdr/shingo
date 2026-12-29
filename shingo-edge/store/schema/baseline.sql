@@ -1,4 +1,4 @@
--- The Edge's schema at v85: GENERATED, never edited by hand.
+-- The Edge's schema at v86: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.19.0's chain (v1..v59) on an empty file, runs this tree's
 -- migrations above it, and writes out sqlite_master. The only rows are schema_migrations'.
 -- Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -852,7 +852,7 @@ CREATE TABLE process_node_runtime_states (
     -- writeTellSeats). NULL until the first stamped cart word. Not
     -- placed_seq, which only a landing's bind writes.
     told_seq INTEGER
-);
+, closed_cart INTEGER);
 
 CREATE TABLE bin_returns (
     order_uuid   TEXT,
@@ -1070,4 +1070,4 @@ INSERT INTO schema_migrations (version) VALUES
     (51), (52), (53), (54), (55), (56), (57), (58), (59), (60),
     (61), (62), (63), (64), (65), (66), (67), (68), (69), (70),
     (71), (72), (73), (74), (75), (76), (77), (78), (79), (80),
-    (81), (82), (83), (84), (85);
+    (81), (82), (83), (84), (85), (86);

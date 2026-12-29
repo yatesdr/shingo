@@ -568,6 +568,17 @@ func TestScenario_StationLog_ACleanStopUpgradeCountsEveryStrokeOnce(t *testing.T
 	}
 }
 
+// edgeDownTo takes the Edge file at path, which nothing has open, down to store
+// migration version.
+func edgeDownTo(t *testing.T, path string, version int) {
+	t.Helper()
+	top, _, err := edgestore.CheckDatabase(path)
+	mustNil(t, err, "the Edge file's version")
+	for v := top; v > version; v-- {
+		mustNil(t, edgestore.MigrateDown(path, v), fmt.Sprintf("migrate down %d", v))
+	}
+}
+
 // v71Edge is an Edge file at store migration v71, the release before the
 // cutover, holding the old stream's bin scopes ({cart, epoch, net} each).
 func v71Edge(t *testing.T, scopes ...[3]int64) string {
@@ -575,12 +586,8 @@ func v71Edge(t *testing.T, scopes ...[3]int64) string {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	db, err := edgestore.Open(path)
 	mustNil(t, err, "a new Edge file")
-	var top int
-	mustNil(t, db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&top), "its version")
 	db.Close()
-	for v := top; v > 71; v-- {
-		mustNil(t, edgestore.MigrateDown(path, v), fmt.Sprintf("migrate down %d", v))
-	}
+	edgeDownTo(t, path, 71)
 	raw, err := sql.Open("sqlite", path)
 	mustNil(t, err, "open the v71 file")
 	defer raw.Close()
@@ -737,4 +744,180 @@ func TestScenario_StationLog_AFailedPageIsSentAgainOnTheFirstAnswerAfterIt(t *te
 			"the failed page and the one sent behind it", *refused)
 	}
 	r.assertCoreHoldsTheLog("after the passes and heartbeats", 0)
+}
+
+// gapCell is a line whose station has purged rows that Core then asks for: Core's
+// copy of the log went back, or away, and nothing else of Core did.
+type gapCell struct{ *actsCell }
+
+// coreLogTables is Core's copy of a station's log and what it has computed from it.
+var coreLogTables = []string{"station_log", "station_log_applied", "station_log_eras", "station_log_exceptions",
+	"station_log_verdicts", "station_acts"}
+
+func (g *gapCell) coreExec(what, q string) {
+	g.t.Helper()
+	_, err := g.core.eng.DB().Exec(q)
+	mustNil(g.t, err, what)
+}
+
+// copied keeps a copy of Core's log, for goesBack.
+func (g *gapCell) copied() {
+	g.t.Helper()
+	for _, tb := range coreLogTables {
+		g.coreExec("copy "+tb, fmt.Sprintf(`CREATE TABLE copy_%s AS SELECT * FROM %s`, tb, tb))
+	}
+}
+
+// goesBack puts Core's log back to the copy; emptied leaves Core with none.
+func (g *gapCell) goesBack() {
+	g.t.Helper()
+	g.emptied()
+	for _, tb := range coreLogTables {
+		g.coreExec("put back "+tb, fmt.Sprintf(`INSERT INTO %s SELECT * FROM copy_%s`, tb, tb))
+	}
+}
+
+func (g *gapCell) emptied() {
+	g.t.Helper()
+	for _, tb := range coreLogTables {
+		g.coreExec("empty "+tb, `DELETE FROM `+tb)
+	}
+}
+
+// links writes n rows of the station's log that count nothing.
+func (g *gapCell) links(n int) {
+	g.t.Helper()
+	for range n {
+		g.cutRow(stationlog.KindCoreHeard, time.Now())
+	}
+}
+
+// purges has the station purge what Core holds, as if every row were older than
+// it keeps them, and returns the ids it still holds.
+func (g *gapCell) purges() (held []int64) {
+	g.t.Helper()
+	g.pcBeat()
+	_, err := g.ship.Purge(time.Now().Add(logship.Keep + time.Hour))
+	mustNil(g.t, err, "the purge")
+	rows, err := g.edge.DB.Query(`SELECT id FROM station_log ORDER BY era, id`)
+	mustNil(g.t, err, "the rows held")
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		mustNil(g.t, rows.Scan(&id), "a row held")
+		held = append(held, id)
+	}
+	mustNil(g.t, rows.Err(), "the rows held")
+	return held
+}
+
+// neverAnswered is a count of 33 that Core did and whose answer was lost.
+func (g *gapCell) neverAnswered() {
+	g.t.Helper()
+	g.countAtTheLine(33)
+	g.links(1)
+	g.rowsArrive()
+	g.coreDoesIt()
+	holdBack(g.t, g.core.eng.DB().DB)
+}
+
+// everyRowIsHeldOrLost holds that Core has each row of each era through the row it
+// says it applied, or has set it aside as one that never came, in runs of rows.
+func (g *gapCell) everyRowIsHeldOrLost(runs int) {
+	g.t.Helper()
+	var through, held, lost, n int
+	mustNil(g.t, g.core.eng.DB().QueryRow(`SELECT (SELECT sum(applied_id) FROM station_log_applied) +
+			(SELECT COALESCE(sum(applied_id), 0) FROM station_log_eras), (SELECT count(*) FROM station_log WHERE era > 0),
+			(SELECT COALESCE(sum(rows), 0) FROM station_log_exceptions), (SELECT count(*) FROM station_log_exceptions)`).
+		Scan(&through, &held, &lost, &n), "Core's rows")
+	if held+lost != through || n != runs {
+		g.t.Errorf("Core says it has %d rows: it holds %d and names %d as lost in %d runs, want every one held or lost, in %d runs",
+			through, held, lost, n, runs)
+	}
+}
+
+// TestScenario_StationLog_RowsTheStationNoLongerHoldsDoNotStopIt: Core asks for
+// rows its station has purged, since Core's copy of the log is older than what the
+// station keeps, or is new. The station's log goes on reaching Core: a LOAD pressed
+// meanwhile is done and answered, and the strokes after it come off the bin on both
+// sides. The rows below the ones held can have more than one hole, where the purge
+// keeps a press that waits, and can be of an era Core has left.
+// cost: 5 leaves, each its own Core, Edge and databases: the rows are one side's and the bin's count the other's.
+func TestScenario_StationLog_RowsTheStationNoLongerHoldsDoNotStopIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		holes int
+		lose  func(g *gapCell)
+	}{
+		{"Core put back from an old copy", 1, func(g *gapCell) {
+			g.copied()
+			g.links(134)
+			g.purges()
+			g.goesBack()
+		}},
+		{"a new Core, and nothing kept", 1, func(g *gapCell) {
+			g.links(20)
+			if held := g.purges(); len(held) != 1 {
+				g.t.Fatalf("fixture: the station holds rows %v, want its newest alone", held)
+			}
+			g.emptied()
+		}},
+		{"a new Core, and a press never answered", 2, func(g *gapCell) {
+			g.neverAnswered()
+			g.links(20)
+			if held := g.purges(); len(held) != 2 {
+				g.t.Fatalf("fixture: the station holds rows %v, want the press and its newest", held)
+			}
+			g.emptied()
+		}},
+		{"a new Core, and more than one hole", 3, func(g *gapCell) {
+			g.neverAnswered()
+			g.links(20)
+			_, err := g.edge.DB.Exec(`DELETE FROM station_log WHERE id < (SELECT MAX(id) FROM station_log WHERE kind = 'act')`)
+			mustNil(g.t, err, "purge below the press")
+			_, err = g.edge.DB.Exec(`DELETE FROM station_log WHERE id IN
+				((SELECT MAX(id) FROM station_log) - 3, (SELECT MAX(id) FROM station_log) - 9)`)
+			mustNil(g.t, err, "purge between")
+			g.emptied()
+		}},
+		{"an era Core has left", 1, func(g *gapCell) {
+			g.copied()
+			g.links(20)
+			g.pcBeat()
+			// Core closes the era as it does when the station's file went back.
+			g.coreExec("the file went back", `UPDATE station_log_applied SET applied_id = applied_id + 100`)
+			g.links(2)
+			g.pcBeat()
+			g.links(3)
+			g.pcBeat()
+			var top int64
+			mustNil(g.t, g.edge.DB.QueryRow(`SELECT MAX(id) FROM station_log WHERE era = 1 AND (SELECT MAX(era) FROM station_log) = 2`).
+				Scan(&top), "the older era's rows")
+			_, err := g.edge.DB.Exec(`DELETE FROM station_log WHERE era = 1 AND id < ?`, top-4)
+			mustNil(g.t, err, "purge the older era's first rows")
+			g.goesBack()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			g := &gapCell{newActsCell(t)}
+			g.partial()
+			tc.lose(g)
+			g.giveUp("the LOAD of 60", func() error { return g.load(60) }, nil)
+			g.strokes(5)
+			for range 3 { // a hole a heartbeat, and one for the answer
+				g.pcBeat()
+			}
+			g.wantDone("Core back", 55, "60 less the 5 drawn since the LOAD")
+			g.strokes(1)
+			g.settle()
+			g.wantDone("the next stroke", 54, "the log goes on")
+			g.pcBeat()
+			if st := g.ship.Status(); st.State != logship.StateShipping || st.Behind != 0 {
+				t.Errorf("the station's log is %+v, want it shipping and nothing behind", st)
+			}
+			g.everyRowIsHeldOrLost(tc.holes)
+		})
+	}
 }

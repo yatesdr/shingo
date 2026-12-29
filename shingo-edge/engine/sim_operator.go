@@ -702,14 +702,14 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 		return
 	}
 	// WHAT THE SCREEN OFFERS: a leg's RELEASE while it stands staged with no
-	// release out for its wait (isStationReleasable in operator-modal.js). A
-	// staged sibling is pressed on its own trigger. With release_once, a leg
-	// pressed at this wait already is not pressed again.
+	// release pressed for its wait, sent or held (isStationReleasable in
+	// operator-modal.js). A staged sibling is pressed on its own trigger. With
+	// release_once, a leg pressed at this wait already is not pressed again.
 	// PIN: TestSimOperator_PressesOnlyALegTheScreenOffers, TestSimOperator_ReleaseOncePressesARolledBackReleaseOnce
 	if o, err := op.e.db.GetOrder(orderID); err == nil {
-		if o.Status != protocol.StatusStaged || o.ReleaseSent {
-			op.e.debugFn("[sim] operator leaves order %d: the screen offers no RELEASE for it (%s, release sent %v)",
-				orderID, o.Status, o.ReleaseSent)
+		if o.Status != protocol.StatusStaged || o.ReleaseSent || o.ReleaseWaits {
+			op.e.debugFn("[sim] operator leaves order %d: the screen offers no RELEASE for it (%s, release sent %v, held %v)",
+				orderID, o.Status, o.ReleaseSent, o.ReleaseWaits)
 			return
 		}
 		if op.pressedAtThisWait(o) {
@@ -966,7 +966,7 @@ func (op *simOperator) releaseAsPair(orderID int64) {
 		// is a run nobody can tell a wedge from.
 		var held *release.HeldError
 		if errors.As(err, &held) {
-			op.e.logFn("[sim] operator pair-release node %d HELD: %v — will retry", nodeID, err)
+			op.e.logFn("[sim] operator pair-release node %d HELD: %v — it goes by itself", nodeID, err)
 			return
 		}
 		op.e.debugFn("[sim] operator pair-release node %d rejected: %v", nodeID, err)

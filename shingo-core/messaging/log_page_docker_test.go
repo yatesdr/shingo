@@ -21,6 +21,7 @@ import (
 	"shingocore/internal/testdb"
 	"shingocore/service"
 	"shingocore/store"
+	"shingocore/store/stationlog"
 )
 
 // heldRows is the "station|era|id" of every row Core holds, in key order.
@@ -509,7 +510,7 @@ func TestHandleLogPage_AStoredTickPulsesTheCells(t *testing.T) {
 // the old stream only while Core has never held a live era for it (D15). An
 // Edge Core holds era 1 for sends a heartbeat with no log while it boots
 // (edge_registry.log_era goes NULL): the station stays on the log
-// (store.OnOldStream, the predicate every old-stream branch reads).
+// (stationlog.HeldEras).
 func TestLogHeartbeat_ABootBeatWithNoLogLeavesTheStationOnTheLog(t *testing.T) {
 	t.Parallel()
 	r := newDivergenceRig(t, "BOOTBEAT")
@@ -525,9 +526,9 @@ func TestLogHeartbeat_ABootBeatWithNoLogLeavesTheStationOnTheLog(t *testing.T) {
 	if got := s.beat(`{}`); got != "null" || !strings.HasPrefix(s.registry(), "-|") {
 		t.Fatalf("the boot beat: answer %s, registry %s; want none and no log era (an input this pin needs)", got, s.registry())
 	}
-	old, err := store.OnOldStream(r.db, r.station)
-	testutil.MustNoErr(t, err, "the station's stream")
-	if old {
+	held, err := stationlog.HeldEras(r.db.DB)
+	testutil.MustNoErr(t, err, "the stations on the log")
+	if _, on := held[r.station]; !on {
 		t.Error("the boot beat put the station back on the old stream; Core held era 1 for it")
 	}
 }
@@ -845,9 +846,13 @@ func TestActs_AHeartbeatNamesTheKindsAndTakesTheList(t *testing.T) {
 	}
 }
 
-// TestActs_ADoorThatHangsHoldsNoCount: the door of one station's press hangs.
-// Its next page is taken all the same, and so is another station's: the draw on
-// each is counted on its cart.
+// TestActs_ADoorThatHangsHoldsNoCount: the door of one station's press takes its
+// station's applied row, as a door that declares a count does, and hangs with its
+// transaction open. Another station's draw is counted at once. Its own station's
+// pages fail for no longer than the session's idle limit and one wait for a lock:
+// the draw is counted then, and the next ack says how far Core has the log. The
+// door finds its transaction gone, and its try is given back.
+// cost: 13 s of the real limits: a door that hangs is ended by Postgres alone.
 func TestActs_ADoorThatHangsHoldsNoCount(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -855,31 +860,56 @@ func TestActs_ADoorThatHangsHoldsNoCount(t *testing.T) {
 	a, b := newLogStation(t, db, "stn-hangs"), newLogStation(t, db, "stn-other")
 	runner := acts.NewRunner(db, NewCoreHandler(db, nil, "core", "shingo.dispatch", nil).ReplyAct, nil)
 	in, out := make(chan struct{}), make(chan struct{})
-	runner.Register(map[string]acts.Door{protocol.AskBinLoad: func(acts.Act, acts.Close) asks.Result {
+	runner.Register(map[string]acts.Door{protocol.AskBinLoad: func(act acts.Act, done acts.Close) asks.Result {
+		tx, err := db.Begin()
+		if err != nil {
+			return asks.CouldNot("begin", err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`SELECT 1 FROM station_log_applied WHERE station_uid = $1 FOR SHARE`, act.Station); err != nil {
+			return asks.CouldNot("lock the station", err)
+		}
 		close(in)
 		<-out
-		return asks.Result{Status: protocol.AnswerRefused}
+		return asks.CouldNot("close the act", done(tx, acts.Outcome{}))
 	}})
 	t.Cleanup(runner.Stop)
-	t.Cleanup(func() { close(out) })
-	draws := func(s *logStation, seat string, first int64) (cart int64) {
-		cart, draw := countedSeat(t, db, bt, s.uid, seat)
-		s.svc.HandleLogPage(ticksEnv(s.uid), &protocol.LogPage{Era: 1, First: first, Rows: []json.RawMessage{
-			json.RawMessage(fmt.Sprintf(`{"id":%d,"kind":"cutover","body":{}}`, first)),
-			json.RawMessage(fmt.Sprintf(`{"id":%d,"kind":"draw","body":%s}`, first+1, draw))}})
-		return cart
-	}
 	for _, s := range []*logStation{a, b} {
 		s.svc.SetActs(runner)
 		s.beat(`{"log":{"era":1,"head":1}}`)
 	}
+	draws := func(s *logStation, seat string, first int64) (counted func() bool) {
+		cart, draw := countedSeat(t, db, bt, s.uid, seat)
+		return func() bool {
+			s.svc.HandleLogPage(ticksEnv(s.uid), &protocol.LogPage{Era: 1, First: first, Rows: []json.RawMessage{
+				json.RawMessage(fmt.Sprintf(`{"id":%d,"kind":"cutover","body":{}}`, first)),
+				json.RawMessage(fmt.Sprintf(`{"id":%d,"kind":"draw","body":%s}`, first+1, draw))}})
+			var left int
+			testutil.MustNoErr(t, db.QueryRow(`SELECT uop_remaining FROM bins WHERE id = $1`, cart).Scan(&left), "the cart")
+			return left == 39
+		}
+	}
+	its, other := draws(a, "HANG-SEAT", 3), draws(b, "OTHER-SEAT", 1)
 	a.svc.HandleLogPage(ticksEnv(a.uid), actPage(t, 1, 1, "a-1"))
 	<-in
-	for who, cart := range map[string]int64{"its own": draws(a, "HANG-SEAT", 3), "the other": draws(b, "OTHER-SEAT", 1)} {
-		var left int
-		testutil.MustNoErr(t, db.QueryRow(`SELECT uop_remaining FROM bins WHERE id = $1`, cart).Scan(&left), "the cart")
-		if left != 39 {
-			t.Errorf("while a door hangs, %s station's cart reads %d, want 39: its draw is not counted", who, left)
-		}
+	began := time.Now()
+	if !other() || time.Since(began) > 2*time.Second {
+		t.Errorf("another station's draw is not counted at once: %s", time.Since(began))
+	}
+	const limits = 13 * time.Second // the idle limit, and one wait for a lock
+	for !its() && time.Since(began) < 2*limits {
+	}
+	if took := time.Since(began); took > limits+5*time.Second {
+		t.Errorf("its own station's draw is counted %s after its door hung, want within %s", took, limits)
+	}
+	if ack := a.beat(`{"log":{"era":1,"head":4}}`); !strings.Contains(ack, `"applied":4`) {
+		t.Errorf("the next ack answers the log with %s, want it applied to row 4", ack)
+	}
+	close(out)
+	<-runner.Idle()
+	var act string
+	testutil.MustNoErr(t, db.QueryRow(`SELECT COALESCE(status::text, 'open') || ', given back ' || given_back FROM station_acts WHERE act = 'a-1'`).Scan(&act), "the act")
+	if act != "open, given back 1" {
+		t.Errorf("the press whose door hung is %s, want it open and its try given back", act)
 	}
 }

@@ -2223,8 +2223,8 @@ func MadeForAct(db *sql.DB, prefix, act string, most int) ([]*Order, error) {
 // or ended with its bin standing at a window where the station saw another or
 // none. The bin's last order is what brought it. One that came and has gone
 // again is not found, nor is another station's, which the asker is never told of,
-// nor one made for an act (ActOrderUUID): a station's acts run in the order they
-// were pressed, so that one too had been asked for before this. One statement.
+// nor one made for an act (ActOrderUUID): a person asked for that one beside
+// this, before it or after. One statement.
 func CarriersOrderedSince(db *sql.DB, windows []string, pull protocol.OrderType, payloadCode, station string, seen protocol.LoaderSeen) ([]string, error) {
 	at, bin := make([]string, 0, len(seen.Bins)), make([]int64, 0, len(seen.Bins))
 	for node, id := range seen.Bins {

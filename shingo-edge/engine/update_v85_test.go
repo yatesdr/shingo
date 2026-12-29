@@ -3,6 +3,8 @@ package engine
 import (
 	"database/sql"
 	"fmt"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"shingo/protocol"
@@ -13,6 +15,63 @@ import (
 	"shingoedge/store"
 	"shingoedge/store/stationlog"
 )
+
+// releaseBefore is the plants' release, the last one before v85: its Edge keeps
+// a process's counter in reporting_points and on the process.
+const releaseBefore = "v0.24.2"
+
+// asTheReleaseBeforeLeft makes, from a station's file of this build, that
+// station's file as releaseBefore keeps it: born on that release's own schema,
+// with every row but the counters', which are written as its doors write them. The
+// file of this build is only read down to that release's version for its rows.
+func asTheReleaseBeforeLeft(t *testing.T, path string) string {
+	t.Helper()
+	born, err := exec.Command("git", "show", releaseBefore+":shingo-edge/store/schema/baseline.sql").Output()
+	if err != nil {
+		t.Fatalf("read %s's schema: %v; a shallow clone lacks its tag: git fetch --tags --unshallow", releaseBefore, err)
+	}
+	_, head, err := store.CheckDatabase(path)
+	testutil.MustNoErr(t, err, "this build's version")
+	for v := head; v > 74; v-- {
+		testutil.MustNoErr(t, store.MigrateDown(path, v), fmt.Sprintf("down %d, for the rows", v))
+	}
+	old := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", "file:"+old)
+	testutil.MustNoErr(t, err, "the old file")
+	defer db.Close()
+	db.SetMaxOpenConns(1) // ATTACH is the connection's
+	exec := func(q string, args ...any) {
+		t.Helper()
+		_, err := db.Exec(q, args...)
+		testutil.MustNoErr(t, err, q)
+	}
+	exec(string(born))
+	exec(`PRAGMA foreign_keys = OFF`)
+	exec(`ATTACH ? AS rows_of`, path)
+	rows, err := db.Query(`SELECT m.name, group_concat(c.name) FROM sqlite_master m JOIN pragma_table_info(m.name) c
+		WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%'
+		  AND m.name NOT IN ('schema_migrations', 'reporting_points', 'line_counters') GROUP BY m.name`)
+	testutil.MustNoErr(t, err, "the release's tables")
+	copies := map[string]string{}
+	for rows.Next() {
+		var table, columns string
+		testutil.MustNoErr(t, rows.Scan(&table, &columns), "a table")
+		copies[table] = columns
+	}
+	testutil.MustNoErr(t, rows.Err(), "the release's tables")
+	rows.Close()
+	for table, columns := range copies {
+		exec(`DELETE FROM main.` + table)
+		exec(`INSERT INTO main.` + table + ` (` + columns + `) SELECT ` + columns + ` FROM rows_of.` + table)
+	}
+	exec(`DELETE FROM station_log WHERE kind = 'reading'`)
+	exec(`UPDATE processes SET counter_plc_name = 'plc', counter_tag_name = 'COUNTER', counter_enabled = 1`)
+	exec(`INSERT INTO reporting_points (id, plc_name, tag_name, style_id, last_count, last_poll_at, last_part_at, last_counted_era, last_counted_id)
+		SELECT 1, 'plc', 'COUNTER', active_style_id, 103, '2026-03-04 06:00:00', '2026-03-04 06:00:00', 1, 2 FROM processes`)
+	exec(`INSERT INTO line_counters (id, process_id, label, plc_name, tag_name, last_count, last_poll_at)
+		SELECT 1, id, 'load station', 'plc', 'STATION', 42, '2026-03-04 06:00:00' FROM processes`)
+	return old
+}
 
 // TestUpdate_TheStrokesOverV85CountOnce: a station's file as the release before
 // v85 left it, its production counter number 1 in the log and a station counter
@@ -50,17 +109,7 @@ func TestUpdate_TheStrokesOverV85CountOnce(t *testing.T) {
 		testutil.MustNoErr(t, err, "a station counter")
 	}, [2]float64{100, 40}, [2]float64{103, 42})
 
-	testutil.MustNoErr(t, store.MigrateDown(path, 85), "the file as the release before left it")
-	old, err := sql.Open("sqlite", "file:"+path)
-	testutil.MustNoErr(t, err, "open the old file")
-	for _, s := range []string{
-		`UPDATE line_counters SET id = 1`,
-		`DELETE FROM station_log WHERE kind = 'reading'`,
-	} {
-		_, err := old.Exec(s)
-		testutil.MustNoErr(t, err, s)
-	}
-	testutil.MustNoErr(t, old.Close(), "close it")
+	path = asTheReleaseBeforeLeft(t, path)
 
 	run(nil, [2]float64{108, 45}, [2]float64{109, 45})
 

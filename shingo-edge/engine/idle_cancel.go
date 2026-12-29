@@ -106,27 +106,6 @@ func (e *Engine) idleCancelLine(made *counters.LineCounter, now time.Time, idle 
 	}
 }
 
-// LinesStopped reports whether no line of the station is running, each by the idle
-// rule's reading of its counter (stoppedSince). The store's rebuild asks it before it
-// holds the one connection every tap and stroke needs (store.VacuumIfFragmented).
-// PIN: TestLinesStopped_TheStoreIsRebuiltOnlyWithNoLineRunning
-func (e *Engine) LinesStopped() (bool, error) {
-	lines, err := e.db.ListPolledLineCounters()
-	if err != nil {
-		return false, err
-	}
-	now, idle := e.reconcilerClock().Now(), e.cfg.IdleCancelAfter()
-	for i := range lines {
-		if lines[i].Point == 0 {
-			continue
-		}
-		if _, stopped := e.stationHealth.stoppedSince(&lines[i], now, idle); !stopped {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
 // idleOffWatch is when the rule looks for its own holds to end at a line:
 // pending while one may wait there for a part (from a start, and from each
 // send-back, until the line is seen running), and the last part it looked at.

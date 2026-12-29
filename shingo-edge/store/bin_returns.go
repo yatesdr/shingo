@@ -70,7 +70,7 @@ func (db *DB) UpsertBinReturn(r BinReturn) (bool, error) {
 		r.UpdatedAt = time.Now()
 	}
 	wrote := false
-	err := db.InTx(func(tx *sql.Tx) error {
+	err := db.Transaction(func(tx *sql.Tx) error {
 		var (
 			stored BinReturn
 			at     string

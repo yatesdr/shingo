@@ -81,11 +81,28 @@ func (w *wire) sent(t *testing.T) []string {
 	return out
 }
 
+// runs is every page published since the last call, as era/first+rows, with -gone
+// behind the first row where the page counts rows gone.
+func (w *wire) runs() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []string
+	for _, p := range w.pages {
+		gone := ""
+		if p.Gone != 0 {
+			gone = fmt.Sprintf("-%d", p.Gone)
+		}
+		out = append(out, fmt.Sprintf("%d/%d%s+%d", p.Era, p.First, gone, len(p.Rows)))
+	}
+	w.pages = nil
+	return strings.Join(out, " ")
+}
+
 // rows is the rows the log holds, as sent prints them, ids from..to of era.
 func rows(t *testing.T, db *store.DB, era, from, to int64) []string {
 	t.Helper()
 	var out []string
-	got, err := stationlog.RowsAfter(db.DB, era, from-1, int(to-from+1))
+	got, _, err := stationlog.RowsAfter(db.DB, era, from-1, int(to-from+1))
 	testutil.MustNoErr(t, err, "read the log")
 	for _, r := range got {
 		out = append(out, fmt.Sprintf("%d/%d:%s", era, r.ID, r.Kind))
@@ -365,65 +382,46 @@ func TestLogShip_AnUpgradedStationShipsItsOwnLogAlone(t *testing.T) {
 	}
 }
 
-// TestLogShip_AnEraCoreHoldsNoneOfStartsAgainAtTheOldestRowHeld pins the
-// Edge upgraded before its Core (STOPS CS4): under a Core that does not take
-// the log it purges by age, then the upgraded Core takes its era at row 0
-// and wants row 1, which is gone. The era starts again at the oldest row
-// held: those rows move into the next era as 1, 2, ..., the heartbeat names
-// it, Core takes it at row 0, and every row held goes once, none twice and
-// none below it. A Core holding rows of the era (applied above 0) still
-// reads as a gap (TestLogShip_ACoreThatDoesNotNameTheLogGetsNothingAndStatusSaysSo).
-func TestLogShip_AnEraCoreHoldsNoneOfStartsAgainAtTheOldestRowHeld(t *testing.T) {
+// TestLogShip_AStationThatPurgedUnderAnOlderCoreShipsWhatItHolds: under a Core
+// that does not take the log the station purged by age, keeping a press that
+// waits. A Core that takes the log then wants its first row, which is gone. Every
+// row held goes once under its own number, the page after each hole counting the
+// rows gone before it, and the era stays the one the station writes in.
+func TestLogShip_AStationThatPurgedUnderAnOlderCoreShipsWhatItHolds(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	w := &wire{}
 	old := stationlog.Stamp(time.Now().Add(-logship.Keep - time.Hour))
-	_, err := stationlog.Append(db.DB, protocol.LogKindStart, protocol.LogStartBody{Mark: "m1", At: old})
-	testutil.MustNoErr(t, err, "the first run's start")
-	for i := 0; i < 9; i++ {
-		_, err := stationlog.Append(db.DB, stationlog.KindCoreHeard, stationlog.Link{At: old})
-		testutil.MustNoErr(t, err, "an old row")
-	}
+	seedEras(t, db, old, 10)
+	_, err := db.Exec(`UPDATE station_log SET kind = ?, body = '{"act":"waits","seat":1}' WHERE id = 3`, stationlog.KindAct)
+	testutil.MustNoErr(t, err, "row 3 a press that waits")
 	s := newShipper(db, w)
 	ship(t, s)
 	s.Head()
 	s.TakeAnswer(nil) // the older Core
-	if n, err := s.Purge(time.Now()); err != nil || n != 9 {
-		t.Fatalf("purged %d (%v) under the older Core, want 9 (all but the head)", n, err)
+	if n, err := s.Purge(time.Now()); err != nil || n != 8 {
+		t.Fatalf("purged %d (%v) under the older Core, want 8 (all but the press and the head)", n, err)
 	}
 	appendN(t, db, 3, true) // the next run: its start at 11
 
 	again := newShipper(db, w) // the run that meets the upgraded Core
 	ship(t, again)
-	if h := again.Head(); h == nil || h.Era != 1 || h.Head != 13 {
-		t.Fatalf("the heartbeat named %+v, want era 1 head 13", h)
+	for _, step := range []struct {
+		applied int64
+		want    string
+	}{{0, "1/3-2+1"}, {3, "1/10-6+4"}, {13, ""}} {
+		beat(t, again)
+		again.TakeAnswer(answer(1, step.applied))
+		ship(t, again)
+		if got := w.runs(); got != step.want {
+			t.Errorf("Core at row %d: sent %q, want %q", step.applied, got, step.want)
+		}
 	}
-	again.TakeAnswer(answer(1, 0)) // Core takes era 1 at row 0: it wants row 1
-	ship(t, again)
-	if got := w.sent(t); len(got) != 0 {
-		t.Fatalf("sent %v into an era Core cannot apply", got)
+	if h := again.Head(); h == nil || h.Era != 1 || h.Head != 13 || len(h.Starts) != 1 || h.Starts[0].ID != 11 {
+		t.Errorf("the heartbeat names %+v, want era 1 head 13 and its start at 11", h)
 	}
-	h := again.Head()
-	if h == nil || h.Era != 2 || h.Head != 4 || fmt.Sprint(h.Starts) != fmt.Sprint([]protocol.LogStart{{ID: 2, Mark: h.Starts[0].Mark}}) {
-		t.Fatalf("after the era started again the heartbeat named %+v, want era 2 head 4, its start at 2", h)
-	}
-	want := strings.Join(rows(t, db, 2, 1, 4), " ")
-	again.TakeAnswer(answer(2, 0)) // Core takes the higher era at row 0
-	ship(t, again)
-	if got := strings.Join(w.sent(t), " "); got != want || want != "2/1:core_heard 2/2:start 2/3:core_heard 2/4:stop" {
-		t.Errorf("sent %q; want the 4 rows held, once each, in era 2: %q", got, want)
-	}
-	if n, err := stationlog.Oldest(db.DB, 1, 0); err != nil || n != 0 {
-		t.Errorf("era 1 still holds row %d (%v)", n, err)
-	}
-	if st := again.Status(); st.State != logship.StateShipping {
-		t.Errorf("the status is %+v, want shipping", st)
-	}
-	appendN(t, db, 1, false)
-	again.TakeAnswer(answer(2, 4))
-	ship(t, again)
-	if got := strings.Join(w.sent(t), " "); got != "2/5:core_heard" {
-		t.Errorf("the next row went as %q, want era 2's row 5", got)
+	if st := again.Status(); st.State != logship.StateShipping || st.Behind != 0 {
+		t.Errorf("the status is %+v, want shipping and nothing behind", st)
 	}
 }
 
@@ -480,8 +478,7 @@ func TestLogShip_PurgeNeverGoesAboveTheAppliedRow(t *testing.T) {
 // TestLogShip_ACoreThatDoesNotNameTheLogGetsNothingAndStatusSaysSo: a Core
 // that answers a heartbeat naming the log without naming it back gets no row,
 // and the status says counts are not reaching Core; an answer naming it moves
-// the status to shipping, and the next answer without it stops the shipping;
-// a purged row Core still wants shows as a gap.
+// the status to shipping, and the next answer without it stops the shipping.
 func TestLogShip_ACoreThatDoesNotNameTheLogGetsNothingAndStatusSaysSo(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -512,58 +509,6 @@ func TestLogShip_ACoreThatDoesNotNameTheLogGetsNothingAndStatusSaysSo(t *testing
 	ship(t, s)
 	if got := w.sent(t); len(got) != 0 {
 		t.Errorf("after an answer without the log the shipper sent %v", got)
-	}
-	_, err := db.Exec(`DELETE FROM station_log WHERE id <= 3`)
-	testutil.MustNoErr(t, err, "purge rows 1-3")
-	again := newShipper(db, w)
-	ship(t, again)
-	again.TakeAnswer(answer(1, 1))
-	ship(t, again)
-	want := "counts are not reaching Core: Core wants row 2, and the oldest row above Core's this Edge still holds is 4"
-	if st = again.Status(); st.State != logship.StateGap || st.Says != want {
-		t.Errorf("Core wanting purged row 2: status %s %q, want gap %q", st.State, st.Says, want)
-	}
-}
-
-// TestLogShip_ARowThePurgeKeepsHidesNoGap: the purge keeps a closed seat's
-// cart row however old (stationlog.Purge), so a row can stand below a hole the
-// purge made; a Core wanting a row in that hole still reads as a gap. The
-// fixture: a start row, seat 1's RELEASE closing cart 7001 at row 2 and two
-// link rows, purged by age with a Core that does not name the log, all but the
-// RELEASE row and the head; then a Core that applied row 1, sent row 2.
-func TestLogShip_ARowThePurgeKeepsHidesNoGap(t *testing.T) {
-	t.Parallel()
-	db := testdb.Open(t)
-	_, err := db.Exec(`INSERT INTO process_node_runtime_states (process_node_id) VALUES (1)`)
-	testutil.MustNoErr(t, err, "seat 1, no cart open")
-	old := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	_, err = stationlog.Append(db.DB, protocol.LogKindStart, protocol.LogStartBody{Mark: "m1", At: stationlog.Stamp(old)})
-	testutil.MustNoErr(t, err, "row 1, a start")
-	_, err = stationlog.AppendSeat(db.DB, stationlog.KindRelease, 1, stationlog.Release{Seat: 1, Cart: 7001, Close: true})
-	testutil.MustNoErr(t, err, "row 2, the RELEASE")
-	for i, at := range []time.Time{old.Add(time.Hour), old.AddDate(0, 1, 0)} {
-		_, err = stationlog.Append(db.DB, stationlog.KindCoreHeard, stationlog.Link{At: stationlog.Stamp(at)})
-		testutil.MustNoErr(t, err, fmt.Sprintf("row %d", i+3))
-	}
-	w := &wire{}
-	s := newShipper(db, w)
-	ship(t, s)
-	s.Head()
-	s.TakeAnswer(nil)
-	ship(t, s)
-	n, err := s.Purge(old.AddDate(0, 1, 0))
-	testutil.MustNoErr(t, err, "the purge")
-	if n != 2 {
-		t.Fatalf("the purge took %d rows, want 2 (the start and row 3)", n)
-	}
-	again := newShipper(db, w)
-	ship(t, again)
-	again.TakeAnswer(answer(1, 1))
-	ship(t, again) // sends row 2, a short page, and ends the pass
-	ship(t, again)
-	if st := again.Status(); st.State != logship.StateGap {
-		t.Errorf("Core wanting purged row 3, with row 2 kept below it: status %+v, want a gap: the shipper "+
-			"read the kept row as the oldest it holds and called the log whole", st)
 	}
 }
 
@@ -696,38 +641,129 @@ func TestLogShip_ErasCoreHoldsOpenShipFirstOldestFirst(t *testing.T) {
 	}
 }
 
-// TestLogShip_AGapInAnOlderEraCoreHoldsOpenShowsOnStatus (decision D14): an
-// Edge in era 2 whose era 1 holds rows 1 and 4-6 only (2-3 purged, 1 kept as
-// the purge keeps a closed seat's cart row), answered by a Core that holds
-// era 1 open at row 1, cannot send era 1's row 2: /status reads gap, in the
-// own era's words, naming era 1, where it read shipping; the kept row below
-// does not hide it. Once Core holds era 1 through row 3, era 1's rows 4-6 go
-// and the status is shipping again.
-func TestLogShip_AGapInAnOlderEraCoreHoldsOpenShowsOnStatus(t *testing.T) {
+// TestLogShip_AnOlderEraShipsAsTheOwnDoes: the pages of an era Core holds open
+// below the Edge's go as those of the Edge's own era do. A backlog goes in pages
+// of PageRows, and a page cut at PageBytes goes on from the row it was cut at. A
+// publish that fails ends the pass, and the next one sends on from the page that
+// failed. An answer that names more rows held while a page is out stands: the
+// pass goes on from its row, not from the page's.
+func TestLogShip_AnOlderEraShipsAsTheOwnDoes(t *testing.T) {
 	t.Parallel()
-	db := testdb.Open(t)
-	w := &wire{}
-	seedEras(t, db, "x", 6, 2)
-	_, err := db.Exec(`DELETE FROM station_log WHERE era = 1 AND id BETWEEN 2 AND 3`)
-	testutil.MustNoErr(t, err, "era 1's rows 2-3 purged")
-	s := newShipper(db, w)
-	ship(t, s)
-	s.TakeAnswer(eras(2, 2, 1, 1))
-	ship(t, s)
-	if got := w.sent(t); len(got) != 0 {
-		t.Errorf("sent %v, want nothing: era 1's row 2 is gone", got)
+	const n = logship.PageRows + 3
+	for _, c := range []struct {
+		name   string
+		answer func(applied int64) *protocol.LogAnswer
+		eras   []int
+	}{
+		{"the Edge's own era", func(applied int64) *protocol.LogAnswer { return answer(1, applied) }, []int{n}},
+		{"an older era", func(applied int64) *protocol.LogAnswer { return eras(2, 1, 1, applied) }, []int{n, 1}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			db := testdb.Open(t)
+			w := &wire{}
+			seedEras(t, db, "x", c.eras...)
+			s := newShipper(db, w)
+			ship(t, s)
+			pages := func(when, want string) {
+				t.Helper()
+				var got []string
+				for _, p := range w.pages {
+					got = append(got, fmt.Sprintf("%d/%d+%d", p.Era, p.First, len(p.Rows)))
+				}
+				if w.pages = nil; strings.Join(got, " ") != want {
+					t.Errorf("%s: the pages are %q, want %q", when, got, want)
+				}
+			}
+			s.TakeAnswer(c.answer(0))
+			ship(t, s)
+			pages("a backlog", "1/1+500 1/501+3")
+
+			back := func(applied int64) { // Core has none of the rows sent above applied
+				t.Helper()
+				beat(t, s)
+				s.TakeAnswer(c.answer(applied))
+			}
+			back(0)
+			w.onPage = func(protocol.LogPage) { w.onPage, w.fail = nil, 1 }
+			if err := s.ShipPending(); err == nil {
+				t.Error("the pass whose second page failed returned no error")
+			}
+			pages("a pass whose second page fails", "1/1+500")
+			ship(t, s)
+			pages("the pass after it", "1/501+3")
+
+			back(0)
+			w.onPage = func(protocol.LogPage) { w.onPage = nil; s.TakeAnswer(c.answer(n - 1)) }
+			ship(t, s)
+			pages("an answer naming all but one row while the first page is out", "1/1+500 1/503+1")
+
+			_, err := db.Exec(`UPDATE station_log SET body = json_object('at', ?) WHERE era = 1 AND id IN (501, 502)`,
+				strings.Repeat("x", logship.PageBytes/2+1))
+			testutil.MustNoErr(t, err, "two rows over half a page each")
+			back(500)
+			ship(t, s)
+			pages("rows over the page's bytes", "1/501+1 1/502+2")
+		})
 	}
-	st := s.Status()
-	if want := "counts are not reaching Core: Core wants row 2 in era 1, and the oldest row above Core's this Edge still holds there is 4"; st.State != logship.StateGap || st.Says != want {
-		t.Errorf("status %s %q, want gap %q", st.State, st.Says, want)
-	}
-	s.TakeAnswer(eras(2, 2, 1, 3))
-	ship(t, s)
-	if got := strings.Join(w.sent(t), " "); got != "1/4:core_heard 1/5:core_heard 1/6:core_heard" {
-		t.Errorf("sent %q once Core holds era 1 through row 3, want era 1's rows 4-6", got)
-	}
-	if st := s.Status(); st.State != logship.StateShipping {
-		t.Errorf("status %s %q once era 1's rows went, want shipping", st.State, st.Says)
+}
+
+// TestLogShip_RowsGoneAreCountedOnThePageAfterThem: rows the station no longer
+// holds above Core's row do not stop its log. The page after them starts at the
+// next row held and says how many are gone below it, and nothing more of that era
+// goes until Core has answered for it, so a Core that never takes such a page gets
+// it once a heartbeat, however late its answers are; the station's own era goes on
+// beside an older one that waits so. Once Core takes the page the rest follows.
+func TestLogShip_RowsGoneAreCountedOnThePageAfterThem(t *testing.T) {
+	t.Parallel()
+	const n = logship.PageRows + 8
+	for _, c := range []struct {
+		name   string
+		answer func(applied int64) *protocol.LogAnswer
+		eras   []int
+		beside string // the Edge's own era, below which the holes are
+	}{
+		{"the Edge's own era", func(applied int64) *protocol.LogAnswer { return answer(1, applied) }, []int{n}, ""},
+		{"an older era", func(applied int64) *protocol.LogAnswer { return eras(2, 0, 1, applied) }, []int{n, 1}, " 2/1+1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			w := &wire{}
+			seedEras(t, db, "x", c.eras...)
+			_, err := db.Exec(`DELETE FROM station_log WHERE era = 1 AND id IN (1, 2, 5, 6)`)
+			testutil.MustNoErr(t, err, "rows gone")
+			s := newShipper(db, w)
+			ship(t, s)
+			sends := func(when, want string) {
+				t.Helper()
+				ship(t, s)
+				ship(t, s)
+				if got := w.runs(); got != want {
+					t.Errorf("%s: the pages are %q, want %q", when, got, want)
+				}
+			}
+			s.TakeAnswer(c.answer(0))
+			sends("Core at row 0", "1/3-2+2"+c.beside)
+			s.TakeAnswer(c.answer(0))
+			sends("an answer to a heartbeat before the page", "")
+			c.answer = map[bool]func(int64) *protocol.LogAnswer{true: c.answer,
+				false: func(applied int64) *protocol.LogAnswer { return eras(2, 1, 1, applied) }}[c.beside == ""]
+			for range 3 {
+				beat(t, s)
+				s.TakeAnswer(c.answer(0))
+				sends("a Core that did not take it", "1/3-2+2")
+				s.TakeAnswer(c.answer(0))
+				sends("the same answer again", "")
+			}
+			beat(t, s)
+			s.TakeAnswer(c.answer(4))
+			sends("a Core that took it, and the next hole", "1/7-2+500")
+			s.TakeAnswer(c.answer(506))
+			sends("a Core that took that one", "1/507+2")
+			if st := s.Status(); st.State != logship.StateShipping {
+				t.Errorf("the status is %+v, want shipping", st)
+			}
+		})
 	}
 }
 

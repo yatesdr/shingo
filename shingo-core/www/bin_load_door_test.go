@@ -82,7 +82,7 @@ func TestApiBinLoad_BinIDLoadsTheNamedBin(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("foreign bin_id: status %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
-	assertJSONError(t, rec.Body.Bytes(), "LD-ELSEWHERE is not at ")
+	assertJSONError(t, rec.Body.Bytes(), "Core has bin LD-ELSEWHERE at "+sd.LineNode.Name+".")
 }
 
 // TestApiBinLoad_UnknownPayloadIsRefused: a code Core has no template for is

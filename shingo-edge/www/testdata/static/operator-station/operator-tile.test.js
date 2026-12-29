@@ -90,6 +90,17 @@ eq(says(line({ bin: false, entry: { orders: pair({ status: 'staged', release_sen
 eq(says(line({ entry: { orders: pair({ status: 'staged', release_sent: true }, { status: 'staged' }) } })), 'Released', 'one released, the other parked: not "1 coming"');
 eq(says(line({ entry: Object.assign({ orders: pair({ status: 'staged', release_sent: true }, { status: 'staged', release_sent: true }) }, REFUSED, bothHeld) })), 'Released',
     'before an empty loader and the holds');
+// Released here, and it waits to go (release_waits): nobody's move, and the server's
+// line says when it was pressed and what it waits on.
+const HELD = 'RELEASE at 14:02 held: waiting for the bin on SPOT-1 to be lifted';
+const kept = (orders, extra) => line({ entry: Object.assign({ orders: orders, release_press: { text: HELD } }, extra) });
+eq(says(kept([{ id: 1, status: 'staged', release_waits: true }], { releases_as_pair: false })), 'Released + ' + HELD, 'one robot released, its release held');
+eq(says(kept(pair({ status: 'staged', release_waits: true }, { status: 'staged', release_waits: true }))), 'Released + ' + HELD, 'a pair released, held');
+eq(says(kept(pair({ status: 'staged', release_waits: true }, { status: 'staged' }), { swap_ready: true })), 'act: Tap to release + ' + HELD,
+    'one of a pair released and the other not: the other is still the operator\'s to release');
+eq(says(kept(pair({ status: 'staged', release_waits: true }, { status: 'staged', release_waits: true }), { curtain_ok: false })), 'act: Clear light curtain + ' + HELD,
+    'held at a light curtain: clearing it is the operator\'s');
+eq(says(kept([{ id: 1, status: 'staged', release_waits: true }], { releases_as_pair: false, curtain_ok: false })), 'act: Clear light curtain + ' + HELD, 'and for one robot');
 eq(says(one({ status: 'staged', release_sent: true, sent_home: true })), 'Robot going home', 'sent home by the changeover');
 eq(says(one({ status: 'dispatched', cancel_sent: true })), 'Cancel sent', 'called off, not yet ended');
 eq(says(one({ status: 'dispatched', cancel_sent: true, cancel_refused: 'no' })), 'Not cancelled', 'a cancel Core refused');
@@ -175,8 +186,10 @@ eq(both(win('consume', { occupied: true, bare: true, payload_code: '' }, { takes
     const waits = { press: { text: 'LOAD sent, waiting for Core since 10:42' } };
     const refused = { press: { text: 'LOAD refused: the bin changed', refused: true } };
     const faulted = { orders: [{ id: 1, status: 'faulted', fault_line: 'Fault', delivery_node: 'LINE-1' }] };
-    eq(both(win('produce', EMPTY, { entry: waits })), 'EMPTY / LOAD sent, waiting for Core since 10:42',
-        'a press out: nothing to do here until Core answers, so not Tap to load');
+    eq(both(win('produce', FULL, { entry: waits })), 'PART-A / LOAD sent, waiting for Core since 10:42',
+        'a LOAD out: the bin is drawn loaded, and there is nothing to do here until Core answers');
+    eq(both(win('produce', EMPTY, { entry: { press: { text: 'CLEAR sent, waiting for Core since 10:42' } } })),
+        'EMPTY / CLEAR sent, waiting for Core since 10:42', 'a CLEAR out: not Tap to load');
     eq(both(win('produce', EMPTY, { entry: refused })), 'EMPTY / act: Tap to load + *LOAD refused: the bin changed',
         'a refused press: Core\'s words, and the move is the person\'s again');
     eq(both(win('produce', EMPTY, { entry: asked })), 'EMPTY / act: Tap to load + REQUEST EMPTY sent, waiting for Core since 10:42',

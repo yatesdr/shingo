@@ -1256,12 +1256,14 @@ func (s *StationService) PartRatio(code string) int {
 
 // PartRatioOn is PartRatio with the catalog copy, when it must be read, read
 // on q: a count's transaction, which holds the database's one connection.
-func (s *StationService) PartRatioOn(q catalogQuerier, code string) int {
-	t, ok := s.heldLoadTemplatesOn(q)[code]
-	if !ok {
-		return 0
+// A copy that cannot be read is an error.
+func (s *StationService) PartRatioOn(q catalogQuerier, code string) (int, error) {
+	held, err := s.heldLoadTemplatesOn(q)
+	t, ok := held[code]
+	if err != nil || !ok {
+		return 0, err
 	}
-	return protocol.UOPRatio(t.Items)
+	return protocol.UOPRatio(t.Items), nil
 }
 
 // stampBinParts sets, where the bin bound at a tile (RuntimeState.SeatPart) is
@@ -1307,7 +1309,11 @@ type heldTemplates struct {
 // its manifest read) and the next build reads again. Two builds that find it
 // stale together both read; the later store wins, and both read the same rows.
 func (s *StationService) heldLoadTemplates() map[string]domain.LoadTemplate {
-	return s.heldLoadTemplatesOn(s.db.DB)
+	held, err := s.heldLoadTemplatesOn(s.db.DB)
+	if err != nil {
+		log.Printf("station view: %v", err)
+	}
+	return held
 }
 
 // catalogQuerier is the database or a transaction, for the catalog read.
@@ -1317,22 +1323,21 @@ type catalogQuerier interface {
 
 // heldLoadTemplatesOn is heldLoadTemplates reading the catalog on q when the
 // copy held is stale.
-func (s *StationService) heldLoadTemplatesOn(q catalogQuerier) map[string]domain.LoadTemplate {
+func (s *StationService) heldLoadTemplatesOn(q catalogQuerier) (map[string]domain.LoadTemplate, error) {
 	gen := catalog.Generation()
 	if held := s.loadTemplates.Load(); held != nil && held.gen == gen {
-		return held.byCode
+		return held.byCode, nil
 	}
 	rows, err := catalog.ListCatalog(q)
 	if err != nil {
-		log.Printf("station view: read the payload catalog for the load templates: %v", err)
-		return nil
+		return nil, fmt.Errorf("read the payload catalog for the load templates: %w", err)
 	}
 	byCode := make(map[string]domain.LoadTemplate, len(rows))
 	for _, r := range rows {
 		byCode[r.Code] = domain.LoadTemplate{UOPCapacity: r.UOPCapacity, Items: r.TemplateLines()}
 	}
 	s.loadTemplates.Store(&heldTemplates{gen: gen, byCode: byCode})
-	return byCode
+	return byCode, nil
 }
 
 // curtainKey names a process_node by what a claim's pairing names it by: the

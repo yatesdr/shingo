@@ -305,6 +305,7 @@ var ccFates = []ccFate{
 	{"the count and a CLEAR pressed between are answered", func(r *ccRig) {
 		mustNil(r.t, r.bus.Asking(r.count), "the COUNT")
 		mustNil(r.t, r.bus.Asking(r.clear), "a CLEAR before it")
+		r.settle() // Core tells its bins feed after it has answered, and the PUSH names the load the tile draws
 		var stays *edgeengine.TripError
 		if err := r.bus.Asking(r.tap); !errors.As(err, &stays) {
 			r.t.Errorf("the PUSH of the bin the CLEAR emptied says %v, want why it does not go", err)

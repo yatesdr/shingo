@@ -220,11 +220,11 @@ func TestTakeActs_ARestoredEdgesPresses(t *testing.T) {
 		"a-4 1/4 listed stored closed unrun", "a-9 2/2 listed stored")
 }
 
-// TestNextAct_TheLowestOnlyOnceItMayRun: a station's presses are run in the
-// order of its log. The first is given out once a list has named it, each time
-// as one more try, no sooner than every after the last; a try given back is had
-// again. While it waits the second is not given out; once it is closed the
-// second is, at once.
+// TestNextAct_TheLowestOnlyOnceItMayRun: two presses at one window are run in
+// the order of the log. The first is given out once a list has named it, each
+// time as one more try, no sooner than every after the last; a try given back is
+// had again, and counted, once. While it waits the second is not given out; once
+// it is closed the second is, at once.
 func TestNextAct_TheLowestOnlyOnceItMayRun(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -255,11 +255,89 @@ func TestNextAct_TheLowestOnlyOnceItMayRun(t *testing.T) {
 	}
 	next("a moment later", every-time.Second, "none")
 	next("a minute later", every+time.Second, "a-1 bin.load 1/1 try 2")
-	testutil.MustNoErr(t, db.GiveBackActTry(w.station, "a-1", 1), "give back a try that is not the last")
-	testutil.MustNoErr(t, db.GiveBackActTry(w.station, "a-1", 2), "give the second try back")
+	for i, want := range []int{0, 1, 0} { // a try that is not the last, the last, and that one again
+		n, err := db.GiveBackActTry(w.station, "a-1", min(i+1, 2))
+		testutil.MustNoErr(t, err, "give a try back")
+		if n != want {
+			t.Errorf("give-back %d: %d in all, want %d", i+1, n, want)
+		}
+	}
 	first = next("the try given back", 3*every, "a-1 bin.load 1/1 try 2")
 	w.close(first, protocol.EdgeAnswer{Status: protocol.AnswerOK}, nil)
 	next("the first closed", 3*every, "a-2 bin.load 1/2 try 1")
+}
+
+// TestNextAct_WaitsForItsWindowItsBinAndTheOneItWasPressedBehind: two presses,
+// the first tried a moment ago and still open. The second waits where it is at
+// the first's window, on its bin, or was pressed behind it, and for no other: a
+// request that names no window or no bin is on none of them, and another
+// station's press is in no line of this one's.
+func TestNextAct_WaitsForItsWindowItsBinAndTheOneItWasPressedBehind(t *testing.T) {
+	t.Parallel()
+	db := testdb.OpenShared(t, testdb.FileKey(t))
+	type at struct { // a press: its window, its bin, and the one it was pressed behind
+		node   string
+		bin    int64
+		behind string
+	}
+	row := func(act string, p at) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"act":%q,"kind":"bin.load","node":%q,"seat":11,"bin":%d,"behind":%q,"ask":{}}`, act, p.node, p.bin, p.behind))
+	}
+	for i, c := range []struct {
+		name          string
+		first, second at
+		waits         bool
+	}{
+		{"at its window, on another bin", at{"W-1", 7, ""}, at{"W-1", 8, ""}, true},
+		{"at its window, on no bin", at{"W-1", 7, ""}, at{"W-1", 0, ""}, true},
+		{"on its bin, at another window", at{"W-1", 7, ""}, at{"W-2", 7, ""}, true},
+		{"behind it, at another window and on another bin", at{"W-1", 7, ""}, at{"W-2", 8, "a-1"}, true},
+		{"behind it, both at no window", at{"", 0, ""}, at{"", 0, "a-1"}, true},
+		{"at another window, on another bin", at{"W-1", 7, ""}, at{"W-2", 8, ""}, false},
+		{"at another window, both on no bin", at{"W-1", 0, ""}, at{"W-2", 0, ""}, false},
+		{"both at no window", at{"", 0, ""}, at{"", 0, ""}, false},
+		{"behind one Core does not know", at{"W-1", 7, ""}, at{"W-2", 8, "a-0"}, false},
+	} {
+		w := newJudgedWorld(t, db, fmt.Sprintf("edge-acts-line-%d", i), fmt.Sprintf("ACTS-LINE-%d", i))
+		apply(t, db, w.station, w.page(1, "act", row("a-1", c.first), "act", row("a-2", c.second)))
+		w.take(named(2, waiting("a-1", protocol.AskBinLoad, 1, c.first.bin), waiting("a-2", protocol.AskBinLoad, 2, c.second.bin)))
+		now, got := time.Now(), []string{}
+		for range 3 {
+			a, err := db.NextAct(w.station, now, time.Minute)
+			testutil.MustNoErr(t, err, c.name)
+			if a == nil {
+				break
+			}
+			got = append(got, a.Act)
+		}
+		if want := []string{"a-1", "a-2"}[:map[bool]int{true: 1, false: 2}[c.waits]]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: the acts to run are %q, want %q", c.name, got, want)
+		}
+	}
+}
+
+// TestCountGivenUp_ReadsItsIndex: among 5,000 closed presses Core gave up two, and
+// the count reads them through the partial index, which a condition that is not
+// the index's own cannot use.
+func TestCountGivenUp_ReadsItsIndex(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	_, err := db.Exec(`INSERT INTO station_acts (station_uid, act, kind, era, row_id, tries, given_back, status, closed_at)
+		SELECT 'edge-gave-up', 'a-' || n, 'bin.load', 1, n, CASE n WHEN 1 THEN 3 ELSE 1 END, CASE n WHEN 2 THEN 15 ELSE 0 END, 500, now()
+		  FROM generate_series(1, 5000) n`)
+	testutil.MustNoErr(t, err, "the presses")
+	_, err = db.Exec(`ANALYZE station_acts`)
+	testutil.MustNoErr(t, err, "analyze")
+	tx, err := db.Begin()
+	testutil.MustNoErr(t, err, "begin")
+	defer tx.Rollback()
+	got, err := stationlog.CountGivenUp(tx, 24*time.Hour)
+	testutil.MustNoErr(t, err, "count")
+	var scans int
+	testutil.MustNoErr(t, tx.QueryRow(`SELECT pg_stat_get_xact_numscans('idx_station_acts_given_up'::regclass)`).Scan(&scans), "the index's scans")
+	if got["edge-gave-up"] != 2 || scans != 1 {
+		t.Errorf("%d presses given up, read by %d scans of the index, want 2 by one", got["edge-gave-up"], scans)
+	}
 }
 
 // close closes a with answer in a transaction of its own, and fails the test

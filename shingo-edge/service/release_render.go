@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"shingo/protocol"
 	"shingoedge/domain"
@@ -28,10 +29,10 @@ import (
 // releasePurposes is one entry per purpose present at the node, in the order a
 // cell owes them (ready, tooling done, swap): a live leg standing at, or
 // heading to, a station wait of that purpose. Ready when some leg is parked at
-// it; a leg at a lane wait, still driving, or not yet moving makes the purpose
-// present but not ready (drawn disabled). A row with no stored release
-// facts (created before Edge v8) says nothing here, and the tile keeps its
-// other arms.
+// it; a leg at a lane wait, still driving, not yet moving, or released already
+// (Order.ReleaseWaits) makes the purpose present but not ready (drawn
+// disabled). A row with no stored release facts (created before Edge v8) says
+// nothing here, and the tile keeps its other arms.
 func releasePurposes(legs []orders.Order) []domain.ReleasePurpose {
 	type state struct{ present, ready bool }
 	byPurpose := map[release.Purpose]*state{}
@@ -55,7 +56,7 @@ func releasePurposes(legs []orders.Order) []domain.ReleasePurpose {
 			byPurpose[pt.Purpose] = st
 		}
 		st.present = true
-		if pt.AtWait && !pt.CoreHeld {
+		if pt.AtWait && !pt.CoreHeld && !o.ReleaseWaits {
 			st.ready = true
 		}
 	}
@@ -317,8 +318,8 @@ func ReleaseOffers(rows ReleaseOfferRows, purposes []domain.ReleasePurpose) ([]d
 		if facts, _ := release.DecodeFacts(o.ReleaseFacts); facts.SentHome {
 			continue // Core is sending it home: nothing of it is offered
 		}
-		if rows.ends(o) {
-			continue
+		if rows.ends(o) || o.ReleaseWaits {
+			continue // a press on it is not taken
 		}
 		f, pt := legOfferFacts(rows, seat, o)
 		offers[strconv.FormatInt(o.ID, 10)] = release.OfferFor(f)
@@ -442,8 +443,8 @@ func (s *StationService) nodeOfferRows(nodeID int64) (ReleaseOfferRows, error) {
 }
 
 // OrderReleaseOffers is what each staged order's own RELEASE offers, for the
-// Orders page's Release button, and why its door refuses one now (release G10,
-// refusedNow), both by order and read once per node. An order whose node cannot
+// Orders page's Release button, and why its door refuses one now (release G10
+// and G11, refusedNow), both by order and read once per node. An order whose node cannot
 // be read has neither, and the page asks for a count; the door decides the
 // press either way.
 // PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides, TestChangeoverCancel_NoReleaseAtAPositionItChanges
@@ -490,7 +491,8 @@ func (rows *ReleaseOfferRows) positionRefusal() string {
 	return ""
 }
 
-// refusedNow is release G10's refusal of a press on o, nil for none.
+// refusedNow is release G10's refusal of a press on o, or G11's answer to one
+// while an earlier press waits to go; nil for neither.
 func (rows *ReleaseOfferRows) refusedNow(o *orders.Order) error {
 	switch {
 	case rows.Cancelling:
@@ -499,25 +501,38 @@ func (rows *ReleaseOfferRows) refusedNow(o *orders.Order) error {
 		return release.OldOrderAt(rows.Old[o.ID])
 	case o.CancelSent:
 		return release.ErrCancelSent
+	case o.ReleaseWaits:
+		return errors.New(releaseHeld(o))
 	}
 	return nil
 }
 
+// releaseHeld is what the board says of o's release that is remembered: when a
+// person pressed for it, and what holds it.
+func releaseHeld(o *orders.Order) string {
+	var at time.Time
+	if in, _ := release.DecodeIntent(o.ReleaseIntent); in != nil {
+		at = in.PressedAt
+	}
+	return domain.PressHeld("RELEASE", at, o.ReleaseHeld)
+}
+
 // releasePress is what the tile says of a RELEASE, from every live leg at the node (L9), not
-// only the runtime's active order: what holds one that is remembered and goes by itself (its
-// intent stands), or Core's refusal of one, which a person makes again. nil for neither.
+// only the runtime's active order: when one that is remembered and goes by itself was pressed
+// and what holds it (its intent stands), or Core's refusal of one, which a person makes again.
+// nil for neither.
 func releasePress(legs []orders.Order) *domain.TilePress {
 	var out []string
 	refused := false
 	for i := range legs {
 		s := legs[i].ReleaseHeld
-		if s == "" || protocol.IsTerminal(legs[i].Status) {
+		if (s == "" && !legs[i].ReleaseWaits) || protocol.IsTerminal(legs[i].Status) {
 			continue
 		}
 		if legs[i].ReleaseIntent == "" {
 			refused = true
 		} else {
-			s = "RELEASE held: " + s
+			s = releaseHeld(&legs[i])
 		}
 		if !slices.Contains(out, s) {
 			out = append(out, s)

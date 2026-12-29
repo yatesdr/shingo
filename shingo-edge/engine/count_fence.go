@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 
@@ -42,9 +44,8 @@ type coreCount struct {
 // PIN: TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt, TestHandleUOPAdjustment_ACountThatBindsIsAtItsRowToo
 // PIN: TestSeatWriters_TakeTheCountLock, TestClearBin_TheZeroLandsOnlyOnTheClearedCarrier
 func (e *Engine) countAtRow(c coreCount) (landed bool, remaining int, err error) {
-	e.countMu.Lock()
-	landed, say, err := landCount(e, &c)
-	e.countMu.Unlock()
+	var say func()
+	underCount(e, func() { landed, say, err = landCount(e, &c) })
 	say()
 	return landed, c.Count, err
 }
@@ -72,8 +73,8 @@ func landCount(e *Engine, c *coreCount) (landed bool, say func(), err error) {
 			return sink.CountFromCore(ex, c.CoreCount)
 		})
 	}
-	if err == nil && landed && later == nil {
-		e.asks.noteCounted(c.node.ID, c.At)
+	if at := c.At; err == nil && landed && later == nil {
+		e.afterCount(func() { e.asks.noteCounted(c.node.ID, at) }) // one rolled back set no count
 	}
 	said := fmt.Sprintf("seat count: %d for bin %d at node %s, as of row %d/%d", stated, c.Bin, c.node.CoreNodeName, c.At.Era, c.At.ID)
 	return landed, func() {
@@ -106,7 +107,7 @@ func (c *coreCount) asOfItsRow(ex processes.DBTX) (later *processes.RuntimeState
 			return nil, err
 		}
 	}
-	said, _, behind, err := stationlog.StatedAt(ex, c.node.ID, c.Bin, c.At)
+	said, behind, err := stationlog.StatedAt(ex, c.node.ID, c.Bin, c.At)
 	if behind = behind && said == c.Count; err == nil && !behind {
 		var parts int
 		parts, behind, err = stationlog.SeatPartsAfter(ex, c.node.ID, c.Bin, c.At, &c.Count)
@@ -207,7 +208,8 @@ var byRecount = holdEnd{by: holdDropByRecount, person: true, lift: true}
 // strokes' (stationlog.HeldSince, one statement where a hold stands).
 // With end.lift a stopped seat's stop goes too (processes.LiftSeatStop). seat is the
 // caller's read under the lock, or one just before it that shows no pile and no stop;
-// nil reads it here. Caller holds countMu.
+// nil reads it here, and one that cannot be read writes nothing. Caller holds countMu.
+// PIN: TestRecount_ASeatThatCannotBeReadWritesNothing
 // PIN: TestLanding_TheHoldLandsOnlyOnACartAnOrderOfOursDelivered, TestRecount_APersonsCountClearsTheHold
 // PIN: TestActs_ThePileKeepsWhatWasMadeSinceThePress
 func (e *Engine) writeEndingHold(node *processes.Node, seat *processes.RuntimeState, bin int64, end holdEnd,
@@ -217,8 +219,10 @@ func (e *Engine) writeEndingHold(node *processes.Node, seat *processes.RuntimeSt
 	}
 	if seat == nil {
 		var err error
-		if seat, err = processes.GetRuntime(e.countDB(), node.ID); err != nil {
+		if seat, err = processes.GetRuntime(e.countDB(), node.ID); errors.Is(err, sql.ErrNoRows) {
 			return write(e.countDB())
+		} else if err != nil {
+			return false, fmt.Errorf("read what the seat has set aside: %w", err)
 		}
 	}
 	var pile, kept int64
@@ -285,18 +289,19 @@ func (e *Engine) writeReleaseCount(orderID int64, node *processes.Node, rt *proc
 	if claim := requestedClaimAtNode(e.db, node); claim != nil {
 		row.Settings = claim.CountSettings()
 	}
-	e.countMu.Lock()
 	var written int
 	var ref stationlog.Ref
 	var landed bool
-	own, err := pressedCount(e, e.db.DB, node, rt)
-	if err == nil {
-		written, ref, landed, err = e.db.ReleaseCount(orderID, read, declared, own, row)
-	}
-	if err == nil && landed {
-		e.asks.noteCounted(node.ID, ref)
-	}
-	e.countMu.Unlock()
+	var err error
+	underCount(e, func() {
+		var own *int
+		if own, err = pressedCount(e, e.db.DB, node, rt); err == nil {
+			written, ref, landed, err = e.db.ReleaseCount(orderID, read, declared, own, row)
+		}
+		if err == nil && landed {
+			e.asks.noteCounted(node.ID, ref)
+		}
+	})
 	switch {
 	case err != nil:
 		// Not retried by place: a write keyed by the node alone is the one

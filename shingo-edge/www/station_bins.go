@@ -19,6 +19,7 @@ import (
 // current. The Production page reads the same copy and, with no "as of" to
 // show, draws no bin from an old one.
 // PIN: TestStationView_BinsFromTheCopyOnly, TestStationView_TheBinsSignBeforeThisEdgesFirstAck
+// PIN: TestStationView_ABinWhoseLoadWaitsOwesNoTrip
 func stampStationBins(eng ServiceAccess, view *domain.OperatorStationView) {
 	held := eng.LocalNodeBins()
 	var rows map[string]service.BoardBin
@@ -29,6 +30,9 @@ func stampStationBins(eng ServiceAccess, view *domain.OperatorStationView) {
 	for i := range view.Nodes {
 		at := view.Nodes[i].Node.CoreNodeName
 		view.Nodes[i].Press, view.Nodes[i].RequestPress = held.Presses[at], held.RequestsAt(at)
+		if l := view.Nodes[i].Loader; l != nil && held.Loading[at] {
+			l.TripOwed = false // Core sends the bin on as it answers the LOAD
+		}
 	}
 	view.Bins = binsKnownOf(held, time.Now())
 }

@@ -23,6 +23,7 @@ import (
 	"shingocore/service"
 )
 
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (h *Handlers) apiSetPayloadContainment(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PayloadCode string `json:"payload_code"`
@@ -55,6 +56,7 @@ func (h *Handlers) apiSetPayloadContainment(w http.ResponseWriter, r *http.Reque
 // page's verbs are classic form POSTs with data-action-submit confirms; the
 // JSON endpoint above exists for programmatic callers). Redirects back to the
 // screen, which re-renders the new state.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (h *Handlers) handlePayloadContainment(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		h.jsonError(w, err.Error(), http.StatusBadRequest)

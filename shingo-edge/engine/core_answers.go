@@ -66,6 +66,7 @@ type ContainmentState struct {
 }
 
 // ContainmentRow is one payload's containment flag state.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 type ContainmentRow = protocol.PayloadContainmentRow
 
 // HeldBinRow is one bin carrying the hold marker.

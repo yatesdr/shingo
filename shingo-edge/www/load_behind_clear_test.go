@@ -98,7 +98,7 @@ func (r *lbcRig) starts() {
 	testutil.MustNoErr(r.t, r.eng.HandlePayloadCatalog([]protocol.CatalogPayloadInfo{{ID: 1, Name: lbcPart, Code: lbcPart, UOPCapacity: 40,
 		Manifest: []protocol.ManifestItem{{PartNumber: "SYN-P", PartsPerCycle: 1}}}}), "Core's catalog")
 	r.hearsBins()
-	r.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: protocol.AskKinds(), Acts: lbcActs, KeepPresses: true})
+	r.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: protocol.AskKinds(), Acts: lbcActs})
 	dbg, err := debuglog.New(64, nil)
 	testutil.MustNoErr(r.t, err, "debug log")
 	_, page, stop := NewRouter(r.eng, dbg, nil)

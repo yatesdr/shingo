@@ -24,9 +24,6 @@ const (
 	// StateEra: Core's era is not the Edge's, Core names no row it has
 	// applied in the Edge's era, and no row to move the Edge's rows from.
 	StateEra State = "era"
-	// StateGap: the row Core wants next, in the Edge's era or an older one
-	// Core holds open, was purged before Core applied it.
-	StateGap State = "gap"
 )
 
 // notReaching opens the words of every state in which no count reaches Core.
@@ -48,7 +45,6 @@ type Status struct {
 
 // Status reads the shipper's state and the log's head. One statement.
 // PIN: TestLogShip_ACoreThatDoesNotNameTheLogGetsNothingAndStatusSaysSo
-// PIN: TestLogShip_AGapInAnOlderEraCoreHoldsOpenShowsOnStatus
 func (s *Shipper) Status() Status {
 	head, err := stationlog.Head(s.db)
 	s.mu.Lock()
@@ -56,9 +52,9 @@ func (s *Shipper) Status() Status {
 	s.mu.Unlock()
 	out := Status{Era: head.Era, Head: head.ID, CoreEra: st.ans.Era, Applied: st.ans.Applied}
 	if err != nil {
-		out.Era, out.Head = st.era, st.seen
+		out.Era, out.Head = st.own.era, st.seen
 	}
-	applied, inEra := AppliedIn(&st.ans, st.era)
+	applied, inEra := AppliedIn(&st.ans, st.own.era)
 	if inEra {
 		out.Applied = applied
 	}
@@ -70,32 +66,13 @@ func (s *Shipper) Status() Status {
 		out.State, out.Says = StateStarting, "waiting for Core's first answer naming the log; nothing is sent before it"
 	case st.rekey == nil && !inEra:
 		out.State, out.Says = StateEra,
-			fmt.Sprintf(notReaching+"Core is in era %d and this Edge writes in era %d, and Core names no row to move from", st.ans.Era, st.era)
-	case st.gap > 0:
-		out.State, out.Says = StateGap,
-			fmt.Sprintf(notReaching+"Core wants row %d, and the oldest row above Core's this Edge still holds is %d", out.Applied+1, st.gap)
-	case olderGap(st.older) != nil:
-		o := olderGap(st.older)
-		out.State, out.Says = StateGap,
-			fmt.Sprintf(notReaching+"Core wants row %d in era %d, and the oldest row above Core's this Edge still holds there is %d", o.applied+1, o.era, o.gap)
+			fmt.Sprintf(notReaching+"Core is in era %d and this Edge writes in era %d, and Core names no row to move from", st.ans.Era, st.own.era)
 	default:
 		out.State = StateShipping
 		out.Behind = max(0, out.Head-out.Applied)
 		out.Says = fmt.Sprintf("shipping: Core holds the log through row %d, %d behind", out.Applied, out.Behind)
 	}
 	return out
-}
-
-// olderGap is the oldest era below the Edge's that Core holds open whose next
-// row is gone (olderEra.gap), nil when none.
-// PIN: TestLogShip_AGapInAnOlderEraCoreHoldsOpenShowsOnStatus
-func olderGap(older []olderEra) *olderEra {
-	for i := range older {
-		if older[i].gap > 0 {
-			return &older[i]
-		}
-	}
-	return nil
 }
 
 // ErrNoAnswerYet is Lag before Core's first answer this run: the send cursor
@@ -115,7 +92,7 @@ func (s *Shipper) Lag() (pending, oldestAgeMS int64, err error) {
 	if !st.heard || !st.walked {
 		return 0, 0, ErrNoAnswerYet
 	}
-	pending, oldest, err := stationlog.Unsent(s.db, st.era, st.cursor, math.MaxInt64)
+	pending, oldest, err := stationlog.Unsent(s.db, st.own.era, st.own.cursor, math.MaxInt64)
 	if err != nil {
 		return 0, 0, err
 	}

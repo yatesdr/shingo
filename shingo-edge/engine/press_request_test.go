@@ -145,6 +145,39 @@ func TestRequest_IsKeptUntilCoreAnswers(t *testing.T) {
 	}
 }
 
+// TestRequest_ItsRefusalGoesWithTheNextBin: once a bin lands at a window nobody has
+// to read why an earlier request there got none. A request that waits is still said,
+// and so is a refusal at another window.
+func TestRequest_ItsRefusalGoesWithTheNextBin(t *testing.T) {
+	t.Parallel()
+	eng, at := requestStation(t, "consume", true)
+	for _, r := range []struct{ window, part string }{{"RQ-W1", "PART-A"}, {"RQ-W2", "PART-A"}, {"RQ-W1", "PART-B"}} {
+		if _, err := eng.RequestFullBin(at[r.window], r.part, nil); !errors.Is(err, ErrAskPending) {
+			t.Fatalf("a request for %s at %s = %v, want it waiting", r.part, r.window, err)
+		}
+	}
+	sent := pressesOut(t, eng)
+	for _, s := range sent[:2] {
+		answerPress(t, eng, s, protocol.AnswerOK, created("no full of PART-A is free"), "")
+	}
+	refused := func(s *sentPress) string {
+		return refusedSays(s, "REQUEST FULL PART-A", "", "no full of PART-A is free")
+	}
+	waits := domain.PressWaits("REQUEST FULL PART-B", sent[2].env.Timestamp)
+	if got, want := requestSays(eng, "RQ-W1"), refused(sent[0])+"; "+waits; got != want {
+		t.Fatalf("before the bin the window says %q, want %q", got, want)
+	}
+
+	eng.HandleBinLanded(landing("RQ-W1", 31, 1, 40, "PART-A", 9))
+
+	if got := requestSays(eng, "RQ-W1"); got != waits {
+		t.Errorf("with a bin landed the window says %q, want %q", got, waits)
+	}
+	if got, want := requestSays(eng, "RQ-W2"), refused(sent[1]); got != want {
+		t.Errorf("the other window says %q, want %q", got, want)
+	}
+}
+
 // TestRequest_WhatNoTileShowsIsTheStations: a loader's windows can stand on two
 // screens, and one screen's person cannot see what comes to the other's. What no
 // tile of the asking screen shows goes to Core as this station has it, so that

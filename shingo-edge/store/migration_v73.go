@@ -229,10 +229,12 @@ func v73Up(tx *sql.Tx) error {
 // rebuildRuntime copies process_node_runtime_states aside, creates it as ddl,
 // copies every row back by the columns of keep it holds (one a later
 // migration dropped takes ddl's default), and carries its AUTOINCREMENT
-// sequence. A column in neither keep nor drop fails it whole, nothing
-// changed. With foreign_keys on it refuses, as v60 does: nothing names this
-// table, but the copy back would check every row's references. v73 and v74
-// rebuild by it.
+// sequence. A file v86 has been at, on which an earlier release made a dropped
+// column again, keeps v86's column too. A column in neither keep nor drop fails it
+// whole, nothing changed. With foreign_keys on it refuses, as v60 does: nothing
+// names this table, but the copy back would check every row's references. v73, v74
+// and v75 rebuild by it.
+// PIN: TestV86_ARebuildOfTheSeatsKeepsTheClosedCart
 func rebuildRuntime(tx *sql.Tx, ddl string, keep []string, drop []runtimeColumn) error {
 	var enforced int
 	if err := tx.QueryRow(`PRAGMA foreign_keys`).Scan(&enforced); err != nil {
@@ -244,6 +246,10 @@ func rebuildRuntime(tx *sql.Tx, ddl string, keep []string, drop []runtimeColumn)
 	live, err := txStrings(tx, `SELECT name FROM pragma_table_info('process_node_runtime_states')`)
 	if err != nil {
 		return err
+	}
+	if slices.Contains(live, v86Column.name) {
+		keep = append(slices.Clone(keep), v86Column.name)
+		ddl = strings.TrimSuffix(ddl, "\n)") + ",\n    " + v86Column.decl + "\n)"
 	}
 	var unknown, copied []string
 	for _, column := range live {

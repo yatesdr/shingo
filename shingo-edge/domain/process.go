@@ -266,9 +266,10 @@ type RuntimeState struct {
 	// ClosedBinID is the produce cart whose count a RELEASE closed and shipped
 	// (processes.Leave.Close) and that has not left the seat: no stroke is
 	// charged to it, and the seat reads as empty to every reader of
-	// ActiveBinID. Read from the log (stationlog.ClosedCartSQL): the RELEASE's
-	// row closes it; the seat's next bind, leave or seat row ends it, and so
-	// does a count Core made for it (processes.SetCountFromCore).
+	// ActiveBinID. The seat's closed_cart (stationlog.ClosedCartSQL), written
+	// with the seat's log rows (stationlog.AppendSeat): the RELEASE's row closes
+	// it; the seat's next bind or leave ends it, and so does a count Core made
+	// for it (processes.SetCountFromCore).
 	// Read only in engine carrier_left.go: by the verbs that end it and by the
 	// seat repair's view of the seat (seatSawOf). Not on the wire: the board
 	// shows the seat as the release left it.

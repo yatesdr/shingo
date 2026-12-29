@@ -129,6 +129,7 @@ func (e *dispatchEmitter) EmitOrderFaultedRecovered(orderID int64, edgeUUID, sta
 
 // EmitBinHeld pushes the containment snapshot after an order's birth or end
 // wrote a hold marker.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (e *dispatchEmitter) EmitBinHeld(int64) { e.engine.notifyContainmentChanged() }
 
 // pollerEmitter bridges the fleet tracker's status change events to the EventBus.

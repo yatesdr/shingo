@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -97,15 +98,31 @@ type laneWas struct {
 	slots []string
 }
 
+// layoutWas is what a save's refusals compare the new layout with (standing):
+// the group's lanes; by group, the group's own and each a listed node leaves,
+// its kanban with the refusals that stand already; and what the kanban guard
+// says of the lanes the save removes.
+type layoutWas struct {
+	lanes   map[int64]*laneWas
+	kanbans map[int64]kanbanWas
+	held    KanbanGuard
+}
+
+// kanbanWas is a group's kanban as stored, and the rules it breaks already.
+type kanbanWas struct {
+	cfg      KanbanConfig
+	refusals []string
+}
+
 // WriteGroupLayout is the group pop-up's layout save: store.DB.WriteGroupLayout
 // with the door's refusals. Before the write, a waiting spot the map refuses
 // for the lanes as sent (400). Inside its transaction (layoutCheck), an order
 // bound to what moves or to a lane renamed or removed under it, and a kanban
 // rule of the group, or of a group a node left, that the layout breaks (409);
 // then, unless force, a lane it removes that a kanban names as a source
-// (CheckLanesRemovedChange, 409 Held). A refusal is a *LayoutRefusal. After
-// the commit, the bound orders are read again (Issued). The caller holds the
-// scanner's lock and the group's lane gate lock (engine.WriteGroupLayout).
+// (CheckLanesRemovedChange, 409 Held). A refusal is a *LayoutRefusal. The caller
+// holds the scanner's lock and the group's lane gate lock
+// (engine.WriteGroupLayout).
 // PIN: TestApiWriteGroupLayout_TheSaveAndItsRefusals
 func (s *NodeService) WriteGroupLayout(w GroupLayoutWrite, force bool) (*LayoutSaved, error) {
 	g, err := s.db.GetNode(w.GroupID)
@@ -119,23 +136,12 @@ func (s *NodeService) WriteGroupLayout(w GroupLayoutWrite, force bool) (*LayoutS
 	if refused != nil {
 		return nil, refused
 	}
-	tree, err := s.groupTree(g)
+	was, err := s.standing(g, w, force)
 	if err != nil {
 		return nil, err
 	}
-	lanes := map[int64]*laneWas{}
-	for _, n := range tree {
-		if n.NodeTypeCode == protocol.NodeClassLANE && n.ParentID != nil && *n.ParentID == g.ID {
-			lanes[n.ID] = &laneWas{name: n.Name}
-		}
-	}
-	for _, n := range tree {
-		if l := lanes[parentOf(n.ParentID)]; l != nil {
-			l.slots = append(l.slots, n.Name)
-		}
-	}
 	saved := &LayoutSaved{Group: g.Name}
-	c, err := s.db.WriteGroupLayout(w, s.layoutCheck(w, lanes, saved, force))
+	c, err := s.db.WriteGroupLayout(w, s.layoutCheck(w, was, saved))
 	if err = s.nodesWritten(err); err != nil {
 		return nil, layoutRefused(err)
 	}
@@ -148,6 +154,51 @@ func (s *NodeService) WriteGroupLayout(w GroupLayoutWrite, force bool) (*LayoutS
 	// PIN: TestBinMove_IssuedWhileALayoutSaveChecksIsNotSeenByItsBoundCheck
 	saved.Issued, saved.Unchecked = boundOrders(s.db, saved.moved, saved.was)
 	return saved, nil
+}
+
+// standing reads what w's refusals compare its layout with, as the layout
+// stands before w is written. It goes before the write's transaction opens and
+// not onto it: there the lanes w removes are gone and a rule w breaks reads as
+// one broken already, so neither refusal would fire; and through the pool beside
+// it the read would wait for a second connection with the write's rows locked.
+// PIN: TestApiWriteGroupLayout_TheSaveAndItsRefusals
+func (s *NodeService) standing(g *nodes.Node, w GroupLayoutWrite, force bool) (*layoutWas, error) {
+	tree, err := s.groupTree(g)
+	if err != nil {
+		return nil, err
+	}
+	was := &layoutWas{lanes: map[int64]*laneWas{}, kanbans: map[int64]kanbanWas{}}
+	for _, n := range tree {
+		if n.NodeTypeCode == protocol.NodeClassLANE && n.ParentID != nil && *n.ParentID == g.ID {
+			was.lanes[n.ID] = &laneWas{name: n.Name}
+		}
+	}
+	for _, n := range tree {
+		if l := was.lanes[parentOf(n.ParentID)]; l != nil {
+			l.slots = append(l.slots, n.Name)
+		}
+	}
+	left, err := s.db.LayoutDonors(w)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range append([]int64{w.GroupID}, left...) {
+		cfg, err := s.GetKanban(id)
+		if err != nil {
+			return nil, err
+		}
+		chk, err := s.ValidateKanban(*cfg)
+		if err != nil {
+			return nil, err
+		}
+		was.kanbans[id] = kanbanWas{cfg: *cfg, refusals: chk.Refusals}
+	}
+	removed := maps.Clone(was.lanes)
+	for _, l := range w.Lanes {
+		delete(removed, l.ID)
+	}
+	was.held, err = s.CheckLanesRemovedChange(slices.Sorted(maps.Keys(removed)), force)
+	return was, err
 }
 
 func parentOf(p *int64) int64 {
@@ -175,16 +226,18 @@ func (s *NodeService) layoutSpotsRefused(w GroupLayoutWrite) (*LayoutRefusal, er
 	return &LayoutRefusal{Says: strings.Join(why, " "), Invalid: true}, nil
 }
 
-// layoutCheck is the save's refusals inside the store's transaction, then
-// what the save reports: the changed nodes by name and the version written.
-// The kanban guard is asked after the rules: a rule refusal is final, the
-// guard's has an answer (force).
-func (s *NodeService) layoutCheck(w GroupLayoutWrite, was map[int64]*laneWas, saved *LayoutSaved, force bool) store.LayoutCheck {
+// layoutCheck is the save's refusals inside the store's transaction, against the
+// layout as it stood (was), then what the save reports: the changed nodes by name
+// and the version written. Every read here is on tx. The kanban guard's answer
+// comes after the rules': a rule refusal is final, the guard's has an answer
+// (force). A lane removed or a group left that was does not hold is a layout that
+// changed under the save.
+func (s *NodeService) layoutCheck(w GroupLayoutWrite, was *layoutWas, saved *LayoutSaved) store.LayoutCheck {
 	return func(tx *sql.Tx, c *store.LayoutChange) error {
 		var spell []spelling
 		renamed := map[int64]bool{}
 		for _, l := range w.Lanes {
-			if old := was[l.ID]; old != nil && old.name != l.Name {
+			if old := was.lanes[l.ID]; old != nil && old.name != l.Name {
 				renamed[l.ID] = true
 				spell = append(spell, spelling{ID: l.ID, Name: old.name})
 				for _, slot := range old.slots {
@@ -193,9 +246,11 @@ func (s *NodeService) layoutCheck(w GroupLayoutWrite, was map[int64]*laneWas, sa
 			}
 		}
 		for _, id := range c.LanesRemoved {
-			if old := was[id]; old != nil {
-				spell = append(spell, spelling{ID: id, Name: old.name})
+			old := was.lanes[id]
+			if old == nil {
+				return store.ErrLayoutChanged
 			}
+			spell = append(spell, spelling{ID: id, Name: old.name})
 		}
 		bound, err := boundOrders(tx, c.Moved, spell)
 		if err != nil {
@@ -210,46 +265,39 @@ func (s *NodeService) layoutCheck(w GroupLayoutWrite, was map[int64]*laneWas, sa
 			return &LayoutRefusal{Says: BoundRefusal(bound), OrderIDs: ids}
 		}
 		for _, g := range append([]int64{c.GroupID}, c.FromGroups...) {
-			if err := s.layoutKeepsKanban(tx, g); err != nil {
+			stood, ok := was.kanbans[g]
+			if !ok {
+				return store.ErrLayoutChanged
+			}
+			if err := s.layoutKeepsKanban(tx, stood); err != nil {
 				return err
 			}
 		}
-		held, err := s.CheckLanesRemovedChange(c.LanesRemoved, force)
-		if err != nil {
-			return err
-		}
-		if held.Blocked != "" {
-			return &LayoutRefusal{Says: held.Blocked, Held: &held}
+		if was.held.Blocked != "" {
+			return &LayoutRefusal{Says: was.held.Blocked, Held: &was.held}
 		}
 		if saved.Version, err = store.GroupLayoutVersionTx(tx, c.GroupID); err != nil {
 			return err
 		}
-		saved.Changed, err = layoutChanges(tx, c, was, renamed)
+		saved.Changed, err = layoutChanges(tx, c, was.lanes, renamed)
 		saved.Structural = len(saved.Changed) > 0
 		return err
 	}
 }
 
 // layoutKeepsKanban refuses a layout that breaks a kanban rule the stored
-// layout kept (ValidateKanbanTx against ValidateKanban, the same stored
-// configuration): a refusal already standing is not the save's to answer,
-// or no layout of a group with one could be saved to mend it.
-func (s *NodeService) layoutKeepsKanban(tx *sql.Tx, groupID int64) error {
-	cfg, err := s.GetKanban(groupID)
-	if err != nil {
-		return err
-	}
-	before, err := s.ValidateKanban(*cfg)
-	if err != nil {
-		return err
-	}
-	after, err := s.ValidateKanbanTx(tx, *cfg)
+// layout kept (ValidateKanbanTx, against what stood of the same configuration):
+// a refusal already standing is not the save's to answer, or no layout of a
+// group with one could be saved to mend it. A kanban saved between the read of
+// what stood and the write's lock on the group is judged as it was before.
+func (s *NodeService) layoutKeepsKanban(tx *sql.Tx, stood kanbanWas) error {
+	after, err := s.ValidateKanbanTx(tx, stood.cfg)
 	if err != nil {
 		return err
 	}
 	var broken []string
 	for _, r := range after.Refusals {
-		if !slices.Contains(before.Refusals, r) {
+		if !slices.Contains(stood.refusals, r) {
 			broken = append(broken, r)
 		}
 	}

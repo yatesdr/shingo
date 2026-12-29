@@ -108,8 +108,8 @@ func cutoverAt(tx *sql.Tx, station string) (verdictKey, bool, error) {
 // held, a row Core does not hold yet counts only for a station that never
 // sent a bin delta: an upgraded Edge's cutover row may still be coming below
 // it, and its carry would add again what a count at the row holds. countDraws
-// counts by the same rule: a draw is a row Core holds, and so is every row
-// below it (judge). One statement, two with no cutover row.
+// counts by the same rule: a draw is a row Core holds, and every row below it is
+// held or never comes (judge). One statement, two with no cutover row.
 // PIN: TestCount_AReplacedBoxCountsFromItsLogStart
 // PIN: TestConfirmClaim_ARowCountsWhereItsStationCountsFromItsLogForItsCart
 func CountsFromLogAt(tx *sql.Tx, station string, era, id int64) (bool, error) {

@@ -1,3 +1,5 @@
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+
 package engine
 
 import (

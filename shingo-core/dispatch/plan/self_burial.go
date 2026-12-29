@@ -89,7 +89,7 @@ func (p *Planner) unwallOwnPickups(r stepReader, steps []Step, drops []groupDrop
 		}
 		g, err := r.GetNodeByDotName(gd.group)
 		if err != nil || g == nil {
-			return moved, fmt.Errorf("step %d: cannot resolve group %s: %v", gd.i, gd.group, err)
+			return moved, fmt.Errorf("step %d: %w", gd.i, nodeLookupFailure(gd.group, err))
 		}
 		choice, err := p.ChooseDrop(g, DropNeed{Payload: gd.payload, Stated: gd.stated, Asker: asker, LaterPickups: later})
 		if err != nil {
