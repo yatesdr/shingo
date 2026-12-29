@@ -230,9 +230,11 @@ func TestInstructions_DuplicateNamesAgree(t *testing.T) {
 	}
 }
 
-// TestInstructions_MediaServesAndRefuses is the media door's pin: a page's
+// TestInstructions_MediaServesAndRefuses is the media door's PIN: a page's
 // embedded image serves with its image content type, a path cannot leave
-// the folder, and a page's source never serves as a download.
+// the folder, and a page's source never serves as a download. NOT
+// t.Parallel: the fixture swaps the package's instructionsRoot, and two
+// tests swapping one global at once 404 each other.
 func TestInstructions_MediaServesAndRefuses(t *testing.T) {
 	srv := instructionsFixture(t)
 

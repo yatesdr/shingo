@@ -46,9 +46,9 @@ func i(v int) *int         { return &v }
 func TestRunningDashboard_GroupsByProcess(t *testing.T) {
 	t.Parallel()
 	v := service.LoopView{Rows: []service.LoopRow{
-		row("line", "SNF2", "ALN_001", "74959-6SA0A.06", i(3000), 0, 65, 3600, f(27.27), f(100000), false, false),
-		row("loader", "SNF2", "SMN_017", "74959-6SA0A.06", i(4792), 3600, 0, 3600, nil, nil, false, false),
-		row("loader", "", "SMN_030", "63144-6TA1A.10", i(10), 0, 0, 801, nil, nil, false, false),
+		row("line", "SNF2", "ALN_001", "SYN-RD-A1.06", i(3000), 0, 65, 3600, f(27.27), f(100000), false, false),
+		row("loader", "SNF2", "SMN_017", "SYN-RD-A1.06", i(4792), 3600, 0, 3600, nil, nil, false, false),
+		row("loader", "", "SMN_030", "SYN-RD-C1.10", i(10), 0, 0, 801, nil, nil, false, false),
 	}}
 	dash := buildRunningDashboard(v, clock.Now().UTC(), nil)
 	if len(dash.Groups) != 1 {
@@ -67,16 +67,16 @@ func TestRunningDashboard_TheStatesReadTheTrigger(t *testing.T) {
 	t.Parallel()
 	v := service.LoopView{Rows: []service.LoopRow{
 		// at the reorder point: red, due now
-		row("line", "SNF2", "ALN_001", "74959-6SA0A.06", i(65), 0, 65, 3600, f(27.27), f(600), true, false),
+		row("line", "SNF2", "ALN_001", "SYN-RD-A1.06", i(65), 0, 65, 3600, f(27.27), f(600), true, false),
 		// inside the lead: amber (the lead reads from the part's slot row)
-		row("line", "SNF2", "ALN_002", "74959-6SA0B.06", i(65), 0, 65, 1200, f(27.27), f(600), false, false),
+		row("line", "SNF2", "ALN_002", "SYN-RD-B1.06", i(65), 0, 65, 1200, f(27.27), f(600), false, false),
 		// plenty of cover: green
-		row("line", "SNF2", "ALN_010", "74959-6SA0B.06", i(900), 0, 65, 1200, f(27.27), f(20000), false, false),
+		row("line", "SNF2", "ALN_010", "SYN-RD-B1.06", i(900), 0, 65, 1200, f(27.27), f(20000), false, false),
 		// the slots carry the leads the windows compare against
-		row("loader", "SNF2", "SMN_017", "74959-6SA0A.06", i(3000), 3600, 0, 3600, nil, f(1600.0), false, false),
-		row("loader", "SNF2", "SMN_016", "74959-6SA0B.06", i(900), 1201, 0, 1200, nil, f(1600.0), false, false),
+		row("loader", "SNF2", "SMN_017", "SYN-RD-A1.06", i(3000), 3600, 0, 3600, nil, f(1600.0), false, false),
+		row("loader", "SNF2", "SMN_016", "SYN-RD-B1.06", i(900), 1201, 0, 1200, nil, f(1600.0), false, false),
 		// the part's slot: the lead every window of the part reads
-		row("loader", "SNF2", "SMN_016", "74959-6SA0B.06", i(900), 1201, 0, 1200, nil, f(1600.0), false, false),
+		row("loader", "SNF2", "SMN_016", "SYN-RD-B1.06", i(900), 1201, 0, 1200, nil, f(1600.0), false, false),
 	}}
 	// the slots carry the measured lead the windows' amber state compares against
 	for i := range v.Rows {
@@ -107,8 +107,8 @@ func TestRunningDashboard_TheStatesReadTheTrigger(t *testing.T) {
 func TestRunningDashboard_TheConfigFilters(t *testing.T) {
 	t.Parallel()
 	v := service.LoopView{Rows: []service.LoopRow{
-		row("line", "SNF2", "ALN_001", "74959-6SA0A.06", i(3000), 0, 65, 3600, f(27.27), f(100000), false, false),
-		row("line", "SNF1", "ALN_005", "74379-6SA0A.06", i(150), 0, 22, 216, f(81.8), f(40000), false, false),
+		row("line", "SNF2", "ALN_001", "SYN-RD-A1.06", i(3000), 0, 65, 3600, f(27.27), f(100000), false, false),
+		row("line", "SNF1", "ALN_005", "SYN-RD-D1.06", i(150), 0, 22, 216, f(81.8), f(40000), false, false),
 	}}
 	dash := buildRunningDashboard(v, clock.Now().UTC(), map[string]DashboardCellOverride{
 		"SNF1": {Hide: true},
