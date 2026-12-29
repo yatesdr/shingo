@@ -6,13 +6,28 @@
 // reads the value off the readers it builds.
 package kafkareader
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
-// MaxWait is how long a reader lets the broker hold a fetch on a quiet topic.
-// kafka-go's Reader.Close waits out the fetch in flight, so a reader's close
-// took up to kafka-go's 10 s default: the restart probe measured the Edge's
-// stop at 6.65 to 9.50 s and Core's up to 17.8 s, held in those closes; at
-// 0.5 s on every reader, 0.55 to 0.85 s and 0.47 to 1.20 s. A message is
-// still read as soon as it lands (MinBytes is kafka-go's 1); the cost is an
-// idle fetch every 0.5 s per reader.
-const MaxWait = 500 * time.Millisecond
+// MaxWait is how long a reader waits for the answer to a fetch. kafka-go keeps
+// a second of it back for the answer's way home and lets the broker hold a quiet
+// topic's fetch for the rest, half a second here, which is also what a stop waits
+// for (Reader.Close waits out the fetch in flight). A message is read as it lands.
+//
+// Never under a second: kafka-go then keeps back a quarter only, and an answer a
+// little late ends the connection. Never just over a second: the broker would
+// hold for next to nothing, and the reader would ask without a pause.
+// PIN: TestQuietTopic_TheReaderIsStillAndKeepsItsConnection
+const MaxWait = 1500 * time.Millisecond
+
+// Routine reports whether format, a line for kafka-go's Logger, is one it writes
+// again and again with nothing wrong: each offset committed, and each fetch the
+// broker answered empty, about two a second on a quiet topic. Both modules'
+// groupLog drop these; they would bury every other line of the log.
+// PIN: TestQuietTopic_TheReaderIsStillAndKeepsItsConnection, TestGroupLog_DropsTheRoutineLines
+func Routine(format string) bool {
+	return strings.HasPrefix(format, "committed offsets") ||
+		strings.HasPrefix(format, "no messages received from kafka")
+}

@@ -22,6 +22,7 @@ import (
 	"shingo/protocol/clock"
 	"shingo/protocol/liveness"
 	"shingo/protocol/lockcheck"
+	"shingo/shared/kafkareader"
 	"shingocore/config"
 	"shingocore/internal/lockorder"
 )
@@ -296,11 +297,10 @@ func (c *Client) Subscribe(topic string, handler MessageHandler) error {
 
 // groupLog is kafka-go's Logger on a group reader: the join with its member
 // and generation, the assignment, the heartbeat's start and stop, the leave,
-// to the debug log. kafka-go's line for each offset committed is dropped:
-// the read loop commits every message it handles, and that line would bury
-// the rest.
+// to the debug log, without kafka-go's routine lines (kafkareader.Routine).
+// PIN: TestGroupLog_DropsTheRoutineLines
 func (c *Client) groupLog(format string, args ...any) {
-	if strings.HasPrefix(format, "committed offsets") {
+	if kafkareader.Routine(format) {
 		return
 	}
 	c.dbg("group: %s", strings.TrimSuffix(fmt.Sprintf(format, args...), "\n"))

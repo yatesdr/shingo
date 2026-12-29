@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -512,6 +513,24 @@ func TestReaders_TakeTheSharedSettings(t *testing.T) {
 	_ = eph.Close()
 	if ephCfg.MaxWait != kafkareader.MaxWait {
 		t.Errorf("the ephemeral reader's MaxWait = %v, want kafkareader.MaxWait (%v): build it through newEphemeralReader", ephCfg.MaxWait, kafkareader.MaxWait)
+	}
+}
+
+// TestGroupLog_DropsTheRoutineLines: Core's groupLog writes kafka-go's lines
+// without the ones that come with nothing wrong, each offset committed and each
+// fetch answered empty, in kafka-go's own words (its reader.go); a join it keeps.
+// That a quiet reader's lines are these is seen on the Edge's
+// (TestQuietTopic_TheReaderIsStillAndKeepsItsConnection).
+func TestGroupLog_DropsTheRoutineLines(t *testing.T) {
+	t.Parallel()
+	var got []string
+	c := &Client{DebugLog: func(format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) }}
+	c.groupLog("committed offsets for group %s: \n%s", "core", "\ttopic: shingo.orders")
+	c.groupLog("no messages received from kafka within the allocated time for partition %d of %s at offset %d: %v",
+		0, "shingo.orders", 6, kafka.RequestTimedOut)
+	c.groupLog("joined group %s as member %s in generation %d", "core", "m", 1)
+	if want := []string{"group: joined group core as member m in generation 1"}; !slices.Equal(got, want) {
+		t.Errorf("groupLog wrote %q, want %q", got, want)
 	}
 }
 
