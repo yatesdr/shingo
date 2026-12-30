@@ -90,8 +90,8 @@ func newDebugRig(t *testing.T) *debugRig {
 	core.Data.SetAskKinds(protocol.AskKinds)
 
 	// The Edge: a process claiming Core's line node, so the node is on its bins
-	// watch list (a process node) and in its plant claims, and a counted
-	// reporting point, so it has a cell. Every family it owns holds something.
+	// watch list (a process node) and in its plant claims, and a production
+	// counter, so it has a cell. Every family it owns holds something.
 	r.edgeDB = edgeharness.OpenDB(t)
 	db := r.edgeDB
 	pid, err := db.CreateProcess("DBG-PROC", "", "", "", false)
@@ -101,13 +101,12 @@ func newDebugRig(t *testing.T) *debugRig {
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: r.sd.LineNode.Name, Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeSequential, PayloadCode: r.sd.Payload.Code, UOPCapacity: 10,
+		InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 	})
 	mustNil(t, err, "claim the line node")
 	_, err = db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: r.sd.LineNode.Name, Code: "N1",
 		Name: r.sd.LineNode.Name, Enabled: true})
 	mustNil(t, err, "create the process node")
-	_, err = db.CreateReportingPoint("DBG-PLC", "COUNT", sid)
-	mustNil(t, err, "create the reporting point")
 	mustNil(t, db.SetProcessCounter(pid, "DBG-PLC", "COUNT", true, "", true), "count the process")
 
 	cfg := config.Defaults()
@@ -115,17 +114,17 @@ func newDebugRig(t *testing.T) *debugRig {
 	cfg.Timezone = debugZone
 	r.eng = edgeengine.New(edgeengine.Config{AppConfig: cfg, DB: db, LogFunc: func(string, ...any) {}})
 	// As cmd/shingoedge main.go wires them: claims through the publisher, cells
-	// from the counted reporting points, and the engine's own sends (its watch
+	// from the production counters, and the engine's own sends (its watch
 	// list, its cells) and the page's through the outbox to the bus.
 	pub := edgemessaging.NewPlantClaimsPublisher(db, debugStation, 0)
 	pub.Reported, pub.ReportedAll = r.eng.ClaimsReported, r.eng.ClaimsReportedAll
 	r.eng.SetClaimsSource(pub)
 	catalog := func() ([]protocol.CellCatalogEntry, error) {
-		pts, err := db.ListCountedReportingPoints()
+		made, err := db.ListProductionCounters()
 		if err != nil {
 			return nil, err
 		}
-		return edgemessaging.BuildCellCatalog(pts), nil
+		return edgemessaging.BuildCellCatalog(made), nil
 	}
 	r.eng.SetCellCatalogFunc(catalog)
 	r.eng.SetSendFunc(r.enqueue)

@@ -8,6 +8,7 @@ import (
 
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
+	"shingocore/service"
 	"shingocore/store/bins"
 )
 
@@ -25,12 +26,12 @@ func TestClearForReuseStampAndBookDeparture_CallsTheBinHook(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 	plain := createTestBinAtNode(t, db, sd.Payload.Code, sd.LineNode.ID, "BIN-HOOK-PLAIN")
 	testutil.MustNoErr(t, db.SetBinManifest(plain.ID, `{"items":[]}`, sd.Payload.Code, 3), "manifest")
-	if _, err := eng.ClearForReuseStampAndBookDeparture(plain.ID, sd.LineNode.ID, nil, bins.StampNone, nil); err != nil {
+	if _, err := eng.ClearForReuseStampAndBookDeparture(plain.ID, sd.LineNode.ID, nil, bins.StampNone, nil, service.Beside{}); err != nil {
 		t.Fatalf("plain clear: %v", err)
 	}
 
 	booked, nodeID := clearBoundaryBin(t, db, "HOOK-CLEAR-PAYLOAD", 1, 4)
-	if _, err := eng.ClearForReuseStampAndBookDeparture(booked.ID, nodeID, nil, bins.StampNone, nil); err != nil {
+	if _, err := eng.ClearForReuseStampAndBookDeparture(booked.ID, nodeID, nil, bins.StampNone, nil, service.Beside{}); err != nil {
 		t.Fatalf("clear at a CMS boundary: %v", err)
 	}
 	if want := []int64{plain.ID, booked.ID}; !reflect.DeepEqual(got, want) {
@@ -38,7 +39,7 @@ func TestClearForReuseStampAndBookDeparture_CallsTheBinHook(t *testing.T) {
 	}
 
 	// The manifest service holds the same hook: a LOAD through it is heard.
-	if _, _, err := eng.BinManifest().LoadAtLine(plain.ID, `{"items":[]}`, sd.Payload.Code, nil); err != nil {
+	if _, _, err := eng.BinManifest().LoadAtLine(plain.ID, `{"items":[]}`, sd.Payload.Code, nil, service.Beside{}); err != nil {
 		t.Fatalf("LoadAtLine: %v", err)
 	}
 	if len(got) != 3 || got[2] != plain.ID {

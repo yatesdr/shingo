@@ -102,6 +102,12 @@ func (s *ReconciliationService) ListRecoveryActions(limit int) ([]*recovery.Acti
 	return s.db.ListRecoveryActions(limit)
 }
 
+// OrderHandMoves is the moves of an order's bins by a person driving a robot
+// (service.HandMoveAction), newest first.
+func (s *ReconciliationService) OrderHandMoves(orderID int64) ([]*recovery.Action, error) {
+	return s.db.ListOrderRecoveryActions(service.HandMoveAction, orderID)
+}
+
 func (s *ReconciliationService) RequeueOutbox(id int64) error {
 	return s.db.RequeueOutbox(id)
 }

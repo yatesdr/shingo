@@ -18,12 +18,12 @@ import (
 // every scan helper and the outer store/ re-exports share one struct.
 type Group = domain.ProcessGroup
 
-const groupCols = `id, name, description, sort_order, created_at`
+const groupCols = `id, name, description, created_at`
 
 func scanGroup(scanner interface{ Scan(...any) error }) (Group, error) {
 	var g Group
 	var createdAt string
-	if err := scanner.Scan(&g.ID, &g.Name, &g.Description, &g.SortOrder, &createdAt); err != nil {
+	if err := scanner.Scan(&g.ID, &g.Name, &g.Description, &createdAt); err != nil {
 		return g, err
 	}
 	g.CreatedAt = helpers.ScanTime(createdAt)

@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"sort"
@@ -28,6 +29,10 @@ import (
 //	              fleet, nor terminal (it is digging its own bin out). Nothing
 //	              dispatches. wait.refused is set when Core refused the partner
 //	              at intake: its row never will exist, and the leg fails.
+//	              wait.unread is set when one of these reads failed: whether
+//	              there is a partner, or what it is, is not known, and an order
+//	              sent on that could be half of a swap going alone.
+//	              PIN: TestPairRule_ALegWhosePartnerDoesNotReadWaits
 //	(legs, nil)   the pair, filtered to the legs still acquiring — one leg when
 //	              the partner is committed or terminal.
 //
@@ -39,10 +44,7 @@ import (
 func (d *Dispatcher) coordinatedPairLegs(order *orders.Order) ([]*orders.Order, *pairWait) {
 	sibUUID, err := d.db.OrderSiblingUUID(order.ID)
 	if err != nil {
-		// A transient read error fails open to the solo path rather than freeze a
-		// robot on a flaky read; the next scanner tick re-asks.
-		log.Printf("dispatch: pair lookup for order %d: %v (treating as solo this pass)", order.ID, err)
-		return nil, nil
+		return nil, &pairWait{unread: fmt.Errorf("whether it has a partner did not read: %w", err)}
 	}
 	if sibUUID == "" {
 		return nil, nil // not a pair
@@ -51,8 +53,7 @@ func (d *Dispatcher) coordinatedPairLegs(order *orders.Order) ([]*orders.Order, 
 	// absence is the error's business to say and readFailed's to tell apart.
 	sib, sibErr := d.db.GetOrderByUUID(sibUUID)
 	if readFailed(sibErr) {
-		log.Printf("dispatch: pair partner read for order %d (%s): %v", order.ID, sibUUID, sibErr)
-		return nil, &pairWait{} // unreadable partner is an incomplete pair, not a solo order
+		return nil, &pairWait{unread: fmt.Errorf("its partner %s did not read: %w", sibUUID, sibErr)}
 	}
 	if sib == nil {
 		// Declared partner, no row. Either Core has not received it yet — a wait
@@ -60,8 +61,7 @@ func (d *Dispatcher) coordinatedPairLegs(order *orders.Order) ([]*orders.Order, 
 		// intake keeps of a refusal tells the two apart.
 		refused, rerr := d.db.GetIntakeRefusal(sibUUID)
 		if rerr != nil {
-			log.Printf("dispatch: pair partner refusal read for order %d (%s): %v (treating as not yet received)",
-				order.ID, sibUUID, rerr)
+			return nil, &pairWait{unread: fmt.Errorf("whether its partner %s was refused did not read: %w", sibUUID, rerr)}
 		}
 		return nil, &pairWait{refused: refused}
 	}
@@ -101,6 +101,8 @@ type pairWait struct {
 	// refused is Core's record of refusing the partner at intake. Non-nil means
 	// the row will never exist, so there is nothing to wait for.
 	refused *orders.IntakeRefusal
+	// unread is the read that failed, nil when every read answered.
+	unread error
 }
 
 // pairLegCommitted reports whether a pair leg has been handed to the fleet: the
@@ -146,15 +148,33 @@ func (d *Dispatcher) dispatchPairInOnePass(self *orders.Order, legs []*orders.Or
 	// prepared first hands the next its plan and the pickups it reserved
 	// (pairPass), which the vacated-slot rule reads; nothing is hard yet.
 	ready := make([]preparedLeg, 0, len(legs))
-	var pc *pairPass
-	for _, leg := range stageOneOrder(legs, func(n string) bool { return isStorageDropoff(d.db, n) }) {
+	pc := &pairPass{}
+	// A leg with nothing to lift is set aside, and skipped once its partner is
+	// sent: until then a person may feed the line, and it has a bin to take away.
+	// PIN: TestPair_TheTakeAwayIsSkippedOnlyWhenItsPartnerGoes
+	var moot []*orders.Order
+	var unread error
+	ordered := stageOneOrder(legs, func(n string) bool {
+		storage, err := isStorageDropoff(d.db, n)
+		unread = cmp.Or(unread, err)
+		return storage
+	})
+	if unread != nil {
+		d.parkUnread(self, protocol.QueueWaitingForPartner, unread)
+		return d.pairLegStopped(legs, self, unread)
+	}
+	for _, leg := range ordered {
 		steps, hand, reserved, st := d.prepareComplexHand(leg, pc)
+		if st.moot {
+			moot = append(moot, leg)
+			continue
+		}
 		if st.done {
 			return d.pairLegStopped(legs, leg, st.err)
 		}
 		ready = append(ready, preparedLeg{order: leg, steps: steps, hand: hand})
-		if pc == nil {
-			pc = &pairPass{partner: leg, steps: steps, claimed: reserved}
+		if pc.partner == nil {
+			pc.partner, pc.steps, pc.claimed = leg, steps, reserved
 		}
 	}
 
@@ -167,7 +187,18 @@ func (d *Dispatcher) dispatchPairInOnePass(self *orders.Order, legs []*orders.Or
 		}
 		commits = append(commits, c)
 	}
-	return d.commitPairToFleet(legs, commits)
+	var err error
+	if len(commits) > 0 {
+		err = d.commitPairToFleet(legs, commits)
+	}
+	for _, leg := range moot {
+		if err == nil {
+			_ = d.skipMoot(leg)
+		} else {
+			writeQueueWait(d.db, log.Printf, "dispatch: pair park", leg, WaitOf(commits[0].order))
+		}
+	}
+	return err
 }
 
 // commitPairToFleet sends a pair as one job: both legs' hands and asks in one
@@ -257,7 +288,9 @@ func (d *Dispatcher) pairLegStopped(legs []*orders.Order, leg *orders.Order, err
 			}
 		}
 		if kind := swapTerminalKind(fresh.Status); kind != "" {
-			d.HandleSwapPeerTerminal(fresh.ID, kind)
+			if err := d.HandleSwapPeerTerminal(fresh.ID, kind); err != nil {
+				log.Printf("dispatch: pair leg %d died in the pass: %v (the engine asks again)", leg.ID, err)
+			}
 		}
 		d.dbg("complex: pair leg %d went %s during its pass — the death rule has the pair", leg.ID, fresh.Status)
 		return err
@@ -287,6 +320,7 @@ func (d *Dispatcher) pairLegStopped(legs []*orders.Order, leg *orders.Order, err
 func (d *Dispatcher) parkPair(legs []*orders.Order, blocked *orders.Order) {
 	for _, leg := range legs {
 		d.releaseLegHoldings(leg, "pair park")
+		d.backToSent(leg)
 	}
 
 	// Re-read the blocked leg: its phase wrote the queue detail through
@@ -366,6 +400,17 @@ func (d *Dispatcher) parkPairAwaitingPartner(order, partner *orders.Order) error
 	d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order),
 		"complex: order %d holding — coordinated partner %s is not ready to go with it", order.ID, order.SiblingOrderUUID)
 	return fmt.Errorf("complex order %d: waiting for coordinated partner %s", order.ID, order.SiblingOrderUUID)
+}
+
+// parkUnreadPair parks an order whose partner Core could not read. A leg whose
+// own row names a partner lets go of what it holds, as a stopped pair does; an
+// order that names none keeps it, since it may be no pair's at all.
+func (d *Dispatcher) parkUnreadPair(order *orders.Order, err error) error {
+	if order.SiblingOrderUUID != "" {
+		d.releaseLegHoldings(order, "unread-partner park")
+	}
+	d.parkUnread(order, protocol.QueueWaitingForPartner, err)
+	return fmt.Errorf("complex order %d: %w", order.ID, err)
 }
 
 // failForRefusedPartner ends a pair leg whose partner Core refused at intake:

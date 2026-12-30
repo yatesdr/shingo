@@ -1,6 +1,6 @@
 ## Icons
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 **No emoji, ever.** Emoji render inconsistently across platforms, can't take
 `currentColor`, and drift from the monochrome look. Use a vendored icon or plain
@@ -54,7 +54,7 @@ are allowed.
 `&#128274;` passes it and still renders as an emoji. Decoding entities before
 the scan closes it; the one case left is the Robots page's charging bolt
 (`&#9889;` in `robots.html` and `RobotTile.js`). The Bins page's row flags are
-labelled chips (`locked`, `order #N`, `unconfirmed`, `counts refused`, `notes`),
+labelled chips (`locked`, `order #N`, `unconfirmed`, `needs a count`, `notes`),
 pinned by `TestBinsPage_FlagsAreLabelled`.
 
 **A flag carries its meaning in words.** A glyph whose meaning lives only in a

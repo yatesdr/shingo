@@ -72,7 +72,7 @@ func TestScenario_SendBack_TheCartGoesAndTopsAndBottomsComeThenTheSwapIndexesThe
 	}, edgeengine.EventDeliveredNotBound)
 
 	// SEND BACK.
-	res, err := c.edge.Engine.SendBack(c.nodeID)
+	res, err := c.edge.Engine.SendBack(c.nodeID, drawnAt(c.edge.Engine, outsideID))
 	if err != nil {
 		c.dump("SEND BACK refused")
 		t.Fatalf("SEND BACK: %v", err)

@@ -1,6 +1,6 @@
 // catid_attribute.go — a counted tick's style, from the part the PLC reported.
 //
-// The poll stamps every counted tick before its snapshot row is written
+// The poll stamps every counted tick before its reading row is written
 // (plc.EventEmitter.AttributeTick): the row, the engine's walk, hourly and Core
 // all count it under the same ATTRIBUTED style. The value is the monitor's
 // confirmed CATID read from its lock-free snapshot, used only while the last

@@ -39,6 +39,8 @@ type PlanStep struct {
 	// Group is the group the step names (its group stamp), beside a node the
 	// plan resolved or alone while it is not resolved yet.
 	Group string
+	// WaitKind is who releases a wait (protocol.IsStationWaitKind).
+	WaitKind string
 }
 
 // planStepJSON is the part of a stored plan step (dispatch/plan.Step) the
@@ -48,6 +50,8 @@ type planStepJSON struct {
 	Action string `json:"action"`
 	Node   string `json:"node,omitempty"`
 	Group  string `json:"group,omitempty"`
+
+	WaitKind string `json:"wait_kind,omitempty"`
 }
 
 // PlanSteps reads a stored plan (orders.steps_json) as carts read it: the
@@ -67,7 +71,7 @@ func PlanSteps(stepsJSON string) ([]PlanStep, bool) {
 		if node == "" {
 			node = s.Group
 		}
-		out[i] = PlanStep{Action: s.Action, Node: node, Group: s.Group}
+		out[i] = PlanStep{Action: s.Action, Node: node, Group: s.Group, WaitKind: s.WaitKind}
 	}
 	return out, true
 }

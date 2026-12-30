@@ -14,9 +14,13 @@ package scenarios
 
 import (
 	"cmp"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,6 +80,49 @@ func (k *kickClock) NewTicker(time.Duration) clock.Ticker {
 	return kt
 }
 
+// ── a tap's wait for Core ────────────────────────────────────────────────────
+
+// tapWait is the clock a cell's Edge waits on for Core's answer. The wait of a
+// tap the scenario carries (harness.Tap) ends when the scenario ends it
+// (runOut), or after a minute, and never because the machine was slow. Every
+// other wait is the real one.
+type tapWait struct {
+	clock.Clock
+	mu      sync.Mutex
+	waiting []chan time.Time
+}
+
+func newTapWait() *tapWait { return &tapWait{Clock: clock.Real()} }
+
+func (w *tapWait) After(d time.Duration) <-chan time.Time {
+	if d <= 0 || !harness.InTap() {
+		return w.Clock.After(d)
+	}
+	ch := make(chan time.Time, 1)
+	time.AfterFunc(time.Minute, func() { endWait(ch) })
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.waiting = append(w.waiting, ch)
+	return ch
+}
+
+// runOut ends every wait begun so far.
+func (w *tapWait) runOut() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, ch := range w.waiting {
+		endWait(ch)
+	}
+	w.waiting = nil
+}
+
+func endWait(wait chan time.Time) {
+	select {
+	case wait <- time.Time{}:
+	default: // ended already
+	}
+}
+
 // ── the cell ────────────────────────────────────────────────────────────────
 
 const (
@@ -104,14 +151,16 @@ type ksrCell struct {
 	t    *testing.T
 	core kscCore
 	// side is Core's composition around core's engine (testharness.NewCore),
-	// made once: a plant's Core runs on while its Edge restarts.
-	side *coreharness.Core
-	edge *edgeharness.Edge
-	bus  *harness.Bus
+	// from sideOpts: a plant's Core runs on while its Edge restarts.
+	side     *coreharness.Core
+	sideOpts []coreharness.CoreOption
+	edge     *edgeharness.Edge
+	bus      *harness.Bus
 	// ship is the Edge's station log shipper on a counted cell (shipLog), nil
 	// on the others: each settle ships what the log holds past Core's row.
 	ship      *logship.Shipper
 	kick      *kickTicker
+	taps      *tapWait
 	role      protocol.ClaimRole
 	mode      protocol.SwapMode
 	processID int64
@@ -184,8 +233,14 @@ type ksrOpts struct {
 	// A's spare, which the consume claims judge wrong and B's part may ride.
 	strayEmptyB bool
 	// mirror: the Edge's claims reach Core's mirror over the wire, as in the
-	// plant (the buried cases need it too).
+	// plant. The buried cases and a cell that keeps a spot always have it:
+	// Core reads there the home of a bin taken off the spot
+	// (dispatch.Dispatcher.TakeHome).
 	mirror bool
+	// episodes: the Edge's demand episodes reach Core over the wire, as in the
+	// plant. With the mirror they are what Core reads before it fetches for a
+	// vacant paired position (store FedInboundSource).
+	episodes bool
 	// flipped: every press-index claim of both styles has the index robot
 	// fetch the replacement (refill_by Robot 2): R1 only takes the press's
 	// bin away, R2 indexes forward and then refills the paired position.
@@ -409,7 +464,10 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 
 	// ── Edge ──
 	kicks := newKickClock()
-	c.edge = edgeharness.NewEdge(t, "edge.test", func(ec *edgeengine.Config) { ec.DemandReconcileClock = kicks })
+	c.taps = newTapWait()
+	c.edge = edgeharness.NewEdge(t, "edge.test", func(ec *edgeengine.Config) {
+		ec.DemandReconcileClock, ec.AskClock = kicks, c.taps
+	})
 	// The level keeper's loop has started on its own goroutine: wait for its
 	// ticker.
 	select {
@@ -530,8 +588,8 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 
 	// Core's tables as main builds them, less what this cell leaves out: the
 	// redirect, every subject but these (its Edge also sends demand origins,
-	// never routed here) and every hook but the bins feed's (FeedHooks: the
-	// Edge's bins come on Core's own feed).
+	// routed only with episodes) and every hook but the bins feed's (FeedHooks:
+	// the Edge's bins come on Core's own feed).
 	routes := []string{
 		protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel, protocol.TypeOrderReceipt,
 		protocol.TypeOrderRelease,
@@ -543,10 +601,13 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 		// legacy Bound).
 		protocol.SubjectEdgeRegister,
 		protocol.SubjectEdgeAsk,
+		protocol.SubjectOrderStatusRequest,
 	}
-	if o.buriedB || o.mirror || o.counted {
+	o.mirror = o.mirror || o.buriedB || !o.plain
+	if o.mirror || o.counted {
 		// The Edge's claims reach Core's mirror as in the plant: the publisher's
-		// report over the wire. The cancel-return policy reads that mirror.
+		// report over the wire. The cancel-return policy and the take-home read
+		// that mirror.
 		routes = append(routes, protocol.SubjectPlantClaims)
 	}
 	if o.counted {
@@ -555,22 +616,23 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 		routes = append(routes, protocol.SubjectLogPage)
 		c.ship = shipLog(t, edge.Engine, edge.DB, "edge.test")
 	}
+	if o.episodes {
+		routes = append(routes, protocol.SubjectDemandOrigin)
+	}
 	routes = append(routes, protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat)
 	if o.nodeList {
 		routes = append(routes, protocol.SubjectNodeListRequest)
 	}
-	coreSide := coreharness.NewCore(t, c.core.eng, coreharness.RoutesOnly(routes...), coreharness.HooksOnly(coreharness.FeedHooks...))
+	c.sideOpts = []coreharness.CoreOption{coreharness.RoutesOnly(routes...), coreharness.HooksOnly(coreharness.FeedHooks...)}
+	coreSide := coreharness.NewCore(t, c.core.eng, c.sideOpts...)
 	c.side = coreSide
-	c.bus = harness.NewBus(t,
-		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
-		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
-	)
+	c.bus = harness.NewBus(t, c.edgeSide(), harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor})
 	harness.StartBinsFeed(t, c.bus, coreSide.Data, edge)
 	c.registerEdge()
 	if o.nodeList {
 		c.askNodeList()
 	}
-	if o.buriedB || o.mirror {
+	if o.mirror {
 		mustNil(t, edgemessaging.NewPlantClaimsPublisher(edge.DB, "edge.test", 0).PublishChanged(c.processID),
 			"publish plant claims")
 	}
@@ -629,12 +691,27 @@ func (c *ksrCell) breached() int {
 func (c *ksrCell) settle() {
 	for i := 0; i < 40; i++ {
 		if c.pump() == 0 {
+			// Core runs a press of the station's log on a goroutine of its own.
+			select {
+			case <-c.side.Acts.Idle():
+			case <-time.After(30 * time.Second):
+				c.t.Fatal("Core has run one press of the station's log for 30 s")
+			}
 			time.Sleep(10 * time.Millisecond)
 			if c.pump() == 0 {
 				return
 			}
 		}
 	}
+}
+
+// edgeSide is the cell's station as a bus takes it.
+func (c *ksrCell) edgeSide() harness.EdgeSide {
+	side := harness.EdgeSide{EdgeStore: c.edge.DB, EdgeIngestor: c.edge.Ingestor}
+	if c.ship != nil {
+		side.Ship = c.ship.ShipPending
+	}
+	return side
 }
 
 // pump is one pass of a counted cell's log shipper (ship), as a row written
@@ -926,17 +1003,32 @@ func (c *ksrCell) fleetStep() int {
 
 // quiet lets the world run with nobody touching anything: messages flow,
 // Core's scanner passes, the fleet carries what it has, until nothing moves.
+// An order of Core's own that has landed and is not confirmed yet is still
+// moving: the engine confirms those on a goroutine (engine/window_pulls.go).
 func (c *ksrCell) quiet() {
 	c.t.Helper()
 	still := 0
 	for i := 0; i < 80 && still < 2; i++ {
 		c.tick()
-		if c.fleetStep() == 0 {
+		if c.fleetStep() == 0 && !c.ownUnconfirmed() {
 			still++
 		} else {
 			still = 0
 		}
 	}
+}
+
+// ownUnconfirmed reports an order Core made for the spot (KeepSpare), or for a
+// tap at a loader's window (TapWindow), that has set its bin down and is
+// not confirmed.
+func (c *ksrCell) ownUnconfirmed() bool {
+	c.t.Helper()
+	active, err := c.core.eng.DB().ListActiveOrders()
+	mustNil(c.t, err, "core active orders")
+	return slices.ContainsFunc(active, func(o *coreorders.Order) bool {
+		return o.Status == protocol.StatusDelivered && (strings.HasPrefix(o.EdgeUUID, dispatch.SpareEdgeUUIDPrefix) ||
+			strings.HasPrefix(o.EdgeUUID, dispatch.SendOutEdgeUUIDPrefix))
+	})
 }
 
 // ── what stands where ───────────────────────────────────────────────────────
@@ -1009,6 +1101,19 @@ func (c *ksrCell) operatorRequest() {
 	}
 }
 
+// sweep fires the demand reconciler's ticker once: one pass of the production
+// level sweep, which runs the keep-staged keeper before the level. It returns
+// once the loop has taken the tick (so the pass before it has ended); the pass
+// runs on the reconciler's goroutine.
+func (c *ksrCell) sweep() {
+	c.t.Helper()
+	select {
+	case c.kick.c <- time.Now():
+	case <-time.After(5 * time.Second):
+		c.t.Fatal("the demand reconciler did not take the tick")
+	}
+}
+
 // levelKeeper sets the line's count at its level and fires the demand
 // reconciler's ticker once: one pass of the production level sweep. The pass
 // runs on the reconciler's goroutine; this waits for the legs it asks for.
@@ -1016,11 +1121,7 @@ func (c *ksrCell) levelKeeper() {
 	c.t.Helper()
 	mustNil(c.t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, c.breached()), "count at the level")
 	before := c.lastID()
-	select {
-	case c.kick.c <- time.Now():
-	case <-time.After(5 * time.Second):
-		c.t.Fatal("the demand reconciler did not take the tick")
-	}
+	c.sweep()
 	// The produce request's Core reads have taken several seconds on a loaded
 	// docker host; give the pass room.
 	for i := 0; i < 600; i++ {
@@ -1048,10 +1149,7 @@ func (c *ksrCell) levelKeeper() {
 		"(node accepting=%v: %s; count now %d; claim level %d, auto_reorder %v)", ok, why, rt.RemainingUOPCached, level, auto)
 }
 
-// swap runs one swap the trigger asks for to the end: its legs go to the
-// fleet, the robots reach their waits, the operator releases, the robots
-// finish (the evac first, so the line is clear for the supply), the operator
-// confirms. The fleet carries the plain orders it has meanwhile. Returns the
+// swap runs one swap the trigger asks for to the end (finishSwap). Returns the
 // legs and whether they went to the fleet on the first pass (the fast swap).
 func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast bool) {
 	c.t.Helper()
@@ -1071,15 +1169,27 @@ func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast 
 		c.dump(label)
 		c.t.Fatalf("%s: %d swap legs, want %d", label, len(legs), want)
 	}
-	// Evac (bound away from the line) first.
-	if len(legs) == 2 && legs[0].DeliveryNode == ksrLine {
-		legs[0], legs[1] = legs[1], legs[0]
-	}
 	fast = true
 	for _, l := range legs {
 		if c.coreOf(l).VendorOrderID == "" {
 			fast = false
 		}
+	}
+	c.finishSwap(label, legs, nil)
+	return legs, fast
+}
+
+// finishSwap runs a swap whose legs are made to the end: its legs go to the
+// fleet, the robots reach their waits, the operator releases, the robots
+// finish (the evac first, so the line is clear for the supply), the operator
+// confirms. The fleet carries the plain orders it has meanwhile. at, when
+// set, is called once the legs are with the fleet and once they have staged,
+// to read the world between.
+func (c *ksrCell) finishSwap(label string, legs []domain.Order, at func(stage string)) {
+	c.t.Helper()
+	// Evac (bound away from the line) first.
+	if len(legs) == 2 && legs[0].DeliveryNode == ksrLine {
+		legs[0], legs[1] = legs[1], legs[0]
 	}
 	c.driveUntil(label+": the swap's legs with the fleet", func() bool {
 		c.fleetStep()
@@ -1090,9 +1200,12 @@ func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast 
 		}
 		return true
 	})
+	if at != nil {
+		at("with the fleet")
+	}
 	if c.mode == protocol.SwapModeSequential {
 		c.seqCycle(label, legs[0])
-		return legs, fast
+		return
 	}
 	for _, l := range legs {
 		c.drive(c.coreOf(l), "RUNNING", "WAITING")
@@ -1105,6 +1218,9 @@ func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast 
 		}
 		return true
 	})
+	if at != nil {
+		at("staged")
+	}
 	disp := edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"}
 	if c.disp != nil {
 		disp = *c.disp
@@ -1135,7 +1251,6 @@ func (c *ksrCell) swap(label string, trigger func()) (legs []domain.Order, fast 
 			c.t.Errorf("%s: leg %d ended %s at Core, want confirmed", label, l.ID, s)
 		}
 	}
-	return legs, fast
 }
 
 // seqCycle runs a sequential line's swap to the end: the removal waits at the
@@ -1174,38 +1289,44 @@ func (c *ksrCell) seqCycle(label string, removal domain.Order) {
 	}
 }
 
-// fill runs the delivery the trigger asks for on an empty line to the end: one
-// plain order to the line, carried by the fleet, confirmed by the operator.
+// fill runs what the trigger asks for on a bare line to the end: the whole
+// swap, less what Core leaves out because the floor has no bin to take away.
+// The line is bare, then one bin of A stands there (the line's own old one
+// may have gone home and be the next one fetched), and every order has ended: at
+// least one confirmed, and none in any way but confirmed or skipped.
 func (c *ksrCell) fill(label string, trigger func()) {
 	c.t.Helper()
 	before := c.lastID()
+	c.lineHolds(label + ", asked")
 	trigger()
-	c.tick()
-	var to []domain.Order
+	c.carryToRest(before)
+	c.lineHoldsOne(label, c.typeA, "")
+	confirmed := 0
 	for _, o := range c.newRows(before) {
-		if o.OrderType == protocol.OrderTypeComplex {
-			c.dump(label)
-			c.t.Fatalf("%s: a swap leg %d on an empty line, want a delivery", label, o.ID)
+		edge, core := c.edgeRow(o.ID).Status, c.coreOf(o).Status
+		if edge != core || (core != protocol.StatusConfirmed && core != protocol.StatusSkipped) {
+			c.t.Errorf("%s: order %d ended %s at the Edge and %s at Core, want confirmed or skipped at both", label,
+				o.ID, edge, core)
 		}
-		if o.DeliveryNode == ksrLine {
-			to = append(to, o)
+		if core == protocol.StatusConfirmed {
+			confirmed++
 		}
 	}
-	if len(to) != 1 {
+	if confirmed == 0 {
 		c.dump(label)
-		c.t.Fatalf("%s: %d deliveries to the line, want 1", label, len(to))
+		c.t.Errorf("%s: no order was confirmed", label)
 	}
-	d := to[0]
-	c.driveUntil(label+": the delivery landed and confirmed", func() bool {
-		c.fleetStep()
-		if c.edgeRow(d.ID).Status == protocol.StatusDelivered {
-			mustNil(c.t, c.edge.Engine.OrderManager().ConfirmDelivery(d.ID, 1), "confirm")
-		}
-		return protocol.IsTerminal(c.edgeRow(d.ID).Status) && protocol.IsTerminal(c.coreOf(d).Status)
+}
+
+// land carries a delivery to the line that waits nowhere, a bare line's supply
+// leg, to delivered at both ends: nobody has confirmed it.
+func (c *ksrCell) land(label string, o domain.Order) {
+	c.t.Helper()
+	c.driveUntil(label+" with the fleet", func() bool { return c.coreOf(o).VendorOrderID != "" })
+	c.drive(c.coreOf(o), "RUNNING", "FINISHED")
+	c.driveUntil(label+" landed", func() bool {
+		return c.edgeRow(o.ID).Status == protocol.StatusDelivered && c.coreOf(o).Status == protocol.StatusDelivered
 	})
-	if s := c.coreOf(d).Status; s != protocol.StatusConfirmed {
-		c.t.Errorf("%s: delivery %d ended %s at Core, want confirmed", label, d.ID, s)
-	}
 }
 
 // ── the changeover and its moments ──────────────────────────────────────────
@@ -1395,6 +1516,10 @@ type ksrMoment struct {
 	buriedB bool
 	// claimC: a claim names the dig's blocker's part (see ksrOpts).
 	claimC bool
+	// mirror: Core's mirror holds the cell's claims (see ksrOpts), which is
+	// where Core reads the home of a bin a cancelled order set down short
+	// (dispatch.Dispatcher.BinHome).
+	mirror bool
 	// singleRobot: the moment exists only in the single-robot changeover leg.
 	singleRobot bool
 	// staging: the moment exists only in the two staging modes (ksrStaging),
@@ -1503,8 +1628,8 @@ var ksrMoments = []ksrMoment{
 			}
 			return true
 		})
-	}},
-	{name: "g", what: "with the line's bin parked on outbound staging", singleRobot: true, lineEmpty: true,
+	}, afterCancel: ksrSentHomeArrive},
+	{name: "g", what: "with the line's bin parked on outbound staging", singleRobot: true, lineEmpty: true, mirror: true,
 		at: ksrParkedMoment},
 	{name: "h", what: "before A's spare has left the spot, then the line's bin taken off by hand", lineEmpty: true,
 		at: func(c *ksrCell, co ksrCO) {
@@ -1769,6 +1894,33 @@ func ksrDigMomentOf(c *ksrCell, co ksrCO, laneHeld bool) {
 	}
 }
 
+// ksrSentHomeArrive runs to the end each robot the cancel's act at Core sent
+// home from its wait and not yet home (sentHomeStep).
+func ksrSentHomeArrive(c *ksrCell) {
+	c.t.Helper()
+	c.quiet()
+	c.sentHomeStep()
+}
+
+// sentHomeStep runs to the end each robot the cancel's act at Core sent home
+// from its wait (dispatch.RedirectedHome) and the fleet has not finished: its
+// new rest is appended to the job it waits in, which the fleet then runs, as
+// the robot would. Returns how many it ran.
+func (c *ksrCell) sentHomeStep() int {
+	c.t.Helper()
+	ran := 0
+	active, err := c.core.eng.DB().ListActiveOrders()
+	mustNil(c.t, err, "core active orders")
+	for _, o := range active {
+		if o.OrderType == protocol.OrderTypeComplex && o.VendorOrderID != "" && dispatch.RedirectedHome(o) &&
+			c.vendorState(o.VendorOrderID) != "FINISHED" {
+			c.drive(o, "RUNNING", "FINISHED")
+			ran++
+		}
+	}
+	return ran
+}
+
 // ── the end state ───────────────────────────────────────────────────────────
 
 func (c *ksrCell) assertRecovered() {
@@ -1798,7 +1950,9 @@ func (c *ksrCell) assertRecovered() {
 	active, err := coreDB.ListActiveOrders()
 	mustNil(c.t, err, "core active")
 	for _, o := range active {
-		if o.PayloadCode == ksrPartB {
+		// A return of B that set its bin down is done (the delivered-order
+		// auto-confirm, below).
+		if o.PayloadCode == ksrPartB && !(o.RecoversOrderID != nil && o.Status == protocol.StatusDelivered) {
 			c.t.Errorf("Core order %d (%s %s->%s) for B is still %s (cause %q: %s)", o.ID, o.OrderType,
 				o.SourceNode, o.DeliveryNode, o.Status, o.QueueCause, o.QueueReason)
 		}
@@ -1937,7 +2091,7 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 				t.Parallel()
 				started := time.Now()
 				defer func() { t.Logf("case %s ran %s", m.name, time.Since(started).Round(time.Second)) }()
-				c := newKsrCell(t, ksrOpts{role: cl.role, mode: cl.mode, buriedB: m.buriedB, claimC: m.claimC})
+				c := newKsrCell(t, ksrOpts{role: cl.role, mode: cl.mode, buriedB: m.buriedB, claimC: m.claimC, mirror: m.mirror})
 				// The cell's rows are logged when the leaf fails, and only then: a
 				// passing leaf's log is dropped (go test without -v), so a dump on
 				// the green path is reads nobody sees. reached names the last
@@ -1951,7 +2105,7 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 				co := c.startChangeover()
 				m.at(c, co)
 				reached = "at the cancel: " + m.what
-				mustNil(t, c.edge.Engine.CancelProcessChangeover(c.processID), "cancel")
+				mustNil(t, c.cancel(), "cancel")
 				if m.buriedB {
 					c.caseEStore()
 				}
@@ -1967,7 +2121,7 @@ func TestScenario_KeepStagedRecovery_AfterCancelledChangeover(t *testing.T) {
 				}
 
 				// 1. The operator asks for A: a normal swap, to the end; on a line
-				// the cancel left empty, the delivery that fills it.
+				// the cancel left empty, the swap less its take-away.
 				if m.lineEmpty {
 					c.fill("REQUEST", c.operatorRequest)
 				} else {
@@ -2085,6 +2239,31 @@ func (c *ksrCell) assertNoTerminalReservations(when string) {
 	if c.laneB != nil && c.core.eng.Dispatcher().LaneLock().IsLocked(c.laneB.ID) {
 		c.t.Errorf("%s: B's lane is still held", when)
 	}
+}
+
+// cancel is the operator's CANCEL, confirmed, while the Bus carries the act
+// to Core and its answer back: the changeover is cancelled once none of its
+// own robots is in process at its positions, in the tap when Core's act
+// cleared them. One not cleared then (a robot of its own carrying a bin it
+// lifted, one Core sent home from its wait, or Core's answer later than the
+// tap's wait on a loaded gate) is the door's pending notice, not a refusal:
+// the fleet carries its plain orders and the robots sent home on, as it would
+// with nobody touching anything, until the cancel finishes.
+func (c *ksrCell) cancel() error {
+	err := c.bus.Asking(func() error { return c.edge.Engine.CancelProcessChangeover(c.processID) })
+	if !errors.Is(err, edgeengine.ErrCancelAwaitsCore) {
+		return err
+	}
+	c.t.Logf("cancel: not finished in the tap; the fleet carries its own robots clear")
+	c.driveUntil("the cancel finishes once its own robots are clear", func() bool {
+		if _, err := c.edge.DB.GetActiveProcessChangeover(c.processID); errors.Is(err, sql.ErrNoRows) {
+			return true // none open
+		}
+		c.fleetStep()
+		c.sentHomeStep()
+		return false
+	})
+	return nil
 }
 
 // caseEStore follows the cancel while B's refill is a dig whose first leg is

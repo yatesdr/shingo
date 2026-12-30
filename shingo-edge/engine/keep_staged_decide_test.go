@@ -8,296 +8,190 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/orders"
+	"shingoedge/store"
 	"shingoedge/store/processes"
 )
 
-// keep_staged_decide_test.go — THE decision for a keep-staged spot
-// (decideSpot), pure, and the keeper's pause read from the rows.
+// keep_staged_decide_test.go: the keep-staged keeper's hold: which keeper an
+// order's end holds, and who restarts it.
 
-func decideClaim() *processes.NodeClaim {
-	return &processes.NodeClaim{CoreNodeName: "LINE", KeepStagedNode: "SPOT", InboundSource: "SRC",
-		PayloadCode: "PART", Role: protocol.ClaimRoleConsume}
-}
-
-func TestDecideSpot_TheRule(t *testing.T) {
+// TestKeeperOf_TheSpotsOrdersAreKeepStagedsAndTheRestTheLines: an order's
+// end holds the keeper it was for (orders.Manager.KeeperOf): keep-staged for
+// a refill of the spot the line keeps or a return from it, auto-reorder for
+// the line's own orders and for an order with no position.
+func TestKeeperOf_TheSpotsOrdersAreKeepStagedsAndTheRestTheLines(t *testing.T) {
 	t.Parallel()
-	right := spotRead{known: true, occupied: true, payload: "PART"}
-	wrong := spotRead{known: true, occupied: true, payload: "OTHER"}
-	bare := spotRead{known: true}
-	cases := []struct {
-		name        string
-		f           spotFacts
-		wantRefills int
-		wantNote    string
+	eng, _, nodeID := keeperCell(t)
+	for _, tc := range []struct {
+		name  string
+		order domain.Order
+		want  domain.Keeper
 	}{
-		{"idle, spare standing: nothing", spotFacts{read: right}, 0, ""},
-		{"idle, bare: one", spotFacts{read: bare}, 1, ""},
-		{"bare, one coming: nothing more, never two in flight", spotFacts{read: bare, coming: 1}, 0, ""},
-		{"wrong spare: it stays, nothing comes, and the board says to move it", spotFacts{read: wrong}, 0, "Move it by hand"},
-		{"an empty on a consume spot is wrong: the same", spotFacts{read: spotRead{known: true, occupied: true}}, 0, "Move it by hand"},
-		{"a leg still drops onto the spot: nothing", spotFacts{read: wrong, drops: true}, 0, "still bringing a bin"},
-		{"paused: nothing, and the board says so", spotFacts{read: bare, paused: "Keep-staged is paused: x"}, 0, "paused"},
-		{"unknown spot: nothing", spotFacts{}, 0, ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			plan, note := decideSpot(decideClaim(), c.f)
-			if plan.refills != c.wantRefills {
-				t.Errorf("plan = %+v, want refills=%d", plan, c.wantRefills)
-			}
-			if (c.wantNote == "") != (note == "") || !strings.Contains(note, c.wantNote) {
-				t.Errorf("note = %q, want one containing %q", note, c.wantNote)
-			}
-		})
-	}
-}
-
-// What is coming counts only for the claim's part and role: a refill for the
-// outgoing style does not stand in for this one's.
-func TestDecideSpot_CountsOnlyThisPart(t *testing.T) {
-	t.Parallel()
-	c := decideClaim()
-	pn := int64(1)
-	rows := []domain.Order{
-		{ID: 1, OrderType: protocol.OrderTypeRetrieve, Status: protocol.StatusQueued, DeliveryNode: "SPOT",
-			SourceNode: "SRC", PayloadCode: "PART-OLD", ProcessNodeID: &pn},
-	}
-	if got := spotComing(rows, c, nil); got != 0 {
-		t.Fatalf("coming = %d with only another part's refill on its way, want 0", got)
-	}
-	plan, _ := decideSpot(c, spotFacts{read: spotRead{known: true}, coming: spotComing(rows, c, nil)})
-	if plan.refills != 1 {
-		t.Fatalf("refills = %d, want 1: another part's refill does not fill this spot", plan.refills)
-	}
-}
-
-// ANY CANCEL PAUSES, and a REQUEST, a changeover start (both create an order of
-// the line) or a claim save re-arms.
-func TestSpotPause_FromTheRows(t *testing.T) {
-	t.Parallel()
-	c := decideClaim()
-	t0 := time.Date(2026, 10, 8, 14, 0, 0, 0, time.UTC)
-	refill := func(id int64, st protocol.Status, ended time.Time) domain.Order {
-		return domain.Order{ID: id, OrderType: protocol.OrderTypeRetrieve, Status: st, DeliveryNode: "SPOT",
-			SourceNode: "SRC", CreatedAt: ended.Add(-time.Minute), UpdatedAt: ended}
-	}
-	ret := domain.Order{ID: 9, OrderType: protocol.OrderTypeMove, Status: protocol.StatusCancelled,
-		SourceNode: "SPOT", DeliveryNode: "SRC", CreatedAt: t0, UpdatedAt: t0.Add(time.Minute)}
-	swap := func(created time.Time) domain.Order {
-		return domain.Order{ID: 20, OrderType: protocol.OrderTypeComplex, Status: protocol.StatusConfirmed,
-			DeliveryNode: "LINE", CreatedAt: created}
-	}
-	for _, st := range []protocol.Status{protocol.StatusCancelled, protocol.StatusFailed, protocol.StatusSkipped} {
-		if got := spotPause([]domain.Order{refill(5, st, t0)}, c, nil); !strings.Contains(got, "paused") {
-			t.Errorf("a refill ended %s: pause = %q, want paused", st, got)
+		{"a refill of the spot", domain.Order{OrderType: protocol.OrderTypeRetrieve, SourceNode: ksMarket,
+			DeliveryNode: ksSpot, ProcessNodeID: &nodeID}, domain.KeeperKeepStaged},
+		{"a return from the spot", domain.Order{OrderType: protocol.OrderTypeMove, SourceNode: ksSpot,
+			DeliveryNode: ksMarket, ProcessNodeID: &nodeID}, domain.KeeperKeepStaged},
+		{"the line's own delivery", domain.Order{OrderType: protocol.OrderTypeRetrieve, SourceNode: ksMarket,
+			DeliveryNode: ksLine, ProcessNodeID: &nodeID}, domain.KeeperAutoReorder},
+		{"the line's swap", domain.Order{OrderType: protocol.OrderTypeComplex, DeliveryNode: ksLine,
+			ProcessNodeID: &nodeID}, domain.KeeperAutoReorder},
+		{"no position", domain.Order{OrderType: protocol.OrderTypeRetrieve, SourceNode: ksMarket,
+			DeliveryNode: ksSpot}, domain.KeeperAutoReorder},
+	} {
+		if got := eng.keeperOf(&tc.order); got != tc.want {
+			t.Errorf("%s: keeper %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	if got := spotPause([]domain.Order{refill(5, protocol.StatusConfirmed, t0)}, c, nil); got != "" {
-		t.Errorf("a landed refill paused the keeper: %q", got)
-	}
-	if got := spotPause([]domain.Order{ret}, c, nil); !strings.Contains(got, "return from SPOT") {
-		t.Errorf("a cancelled return: pause = %q, want it named", got)
-	}
-	if got := spotPause([]domain.Order{refill(5, protocol.StatusCancelled, t0), swap(t0.Add(time.Second))}, c, nil); got != "" {
-		t.Errorf("an order of the line created after the cancel did not re-arm: %q", got)
-	}
-	if got := spotPause([]domain.Order{refill(5, protocol.StatusCancelled, t0), swap(t0.Add(-time.Hour))}, c, nil); got == "" {
-		t.Error("an order of the line created BEFORE the cancel re-armed it")
-	}
-	// The rows are stamped to the second. An order in the cancel's own second
-	// could have come first, so it does not re-arm; a resume stamp in that
-	// second is a person saying go after it, and does.
-	if got := spotPause([]domain.Order{refill(5, protocol.StatusCancelled, t0), swap(t0)}, c, nil); got == "" {
-		t.Error("an order of the line created in the cancel's own second re-armed it")
-	}
-	sameSecond := t0
-	if got := spotPause([]domain.Order{refill(5, protocol.StatusCancelled, t0)}, c, &sameSecond); got != "" {
-		t.Errorf("a resume in the cancel's own second did not re-arm: %q", got)
-	}
-	saved := *c
-	later := t0.Add(time.Second)
-	saved.UpdatedAt = &later
-	if got := spotPause([]domain.Order{refill(5, protocol.StatusCancelled, t0)}, &saved, nil); got != "" {
-		t.Errorf("a claim save after the cancel did not re-arm: %q", got)
-	} // The board's RESUME re-arms on its own, with no order and no claim save.
-	resumed := t0.Add(time.Second)
-	if got := spotPause([]domain.Order{refill(5, protocol.StatusCancelled, t0)}, c, &resumed); got != "" {
-		t.Errorf("a RESUME after the cancel did not re-arm: %q", got)
-	}
-	before := t0.Add(-time.Second)
-	if got := spotPause([]domain.Order{refill(5, protocol.StatusCancelled, t0)}, c, &before); got == "" {
-		t.Error("a RESUME from BEFORE the cancel re-armed it")
-	}
 }
 
-// The board's RESUME, end to end: a cancel pauses the line, RESUME refills the
-// spot at once, and nothing is sent to the line (no swap legs).
+// The board's RESUME, end to end: a person's cancel holds the keeper, RESUME
+// restarts it and asks for the spot at once, and nothing is sent to the line.
 func TestKeepStagedKeeper_ResumeRefillsWithoutASwap(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := keeperCell(t)
-	endedRefill(t, eng, db, nodeID, protocol.StatusCancelled)
-	eng.sweepCellLevels()
-	if got := readSpotOrders(t, db, nodeID); got.refills != 0 {
-		t.Fatalf("refills = %d while paused, want 0", got.refills)
+	endedRefill(t, eng, endByPerson)
+	if asks := sweeps(t, eng, 1); len(asks) != 0 {
+		t.Fatalf("asked %+v while held, want nothing", asks)
 	}
-	// The cancel happened a moment ago: SQLite stamps both at one-second
-	// resolution, and a RESUME in the same second as the cancel is not after it.
-	_, err := db.DB.Exec(`UPDATE orders SET updated_at = datetime('now', '-5 seconds') WHERE delivery_node = ?`, ksSpot)
-	testutil.MustNoErr(t, err, "backdate the cancel")
-	testutil.MustNoErr(t, eng.ResumeKeepStaged(nodeID), "resume")
-	if got := readSpotOrders(t, db, nodeID); got.refills != 1 {
-		t.Fatalf("refills = %d after RESUME, want 1", got.refills)
+	testutil.MustNoErr(t, eng.RestartKeeper(nodeID, domain.KeeperKeepStaged), "resume")
+	if asks := takeSpareAsks(t, eng, protocol.SpareKeepResponse{}); len(asks) != 1 || !asks[0].Fill {
+		t.Fatalf("RESUME asked %+v, want one refill of the spot", asks)
 	}
-	rows, rerr := db.ListActiveOrdersByProcessNode(nodeID)
-	testutil.MustNoErr(t, rerr, "rows")
-	for _, o := range rows {
-		if o.DeliveryNode == ksLine || o.OrderType == protocol.OrderTypeComplex {
-			t.Errorf("RESUME sent order %d (%s to %s) to the line; it must only refill the spot", o.ID, o.OrderType, o.DeliveryNode)
-		}
+	if got := ordersSent(t, db, nodeID); len(got) != 0 {
+		t.Errorf("RESUME sent %v to the line; it must only ask for the spot", got)
 	}
-	if note := eng.KeepStagedNote(ksLine); note != "" {
-		t.Errorf("board note = %q after RESUME, want it cleared", note)
+	if w := eng.KeepStagedNote(ksLine); w.Note != "" {
+		t.Errorf("board note = %q after RESUME, want it cleared", w.Note)
 	}
-	if err := eng.ResumeKeepStaged(nodeID + 999); err == nil {
+	if err := eng.RestartKeeper(nodeID+999, domain.KeeperKeepStaged); err == nil {
 		t.Error("RESUME on an unknown node succeeded")
 	}
 }
 
-// TestKeepStagedKeeper_AResumeThatMeetsTheCellDecidedRunsOnceItIsFree: a
-// RESUME tap that meets the cell being decided (here a holder on another
-// goroutine, as a REQUEST, a SEND BACK or a save holds it) answers ok and takes
-// effect once the cell is free: the tap's pass is turned away and run then
-// (runTurnedAway).
-//
-// Scar: the tap's pass was logged and dropped, so it did nothing, and only the
-// next level sweep, up to a minute on, refilled the spot.
-func TestKeepStagedKeeper_AResumeThatMeetsTheCellDecidedRunsOnceItIsFree(t *testing.T) {
+// TestRestartKeeper_TheTileRestartsOneKeeper: a held keeper's chip tapped is a
+// person restarting that keeper alone. Auto-reorder's restart ends its hold,
+// a person's included, and stamps the restart; keep-staged's hold stands, and
+// nothing is sent. A keeper the Edge does not have is refused, and so is
+// keep-staged at a position that keeps no spot.
+func TestRestartKeeper_TheTileRestartsOneKeeper(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID := keeperCell(t)
-	endedRefill(t, eng, db, nodeID, protocol.StatusCancelled)
-	// A RESUME in the cancel's own second is not after it (SQLite stamps to the
-	// second), as in TestKeepStagedKeeper_ResumeRefillsWithoutASwap.
-	_, err := db.DB.Exec(`UPDATE orders SET updated_at = datetime('now', '-5 seconds') WHERE delivery_node = ?`, ksSpot)
-	testutil.MustNoErr(t, err, "backdate the cancel")
-	mu := eng.primeNodeLock(keeperClaimByID(t, db, nodeID))
-	held, release, gone := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(gone)
-		mu.Lock()
-		close(held)
-		<-release
-		mu.Unlock()
-	}()
-	<-held
-	testutil.MustNoErr(t, eng.ResumeKeepStaged(nodeID), "resume")
-	if got := readSpotOrders(t, db, nodeID); got.refills != 0 {
-		close(release)
-		t.Fatalf("refills = %d while another goroutine holds the cell, want 0 yet", got.refills)
+	endedRefill(t, eng, endByPerson)
+	holdAt(t, eng, nodeID, domain.KeeperAutoReorder, domain.HoldPerson, time.Now().Add(-time.Minute), "Pat")
+	testutil.MustNoErr(t, eng.RestartKeeper(nodeID, domain.KeeperAutoReorder), "the auto-reorder chip")
+	ks, ar := keptSpotHeld(t, db, nodeID)
+	if ar.Held != domain.HoldNone || ar.RestartedAt.IsZero() {
+		t.Errorf("after the tile's restart auto-reorder holds %q (restart %v), want running and stamped", ar.Held, ar.RestartedAt)
 	}
-	close(release)
-	<-gone
-	runTurnedAway(eng)
-	if got := readSpotOrders(t, db, nodeID); got.refills != 1 {
-		t.Fatalf("refills = %d once the cell was free, want the tap's 1: the RESUME the held lock turned away "+
-			"was never run again", got.refills)
+	if ks.Held != domain.HoldPerson {
+		t.Errorf("the auto-reorder restart left keep-staged %q, want the person's hold: one keeper at a time", ks.Held)
+	}
+	if asks, sent := spareAsks(t, eng), ordersSent(t, db, nodeID); len(asks) != 0 || len(sent) != 0 {
+		t.Errorf("the auto-reorder restart asked %+v and sent %v, want nothing", asks, sent)
+	}
+	if err := eng.RestartKeeper(nodeID, "snoozer"); err == nil {
+		t.Error("a restart of a keeper the Edge does not have answered ok")
+	}
+	_, err := db.DB.Exec(`UPDATE style_node_claims SET keep_staged_node = '' WHERE id = ?`, keeperClaimByID(t, db, nodeID).ID)
+	testutil.MustNoErr(t, err, "the claim keeps no spot")
+	if err := eng.RestartKeeper(nodeID, domain.KeeperKeepStaged); err == nil {
+		t.Error("keep-staged restarted at a position that keeps no spot")
 	}
 }
 
-// End to end: a cancelled refill is not re-created by any sweep and the board
-// says so; REQUEST re-arms it. The REQUEST orders nothing for the spot itself:
-// its swap, with the spot bare, fetches from the market and stages on the spot,
-// so the keeper's next pass waits for that leg instead of refilling.
+// End to end: a refill a person cancelled is not asked for again by any sweep and
+// the board says the keeper is stopped, offering the restart; REQUEST restarts it.
+// The REQUEST itself asks only for the line; the sweep after it asks for the spot.
 func TestKeepStagedKeeper_CancelPausesAndRequestResumes(t *testing.T) {
 	t.Parallel()
-	eng, db, nodeID := keeperCell(t)
-	endedRefill(t, eng, db, nodeID, protocol.StatusCancelled)
-	for i := 0; i < 3; i++ {
-		eng.sweepCellLevels()
+	eng, _, nodeID := keeperCell(t)
+	endedRefill(t, eng, endByPerson)
+	if asks := sweeps(t, eng, 3); len(asks) != 0 {
+		t.Fatalf("asked %+v after a cancel, want nothing", asks)
 	}
-	if got := readSpotOrders(t, db, nodeID); got.refills != 0 {
-		t.Fatalf("refills = %d after a cancel, want 0", got.refills)
+	if w := eng.KeepStagedNote(ksLine); !strings.Contains(w.Note, "Stopped by Pat") || w.Hold != domain.HoldPerson {
+		t.Fatalf("board word = %+v, want it to say Pat stopped the keeper", w)
 	}
-	if note := eng.KeepStagedNote(ksLine); !strings.Contains(note, "paused") {
-		t.Fatalf("board note = %q, want it to say the keeper is paused", note)
-	}
-	// SQLite stamps at one-second resolution, and a REQUEST in the same second
-	// as the cancel is not after it.
-	_, err := db.DB.Exec(`UPDATE orders SET updated_at = datetime('now', '-5 seconds'), created_at = datetime('now', '-6 seconds') WHERE delivery_node = ?`, ksSpot)
-	testutil.MustNoErr(t, err, "backdate the cancel")
-	_, err = eng.RequestNodeMaterial(nodeID, 1)
+	_, err := eng.RequestNodeMaterial(nodeID, 1)
 	testutil.MustNoErr(t, err, "REQUEST")
-	if got := readSpotOrders(t, db, nodeID); got.refills != 0 {
-		t.Fatalf("refills = %d after REQUEST, want none: a request asks only for the line", got.refills)
+	if asks := spareAsks(t, eng); len(asks) != 0 {
+		t.Fatalf("REQUEST asked %+v for the spot, want nothing: a request asks only for the line", asks)
 	}
 	eng.sweepCellLevels()
-	if note := eng.KeepStagedNote(ksLine); strings.Contains(note, "paused") || !strings.Contains(note, "still bringing a bin") {
-		t.Errorf("board note = %q after REQUEST, want the pause gone and the keeper waiting for the swap's staging", note)
+	if asks := takeSpareAsks(t, eng, protocol.SpareKeepResponse{}); len(asks) != 1 || !asks[0].Fill {
+		t.Errorf("the sweep after REQUEST asked %+v, want one refill", asks)
+	}
+	if w := eng.KeepStagedNote(ksLine); w.Hold != domain.HoldNone || w.Note != "" {
+		t.Errorf("board word = %+v after REQUEST, want the hold gone", w)
 	}
 }
 
-// NOTHING IS ORDERED AHEAD OF A LIFT. A swap waiting at Core to take the
-// standing spare leaves the spot as it is; the refill comes at the lift
-// (TestKeepStagedKeeper_ALiftAtTheSpotOrdersTheRefill). So a swap cancelled
-// before its lift leaves no refill queued behind a spare that never moved.
-func TestKeepStagedKeeper_NothingAheadOfALift(t *testing.T) {
+// keptSpotHeld is the keep-staged keeper's row at the position, and its
+// auto-reorder's, as the keeper and the sweep read them.
+func keptSpotHeld(t *testing.T, db *store.DB, nodeID int64) (keepStaged, autoReorder domain.KeeperState) {
+	t.Helper()
+	st, _, err := processes.KeepStagedState(db.DB, nodeID)
+	testutil.MustNoErr(t, err, "the keep-staged row")
+	rt, err := db.GetProcessNodeRuntime(nodeID)
+	testutil.MustNoErr(t, err, "runtime")
+	return st, rt.AutoReorder
+}
+
+// A PERSON'S CANCEL OF A SPARE'S REFILL HOLDS ONLY KEEP-STAGED, AND ONE REQUEST
+// RESTARTS IT. The refill is the keep-staged keeper's order (KeeperOf), so the
+// cancel holds that keeper as a person's (orders.Manager.CancelOrderByPerson),
+// written before the end runs the keeper, and leaves the line's auto-reorder
+// running. The line's REQUEST then restarts the keeper (restartAtRequest).
+//
+// Scar: the cancel paused the line's auto-reorder too, so stopping a spare's
+// refill stopped the line asking for its own material.
+func TestKeepStagedKeeper_APersonsCancelOfARefillHoldsOnlyKeepStaged(t *testing.T) {
 	t.Parallel()
-	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
-		map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksSpot: {Occupied: true, PayloadCode: ksPart}})
-	holdingSwap(t, db, nodeID) // built from the keep-staged claim: it lifts the spare
-	for i := 0; i < 3; i++ {
-		eng.sweepCellLevels()
+	eng, db, nodeID := keeperCell(t)
+	refill := ksRefill(t, eng)
+	testutil.MustNoErr(t, eng.orderMgr.CancelOrderByPerson(refill.ID, "Pat"), "a person cancels the refill")
+	testutil.MustNoErr(t, eng.orderMgr.ApplyCoreWord(refill.UUID, orders.CoreWord{Status: protocol.StatusCancelled, Version: 2}),
+		"Core's word on it")
+	if asks := sweeps(t, eng, 3); len(asks) != 0 {
+		t.Errorf("asked %+v after the cancel, want nothing", asks)
 	}
-	if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 0 {
-		t.Fatalf("refills=%d returns=%d with the spare still standing, want none", got.refills, got.returns)
+	ks, ar := keptSpotHeld(t, db, nodeID)
+	if want := "Cancelled an order"; ks.Held != domain.HoldPerson || ks.By != "Pat" || ks.Why != want {
+		t.Errorf("after the refill's cancel keep-staged holds %+v, want a person's by Pat (%q)", ks, want)
+	}
+	if ar.Held != domain.HoldNone {
+		t.Errorf("after the refill's cancel the line's auto-reorder holds %q, want nothing: the refill was keep-staged's", ar.Held)
+	}
+
+	_, err := eng.RequestNodeMaterial(nodeID, 1)
+	testutil.MustNoErr(t, err, "REQUEST")
+	if ks, _ := keptSpotHeld(t, db, nodeID); ks.Held != domain.HoldNone {
+		t.Errorf("after REQUEST keep-staged holds %q, want nothing", ks.Held)
 	}
 }
 
-// A WRONG BIN IS LEFT WHERE IT STANDS, on every pass: the keeper neither sends
-// it anywhere nor orders a refill that could not be set down, and the board
-// names it for a person to move.
-func TestKeepStagedKeeper_AWrongBinIsLeftStanding(t *testing.T) {
+// THE SWEEP'S OWN ASK RESTARTS NOTHING. The line's request door restarts the
+// keepers only at a person's REQUEST (restartAtRequest): an automatic ask is
+// no person's word, so a held keep-staged keeper and a held auto-reorder stay
+// held after it.
+func TestKeepStagedKeeper_AutoReordersOwnAskRestartsNothing(t *testing.T) {
 	t.Parallel()
-	for name, wrong := range map[string]protocol.NodeBinInfo{
-		"another part": {Occupied: true, PayloadCode: "PART-OTHER"},
-		"an empty":     {Occupied: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
-				map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksSpot: wrong})
-			for i := 0; i < 3; i++ {
-				eng.sweepCellLevels()
-			}
-			if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 0 {
-				t.Fatalf("refills=%d returns=%d with a wrong bin on the spot, want none", got.refills, got.returns)
-			}
-			if note := eng.KeepStagedNote(ksLine); !strings.Contains(note, ksSpot) || !strings.Contains(note, "Move it by hand") {
-				t.Errorf("board note = %q, want it to name %s for a person to move", note, ksSpot)
-			}
-		})
+	eng, db, nodeID := keeperCell(t)
+	endedRefill(t, eng, endByPerson)
+	if ks, _ := keptSpotHeld(t, db, nodeID); ks.Held != domain.HoldPerson {
+		t.Fatalf("fixture: the cancelled refill holds keep-staged %q, want a person's", ks.Held)
 	}
-}
+	holdAt(t, eng, nodeID, domain.KeeperAutoReorder, domain.HoldRetry, time.Now().Add(-time.Hour), "a retry run out")
 
-// A lift at the spot runs the keeper at once: the refill behind the spare is
-// ordered at the pickup, not at the swap's end.
-func TestKeepStagedKeeper_ALiftAtTheSpotOrdersTheRefill(t *testing.T) {
-	t.Parallel()
-	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
-		map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksSpot: {}})
-	claim := keeperClaimByID(t, db, nodeID)
-	a, _ := BuildTwoRobotSwapSteps(claim)
-	leg := mkSwapLeg(t, db, nodeID, "lift-swap", a, "")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(leg.ID, string(protocol.StatusInTransit)), "with the fleet")
-
-	order, err := db.GetOrderByUUID(leg.UUID)
-	testutil.MustNoErr(t, err, "leg")
-	eng.keepSpotOnPickup(order, ksSpot)
-	if got := readSpotOrders(t, db, nodeID); got.refills != 1 {
-		t.Fatalf("refills = %d after the lift, want 1", got.refills)
+	_, err := eng.requestNodeMaterialFor(nodeID, 1, protocol.EpisodeTriggerAutoreorder)
+	testutil.MustNoErr(t, err, "the sweep's ask")
+	ks, ar := keptSpotHeld(t, db, nodeID)
+	if ks.Held != domain.HoldPerson {
+		t.Errorf("after the sweep's ask keep-staged holds %q, want the person's hold as it was", ks.Held)
 	}
-	eng.keepSpotOnPickup(order, ksLine)
-	if got := readSpotOrders(t, db, nodeID); got.refills != 1 {
-		t.Fatalf("refills = %d after a pickup elsewhere, want still 1", got.refills)
+	if ar.Held != domain.HoldRetry || !ar.RestartedAt.IsZero() {
+		t.Errorf("the sweep's ask restarted the line's auto-reorder (hold %q, restart %v); it is not a person's",
+			ar.Held, ar.RestartedAt)
 	}
 }

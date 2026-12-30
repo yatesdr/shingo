@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,9 +19,9 @@ import (
 // TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse: engine.LoadBin
 // threads Core's LoadBin DeltaEpoch into the runtime write rather than drop it.
 //
-// This exercises the fallback (ManualLoad) path — no L1 retrieve_empty is in
+// This exercises the fallback path — no L1 retrieve_empty is in
 // flight — and asserts the epoch reached the inventory-delta sink. Downstream L2
-// side-cycle creation is out of scope; ManualLoad is invoked before any L2 work,
+// side-cycle creation is out of scope; the seat is written before any L2 work,
 // so the assertion doesn't depend on LoadBin's overall return.
 //
 // Scar: manually-loaded bins landed at epoch 0, so Core rejected their
@@ -53,13 +54,13 @@ func TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse(t *testing.T) {
 	holdActableBins(t, eng, protocol.NodeBinsRow{Node: "LOADER", Occupied: true, BinID: 42})
 
 	manifest := []protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 100, Description: "x"}}
-	err := eng.LoadBin(nodeID, "PART-A", declaredUOP(100), manifest)
+	err := eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", declaredUOP(100), manifest)
 
-	if len(sink.manualLoadCalls) != 1 {
-		t.Fatalf("expected exactly 1 ManualLoad call, got %d (LoadBin err=%v)", len(sink.manualLoadCalls), err)
+	if len(sink.countFromCoreCalls) != 1 {
+		t.Fatalf("expected exactly 1 count of the LOAD, got %d (LoadBin err=%v)", len(sink.countFromCoreCalls), err)
 	}
-	if got := sink.manualLoadCalls[0].Epoch; got != wantEpoch {
-		t.Errorf("ManualLoad epoch = %d, want %d — Core's LoadBin DeltaEpoch must seed active_bin_epoch, not 0", got, wantEpoch)
+	if got := sink.countFromCoreCalls[0].Epoch; got != wantEpoch {
+		t.Errorf("the LOAD's epoch = %d, want %d — Core's LoadBin DeltaEpoch must seed active_bin_epoch, not 0", got, wantEpoch)
 	}
 }
 
@@ -102,7 +103,7 @@ func TestClearBin_TakesTheEpochCoreReturns(t *testing.T) {
 	bin := clearedBin
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, boundEpoch, 25), "bind the carrier at its current stamp")
 
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, eng.ClearBin(nodeID, drawn(eng, nodeID), "", false, nil), "ClearBin")
 
 	rt, err = db.GetProcessNodeRuntime(nodeID)
 	if err != nil || rt == nil {
@@ -153,7 +154,7 @@ func TestClearBin_IgnoresTheEpochWhenADifferentCarrierIsBound(t *testing.T) {
 	bin := boundBin
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, boundEpoch, 25), "bind a different carrier")
 
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, eng.ClearBin(nodeID, drawn(eng, nodeID), "", false, nil), "ClearBin")
 
 	rt, err = db.GetProcessNodeRuntime(nodeID)
 	if err != nil || rt == nil {
@@ -193,7 +194,7 @@ func TestClearBin_TheZeroLandsOnlyOnTheClearedCarrier(t *testing.T) {
 	before, err := db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read the seat")
 
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, eng.ClearBin(nodeID, drawn(eng, nodeID), "", false, nil), "ClearBin")
 
 	after, err := db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read the seat")
@@ -223,7 +224,6 @@ func declaredUOP(n int64) *int64 { return &n }
 type loadBinWireProbe struct {
 	got         *BinLoadRequest
 	resolvedUOP int
-	noBin       bool   // answer as a Core whose LOAD reply names no bin
 	during      func() // runs while Core holds the LOAD, before it answers
 }
 
@@ -238,12 +238,8 @@ func (p *loadBinWireProbe) server(t *testing.T) *httptest.Server {
 			if p.during != nil {
 				p.during()
 			}
-			bin := int64(42)
-			if p.noBin {
-				bin = 0
-			}
 			_ = json.NewEncoder(w).Encode(BinLoadResponse{
-				Status: "ok", BinID: bin, PayloadCode: "PART-A",
+				Status: "ok", BinID: 42, PayloadCode: "PART-A",
 				UOPRemaining: p.resolvedUOP, DeltaEpoch: 1,
 			})
 		default:
@@ -281,7 +277,7 @@ func TestLoadBin_UndeclaredCountTravelsAsAbsence(t *testing.T) {
 	probe := &loadBinWireProbe{resolvedUOP: 40}
 	eng, _, nodeID := loadBinTestEngine(t, probe.server(t))
 
-	_ = eng.LoadBin(nodeID, "PART-A", nil,
+	_ = eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", nil,
 		[]protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 250}})
 
 	if probe.got == nil {
@@ -304,7 +300,7 @@ func TestLoadBin_DeclaredCountTravelsAsGiven(t *testing.T) {
 	eng, _, nodeID := loadBinTestEngine(t, probe.server(t))
 
 	declared := int64(250)
-	_ = eng.LoadBin(nodeID, "PART-A", &declared,
+	_ = eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", &declared,
 		[]protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 250}})
 
 	if probe.got == nil || probe.got.UOPCount == nil {
@@ -339,7 +335,7 @@ func TestLoadBin_DeclaredZeroIsRefused(t *testing.T) {
 		t.Parallel()
 		probe := &loadBinWireProbe{resolvedUOP: 0}
 		eng, _, nodeID := loadBinTestEngine(t, probe.server(t))
-		err := eng.LoadBin(nodeID, "PART-A", &zero,
+		err := eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", &zero,
 			[]protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 250}})
 		if err == nil || err.Error() != want {
 			t.Errorf("LoadBin of 0 answered %v, want %q", err, want)
@@ -353,7 +349,7 @@ func TestLoadBin_DeclaredZeroIsRefused(t *testing.T) {
 		probe := &loadBinWireProbe{resolvedUOP: 0}
 		eng, _, nodeID := loadBinTestEngine(t, probe.server(t))
 		negative := int64(-3)
-		err := eng.LoadBin(nodeID, "PART-A", &negative,
+		err := eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", &negative,
 			[]protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 250}})
 		if err == nil || err.Error() != want {
 			t.Errorf("LoadBin of -3 answered %v, want %q: a LOAD's count is 1 or more, one check", err, want)
@@ -367,7 +363,7 @@ func TestLoadBin_DeclaredZeroIsRefused(t *testing.T) {
 		const window = "SC-RP-ZERO"
 		eng, core, nodeID := scHomeEngine(t, window)
 		core.setPartial(window, "PART-SC", 30, 100)
-		err := eng.LoadBin(nodeID, "", &zero, scManifest)
+		err := eng.LoadBin(nodeID, drawn(eng, nodeID), "", &zero, scManifest)
 		if err == nil || err.Error() != want {
 			t.Errorf("LoadBin of 0 on a partial answered %v, want %q", err, want)
 		}
@@ -394,7 +390,7 @@ func TestLoadBin_SeatsTheCountCoreResolved(t *testing.T) {
 
 	// Undeclared: the request carries nothing, so the only count in the system
 	// is the one Core sends back.
-	_ = eng.LoadBin(nodeID, "PART-A", nil,
+	_ = eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", nil,
 		[]protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 250}})
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
@@ -408,61 +404,52 @@ func TestLoadBin_SeatsTheCountCoreResolved(t *testing.T) {
 	}
 }
 
-// TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead: a LOAD whose
-// answer names no bin (a Core that predates the field) writes Core's count
-// onto the seat with no cart. That write is for the seat as the tap read it,
-// here empty: a cart that lands while Core holds the LOAD (B, bin 4402 at 40)
-// keeps its seat and count. The control row has nothing land, and the empty
-// seat takes Core's count.
-func TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead(t *testing.T) {
+// TestLoadBin_TheEmptysReceiptGoesAheadOfTheAsk: the LOAD tap is the receipt of
+// the delivered empty, and it is on its way before Core is asked to load: Core
+// hears it first, and hears it when the station never learns the LOAD's answer.
+// A LOAD Core refuses has received the empty all the same, which stands there.
+//
+// Scar: the receipt waited for the LOAD's answer. A station restarted in
+// between never sent it, and the window's next empty was refused as one
+// already owed until Core's sweep received the first.
+func TestLoadBin_TheEmptysReceiptGoesAheadOfTheAsk(t *testing.T) {
 	t.Parallel()
-	const b = int64(4402)
-	for _, c := range []struct {
-		name      string
-		land      bool
-		wantBin   int64 // 0: none
-		wantCount int
-	}{
-		{name: "control: nothing landed", wantCount: 4500},
-		{name: "B landed while Core held the LOAD", land: true, wantBin: b, wantCount: 40},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			probe := &loadBinWireProbe{resolvedUOP: 4500, noBin: true}
-			eng, db, nodeID := loadBinTestEngine(t, probe.server(t))
-			if c.land {
-				probe.during = func() {
-					bin := b
-					if err := db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, &bin, 1, 40); err != nil {
-						t.Errorf("B lands: %v", err)
-					}
-				}
+	probe := &loadBinWireProbe{resolvedUOP: 40}
+	eng, db, nodeID := loadBinTestEngine(t, probe.server(t))
+	l1 := scDeliveredRetrieve(t, db, "l1-receipt-first", protocol.OrderTypeRetrieveEmpty, nodeID, true, "LOADER")
+	received := func() string {
+		o, err := db.GetOrder(l1)
+		msgs, oerr := db.ListPendingOutbox(100)
+		if err != nil || oerr != nil {
+			return fmt.Sprintf("%v, %v", err, oerr)
+		}
+		n := 0
+		for _, m := range msgs {
+			if m.MsgType == protocol.TypeOrderReceipt {
+				n++
 			}
-			_ = eng.LoadBin(nodeID, "PART-A", nil, []protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 250}})
-			rt, err := db.GetProcessNodeRuntime(nodeID)
-			if err != nil || rt == nil {
-				t.Fatalf("read runtime: %v", err)
-			}
-			var bin int64
-			if rt.ActiveBinID != nil {
-				bin = *rt.ActiveBinID
-			}
-			if bin != c.wantBin || rt.RemainingUOPCached != c.wantCount {
-				t.Errorf("the seat holds bin %d at %d, want bin %d (0: none) at %d", bin, rt.RemainingUOPCached, c.wantBin, c.wantCount)
-			}
-		})
+		}
+		return fmt.Sprintf("%s, receipts queued %d", o.Status, n)
+	}
+	var atTheAsk string
+	probe.during = func() { atTheAsk = received() }
+	_ = eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", nil, []protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 250}})
+	const want = "confirmed, receipts queued 1"
+	if atTheAsk != want {
+		t.Errorf("the empty's order while Core holds the LOAD: %s; want %s", atTheAsk, want)
+	}
+	if after := received(); after != want {
+		t.Errorf("the empty's order after the LOAD: %s; want %s", after, want)
 	}
 }
 
-// TestLoadBin_ARefusedLoadRecordsNoIdentity: what the loaded cart is (the
-// operator's part) is recorded only with the seat write it describes. The LOAD
-// answer names no bin, so its write is for the seat as the tap read it, empty;
-// a cart landing while Core holds the LOAD (bin 4402, recorded as PART-B by its
-// landing) refuses it, and the seat still says PART-B from the landing. The
-// control rows have nothing land, and the seat says PART-A from the operator.
+// TestLoadBin_ItsAnswerLeavesALaterBinsSeatAlone: Core's yes to a LOAD of bin
+// 42 comes after another cart (bin 4402, recorded as PART-B by its landing) has
+// taken the window. The seat keeps the cart that stands there, its count and
+// what it is. The control rows have nothing land, and the seat takes the LOAD's.
 // The failedL1 rows add a delivered L1 whose confirm fails (a statement that
 // aborts), so the LOAD's early record precedes the same hand load.
-func TestLoadBin_ARefusedLoadRecordsNoIdentity(t *testing.T) {
+func TestLoadBin_ItsAnswerLeavesALaterBinsSeatAlone(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name       string
@@ -470,16 +457,18 @@ func TestLoadBin_ARefusedLoadRecordsNoIdentity(t *testing.T) {
 		failedL1   bool
 		wantPart   domain.LinesidePayloadCode
 		wantSource domain.CarrierSource
+		wantSeat   string
 	}{
-		{name: "control: nothing landed", wantPart: "PART-A", wantSource: domain.CarrierFromOperator},
-		{name: "B landed while Core held the LOAD", land: true, wantPart: "PART-B", wantSource: domain.CarrierFromLanding},
-		{name: "control: the L1's confirm failed, nothing landed", failedL1: true, wantPart: "PART-A", wantSource: domain.CarrierFromOperator},
+		{name: "control: nothing landed", wantPart: "PART-A", wantSource: domain.CarrierFromOperator, wantSeat: "42 at 4500"},
+		{name: "B landed while Core held the LOAD", land: true, wantPart: "PART-B", wantSource: domain.CarrierFromLanding, wantSeat: "4402 at 40"},
+		{name: "control: the L1's confirm failed, nothing landed", failedL1: true, wantPart: "PART-A", wantSource: domain.CarrierFromOperator,
+			wantSeat: "42 at 4500"},
 		{name: "the L1's confirm failed, B landed while Core held the LOAD", land: true, failedL1: true,
-			wantPart: "PART-B", wantSource: domain.CarrierFromLanding},
+			wantPart: "PART-B", wantSource: domain.CarrierFromLanding, wantSeat: "4402 at 40"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			probe := &loadBinWireProbe{resolvedUOP: 4500, noBin: true}
+			probe := &loadBinWireProbe{resolvedUOP: 4500}
 			eng, db, nodeID := loadBinTestEngine(t, probe.server(t))
 			if c.failedL1 {
 				l1, err := db.CreateOrder("l1-confirm-fails", protocol.OrderTypeRetrieve, &nodeID, true, 1, "LOADER", "", "", protocol.Height{}, false, "", "", "")
@@ -496,12 +485,20 @@ func TestLoadBin_ARefusedLoadRecordsNoIdentity(t *testing.T) {
 						t.Errorf("B lands: %v", err)
 					}
 					eng.recordLinesideCarrier(nodeID, "LOADER", domain.KnownCarrier("PART-B"), domain.CarrierFromLanding)
+					eng.ApplyNodeBinsRows([]protocol.NodeBinsRow{{Node: "LOADER", State: protocol.BinsStateOccupied, Occupied: true, BinID: bin}})
 				}
 			}
-			_ = eng.LoadBin(nodeID, "PART-A", nil, []protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 250}})
+			_ = eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", nil, []protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 250}})
 			rt, err := db.GetProcessNodeRuntime(nodeID)
 			if err != nil || rt == nil {
 				t.Fatalf("read runtime: %v", err)
+			}
+			seat := "none"
+			if rt.ActiveBinID != nil {
+				seat = fmt.Sprintf("%d at %d", *rt.ActiveBinID, rt.RemainingUOPCached)
+			}
+			if seat != c.wantSeat {
+				t.Errorf("the seat holds bin %s, want %s", seat, c.wantSeat)
 			}
 			if rt.LinesidePayloadCode != c.wantPart || rt.LinesideSource != string(c.wantSource) {
 				t.Errorf("the seat says its cart is %q from %q, want %q from %q",

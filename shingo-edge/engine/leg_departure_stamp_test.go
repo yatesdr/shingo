@@ -471,8 +471,7 @@ func TestBinPickedUp_NoProcessNodeOrderIsSilent(t *testing.T) {
 // it lands: one departure log line across both events.
 //
 // Scar: the step-8 stamp hid the leg from every admission reader while the
-// position it had just filled still read empty to Core, the level sweep and
-// the downgrade.
+// position it had just filled still read empty to Core and the level sweep.
 func TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded(t *testing.T) {
 	t.Parallel()
 	f := newStampFixture(t, protocol.SwapModeSingleRobot, false, false)
@@ -493,8 +492,8 @@ func TestBinPickedUp_HoldsTheCellUntilThePlacementIsRecorded(t *testing.T) {
 	o := f.departedAt(t)
 	if o.Departed {
 		t.Fatal("the leg departed at step 8 with its own step-7 placement unrecorded — that is the " +
-			"double-supply race: the cell reads free, the sweep downgrades to a bare move, and the move " +
-			"arrives at a position this leg has already filled")
+			"double-supply race: the cell reads free, the sweep asks again, and Core reads the line bare, so " +
+			"a second bin arrives at a position this leg has already filled")
 	}
 	if o.CellLeftAt == nil {
 		t.Error("cell_left_at was not stamped — the robot HAS left the cell's nodes, and that half of the " +

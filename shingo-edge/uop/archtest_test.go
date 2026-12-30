@@ -138,22 +138,17 @@ func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 		filepath.Join("engine", "handler_bin_epoch_refresh.go"): true, // stamp-only refresh, documented
 	}
 	patterns := []string{
-		".BindEmptySlotUnlessDeparted(",
-		".BindEmptySlotUnlessDepartedIn(",
 		"SetProcessNodeActiveBinID(",
-		"SetProcessNodeActiveBinIDAndEpoch(",
 		"ClearProcessNodeActiveBinAndCount(",
 		"LeaveProcessNodeSeat(",
 		"SetProcessNodeRuntime(",
 		"SetProcessNodeRuntimeWithBin(",
 		"SetProcessNodeRuntimeWithBinAndEpoch(",
-		"SetProcessNodeRuntimeClaimCountAndEpoch(",
 		"SetProcessNodeCountFromCoreIn(",
 		"RefreshProcessNodeEpoch(",
 		// The landing's bind.
 		".BindLandingAt(",
 		".BindLandingIn(",
-		"SetProcessNodeRuntimeForLoadIn(",
 	}
 
 	var bad []string
@@ -196,7 +191,7 @@ func TestArch_ActiveBinPointerWritersAreKnown(t *testing.T) {
 // identity is written from one place, so "who last said what this carrier is"
 // has an answer. The patterns: the store doors the doorway calls, and the SQL
 // column, assigned only in the doorway's statement
-// (processes.writeRuntimeLineside).
+// (processes.SetRuntimeLinesidePayload).
 //
 // Scar: active_claim_id, which the identity replaced as "what stands here",
 // is written by many paths, most of them stamping the requested style, with
@@ -212,14 +207,6 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 		},
 		"lineside_payload_code=": {
 			filepath.Join("store", "processes", "processes.go"): true,
-		},
-		"SwapRuntimeLinesidePayload": {
-			filepath.Join("engine", "lineside_carrier_doorway.go"): true,
-			filepath.Join("store", "processes", "processes.go"):    true,
-		},
-		"RestoreRuntimeLinesidePayload": {
-			filepath.Join("engine", "lineside_carrier_doorway.go"): true,
-			filepath.Join("store", "processes", "processes.go"):    true,
 		},
 	}
 
@@ -239,7 +226,7 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 		if rel == filepath.Join("store", "processes", "processes.go") {
 			if n := strings.Count(string(data), "lineside_payload_code="); n != 1 {
 				bad = append(bad, fmt.Sprintf("%s assigns lineside_payload_code= in %d statements, want 1 "+
-					"(the doorway's writeRuntimeLineside)", rel, n))
+					"(the doorway's SetRuntimeLinesidePayload)", rel, n))
 			}
 		}
 		for pat, patAllowed := range patterns {
@@ -268,10 +255,10 @@ func TestArch_ResidentPayloadHasOneDoorway(t *testing.T) {
 // through uop.LeaveSeat and records the departure through the lineside
 // doorway; no other production file may call LeaveSeat on the sink, or record
 // a departure on its own: a second caller is a door that nulls active_bin_id
-// and can forget the identity. Tests are exempt. The same file
-// is the one door for a count Core made for a bound carrier
-// (Engine.setSeatCountLocked, under countMu): a second caller of the sink's
-// SetClaimCountAndEpoch would write a seat beside the count lock.
+// and can forget the identity. Tests are exempt. A number Core set for a bin
+// has one door too (Engine.countAtRow, engine/count_fence.go): a second caller of
+// the sink's CountFromCore, or of the store's statement, would write a seat beside
+// the count lock and the row the number is as of.
 func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
@@ -285,7 +272,8 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	patterns := []struct{ text, alsoAllowed string }{
 		{".LeaveSeat(", delegates},
 		{"domain.CarrierDeparted", ""},
-		{".SetClaimCountAndEpoch(", ""}, // a Core-made count, under countMu
+		{".CountFromCore(", filepath.Join("engine", "count_fence.go")},
+		{".SetCountFromCore(", delegates},
 	}
 	var bad []string
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
@@ -321,24 +309,23 @@ func TestArch_CarrierLeavesThroughOneVerb(t *testing.T) {
 	})
 	testutil.MustNoErr(t, err, "walk")
 	if len(bad) > 0 {
-		t.Errorf("a carrier departure, or a Core-made seat count, outside carrier_left.go:\n  %s\n\n"+
+		t.Errorf("a carrier departure, or a count of Core's, outside its verb:\n  %s\n\n"+
 			"Call Engine.leaveSeat with the cart the act read (carrierLeftAsSeen or carrierLeftIfBound when countMu is not "+
 			"held) — it clears the pointer and the count and records the departure through the lineside doorway, so the "+
-			"identity cannot be left behind; write a count Core made through Engine.setSeatCountLocked.",
+			"identity cannot be left behind; write a number Core set through Engine.countAtRow.",
 			strings.Join(bad, "\n  "))
 	}
 }
 
-// TestArch_TheClosedCartHasOneReader pins who reads a seat's closed cart, now
-// the log's (stationlog.ClosedCartSQL: the "after" of the seat's latest cart
-// row): the store's statements, the log's own rows and its purge (which keeps
-// that row), the verbs that end it (engine/carrier_left.go, through the
-// field), and nothing else. Every other reader reads ActiveBinID, which a
+// TestArch_TheClosedCartHasOneReader pins who reads and writes a seat's closed cart
+// (closed_cart, read by stationlog.ClosedCartSQL and written by AppendSeat): the
+// store's statements, the log's own rows, the verbs that end it
+// (engine/carrier_left.go, through the field), and nothing else. Every other reader reads ActiveBinID, which a
 // produce RELEASE clears, so it reads the seat empty, as the board shows it.
 // It reads code, not comments: a field read (x.ClosedBinID), a call of
-// ClosedCartSQL, or a string naming the log's closed flag or the dropped
-// column (closed_bin_id, left only in the migrations that made and moved it
-// and the boot's shape check). Tests are exempt.
+// ClosedCartSQL, or a string naming the column, a log row's closed flag, or the
+// column v70 dropped (closed_bin_id, left only in the migrations that made and moved
+// it and the boot's shape check). Tests are exempt.
 func TestArch_TheClosedCartHasOneReader(t *testing.T) {
 	t.Parallel()
 	root := edgeRepoRoot(t)
@@ -348,11 +335,13 @@ func TestArch_TheClosedCartHasOneReader(t *testing.T) {
 	}
 	readAllowed := map[string]bool{
 		filepath.Join("store", "processes", "processes.go"):   true, // the statements
-		filepath.Join("store", "stationlog", "stationlog.go"): true, // the read, a row's seat after it, the purge's keep
+		filepath.Join("store", "stationlog", "stationlog.go"): true, // the read, its one writer, a row's seat after it
 	}
 	columnAllowed := map[string]bool{
 		filepath.Join("store", "migration_v67.go"): true, // its DDL
 		filepath.Join("store", "migration_v70.go"): true, // the move to the log, and its way back
+		filepath.Join("store", "migration_v86.go"): true, // the move to the seat's row, and its way back
+		filepath.Join("store", "migrations.go"):    true, // the migrations' names
 		filepath.Join("store", "boot_check.go"):    true, // the pre-merge numbering's shape, read before a start
 	}
 	var bad []string
@@ -380,7 +369,7 @@ func TestArch_TheClosedCartHasOneReader(t *testing.T) {
 				}
 			case *ast.Ident:
 				if x.Name == "ClosedCartSQL" && !readAllowed[rel] {
-					bad = append(bad, fmt.Sprintf("%s reads the log's closed cart (ClosedCartSQL)", fset.Position(x.Pos())))
+					bad = append(bad, fmt.Sprintf("%s reads the seat's closed cart (ClosedCartSQL)", fset.Position(x.Pos())))
 				}
 			case *ast.BasicLit:
 				if x.Kind != token.STRING {
@@ -388,6 +377,10 @@ func TestArch_TheClosedCartHasOneReader(t *testing.T) {
 				}
 				if strings.Contains(x.Value, "closed_bin_id") && !columnAllowed[rel] {
 					bad = append(bad, fmt.Sprintf("%s names closed_bin_id, the closed cart's old home", fset.Position(x.Pos())))
+				}
+				if strings.Contains(x.Value, "closed_cart") && !strings.Contains(x.Value, "closed_cart_left") &&
+					rel != filepath.Join("store", "stationlog", "stationlog.go") && !columnAllowed[rel] {
+					bad = append(bad, fmt.Sprintf("%s names closed_cart", fset.Position(x.Pos())))
 				}
 				if strings.Contains(x.Value, "after.closed") && !readAllowed[rel] && !columnAllowed[rel] {
 					bad = append(bad, fmt.Sprintf("%s reads the log's closed flag", fset.Position(x.Pos())))
@@ -426,5 +419,92 @@ func edgeRepoRoot(t *testing.T) string {
 			t.Fatalf("no shingoedge go.mod found walking up from %s", cwd)
 		}
 		dir = parent
+	}
+}
+
+// rawCountReaders is every function that reads a seat's stored count
+// (RuntimeState.RemainingUOPCached, or its column in a statement outside the
+// store). That number does not know of a COUNT, LOAD or CLEAR pressed at the
+// seat that Core has not answered.
+var rawCountReaders = []string{
+	"domain.ClaimPartOnHand",
+	"domain.EmptyOfAnotherPart",
+	"domain.HoldsAnotherPartsParts",
+	"engine.SimMachineReady",
+	"engine.asOfItsRow",
+	"engine.binNotDone",
+	"engine.carryFlipBucket",
+	"engine.drainOf",
+	"engine.evacDispositionForTask",
+	"engine.finalizeDepartingProduce",
+	"engine.flipTargetReady",
+	"engine.materialCount",
+	"engine.pressed",
+	"engine.produceOrigin",
+	"engine.produceRequest",
+	"engine.requestAtLoader",
+	"engine.runtimeRemaining",
+	"engine.seatInput",
+	"engine.writeAct",
+	"service.SeatOfferFacts",
+	"service.servedHave",
+	"store/processes.SeatAsReadOf",
+	"store/processes.scanRuntime",
+	"uop.BuildProtocolDisposition",
+	"uop.ComputeReleaseRemainingUOP",
+}
+
+// TestArch_TheSeatsRawCountHasNoNewReader: rawCountReaders is who reads the raw
+// count, and it only shrinks. A reader that decides something takes the seat as
+// its people left it (engine asPressed). The store's own SQL is not looked at,
+// nor are tests.
+func TestArch_TheSeatsRawCountHasNoNewReader(t *testing.T) {
+	t.Parallel()
+	root := edgeRepoRoot(t)
+	reads := map[string]bool{}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		rel, err := filepath.Rel(root, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		for _, decl := range f.Decls {
+			name := "a declaration of " + filepath.Base(path)
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				name = fn.Name.Name
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				field, _ := n.(*ast.SelectorExpr)
+				sql, _ := n.(*ast.BasicLit)
+				if field != nil && field.Sel.Name == "RemainingUOPCached" ||
+					sql != nil && sql.Kind == token.STRING && strings.Contains(sql.Value, "remaining_uop_cached") &&
+						!strings.HasPrefix(rel, "store") && !strings.HasPrefix(sql.Value, "`json:") {
+					reads[rel+"."+name] = true
+				}
+				return true
+			})
+		}
+		return nil
+	})
+	testutil.MustNoErr(t, err, "walk")
+	listed := map[string]bool{}
+	for _, r := range rawCountReaders {
+		listed[r] = true
+		if !reads[r] {
+			t.Errorf("%s no longer reads the raw count: take it off rawCountReaders", r)
+		}
+	}
+	for r := range reads {
+		if !listed[r] {
+			t.Errorf("%s reads the raw count of a seat, which a waiting press has changed already: read the seat as pressed (engine asPressed)", r)
+		}
 	}
 }

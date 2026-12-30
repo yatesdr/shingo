@@ -42,6 +42,26 @@ type Step struct {
 	// scanner replay, not just on the intake pass, so losing it at any hop would
 	// silently un-reserve the node on the first retry.
 	ExclusiveSlot bool `json:"exclusive_slot,omitempty"`
+	// SpareNode mirrors protocol.ComplexOrderStep.SpareNode: the kept spot this
+	// fetch's bin may already stand on. Fit reads it.
+	SpareNode string `json:"spare_node,omitempty"`
+	// ElseFrom mirrors protocol.ComplexOrderStep.ElseFrom: where this pickup's
+	// bin is fetched from when none is at Node. The reserve reads it.
+	ElseFrom string `json:"else_from,omitempty"`
+	// Takes mirrors protocol.ComplexOrderStep.Takes: which bin this lift is for.
+	// Fit and the reserve read it.
+	Takes protocol.Takes `json:"takes,omitempty"`
+	// Purpose mirrors protocol.ComplexOrderStep.Purpose: the station decision a
+	// station wait belongs to. Fit leaves a swap's out when nothing is swapped.
+	Purpose string `json:"purpose,omitempty"`
+	// KeepWait is set on a wait whose request was already old when Core first
+	// read it: a person may have fed the line by hand since, so Fit keeps it.
+	KeepWait bool `json:"keep_wait,omitempty"`
+	// Sent is, on a fitted plan's first step, the plan as sent, and From is each
+	// step's place in it, counted from 1; 0 is a step Fit made. AsSent reads
+	// them: the next pass fits the plan as sent to the floor again.
+	Sent []Step `json:"sent,omitempty"`
+	From int    `json:"from,omitempty"`
 	// Credit is the credit a gate gave this set-down THIS PASS when its node
 	// stands occupied and the swap sibling's lift will clear it with the sibling
 	// waiting standing there (ClearAtStep, CreditStanding). It is not stamped:
@@ -88,6 +108,13 @@ type Step struct {
 	// again. From then the wait is Core's (dispatch.coreOwnsWait), reported as
 	// WaitKindSettle, and it keeps its own kind, as a turn-held wait does.
 	Settle *SettleHold `json:"settle,omitempty"`
+	// Redirect is set on the STATION wait a robot stood at when Core replaced
+	// the rest of its route with one that takes its bins home
+	// (dispatch/redirect_home.go), and Core holds the send of that rest. While the
+	// row is at the wait it is Core's (dispatch.coreOwnsWait), reported as
+	// WaitKindSettle; it stays once passed, so the order is not redirected
+	// again and confirms itself at delivered.
+	Redirect *RedirectHold `json:"redirect,omitempty"`
 
 	// Vacate is set on a DROPOFF the vacated-slot rule admitted: a drop that
 	// would otherwise have waited, onto a node whose only bin a committed lift
@@ -146,6 +173,27 @@ type SettleHold struct {
 	// Station and Env are the press's station and envelope id.
 	Station string `json:"station"`
 	Env     string `json:"env,omitempty"`
+}
+
+// RedirectHold is the mark of a redirect (Step.Redirect).
+type RedirectHold struct {
+	// At is when Core took the wait: five minutes on, with the fleet not
+	// holding the new rest, the order is cancelled.
+	At time.Time `json:"redirected_at"`
+	// AskedAt is when the last fleet call for the new rest failed, as on
+	// SettleHold.
+	AskedAt time.Time `json:"redirect_asked_at"`
+	// Written is set once the new rest is in the plan. Until then Core waits
+	// for the fleet to answer whether it took the rest the wait was gating.
+	Written bool `json:"rest_written,omitempty"`
+	// Supersedes is the station's release Core held at the wait when the
+	// redirect took it, kept while the new rest is not written; the write hands
+	// it back (dispatch.supersededPress). For a turn or vacate hold Core kept
+	// the station but no envelope.
+	Supersedes *SettleHold `json:"supersedes,omitempty"`
+	// ToLine is a changeover CANCEL's: a bin set aside off the line goes back
+	// onto it (dispatch.homeRest), also when the rest is written on a later ask.
+	ToLine bool `json:"to_line,omitempty"`
 }
 
 // TransportLegs expresses a single-bin transport (retrieve, retrieve_empty or

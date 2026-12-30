@@ -23,7 +23,7 @@ func TestCompoundChild_CarriesTheBinsPayloadCode(t *testing.T) {
 
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	parent := mkQueuedComplexParent(t, db, "uuid-child-payload", bp.Code)
-	d.planBuriedReshuffleAtIntake(parent, bp.Code, "line-1",
+	d.handleComplexBurial(parent,
 		&BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
 
 	// The legs are read off the demand's dig (laneClearChildren).

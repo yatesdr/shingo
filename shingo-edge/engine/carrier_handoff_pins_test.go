@@ -25,9 +25,9 @@ func binPtr(id int64) *int64 { return &id }
 
 // tickConsume emits one consume tick of delta for the style.
 func tickConsume(eng *Engine, processID, styleID int64, delta int64) {
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: delta,
-	}})
+	})
 }
 
 func runtimeOf(t *testing.T, eng *Engine, nodeID int64) *processes.RuntimeState {
@@ -43,8 +43,7 @@ func runtimeOf(t *testing.T, eng *Engine, nodeID int64) *processes.RuntimeState 
 // The seat fixtures below build a seat through the doors production writes it
 // by, each from the row as it stands: the landing's bind (processes.BindLanding),
 // the leave (processes.LeaveSeat), the claim (processes.SetRuntimeClaim), Core's
-// count (processes.SetCountFromCore, and at an empty seat
-// processes.SetRuntimeClaimCountAndEpoch) and the tick's hold
+// count (processes.SetCountFromCore) and the tick's hold
 // (processes.HoldSeatUOP), so a seat they build is one the plant can reach. A
 // door that refuses is the fixture's error.
 
@@ -57,7 +56,8 @@ func seatBind(db *store.DB, nodeID int64, claimID, bin *int64, n int) error {
 		return err
 	}
 	if bin != nil && rt.ActiveBinID != nil && *rt.ActiveBinID == *bin {
-		return landedBy("Core's count")(db.SetProcessNodeCountFromCoreIn(db.DB, nodeID, claimID, *bin, rt.ActiveBinEpoch, n, ""))
+		return landedBy("Core's count")(db.SetProcessNodeCountFromCoreIn(db.DB, processes.CoreCount{Seat: processes.CarrierOf(rt),
+			Claim: claimID, Bin: *bin, Epoch: rt.ActiveBinEpoch, Count: n}))
 	}
 	if rt.ActiveBinID != nil {
 		if err := landedBy("the leave")(db.LeaveProcessNodeSeat(db.DB, nodeID, processes.Leave{BinID: rt.ActiveBinID})); err != nil {
@@ -136,10 +136,11 @@ func seatHold(db *store.DB, nodeID int64, delta int, part string) error {
 
 // seatClaimCountDoors is seatClaimCount on the seat as rt read it.
 func seatClaimCountDoors(db *store.DB, rt *processes.RuntimeState, claimID *int64, n int) error {
+	c := processes.CoreCount{Seat: processes.CarrierOf(rt), Claim: claimID, Epoch: rt.ActiveBinEpoch, Count: n, Onto: processes.OntoRead}
 	if rt.ActiveBinID != nil {
-		return landedBy("Core's count")(db.SetProcessNodeCountFromCoreIn(db.DB, rt.ProcessNodeID, claimID, *rt.ActiveBinID, rt.ActiveBinEpoch, n, ""))
+		c.Bin, c.Onto = *rt.ActiveBinID, processes.OntoHeld
 	}
-	return landedBy("Core's count at an empty seat")(db.SetProcessNodeRuntimeClaimCountAndEpoch(processes.CarrierOf(rt), claimID, n, 0, rt.ActiveBinEpoch, ""))
+	return landedBy("Core's count")(db.SetProcessNodeCountFromCoreIn(db.DB, c))
 }
 
 // landedBy reads a door's answer as a fixture's error: refused is one.
@@ -494,7 +495,8 @@ func TestPinF7_LocalClearThenTickThenUnfencedEchoKeepsTheTick(t *testing.T) {
 	const bin, e = int64(8701), int64(5)
 	b := bin
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &claimID, &b, e, 40), "bound at E")
-	landed, err := db.SetProcessNodeRuntimeClaimCountAndEpoch(processes.CarrierOf(runtimeOf(t, eng, nodeID)), &claimID, 0, bin, e+1, "")
+	landed, err := db.SetProcessNodeCountFromCoreIn(db.DB, processes.CoreCount{Seat: processes.CarrierOf(runtimeOf(t, eng, nodeID)),
+		Claim: &claimID, Bin: bin, Epoch: e + 1, Onto: processes.OntoRead})
 	testutil.MustNoErr(t, err, "the local CLEAR")
 	if !landed {
 		t.Fatal("the local CLEAR did not land on the bound carrier")
@@ -511,7 +513,7 @@ func TestPinF7_LocalClearThenTickThenUnfencedEchoKeepsTheTick(t *testing.T) {
 }
 
 // TestPinF7_LocalLoadThenTickThenUnfencedEchoKeepsTheTick: LOAD the same way:
-// ManualLoad writes N at E+1 from the reply; one tick; Core's A4 {B, N, E+1}
+// The LOAD writes N at E+1 from the reply; one tick; Core's A4 {B, N, E+1}
 // arrives. The station reads N − 1.
 func TestPinF7_LocalLoadThenTickThenUnfencedEchoKeepsTheTick(t *testing.T) {
 	t.Parallel()

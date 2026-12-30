@@ -60,7 +60,7 @@ type NodeAction struct {
 	// CoreNodeName is the node's CORE name — the identity every routing
 	// decision is keyed by. NodeName is the Edge's display name and the two
 	// are free to differ, so what edits an action's legs by node
-	// (carryOutFirst, holdSpareInbound) has to read this one.
+	// (carryOutFirst, holdInbound) has to read this one.
 	CoreNodeName string
 	Situation    string
 	SupplyOrder  *OrderSpec           // "next material" — staging / delivery order. nil for drops.
@@ -209,7 +209,8 @@ func ToPreviewSpec(spec *OrderSpec) *PreviewSpec {
 		return nil
 	}
 	if spec.Complex != nil {
-		from, to := stepEnds(spec.Complex.Steps)
+		steps := withoutClearing(spec.Complex.Steps)
+		from, to := stepEnds(steps)
 		if to == "" {
 			// A complex order with no dropoff step still ends somewhere, and
 			// the delivery node is where.
@@ -222,7 +223,7 @@ func ToPreviewSpec(spec *OrderSpec) *PreviewSpec {
 			AutoConfirm:  spec.Complex.AutoConfirm,
 			From:         from,
 			To:           to,
-			Hold:         holdOf(spec.Complex.Steps),
+			Hold:         holdOf(steps),
 		}
 	}
 	if spec.Retrieve != nil {
@@ -247,6 +248,23 @@ func ToPreviewSpec(spec *OrderSpec) *PreviewSpec {
 	return nil
 }
 
+// withoutClearing is steps without each lift that clears a node for the robot to
+// hold at (TakesClear) and its set-down: the bin it takes, if one stands there, is
+// neither the one the leg brings nor the one it takes away.
+// PIN: TestToolChange_ThePreviewSaysWhereTheNewBinComesFrom
+func withoutClearing(steps []protocol.ComplexOrderStep) []protocol.ComplexOrderStep {
+	var out []protocol.ComplexOrderStep
+	clears := false
+	for _, st := range steps {
+		if st.Takes == protocol.TakesClear || (clears && st.Action == protocol.ActionDropoff) {
+			clears = st.Takes == protocol.TakesClear
+			continue
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
 // stepEnds is a complex order's first pickup and last dropoff, not its first
 // two stops: a sequence can pick up once and drop off two or three times, and
 // the sentence is about where the bin ends up. A wait step is not an end.
@@ -269,12 +287,11 @@ func stepEnds(steps []protocol.ComplexOrderStep) (from, to string) {
 // holdOf is a complex order's Tooling done hold, nil when it has none: the
 // node of its first Tooling done wait, and the bin it holds there, the one the
 // order sets down last. That bin was lifted at the last pickup before that
-// set-down, or, where the order set it down at that pickup's node itself (the
-// same bin out to a staging and back), at the pickup that brought it there.
+// set-down, or, where that one lifts what the order set down itself (TakesOwn),
+// at the pickup that brought it there.
 // Every builder that holds for Tooling done writes one of these shapes
 // (toolChangeTrip.bringAndHold in engine/material_orders.go; holdInbound,
-// holdComplexInbound, holdComplexAtSource, holdSpareInbound,
-// setCarryoverRoundTrip and carryOutFirst in engine/changeover_tooling.go),
+// holdComplexInbound and setCarryoverRoundTrip in engine/changeover_tooling.go),
 // and this reads them as written rather than asking the claims again.
 // PIN: TestToolChange_ThePreviewSaysWhereEachNewBinWaits
 func holdOf(steps []protocol.ComplexOrderStep) *PreviewHold {
@@ -291,15 +308,12 @@ func holdOf(steps []protocol.ComplexOrderStep) *PreviewHold {
 		return nil
 	}
 	lift := pickupBefore(steps, last)
-	for lift > 0 {
-		prev := lift - 1
-		for prev >= 0 && steps[prev].Action == protocol.ActionWait {
-			prev--
+	for lift >= 0 && steps[lift].Takes == protocol.TakesOwn {
+		set := lift - 1
+		for set >= 0 && (steps[set].Action != protocol.ActionDropoff || steps[set].Node != steps[lift].Node) {
+			set--
 		}
-		if prev < 0 || steps[prev].Action != protocol.ActionDropoff || steps[prev].Node != steps[lift].Node {
-			break
-		}
-		lift = pickupBefore(steps, prev)
+		lift = pickupBefore(steps, set)
 	}
 	if lift < 0 {
 		return nil

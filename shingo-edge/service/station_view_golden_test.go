@@ -55,7 +55,7 @@ var cellVersionField = regexp.MustCompile(`"cell_version": "[^"]*"`)
 // exercises a field the per-field tests miss:
 //
 //   - a press node whose runtime carries a STAGED order with a rolled-back
-//     release error -> LastReleaseError, which is read per tile
+//     release error -> ReleasePress, which is read per tile
 //   - a stationless press-index position adopted onto this station through its
 //     owning task -> the child-tile wiring
 //   - an active changeover -> the header fields and the task map
@@ -199,18 +199,18 @@ func TestBuildView_StagedReleaseErrorReachesItsTile(t *testing.T) {
 	if press == nil {
 		t.Fatal("press tile PLN_G1 is not on the board")
 	}
-	const want = "Manifest sync failed at Core: bin 42 is claimed by another order"
-	if press.LastReleaseError != want {
-		t.Errorf("LastReleaseError = %q, want %q", press.LastReleaseError, want)
+	want := domain.TilePress{Text: "Manifest sync failed at Core: bin 42 is claimed by another order", Refused: true}
+	if press.ReleasePress == nil || *press.ReleasePress != want {
+		t.Errorf("ReleasePress = %+v, want %+v", press.ReleasePress, want)
 	}
 
 	// The error rides the STAGED order, and only the tile that owns that order
 	// may show it — a batched lookup that mixed orders up would light every tile.
 	for i := range view.Nodes {
 		n := view.Nodes[i]
-		if n.Node.CoreNodeName != "PLN_G1" && n.LastReleaseError != "" {
-			t.Errorf("tile %s carries LastReleaseError %q; it owns no such order",
-				n.Node.CoreNodeName, n.LastReleaseError)
+		if n.Node.CoreNodeName != "PLN_G1" && n.ReleasePress != nil {
+			t.Errorf("tile %s carries ReleasePress %+v; it owns no such order",
+				n.Node.CoreNodeName, n.ReleasePress)
 		}
 	}
 }

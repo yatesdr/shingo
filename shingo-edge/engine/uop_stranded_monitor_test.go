@@ -2,7 +2,6 @@ package engine
 
 import (
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -34,7 +33,7 @@ func TestProduceHoldSweep_BootDropsAStandingPileAndTheNextBindTakesOne(t *testin
 	t.Parallel()
 	eng, sink, sm, processID, nodeID, styleID, _ := sweepSeat(t, 3000)
 
-	sm.sweepAtBoot()
+	sm.sweep()
 	assertSeat(t, eng, nodeID, 0, 0, "")
 	assertDrops(t, eng.db, sweepDrop)
 
@@ -47,24 +46,14 @@ func TestProduceHoldSweep_BootDropsAStandingPileAndTheNextBindTakesOne(t *testin
 	}
 }
 
-// TestProduceHoldSweep_TheScanDropsAStandingPile — the same drop from the 60 s
-// scan (strandedMonitor.tick), before its consume-only skip.
-func TestProduceHoldSweep_TheScanDropsAStandingPile(t *testing.T) {
-	t.Parallel()
-	eng, _, sm, _, nodeID, _, _ := sweepSeat(t, 3000)
-	sm.tick(time.Now())
-	assertSeat(t, eng, nodeID, 0, 0, "")
-	assertDrops(t, eng.db, sweepDrop)
-}
-
 // TestProduceHoldSweep_KeepsAPileACarrierIsComingFor — a live supply leg
 // placing a carrier at the node: the hold is the next bin's, and stays.
 func TestProduceHoldSweep_KeepsAPileACarrierIsComingFor(t *testing.T) {
 	t.Parallel()
 	eng, _, sm, _, nodeID, _, claimID := sweepSeat(t, 3000)
 	p2Supply(t, eng, claimID)
-	sm.sweepAtBoot()
-	sm.tick(time.Now())
+	sm.sweep()
+	sm.sweep()
 	assertSeat(t, eng, nodeID, 0, 3000, "WIDGET-A")
 	assertDrops(t, eng.db)
 }
@@ -77,8 +66,8 @@ func TestProduceHoldSweep_NeverTouchesABoundSeat(t *testing.T) {
 	eng, _, sm, _, nodeID, _, _ := sweepSeat(t, 30)
 	bin := int64(7502)
 	testutil.MustNoErr(t, eng.db.SetProcessNodeActiveBinID(nodeID, &bin), "a bin at the seat")
-	sm.sweepAtBoot()
-	sm.tick(time.Now())
+	sm.sweep()
+	sm.sweep()
 	assertSeat(t, eng, nodeID, 0, 30, "WIDGET-A")
 	assertDrops(t, eng.db)
 }
@@ -109,7 +98,7 @@ func TestProduceHoldSweep_AnUnreadableOrderKeepsThePile(t *testing.T) {
 	id := p2Supply(t, eng, claimID)
 	_, err := eng.db.DB.Exec(`UPDATE orders SET release_facts='{"places":' WHERE id=?`, id)
 	testutil.MustNoErr(t, err, "corrupt the facts")
-	sm.sweepAtBoot()
+	sm.sweep()
 	assertSeat(t, eng, nodeID, 0, 3000, "WIDGET-A")
 	assertDrops(t, eng.db)
 }

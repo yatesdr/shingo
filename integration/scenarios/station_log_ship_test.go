@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -493,202 +492,6 @@ func TestScenario_StationLog_AnEdgeRestartedTwiceWhileCoreIsAwayShipsEveryRowOnc
 	}
 }
 
-// historyEdge is an Edge file upgraded from the release before the readings
-// history: n snapshots of one point spread over the last hour, each moving
-// the count by one; the old tick shipper's cursor at ticked. It
-// returns the upgraded store and each snapshot's time as v71 writes it.
-func historyEdge(t *testing.T, n, ticked int64) (*edgestore.DB, map[int64]string) {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "edge.db")
-	born, err := edgestore.Open(path)
-	mustNil(t, err, "a born Edge file")
-	v := born.AppliedSchemaVersion()
-	mustNil(t, born.Close(), "close the born file")
-	for ; v >= 71; v-- { // to the release before the readings history
-		mustNil(t, edgestore.MigrateDown(path, v), "migrate down")
-	}
-	raw, err := sql.Open("sqlite", path)
-	mustNil(t, err, "open the old file")
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	read := map[int64]string{}
-	for _, q := range []string{
-		`INSERT INTO processes (id, name) VALUES (1, 'PROC-HIST')`,
-		`INSERT INTO styles (id, process_id, name) VALUES (1, 1, 'STYLE-HIST')`,
-		`INSERT INTO reporting_points (id, style_id, plc_name, tag_name) VALUES (11, 1, 'PLC-HIST', 'Count')`,
-		fmt.Sprintf(`INSERT INTO production_tick_cursor (id, last_id) VALUES (1, %d)`, ticked),
-	} {
-		_, err := raw.Exec(q)
-		mustNil(t, err, q)
-	}
-	for id := int64(1); id <= n; id++ {
-		at := now.Add(-time.Duration(n+1-id) * time.Hour / time.Duration(n+1)).Truncate(time.Millisecond)
-		read[id] = stationlog.Stamp(at)
-		_, err := raw.Exec(`INSERT INTO counter_snapshots (id, reporting_point_id, count_value, delta, operator_confirmed,
-			recorded_at, recorded_ms, process_id, style_id, catid) VALUES (?, 11, ?, 1, 1, ?, ?, 1, 1, '')`,
-			id, 100+id, at.Format("2006-01-02 15:04:05"), at.UnixMilli())
-		mustNil(t, err, "a snapshot")
-	}
-	mustNil(t, raw.Close(), "close the old file")
-	db, err := edgestore.Open(path) // the upgrade: v71 copies the snapshots
-	mustNil(t, err, "the upgrade")
-	t.Cleanup(func() { db.Close() })
-	return db, read
-}
-
-// consumeTicks is Core's readings history of the old Edge's production ticks
-// for ids, as its deleted tick handler stored them for a station still on the
-// old stream: each at its snapshot id, a body with no point, which tells it
-// from the Edge's.
-func consumeTicks(t *testing.T, r *logRig, ids []int64, read map[int64]string) {
-	t.Helper()
-	for _, id := range ids {
-		at, err := time.Parse(stationlog.TimeLayout, read[id])
-		mustNil(t, err, "a snapshot's time")
-		_, err = r.coreDB.Exec(`INSERT INTO station_log (station_uid, era, id, kind, body, applied_at)
-			VALUES ($1, $2, $3, $4, jsonb_build_object('process', 1, 'style', 1, 'value', $5::bigint, 'delta', 1,
-			'at', $6::text), $7)`, r.station, protocol.LogEraReadingsHistory, id, protocol.LogKindReading, 100+id,
-			read[id], at)
-		mustNil(t, err, "Core's copy of a tick")
-	}
-}
-
-// coreHistory is Core's readings history for the rig's station: each row as
-// id:held (Core's own copy of a tick it consumed, no point) or id:read (the
-// Edge's row, with the time it was read), in id order.
-func coreHistory(t *testing.T, r *logRig, read map[int64]string) []string {
-	t.Helper()
-	var got []string
-	for _, x := range r.coreRows() {
-		if x.Era != protocol.LogEraReadingsHistory {
-			continue
-		}
-		body, _ := x.Body.(map[string]any)
-		_, point := body["point"]
-		switch {
-		case !point:
-			got = append(got, fmt.Sprintf("%d:held", x.ID))
-		case body["at"] == read[x.ID]:
-			got = append(got, fmt.Sprintf("%d:read", x.ID))
-		default:
-			got = append(got, fmt.Sprintf("%d:%v", x.ID, x.Body))
-		}
-	}
-	return got
-}
-
-// TestScenario_StationLog_TheWholeKeptHistoryReachesCoreOnce pins R2 (STOPS
-// CS9): an Edge upgraded from the old stream keeps 12 snapshots; its tick
-// shipper's cursor says it published 1-8, but Core consumed only 1-5 (a drain
-// is not a consume) and holds them in its readings history (era -1, keyed by
-// snapshot id). After the upgrade every kept snapshot reaches Core's era -1
-// once: 6-8, published and never consumed, and 9-12, never published, arrive
-// with the time each was read (decision D16); 1-5 stay as Core holds them, not
-// doubled and not overwritten.
-func TestScenario_StationLog_TheWholeKeptHistoryReachesCoreOnce(t *testing.T) {
-	t.Parallel()
-	db, read := historyEdge(t, 12, 8)
-	r := &logRig{t: t, station: "edge.loghistory", coreDB: coreharness.OpenDB(t)}
-	r.startCore()
-	consumeTicks(t, r, []int64{1, 2, 3, 4, 5}, read)
-	r.startEdge(db)
-	r.beat()
-	for range 5 {
-		r.shipAll()
-	}
-	want := "1:held 2:held 3:held 4:held 5:held 6:read 7:read 8:read 9:read 10:read 11:read 12:read"
-	if got := strings.Join(coreHistory(t, r, read), " "); got != want {
-		t.Errorf("Core's readings history is\n%s\nwant\n%s\n(each kept snapshot once: those Core held as it held them, "+
-			"the rest with the time each was read)", got, want)
-	}
-}
-
-// TestScenario_StationLog_TheNewestHistoryReachesCoreFirst pins the history's
-// order (decision D24): the rows Core can lack are the newest, the ticks the
-// old Edge published just before the upgrade and Core never consumed. With the
-// history three pages long and Core holding all but its newest 10 rows, the
-// first history ring brings those 10 to Core, and no older row; the rest of
-// the history then goes once, and Core keeps the rows it held.
-func TestScenario_StationLog_TheNewestHistoryReachesCoreFirst(t *testing.T) {
-	t.Parallel()
-	n := int64(3 * logship.PageRows)
-	db, read := historyEdge(t, n, n)
-	r := &logRig{t: t, station: "edge.lognewest", coreDB: coreharness.OpenDB(t)}
-	r.startCore()
-	consumed := make([]int64, 0, n-10)
-	for id := int64(1); id <= n-10; id++ {
-		consumed = append(consumed, id)
-	}
-	consumeTicks(t, r, consumed, read)
-	r.startEdge(db)
-	r.beat()
-	r.shipAll() // the first history ring
-	reads := func() (ids []string) {
-		for _, x := range coreHistory(t, r, read) {
-			if !strings.HasSuffix(x, ":held") {
-				ids = append(ids, x)
-			}
-		}
-		return ids
-	}
-	var want []string
-	for id := n - 9; id <= n; id++ {
-		want = append(want, fmt.Sprintf("%d:read", id))
-	}
-	if got := strings.Join(reads(), " "); got != strings.Join(want, " ") {
-		t.Errorf("after the first history ring Core holds from the Edge %q, want its newest 10 rows %q: the rows Core "+
-			"lacks are the newest, and an idle Edge rings once a heartbeat", got, strings.Join(want, " "))
-	}
-	for range 5 {
-		r.shipAll()
-	}
-	h := coreHistory(t, r, read)
-	if int64(len(h)) != n || strings.Join(reads(), " ") != strings.Join(want, " ") {
-		t.Errorf("once the history is done Core holds %d of its %d rows, from the Edge %d (want the newest 10)",
-			len(h), n, len(reads()))
-	}
-}
-
-// TestScenario_StationLog_ALiveReadingReachesCoreWhileTheHistoryShips pins
-// R2's yield (STOPS CS9): with the readings history three pages long, a
-// reading the poll writes after the history has started to go reaches Core's
-// copy on the next pass, while Core still lacks the history's last rows; and
-// the history then finishes.
-func TestScenario_StationLog_ALiveReadingReachesCoreWhileTheHistoryShips(t *testing.T) {
-	t.Parallel()
-	n := int64(3 * logship.PageRows)
-	db, _ := historyEdge(t, n, n)
-	r := &logRig{t: t, station: "edge.logyield", coreDB: coreharness.OpenDB(t)}
-	r.startCore()
-	r.startEdge(db)
-	r.beat()
-	r.shipAll()
-	history := func() int {
-		var k int
-		mustNil(t, r.coreDB.QueryRow(`SELECT COUNT(*) FROM station_log WHERE station_uid = $1 AND era = $2`,
-			r.station, protocol.LogEraReadingsHistory).Scan(&k), "count Core's history")
-		return k
-	}
-	if k := history(); k == 0 {
-		t.Fatalf("Core holds no history row after the first pass: the history has not started")
-	}
-	r.write(1) // a reading, mid-history
-	r.shipAll()
-	var live int
-	mustNil(t, r.coreDB.QueryRow(`SELECT COUNT(*) FROM station_log WHERE station_uid = $1 AND era > 0
-		AND kind = 'reading' AND (body->>'value')::bigint = 1`, r.station).Scan(&live), "find the live reading")
-	if k := history(); live != 1 || k >= int(n) {
-		t.Errorf("after the next pass Core holds the live reading %d times and %d of the history's %d rows: "+
-			"want the reading once while the history is still going (a live count waits behind one history page "+
-			"at most, never the whole history)", live, k, n)
-	}
-	for range 4 {
-		r.shipAll()
-	}
-	if k := history(); k != int(n) {
-		t.Errorf("Core holds %d of the history's %d rows once it is done", k, n)
-	}
-}
-
 // TestScenario_StationLog_ACoreThatDoesNotNameTheLogGetsNothing: Core's ack
 // with the log taken out stands in for an older Core: the Edge counts and
 // keeps its log, sends none of it, and its status says counts are not
@@ -765,6 +568,17 @@ func TestScenario_StationLog_ACleanStopUpgradeCountsEveryStrokeOnce(t *testing.T
 	}
 }
 
+// edgeDownTo takes the Edge file at path, which nothing has open, down to store
+// migration version.
+func edgeDownTo(t *testing.T, path string, version int) {
+	t.Helper()
+	top, _, err := edgestore.CheckDatabase(path)
+	mustNil(t, err, "the Edge file's version")
+	for v := top; v > version; v-- {
+		mustNil(t, edgestore.MigrateDown(path, v), fmt.Sprintf("migrate down %d", v))
+	}
+}
+
 // v71Edge is an Edge file at store migration v71, the release before the
 // cutover, holding the old stream's bin scopes ({cart, epoch, net} each).
 func v71Edge(t *testing.T, scopes ...[3]int64) string {
@@ -772,12 +586,8 @@ func v71Edge(t *testing.T, scopes ...[3]int64) string {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	db, err := edgestore.Open(path)
 	mustNil(t, err, "a new Edge file")
-	var top int
-	mustNil(t, db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&top), "its version")
 	db.Close()
-	for v := top; v > 71; v-- {
-		mustNil(t, edgestore.MigrateDown(path, v), fmt.Sprintf("migrate down %d", v))
-	}
+	edgeDownTo(t, path, 71)
 	raw, err := sql.Open("sqlite", path)
 	mustNil(t, err, "open the v71 file")
 	defer raw.Close()
@@ -790,7 +600,8 @@ func v71Edge(t *testing.T, scopes ...[3]int64) string {
 }
 
 // withoutAckLog takes the log out of every heartbeat ack, as a Core before the
-// log sends it.
+// log sends it, still naming the heartbeat it answers (every Core's ack does,
+// and the Edge takes no other).
 func withoutAckLog(t *testing.T) func([]byte) []byte {
 	return func(raw []byte) []byte {
 		var env protocol.Envelope
@@ -804,7 +615,7 @@ func withoutAckLog(t *testing.T) func([]byte) []byte {
 		var ack protocol.EdgeHeartbeatAck
 		mustNil(t, json.Unmarshal(d.Body, &ack), "decode the ack")
 		ack.Log = nil
-		out, err := protocol.NewDataEnvelope(d.Subject, env.Src, env.Dst, &ack)
+		out, err := protocol.NewDataReply(d.Subject, env.Src, env.Dst, env.CorID, &ack)
 		mustNil(t, err, "rebuild the ack")
 		data, err := out.Encode()
 		mustNil(t, err, "encode the ack")
@@ -933,4 +744,180 @@ func TestScenario_StationLog_AFailedPageIsSentAgainOnTheFirstAnswerAfterIt(t *te
 			"the failed page and the one sent behind it", *refused)
 	}
 	r.assertCoreHoldsTheLog("after the passes and heartbeats", 0)
+}
+
+// gapCell is a line whose station has purged rows that Core then asks for: Core's
+// copy of the log went back, or away, and nothing else of Core did.
+type gapCell struct{ *actsCell }
+
+// coreLogTables is Core's copy of a station's log and what it has computed from it.
+var coreLogTables = []string{"station_log", "station_log_applied", "station_log_eras", "station_log_exceptions",
+	"station_log_verdicts", "station_acts"}
+
+func (g *gapCell) coreExec(what, q string) {
+	g.t.Helper()
+	_, err := g.core.eng.DB().Exec(q)
+	mustNil(g.t, err, what)
+}
+
+// copied keeps a copy of Core's log, for goesBack.
+func (g *gapCell) copied() {
+	g.t.Helper()
+	for _, tb := range coreLogTables {
+		g.coreExec("copy "+tb, fmt.Sprintf(`CREATE TABLE copy_%s AS SELECT * FROM %s`, tb, tb))
+	}
+}
+
+// goesBack puts Core's log back to the copy; emptied leaves Core with none.
+func (g *gapCell) goesBack() {
+	g.t.Helper()
+	g.emptied()
+	for _, tb := range coreLogTables {
+		g.coreExec("put back "+tb, fmt.Sprintf(`INSERT INTO %s SELECT * FROM copy_%s`, tb, tb))
+	}
+}
+
+func (g *gapCell) emptied() {
+	g.t.Helper()
+	for _, tb := range coreLogTables {
+		g.coreExec("empty "+tb, `DELETE FROM `+tb)
+	}
+}
+
+// links writes n rows of the station's log that count nothing.
+func (g *gapCell) links(n int) {
+	g.t.Helper()
+	for range n {
+		g.cutRow(stationlog.KindCoreHeard, time.Now())
+	}
+}
+
+// purges has the station purge what Core holds, as if every row were older than
+// it keeps them, and returns the ids it still holds.
+func (g *gapCell) purges() (held []int64) {
+	g.t.Helper()
+	g.pcBeat()
+	_, err := g.ship.Purge(time.Now().Add(logship.Keep + time.Hour))
+	mustNil(g.t, err, "the purge")
+	rows, err := g.edge.DB.Query(`SELECT id FROM station_log ORDER BY era, id`)
+	mustNil(g.t, err, "the rows held")
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		mustNil(g.t, rows.Scan(&id), "a row held")
+		held = append(held, id)
+	}
+	mustNil(g.t, rows.Err(), "the rows held")
+	return held
+}
+
+// neverAnswered is a count of 33 that Core did and whose answer was lost.
+func (g *gapCell) neverAnswered() {
+	g.t.Helper()
+	g.countAtTheLine(33)
+	g.links(1)
+	g.rowsArrive()
+	g.coreDoesIt()
+	holdBack(g.t, g.core.eng.DB().DB)
+}
+
+// everyRowIsHeldOrLost holds that Core has each row of each era through the row it
+// says it applied, or has set it aside as one that never came, in runs of rows.
+func (g *gapCell) everyRowIsHeldOrLost(runs int) {
+	g.t.Helper()
+	var through, held, lost, n int
+	mustNil(g.t, g.core.eng.DB().QueryRow(`SELECT (SELECT sum(applied_id) FROM station_log_applied) +
+			(SELECT COALESCE(sum(applied_id), 0) FROM station_log_eras), (SELECT count(*) FROM station_log WHERE era > 0),
+			(SELECT COALESCE(sum(rows), 0) FROM station_log_exceptions), (SELECT count(*) FROM station_log_exceptions)`).
+		Scan(&through, &held, &lost, &n), "Core's rows")
+	if held+lost != through || n != runs {
+		g.t.Errorf("Core says it has %d rows: it holds %d and names %d as lost in %d runs, want every one held or lost, in %d runs",
+			through, held, lost, n, runs)
+	}
+}
+
+// TestScenario_StationLog_RowsTheStationNoLongerHoldsDoNotStopIt: Core asks for
+// rows its station has purged, since Core's copy of the log is older than what the
+// station keeps, or is new. The station's log goes on reaching Core: a LOAD pressed
+// meanwhile is done and answered, and the strokes after it come off the bin on both
+// sides. The rows below the ones held can have more than one hole, where the purge
+// keeps a press that waits, and can be of an era Core has left.
+// cost: 5 leaves, each its own Core, Edge and databases: the rows are one side's and the bin's count the other's.
+func TestScenario_StationLog_RowsTheStationNoLongerHoldsDoNotStopIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		holes int
+		lose  func(g *gapCell)
+	}{
+		{"Core put back from an old copy", 1, func(g *gapCell) {
+			g.copied()
+			g.links(134)
+			g.purges()
+			g.goesBack()
+		}},
+		{"a new Core, and nothing kept", 1, func(g *gapCell) {
+			g.links(20)
+			if held := g.purges(); len(held) != 1 {
+				g.t.Fatalf("fixture: the station holds rows %v, want its newest alone", held)
+			}
+			g.emptied()
+		}},
+		{"a new Core, and a press never answered", 2, func(g *gapCell) {
+			g.neverAnswered()
+			g.links(20)
+			if held := g.purges(); len(held) != 2 {
+				g.t.Fatalf("fixture: the station holds rows %v, want the press and its newest", held)
+			}
+			g.emptied()
+		}},
+		{"a new Core, and more than one hole", 3, func(g *gapCell) {
+			g.neverAnswered()
+			g.links(20)
+			_, err := g.edge.DB.Exec(`DELETE FROM station_log WHERE id < (SELECT MAX(id) FROM station_log WHERE kind = 'act')`)
+			mustNil(g.t, err, "purge below the press")
+			_, err = g.edge.DB.Exec(`DELETE FROM station_log WHERE id IN
+				((SELECT MAX(id) FROM station_log) - 3, (SELECT MAX(id) FROM station_log) - 9)`)
+			mustNil(g.t, err, "purge between")
+			g.emptied()
+		}},
+		{"an era Core has left", 1, func(g *gapCell) {
+			g.copied()
+			g.links(20)
+			g.pcBeat()
+			// Core closes the era as it does when the station's file went back.
+			g.coreExec("the file went back", `UPDATE station_log_applied SET applied_id = applied_id + 100`)
+			g.links(2)
+			g.pcBeat()
+			g.links(3)
+			g.pcBeat()
+			var top int64
+			mustNil(g.t, g.edge.DB.QueryRow(`SELECT MAX(id) FROM station_log WHERE era = 1 AND (SELECT MAX(era) FROM station_log) = 2`).
+				Scan(&top), "the older era's rows")
+			_, err := g.edge.DB.Exec(`DELETE FROM station_log WHERE era = 1 AND id < ?`, top-4)
+			mustNil(g.t, err, "purge the older era's first rows")
+			g.goesBack()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			g := &gapCell{newActsCell(t)}
+			g.partial()
+			tc.lose(g)
+			g.giveUp("the LOAD of 60", func() error { return g.load(60) }, nil)
+			g.strokes(5)
+			for range 3 { // a hole a heartbeat, and one for the answer
+				g.pcBeat()
+			}
+			g.wantDone("Core back", 55, "60 less the 5 drawn since the LOAD")
+			g.strokes(1)
+			g.settle()
+			g.wantDone("the next stroke", 54, "the log goes on")
+			g.pcBeat()
+			if st := g.ship.Status(); st.State != logship.StateShipping || st.Behind != 0 {
+				t.Errorf("the station's log is %+v, want it shipping and nothing behind", st)
+			}
+			g.everyRowIsHeldOrLost(tc.holes)
+		})
+	}
 }

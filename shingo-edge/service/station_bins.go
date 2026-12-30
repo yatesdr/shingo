@@ -270,6 +270,8 @@ func BoardBinsFromCopy(rows map[string]protocol.NodeBinsRow) map[string]BoardBin
 //   - on a home holding a stocked bin of its part, the spot whose partial its
 //     clear would bring home (buffer_partial), unless the loader's Clear
 //     partials is off;
+//   - on a loader's window, whether its bin owes a trip out and has none
+//     (loader.trip_owed), from its row and the tile's orders;
 //   - the board's empties, from its unloader's outbound group;
 //   - each cart's tote numbers and its count for display, from its row;
 //   - from the group lines of the Edge's copy (groups; nil from
@@ -281,25 +283,6 @@ func BoardBinsFromCopy(rows map[string]protocol.NodeBinsRow) map[string]BoardBin
 // is stamped.
 func (s *StationService) StampBins(view *domain.OperatorStationView, rows map[string]BoardBin, read bool, groups []protocol.NodeBinsGroup) {
 	held := s.heldBinNodes()
-	// THE STAGE-2 BANNER: the loader's group's wants, from the feed's group
-	// lines - what the pulling lines' levels ask for, the bin types the
-	// operator loads before choosing. Stage 2 only; the group's name is the
-	// stage-2 loader's own, carried on its tiles.
-	var stage2Name string
-	for i := range view.Nodes {
-		if tl := view.Nodes[i].Loader; tl != nil && tl.TakesBare && tl.Name != "" {
-			stage2Name = tl.Name
-			break
-		}
-	}
-	if stage2Name != "" {
-		for _, g := range groups {
-			if g.Group == stage2Name {
-				view.Stage2Wants = g.Wants
-				break
-			}
-		}
-	}
 	stripped := map[domain.LoaderID]bool{}
 	for i := range view.Nodes {
 		tile := &view.Nodes[i]
@@ -321,7 +304,11 @@ func (s *StationService) StampBins(view *domain.OperatorStationView, rows map[st
 			continue
 		}
 		l, err := s.loaders.LoaderForNode(domain.NodeID(name))
-		if err != nil || l == nil || !l.IsDedicated() {
+		if err != nil || l == nil {
+			continue
+		}
+		tile.Loader.TripOwed = l.TripOwed(domain.NodeID(name), rows[name].NodeBinsRow, tile.Orders)
+		if !l.IsDedicated() {
 			continue
 		}
 		if _, done := stripped[l.ID()]; !done && name == stripTile(l, view.Nodes) {
@@ -332,6 +319,41 @@ func (s *StationService) StampBins(view *domain.OperatorStationView, rows map[st
 	}
 	if read {
 		view.Empties = s.boardEmpties(view, held.outbound, rows, groups)
+		s.stampRides(view)
+	}
+}
+
+// stampRides sets each served row's Rides: of the bin types the board shows
+// (its tiles' bins and its empties' rows) and the row's own carriers, those
+// its part may ride by Core's rule (protocol.MayRide), its carriers first. A
+// part with none listed rides every type shown. None while Core's catalog has
+// not arrived: the board then shows nothing ready rather than everything.
+// PIN: TestStampBins_RidesAsksTheCarrierRule
+func (s *StationService) stampRides(view *domain.OperatorStationView) {
+	var shown []string
+	for i := range view.Nodes {
+		if b := view.Nodes[i].BinState; b != nil && b.BinTypeCode != "" {
+			shown = append(shown, b.BinTypeCode)
+		}
+	}
+	if view.Empties != nil {
+		for _, row := range view.Empties.Rows {
+			shown = append(shown, row.BinType)
+		}
+	}
+	slices.Sort(shown)
+	for i := range view.Serves {
+		row := &view.Serves[i]
+		carriers, known := s.carriersOf(row.Part)
+		if !known {
+			continue
+		}
+		row.Rides = nil
+		for _, t := range append(slices.Clone(carriers), shown...) {
+			if protocol.MayRide(carriers, t) && !slices.Contains(row.Rides, t) {
+				row.Rides = append(row.Rides, t)
+			}
+		}
 	}
 }
 
@@ -352,6 +374,7 @@ func nodeBinState(row BoardBin) *domain.NodeBinState {
 	}
 	return &domain.NodeBinState{
 		BinID:             row.BinID,
+		Epoch:             row.Epoch,
 		BinLabel:          row.BinLabel,
 		BinTypeCode:       binTypeCode,
 		Bare:              row.Bare,
@@ -511,8 +534,11 @@ func (s *StationService) boardEmpties(view *domain.OperatorStationView, outbound
 	}
 	have := map[string]int{}
 	for _, row := range view.Serves {
-		if row.Role == string(protocol.ClaimRoleProduce) && row.Carrier != "" {
-			have[row.Carrier] += 0
+		if row.Role != string(protocol.ClaimRoleProduce) {
+			continue
+		}
+		for _, carrier := range row.Carriers {
+			have[carrier] += 0
 		}
 	}
 	var line *protocol.NodeBinsGroup

@@ -26,4 +26,10 @@ func TestStrandedNote_IsShort(t *testing.T) {
 	if want := "robot not at a known node; AMR-12 at PP192 (x=1.06 y=29.58)"; got != want {
 		t.Errorf("note = %q, want %q", got, want)
 	}
+	// At no point, the last one it passed may be far off, and sends a person there.
+	r.CurrentStation = ""
+	got = strandedNote("AMR-12", r, true, "robot not at a known node")
+	if want := "robot not at a known node; AMR-12 (x=1.06 y=29.58)"; got != want {
+		t.Errorf("at no point: note = %q, want %q", got, want)
+	}
 }

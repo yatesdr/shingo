@@ -1,0 +1,138 @@
+{
+ "code": 0,
+ "msg": "msg-1",
+ "report": [
+  {
+   "area_resources_occupied": [
+    {
+     "area_name": "area_name-1",
+     "avoidObs_area_occupied": {
+      "radius": 0,
+      "x": 0,
+      "y": 0
+     },
+     "blocks_occupied": [],
+     "path_occupied": [
+      {
+       "end_id": "end_id-1",
+       "end_percentage": 0,
+       "source_id": "source_id-1",
+       "start_percentage": 0
+      },
+      {
+       "end_id": "end_id-2",
+       "end_percentage": 0.0,
+       "source_id": "source_id-1",
+       "start_percentage": 0.0
+      },
+      {
+       "end_id": "end_id-3",
+       "end_percentage": 0,
+       "source_id": "source_id-2",
+       "start_percentage": 0
+      },
+      {
+       "end_id": "end_id-3",
+       "end_percentage": 0.0,
+       "source_id": "source_id-3",
+       "start_percentage": 0.0
+      }
+     ]
+    }
+   ],
+   "basic_info": {
+    "current_area": [
+     "current_area-1"
+    ],
+    "current_map": "current_map-1",
+    "dsp_version": "",
+    "ip": "192.0.2.1",
+    "model": "model-1",
+    "robot_note": "",
+    "version": ""
+   },
+   "chassis": {
+    "goods_region": {
+     "name": "",
+     "point": [
+      {
+       "x": 0.0,
+       "y": 0.0
+      },
+      {
+       "x": 0.0,
+       "y": 0.0
+      },
+      {
+       "x": 0.0,
+       "y": 0.0
+      },
+      {
+       "x": 0.0,
+       "y": 0.0
+      }
+     ]
+    },
+    "head": 0.0,
+    "radius": 0.0,
+    "shape": 0,
+    "tail": 0.0,
+    "width": 0.0
+   },
+   "connection_status": 1,
+   "current_order": {},
+   "dispatchable": false,
+   "lock_info": {
+    "desc": "",
+    "ip": "192.0.2.2",
+    "locked": true,
+    "nick_name": "nick_name-1",
+    "port": 0,
+    "time_t": "0",
+    "type": 2
+   },
+   "procBusiness": true,
+   "rbk_report": {
+    "angle": 0.0,
+    "available_containers": 0,
+    "battery_level": 0.0,
+    "charging": false,
+    "confidence": 0.0,
+    "current_map": "current_map-1",
+    "current_station": "current_station-1",
+    "errors": [],
+    "fatals": [],
+    "notices": [],
+    "odo": 0,
+    "reloc_status": 0,
+    "voltage": 0.0,
+    "w": 0.0,
+    "warnings": [
+     {
+      "54018": 0,
+      "code": 0,
+      "dateTime": "2000-01-01T00:00:00Z",
+      "desc": "desc-1",
+      "describe": "",
+      "method": "",
+      "reason": "",
+      "times": 0,
+      "timestamp": 0
+     }
+    ],
+    "x": 0.0,
+    "y": 0.0
+   },
+   "undispatchable_reason": {
+    "current_map_invalid": false,
+    "disconnect": false,
+    "dispatchable_status": 0,
+    "low_battery": false,
+    "unconfirmed_reloc": false,
+    "unlock": 1
+   },
+   "uuid": "uuid-1",
+   "vehicle_id": "vehicle_id-1"
+  }
+ ]
+}

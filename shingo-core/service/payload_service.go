@@ -1,10 +1,12 @@
 package service
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"shingo/protocol"
 	"shingocore/domain"
@@ -277,6 +279,7 @@ func (s *PayloadService) List() ([]*payloads.Payload, error) {
 // flag that changes nothing — the floor would believe the part is held while
 // every FG delivery keeps flowing. Zero routed claims refuses the activation
 // with a readable reason; deactivation always passes.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *PayloadService) SetContainment(payloadCode, reason, by string, active bool) error {
 	if active {
 		routed, err := s.db.CountContainmentRoutedPayloads(payloadCode)
@@ -295,24 +298,36 @@ func (s *PayloadService) SetContainment(payloadCode, reason, by string, active b
 }
 
 // ListContainment returns every containment row (active first).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *PayloadService) ListContainment() ([]domain.PayloadContainmentRow, error) {
 	return s.db.ListPayloadContainment()
 }
 
-// SetBinHold sets or clears a bin's quality-hold marker. Called by the Edge's
-// station action (Send to Quality Hold) and by the containment screen's
-// release (which clears the hold as it sends the bin to FG).
-func (s *PayloadService) SetBinHold(binID int64, hold bool, by string) error {
-	if err := s.db.SetBinQualityHold(binID, hold, by); err != nil {
+// SetBinHold sets or clears a bin's quality-hold marker on its own: the
+// containment screen's unhold of a stray. A station's Send to Quality Hold and
+// its Verify Good carry theirs in the order that moves the bin
+// (store.MarkHoldTx); an older Edge asks for both here. then runs in its
+// transaction, after it.
+func (s *PayloadService) SetBinHold(binID int64, hold bool, by string, then ...func(*sql.Tx) error) error {
+	if err := s.db.SetBinQualityHold(binID, hold, by, then...); err != nil {
 		return err
 	}
 	s.notifyContainmentChanged()
 	return nil
 }
 
-// ListHeldBins returns every bin carrying the hold marker.
-func (s *PayloadService) ListHeldBins() ([]domain.HeldBinRow, error) {
-	return s.db.ListHeldBins()
+// ErrHoldChanged is store.ErrHoldChanged, for the door.
+var ErrHoldChanged = store.ErrHoldChanged
+
+// ClearSeenHold takes off a bin's hold while it is the one a person saw, on the
+// load they saw it on: the containment page's UNHOLD (store.ClearSeenHold). then
+// runs in its transaction, after it.
+func (s *PayloadService) ClearSeenHold(binID, epoch int64, holdAt time.Time, then ...func(*sql.Tx) error) error {
+	if err := s.db.ClearSeenHold(binID, epoch, holdAt, then...); err != nil {
+		return err
+	}
+	s.notifyContainmentChanged()
+	return nil
 }
 
 // UnroutedProducersByPayload names, per payload code, the processes that

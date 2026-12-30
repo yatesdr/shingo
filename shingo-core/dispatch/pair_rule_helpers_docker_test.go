@@ -54,6 +54,11 @@ func prPick(n string) protocol.ComplexOrderStep {
 	return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: n}
 }
 
+// prTake is prPick saying which bin it is for.
+func prTake(takes protocol.Takes, n string) protocol.ComplexOrderStep {
+	return protocol.ComplexOrderStep{Action: protocol.ActionPickup, Takes: takes, Node: n}
+}
+
 func prDrop(n string) protocol.ComplexOrderStep {
 	return protocol.ComplexOrderStep{Action: protocol.ActionDropoff, Node: n}
 }
@@ -74,7 +79,7 @@ func prResolved(steps ...protocol.ComplexOrderStep) []resolvedStep {
 	out := make([]resolvedStep, 0, len(steps))
 	for _, s := range steps {
 		out = append(out, resolvedStep{Action: s.Action, Node: s.Node, Empty: s.Empty,
-			PayloadCode: s.PayloadCode, ExclusiveSlot: s.ExclusiveSlot})
+			PayloadCode: s.PayloadCode, Takes: s.Takes, ExclusiveSlot: s.ExclusiveSlot})
 	}
 	return out
 }
@@ -126,14 +131,17 @@ func prReloadUUID(t *testing.T, db *store.DB, uuid string) *orders.Order {
 }
 
 // prScanPass stands in for one fulfillment scan over the named legs: each leg
-// still acquiring goes to DispatchPreparedComplex in the order given. A pair's
-// non-leader call is the election's no-op, so the order given must not change
-// the outcome — the callers deliberately pass the non-leader first.
+// still acquiring goes to DispatchPreparedComplex in the order given, and one
+// that could not go is parked with the cause it wrote, as the scanner parks it.
+// A pair's non-leader call is the election's no-op, so the order given must not
+// change the outcome — the callers deliberately pass the non-leader first.
 func prScanPass(t *testing.T, d *Dispatcher, db *store.DB, uuids ...string) {
 	t.Helper()
 	for _, u := range uuids {
 		if o := prReloadUUID(t, db, u); protocol.IsAcquiring(o.Status) {
-			_ = d.DispatchPreparedComplex(o)
+			if d.DispatchPreparedComplex(o) != nil && o.Status == StatusPending && o.QueueCause != "" {
+				d.parkBorn(o)
+			}
 		}
 	}
 }

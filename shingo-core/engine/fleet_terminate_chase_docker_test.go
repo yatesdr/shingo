@@ -3,11 +3,13 @@
 package engine
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/dispatch"
 	"shingocore/fleet"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
@@ -93,5 +95,102 @@ func TestTerminateChase(t *testing.T) {
 	}
 	if len(attempts) != 0 {
 		t.Errorf("attempts kept for an order the fleet ended: %v", attempts)
+	}
+}
+
+// TestTerminateChase_TheRowsItChasesAndTheJobsItStops: a pass picks a row
+// (ListEndedWithLiveVendorState) only when the order is cancelled or failed,
+// names a job whose recorded fleet state is not blank, FINISHED or STOPPED,
+// and was last written between two hours and thirty seconds ago. It stops
+// that row's own job, three times, then alerts once, then nothing; a row the
+// fleet reports ended drops out. A live carried-bin recovery on the same
+// robot is never picked and its job never stopped. The in-process simulator
+// is no fleet.VendorCommander, so the chase loop never runs against it.
+func TestTerminateChase_TheRowsItChasesAndTheJobsItStops(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	backend := testdb.NewTrackingBackend()
+	eng := newTestEngine(t, db, backend)
+	now := time.Now().UTC()
+	fl := &chaseFleet{state: map[string]string{}}
+
+	type row struct {
+		name     string
+		status   protocol.Status
+		job      string // vendor order id, "" for none
+		state    string // the row's recorded fleet state
+		fleet    string // what the fleet answers for the job
+		ended    time.Duration
+		stops    int // stops the chase sends to the job over five passes
+		recovers bool
+	}
+	rows := []row{
+		{"cancelled, the fleet still running it", protocol.StatusCancelled, "sg-chase-c", "RUNNING", "RUNNING", time.Minute, 3, false},
+		{"failed, the fleet still waiting on it", protocol.StatusFailed, "sg-chase-f", "WAITING", "WAITING", time.Minute, 3, false},
+		{"a recovery on the cancelled order's robot, running", protocol.StatusInTransit, "sg-chase-r", "RUNNING", "RUNNING", time.Minute, 0, true},
+		{"cancelled ten seconds ago", protocol.StatusCancelled, "sg-chase-new", "RUNNING", "RUNNING", 10 * time.Second, 0, false},
+		{"cancelled three hours ago", protocol.StatusCancelled, "sg-chase-old", "RUNNING", "RUNNING", 3 * time.Hour, 0, false},
+		{"cancelled, its fleet state recorded STOPPED", protocol.StatusCancelled, "sg-chase-stopped", "STOPPED", "RUNNING", time.Minute, 0, false},
+		{"cancelled, no job", protocol.StatusCancelled, "", "", "", time.Minute, 0, false},
+		{"skipped, the fleet still running it", protocol.StatusSkipped, "sg-chase-s", "RUNNING", "RUNNING", time.Minute, 0, false},
+		{"confirmed, the fleet still running it", protocol.StatusConfirmed, "sg-chase-ok", "RUNNING", "RUNNING", time.Minute, 0, false},
+	}
+	ids := make([]int64, len(rows))
+	for i, r := range rows {
+		o := &orders.Order{
+			EdgeUUID: "chase-rows-" + strconv.Itoa(i), StationUID: "line-1", OrderType: "retrieve",
+			Status: protocol.StatusInTransit, Quantity: 1, PayloadCode: sd.Payload.Code, DeliveryNode: sd.LineNode.Name,
+		}
+		if r.recovers {
+			o.SourceIntent, o.RecoversOrderID = dispatch.SourceIntentOnDeck, &ids[0]
+		}
+		testutil.MustNoErr(t, db.CreateOrder(o), "create "+r.name)
+		ids[i] = o.ID
+		if r.job != "" {
+			testutil.MustNoErr(t, db.UpdateOrderVendor(o.ID, r.job, r.state, "AMR-CHASE"), "vendor "+r.name)
+			fl.state[r.job] = r.fleet
+		}
+		if r.status != protocol.StatusInTransit {
+			testdb.SeedOrderStatus(t, db, o.ID, string(r.status), r.name)
+		}
+		if _, err := db.DB.Exec(`UPDATE orders SET updated_at = $1 WHERE id = $2`, now.Add(-r.ended), o.ID); err != nil {
+			t.Fatalf("age %s: %v", r.name, err)
+		}
+	}
+
+	attempts := map[int64]int{}
+	for i := 0; i < 5; i++ {
+		eng.chaseUnterminatedOrders(fl, attempts)
+	}
+	stops := map[string]int{}
+	for _, id := range backend.CancelRequests() {
+		stops[id]++
+	}
+	for i, r := range rows {
+		if r.job != "" && stops[r.job] != r.stops {
+			t.Errorf("%s: the chase stopped its job %d times over five passes, want %d", r.name, stops[r.job], r.stops)
+		}
+		alerts := 0
+		audits, err := db.ListEntityAudit("order", ids[i])
+		testutil.MustNoErr(t, err, "audit of "+r.name)
+		for _, a := range audits {
+			if a.Action == "fleet_still_running" {
+				alerts++
+			}
+		}
+		if want := map[bool]int{true: 1, false: 0}[r.stops > 0]; alerts != want {
+			t.Errorf("%s: %d still-running alerts, want %d", r.name, alerts, want)
+		}
+	}
+
+	fl.state["sg-chase-c"] = "STOPPED"
+	eng.chaseUnterminatedOrders(fl, attempts)
+	if got, err := db.GetOrder(ids[0]); err != nil || got.VendorState != "STOPPED" {
+		t.Errorf("the chased row once the fleet ended it: %+v (%v), want its fleet state recorded STOPPED", got, err)
+	}
+
+	if _, ok := fleet.Backend(simulator.New()).(fleet.VendorCommander); ok {
+		t.Error("the simulator answers for one job now: the chase runs against it, and this pin's last sentence is stale")
 	}
 }

@@ -9,6 +9,7 @@
 package dispatch
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -21,6 +22,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/lockcheck"
+	"shingo/shared/planttime"
 	"shingocore/domain"
 	"shingocore/fleet"
 	"shingocore/internal/lockorder"
@@ -245,36 +247,54 @@ func (d *Dispatcher) requestHeld(env *protocol.Envelope, orderUUID, what string)
 }
 
 func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.OrderRequest) {
-	stationID := env.Src.Station
 	if d.requestHeld(env, p.OrderUUID, "order request") {
 		return
 	}
+	if _, refusal := d.takeOrder(env, p, false); refusal != nil {
+		d.replies.SendRefusal(env, protocol.OrderError{OrderUUID: p.OrderUUID, ErrorCode: refusal.Code,
+			Detail: refusal.Detail, Rows: d.rowsAt(refusal.Touched)})
+	}
+}
+
+// rowsAt is Core's bins rows for the nodes a refusal is about, none for no nodes.
+// They go with the sentence, so the Edge redraws the source from Core's row before
+// it shows the refusal.
+// PIN: TestNamedBinMove_ABinNotAtTheSourceIsRefusedAtBirth (engine)
+func (d *Dispatcher) rowsAt(nodes []string) []protocol.NodeBinsRow {
+	if d.binsRows == nil || len(nodes) == 0 {
+		return nil
+	}
+	return d.binsRows(nodes...)
+}
+
+// takeOrder issues the plain order p asks for on behalf of env's station and
+// asks for its hand once, inside the door. A refusal wrote no row; an order the
+// planner cannot serve is issued and failed. One whose planner was stopped by a read
+// that failed (failedIn) is issued and waits, unless it is an ask's (asked): an ask's
+// door can answer that Core could not, and a person presses again.
+// PIN: TestDoors_AFaultIsNeverARefusal, TestOrderMessage_ADropThatCannotBeReadWaits (www)
+func (d *Dispatcher) takeOrder(env *protocol.Envelope, p *protocol.OrderRequest, asked bool) (*orders.Order, *lifecycleError) {
 	// The planner decides before the row is born, so the pick rides the INSERT
 	// (orders.plan) and the scanner does not pick again. The decision is
 	// applied to the born row below, as planTransport applied it.
 	var decided *transportDecision
-	order, payloadCode, lifecycleErr := d.lifecycle.CreateInboundOrder(stationID, p,
-		func(o *orders.Order, payloadCode string, cart *bins.Bin) plan.Plan {
+	order, payloadCode, lifecycleErr := d.lifecycle.CreateInboundOrder(env.Src.Station, p,
+		func(o *orders.Order, payloadCode string, cart *bins.Bin) (plan.Plan, error) {
 			if !d.planner.decidesAhead(o.OrderType) {
-				return plan.Plan{}
+				return plan.Plan{}, nil
 			}
 			dec := d.planner.decideTransport(o, payloadCode, cart)
+			if err := dec.unread(); asked && err != nil {
+				return plan.Plan{}, err
+			}
 			decided = &dec
-			return dec.Plan()
+			return dec.Plan(), nil
 		})
 	if lifecycleErr != nil {
 		if lifecycleErr.Err != nil {
 			d.dbg("create inbound order %s: %v", p.OrderUUID, lifecycleErr.Err)
 		}
-		// The rows go with the sentence, so the Edge redraws the source from
-		// Core's row before it shows the refusal.
-		var rows []protocol.NodeBinsRow
-		if d.binsRows != nil && len(lifecycleErr.Touched) > 0 {
-			rows = d.binsRows(lifecycleErr.Touched...)
-		}
-		d.replies.SendRefusal(env, protocol.OrderError{OrderUUID: p.OrderUUID, ErrorCode: lifecycleErr.Code,
-			Detail: lifecycleErr.Detail, Rows: rows})
-		return
+		return nil, lifecycleErr
 	}
 	if d.postBirthHook != nil {
 		d.postBirthHook(order.ID)
@@ -301,13 +321,13 @@ func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 			if order.QueueCode != "" {
 				d.parkBorn(order)
 			}
-			return
+			return order, nil
 		}
 		d.failOrder(order, env, planErr.Code, planErr.Detail)
-		return
+		return order, nil
 	}
 	if result == nil || result.Handled {
-		return
+		return order, nil
 	}
 	if payloadCode != "" && order.PayloadCode == "" {
 		if err := d.db.UpdateOrderPayloadCode(order.ID, payloadCode); err != nil {
@@ -324,10 +344,11 @@ func (d *Dispatcher) handleOrderRequest(env *protocol.Envelope, p *protocol.Orde
 	case result.Queued:
 		d.parkBorn(order)
 	case result.Buried != nil:
-		d.acquireBorn(order, &SourceResult{Outcome: OutcomeReshuffle, Buried: result.Buried})
+		d.acquireBorn(order.ID, &SourceResult{Outcome: OutcomeReshuffle, Buried: result.Buried})
 	default:
-		d.acquireBorn(order, nil)
+		d.acquireBorn(order.ID, nil)
 	}
+	return order, nil
 }
 
 // ErrParentGone is a dig refused because the order it was for had already
@@ -493,7 +514,7 @@ func promisedHolder(err error) int64 {
 // free to park the blockers (no_shuffle_slot). Callers wait and retry; demand
 // does not terminate for congestion. A sentinel, so callers outside the
 // package and their tests can match it with errors.Is and construct it.
-// PIN: TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles
+// PIN: TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles
 var ErrReshuffleWait = errors.New("reshuffle not plannable yet")
 
 // dispatchToFleet sends the order and acks the station that asked, when that
@@ -640,6 +661,9 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 	// [pickup, wait@shallowest-slot] and ships unsealed whatever its lane's
 	// mark; a marked lane adds the inbound wait in front of the pickup.
 	plan, _, dwelling, err := d.digDwellPlan(order, sourceNode)
+	if databaseFault(err) {
+		return "", &StatusWriteFailed{OrderID: order.ID, Err: err}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -666,6 +690,9 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 		}
 	}
 	spliced, target, gated, err := d.spliceCoreWaits(d.db, plan, order.ID)
+	if databaseFault(err) {
+		return "", &StatusWriteFailed{OrderID: order.ID, Err: err}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -678,14 +705,11 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 	}
 	// A gated order's plan is persisted (buildUnsealedCreate), so its carts'
 	// rows are written against it by the walk; so is a plan that gained a turn
-	// wait. The cause goes on the row here: both callers read any error from
-	// this function as a fleet refusal, so only here is the real cause known.
+	// wait.
 	turned := hasTurnWait(spliced)
 	if gated || turned {
 		if rErr := d.recordCartsForPlan(order, spliced); rErr != nil {
-			log.Printf("dispatch: order %d — could not write its carts against the spliced plan: %v", order.ID, rErr)
-			d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
-			return "", rErr
+			return "", planNotWritten(order.ID, fmt.Errorf("write the carts of order %d against its spliced plan: %w", order.ID, rErr))
 		}
 	}
 	loadSeq := d.loadSequenceForPayload(payloadCode)
@@ -707,6 +731,14 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 	// the table reads the node's angle (table_turn_hold.go).
 	if turned {
 		return d.dispatchUnsealed(order, spliced, sourceNode, loadSeq, hand, "turned")
+	}
+
+	// A plan an earlier try stored for the spot its bin has since left is not this
+	// create's: its wait would read as Core's to release.
+	if liftsElsewhere(order, sourceNode.Name) {
+		if err := d.DropStoredPlan(order); err != nil {
+			return "", err
+		}
 	}
 
 	vendorOrderID := mintVendorOrderID(order.ID)
@@ -777,6 +809,7 @@ func (d *Dispatcher) DemoteAfterFleetRefusal(order *orders.Order, refusal error,
 			"as asked, with its holds, until a person releases it: %v", order.ID, order.AskedVendorOrderID, refusal)
 		return
 	}
+	d.backToSent(order)
 	d.setQueueReason(order, code, cause, params)
 	if order.Status == protocol.StatusPending {
 		if err := d.lifecycle.Park(order, "dispatcher"); err != nil {
@@ -808,10 +841,14 @@ func (d *Dispatcher) DemoteAfterFleetRefusal(order *orders.Order, refusal error,
 // FleetRefusalCause names the wait a fleet-refused order parks under. It is
 // fleet-error ("Robot system not responding — retrying") unless the fleet was
 // never asked: a synthetic destination is refused at the commit seam before
-// any create, and parks under the cause planning writes for the same fact. A
-// fleet that answered (fleet.VendorError) has its words carried onto the
-// wait, since "not responding" is false of a system that responded.
+// any create, and parks under the cause planning writes for the same fact; or it said
+// yes and Core could not write that down (handoverToFleet), which is no answer of
+// the fleet's. A fleet that answered (fleet.VendorError) has its words carried onto
+// the wait, since "not responding" is false of a system that responded.
 func FleetRefusalCause(err error, destination string) (protocol.QueueCode, QueueCause, QueueParams) {
+	if errors.Is(err, plan.ErrReadFailed) { // the mark, for a fleet that times out reads as a fault of the connection
+		return protocol.QueueFleetUnavailable, CauseReadFailed, QueueParams{}
+	}
 	if IsSyntheticLocation(err) {
 		return protocol.QueueWaitingForSlot, CauseNGRPResolve, QueueParams{Destination: destination}
 	}
@@ -840,7 +877,11 @@ func (d *Dispatcher) DispatchDirect(order *orders.Order, sourceNode, destNode *n
 	// group's pass releases it. It takes nothing here.
 	var hand Hand
 	if destNode != nil && destNode.Name == order.DeliveryNode {
-		if storage, lane := storageDropoffOf(d.db, destNode); storage && plainGroupDrop(order, lane) {
+		storage, lane, err := storageDropoffOf(d.db, destNode)
+		if err != nil {
+			return "", &StatusWriteFailed{OrderID: order.ID, Err: err}
+		}
+		if storage && plainGroupDrop(order, lane) {
 			hand.DropGroup = lane.ParentName
 		}
 	}
@@ -863,18 +904,25 @@ func (d *Dispatcher) DispatchHand(order *orders.Order, binID int64, sourceNode, 
 	// has no slot reservation, and a loader window's row stays pending
 	// (holdPosition). A group drop keeps its slot as paper, as a complex group
 	// drop does (handFromComplexPlan).
-	if destNode != nil {
-		if destNode.Name != order.DeliveryNode {
-			if isStorageDropoff(d.db, order.DeliveryNode) {
-				hand.Slots = []HandSlot{{Node: destNode}}
-			}
-		} else if storage, lane := storageDropoffOf(d.db, destNode); storage {
-			if plainGroupDrop(order, lane) {
-				hand.DropGroup = lane.ParentName
-			} else {
-				hand.Slots = []HandSlot{{Node: destNode}}
-			}
-		}
+	var (
+		storage bool
+		lane    *nodes.Node
+		err     error
+	)
+	switch {
+	case destNode == nil:
+	case destNode.Name != order.DeliveryNode:
+		storage, err = isStorageDropoff(d.db, order.DeliveryNode)
+	default:
+		storage, lane, err = storageDropoffOf(d.db, destNode)
+	}
+	switch {
+	case err != nil:
+		return "", &StatusWriteFailed{OrderID: order.ID, Err: err}
+	case storage && plainGroupDrop(order, lane):
+		hand.DropGroup = lane.ParentName
+	case storage:
+		hand.Slots = []HandSlot{{Node: destNode}}
 	}
 	holds, err := d.resolveOrderLaneHolds(sourceNode)
 	if err != nil {
@@ -917,15 +965,20 @@ func (d *Dispatcher) checkOwnership(env *protocol.Envelope, order *orders.Order)
 	return env.Src.Station == order.Requester()
 }
 
-// getOwnedOrder fetches an order by UUID and checks ownership. Returns the
-// order and true on success, or nil and false if the order was not found or
-// the sender does not own it (with appropriate logging in both cases).
-// Callers handle the false case with their own error response.
-func (d *Dispatcher) getOwnedOrder(env *protocol.Envelope, orderUUID string) (*orders.Order, bool) {
+// getOwnedOrder is the sender's order orderUUID, or why there is none, logged:
+// sql.ErrNoRows when Core holds no such order for this sender (there is none,
+// or it is another's), any other error a read that failed (readFailed), which
+// is no answer about the order. A caller answers the two apart.
+// PIN: TestPinDispatch_AFailedReadIsNotAnOrderCoreDoesNotHold
+func (d *Dispatcher) getOwnedOrder(env *protocol.Envelope, orderUUID string) (*orders.Order, error) {
 	order, err := d.db.GetOrderByUUID(orderUUID)
+	if readFailed(err) {
+		log.Printf("dispatch: order %s, asked about by %s, could not be read: %v", orderUUID, env.Src.Station, err)
+		return nil, err
+	}
 	if err != nil {
 		d.dbg("order %s not found: %v", orderUUID, err)
-		return nil, false
+		return nil, err
 	}
 	if !d.checkOwnership(env, order) {
 		// Say which rule refused it: a compound child carries its parent's
@@ -937,9 +990,18 @@ func (d *Dispatcher) getOwnedOrder(env *protocol.Envelope, orderUUID string) (*o
 		} else {
 			d.dbg("station %s does not own order %s (owner: %s)", env.Src.Station, orderUUID, order.Requester())
 		}
-		return nil, false
+		return nil, sql.ErrNoRows
 	}
-	return order, true
+	return order, nil
+}
+
+// refusedOrder is the detail of a door's refusal with no order to act on
+// (getOwnedOrder's err).
+func refusedOrder(err error) string {
+	if readFailed(err) {
+		return "Core could not read the order"
+	}
+	return "order not found or access denied"
 }
 
 // HandleOrderCancel processes a cancellation request from ShinGo Edge. A
@@ -947,16 +1009,22 @@ func (d *Dispatcher) getOwnedOrder(env *protocol.Envelope, orderUUID string) (*o
 // ended its row: Core decides it (cancelRefusal) and answers with the terminal
 // write's own tell, or one order.error. One that does not ask (an older Edge,
 // a raw Kafka Direct envelope) is a decision already applied, which Core
-// follows, answer and all.
-// PIN: TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs
-// PIN: TestRunTwice_Cancel
+// follows, answer and all. One that Core could not decide or write is not
+// answered, and the station asks it again.
+// PIN: TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs, TestRunTwice_Cancel
+// PIN: TestHandleOrderCancel_AFailedStatementIsNotAnswered
 func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.OrderCancel) {
 	stationID := env.Src.Station
 	d.dbg("cancel request: station=%s uuid=%s reason=%s asks=%t", stationID, p.OrderUUID, p.Reason, p.Intent)
 
-	order, ok := d.getOwnedOrder(env, p.OrderUUID)
-	if !ok {
-		d.replies.SendError(env, p.OrderUUID, "not_found", "order not found or access denied")
+	order, err := d.getOwnedOrder(env, p.OrderUUID)
+	if readFailed(err) {
+		// not_found would end the station's row with the robot still working the
+		// order. Unanswered, the station asks its cancel again.
+		return
+	}
+	if err != nil {
+		d.replies.SendError(env, p.OrderUUID, "not_found", refusedOrder(err))
 		return
 	}
 	// Coded by who decided it: an Edge door is a person's (operator_cancelled,
@@ -974,7 +1042,12 @@ func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.Order
 		return
 	}
 	if p.Intent {
-		if code, why, refused := d.cancelRefusal(order); refused {
+		code, why, err := d.cancelRefusal(order)
+		if err != nil {
+			log.Printf("dispatch: cancel %s is not answered: where its bin is: %v", p.OrderUUID, err)
+			return
+		}
+		if code != "" {
 			d.dbg("cancel request: uuid=%s refused (%s): %s", p.OrderUUID, code, why)
 			d.replies.SendError(env, p.OrderUUID, code, why)
 			return
@@ -987,7 +1060,9 @@ func (d *Dispatcher) HandleOrderCancel(env *protocol.Envelope, p *protocol.Order
 	// cascade is unconditional.
 	// Scar: dispatch-cancel-parent-first
 	// PIN: TestCancelOrder_CascadesAfterResume
-	d.CancelOrderWithCascade(order, stationID, p.Reason, cause)
+	if err := d.CancelOrderWithCascade(order, stationID, p.Reason, cause); err != nil && !IsConcurrentTransition(err) {
+		return // logged where it failed (LifecycleService.CancelOrder)
+	}
 	if !p.Intent {
 		d.replies.SendCancelled(env, p.OrderUUID, p.Reason)
 	}
@@ -1032,27 +1107,31 @@ func (d *Dispatcher) finishCutCascade(env *protocol.Envelope, parent *orders.Ord
 }
 
 // cancelRefusal is Core's "cannot" to a cancel that asks (OrderCancel.Intent):
-// the order.error code and the sentence a person reads, or refused=false when
+// the order.error code and the sentence a person reads, or no code when
 // the cancel goes ahead. It decides on the order's row and where its cart is
 // (store.DB.OrderTrips), not on the station's copy of the status:
 //   - ended another way (confirmed, failed, skipped): CancelRefusedEnded;
 //   - its cart set down where the order takes it: CancelRefusedSetDown;
-//   - not lifted, carried, or a trip that cannot be read: no refusal.
+//   - not lifted, carried, or a stored plan that names no trip: no refusal.
 //
+// err is the database not answering where the cart is.
 // PIN: TestHandleOrderCancel_AskingIsDecidedByWhereTheCartIs
-func (d *Dispatcher) cancelRefusal(order *orders.Order) (code, why string, refused bool) {
+func (d *Dispatcher) cancelRefusal(order *orders.Order) (code, why string, err error) {
 	if protocol.IsTerminal(order.Status) {
-		return protocol.CancelRefusedEnded, d.endedSentence(order), true
+		return protocol.CancelRefusedEnded, d.endedSentence(order), nil
 	}
 	trips, err := d.db.OrderTrips([]*orders.Order{order})
+	if databaseFault(err) {
+		return "", "", err
+	}
 	if err != nil {
 		log.Printf("dispatch: cancel %s: where its cart is: %v (the cancel goes ahead)", order.EdgeUUID, err)
-		return "", "", false
+		return "", "", nil
 	}
 	if trips[order.ID] != domain.TripSetDown {
-		return "", "", false
+		return "", "", nil
 	}
-	return protocol.CancelRefusedSetDown, d.setDownSentence(order), true
+	return protocol.CancelRefusedSetDown, d.setDownSentence(order), nil
 }
 
 // setDownSentence is a set-down refusal's sentence: where the order set its
@@ -1083,7 +1162,7 @@ func (d *Dispatcher) setDownSentence(order *orders.Order) string {
 		}
 	}
 	return fmt.Sprintf("Not cancelled: its bin was set down at %s on %s. Confirm it at the station.",
-		strings.Join(where, " and "), d.plantTime(at))
+		strings.Join(where, " and "), planttime.InSentence(at, d.plantZone))
 }
 
 // endedSentence is an ended order's refusal sentence: how it ended and when,
@@ -1101,18 +1180,8 @@ func (d *Dispatcher) endedSentence(order *orders.Order) string {
 	if h, err := d.db.LatestOrderHistoryForStatus(order.ID, order.Status); err == nil && h != nil {
 		at = h.CreatedAt
 	}
-	return fmt.Sprintf("Not cancelled: the order had already ended, %s on %s.", order.Status, d.plantTime(at))
-}
-
-// plantTime writes a time for a person at the plant: its date and clock in the
-// plant's zone, with the zone, so a Core with no zone set says UTC rather than
-// passing for local time (shared/planttime's rule).
-func (d *Dispatcher) plantTime(at time.Time) string {
-	loc := d.plantZone
-	if loc == nil {
-		loc = time.UTC
-	}
-	return at.In(loc).Format("Jan 2 at 15:04 MST")
+	return fmt.Sprintf("Not cancelled: the order had already ended, %s on %s.", order.Status,
+		planttime.InSentence(at, d.plantZone))
 }
 
 // HandleOrderReceipt processes a delivery confirmation from ShinGo Edge.
@@ -1120,8 +1189,8 @@ func (d *Dispatcher) HandleOrderReceipt(env *protocol.Envelope, p *protocol.Orde
 	stationID := env.Src.Station
 	d.dbg("delivery receipt: station=%s uuid=%s type=%s count=%d", stationID, p.OrderUUID, p.ReceiptType, p.FinalCount)
 
-	order, ok := d.getOwnedOrder(env, p.OrderUUID)
-	if !ok {
+	order, err := d.getOwnedOrder(env, p.OrderUUID)
+	if err != nil {
 		return
 	}
 	if _, err := d.lifecycle.ConfirmReceipt(order, stationID, p.ReceiptType, p.FinalCount); err != nil {
@@ -1141,9 +1210,13 @@ func (d *Dispatcher) HandleOrderReceipt(env *protocol.Envelope, p *protocol.Orde
 func (d *Dispatcher) HandleOrderRedirect(env *protocol.Envelope, p *protocol.OrderRedirect) {
 	d.dbg("redirect: uuid=%s new_dest=%s", p.OrderUUID, p.NewDeliveryNode)
 
-	order, ok := d.getOwnedOrder(env, p.OrderUUID)
-	if !ok {
-		d.replies.SendError(env, p.OrderUUID, "not_found", "order not found or access denied")
+	order, err := d.getOwnedOrder(env, p.OrderUUID)
+	if err != nil {
+		code := "not_found"
+		if readFailed(err) {
+			code = "invalid_state" // which ends nothing on the Edge
+		}
+		d.replies.SendError(env, p.OrderUUID, code, refusedOrder(err))
 		return
 	}
 

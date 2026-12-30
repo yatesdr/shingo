@@ -163,14 +163,15 @@ func TestRunningMove_AStagingChangeThatUnnamesACarrierIsRefused(t *testing.T) {
 	}
 }
 
-// With no bins copy to decide from, a position change is refused with a retry,
-// never saved on a guess.
+// With no bins copy to decide from, a position change is refused as the Edge
+// waiting on Core (WaitsOnCore), never saved on a guess, and its sentence asks
+// for no second press.
 func TestRunningMove_NoCopyIsARetryNotAGuess(t *testing.T) {
 	t.Parallel()
 	eng, db, processID, styleID := runningMoveRig(t)
 	err := saveRunning(t, eng, processID, styleID, runningMove(t, db, styleID, "FLOW-ADD"))
-	if !errors.Is(err, ErrRunningPositionMove) || !strings.Contains(err.Error(), "try again") {
-		t.Fatalf("err = %v, want a refusal asking to try again", err)
+	if !errors.Is(err, ErrRunningPositionMove) || !WaitsOnCore(err) || strings.Contains(err.Error(), "again") {
+		t.Fatalf("err = %v, want the running move refused as waiting on Core, asking nothing again", err)
 	}
 }
 
@@ -230,11 +231,11 @@ func answerWatchList(t *testing.T, eng *Engine, sent []*protocol.Envelope) proto
 
 // A running style's save that names a node no claim names yet (census F-85,
 // the M8 sim's SLN_2H_01): the Edge has never asked Core's bins about it, so
-// the first press cannot tell whether it holds a bin and says try again. The
-// press puts the node on the watch list and publishes it once, so the retry,
-// after Core's answer, is decided from a row and saves. Through the HMI door,
-// with the watch list wired as engine.New wires it and a Core that answers
-// only the names on the list it was sent.
+// the first press cannot tell whether it holds a bin and says Core has not
+// said yet. The press puts the node on the watch list and publishes it once,
+// so the retry, after Core's answer, is decided from a row and saves. Through
+// the HMI door, with the watch list wired as engine.New wires it and a Core
+// that answers only the names on the list it was sent.
 func TestRunningMove_AStagingNoClaimNamesIsWatchedSoTheRetrySaves(t *testing.T) {
 	t.Parallel()
 	eng, db, processID, styleID := runningMoveRig(t)
@@ -258,7 +259,7 @@ func TestRunningMove_AStagingNoClaimNamesIsWatchedSoTheRetrySaves(t *testing.T) 
 		cells[i].InboundStaging = "FLOW-STG-NEW"
 	}
 	err := saveRunning(t, eng, processID, styleID, cells)
-	want := "cannot tell whether FLOW-STG-NEW holds a bin — try again in a moment."
+	want := "Core has not said yet whether FLOW-STG-NEW holds a bin."
 	if !errors.Is(err, ErrRunningPositionMove) || !strings.Contains(err.Error(), want) {
 		t.Fatalf("first press: err = %v, want %q", err, want)
 	}

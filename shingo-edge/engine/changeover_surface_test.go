@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,7 +42,7 @@ import (
 // slot anywhere. That absence is the point: the destination surface must find it
 // on its delivery alone, because the runtime pointer is UI state — it is nulled
 // while an order is still live, press-index legs live in the head node's slots,
-// and primes are deliberately never slotted.
+// and a bin sent to a position behind the front is never slotted.
 func seedOrderTo(t *testing.T, db *store.DB, uuid, deliveryNode string, complex bool, status protocol.Status) int64 {
 	t.Helper()
 	typ := orders.TypeMove
@@ -58,20 +59,21 @@ func seedOrderTo(t *testing.T, db *store.DB, uuid, deliveryNode string, complex 
 	return id
 }
 
-// TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes: blockNodeSet holds the
-// press positions and not the unchanged nodes. A unit test, not an end-to-end
-// changeover, because a press-index changeover cannot be planned in this
-// harness ("Core unavailable; cannot determine bin types") and would refuse
-// before the gate ran.
-//
-// Scar: at Hopkinsville the gate walked the task nodes only, and missed two
-// orders delivering to the press positions.
-func TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes(t *testing.T) {
+// TestAskNodeSet_TheChangingNodesTheirPositionsAndNothingElse: the nodes a
+// changeover asks Core about are its changed nodes, the positions a changed
+// press indexes over and the keep-staged spots it changes (of a changed node,
+// or moved), not an unchanged node, its positions nor the spot it keeps in
+// both styles, whose orders the entering style still wants.
+func TestAskNodeSet_TheChangingNodesTheirPositionsAndNothingElse(t *testing.T) {
 	t.Parallel()
+	kept := func(line, part, spot string) processes.NodeClaim {
+		return processes.NodeClaim{CoreNodeName: line, PayloadCode: part, KeepStagedNode: spot}
+	}
 	plan := &changeoverPlan{
 		diffs: []ChangeoverNodeDiff{
 			{CoreNodeName: "PLN_01", Situation: SituationSwap},
 			{CoreNodeName: "PLN_04", Situation: SituationUnchanged},
+			{CoreNodeName: "PLN_06", Situation: SituationUnchanged},
 		},
 		participants: []domain.ParticipantInput{
 			{CoreNodeName: "PLN_01", Role: domain.ParticipantRoleTask},
@@ -79,48 +81,15 @@ func TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes(t *testing.T) {
 			{CoreNodeName: "PLN_02", Role: domain.ParticipantRoleIndexedOver, OwningTaskCoreNode: "PLN_01"},
 			{CoreNodeName: "PLN_05", Role: domain.ParticipantRoleIndexedOver, OwningTaskCoreNode: "PLN_04"},
 		},
+		fromClaims: []processes.NodeClaim{kept("PLN_01", "PART-OLD", "SPOT_01"), kept("PLN_04", "PART-SAME", "SPOT_04"),
+			kept("PLN_06", "PART-SAME", "SPOT_06A")},
+		toClaims: []processes.NodeClaim{kept("PLN_01", "PART-NEW", "SPOT_01"), kept("PLN_04", "PART-SAME", "SPOT_04"),
+			kept("PLN_06", "PART-SAME", "SPOT_06B")},
 	}
-
-	block := blockNodeSet(plan)
-	// The changed node and BOTH positions block: a robot is physically traversing a
-	// position, which is the Hopkinsville shape the sweep's diff-walk missed.
-	for _, want := range []string{"PLN_01", "PLN_02", "PLN_05"} {
-		if !containsStr(block, want) {
-			t.Errorf("blockNodeSet missing %s — a carrier moving there collides with this "+
-				"changeover; %s is the Hopkinsville shape", want, want)
-		}
+	if got := askNodeSet(plan); !slices.Equal(got, []string{"PLN_01", "PLN_02", "SPOT_01", "SPOT_06A", "SPOT_06B"}) {
+		t.Errorf("askNodeSet = %v, want the changed node PLN_01, its position PLN_02, its spot SPOT_01 and "+
+			"PLN_06's moved spot, both ends", got)
 	}
-	// The unchanged node does not block: the changeover does nothing there (no
-	// evacuation, no supply, no claim change), so blocking would make one cell's
-	// ordinary traffic a reason a changeover elsewhere cannot start
-	// (TestScenario_ReleaseIsChangeoverIndependent, end to end).
-	if containsStr(block, "PLN_04") {
-		t.Error("blockNodeSet contains a SituationUnchanged node — an unrelated order in " +
-			"flight to it must not block a changeover that does not touch it")
-	}
-
-	// The cancel set is deliberately narrower and must stay a separate function.
-	cancel := cancelNodeSet(plan)
-	if containsStr(cancel, "PLN_02") || containsStr(cancel, "PLN_05") {
-		t.Error("cancelNodeSet contains an indexed_over position — cancelling a carrier bound for a " +
-			"position is the HK 2026-07-28 deadlock the removed sweep would have caused")
-	}
-	if containsStr(cancel, "PLN_04") {
-		t.Error("cancelNodeSet contains a SituationUnchanged node — the incoming style still " +
-			"claims that payload there, so its orders are still wanted")
-	}
-	if !containsStr(cancel, "PLN_01") {
-		t.Error("cancelNodeSet missing the changed node PLN_01")
-	}
-}
-
-func containsStr(hay []string, needle string) bool {
-	for _, h := range hay {
-		if h == needle {
-			return true
-		}
-	}
-	return false
 }
 
 // TestChangeoverStart_CarrierToAnUnchangedNodeDoesNotBlock: a carrier moving to

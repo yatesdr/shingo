@@ -22,9 +22,9 @@ import (
 //     that far. It keeps its own check and its own message.
 //   - Loader.SynthClaim's stamp has its tests in
 //     domain/loader_synthclaim_test.go and engine/loader_synthclaim_test.go.
-//   - guardStyleTransition and guardCatidMismatch have loader-exemption
+//   - guardChangeover and guardCatidMismatch have loader-exemption
 //     coverage in guard_style_transition_test.go and guard_catid_mismatch_test.go;
-//     the bare-line gate's is below.
+//     the request gate's (guardLineRequest) is below.
 
 // notALoaderMessage is the operator-facing refusal the four entry points share
 // today, verbatim. It is asserted rather than paraphrased because it is what a
@@ -67,6 +67,7 @@ func seedClaimWithSwapMode(
 		// Required at save for single_robot since flowspec D1; this seed is
 		// about the loader GATE, so it satisfies whichever mode it is given.
 		OutboundStaging: prefix + "-PARK",
+		InboundSource:   "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert %s claim: %v", mode, err)
 	}
@@ -86,10 +87,10 @@ func loaderOnlyOps(e *Engine) []struct {
 		name string
 		call func(nodeID int64) error
 	}{
-		{"LoadBin", func(id int64) error { return e.LoadBin(id, "PART-X", nil, nil) }},
-		{"ClearBin", func(id int64) error { return e.ClearBin(id, "", false, nil) }},
-		{"PushEmptyOut", func(id int64) error { return e.PushEmptyOut(id) }},
-		{"RequestFullBin", func(id int64) error { _, err := e.RequestFullBin(id, "PART-X"); return err }},
+		{"LoadBin", func(id int64) error { return e.LoadBin(id, drawn(e, id), "PART-X", nil, nil) }},
+		{"ClearBin", func(id int64) error { return e.ClearBin(id, drawn(e, id), "", false, nil) }},
+		{"PushBin", func(id int64) error { return e.PushBin(id, drawn(e, id)) }},
+		{"RequestFullBin", func(id int64) error { _, err := e.RequestFullBin(id, "PART-X", nil); return err }},
 	}
 }
 
@@ -184,16 +185,16 @@ func TestLoaderOnlyOperations_RefuseNodesWithNoClaim(t *testing.T) {
 	}
 }
 
-// TestBareLineGate_ExemptsLoaders nets the third line-cell guard's loader
-// exemption (guardStyleTransition and guardCatidMismatch have theirs in
+// TestRequestGate_ExemptsLoaders nets the third line-cell guard's loader
+// exemption (guardChangeover and guardCatidMismatch have theirs in
 // guard_style_transition_test.go and guard_catid_mismatch_test.go): a loader
 // window runs a multi-order queue on purpose, so the serial-occupancy rules
 // that protect a line cell would read its normal state as a fault and kill the
 // operator's request button.
 //
-// MUTATION: delete the exemption in guardLineRequest or gateLineRows; a loader
+// MUTATION: delete the exemption in guardLineRequest; a loader
 // with a live order in its runtime slot refuses the operator's next tap.
-func TestBareLineGate_ExemptsLoaders(t *testing.T) {
+func TestRequestGate_ExemptsLoaders(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -205,8 +206,8 @@ func TestBareLineGate_ExemptsLoaders(t *testing.T) {
 	runtime := &processes.RuntimeState{}
 	loaderClaim := &processes.NodeClaim{SwapMode: protocol.SwapModeManualSwap}
 
-	if err := bareLineGate(eng, node, runtime, loaderClaim); err != nil {
-		t.Errorf("bare-line gate on a loader claim = %v, want nil — a loader's multi-order "+
+	if err := eng.guardLineRequest(node, runtime, loaderClaim); err != nil {
+		t.Errorf("request gate on a loader claim = %v, want nil — a loader's multi-order "+
 			"queue is its normal state, not a position already spoken for", err)
 	}
 }

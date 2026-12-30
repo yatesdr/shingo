@@ -4,10 +4,13 @@
 // the press runs it only when the recipes offer more than one way; setting up
 // passes the spots screen), the bodies Go previews and what Go says, a
 // grouped recipe's picture and part list, and the New part door's body and
-// three outcomes. Real: composer-render.js and composer-model.js. Stubbed: the
+// three outcomes; START's confirm and the robots it holds. Real:
+// composer-render.js, composer-model.js, changeover-start.js, and the POST door
+// of operator-util.js (LOST: the posts it gets no answer to). Stubbed: the
 // DOM (screens are the markup written), the picture renderer (it records its
-// options; PICW is its width), and fetch (FLOW, and PREVIEW and PARTS where a
-// test sets them, else no answer, so Go stays on "Checking…").
+// options; PICW is its width), fetch (FLOW, and PREVIEW and PARTS where a test
+// sets them, else no answer, so Go stays on "Checking…"), and the bus (SSE
+// keeps each subscriber; emit delivers an event).
 
 'use strict';
 
@@ -55,7 +58,7 @@ const els = {};
 for (const id of ['os-comp-pick', 'os-comp-q']) els[id] = makeEl(id);
 const doc = {
     readyState: 'complete',
-    body: { dataset: {}, appendChild(n) { if (n.id) els[n.id] = n; return n; } },
+    body: { dataset: {}, classList: { add() {}, remove() {} }, appendChild(n) { if (n.id) els[n.id] = n; return n; } },
     getElementById: id => els[id] || null,
     createElement: () => makeEl(''),
     addEventListener() {},
@@ -79,13 +82,16 @@ const win = {
 let FLOW = {};
 let PREVIEW = null;
 let MINT = null;       // flow/mint's answer, when a test sets it
-let START = null;      // changeover/start's answer, when a test sets it
+let START = null;      // changeover/start's answer, when a test sets it; an array is one answer per post
 let PARTS = null;      // the new-part door's answer ({status, body}, then FLOW after it), when a test sets it;
                        // held: the answer waits until the test calls PARTS.release(), as a late answer does
 let PIC = {};          // the options the last picture was drawn with
 const PICS = [];       // every picture's options, in order
 let PICW = 0;          // the width the stub reports, when set
 const CALLS = [];
+let LOST = '';         // a post whose url holds it gets no answer
+const TOASTS = [];     // the notice's words, in order
+const WAITS = [];      // every timer asked for, in ms
 Object.assign(global, {
     window: win, document: doc, esc,
     renderFlowPicture: (v, o) => {
@@ -94,11 +100,13 @@ Object.assign(global, {
         if (PICW) PIC.width = PICW;
         return '<g class="picture"></g>';
     },
-    setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: fn => fn(),
+    toast: (words) => { TOASTS.push(words); return null; },
+    setTimeout: (fn, ms) => { WAITS.push(ms); return 0; }, clearTimeout: () => {}, requestAnimationFrame: fn => fn(),
     setInterval: () => 0, clearInterval: () => {},
     AbortController: class { constructor() { this.signal = {}; } abort() {} },
     fetch: (url, init) => {
         CALLS.push({ url: String(url), body: init && init.body ? JSON.parse(init.body) : null });
+        if (LOST && String(url).indexOf(LOST) >= 0) return Promise.reject(new TypeError('Failed to fetch'));
         if (String(url).indexOf('/composer') >= 0) return Promise.resolve({ ok: true, status: 200, json: async () => FLOW });
         if (PREVIEW && String(url).indexOf('/flow/preview') >= 0) {
             return Promise.resolve({ ok: true, status: 200, json: async () => PREVIEW });
@@ -116,11 +124,37 @@ Object.assign(global, {
             return Promise.resolve(answer());
         }
         if (START && String(url).indexOf('/changeover/start') >= 0) {
-            return Promise.resolve({ ok: START.ok !== false, status: START.status || 200, json: async () => START.body || {} });
+            const a = Array.isArray(START) ? START.shift() : START;
+            return Promise.resolve({ ok: a.ok !== false, status: a.status || 200, json: async () => a.body || {} });
         }
         return new Promise(() => {});
     },
 });
+
+// START's confirm (changeover-start.js), its names global as composer-render's
+// blanked import of it expects, its bus the stub SSE.
+const SSE = {};
+function emit(type, data) { for (const fn of [...(SSE[type] || [])]) fn(data); }
+global.onSSE = (type, fn) => {
+    (SSE[type] = SSE[type] || new Set()).add(fn);
+    return () => SSE[type].delete(fn);
+};
+vm.runInThisContext(fs.readFileSync(path.join(SRC_DIR, '..', 'js', 'changeover-start.js'), 'utf8')
+    .replace(/^import .*$/gm, '').replace(/^export\s+/gm, ''), { filename: 'changeover-start.js' });
+
+// The station's POST door, real.
+const doors = vm.runInThisContext('(function(){' + fs.readFileSync(path.join(SRC_DIR, 'operator-util.js'), 'utf8')
+    .replace(/^import .*$/gm, '').replace(/^export\s+/gm, '') + '\nreturn { postAnswer, setEdgeAway };})()',
+{ filename: 'operator-util.js' });
+global.postAnswer = doors.postAnswer;
+// The board model's rule for a START that Core has not been heard for, and
+// its words, taken out of the shipped source as composer-render imports them.
+const boardModel = fs.readFileSync(path.join(SRC_DIR, 'operator-board-model.js'), 'utf8');
+for (const re of [/export function binsKnown\(view\) \{[\s\S]*?\n\}/, /export const CORE_NOT_ANSWERED = '[^']*';/]) {
+    const m = re.exec(boardModel);
+    if (!m) throw new Error('operator-board-model.js no longer ships ' + re + ', which composer-render.js imports');
+    vm.runInThisContext(m[0].replace('export ', '').replace(/^const /, 'var '), { filename: 'operator-board-model.js' });
+}
 
 const src = fs.readFileSync(path.join(SRC_DIR, 'composer-render.js'), 'utf8')
     .replace(/^import[\s\S]*?from\s+'[^']+';\s*$/gm, '')
@@ -189,6 +223,8 @@ async function open(flow, setup, view) {
     START = null;
     PARTS = null;
     PICW = 0;
+    LOST = '';
+    TOASTS.length = 0;
     UI.openPicker(view || viewWith(setup !== false));
     await settle(); await settle();
 }
@@ -292,7 +328,41 @@ test('setup off: a style tapped is the confirm, and Start is the start alone', a
         throw new Error('start ' + bodyOf('/changeover/start'));
     }
     expectIn('started', 'Changeover started', r.after);
-    expectIn('started', 'B-RUN.', r.after);
+    // The style's name stands alone: no full stop after it.
+    expectIn('started', '<p>B-RUN</p>', r.after);
+});
+// unheard is the view of a station whose Edge has never had the bins from Core
+// (the sign's "Bins not known yet").
+function unheard(setup) {
+    return Object.assign(viewWith(setup), { bins: { known: false, waiting: false } });
+}
+test('START is grey until the bins are known, and lights by itself; a START out is not lit again', async () => {
+    for (const setup of [false, true]) {
+        UI.close();
+        FLOW = { part_rows: ROWS, presets: [ONE] };
+        PREVIEW = B_PREVIEW;
+        MINT = null;
+        START = null;
+        UI.openPicker(unheard(setup));
+        await settle(); await settle();
+        tap('saved', { style: '2' });
+        await settle(); await settle();
+        const grey = 'data-act="start" disabled>Core has not answered</button>';
+        expectIn('setup ' + setup + ', Core not heard', grey);
+        expectIn('setup ' + setup + ', Core not heard', 'data-act="back"');
+        UI.setView(unheard(setup));
+        expectIn('setup ' + setup + ', still not heard', grey);
+        UI.setView(viewWith(setup));
+        const lit = 'data-act="start">' + (setup ? 'Start changeover' : 'Start') + '</button>';
+        expectIn('setup ' + setup + ', Core heard', lit);
+        const drawn = html();
+        els['os-composer'].innerHTML = 'as START left it';
+        UI.setView(viewWith(setup));
+        if (html() !== 'as START left it') throw new Error('a view that changes nothing drew the screen again');
+        els['os-composer'].innerHTML = drawn;
+        UI.setView(unheard(setup));
+        expectIn('setup ' + setup + ', the Edge restarted', grey);
+    }
 });
 test('the CATID prompt opens on the style its part maps to; one the view lacks opens the list', async () => {
     UI.close();
@@ -332,6 +402,150 @@ test('setup off: a refused start says why where Start was', async () => {
     await settle(); await settle(); await settle();
     root().querySelector = () => null;
     if (say.textContent !== 'PLN_09 has an order in flight') throw new Error('refusal: "' + say.textContent + '"');
+});
+// startAsked taps START on B-RUN with setup off, START answering 409 with
+// Core's confirm: two robots sent home, one of them faulted.
+const CONFIRM = '2 robots in process. Both will be sent home with their bins. ' +
+    'Robot AMR-2 has faulted: its job is cancelled and recovery is tried. Get the team lead.';
+async function startAsked() {
+    await open({ part_rows: ROWS, presets: [ONE] }, false);
+    PREVIEW = B_PREVIEW;
+    START = [
+        { ok: false, status: 409, body: { error: 'confirm the changeover: ' + CONFIRM, confirm: CONFIRM, orders: [
+            { order_uuid: 'u-1', node: 'PLN_09', robot: 'AMR-1', verdict: 'redirect' },
+            { order_uuid: 'u-2', node: 'PLN_09', robot: 'AMR-2', verdict: 'faulted' },
+            { order_uuid: 'u-3', node: 'PLN_06', robot: '', verdict: 'cancel' },
+        ] } },
+        { body: { id: 9 } },
+    ];
+    tap('saved', { style: '2' });
+    await settle(); await settle();
+    CALLS.length = 0;
+    tap('start');
+    await settle(); await settle(); await settle();
+}
+test('START asked to confirm: Core\'s sentence, CANCEL goes back having started nothing', async () => {
+    await startAsked();
+    for (const want of ['Confirm the changeover', CONFIRM, 'data-act="cocancel">CANCEL<', 'data-act="coconfirm">CONFIRM<']) {
+        expectIn('the confirm', want);
+    }
+    tap('cocancel');
+    await settle(); await settle();
+    if (bodyOf('/changeover/start') !== '{"to_style_id":2,"called_by":"Screen 5"}' || urls().length !== 1) {
+        throw new Error('after CANCEL: ' + urls().join() + ' ' + bodyOf('/changeover/start'));
+    }
+    expectOut('back', 'Confirm the changeover');
+    expectOut('back', 'Changeover started');
+    expectIn('back', 'data-act="saved" data-style="2"', box());
+});
+test('START\'s confirm drawn over (Escape, the style list) is answered as its CANCEL, having started nothing', async () => {
+    const real = global.startChangeover;
+    let asked = null;
+    global.startChangeover = (...args) => (asked = real(...args));
+    try { await startAsked(); } finally { global.startChangeover = real; }
+    expectIn('the confirm', 'Confirm the changeover');
+    UI.onEscape();
+    const out = await Promise.race([asked, settle().then(() => 'unanswered')]);
+    if (!out || out.cancelled !== true) throw new Error('START with its confirm drawn over: ' + JSON.stringify(out));
+    if (urls().length !== 1) throw new Error('drawn over: ' + urls().join());
+    expectOut('drawn over', 'Confirm the changeover');
+    expectIn('drawn over', 'data-act="saved" data-style="2"', box());
+});
+test('START confirmed: posted confirmed, the robots held until each is accepted or cancelled', async () => {
+    els['os-comp-held'] = makeEl('os-comp-held');
+    await startAsked();
+    tap('coconfirm');
+    await settle(); await settle(); await settle();
+    if (bodyOf('/changeover/start') !== '{"to_style_id":2,"called_by":"Screen 5","confirm":true}' || urls().length !== 2) {
+        throw new Error('after CONFIRM: ' + urls().join() + ' ' + bodyOf('/changeover/start'));
+    }
+    expectIn('held', 'Changeover started');
+    expectIn('held', 'Sending robots home with their bins.');
+    expectOut('held', 'back to the board in');
+    const held = () => els['os-comp-held'].innerHTML;
+    expectIn('held', '<li>Robot AMR-1 at PLN_09: awaiting fleet</li>', held());
+    expectIn('held', '<li>Robot AMR-2 at PLN_09: awaiting fleet (faulted: get the team lead)</li>', held());
+    expectOut('held', 'PLN_06', held());
+    emit('order-update', { order_uuid: 'u-1', new_status: 'in_transit' });
+    expectIn('accepted', '<li>Robot AMR-1 at PLN_09: fleet accepted</li>', held());
+    if (root().hidden) throw new Error('closed with AMR-2 still awaiting fleet');
+    emit('order-cancelled', { order_uuid: 'u-2' });
+    expectIn('cancelled', 'Robot AMR-2 at PLN_09: cancelled (faulted: get the team lead)', held());
+    if (!root().hidden || html() !== '') throw new Error('not back to the board once every robot is settled');
+    delete els['os-comp-held'];
+});
+// sayBox stands in for the screen's refusal line and its START button, which
+// the fake page cannot read back out of its markup.
+function sayBox() {
+    const say = { textContent: '', className: '' }, start = { disabled: false };
+    root().querySelector = sel => (sel === '.os-comp-say' ? { querySelector: () => say, appendChild() {} }
+        : sel === '[data-act="start"]' ? start : null);
+    return { say, start, done() { root().querySelector = () => null; } };
+}
+const LOST_TAP = 'That tap may not have gone through. Check the tile.';
+test('START not answered: sent once, the lost-tap notice alone, START live again', async () => {
+    await open({ part_rows: ROWS, presets: [ONE] }, false);
+    tap('saved', { style: '2' });
+    await settle(); await settle();
+    const page = sayBox();
+    CALLS.length = 0;
+    LOST = '/changeover/start';
+    tap('start');
+    await settle(); await settle(); await settle();
+    page.done();
+    if (urls().length !== 1 || TOASTS.join() !== LOST_TAP || page.say.textContent !== '' || page.start.disabled) {
+        throw new Error(JSON.stringify([urls(), TOASTS, page.say.textContent, page.start.disabled]));
+    }
+    expectIn('the same screen', 'Change over to B-RUN?');
+});
+test('CONFIRM not answered, or refused: not sent again, and its card is not a dead end', async () => {
+    for (const refused of [null, 'PLN_09 has an order in flight']) {
+        await startAsked();
+        const page = sayBox();
+        if (refused) START = [{ ok: false, status: 400, body: { error: refused } }];
+        else LOST = '/changeover/start';
+        tap('coconfirm');
+        await settle(); await settle(); await settle();
+        page.done();
+        const got = JSON.stringify([urls().length, TOASTS.join(), page.say.textContent]);
+        if (got !== JSON.stringify([2, refused ? '' : LOST_TAP, refused || ''])) throw new Error(got);
+        expectIn('its card', '<div class="os-comp-say"></div>');
+        tap('cocancel');
+        await settle(); await settle();
+        expectOut('CANCEL after it', 'Confirm the changeover');
+        expectIn('CANCEL after it', 'data-act="saved" data-style="2"', box());
+    }
+});
+test('the buttons that send are marked for the page to grey, and with the Edge away START sends nothing', async () => {
+    const marked = (act, where) => ((where || html()).match(new RegExp('<button[^>]*data-act="' + act + '"')) || [''])[0].indexOf('data-sends="1"') >= 0;
+    await open({ part_rows: ROWS, presets: [ONE] }, false);
+    tap('saved', { style: '2' });
+    await settle(); await settle();
+    if (!marked('start') || marked('back')) throw new Error('the confirm: ' + html());
+    CALLS.length = 0;
+    doors.setEdgeAway('Station restarting');
+    tap('start');
+    await settle(); await settle();
+    doors.setEdgeAway('');
+    if (urls().length || TOASTS.join() !== 'Station restarting, nothing was sent') throw new Error(JSON.stringify([urls(), TOASTS]));
+    await startAsked();
+    if (!marked('coconfirm') || marked('cocancel')) throw new Error('Core\'s confirm: ' + html());
+    const go = (await styleToStart(true)).card;
+    if (!marked('start', go) || marked('back', go)) throw new Error('Go: ' + go);
+    await fillNewPart();
+    if (!marked('npsend') || marked('topart')) throw new Error('New part: ' + html());
+});
+test('Add part not answered: given longer than the door waits for Core, then the form live with what was typed', async () => {
+    await fillNewPart();
+    LOST = '/parts';
+    WAITS.length = 0;
+    tap('npsend');
+    await settle(); await settle();
+    // The door holds the request 35 s (engine partCreateWait).
+    if (!(Math.max(...WAITS) > 35000)) throw new Error('the page gives up at ' + Math.max(...WAITS) + ' ms');
+    if (partPosts() !== 1 || TOASTS.join() !== LOST_TAP) throw new Error(JSON.stringify([partPosts(), TOASTS]));
+    expectIn('the form', 'value="800"');
+    for (const gone of ['Request sent', 'os-comp-refusal', 'data-act="npsend" disabled']) expectOut('the form', gone);
 });
 test('setup off has no Set up a part; setup on has it', async () => {
     await open({ part_rows: ROWS, presets: [ONE] }, false);
@@ -1079,7 +1293,7 @@ test('Add part, waiting: the form says it waits for Core, takes no second tap, a
     PARTS = Object.assign({ held: true }, YES);
     tap('npsend');
     await settle(); await settle();
-    expectIn('waiting', 'class="os-comp-pending">Waiting for Core');
+    expectIn('waiting', 'class="os-comp-pending">Request sent');
     expectIn('waiting', 'data-act="npsend" disabled');
     for (const say of NO_SAY) expectOut('waiting', say);
     tap('npsend');
@@ -1114,12 +1328,12 @@ test("Add part, a no after the wait: Core's sentence, and the form can be change
 });
 test("Add part, no answer in the ask's life: the sentence, and Add part sends it again", async () => {
     await fillNewPart();
-    PARTS = { held: true, status: 504, body: { error: 'Core did not answer. Send it again.' } };
+    PARTS = { held: true, status: 504, body: { error: 'Core did not answer, so the part may not have been made. A part Core did make is not made twice if the form is sent.' } };
     tap('npsend');
     await settle(); await settle();
     PARTS.release();
     await settle(); await settle();
-    expectIn('no answer', 'class="os-comp-refusal">Core did not answer. Send it again.');
+    expectIn('no answer', 'class="os-comp-refusal">Core did not answer, so the part may not have been made. A part Core did make is not made twice if the form is sent.');
     expectOut('no answer', 'data-act="npsend" disabled');
     PARTS = YES;
     tap('npsend');

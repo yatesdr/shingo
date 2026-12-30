@@ -127,12 +127,13 @@ const (
 	// registers it.
 	SubjectBinLanded = "transit.bin_landed" // Core -> Edge
 
-	// SubjectBinReturn — Core → Edge: what happened to the bin a cancelled
-	// order left on a robot's deck (returning, returned, or held for an
-	// engineer). NOTICE-ONLY: the cancelled order is already terminal at the
-	// Edge, and this changes no order status and no lineside count. Sent to
-	// the cancelled order's station; an Edge too old to register the subject
-	// logs and drops it (SubjectRouter unknown-subject path).
+	// SubjectBinReturn — Core → Edge: what happened to a bin a cancelled or
+	// failed order left on a robot's deck or short of its last drop
+	// (returning, returned, or held for an engineer). NOTICE-ONLY: the order
+	// is already terminal at the Edge, and this changes no order status and no
+	// lineside count. Sent to that order's station; an Edge too old to
+	// register the subject logs and drops it (SubjectRouter unknown-subject
+	// path).
 	SubjectBinReturn = "transit.bin_return"
 
 	// SubjectBinEpochRefresh — Core → Edge: the carrier you hold has started a
@@ -194,7 +195,7 @@ const (
 	// SubjectEdgeCells — Edge → Core: this Edge's whole cell catalog
 	// (CellCatalog). Core applies it as authoritative, so an empty catalog
 	// empties the station's cells, which EdgeRegister.Catalog cannot do. The
-	// Edge should send it on a reporting-point or process-counter save and
+	// Edge should send it on a save of a process or its counter and
 	// when the ack's OwnedCells answer differs from its quote, only to a Core
 	// whose ack answers OwnedCells (an older Core logs and drops it), and not
 	// through a register, whose handling re-runs the claims publish and loader

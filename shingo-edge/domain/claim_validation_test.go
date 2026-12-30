@@ -102,7 +102,7 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 		// saves (TestSaveFlow_NoStagingOnA2RobotSwap).
 		{"two_robot with no staging and no source", func(c *NodeClaimInput) {
 			c.SwapMode, c.InboundSource = protocol.SwapModeTwoRobot, ""
-		}, "inbound_staging"},
+		}, "inbound_source"},
 		{"two_robot with no staging beside a keep-staged spot", func(c *NodeClaimInput) {
 			c.SwapMode, c.KeepStagedNode = protocol.SwapModeTwoRobot, Ptr("SPOT")
 		}, "inbound_staging"},
@@ -489,18 +489,6 @@ func completeClaimFor(role protocol.ClaimRole, mode protocol.SwapMode) NodeClaim
 	for _, f := range flowspec.RequiredFields(flowspec.Steady(role, mode)) {
 		populateClaimInputField(&in, f)
 	}
-	// A 2-Robot Swap with No staging waits at its source, so a complete one
-	// names a source (NoStagingRefusal, a rule the table cannot say).
-	if (CoreNodeKinds{}).NoStagingRefusal(in, "", false) != "" {
-		populateClaimInputField(&in, flowspec.InboundSource)
-	}
-	// A 1-Robot Swap's stagings are both or neither (SingleRobotStagingRefusal,
-	// the other rule the table cannot say): a complete one names both, its
-	// usual shape.
-	if f, _ := SingleRobotStagingRefusal(in, ""); f != "" {
-		populateClaimInputField(&in, flowspec.InboundStaging)
-		populateClaimInputField(&in, flowspec.OutboundStaging)
-	}
 	return in
 }
 
@@ -568,18 +556,6 @@ func TestFlowspecMatchesValidateNodeClaim(t *testing.T) {
 			for _, f := range flowspec.RequiredFields(spec) {
 				want = append(want, string(f))
 			}
-			// The one cross-field rule: a 2-Robot Swap's staging is
-			// Used, and blank is refused where the supply has nowhere to wait,
-			// a blank source among them. "Staging or a one-node source" is not
-			// a need the table can hold, so the rule's own answer names it.
-			if (CoreNodeKinds{}).NoStagingRefusal(blank, "", false) != "" {
-				want = append(want, string(flowspec.InboundStaging))
-			}
-			// And a 1-Robot Swap's stagings, both or neither: with neither, the
-			// direct trip needs a source.
-			if f, _ := SingleRobotStagingRefusal(blank, ""); f != "" {
-				want = append(want, f)
-			}
 			sort.Strings(want)
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("Required(%s, %s): validator refuses %v, Steady requires %v", role, mode, got, want)
@@ -608,22 +584,21 @@ func TestFlowspecMatchesValidateNodeClaim(t *testing.T) {
 	}
 }
 
-// TestRoutingRequiredMessagesAreTotal: every Required routing entry in Steady
-// has wording, for every configurable mode, and no wording exists for an entry
-// the table does not require. The fallback in validateSwapModeRouting keeps
-// the refusal if this drifts; this keeps the sentence.
-func TestRoutingRequiredMessagesAreTotal(t *testing.T) {
+// TestRequiredRoutingWordsAreTotal: every routing field some configurable mode
+// requires has wording, and no wording exists for one no mode requires. The
+// fallback in BlankRouting keeps the refusal if this drifts; this keeps the
+// sentence.
+func TestRequiredRoutingWordsAreTotal(t *testing.T) {
 	t.Parallel()
+	required := map[flowspec.Field]bool{}
 	for _, mode := range protocol.ConfigurableSwapModes() {
-		spec := flowspec.Steady(protocol.ClaimRoleConsume, mode)
-		for _, f := range flowspec.RoutingFields() {
-			_, worded := routingRequiredMessages[mode][f]
-			if spec[f] == flowspec.Required && !worded {
-				t.Errorf("%s requires %s and routingRequiredMessages has no sentence for it", mode, f)
-			}
-			if spec[f] != flowspec.Required && worded {
-				t.Errorf("routingRequiredMessages words %s for %s, which Steady does not require", f, mode)
-			}
+		for f, n := range flowspec.Steady(protocol.ClaimRoleConsume, mode) {
+			required[f] = required[f] || n == flowspec.Required
+		}
+	}
+	for _, f := range flowspec.RoutingFields() {
+		if _, worded := requiredRoutingWords[f]; worded != required[f] {
+			t.Errorf("%s: required by a mode %v, worded in requiredRoutingWords %v", f, required[f], worded)
 		}
 	}
 }
@@ -638,6 +613,7 @@ func TestValidateNodeClaim_SingleRobotRequiresOutboundDestination(t *testing.T) 
 		StyleID: 1, CoreNodeName: "LINE", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART",
 		InboundStaging: "IN", OutboundStaging: "OUT",
+		InboundSource: "SRC-GROUP",
 	}
 	got := ValidateNodeClaim(c, ClaimNodeContext{})
 	if !hasField(got, "outbound_destination") {
@@ -664,6 +640,7 @@ func TestValidateNodeClaim_TwoRobotRequiresOutboundDestination(t *testing.T) {
 		StyleID: 1, CoreNodeName: "LINE", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PART",
 		InboundStaging: "IN",
+		InboundSource:  "SRC-GROUP",
 	}
 	got := ValidateNodeClaim(c, ClaimNodeContext{})
 	if !hasField(got, "outbound_destination") {

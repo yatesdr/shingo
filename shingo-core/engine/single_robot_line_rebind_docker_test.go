@@ -149,7 +149,7 @@ func TestSingleRobotSwap_LineDropoffAnnouncesTheRebind(t *testing.T) {
 		BlockID:  "sr-b7",
 		Location: line.Name,
 		BinTask:  "JackUnload",
-	})
+	}, false)
 
 	// The fresh carrier is recorded on the line.
 	testdb.RequireBinAtNode(t, db, fresh.ID, line.ID)
@@ -218,7 +218,7 @@ func TestSingleRobotSwap_LineRebindIsSilentlyDisarmedByATrailingTransitBin(t *te
 		BlockID:  "srd-b7",
 		Location: line.Name,
 		BinTask:  "JackUnload",
-	})
+	}, false)
 
 	if got := landingsAt(t, db, line.Name); len(got) != 0 {
 		t.Fatalf("resolveDropoffBin now resolves a two-bin _TRANSIT state — this characterization is "+
@@ -278,7 +278,7 @@ func TestSingleRobotSwap_UnresolvedLineRebindRaisesAnAlarm(t *testing.T) {
 		BlockID:  "sra-b7",
 		Location: line.Name,
 		BinTask:  "JackUnload",
-	})
+	}, false)
 
 	var n int
 	var detail string
@@ -338,7 +338,7 @@ func TestStoreBlockDecline_AtAStagingSlotStaysQuiet(t *testing.T) {
 		BlockID:  "srq-b5",
 		Location: outStage.Name,
 		BinTask:  "JackUnload",
-	})
+	}, false)
 
 	var n int
 	testutil.MustNoErr(t, db.DB.QueryRow(

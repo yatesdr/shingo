@@ -25,7 +25,7 @@ func (d *Dispatcher) PreviewDropoffCapacity(deliveryNode string) DropoffCapacity
 	blocked, block := CheckDropoffCapacity(d.db, deliveryNode, 0)
 	reason := ""
 	if blocked {
-		reason = FormatQueueSentence(protocol.QueueWaitingForSlot, block.Params)
+		reason = waitSentence(protocol.QueueWaitingForSlot, block.Cause, block.Params)
 	}
 	return DropoffCapacityPreview{
 		Blocked:      blocked,

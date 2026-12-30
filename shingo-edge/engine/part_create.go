@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"shingo/protocol"
+	"shingoedge/corelink"
 	"shingoedge/store/catalog"
 	"shingoedge/store/processes"
 )
@@ -40,8 +41,10 @@ const partCreateWait = protocol.AskTTL + askForgetSlack
 // whole life and its slack (partCreateWait): Core never took the ask, or took
 // it and its answer is lost. So it does not say nothing was done: Core may
 // have made the part. A resend of a part Core did make is answered as a
-// repeat and lands it, so the form can be sent again either way.
-var ErrPartCreateNoAnswer = errors.New("Core did not answer. Send it again.")
+// repeat and lands it, so the sentence says the form is safe to send, and
+// does not tell anyone to send it.
+var ErrPartCreateNoAnswer = errors.New("Core did not answer, so the part may not have been made. " +
+	"A part Core did make is not made twice if the form is sent.")
 
 // PartCreateInvalid is a new part the Edge refused before anything was sent:
 // the sentence says what the form must change. Nothing was asked of Core.
@@ -52,9 +55,9 @@ func (e *PartCreateInvalid) Error() string { return e.Sentence }
 // CreatePart asks Core to make a new part for processID, submitted at one of
 // its stations' changeover pickers. Refused before anything is sent: a process
 // whose HMI setup is off (ErrFlowComposerDisabled, the mint's gate), a request
-// checkNewPart refuses (*PartCreateInvalid), and a Core whose last heartbeat
-// ack does not name the kind (doesNotAnswer). Otherwise the ask goes out and
-// the tap waits for Core's word for the ask's whole life (partCreateWait):
+// checkNewPart refuses (*PartCreateInvalid), and a Core that does not get the
+// ask (corelink.Link.Takes). Otherwise the ask goes out and the tap waits for
+// Core's word for the ask's whole life (partCreateWait):
 //
 //   - Core made it, or this cell had already made it (Repeat): the answer, its
 //     part already in the catalog and on the process's part set
@@ -73,6 +76,9 @@ func (e *Engine) CreatePart(processID int64, req protocol.PartCreateRequest) (*p
 	req.ProcessID = processID
 	if err := checkNewPart(&req, e.BinTypeFamilies()); err != nil {
 		return nil, err
+	}
+	if why := e.link.Takes(protocol.AskPartCreate); why != nil {
+		return nil, corelink.Cannot("add part", why)
 	}
 	made, err := askOrRefuseWithin[protocol.PartCreateResponse](e, protocol.AskPartCreate, req, partCreateWait)
 	if errors.Is(err, ErrAskPending) {
@@ -112,7 +118,7 @@ func checkNewPart(req *protocol.PartCreateRequest, families map[string]string) e
 // applyPartCreate is the part.create answer's applier, run on arrival whether
 // or not the tap still waits (HandleEdgeAnswer): a yes, made or a repeat, puts
 // the part on this Edge (applyNewPart); a refusal applies nothing.
-func applyPartCreate(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk) {
+func applyPartCreate(e *Engine, a *protocol.EdgeAnswer, _ *seatAsk, _ *press) {
 	r, err := askInto[protocol.PartCreateResponse](a)
 	if err != nil {
 		log.Printf("new part: Core refused it: %v — nothing applied", err)

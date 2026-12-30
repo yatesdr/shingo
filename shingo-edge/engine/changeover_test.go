@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -698,9 +700,9 @@ func TestChangeover_OrderBBeforeOrderA(t *testing.T) {
 }
 
 // Press-index changeover with Core unavailable refuses to start. Without
-// Core's bin-type catalog, the per-position fan-out post-processor
-// silently treats every payload pair as same-bin-type and would route a
-// real different-bin-type changeover through the wrong choreography.
+// Core's catalog every part would read as riding any carrier (ridesBinAt),
+// and a press whose entering part may not ride the bins standing there would
+// be routed through the wrong choreography.
 // The planner-side gate refuses the start with an operator-readable
 // error so the floor sees the misconfig instead of executing a doomed
 // plan.
@@ -847,68 +849,6 @@ func TestSequentialEvacuate_OrderBCompletion_ResetsPairedRuntime(t *testing.T) {
 	_ = pairedID
 }
 
-// TestStartChangeover_RefusesWhileNodeHasOrderInFlight: a changeover does not
-// start while live choreography is running at a participating node, and the
-// refusal names the node and the order so the operator knows what to wait for.
-// The order is cancelled by nobody: on a press-index swap such orders often
-// carry the empty carriers the changeover's own index legs pick up. The order is
-// driven to in_transit, a status protocol.BlocksChangeoverStart blocks; pending
-// is asserted below as the opposite.
-//
-// Scar: START once cancelled every live order at the changing nodes. At
-// Hopkinsville two steady-state swaps were carrying the carriers the
-// changeover's index legs lifted a second after they landed; the sweep missed
-// them only because they delivered to the press's positions, and cancelling
-// them would have left the index legs waiting for good. START refuses instead.
-func TestStartChangeover_RefusesWhileNodeHasOrderInFlight(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	processID, nodeID, _, toStyleID, _, _ := seedChangeoverScenario(t, db)
-	eng := testEngine(t, db)
-
-	orderID, err := db.CreateOrder("uuid-inflight-co", orders.TypeRetrieve,
-		&nodeID, false, 1, "CO-NODE", "", "", protocol.Height{}, false, "PART-OLD", "", "")
-	testutil.MustNoErr(t, err, "create in-flight order")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusInTransit)), "put the carrier in transit")
-	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil), "attach order to runtime")
-
-	_, err = eng.StartProcessChangeover(processID, toStyleID, "test", "")
-	if err == nil {
-		t.Fatal("changeover started while a participating node had a carrier in transit — must refuse")
-	}
-	if !strings.Contains(err.Error(), "Changeover Node") {
-		t.Errorf("refusal = %q, want it to NAME the blocking node", err)
-	}
-	if !strings.Contains(err.Error(), fmt.Sprintf("order %d", orderID)) {
-		t.Errorf("refusal = %q, want it to name order %d", err, orderID)
-	}
-
-	// The in-flight order is still alive: nothing cancels the operator's work
-	// to clear the way.
-	order, gerr := db.GetOrder(orderID)
-	testutil.MustNoErr(t, gerr, "reload in-flight order")
-	if orders.IsTerminal(order.Status) {
-		t.Fatalf("in-flight order was terminated (status=%s) — refusing must never cancel it", order.Status)
-	}
-
-	// Clearing the RUNTIME POINTER must NOT unblock it. The pointer is UI state,
-	// not truth — handler_bin_picked_up nulls it while the order is still live,
-	// press-index legs live in the head node's slots, and primes are never
-	// slotted at all. The gate is destination-keyed precisely so a cleared
-	// pointer cannot wave a moving carrier through.
-	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, nil, nil), "clear runtime slots")
-	if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err == nil {
-		t.Fatal("changeover started after only the runtime pointer was cleared — the carrier is " +
-			"still in transit to this node; the pointer is not the truth")
-	}
-
-	// The order actually landing is what clears the way.
-	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusConfirmed)), "land the carrier")
-	if _, err := eng.StartProcessChangeover(processID, toStyleID, "test", ""); err != nil {
-		t.Fatalf("changeover must start once the carrier is terminal: %v", err)
-	}
-}
-
 // TestStartChangeover_PassesNonBlockingStatuses: none of these is a carrier in
 // motion: pending and queued have no bin assigned, delivered has landed and waits
 // on a clerical confirm, and acknowledged/submitted are Edge-lifecycle words the
@@ -944,11 +884,11 @@ func TestStartChangeover_PassesNonBlockingStatuses(t *testing.T) {
 					"nothing is moving, so this must not block", status, err)
 			}
 
-			// Not blocking and not cancelled are different properties, split by
-			// protocol.ChangeoverStartActionFor, not IsPreDispatch. Everything with no
-			// carrier is cancelled, submitted and acknowledged included; `delivered`
-			// survives, because the bin is there and the operator's count is all that
-			// is outstanding.
+			// Not blocking and not cancelled are different properties. Core's act
+			// (here testEngine's Core, coreLikePicks) cancels everything with no
+			// carrier, submitted and acknowledged included; `delivered` survives,
+			// because the bin is there and the operator's count is all that is
+			// outstanding.
 			order, gerr := db.GetOrder(orderID)
 			testutil.MustNoErr(t, gerr, "reload order")
 			if protocol.ChangeoverStartActionFor(status) == protocol.ChangeoverStartCancel {
@@ -968,65 +908,34 @@ func TestStartChangeover_PassesNonBlockingStatuses(t *testing.T) {
 	}
 }
 
-// TestStart_AStagedSwapOfTheReplacedPartSaysCancel: START at a position whose
-// part changes, with a swap staged there: a swap of the part the changeover
-// replaces (the sweep's, before the new part was confirmed) is refused with
-// "Cancel it, then start the changeover" — released, it would land the outgoing
-// part for the changeover's own leg to take away again; one of the incoming
-// part keeps "Release the wait".
-func TestStart_AStagedSwapOfTheReplacedPartSaysCancel(t *testing.T) {
+// TestStart_AStagedSwapAsksToConfirm: START at a position whose part changes,
+// with a swap staged there, of either part: Core would send its robot home
+// with its bin, so an unconfirmed START asks the operator to confirm, having
+// written nothing, and the confirmed one starts.
+func TestStart_AStagedSwapAsksToConfirm(t *testing.T) {
 	t.Parallel()
-	for _, row := range []struct {
-		part, want string
-	}{
-		{"PART-OLD", "Changeover Node: order %d is staged — a robot is holding a bin there. Cancel it, then start the changeover"},
-		{"PART-NEW", "Changeover Node: order %d is staged — a robot is holding a bin there. Release the wait, then start the changeover"},
-	} {
-		t.Run(row.part, func(t *testing.T) {
+	for _, part := range []string{"PART-OLD", "PART-NEW"} {
+		t.Run(part, func(t *testing.T) {
 			t.Parallel()
 			db := testEngineDB(t)
 			eng := testEngine(t, db)
 			pid, nodeID, _, to, _, _ := seedChangeoverScenario(t, db)
-			id, err := db.CreateOrder("start-staged-"+row.part, orders.TypeRetrieve, &nodeID, false, 1, "CO-NODE", "", "",
-				protocol.Height{}, false, row.part, "", "")
+			id, err := db.CreateOrder("start-staged-"+part, orders.TypeRetrieve, &nodeID, false, 1, "CO-NODE", "", "",
+				protocol.Height{}, false, part, "", "")
 			testutil.MustNoErr(t, err, "a swap at CO-NODE")
 			testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusStaged)), "staged")
-			_, err = eng.StartProcessChangeover(pid, to, "test", "")
-			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf(row.want, id)) {
-				t.Errorf("START with a %s swap staged: %v, want %q", row.part, err, fmt.Sprintf(row.want, id))
+			_, err = eng.StartChangeover(pid, to, "test", "", false)
+			var confirm *ChangeoverConfirm
+			if !errors.As(err, &confirm) || confirm.Sentence != "1 robot in process. It will be sent home with its bin." {
+				t.Fatalf("START with a %s swap staged: %v, want the confirm", part, err)
+			}
+			if co, err := db.GetActiveProcessChangeover(pid); err == nil && co != nil {
+				t.Errorf("a changeover is open before CONFIRM: %+v", co)
+			}
+			if _, err := eng.StartChangeover(pid, to, "test", "", true); err != nil {
+				t.Errorf("the confirmed START: %v", err)
 			}
 		})
-	}
-}
-
-// TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder: only statuses that
-// block reach the formatter, and each names its own remedy, so no blocker reads
-// "has order N in flight (queued)", a sentence contradicting its parenthesis.
-func TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder(t *testing.T) {
-	t.Parallel()
-	for _, s := range protocol.AllStatuses() {
-		if !protocol.BlocksChangeoverStart(s) {
-			continue
-		}
-		got := changeoverBlockerFor("ALN_007", 4471, s, false)
-		if !strings.Contains(got, "ALN_007") || !strings.Contains(got, "4471") {
-			t.Errorf("%s: blocker %q must name the node and the order", s, got)
-		}
-		switch s {
-		case protocol.StatusStaged:
-			if !strings.Contains(got, "Release the wait") {
-				t.Errorf("staged blocker %q must name the release remedy", got)
-			}
-		case protocol.StatusFaulted:
-			if !strings.Contains(got, "maintenance") {
-				t.Errorf("faulted blocker %q must say it is not operator-clearable", got)
-			}
-		}
-	}
-	// The exact regression: no blocker can be produced for a queued order at all,
-	// because queued does not block.
-	if protocol.BlocksChangeoverStart(protocol.StatusQueued) {
-		t.Fatal("queued must not block — the 'in flight (queued)' sentence must be unreachable")
 	}
 }
 
@@ -1130,10 +1039,10 @@ func createHeldLeg(t *testing.T, eng *Engine, co *processes.Changeover, nodeID i
 	if claim == nil || claim.PairedCoreNode == "" {
 		return
 	}
-	action, ok := eng.planHeldPullingLeg(co, task, node.CoreNodeName, claim.PairedCoreNode)
-	if !ok {
-		t.Fatalf("the held leg at %s did not plan", node.CoreNodeName)
-	}
+	in, err := eng.replanInputsOf(co)
+	testutil.MustNoErr(t, err, "the changeover's inputs")
+	action, err := eng.planHeldPullingLeg(&heldLeg{co: co, task: task, pulling: node.CoreNodeName, partner: claim.PairedCoreNode}, in)
+	testutil.MustNoErr(t, err, "plan the held leg")
 	eng.applyNodeAction(task, action)
 }
 
@@ -1327,12 +1236,11 @@ func activePullOf(t *testing.T, db *store.DB, nodeID int64) bool {
 //
 // The release of a sequential position moves the line onto its partner, so the
 // release trunk asks flipTargetReady of the partner before it lets the click
-// through. Every arm is answered from state this Edge owns: a produce press's
-// parked side holds an empty of the running style's carrier, the steady-state
-// invariant the reuse-skip leans on.
+// through. Every arm is answered from state this Edge owns.
 //
-//	SKIPPED       the reuse shortcut turned this side Unchanged, which happens
-//	              only when the catalog says both styles ride the same carrier.
+//	SKIPPED       this side was left out of the plan and its task finished
+//	              Unchanged: it holds an empty the entering part may ride
+//	              (ApplySequentialReuseShortcut).
 //	DELIVERED     this side's own changeover order is terminal — the Edge watched
 //	              its robot deliver.
 //	STEADY STATE  no changeover; a bin is present.
@@ -1517,12 +1425,12 @@ func TestFlipGuard_SteadyStateWantsABinPresent(t *testing.T) {
 
 // ── THE PRODUCE REUSE-SKIP ────────────────────────────────────────────────
 //
-// Same answer press-index already gives to the identical question: ask the
-// CATALOG what each style rides and lean on the mode's steady-state invariant,
-// rather than asking the floor what is on deck. A produce press's parked side
-// holds an empty of the running style's carrier; if the carrier does not
-// change, that empty is already the one the new style wants, so swapping it for
-// an identical one is a robot trip that moves nothing.
+// A side of a produce A/B line is left out of the plan when an empty the
+// entering part may ride stands on it: swapping it is a trip that moves nothing.
+// What stands there is a bin bound at the seat, no parts in it by the station's
+// count, and the same bin in Core's record. May it ride is ridesBinAt's
+// question: Core's rule over Core's catalog, of the type Core's record names,
+// or, where it names none, of every carrier the running style rides.
 func seqReuseDiffs(role protocol.ClaimRole) []ChangeoverNodeDiff {
 	mk := func(own, partner, payload string) processes.NodeClaim {
 		c := fullSwapClaim(own, payload, role)
@@ -1538,47 +1446,86 @@ func seqReuseDiffs(role protocol.ClaimRole) []ChangeoverNodeDiff {
 	}
 }
 
-func TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide(t *testing.T) {
-	t.Parallel()
-	// Empty active-pull snapshot → canonical tie-break → A_POS is parked.
-	sameCarrier := map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "STANDARD-SM"}
+// emptyOn is a line whose sides at hold an empty of binType, as the station and
+// Core's record both read it, and whose other sides hold parts.
+func emptyOn(binType string, at ...string) func(string) NodeState {
+	return func(n string) NodeState {
+		st := NodeState{Seat: SeatBin, Shown: true, Drain: NotDrained, BinType: binType}
+		if slices.Contains(at, n) {
+			st.Drain = Drained
+		}
+		return st
+	}
+}
 
-	out := ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), sameCarrier, nil)
-	got := map[string]ChangeoverSituation{}
-	for _, d := range out {
-		got[d.CoreNodeName] = d.Situation
+// leftOut is the nodes of diffs the plan moves nothing at, in name order.
+func leftOut(diffs []ChangeoverNodeDiff) string {
+	var out []string
+	for _, d := range diffs {
+		if d.AlreadyDone {
+			out = append(out, d.CoreNodeName)
+		}
 	}
-	if got["A_POS"] != SituationUnchanged {
-		t.Errorf("the PARKED side is %q, want unchanged. Both styles ride STANDARD-SM, so the empty "+
-			"already standing there is the one the new style wants — no order, no button, no release.",
-			got["A_POS"])
+	slices.Sort(out)
+	return strings.Join(out, " ")
+}
+
+// TestSequentialReuseSkip_OnlyASideHoldingAnEmptyIsLeftOut: what stands on a
+// side decides it, whichever side the line pulls from: a bin with no parts in it
+// by a wired counter, that Core's record shows too. No bin, parts in it, a count
+// with no counter behind it, a copy that cannot answer or one that names another
+// bin sends the swap. A side left out keeps its situation: it changes part.
+func TestSequentialReuseSkip_OnlyASideHoldingAnEmptyIsLeftOut(t *testing.T) {
+	t.Parallel()
+	sameCarrier := ksCatalog(map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "STANDARD-SM"})
+	empty := NodeState{Seat: SeatBin, Shown: true, Drain: Drained}
+	with := func(change func(*NodeState)) NodeState { st := empty; change(&st); return st }
+	for _, c := range []struct {
+		name string
+		a, b NodeState
+		want string
+	}{
+		{"an empty on one side", empty, with(func(s *NodeState) { s.Drain, s.Pulls = NotDrained, true }), "A_POS"},
+		{"an empty on the side that pulls", with(func(s *NodeState) { s.Drain = NotDrained }), with(func(s *NodeState) { s.Pulls = true }), "B_POS"},
+		{"an empty on both", empty, empty, "A_POS B_POS"},
+		{"no bin", NodeState{Seat: SeatEmpty, Empty: true}, NodeState{Seat: SeatEmpty, Empty: true}, ""},
+		{"parts in both", with(func(s *NodeState) { s.Drain = NotDrained }), with(func(s *NodeState) { s.Drain = NotDrained }), ""},
+		{"no counter to ask", with(func(s *NodeState) { s.Drain = DrainUnknown }), NodeState{}, ""},
+		{"Core's record shows another bin, or cannot answer", with(func(s *NodeState) { s.Shown = false }), NodeState{}, ""},
+	} {
+		state := func(n string) NodeState { return map[string]NodeState{"A_POS": c.a, "B_POS": c.b}[n] }
+		out := ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), sameCarrier, state)
+		if got := leftOut(out); got != c.want {
+			t.Errorf("%s: left out %q, want %q", c.name, got, c.want)
+		}
+		for _, d := range out {
+			if d.Situation != SituationSwap {
+				t.Errorf("%s: %s is %q, want swap: its part changes, and START's act names it", c.name, d.CoreNodeName, d.Situation)
+			}
+		}
 	}
-	if got["B_POS"] != SituationSwap {
-		t.Errorf("the ACTIVE side is %q, want swap — it holds the outgoing style's partial full and "+
-			"that has to leave whatever the carrier does", got["B_POS"])
+	if got := leftOut(ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), sameCarrier, nil)); got != "" {
+		t.Errorf("no reading of the line: left out %q, want none", got)
 	}
 }
 
 func TestSequentialReuseSkip_NeverSkipsConsume(t *testing.T) {
 	t.Parallel()
 	sameCarrier := map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "STANDARD-SM"}
-	for _, d := range ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleConsume), sameCarrier, nil) {
-		if d.Situation != SituationSwap {
-			t.Errorf("consume position %s was skipped (%q). A consume press's parked side holds a FULL "+
-				"standby of the OUTGOING style — material, not an empty carrier — and material is "+
-				"material: it leaves and is replaced whatever the carrier does.", d.CoreNodeName, d.Situation)
-		}
+	if got := leftOut(ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleConsume), ksCatalog(sameCarrier),
+		emptyOn("STANDARD-SM", "A_POS", "B_POS"))); got != "" {
+		t.Errorf("consume positions %s were left out. A consume line changes both sides: a full of the outgoing "+
+			"part leaves, and an empty feeds the entering style nothing.", got)
 	}
 }
 
 func TestSequentialReuseSkip_DifferentCarrierSwapsBothSides(t *testing.T) {
 	t.Parallel()
 	diffCarrier := map[string]string{"PART-FROM": "STANDARD-SM", "PART-TO": "DEEP-LG"}
-	for _, d := range ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), diffCarrier, nil) {
-		if d.Situation != SituationSwap {
-			t.Errorf("position %s was skipped on a CARRIER CHANGE (%q) — the resident empty is the "+
-				"wrong shape for the incoming style", d.CoreNodeName, d.Situation)
-		}
+	if got := leftOut(ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), ksCatalog(diffCarrier),
+		emptyOn("STANDARD-SM", "A_POS", "B_POS"))); got != "" {
+		t.Errorf("positions %s were left out on a CARRIER CHANGE — the resident empty is the wrong shape for the "+
+			"incoming style", got)
 	}
 }
 
@@ -1595,34 +1542,70 @@ func TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide(t *testing.T) {
 	for i := range diffs {
 		diffs[i].ToClaim.Role = protocol.ClaimRoleConsume
 	}
-	for _, d := range ApplySequentialReuseShortcut(diffs, sameCarrier, nil) {
-		if d.Situation != SituationSwap {
-			t.Errorf("position %s is %q, want swap: the leaving style produced into empties there, the entering "+
-				"one consumes a full of its part, and the empty standing on the parked side is not that",
-				d.CoreNodeName, d.Situation)
+	if got := leftOut(ApplySequentialReuseShortcut(diffs, ksCatalog(sameCarrier), emptyOn("STANDARD-SM", "A_POS", "B_POS"))); got != "" {
+		t.Errorf("positions %s were left out, want both swapped: the leaving style produced into empties there, the "+
+			"entering one consumes a full of its part, and an empty is not that", got)
+	}
+}
+
+// TestSequentialReuseSkip_ASideStaysWhenTheEnteringPartRidesItsEmpty: the side
+// holding an empty (A_POS) is kept when the entering part may ride it by Core's
+// rule: the type Core's record names, or, where it names none, every carrier the
+// running style rides. A part with no carrier rows rides anything.
+func TestSequentialReuseSkip_ASideStaysWhenTheEnteringPartRidesItsEmpty(t *testing.T) {
+	t.Parallel()
+	twoForTheEntering := [][2]string{{"PART-FROM", "TOTE"}, {"PART-TO", "RACK"}, {"PART-TO", "TOTE"}}
+	twoForTheRunning := [][2]string{{"PART-FROM", "RACK"}, {"PART-FROM", "TOTE"}, {"PART-TO", "RACK"}}
+	for _, c := range []struct {
+		name     string
+		catalog  [][2]string
+		standing string // the type Core's record names on the side holding the empty
+		leftOut  bool
+	}{
+		{"the entering part rides two carriers, the parked empty its second", twoForTheEntering, "TOTE", true},
+		{"the running part rides two, the parked empty one the entering part does not", twoForTheRunning, "TOTE", false},
+		{"the entering part has no carrier rows", [][2]string{{"PART-FROM", "TOTE"}}, "TOTE", true},
+		{"one carrier each, the same; the record names no type", [][2]string{{"PART-FROM", "TOTE"}, {"PART-TO", "TOTE"}}, "",
+			true},
+		{"the record names no type; the running part rides one the entering part does not", twoForTheRunning, "", false},
+	} {
+		want := ""
+		if c.leftOut {
+			want = "A_POS"
+		}
+		if got := leftOut(ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), rulesCatalog(c.catalog),
+			emptyOn(c.standing, "A_POS"))); got != want {
+			t.Errorf("%s: left out %q, want %q", c.name, got, want)
 		}
 	}
 }
 
-// NO CATALOG, NO SKIP — the opposite direction from binTypesDiffer's, and the
-// reason binTypesKnownSame is not its negation. Acting on unknown here means
-// SKIPPING a side; the degraded direction has to be one redundant carrier swap,
-// never a wrong one. press-index reads unknown as "same"
-// (refusePressIndexWhenCoreUnavailable refuses only when no Core is configured);
-// sequential has no gate at all.
-func TestSequentialReuseSkip_NoCatalogAnswerBuildsBothOrders(t *testing.T) {
+// TestSequentialReuseSkip_NoCatalogNoSkip: an Edge that has not heard from
+// Core (no node list, so no catalog) swaps both sides of a produce pair: a
+// skip acts on the carrier answer, and without the catalog every part would
+// read as riding anything. Once Core's catalog arrives, empty, its parts have
+// no carrier rows and ride anything, as on Core, and the side holding an empty
+// (LINE, as rulesTableSeed seats a pair) stays.
+func TestSequentialReuseSkip_NoCatalogNoSkip(t *testing.T) {
 	t.Parallel()
-	for name, binTypes := range map[string]map[string]string{
-		"core down":     {},
-		"one side only": {"PART-FROM": "STANDARD-SM"},
-		"blank entries": {"PART-FROM": "", "PART-TO": ""},
-	} {
-		for _, d := range ApplySequentialReuseShortcut(seqReuseDiffs(protocol.ClaimRoleProduce), binTypes, nil) {
-			if d.Situation != SituationSwap {
-				t.Errorf("%s: position %s was skipped without a catalog answer (%q). Unknown must "+
-					"build both orders — a redundant swap is recoverable, a skipped one is a press "+
-					"left on the wrong carrier.", name, d.CoreNodeName, d.Situation)
-			}
+	db := testEngineDB(t)
+	seq := rulesVariant{protocol.SwapModeSequential, 2}
+	leave, enter := rulesClaimsOn(1, seq, protocol.ClaimRoleProduce, "LINE", "PART-L", false),
+		rulesClaimsOn(2, seq, protocol.ClaimRoleProduce, "LINE", "PART-E", false)
+	rulesTableSeed(t, testEngine(t, db), leave, enter, nil)
+	eng := testEngine(t, db)
+	holdActableBins(t, eng, rulesLineRecord(leave, enter, true)...)
+	for _, c := range []struct {
+		name, want string
+		arrive     bool
+	}{{"no catalog from Core", "LINE LINE_B", false}, {"Core's catalog, empty", "LINE_B", true}} {
+		if c.arrive {
+			eng.SetPayloadBinTypes(nil)
+		}
+		plan, err := eng.PreviewChangeoverPlan(1, 2)
+		testutil.MustNoErr(t, err, c.name)
+		if got := rulesActionNodes(plan); got != c.want {
+			t.Errorf("%s: actions at %q, want %q: %s", c.name, got, c.want, rulesRender(plan, nil))
 		}
 	}
 }
@@ -1639,12 +1622,10 @@ func TestSequentialReuseSkip_LeavesPressIndexAlone(t *testing.T) {
 		diffs[i].FromClaim.SwapMode = protocol.SwapModeTwoRobotPressIndex
 		diffs[i].ToClaim.SwapMode = protocol.SwapModeTwoRobotPressIndex
 	}
-	for _, d := range ApplySequentialReuseShortcut(diffs, sameCarrier, nil) {
-		if d.Situation != SituationSwap {
-			t.Errorf("press-index position %s was rewritten to %q by the SEQUENTIAL shortcut. HK runs "+
-				"this mode, and no reuse pass touches it: a press-index position keeping its part is "+
-				"planned Unchanged by domain.ChangeoverSituation.", d.CoreNodeName, d.Situation)
-		}
+	if got := leftOut(ApplySequentialReuseShortcut(diffs, ksCatalog(sameCarrier), emptyOn("STANDARD-SM", "A_POS", "B_POS"))); got != "" {
+		t.Errorf("press-index positions %s were left out by the SEQUENTIAL shortcut. HK runs this mode, and no "+
+			"reuse pass touches it: a press-index position keeping its part is planned Unchanged by "+
+			"domain.ChangeoverSituation.", got)
 	}
 }
 

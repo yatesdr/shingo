@@ -21,111 +21,67 @@ import (
 // (stale bin telemetry, a manual move not yet synced) cannot shut the line;
 // stuck bins surface as the multi_bin_at_non_storage_node anomaly. hasActiveSwap
 // tells a live cycle from historical pointers to terminal orders, which fall
-// through.
+// through. While Core has not taken an order of the cycle the answer is that
+// it is already sent (alreadySent).
 func (e *Engine) guardNoActiveSwap(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) error {
 	if claim == nil {
 		return nil // caller already short-circuited on claim==nil; defense.
 	}
 	if hasActiveSwap(e, runtime) {
-		return fmt.Errorf("node %s: a swap is already in progress — wait for the current cycle to complete or abort it before requesting more material", node.Name)
+		if err := e.alreadySent(node, claim); err != nil {
+			return err
+		}
+		return fmt.Errorf("node %s: a swap is already in progress — wait for it to finish", node.Name)
 	}
 	return nil
 }
 
 // guardLineRequest is what every request button of both roles asks of its line
 // first (the material request, the produce request and the empty-bin request,
-// from the operator or the level keeper), under the cell's lock and before Core
-// is asked, so a refusal costs no round trip. It returns the paired positions
-// of a press a bin is already coming to. One live swap per line, in every swap
-// mode (a sequential backfill is the release's, not a request's). One bin coming
-// to a line at a time, from any process node sharing the core node; a delivered
-// bin is on the line and the request builds the swap that lifts it. Dependent
-// positions are asked by what is placing there (PlacingAt), not delivery_node.
-// Loaders are exempt. It fails closed on a read error.
-// PIN: TestOneLiveSwap_SecondRequestIsRefused, TestLevelSweep_AnotherStationsBinOnItsWayAsksForNothing, TestRequestProduceSwap_ALegWithNoDeliveryNodeIsSeenComing, TestConsumeDowngrade_LoaderWindowIsExempt
-func (e *Engine) guardLineRequest(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) (map[string]bool, error) {
+// from the operator or the level keeper), under the cell's lock. One live swap
+// per line, in every swap mode (a sequential backfill is the release's, not a
+// request's), and one bin coming to a line at a time (binComing). What is coming
+// to its other positions is Core's to ask as it sends the robots. Loaders are
+// exempt.
+// PIN: TestRequestButtons_OneAnswerPerLineState, TestOneLiveSwap_SecondRequestIsRefused, TestRequest_LoaderWindowIsExempt
+func (e *Engine) guardLineRequest(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) error {
 	if claim == nil || claim.IsLoaderNode() {
-		return nil, nil
+		return nil
 	}
 	if err := e.guardNoActiveSwap(node, runtime, claim); err != nil {
-		return nil, err
+		return err
 	}
-	rows, err := e.db.ListActiveOrdersByDeliveryNodeSet([]string{claim.CoreNodeName})
+	return e.binComing(node, claim)
+}
+
+// binComing refuses a request while a live order has still to set a bin down on
+// the line (orderPlacesBinAtAny), from any process node that shares its core
+// node: a second swap would take that bin straight out again. It reads the
+// order rows, not the slot pointers, which a changeover cancel can nil mid-swap
+// and a 1-Robot swap's own lift clears. A delivered order's bin is on the line
+// already, and a departed one's is off it or set down. It fails closed. Its
+// releaser is the order's end, for the operator's own request too.
+// PIN: TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown, TestRequest_ALegThatOnlyTakesAwayRefusesNothing, TestRequest_RefusedWhileTheLinesOrdersCannotBeRead
+func (e *Engine) binComing(node *processes.Node, claim *processes.NodeClaim) error {
+	line := claim.CoreNodeName
+	rows, err := storeorders.ListActiveNaming(e.db.DB, node.ID, line)
 	if err != nil {
-		return nil, fmt.Errorf("node %s: cannot tell whether a bin is already on its way (%w) — the next request will re-ask",
+		return fmt.Errorf("node %s: cannot tell whether a bin is already on its way (%w) — the next request will re-ask",
 			node.Name, err)
 	}
-	for i := range rows {
+	for i := range rows { // oldest first: the sentence names the one the line has waited on longest
 		o := &rows[i]
-		if o.DeliveryNode != claim.CoreNodeName || o.Departed || o.Status == orders.StatusDelivered {
+		if o.Status == orders.StatusDelivered || o.Departed || !e.orderPlacesBinAtAny(o, []string{line}) {
 			continue
 		}
 		log.Printf("[request] node %s: order %d (%s, %s) is already bringing a bin to %s — refusing the request",
-			node.Name, o.ID, o.OrderType, o.Status, claim.CoreNodeName)
-		return nil, fmt.Errorf("node %s: order %d is already bringing a bin to %s — wait for it to land",
-			node.Name, o.ID, claim.CoreNodeName)
-	}
-	dependent := claim.DependentPositions()
-	if len(dependent) == 0 {
-		return nil, nil
-	}
-	placing, err := e.db.LiveOrderPlacing(dependent...)
-	if err != nil {
-		return nil, fmt.Errorf("node %s: cannot tell whether a bin is already on its way to %v (%w) — the next request will re-ask",
-			node.Name, dependent, err)
-	}
-	inbound := make(map[string]bool, len(dependent))
-	for _, pos := range dependent {
-		inbound[pos] = placing[pos] != storeorders.PlacingNone
-	}
-	return inbound, nil
-}
-
-// gateLineRows is the vacant-line gate, the same for both roles, over one read
-// of the line's own rows; only a plan that brings a bin to a vacant line pays
-// the read. It refuses while this position is mid-cycle: between a swap's lift
-// and its set-down the position holds no bin and already has one coming, so
-// Core's "no bin" is not "vacant". It reads the order rows of this process node
-// (orders.process_node_id), not the slot pointers, which a changeover cancel can
-// nil mid-swap and a single_robot swap never sets here. Loaders are exempt. It
-// fails closed. Its releaser is the blocking order going terminal, for the
-// operator's own request too: a stuck cell is cleared by ending that order.
-// PIN: TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight, TestConsumeDowngrade_LoaderWindowIsExempt
-func (e *Engine) gateLineRows(node *processes.Node, claim *processes.NodeClaim, vacant bool) error {
-	if !vacant || claim.IsLoaderNode() {
-		return nil
-	}
-	rows, err := e.db.ListActiveOrdersByProcessNode(node.ID)
-	if err != nil {
-		log.Printf("[request] node %s: could not read its in-flight orders (%v) — refusing the request", node.Name, err)
-		return fmt.Errorf("node %s: cannot tell what is on its way to it (%w) — the next request will re-ask", node.Name, err)
-	}
-	return positionWorkedBy(node, claim, rows)
-}
-
-// positionWorkedBy is gateLineRows' refusal over the line's own rows.
-func positionWorkedBy(node *processes.Node, claim *processes.NodeClaim, rows []domain.Order) error {
-	// The durable-row twin of the slot check, with the same answer: the
-	// query is status NOT IN (terminal), and orderWorksTheCell drops a
-	// departed leg (leg_departure.go). A carrier coming to another position
-	// (comingToAnotherPosition: the keep-staged spot, an index press's back)
-	// is excused: it never touches the line.
-	var active []domain.Order
-	for _, o := range rows {
-		if worksTheCell(&o, claim) {
-			active = append(active, o)
+			node.Name, o.ID, o.OrderType, o.Status, line)
+		if wait, _ := coreWaitAt(claim, node.ID, rows, nil); wait != nil || o.AwaitsCore() {
+			return &alreadySentError{node: node.Name}
 		}
+		return fmt.Errorf("node %s: order %d is already bringing a bin to %s — wait for it to land", node.Name, o.ID, line)
 	}
-	if len(active) == 0 {
-		return nil
-	}
-	// Oldest first (the query orders by created_at), so the sentence names the
-	// order the cell has been waiting on rather than whichever one sorted last.
-	o := active[0]
-	log.Printf("[request-material] node %s reads empty but order %d (%s, %s) is still working this position — "+
-		"refusing the simple-delivery downgrade", node.Name, o.ID, o.OrderType, o.Status)
-	return fmt.Errorf("node %s: order %d is still working this position — a bin is already on its way; wait for it to land",
-		node.Name, o.ID)
+	return nil
 }
 
 // ChangeoverArmedError is returned by guardChangeover when a material request
@@ -492,10 +448,10 @@ func (e *Engine) catidResolutionHint(processID int64) string {
 // hasActiveSwap reports whether the runtime slots reference any order that is
 // still working this cell. Pure Edge-DB check — no Core round-trip.
 //
-// It asks orderWorksTheCell, the same predicate CanAcceptOrders and
-// the vacant-line gate's rows (gateLineRows) ask, so the three cannot disagree about
-// whether a cell is busy. A departed leg — a robot driving a bin to the
-// supermarket — is live but is not the cell's.
+// It asks orderWorksTheCell, as CanAcceptOrders does, so the two cannot
+// disagree about whether a cell is busy. A departed leg — a robot driving a bin
+// to the supermarket — is live but is not the cell's, and the request's own
+// row read (binComing) passes it over too.
 func hasActiveSwap(e *Engine, runtime *processes.RuntimeState) bool {
 	if runtime == nil {
 		return false

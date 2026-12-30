@@ -9,16 +9,22 @@ import (
 // ChangeoverState is the typed state for a process_changeovers row.
 // Wraps string so it serializes natively over JSON and SQL while gaining
 // compile-time distinction from raw strings and the other enum-shaped
-// state types (NodeTaskState, StationTaskState, protocol.Status).
+// state types (NodeTaskState, protocol.Status).
 type ChangeoverState string
 
 // Canonical changeover state constants. The initial state "active" is
 // written as a SQL literal at row insert time (service/changeover_service.go);
 // these constants cover the Go-side comparison/update surface.
 const (
-	ChangeoverActive    ChangeoverState = "active"
-	ChangeoverCompleted ChangeoverState = "completed"
-	ChangeoverCancelled ChangeoverState = "cancelled"
+	ChangeoverActive ChangeoverState = "active"
+	// ChangeoverCancelling is an open changeover marked by a CANCEL, its act
+	// queued with the mark, or by Core's refusal of its START
+	// (Engine.takeStartBack): not terminal, and finished (cancelled) once none
+	// of its own orders works the line (Engine.finishCancelIfClear). Core's
+	// refusal of a CANCEL puts it back to active (Engine.cancelRefused).
+	ChangeoverCancelling ChangeoverState = "cancelling"
+	ChangeoverCompleted  ChangeoverState = "completed"
+	ChangeoverCancelled  ChangeoverState = "cancelled"
 )
 
 // String satisfies fmt.Stringer.

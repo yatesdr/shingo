@@ -90,6 +90,7 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 		_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: sid, CoreNodeName: []string{"TW-N1", "TW-N2"}[i], Role: protocol.ClaimRoleProduce,
 			SwapMode: protocol.SwapModeSequential, PayloadCode: "SYN-TW-1", UOPCapacity: 10,
+			InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 		})
 		mustNil(t, err, "claim on "+uid)
 		cfg := &config.Config{StationUID: uid}
@@ -268,28 +269,27 @@ func TestScenario_TwoEdges_EveryOwnedFamilyConverges(t *testing.T) {
 		_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: sid, CoreNodeName: node, Role: protocol.ClaimRoleProduce,
 			SwapMode: protocol.SwapModeSequential, PayloadCode: "SYN-OWN-1", UOPCapacity: 10,
+			InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP",
 		})
 		mustNil(t, err, "claim on "+uid)
 		_, err = db.CreateProcessNode(processes.NodeInput{ProcessID: pid, CoreNodeName: node, Code: "N1", Name: node, Enabled: true})
 		mustNil(t, err, "process node on "+uid)
-		_, err = db.CreateReportingPoint(plc, "COUNT", sid)
-		mustNil(t, err, "reporting point on "+uid)
 		mustNil(t, db.SetProcessCounter(pid, plc, "COUNT", true, "", true), "counter on "+uid)
 
 		cfg := &config.Config{StationUID: uid}
 		eng := edgeengine.New(edgeengine.Config{AppConfig: cfg, DB: db, LogFunc: func(string, ...any) {}})
 		// As cmd/shingoedge main.go wires them: claims through the publisher,
-		// cells from the counted reporting points, and the engine's direct
+		// cells from the production counters, and the engine's direct
 		// sends (the watch list) through the outbox to the bus.
 		pub := edgemessaging.NewPlantClaimsPublisher(db, uid, 0)
 		pub.Reported, pub.ReportedAll = eng.ClaimsReported, eng.ClaimsReportedAll
 		eng.SetClaimsSource(pub)
 		catalog := func() ([]protocol.CellCatalogEntry, error) {
-			pts, err := db.ListCountedReportingPoints()
+			made, err := db.ListProductionCounters()
 			if err != nil {
 				return nil, err
 			}
-			return edgemessaging.BuildCellCatalog(pts), nil
+			return edgemessaging.BuildCellCatalog(made), nil
 		}
 		eng.SetCellCatalogFunc(catalog)
 		eng.SetSendFunc(func(env *protocol.Envelope) error {

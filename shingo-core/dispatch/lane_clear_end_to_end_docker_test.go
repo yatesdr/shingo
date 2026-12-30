@@ -43,7 +43,7 @@ func TestServiceDig_BuriedComplexDemand_DigsThenDispatchesItsOwnPlan(t *testing.
 	testutil.MustNoErr(t, err, "reload the demand with its origin")
 
 	// ── THE BURIAL ────────────────────────────────────────────────────────
-	d.handleComplexBuriedOnReplay(demand, &BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
+	d.handleComplexBurial(demand, &BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID})
 
 	// (1) The demand took the dig: a demand that creates a dig becomes its
 	// parent, and comes back through `queued` when the corridor opens.
@@ -193,7 +193,7 @@ func TestServiceDig_StaleDigDissolves_DemandUntouched(t *testing.T) {
 	demand := mkQueuedComplexParent(t, db, "uuid-dissolve-isolation", bp.Code)
 	buried := &BuriedError{Bin: target, Slot: slots[1], LaneID: lane.ID}
 
-	d.handleComplexBuriedOnReplay(demand, buried)
+	d.handleComplexBurial(demand, buried)
 	dig := laneClearFor(t, db, demand)
 
 	before, err := db.GetOrder(demand.ID)
@@ -227,7 +227,7 @@ func TestServiceDig_StaleDigDissolves_DemandUntouched(t *testing.T) {
 	for _, c := range dissolvedLegs {
 		wasThere[c.ID] = true
 	}
-	d.handleComplexBuriedOnReplay(after, buried)
+	d.handleComplexBurial(after, buried)
 	legs, err := db.ListChildOrders(after.ID)
 	testutil.MustNoErr(t, err, "list the demand's legs after the re-proposal")
 	freshLegs := 0

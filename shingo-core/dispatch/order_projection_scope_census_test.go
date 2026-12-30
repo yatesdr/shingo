@@ -185,8 +185,8 @@ afterwards — the wire type carries no parent marker.`, unnamed)
 func TestCompoundChildren_AreNeverPushed(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"dispatch/lifecycle_service.go:LifecycleService.CreateInboundOrder", // the Edge wire intake's own echo
-		"dispatch/loader_replenish.go:Dispatcher.AdmitCoreAsk",              // the loader loop and the level keeper
+		"dispatch/lifecycle_service.go:LifecycleService.createInbound", // the Edge wire intake's own echo, and a tap's trip out of a loader's window
+		"dispatch/loader_replenish.go:Dispatcher.projectCoreAsk",       // the loader loop and the level keeper, and a request's order sent again
 	}
 	got := projectOrderSites(scanCoreSources(t))
 	if !slices.Equal(got, want) {

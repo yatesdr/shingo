@@ -1,3 +1,5 @@
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+
 package www
 
 import (
@@ -27,6 +29,7 @@ func TestApiProcessContainmentSetting(t *testing.T) {
 		StyleID: styleID, CoreNodeName: "PLN-1", Role: "produce",
 		SwapMode: "two_robot", PayloadCode: "PART-H",
 		InboundStaging: "STG-1", OutboundDestination: "FG-9",
+		InboundSource: "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "seed produce claim")
 

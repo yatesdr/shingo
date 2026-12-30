@@ -24,7 +24,6 @@ type Order struct {
 	StagingNode    string             `json:"staging_node"`
 	SourceNode     string             `json:"source_node"`
 	WaybillID      *string            `json:"waybill_id"`
-	ExternalRef    *string            `json:"external_ref"`
 	FinalCount     *int64             `json:"final_count"`
 	CountConfirmed bool               `json:"count_confirmed"`
 	ETA            *string            `json:"eta"`
@@ -45,8 +44,13 @@ type Order struct {
 	// a multi-bin order, and from an older Core that does not send it, when the
 	// Edge emits no bin delta. PLC tick attribution reads runtime.ActiveBinID
 	// (Engine.binAtNode), not this.
-	BinID       *int64 `json:"bin_id,omitempty"`
-	PayloadCode string `json:"payload_code"`
+	BinID *int64 `json:"bin_id,omitempty"`
+	// DeliveredDest is the Core node order.delivered says the order's bin rests
+	// at (protocol.OrderDelivered.BinDestNode; orders.delivered_dest), "" when
+	// it named none; nil until that message has come. Core's delivered and it
+	// run a delivery's follow-ons, whichever comes second.
+	DeliveredDest *string `json:"-"`
+	PayloadCode   string  `json:"payload_code"`
 	// PayloadDesc is the human sentence behind PayloadCode, what a robot is
 	// coming for, from Core's projection. Blank is ordinary (an Edge-authored
 	// order has none) and renders as nothing.
@@ -132,14 +136,24 @@ type Order struct {
 	// (orders.release_intent, release.Intent JSON); "" when none.
 	ReleaseIntent string `json:"-"`
 	// ReleaseHeld is the last hold or rejection sentence for this leg's
-	// release, which the board's chip shows; "" when none.
+	// release, which the position's panel shows; "" when none.
 	ReleaseHeld string `json:"release_held,omitempty"`
 	// ReleaseSent: the order stands staged at a station wait and this station's
-	// release for that wait has gone out (release.ReleasedFromWait). A Core that
+	// release for that wait has gone out (release.ReleasedFromWait), or Core's
+	// changeover act took the wait to send it home (SentHome). A Core that
 	// versions its orders keeps a released leg staged until its robot moves, so
 	// the board reads this to drop RELEASE at the tap and say the release went
 	// out. Set when the row is read.
 	ReleaseSent bool `json:"release_sent,omitempty"`
+	// ReleaseWaits: the order stands staged at a station wait, a person has
+	// released it there, and the release waits to go
+	// (release.KeptWhereItStands): RELEASE is not offered again, and the tile
+	// says what it waits on (ReleaseHeld). Set when the row is read.
+	ReleaseWaits bool `json:"release_waits,omitempty"`
+	// SentHome: Core's changeover act sends the leg home with its bins
+	// (release.Facts.SentHome); the station says it is going home, not
+	// that it arrived. Set when the row is read.
+	SentHome bool `json:"sent_home,omitempty"`
 	// ReleaseUnsettled: the release went out and Core holds it while it asks
 	// the fleet whether it took the segment (release.Unsettled); the board
 	// says the release waits on the robot system. Set when the row is read.
@@ -192,7 +206,11 @@ type Order struct {
 	// Departed is DepartedAt != nil, rendered for the HMI so the station card
 	// can filter without parsing a timestamp. Set by the scan helpers beside
 	// DepartedAt so the two cannot disagree.
-	Departed  bool      `json:"departed"`
+	Departed bool `json:"departed"`
+	// Elsewhere: the order is for another of the line's positions (a keep-staged
+	// spot's refill or take-home), so it holds none of the line's buttons. Set on
+	// a station's tile (StationService); stored nowhere.
+	Elsewhere bool      `json:"-"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// Joined fields
@@ -200,6 +218,21 @@ type Order struct {
 	ProcessNodeName string `json:"process_node_name"`
 	StationName     string `json:"station_name"`
 }
+
+// AwaitsCore reports whether this Edge made the order and Core has not taken
+// it: no versioned word of Core's has reached the row, and it still reads the
+// status the Edge itself gave it when it was sent. Its message is saved and
+// goes up when Core answers; no robot has it. An older Core's ack moves the
+// status, so its orders are read alike. A row Core made is Core's from birth.
+// PIN: TestOrder_AwaitsCore
+func (o *Order) AwaitsCore() bool {
+	return o.CoreVersion == 0 && o.AuthoredBy != authoredByCore &&
+		(o.Status == protocol.StatusPending || o.Status == protocol.StatusSubmitted)
+}
+
+// authoredByCore is AuthoredBy on a row Core made (the store's
+// UpsertProjection).
+const authoredByCore = "core"
 
 // OrderHistory is one row in the edge order_history table — a status-
 // change audit trail for a single edge Order. Note this differs from

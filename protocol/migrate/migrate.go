@@ -1,19 +1,20 @@
 // Package migrate is the shared, stdlib-only versioned-migration runner, so
 // Core (Postgres) and the Edge (SQLite) keep applied-version bookkeeping one
-// way: two private copies would be one drift from silent schema divergence on
-// the plant floor (docs/shared-layer-promotion.md). Each migration's change and
-// its schema_migrations row commit in one transaction (runOne); at startup a
+// way (docs/shared-layer-promotion.md). Each migration's change and its
+// schema_migrations row commit in one transaction (runOne); at startup a
 // recorded migration whose Verify fails is re-applied (Run); and Down, the way
-// back, takes the newest recorded version only (`shingocore migrate down N`,
-// `shingoedge migrate down N`). Dialects differ in constant SQL only: the
-// placeholder ($1 vs ?) and the applied_at type. A dialect that needs logic
-// means the abstraction is wrong, not that it needs a switch.
+// back (`migrate down N` on both), takes the newest recorded version only. Each
+// step that ran leaves one line in the log with its time (ran). Dialects differ
+// in constant SQL only: the placeholder ($1 vs ?) and the applied_at type. A
+// dialect that needs logic means the abstraction is wrong, not that it needs a
+// switch.
 package migrate
 
 import (
 	"database/sql"
 	"fmt"
 	"log"
+	"time"
 )
 
 // Querier is the read surface Verify predicates receive. Its method set is
@@ -185,6 +186,7 @@ func seedBaseline(db *sql.DB, dialect Dialect, baseline int) error {
 // be idempotent. rerun is the self-heal re-run of a recorded version: its
 // row is deleted first, in the same transaction, so a failure leaves it.
 func runOne(db *sql.DB, dialect Dialect, m Migration, rerun bool) error {
+	start := time.Now()
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("migration v%d (%s): begin tx: %w", m.Version, m.Name, err)
@@ -206,7 +208,15 @@ func runOne(db *sql.DB, dialect Dialect, m Migration, rerun bool) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("migration v%d (%s): commit: %w", m.Version, m.Name, err)
 	}
+	ran(m, "up", start)
 	return nil
+}
+
+// ran is the log's one line for a step of m that is committed: its version,
+// which way it went, the seconds since start, and its name.
+// PIN: TestRun_SaysEachStepWithItsTime
+func ran(m Migration, way string, start time.Time) {
+	log.Printf("migrations: v%d %s in %.3fs (%s)", m.Version, way, time.Since(start).Seconds(), m.Name)
 }
 
 // Down runs the down step of migration version on db, which nothing has
@@ -245,6 +255,7 @@ func Down(db *sql.DB, dialect Dialect, version int, migrations []Migration) erro
 		return fmt.Errorf("migrate down %d: the newest version recorded is v%d; down %d runs only on a database whose newest is v%d",
 			version, latest, version, version)
 	}
+	start := time.Now()
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("migrate down %d: begin tx: %w", version, err)
@@ -259,6 +270,7 @@ func Down(db *sql.DB, dialect Dialect, version int, migrations []Migration) erro
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("migrate down %d: commit: %w", version, err)
 	}
+	ran(*m, "down", start)
 	return nil
 }
 

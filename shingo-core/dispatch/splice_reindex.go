@@ -73,16 +73,15 @@ func (d *Dispatcher) reindexCartsForSplice(order *orders.Order, spliced []resolv
 }
 
 // unspliceCarts is reindexCartsForSplice run backwards, for a writer about to
-// store a plan without the waits the stored one carries: each row on a spliced
-// position goes back to the position its step has without them. The map is
-// read off the stored plan (spliceStepShift) and inverted. Nothing moves when
-// the stored plan carries no inserted wait, or when the plan being written
-// keeps its own (its positions are the stored ones).
-//
-// Two writers store the plan a pass works, and both call it before they write:
+// store a plan without the waits the stored one carries: the shift that takes
+// each row on a spliced position back to its step's position without them,
+// for the writer's own plan write (planWrite.bins), so the rows and the plan
+// move in one transaction. Read off the stored plan (spliceStepShift) and
+// inverted. Nil when the stored plan carries no inserted wait, the plan being
+// written keeps its own, or no row stands on a moved position. Its writers:
 // persistWidenedPlan and the allocator's fungible slot revert
 // (reserveComplexSlots).
-func unspliceCarts(db *store.DB, dbg func(string, ...any), order *orders.Order, unspliced []resolvedStep) error {
+func unspliceCarts(order *orders.Order, unspliced []resolvedStep) map[int]int {
 	if len(spliceStepShift(unspliced)) != 0 {
 		return nil
 	}
@@ -94,14 +93,7 @@ func unspliceCarts(db *store.DB, dbg func(string, ...any), order *orders.Order, 
 	for pre, post := range spliceStepShift(stored) {
 		back[post] = pre
 	}
-	n, err := moveCarts(db, order, back)
-	if err != nil {
-		return fmt.Errorf("unsplice the carts of order %d: %w", order.ID, err)
-	}
-	if n > 0 {
-		dbg("splice: order %d's carts moved off the spliced plan (%d position(s) moved)", order.ID, n)
-	}
-	return nil
+	return cartShift(order, back)
 }
 
 // moveCarts moves the order's rows with its plan after a transform moved plan
@@ -109,28 +101,46 @@ func unspliceCarts(db *store.DB, dbg func(string, ...any), order *orders.Order, 
 // one write (ShiftOrderBinSteps), none when no row moves; order.Carts follows.
 // Returns how many positions moved.
 func moveCarts(db *store.DB, order *orders.Order, moved map[int]int) (int, error) {
-	applicable := map[int]int{}
-	for _, c := range order.Carts {
-		for _, at := range []*int{c.PickStep, c.DropStep} {
-			if at == nil {
-				continue
-			}
-			if to, ok := moved[*at]; ok {
-				applicable[*at] = to
-			}
-		}
-	}
+	applicable := cartShift(order, moved)
 	if len(applicable) == 0 {
 		return 0, nil
 	}
 	if err := db.ShiftOrderBinSteps(order.ID, applicable); err != nil {
 		return 0, err
 	}
+	shiftCarts(order, applicable)
+	return len(applicable), nil
+}
+
+// cartShift is the part of moved (old position to new) that a cart of the
+// order stands on; nil when none does.
+func cartShift(order *orders.Order, moved map[int]int) map[int]int {
+	var applicable map[int]int
+	for _, c := range order.Carts {
+		for _, at := range []*int{c.PickStep, c.DropStep} {
+			if at == nil {
+				continue
+			}
+			if to, ok := moved[*at]; ok {
+				if applicable == nil {
+					applicable = map[int]int{}
+				}
+				applicable[*at] = to
+			}
+		}
+	}
+	return applicable
+}
+
+// shiftCarts moves order.Carts' positions as the rows were moved (shift).
+func shiftCarts(order *orders.Order, shift map[int]int) {
+	if len(shift) == 0 {
+		return
+	}
 	for i := range order.Carts {
 		c := &order.Carts[i]
-		c.PickStep, c.DropStep = shiftedStep(c.PickStep, applicable), shiftedStep(c.DropStep, applicable)
+		c.PickStep, c.DropStep = shiftedStep(c.PickStep, shift), shiftedStep(c.DropStep, shift)
 	}
-	return len(applicable), nil
 }
 
 // shiftedStep is at after the shift, a fresh pointer when it moved.

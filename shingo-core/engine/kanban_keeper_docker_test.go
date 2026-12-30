@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -83,7 +84,7 @@ func TestKanbanKeeper_SubtractsWhatItAlreadyAsked(t *testing.T) {
 	mntOutsideEmpty(t, db, btID, "MNT-STEADY-MARKET2")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 
 	st := mntState(t, m, "MNT-STEADY", "MNT-45x58")
 	if st.Want != 2 || st.Resident != 0 {
@@ -99,7 +100,7 @@ func TestKanbanKeeper_SubtractsWhatItAlreadyAsked(t *testing.T) {
 	// SECOND TICK: the asks it just made are now visible to CountLiveRootsByOrigin,
 	// so the gap is closed by `asked` and nothing new is created.
 	firstOrigin := st.OriginID
-	m.Tick()
+	m.Tick(t.Context())
 	st = mntState(t, m, "MNT-STEADY", "MNT-45x58")
 	if st.Asked != 2 {
 		t.Errorf("asked=%d, want 2 — the keeper cannot see the orders it created", st.Asked)
@@ -126,7 +127,7 @@ func TestKanbanKeeper_ClosesOnTheSettleEdgeNotTheRisingEdge(t *testing.T) {
 	mntOutsideEmpty(t, db, btID, "MNT-SETTLE-MARKET")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "MNT-SETTLE", "MNT-SET")
 	if st.Created != 1 || st.OriginID == "" {
 		t.Fatalf("setup: created=%d origin=%q, want one ask and an open episode", st.Created, st.OriginID)
@@ -142,7 +143,7 @@ func TestKanbanKeeper_ClosesOnTheSettleEdgeNotTheRisingEdge(t *testing.T) {
 		btID, children[0].ID)
 	testutil.MustNoErr(t, err, "land a carrier")
 
-	m.Tick()
+	m.Tick(t.Context())
 	st = mntState(t, m, "MNT-SETTLE", "MNT-SET")
 	if st.Resident < 1 {
 		t.Fatalf("resident=%d, want >= 1 — the fixture did not land a countable carrier", st.Resident)
@@ -158,7 +159,7 @@ func TestKanbanKeeper_ClosesOnTheSettleEdgeNotTheRisingEdge(t *testing.T) {
 		string(protocol.StatusConfirmed), origin)
 	testutil.MustNoErr(t, err, "terminalise the ask")
 
-	m.Tick()
+	m.Tick(t.Context())
 	st = mntState(t, m, "MNT-SETTLE", "MNT-SET")
 	if st.OriginID != "" {
 		t.Errorf("episode still open after the level settled and the ask went terminal: %s", st.OriginID)
@@ -181,7 +182,7 @@ func TestKanbanKeeper_ConfigWithdrawnClosesAsRemoved(t *testing.T) {
 	grpID, btID := mntFixture(t, db, "MNT-WITHDRAW", 2, "MNT-WD", 1)
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "MNT-WITHDRAW", "MNT-WD")
 	origin := st.OriginID
 	if origin == "" {
@@ -191,7 +192,7 @@ func TestKanbanKeeper_ConfigWithdrawnClosesAsRemoved(t *testing.T) {
 	// The operator deletes the level line.
 	testutil.MustNoErr(t, db.RemoveKanbanLevel(grpID, btID), "remove level")
 
-	m.Tick()
+	m.Tick(t.Context())
 	openNow, err := db.ListOpenEpisodesOfKind(protocol.EpisodeKindKanban)
 	testutil.MustNoErr(t, err, "list open")
 	for _, o := range openNow {
@@ -222,7 +223,7 @@ func TestKanbanKeeper_RefusesAGroupWithNoStation(t *testing.T) {
 	testdb.KanbanStation(t, db, grpID, "")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 
 	st := mntState(t, m, "MNT-NOSTATION", "MNT-NS")
 	if st.Gap != 1 || st.Created != 0 || st.OriginID != "" || !strings.Contains(st.HeldBy, "no station") {
@@ -250,7 +251,7 @@ func TestKanbanKeeper_IgnoresPlainGroups(t *testing.T) {
 	testdb.KanbanStation(t, db, noLevel, "test-core")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 
 	if len(m.Snapshot()) != 0 {
 		t.Fatalf("an plain group produced snapshot rows: %+v", m.Snapshot())
@@ -288,7 +289,7 @@ func TestKanbanKeeper_AGroupNotInUseAsksAndMovesNothing(t *testing.T) {
 		switchGroup(t, db, grp, false)
 
 		m := eng.KanbanKeeper()
-		m.Tick()
+		m.Tick(t.Context())
 		var asks int
 		testutil.MustNoErr(t, db.QueryRow(`SELECT COUNT(*) FROM orders`).Scan(&asks), "count orders")
 		open, err := db.ListOpenEpisodesOfKind(protocol.EpisodeKindKanban)
@@ -298,7 +299,7 @@ func TestKanbanKeeper_AGroupNotInUseAsksAndMovesNothing(t *testing.T) {
 		}
 
 		switchGroup(t, db, grp, true)
-		m.Tick()
+		m.Tick(t.Context())
 		if st := mntState(t, m, "MNT-OFF", "MNT-OFF-45"); st.Created != 2 {
 			t.Errorf("switched on: created %d, want 2 (one ask per free typed slot)", st.Created)
 		}
@@ -335,7 +336,7 @@ func TestKanbanKeeper_RestartMintsNoDuplicate(t *testing.T) {
 	mntOutsideEmpty(t, db, btID, "MNT-RESTART-MARKET")
 
 	first := eng.KanbanKeeper()
-	first.Tick()
+	first.Tick(t.Context())
 	before := mntState(t, first, "MNT-RESTART", "MNT-RS")
 	if before.Created == 0 || before.OriginID == "" {
 		t.Fatalf("setup: created=%d origin=%q", before.Created, before.OriginID)
@@ -344,7 +345,7 @@ func TestKanbanKeeper_RestartMintsNoDuplicate(t *testing.T) {
 	// A brand-new keeper — the equivalent of a Core restart. It has never seen
 	// this group and remembers nothing.
 	restarted := NewKanbanKeeper(eng, func() time.Time { return time.Now().UTC() })
-	restarted.Tick()
+	restarted.Tick(t.Context())
 	after := mntState(t, restarted, "MNT-RESTART", "MNT-RS")
 
 	if after.OriginID != before.OriginID {
@@ -364,6 +365,53 @@ func TestKanbanKeeper_RestartMintsNoDuplicate(t *testing.T) {
 	}
 }
 
+// TestKanbanKeeper_AStopEndsTheLoopRead: the engine's stop, Run's ctx, ends a
+// tick's loop read where it stands, so Engine.Stop does not wait the statement
+// out. The read is held on a lock: a transaction holds order_bins, which of the
+// tick's reads only the loop read takes, until the stop has come. A read the
+// stop cannot end waits for the lock until the session's lock_timeout (3 s,
+// store's DSN) and Run returns after it.
+func TestKanbanKeeper_AStopEndsTheLoopRead(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	m := NewKanbanKeeper(newUnstartedEngine(t, db, simulator.New()), nil)
+	m.interval = 10 * time.Millisecond
+
+	hold, err := db.Begin()
+	testutil.MustNoErr(t, err, "open the transaction that holds order_bins")
+	defer hold.Rollback() //nolint:errcheck // the test's end lets it go
+	_, err = hold.Exec(`LOCK TABLE order_bins IN ACCESS EXCLUSIVE MODE`)
+	testutil.MustNoErr(t, err, "hold order_bins")
+
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		m.Run(ctx)
+	}()
+	testutil.AssertEventually(t, 5*time.Millisecond, 10*time.Second, func() bool {
+		var waiting int
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%kanban_tree%'`).Scan(&waiting),
+			"count the loop reads waiting on the lock")
+		return waiting > 0
+	})
+
+	stopped := time.Now()
+	stop()
+	select {
+	case <-ran:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the keeper did not return in 10 s of its stop")
+	}
+	took := time.Since(stopped)
+	t.Logf("the keeper returned %s after its stop", took)
+	if took > time.Second {
+		t.Fatalf("the keeper returned %s after its stop, with its loop read waiting: the stop did not end the read", took)
+	}
+}
+
 // THE PARKED ASK SAYS WHY IN WORDS. The Kanbans "Waiting on" cell
 // printed the engineer tag (finder-no-empty-of-type) and a Go duration string
 // (11m3s). The ask is an order and already carries the operator sentence
@@ -376,7 +424,7 @@ func TestKanbanKeeper_OldestAskSaysWhyInWords(t *testing.T) {
 	mntOutsideEmpty(t, db, btID, "MNT-WHY-MARKET")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	origin := mntState(t, m, "MNT-WHY", "MNT-WHY-T").OriginID
 	if origin == "" {
 		t.Fatal("setup: the first tick opened no episode")
@@ -388,7 +436,7 @@ func TestKanbanKeeper_OldestAskSaysWhyInWords(t *testing.T) {
 		 WHERE origin_id = $1`, origin)
 	testutil.MustNoErr(t, err, "park the ask")
 
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "MNT-WHY", "MNT-WHY-T")
 	if st.OldestAskCause != "finder-no-empty-of-type" {
 		t.Fatalf("oldest ask cause = %q, want finder-no-empty-of-type", st.OldestAskCause)
@@ -419,7 +467,7 @@ func TestKanbanKeeper_AsksNothingOfARemovedStation(t *testing.T) {
 	testutil.MustNoErr(t, err, "stale")
 	testutil.MustNoErr(t, eng.NodeService().RemoveEdge(gone, "test"), "remove the station")
 
-	eng.KanbanKeeper().Tick()
+	eng.KanbanKeeper().Tick(t.Context())
 	var asked int
 	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM orders WHERE station_uid = $1`, gone).Scan(&asked), "orders")
 	if asked != 0 {
@@ -480,7 +528,7 @@ func TestKanbanKeeper_OneLaneKanbanAsksNoTopUpWhileAPullHoldsTheLane(t *testing.
 	// first that could ask.
 	mntOutsideEmpty(t, db, btID, "KTU-MARKET")
 
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "KTU-GRP", "KTU-45x58")
 	if got := asks(); len(got) != 0 || st.Created != 0 {
 		t.Fatalf("the keeper asked %d top-up(s) while the pull holds the lane (created %d), want none "+
@@ -493,7 +541,7 @@ func TestKanbanKeeper_OneLaneKanbanAsksNoTopUpWhileAPullHoldsTheLane(t *testing.
 	}
 
 	liftFrontCart(t, sim, pull)
-	m.Tick()
+	m.Tick(t.Context())
 	got := asks()
 	if len(got) != 1 || got[0].DeliveryNode != slots[2].Name {
 		var at []string
@@ -547,12 +595,12 @@ func TestKanbanKeeper_OneLaneKanbanTopsUpOnceEverySentPullHasLifted(t *testing.T
 	mntOutsideEmpty(t, db, btID, "KTL-MARKET")
 	m := eng.KanbanKeeper()
 
-	m.Tick()
+	m.Tick(t.Context())
 	if n := asked(); n != 0 {
 		t.Fatalf("the keeper asked %d top-up(s) while both sent pulls' carts are in the lane, want none", n)
 	}
 	liftFrontCart(t, sim, pulls[0])
-	m.Tick()
+	m.Tick(t.Context())
 	if n := asked(); n != 0 {
 		t.Fatalf("the keeper asked %d top-up(s) after the first lift, want none: the second pull's cart "+
 			"is still to be lifted, and the slot the first left is in front of it", n)
@@ -562,7 +610,7 @@ func TestKanbanKeeper_OneLaneKanbanTopsUpOnceEverySentPullHasLifted(t *testing.T
 		time.Sleep(25 * time.Millisecond)
 	}
 	liftFrontCart(t, sim, pulls[1])
-	m.Tick()
+	m.Tick(t.Context())
 	if n := asked(); n < 1 {
 		st := mntState(t, m, "KTL-GRP", "KTL-45x58")
 		t.Fatalf("the keeper asked no top-up once both carts were lifted (gap %d, held by %q), want one",

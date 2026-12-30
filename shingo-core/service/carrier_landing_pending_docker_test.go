@@ -797,14 +797,11 @@ func TestSeatRepair_TheLandingCarriesThePlacementsStampAndNamesWhatTheSeatSaw(t 
 	}
 }
 
-// TestSeatRepair_TheClosedCartIsReadFromTheStationsLog: a seat repair at a
-// node whose cart the asking seat holds closed sends no landing. For a station
-// Core has held a live era for, Core reads the closed cart from its copy
-// (station_log), whatever the ask saw: a RELEASE closing the cart there since
-// it arrived, its seat's latest cart row still closed; and so after a
-// heartbeat with no log, as a log Edge sends while it boots. For one on the
-// old stream (an older Edge, no log) it reads the ask's saw.
-func TestSeatRepair_TheClosedCartIsReadFromTheStationsLog(t *testing.T) {
+// TestSeatRepair_TheClosedCartIsReadFromTheAsk: a seat repair at a node whose cart the
+// asking seat holds closed sends no landing. The ask says so (SeatSaw), for a station
+// with no log and for one with a log alike, whatever Core's copy of the log shows: the
+// copy can be behind the seat, or have purged the RELEASE.
+func TestSeatRepair_TheClosedCartIsReadFromTheAsk(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)
@@ -834,25 +831,20 @@ func TestSeatRepair_TheClosedCartIsReadFromTheStationsLog(t *testing.T) {
 		saw   protocol.SeatSaw
 		sent  bool
 	}{
-		{"the old stream, the ask saw it closed", func() {}, closedSaw, false},
-		{"the old stream, the ask saw nothing", func() {}, protocol.SeatSaw{}, true},
-		{"a log station whose copy has no RELEASE, the ask saw it closed", func() {
+		{"a station with no log, the ask saw it closed", func() {}, closedSaw, false},
+		{"a station with no log, the ask saw nothing", func() {}, protocol.SeatSaw{}, true},
+		{"a log station whose copy has no RELEASE yet, the ask saw it closed", func() {
 			setApplied(t, db, station, 1, 0)
 			_, err := db.Exec(`UPDATE edge_registry SET log_era = 1, log_head = 0 WHERE station_uid = $1`, station)
 			testutil.MustNoErr(t, err, "the station ships its log")
-		}, closedSaw, true},
+		}, closedSaw, false},
 		{"a log station whose copy has the RELEASE, the ask saw nothing", func() {
 			ship("release", fmt.Sprintf(`{"seat":7,"node":%q,"cart":%d,"count":30,"close":true,`+
 				`"after":{"cart":%d,"closed":true}}`, sd.LineNode.Name, bin.ID, bin.ID))
-			ship("draw", fmt.Sprintf(`{"seat":7,"cart":%d,"closed":true,"after":{"cart":%d,"closed":true}}`, bin.ID, bin.ID))
-		}, protocol.SeatSaw{}, false},
-		{"a log station whose copy has the lift's leave since", func() {
-			ship("leave", fmt.Sprintf(`{"seat":7,"cart":%d,"reason":"closed_cart_left","after":{"closed":false}}`, bin.ID))
-		}, closedSaw, true},
-		{"a log station whose heartbeat carried no log as it boots, the ask saw it closed", func() {
-			_, err := db.Exec(`UPDATE edge_registry SET log_era = NULL, log_head = NULL WHERE station_uid = $1`, station)
-			testutil.MustNoErr(t, err, "the boot beat")
-		}, closedSaw, true},
+		}, protocol.SeatSaw{}, true},
+		{"the same, the ask saw it closed", func() {}, closedSaw, false},
+		{"the same, the ask saw another cart open and it closed", func() {}, protocol.SeatSaw{BinID: bin.ID + 1000,
+			ClosedBinID: bin.ID}, true},
 	} {
 		step.setup()
 		n0 := len(landingsFor(t, db, bin.ID))
@@ -866,11 +858,10 @@ func TestSeatRepair_TheClosedCartIsReadFromTheStationsLog(t *testing.T) {
 	}
 }
 
-// TestSeatRepair_AClosedCartOutlivesTheCopysPurge: Core's purge of a
-// station's log (store.PurgeOldStationLog) keeps the rows a seat's closed cart
-// is read from (stationlog.HoldsClosed), however old: the RELEASE that closed
-// it and the seat's latest cart row, here a count of another cart since. The
-// rows around them go. A repair asked after the purge sends no landing.
+// TestSeatRepair_AClosedCartOutlivesTheCopysPurge: Core's purge of a station's log
+// (store.PurgeOldStationLog) takes the rows of a seat closed longer than Core keeps
+// them, the RELEASE that closed it and the seat's latest too. A repair the seat asks
+// after the purge sends no landing.
 func TestSeatRepair_AClosedCartOutlivesTheCopysPurge(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -906,26 +897,15 @@ func TestSeatRepair_AClosedCartOutlivesTheCopysPurge(t *testing.T) {
 	testutil.MustNoErr(t, err, "age the rows")
 	purged, err := db.PurgeOldStationLog(90, now)
 	testutil.MustNoErr(t, err, "the purge")
-	var left []int64
-	q, err := db.Query(`SELECT id FROM station_log WHERE station_uid = $1 ORDER BY era, id`, station)
-	testutil.MustNoErr(t, err, "read the copy")
-	for q.Next() {
-		var id int64
-		testutil.MustNoErr(t, q.Scan(&id), "a row")
-		left = append(left, id)
-	}
-	testutil.MustNoErr(t, q.Close(), "the rows")
-	if purged != 2 || !slices.Equal(left, []int64{2, 4}) {
-		t.Errorf("the purge removed %d and left rows %v, want the draws removed and the RELEASE (2) and the count "+
-			"since (4) left", purged, left)
+	if purged != 4 {
+		t.Errorf("the purge removed %d rows, want all 4: a seat's closed cart needs no row of Core's copy", purged)
 	}
 	n0 := len(landingsFor(t, db, bin.ID))
-	r, err := binSvc.Reseat(station, sd.LineNode.Name, &protocol.SeatSaw{})
+	r, err := binSvc.Reseat(station, sd.LineNode.Name, &protocol.SeatSaw{ClosedBinID: bin.ID})
 	testutil.MustNoErr(t, err, "the repair after the purge")
 	if sent := len(landingsFor(t, db, bin.ID)) - n0; !r.Landed || r.BinID != bin.ID || sent != 0 {
 		t.Errorf("a repair after a 90-day purge of a seat closed 91 days: answered %+v with %d landings, want "+
-			"landed bin %d and none sent: the purge took the rows the closed cart is read from, and the landing "+
-			"opens it", r, sent, bin.ID)
+			"landed bin %d and none sent: a landing opens the cart its RELEASE closed", r, sent, bin.ID)
 	}
 }
 

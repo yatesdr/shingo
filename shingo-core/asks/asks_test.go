@@ -1,8 +1,14 @@
 package asks
 
 import (
+	"bytes"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +72,66 @@ func newRig() *rig {
 
 func askEnv(id string) *protocol.Envelope {
 	return &protocol.Envelope{ID: id, Type: protocol.TypeData, Src: protocol.Address{Role: protocol.RoleEdge, Station: "plant-a.line-1"}}
+}
+
+// logged is what fn writes to the log.
+func logged(t *testing.T, fn func()) string {
+	t.Helper()
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+	fn()
+	return out.String()
+}
+
+// TestHandle_ACouldNotSaysWhatAndLogsWhy: a door Core failed in answers
+// AnswerFailed with what Core could not do and "press again"; what failed is in
+// the log and not in the sentence.
+// serial: it reads the process's log.
+func TestHandle_ACouldNotSaysWhatAndLogsWhy(t *testing.T) {
+	r := newRig()
+	r.s.Register(protocol.AskBinCount, func(string, json.RawMessage) Result {
+		return CouldNot("record the count of B-1", fmt.Errorf("commit: %w", driver.ErrBadConn))
+	}, true)
+	out := logged(t, func() { r.s.Handle(askEnv("e1"), &protocol.EdgeAsk{Kind: protocol.AskBinCount}) })
+	if len(r.answers) != 1 || r.answers[0].Status != protocol.AnswerFailed ||
+		r.answers[0].Sentence != "Core could not record the count of B-1. Press again." {
+		t.Fatalf("answers = %+v", r.answers)
+	}
+	if !strings.Contains(out, "commit: driver: bad connection") {
+		t.Errorf("the log says %q, and not what failed", out)
+	}
+}
+
+// TestHandle_ADoorThatPanicsIsAnswered: a door that panics is a could not, sent
+// to the station that waits, with the panic and its stack in the log; the next
+// ask is answered as ever.
+// serial: it reads the process's log.
+func TestHandle_ADoorThatPanicsIsAnswered(t *testing.T) {
+	r := newRig()
+	r.s.Register(protocol.AskBinLoad, func(string, json.RawMessage) Result {
+		var none *Result
+		return *none
+	}, true)
+	out := logged(t, func() {
+		defer func() {
+			if p := recover(); p != nil {
+				t.Errorf("the panic went on past the door, and the station has no answer: %v", p)
+			}
+		}()
+		r.s.Handle(askEnv("e1"), &protocol.EdgeAsk{Kind: protocol.AskBinLoad})
+	})
+	if len(r.answers) != 1 {
+		t.Fatalf("answers = %d, want 1", len(r.answers))
+	}
+	if a := r.answers[0]; a.Status != protocol.AnswerFailed || a.Sentence != "Core could not finish this. Press again." {
+		t.Errorf("answer = %d %q", a.Status, a.Sentence)
+	}
+	for _, want := range []string{"nil pointer dereference", "TestHandle_ADoorThatPanicsIsAnswered"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log does not name %q:\n%s", want, out)
+		}
+	}
 }
 
 // TestServer_RoutesByKindAndAnswers: a registered kind's door answers with its

@@ -69,8 +69,8 @@ func TestSimpleRetrieve_UnsourceableWaits_NeverSkipped(t *testing.T) {
 }
 
 // TestSimpleMove_OccupiedDest_Waits pins the destination-occupancy invariant:
-// a simple order has NO evac leg, so a move — including a changeover delivery
-// that Edge downgraded to a plain move on stale telemetry — to an OCCUPIED
+// a simple order has NO evac leg, so a move (an older Edge sent a changeover's
+// delivery as one on stale telemetry) to an OCCUPIED
 // destination WAITS on the Core-side occupancy guard rather than double-dropping
 // onto the incumbent bin (the exact bug an evac leg exists to prevent). It is
 // never skipped either. Once the dest clears, it delivers.

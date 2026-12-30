@@ -241,9 +241,8 @@ func (e *LaneSourcedError) Unwrap() error { return ErrLaneSourced }
 // kanban names as a source leaves the kanban's sources with it (kanban_sources
 // cascades on the lane's delete), and the kanban's keeper stops pulling from
 // it. Unless force, Blocked names the lanes and the kanbans, and Kanbans lists
-// the kanbans by name. It reads the stored sources through the pool, so a
-// caller inside the removing transaction still sees the rows its delete
-// cascades.
+// the kanbans by name. It is asked before the lanes go: their delete takes the
+// rows it reads with it.
 // PIN: TestApiWriteGroupLayout_TheSaveAndItsRefusals
 func (s *NodeService) CheckLanesRemovedChange(laneIDs []int64, force bool) (KanbanGuard, error) {
 	return lanesSourcedGuard(s.db, laneIDs, force)

@@ -20,8 +20,9 @@ import (
 // pickup and landing, the startup sweep. The ask does not wait (AskLate): the
 // trigger is an act of its own and returns. Until Core answers, the
 // unloader's first window here carries the board's pending note
-// (UnloaderAskNote); an ask that cannot be sent (the last ack does not name the
-// kind) leaves the note up, and the next trigger asks again.
+// (UnloaderAskNote). One Core does not get (corelink.Link.Takes) leaves no note,
+// which would say that a request was sent; the next trigger asks again.
+// PIN: TestReleaseU1_ACoreThatDoesNotGetTheAskLeavesNoNote
 
 // unloaderAskKey is one pending U1 ask, by the window whose card says so and
 // the parts it names, in order, joined.
@@ -37,8 +38,8 @@ type unloaderAskKey struct {
 // released capture_lineside): a changeover evac at count 0
 // (evacDispositionForTask), the sim operator, or an API client. A station's
 // produce RELEASE posts releaseBody (operator-release.js), which carries no
-// disposition, so it does not reach here. The U2 empty-out goes from CLEAR
-// (createUnloaderEmptyOut), not from this U1.
+// disposition, so it does not reach here. The U2 empty-out goes with the CLEAR
+// (tookTrip), not with this U1.
 // PIN: TestPinFold_ProduceRelease
 func (e *Engine) MaybeCreateUnloaderFullIn(payloadCode string) {
 	loader, err := e.loaderStore.LoaderForPayload(domain.PayloadCode(payloadCode), domain.RoleConsume)
@@ -111,13 +112,13 @@ func (e *Engine) ownWindow(loader *domain.Loader) (string, bool) {
 // askUnloaderFulls sends one release's full-in ask for parts at the unloader,
 // with the board's pending note on window until Core answers it.
 func (e *Engine) askUnloaderFulls(loader *domain.Loader, window string, parts []string) {
+	if why := e.link.Takes(protocol.AskLoaderRetrieve); why != nil {
+		e.logFn("side-cycle: unloader %s parts %v: no %s asked: %v", loader.ID(), parts, protocol.AskLoaderRetrieve, why)
+		return
+	}
 	key := unloaderAskKey{window: window, parts: strings.Join(parts, ",")}
 	// The note is up before the ask is out, so an answer cannot beat it.
 	e.setUnloaderAsk(key, true)
-	if !e.CoreAnswers(protocol.AskLoaderRetrieve) {
-		e.logFn("side-cycle: unloader %s parts %v: %v — the board says it is not answered", loader.ID(), parts, doesNotAnswer(protocol.AskLoaderRetrieve))
-		return
-	}
 	req := protocol.LoaderRetrieveRequest{
 		LoaderKey: string(loader.ID()), Direction: protocol.LoaderRetrieveFull, Origin: protocol.LoaderAskSideCycle,
 		Payloads: parts, Count: 1,
@@ -214,9 +215,9 @@ func (e *Engine) UnloaderAskNote(coreNodeName string) string {
 	case 0:
 		return ""
 	case 1:
-		return fmt.Sprintf("A full of %s is asked of Core; no answer yet", parts[0])
+		return "Request sent: " + parts[0]
 	}
-	return fmt.Sprintf("Fulls of %d parts are asked of Core; no answer yet", len(parts))
+	return fmt.Sprintf("Request sent: %d parts", len(parts))
 }
 
 // pushUnloaders is the unloaders' startup sweep: it asks Core, once per consume

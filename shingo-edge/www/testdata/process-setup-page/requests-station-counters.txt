@@ -3,6 +3,21 @@
   1  POST /api/processes/1/station-counters
        {
          "label": "Station 2",
+         "plc_name": "PLC_A",
+         "tag_name": "S2.Count",
+         "tag_name_2": ""
+       }
+  2  GET /api/processes/1/station-counters
+  3  GET /api/process-nodes
+  4  GET /api/processes/1/counting-slots
+  5  GET /api/processes/1/catid-health
+-- sheet closed
+
+## Settings › + Add station counter: PLC_B typed, Station 2 on S2.Count
+  1  POST /api/processes/1/station-counters
+       {
+         "label": "Station 2",
+         "plc_name": "PLC_B",
          "tag_name": "S2.Count",
          "tag_name_2": ""
        }
@@ -16,6 +31,7 @@
   1  PUT /api/station-counters/51
        {
          "label": "Station 1b",
+         "plc_name": "PLC_A",
          "tag_name": "S1.Count",
          "tag_name_2": ""
        }
@@ -46,6 +62,7 @@
   2  POST /api/processes/1/station-counters
        {
          "label": "Station 3",
+         "plc_name": "PLC_A",
          "tag_name": "S3.Count",
          "tag_name_2": ""
        }

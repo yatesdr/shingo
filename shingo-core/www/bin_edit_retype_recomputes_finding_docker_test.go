@@ -17,7 +17,7 @@ import (
 // page's edit (apiBinAction "update") changing a loaded bin's type re-derives
 // bins.undeclared_carrier_at against the new type, both ways, as every other
 // writer of the pair (payload, type) does in its own transaction:
-// writeProductionTx, ClearForReuseTx and payloads.SetBinTypes. The re-type is
+// writeProductionTx, ClearForReuseAtTx and payloads.SetBinTypes. The re-type is
 // in the ledger with its from and to types, as the CLEAR records a re-stamp; a
 // label edit writes no ledger row.
 //

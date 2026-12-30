@@ -1,6 +1,6 @@
 ## Dialog UX — confirmation, prompt, toast
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 ### Never use native dialogs
 
@@ -89,6 +89,10 @@ onSSE('build-changed', showNewBuildBanner);
 onSSE('disconnected', () => showLostConnectionBanner('core', sseStatus().lastFrameAt));
 onSSE('connected', clearLostConnectionBanner);
 ```
+
+The operator station gives the banner its own words, `Station restarting`, and
+greys every button that sends (`data-sends`), once its stream is down and the
+Edge has not answered the view since (`operator.js` `linkChanged`).
 
 The bus says disconnected again on every reconnect attempt that fails, and
 each redraws the words, so the banner arms no timer. A last frame 12 hours or

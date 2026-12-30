@@ -38,27 +38,22 @@ func (s *Shipper) TakeAnswer(a *protocol.LogAnswer) {
 	if !st.walked {
 		return // the heartbeat this answers named no log: it predates the walk
 	}
-	st.named, st.everNamed, st.ans, st.gapDue = true, true, *a, true
-	if a.Rekey != nil && a.Rekey.Era == st.era && a.Era > st.era {
+	st.named, st.everNamed, st.ans = true, true, *a
+	if a.Rekey != nil && a.Rekey.Era == st.own.era && a.Era > st.own.era {
 		ask := *a
 		st.rekey = &ask
 		return
 	}
 	st.aimOlder(a)
-	applied, ok := appliedIn(a, st.era)
-	if !ok {
-		return
-	}
-	var moved bool
-	if st.cursor, st.beat, moved = aim(st.cursor, st.beat, applied); moved {
-		st.gen++
+	if applied, ok := AppliedIn(a, st.own.era); ok {
+		st.own.aim(applied)
 	}
 }
 
-// appliedIn is the row Core has applied in era as a names it: its own era's,
+// AppliedIn is the row Core has applied in era as a names it: its own era's,
 // or an era it holds open below it (LogAnswer.Eras). ok is false when a names
 // neither.
-func appliedIn(a *protocol.LogAnswer, era int64) (applied int64, ok bool) {
+func AppliedIn(a *protocol.LogAnswer, era int64) (applied int64, ok bool) {
 	if a.Era == era {
 		return a.Applied, true
 	}
@@ -70,23 +65,26 @@ func appliedIn(a *protocol.LogAnswer, era int64) (applied int64, ok bool) {
 	return 0, false
 }
 
-// aim is a cursor and its beat (state.beat) after an answer naming applied in
-// their era. An applied row above the cursor moves it up. One below the beat
-// moves it back there: every row to the beat went before the last heartbeat,
-// which Core reads behind them (Beat), so a page Core refused or never got is
-// sent again from the first answer after it. One at or above the beat leaves
-// the cursor: the rows sent since may be in flight. A move takes the beat down
-// to the applied row, so the same answer again moves nothing. An answer to an
-// earlier heartbeat that comes after a later one left (a stalled reader) may
-// move the cursor below rows Core holds; Core applies such a page from its own
-// row on. moved: the answer moved the cursor.
+// aim takes Core's answer that it has applied e through applied. A row above the
+// cursor moves it up. One below the beat moves it back there: every row to the
+// beat went before the last heartbeat, which Core reads behind them (Beat), so a
+// page Core refused or never got is sent again from the first answer after it.
+// One at or above the beat leaves the cursor: the rows sent since may be in
+// flight. A move takes the beat down to the applied row, so the same answer again
+// moves nothing. An answer to an earlier heartbeat that comes after a later one
+// left (a stalled reader) may move the cursor below rows Core holds; Core applies
+// such a page from its own row on. An era that is held goes on once Core names its
+// cursor's row: a page counting rows gone was taken.
 // PIN: TestLogShip_AnAnswerBelowTheRowsSentBeforeItsBeatSendsAgainFromTheAppliedRow
 // PIN: TestScenario_StationLog_AFailedPageIsSentAgainOnTheFirstAnswerAfterIt
-func aim(cursor, beat, applied int64) (int64, int64, bool) {
-	if applied > cursor || applied < beat {
-		return applied, min(beat, applied), true
+// PIN: TestLogShip_RowsGoneAreCountedOnThePageAfterThem
+func (e *shipEra) aim(applied int64) {
+	if applied > e.cursor || applied < e.beat {
+		e.cursor, e.beat, e.sent = applied, min(e.beat, applied), false
 	}
-	return cursor, beat, false
+	if applied == e.cursor {
+		e.held = false
+	}
 }
 
 // aimOlder takes the eras below the Edge's that a names (LogAnswer.Eras),
@@ -94,21 +92,16 @@ func aim(cursor, beat, applied int64) (int64, int64, bool) {
 // row there, one it had is aimed as the Edge's own era is (aim). An era a no
 // longer names is dropped.
 func (st *state) aimOlder(a *protocol.LogAnswer) {
-	var next []olderEra
+	var next []shipEra
 	for _, e := range a.Eras {
-		if e.Era <= 0 || e.Era >= st.era {
+		if e.Era <= 0 || e.Era >= st.own.era {
 			continue
 		}
-		o := olderEra{era: e.Era, cursor: e.Applied}
+		o := shipEra{era: e.Era, cursor: e.Applied}
 		for _, had := range st.older {
-			if had.era != e.Era {
-				continue
-			}
-			o = had
-			var moved bool
-			if o.cursor, o.beat, moved = aim(o.cursor, o.beat, e.Applied); moved {
-				o.gen++
-				o.sent = false
+			if had.era == e.Era {
+				o = had
+				o.aim(e.Applied)
 			}
 		}
 		o.applied = e.Applied
@@ -118,14 +111,14 @@ func (st *state) aimOlder(a *protocol.LogAnswer) {
 }
 
 // Head is the log as the heartbeat names it (protocol.LogHead): the era, the
-// head, and every start row held in the era. Nil until the boot's walk of the
+// head, every start row held in the era, and the acts that wait. Nil until the boot's walk of the
 // start rows is done, and on a beat where a read fails or a re-key moved the
 // rows under it. At most two statements: the head, and the start rows written
 // since the last beat.
 // PIN: TestLogShip_TheHeartbeatNamesEveryStartRowHeld
 func (s *Shipper) Head() *protocol.LogHead {
 	s.mu.Lock()
-	walked, era, seen := s.st.walked, s.st.era, s.st.seen
+	walked, era, seen := s.st.walked, s.st.own.era, s.st.seen
 	s.mu.Unlock()
 	if !walked {
 		return nil
@@ -145,9 +138,10 @@ func (s *Shipper) Head() *protocol.LogHead {
 			return nil
 		}
 	}
+	acts := s.actsThrough(head)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if head.Era != s.st.era {
+	if head.Era != s.st.own.era {
 		return nil
 	}
 	for _, st := range more {
@@ -157,7 +151,7 @@ func (s *Shipper) Head() *protocol.LogHead {
 	}
 	s.st.seen = max(s.st.seen, head.ID)
 	s.st.sentHead = true
-	return &protocol.LogHead{Era: era, Head: head.ID, Starts: append([]protocol.LogStart(nil), s.st.starts...)}
+	return &protocol.LogHead{Era: era, Head: head.ID, Starts: append([]protocol.LogStart(nil), s.st.starts...), Acts: acts}
 }
 
 // Beat calls use with the log as the heartbeat names it (Head), holding the
@@ -179,9 +173,8 @@ func (s *Shipper) Beat(use func(*protocol.LogHead) error) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.st.beat = s.st.cursor
-	for i := range s.st.older {
-		s.st.older[i].beat = s.st.older[i].cursor
+	for _, e := range s.st.eras() {
+		e.beat = e.cursor
 	}
 	return nil
 }
@@ -211,15 +204,14 @@ func (s *Shipper) walk() error {
 		starts = append(starts, got...)
 	}
 	s.mu.Lock()
-	s.st.walked, s.st.era, s.st.starts, s.st.seen = true, head.Era, starts, head.ID
+	s.st.walked, s.st.own.era, s.st.starts, s.st.seen = true, head.Era, starts, head.ID
 	s.mu.Unlock()
 	log.Printf("station log shipper: era %d, head %d, %d start row(s) held", head.Era, head.ID, len(starts))
 	return nil
 }
 
-// rekey does the re-key Core asked for (TakeAnswer), or the one checkGap
-// asks for in an era Core holds none of: it moves the rows from the point on
-// into the answer's era, as ids 1, 2, ..., and aims the cursor at the
+// rekey does the re-key Core asked for (TakeAnswer): it moves the rows from the
+// point on into the answer's era, as ids 1, 2, ..., and aims the cursor at the
 // answer's applied row there. With no row at or above the point nothing moves
 // and the Edge stays in its era; Core's next answer asks again.
 // PIN: TestLogShip_ARekeyMovesTheRowsAndShipsThemInCoresEra
@@ -242,29 +234,30 @@ func (s *Shipper) rekey() error {
 	if moved == 0 {
 		return nil
 	}
+	if s.acts != nil {
+		s.acts.Moved(ask.Rekey.Era, from, ask.Era)
+	}
 	var starts []protocol.LogStart
 	for _, x := range st.starts {
 		if x.ID >= from {
 			starts = append(starts, protocol.LogStart{ID: x.ID - from + 1, Mark: x.Mark})
 		}
 	}
-	st.era, st.starts, st.seen = ask.Era, starts, max(0, st.seen-from+1)
-	st.cursor, st.beat, st.gap, st.older = ask.Applied, 0, 0, nil
-	st.gen++
+	st.starts, st.seen = starts, max(0, st.seen-from+1)
+	st.own = shipEra{era: ask.Era, cursor: ask.Applied}
+	st.older = nil
 	log.Printf("station log shipper: era %d closed before row %d: moved %d row(s) into era %d", ask.Rekey.Era, from, moved, ask.Era)
 	return nil
 }
 
 // Purge deletes the log rows Core holds that are older than Keep, and
 // returns how many. The floor is the applied row of the last answer that
-// named the log in the Edge's era (appliedIn), so no row above it goes; or,
+// named the log in the Edge's era (AppliedIn), so no row above it goes; or,
 // lower, Core's applied row in the oldest era below it Core names open whose
-// rows the shipper has not seen Core hold (olderEra.pins). With a Core that
+// rows the shipper has not seen Core hold (shipEra.pins). With a Core that
 // answers without the log it purges by age alone. Before any answer this run,
 // or while Core names no row in the Edge's era, it purges nothing. The log's
-// newest live row always stays (stationlog.Purge). Whenever it purges, the
-// readings history read more than Keep ago goes too, by age alone
-// (stationlog.PurgeHistory), as the snapshots it was copied from would have.
+// newest row always stays (stationlog.Purge).
 // PIN: TestLogShip_PurgeNeverGoesAboveTheAppliedRow
 // PIN: TestLogShip_PurgeKeepsAnOlderErasRowsCoreHasNotApplied
 func (s *Shipper) Purge(now time.Time) (int64, error) {
@@ -274,10 +267,10 @@ func (s *Shipper) Purge(now time.Time) (int64, error) {
 	st := s.st
 	s.mu.Unlock()
 	var upto stationlog.Ref
-	applied, inEra := appliedIn(&st.ans, st.era)
+	applied, inEra := AppliedIn(&st.ans, st.own.era)
 	switch {
 	case st.everNamed && st.walked && inEra && st.rekey == nil:
-		upto = stationlog.Ref{Era: st.era, ID: applied}
+		upto = stationlog.Ref{Era: st.own.era, ID: applied}
 		for _, o := range st.older {
 			if o.pins() {
 				upto = stationlog.Ref{Era: o.era, ID: o.applied}
@@ -290,14 +283,9 @@ func (s *Shipper) Purge(now time.Time) (int64, error) {
 		return 0, nil
 	}
 	n, last, err := stationlog.Purge(s.db, upto, now.Add(-Keep))
-	if err == nil {
-		var h int64
-		h, err = stationlog.PurgeHistory(s.db, now.Add(-Keep))
-		n += h
-	}
 	if n > 0 {
 		s.mu.Lock()
-		if last.Era == s.st.era {
+		if last.Era == s.st.own.era {
 			kept := s.st.starts[:0]
 			for _, x := range s.st.starts {
 				if x.ID > last.ID {

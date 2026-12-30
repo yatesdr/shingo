@@ -691,7 +691,7 @@ func (r *pinRig) apply(st step) {
 		r.down = true
 	case "link_tick":
 		// The heartbeat's tick while Core cannot be heard (Engine.ageFeeds):
-		// the first past FeedAsOfAfter writes the Core-not-heard row.
+		// the first past corecopy.FeedAsOfAfter writes the Core-not-heard row.
 		r.eng.ageFeeds()
 	case "outage_end":
 		r.down = false
@@ -711,12 +711,12 @@ func (r *pinRig) apply(st step) {
 // drained and stopped, upgraded, started). This tree's run up to here stood in
 // for the release before only to make the script's orders and the PLC's
 // counters: the engine stops, the file becomes the release before's database
-// (releaseBefore), the upgrade's migrations run on it (the history from its
-// snapshots, the cutover row with its bin scopes, its holds dropped, then the
-// old stream's tables dropped: v73), and a new engine starts on it (boot)
-// under a Core that holds none of the log and takes it from the next heartbeat
-// (onLog). From here every value is recorded (edge.golden) with what Core
-// receives (edge-out.json).
+// (releaseBefore), the upgrade's migrations run on it (the cutover row with
+// its bin scopes; its holds, the old stream's tables and its readings from
+// before the log gone), and a new engine starts on it (boot) under a Core that
+// holds none of the log and takes it from the next heartbeat (onLog). From
+// here every value is recorded (edge.golden) with what Core receives
+// (edge-out.json).
 func (r *pinRig) upgrade() {
 	t := r.t
 	r.eng.Stop()
@@ -728,8 +728,8 @@ func (r *pinRig) upgrade() {
 	var history int
 	testutil.MustNoErr(t, r.db.QueryRow(`SELECT COUNT(*) FROM station_log WHERE era = ?`,
 		protocol.LogEraReadingsHistory).Scan(&history), "the history")
-	if history == 0 || history != snapshots {
-		t.Fatalf("the upgrade copied %d snapshots of %d into the history", history, snapshots)
+	if snapshots == 0 || history != 0 {
+		t.Fatalf("the release before held %d snapshots (want some) and the upgrade left %d of them in the log (want none)", snapshots, history)
 	}
 	// A new engine's poll loop asks the pass clock for its own ticker.
 	r.poll.mu.Lock()
@@ -944,7 +944,7 @@ func (r *pinRig) count(ev readerspin.Event) {
 		UOPRemaining: *ev.Count}
 	r.asked, r.answer = nil, nil
 	r.countMu.Unlock()
-	testutil.MustNoErr(r.t, r.eng.RecordBinCount(r.nodes[ev.Node], *ev.Count, "operator"), "the count at "+ev.Node)
+	testutil.MustNoErr(r.t, r.eng.RecordBinCount(r.nodes[ev.Node], drawn(r.eng, r.nodes[ev.Node]), *ev.Count, "operator"), "the count at "+ev.Node)
 	r.countMu.Lock()
 	asked, answer := r.asked, r.answer
 	r.countMu.Unlock()
@@ -996,7 +996,7 @@ func (r *pinRig) pollOnce(p *pinProc, strokes int) {
 		testutil.MustNoErr(r.t, r.eng.EditProcessCounter(p.id, domain.ProcessCounterEdit{PLCName: r.s.PLC,
 			TagName: p.plc.structName + ".Prod_Counter_01", Enabled: true}), "the counter of "+p.spec.Name)
 		if p.plc.station != "" {
-			_, err := r.eng.CreateStationCounter(p.id, "load station", p.plc.station, "")
+			_, err := r.eng.CreateStationCounter(p.id, "load station", "", p.plc.station, "")
 			testutil.MustNoErr(r.t, err, "the station counter of "+p.spec.Name)
 		}
 	}
@@ -1139,9 +1139,9 @@ func (r *pinRig) heartbeat() {
 	if r.down {
 		return
 	}
-	pts, err := r.db.ListCountedReportingPoints()
-	testutil.MustNoErr(r.t, err, "the counted points")
-	cells := messaging.BuildCellCatalog(pts)
+	made, err := r.db.ListProductionCounters()
+	testutil.MustNoErr(r.t, err, "the production counters")
+	cells := messaging.BuildCellCatalog(made)
 	digest, err := protocol.CellCatalogDigest(cells)
 	testutil.MustNoErr(r.t, err, "the catalog's digest")
 	if digest != r.cells {
@@ -1172,15 +1172,15 @@ func (r *pinRig) heartbeat() {
 }
 
 // linkTickAfter is when, after the last ack, the heartbeat's tick first finds
-// Core not heard: its first 60 s tick past FeedAsOfAfter (150 s).
+// Core not heard: its first 60 s tick past corecopy.FeedAsOfAfter (150 s).
 const linkTickAfter = 3 * time.Minute
 
 // coreAck is Core's answer to a heartbeat as the Edge takes it (OnCoreAck),
 // from the upgrade on and while Core is reachable: its first after a start,
-// or after Core went unheard, writes the Core-heard row (feeds.go,
-// linkChangeLocked). It names the ask kinds the stub answers (bridgedKinds,
+// or after Core went unheard, writes the Core-heard row
+// (corelink.Link.Ack). It names the ask kinds the stub answers (bridgedKinds,
 // sorted), as Core's names the kinds it answers: the Edge sends an ask only
-// while the last ack named its kind (setAskKinds). The stub answers nothing
+// while the last ack named its kind (corelink.Link.Takes). The stub answers nothing
 // else: no feed, owned family, topic or name.
 func (r *pinRig) coreAck() {
 	if r.down || !r.onLog {
@@ -1343,7 +1343,7 @@ func timeOrNone(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// points is each reporting point's last count, the record's last counted
+// points is each production counter's last count, the record's last counted
 // time, and the point readings the log holds (the snapshots' rows and
 // strokes before the log, its history after): the repoint catch-up's reads.
 func (r *pinRig) points(cp string, p *pinProc) {
@@ -1355,7 +1355,7 @@ func (r *pinRig) points(cp string, p *pinProc) {
 		WHERE kind = 'reading' AND json_extract(body, '$.point') IS NOT NULL AND json_extract(body, '$.process') = ?`,
 		p.id).Scan(&n, &sum), "the point readings")
 	r.value(cp, "record/"+p.spec.Name+"/snapshots", fmt.Sprintf("rows=%d strokes=%d", n, sum))
-	rows, err := r.db.DB.Query(`SELECT tag_name, last_count FROM reporting_points WHERE plc_name = ? ORDER BY tag_name`, r.s.PLC)
+	rows, err := r.db.DB.Query(`SELECT tag_name, last_count FROM line_counters WHERE plc_name = ? AND point IS NOT NULL ORDER BY tag_name`, r.s.PLC)
 	testutil.MustNoErr(r.t, err, "points")
 	defer rows.Close()
 	for rows.Next() {
@@ -1375,8 +1375,8 @@ func (r *pinRig) impact(cp string, p *pinProc) {
 	for _, st := range p.spec.Styles {
 		imp, err := r.db.StyleDeleteImpact(p.styles[st.Name])
 		testutil.MustNoErr(r.t, err, "impact")
-		r.value(cp, "style-impact/"+st.Name, fmt.Sprintf("claims=%d points=%d snapshots=%d parts=%d changeovers_to=%d changeovers_from=%d",
-			imp.Claims, imp.ReportingPoints, imp.Snapshots, imp.PartsCounted, imp.ChangeoversTo, imp.ChangeoversFrom))
+		r.value(cp, "style-impact/"+st.Name, fmt.Sprintf("claims=%d snapshots=%d parts=%d changeovers_to=%d changeovers_from=%d",
+			imp.Claims, imp.Snapshots, imp.PartsCounted, imp.ChangeoversTo, imp.ChangeoversFrom))
 		r.value(cp, "style-impact/"+st.Name+"/hourly_counts", imp.HourlyCounts)
 	}
 }

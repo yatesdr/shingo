@@ -26,12 +26,14 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 
+	"shingocore/dispatch"
 	"shingocore/plantspec"
 	corebins "shingocore/store/bins"
 	coreorders "shingocore/store/orders"
 
 	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
+	edgeorders "shingoedge/orders"
 	edgestore "shingoedge/store"
 )
 
@@ -749,6 +751,585 @@ func TestScenario_TwoRobotLine_ThroughItsHome_PartChange(t *testing.T) {
 	}
 }
 
+// TestScenario_TwoRobotChangeover_ARedirectHomeBeatsTheRelease: at a two-robot
+// changeover, the supply has set B's bin down on staging and both legs stand at
+// their station waits. Core sends the supply home with its bin (the redirect,
+// standing in for the changeover act that will ask for it), and the operator's
+// RELEASE of the position reaches Core after it: the redirect wins. The station
+// is told once that its release did not happen, the position's task reads as
+// before the tap, the count the operator released with stands, and the robot
+// takes the bin home.
+// cost: one Core, Edge and databases driven through a changeover's start.
+func TestScenario_TwoRobotChangeover_ARedirectHomeBeatsTheRelease(t *testing.T) {
+	t.Parallel()
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true})
+	if spare := c.spareOnSpot(); spare != nil {
+		out, err := c.core.eng.DB().GetNodeByDotName(ksrOutStg)
+		mustNil(t, err, "outbound staging")
+		c.moveByHand(spare, out.ID, "clear the staging spot for B's bin")
+	}
+	c.settle()
+	before := c.lastID()
+	co, err := c.edge.Engine.StartProcessChangeover(c.processID, c.styleB, "ksr", "")
+	mustNil(t, err, "START")
+	c.tick()
+	defer func() { c.coreRoute("at the end", c.rows()...) }()
+	var supply, evac domain.Order
+	for _, o := range c.newRows(before) {
+		if o.OrderType == protocol.OrderTypeComplex && o.ProcessNodeID != nil && *o.ProcessNodeID == c.nodeID {
+			if o.DeliveryNode == ksrLine {
+				supply = o
+			} else {
+				evac = o
+			}
+		}
+	}
+	if supply.ID == 0 || evac.ID == 0 {
+		c.dump("START")
+		t.Fatalf("the changeover made no two-robot pair at the line")
+	}
+	c.eventually("the pair with the fleet", func() bool {
+		c.fleetStep()
+		return c.coreOf(supply).VendorOrderID != "" && c.coreOf(evac).VendorOrderID != ""
+	})
+	c.drive(c.coreOf(supply), "RUNNING")
+	if !c.blockDone(c.coreOf(supply), "KSR-MKT-B-1", "JackLoad") || !c.blockDone(c.coreOf(supply), ksrSpot, "JackUnload") {
+		t.Fatal("the supply holds no lift at B's market or set-down on the spot")
+	}
+	c.drive(c.coreOf(supply), "WAITING")
+	c.drive(c.coreOf(evac), "RUNNING", "WAITING")
+	c.eventually("both legs staged at the Edge", func() bool {
+		return c.edgeRow(supply.ID).Status == protocol.StatusStaged && c.edgeRow(evac.ID).Status == protocol.StatusStaged
+	})
+	task := func() string {
+		tk, err := c.edge.DB.GetChangeoverNodeTaskByNode(co.ID, c.nodeID)
+		mustNil(t, err, "the position's task")
+		return string(tk.State)
+	}
+	count := func() int {
+		rt, err := c.edge.DB.GetProcessNodeRuntime(c.nodeID)
+		mustNil(t, err, "the position's count")
+		return rt.RemainingUOPCached
+	}
+	taskBefore, countBefore := task(), count()
+	t.Logf("before the tap: task %s, count %d; supply %v", taskBefore, countBefore, c.coreStops(c.coreOf(supply)))
+
+	v, why := c.core.eng.Dispatcher().RedirectHome(c.coreOf(supply).ID,
+		dispatch.CancelCause{Code: protocol.TermOperatorCancelled, Actor: "ksr-operator"})
+	if v != dispatch.RedirectSent {
+		c.dump("redirect")
+		t.Fatalf("the redirect = %s (%s), want sent", v, why)
+	}
+	if _, err := c.edge.Engine.ReleaseChangeoverWaitForNode(c.processID, c.nodeID,
+		edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"}); err != nil {
+		c.dump("release")
+		t.Fatalf("the RELEASE at the line was refused at the Edge: %v", err)
+	}
+	c.settle()
+	c.tick()
+
+	row := c.edgeRow(supply.ID)
+	t.Logf("after: supply at the Edge %s intent %q chip %q; Core %s %v", row.Status, row.ReleaseIntent,
+		row.ReleaseHeld, c.coreOf(supply).Status, c.coreStops(c.coreOf(supply)))
+	if !dispatch.RedirectedHome(c.coreOf(supply)) {
+		t.Errorf("Core does not hold the supply as redirected home")
+	}
+	if row.ReleaseIntent != "" || !strings.Contains(row.ReleaseHeld, "home") {
+		t.Errorf("the station was not told its RELEASE of the supply did not happen: intent %q, chip %q",
+			row.ReleaseIntent, row.ReleaseHeld)
+	}
+	if got := task(); got != taskBefore {
+		t.Errorf("the position's task reads %s after the RELEASE lost, want %s as before the tap", got, taskBefore)
+	}
+	if got := count(); got != countBefore {
+		t.Errorf("the position's count reads %d after the RELEASE lost, want %d, the count released with", got, countBefore)
+	}
+	c.drive(c.coreOf(supply), "RUNNING", "FINISHED")
+	c.eventually("the supply ends at home", func() bool { return protocol.IsTerminal(c.coreOf(supply).Status) })
+	if at := c.binAt("KSR-B1"); at == ksrLine {
+		t.Errorf("B's bin went to the line, want it home")
+	}
+}
+
+// TestScenario_TwoRobotChangeover_CancelSendsTheWaitingRobotHome: at a
+// two-robot changeover the supply has set B's bin down on staging and both
+// legs stand at their station waits. The operator's CANCEL asks to confirm,
+// naming the supply as sent home with its bin; CONFIRM sends Core's act,
+// which sends the supply home with the bin. The supply is the changeover's own
+// and still stands at the spot, so the changeover reads cancelling, the line
+// still toward B, until the robot takes the bin home: then it is cancelled,
+// the line back on A, and nothing is carried.
+// cost: one Core, Edge and databases driven through a changeover's start.
+func TestScenario_TwoRobotChangeover_CancelSendsTheWaitingRobotHome(t *testing.T) {
+	t.Parallel()
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true})
+	if spare := c.spareOnSpot(); spare != nil {
+		out, err := c.core.eng.DB().GetNodeByDotName(ksrOutStg)
+		mustNil(t, err, "outbound staging")
+		c.moveByHand(spare, out.ID, "clear the staging spot for B's bin")
+	}
+	c.settle()
+	lineBefore := labels(c.binsAt(ksrLine))
+	before := c.lastID()
+	co, err := c.edge.Engine.StartProcessChangeover(c.processID, c.styleB, "ksr", "")
+	mustNil(t, err, "START")
+	c.tick()
+	defer func() { c.coreRoute("at the end", c.rows()...) }()
+	var supply, evac domain.Order
+	for _, o := range c.newRows(before) {
+		if o.OrderType == protocol.OrderTypeComplex && o.ProcessNodeID != nil && *o.ProcessNodeID == c.nodeID {
+			if o.DeliveryNode == ksrLine {
+				supply = o
+			} else {
+				evac = o
+			}
+		}
+	}
+	if supply.ID == 0 || evac.ID == 0 {
+		c.dump("START")
+		t.Fatalf("the changeover made no two-robot pair at the line")
+	}
+	c.eventually("the pair with the fleet", func() bool {
+		c.fleetStep()
+		return c.coreOf(supply).VendorOrderID != "" && c.coreOf(evac).VendorOrderID != ""
+	})
+	c.drive(c.coreOf(supply), "RUNNING")
+	if !c.blockDone(c.coreOf(supply), "KSR-MKT-B-1", "JackLoad") || !c.blockDone(c.coreOf(supply), ksrSpot, "JackUnload") {
+		t.Fatal("the supply holds no lift at B's market or set-down on the spot")
+	}
+	c.drive(c.coreOf(supply), "WAITING")
+	c.drive(c.coreOf(evac), "RUNNING", "WAITING")
+	c.eventually("both legs staged at the Edge", func() bool {
+		return c.edgeRow(supply.ID).Status == protocol.StatusStaged && c.edgeRow(evac.ID).Status == protocol.StatusStaged
+	})
+
+	var ask *edgeengine.ChangeoverConfirm
+	err = c.bus.Asking(func() error { return c.edge.Engine.CancelChangeover(c.processID, false) })
+	c.settle()
+	if !errors.As(err, &ask) {
+		c.dump("CANCEL")
+		t.Fatalf("CANCEL = %v, want Core's look asking to confirm", err)
+	}
+	if !slices.ContainsFunc(ask.Orders, func(o protocol.ChangeoverOrder) bool {
+		return o.OrderUUID == supply.UUID && o.SendsHome()
+	}) || !strings.Contains(ask.Sentence, "sent home with") {
+		t.Errorf("the confirm does not name the supply as sent home with its bin: %q %+v", ask.Sentence, ask.Orders)
+	}
+	if err := c.bus.Asking(func() error { return c.edge.Engine.CancelChangeover(c.processID, true) }); !errors.Is(err,
+		edgeengine.ErrCancelAwaitsCore) {
+		t.Fatalf("CANCEL, confirmed = %v, want its pending notice: its supply still stands at the spot", err)
+	}
+	c.settle()
+	c.tick()
+
+	cancelling, err := c.edge.DB.GetProcessChangeoverByID(co.ID)
+	mustNil(t, err, "the changeover")
+	t.Logf("after CANCEL: changeover %s; supply at Core %s %v", cancelling.State, c.coreOf(supply).Status,
+		c.coreStops(c.coreOf(supply)))
+	if cancelling.State != domain.ChangeoverCancelling {
+		t.Errorf("the changeover reads %s with its supply sent home still at the spot, want cancelling",
+			cancelling.State)
+	}
+	if !dispatch.RedirectedHome(c.coreOf(supply)) {
+		t.Errorf("Core does not hold the supply as redirected home")
+	}
+	c.drive(c.coreOf(supply), "RUNNING", "FINISHED")
+	c.eventually("the supply ends at home", func() bool { return protocol.IsTerminal(c.coreOf(supply).Status) })
+	c.settle()
+	c.tick()
+
+	ended, err := c.edge.DB.GetProcessChangeoverByID(co.ID)
+	mustNil(t, err, "the changeover")
+	proc, err := c.edge.DB.GetProcess(c.processID)
+	mustNil(t, err, "the process")
+	if ended.State != domain.ChangeoverCancelled {
+		t.Errorf("the changeover reads %s after its supply went home, want cancelled", ended.State)
+	}
+	if proc.ActiveStyleID == nil || *proc.ActiveStyleID != c.styleA || proc.TargetStyleID != nil {
+		t.Errorf("the process runs %v toward %v after the cancel, want A (%d) and no target", proc.ActiveStyleID,
+			proc.TargetStyleID, c.styleA)
+	}
+	if at := c.binAt("KSR-B1"); at == ksrLine || at == ksrSpot {
+		t.Errorf("B's bin is at %s after the supply went home, want it home", at)
+	}
+	if got := labels(c.binsAt(ksrLine)); !slices.Equal(got, lineBefore) {
+		t.Errorf("the line holds %v after the cancel, want %v as before the changeover", got, lineBefore)
+	}
+	c.assertNothingCarried("after the supply went home")
+}
+
+// TestScenario_ForcedCutover_SendsHomeARobotBringingTheOldPart: a two-robot
+// changeover from A to B is open, its own legs not yet moving, when a robot of
+// no changeover (an order made after START, standing in for any order bringing
+// A that the changeover did not make) has set A's bin down on staging and waits
+// there to bring it to the line. The admin's Mark as running to B forces the
+// cutover past the line's open task; Core's act, asked before the flip, sends
+// that robot home with A's bin: nothing of A's is left at the line or on
+// staging, and nothing is carried.
+// cost: one Core, Edge and databases through a changeover's start and a forced
+// cutover.
+func TestScenario_ForcedCutover_SendsHomeARobotBringingTheOldPart(t *testing.T) {
+	t.Parallel()
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true,
+		bareSpot: true})
+	c.settle()
+	lineBefore := labels(c.binsAt(ksrLine))
+	co, err := c.edge.Engine.StartProcessChangeover(c.processID, c.styleB, "ksr", "")
+	mustNil(t, err, "START")
+	c.tick()
+	defer func() { c.coreRoute("at the end", c.rows()...) }()
+
+	slot := ksrMktA + "-1"
+	steps := []protocol.ComplexOrderStep{
+		{Action: protocol.ActionPickup, Node: slot}, {Action: protocol.ActionDropoff, Node: ksrOutStg},
+		{Action: protocol.ActionWait, Node: ksrOutStg, WaitKind: protocol.WaitKindStation},
+		{Action: protocol.ActionPickup, Node: ksrOutStg}, {Action: protocol.ActionDropoff, Node: ksrLine},
+	}
+	made, err := c.edge.Engine.OrderManager().CreateComplexOrderPaired(&c.nodeID, 1, ksrLine, ksrLine, steps, false,
+		ksrPartA, "", edgeorders.NewOrderUUID(), edgeorders.NoDemand())
+	mustNil(t, err, "the order bringing A")
+	c.settle()
+	old := *c.edgeRow(made.ID)
+	c.eventually("the order bringing A with the fleet", func() bool {
+		c.fleetStep()
+		return c.coreOf(old).VendorOrderID != ""
+	})
+	c.drive(c.coreOf(old), "RUNNING")
+	if !c.blockDone(c.coreOf(old), slot, "JackLoad") || !c.blockDone(c.coreOf(old), ksrOutStg, "JackUnload") {
+		c.dump("the order bringing A")
+		t.Fatal("the order bringing A holds no lift at A's market or set-down on staging")
+	}
+	c.drive(c.coreOf(old), "WAITING")
+	c.eventually("the order bringing A staged at the Edge", func() bool {
+		return c.edgeRow(old.ID).Status == protocol.StatusStaged
+	})
+	carried := c.binAt("KSR-A1")
+	t.Logf("before the cutover: A's bin at %s; the order bringing it %v", carried, c.coreStops(c.coreOf(old)))
+
+	mustNil(t, c.edge.Engine.SetProcessActiveStyle(c.processID, &c.styleB), "Mark as running B (the forced cutover)")
+	c.settle()
+	c.tick()
+
+	ended, err := c.edge.DB.GetProcessChangeoverByID(co.ID)
+	mustNil(t, err, "the changeover")
+	proc, err := c.edge.DB.GetProcess(c.processID)
+	mustNil(t, err, "the process")
+	t.Logf("after the cutover: changeover %s; process on %v; the order bringing A at Core %s %v", ended.State,
+		proc.ActiveStyleID, c.coreOf(old).Status, c.coreStops(c.coreOf(old)))
+	if ended.State != domain.ChangeoverCompleted || proc.ActiveStyleID == nil || *proc.ActiveStyleID != c.styleB {
+		t.Fatalf("the forced cutover left the changeover %s and the process on %v, want completed on B (%d)",
+			ended.State, proc.ActiveStyleID, c.styleB)
+	}
+	if !dispatch.RedirectedHome(c.coreOf(old)) {
+		t.Errorf("Core does not hold the order bringing A as sent home")
+	}
+	c.drive(c.coreOf(old), "RUNNING", "FINISHED")
+	c.eventually("the order bringing A ends at home", func() bool { return protocol.IsTerminal(c.coreOf(old).Status) })
+	c.settle()
+	c.tick()
+	if at := c.binAt("KSR-A1"); at == ksrLine || at == ksrOutStg {
+		t.Errorf("A's bin is at %s after the robot went home, want it home", at)
+	}
+	if got := labels(c.binsAt(ksrLine)); !slices.Equal(got, lineBefore) {
+		t.Errorf("the line holds %v after the robot went home, want %v as before", got, lineBefore)
+	}
+	c.assertNothingCarried("after the robot went home")
+}
+
+// TestScenario_TwoRobotSwap_AReleaseBehindTheConfirmedStartIsRefused: at a
+// two-robot swap, through the station's doors, the supply has set its bin
+// down on staging and both legs stand at their station waits.
+// START asks to confirm, naming the supply as sent home with its bin; CONFIRM
+// sends Core's act, and the operator's RELEASE of the position, tapped before
+// Core answers the act, is refused at the station having written nothing: the
+// changeover overrides it. Core sends the robot home with its bin, the station
+// offers no RELEASE for the leg and reads it going home, and once nothing is
+// coming the position is planned for the new style. Nothing is left carried.
+// cost: one Core and Edge through a swap and START, its AskWait included.
+func TestScenario_TwoRobotSwap_AReleaseBehindTheConfirmedStartIsRefused(t *testing.T) {
+	t.Parallel()
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true})
+	lineBefore, before, supply, evac := c.swapStaged()
+
+	var ask *edgeengine.ChangeoverConfirm
+	err := c.bus.Asking(func() error {
+		_, err := c.edge.Engine.StartChangeover(c.processID, c.styleB, "ksr-operator", "", false)
+		return err
+	})
+	c.settle()
+	if !errors.As(err, &ask) {
+		c.dump("START")
+		t.Fatalf("START = %v, want Core's look asking to confirm", err)
+	}
+	t.Logf("the confirm: %q %+v", ask.Sentence, ask.Orders)
+	asked := slices.ContainsFunc(ask.Orders, func(o protocol.ChangeoverOrder) bool {
+		return o.OrderUUID == supply.UUID && o.SendsHome()
+	})
+	if !asked || !strings.Contains(ask.Sentence, "sent home with") {
+		t.Errorf("the confirm does not name the supply as sent home with its bin: %q %+v", ask.Sentence, ask.Orders)
+	}
+
+	co, err := c.edge.Engine.StartChangeover(c.processID, c.styleB, "ksr-operator", "", true)
+	mustNil(t, err, "START, confirmed")
+	if c.edgeRow(supply.ID).SentHome {
+		t.Fatal("fixture: Core answered the act before the RELEASE was tapped")
+	}
+	task := func() string {
+		tk, err := c.edge.DB.GetChangeoverNodeTaskByNode(co.ID, c.nodeID)
+		mustNil(t, err, "the position's task")
+		return string(tk.State)
+	}
+	relErr := c.edge.Engine.ReleaseStagedOrders(c.nodeID, edgeengine.ReleaseDisposition{CalledBy: "ksr-operator"})
+	t.Logf("after CONFIRM: the RELEASE at the Edge: %v", relErr)
+	if relErr == nil || !strings.Contains(relErr.Error(), "the changeover waits on Core to clear the robots already in process there") {
+		t.Errorf("the RELEASE behind the confirmed START = %v, want refused at the station while the old robots are there", relErr)
+	}
+	if got, intent := task(), c.edgeRow(supply.ID).ReleaseIntent; got != string(domain.NodeTaskWaiting) || intent != "" {
+		t.Errorf("the refused RELEASE wrote: task %s, supply's intent %q; want the task waiting and no intent", got, intent)
+	}
+	c.settle()
+	c.tick()
+
+	row := c.edgeRow(supply.ID)
+	t.Logf("after: supply at the Edge %s intent %q chip %q sent home %v; Core %s %v; task %s", row.Status,
+		row.ReleaseIntent, row.ReleaseHeld, row.SentHome, c.coreOf(supply).Status, c.coreStops(c.coreOf(supply)), task())
+	if !dispatch.RedirectedHome(c.coreOf(supply)) {
+		t.Errorf("Core does not hold the supply as redirected home")
+	}
+	if !row.SentHome || (row.Status == protocol.StatusStaged && !row.ReleaseSent) {
+		t.Errorf("the supply reads %s, sent home %v, release sent %v; want sent home, and released while staged: "+
+			"no RELEASE offered, Going home", row.Status, row.SentHome, row.ReleaseSent)
+	}
+	c.drive(c.coreOf(supply), "RUNNING", "FINISHED")
+	c.eventually("the supply ends at home", func() bool { return protocol.IsTerminal(c.coreOf(supply).Status) })
+	c.tick()
+	t.Logf("end: task %s; line %v (before %v); evac at the Edge %s, at Core %s", task(), labels(c.binsAt(ksrLine)),
+		lineBefore, c.edgeRow(evac.ID).Status, c.coreOf(evac).Status)
+	for _, o := range c.newRows(before) {
+		t.Logf("  order %d %s %s -> %s %s", o.ID, o.OrderType, o.SourceNode, o.DeliveryNode, o.Status)
+	}
+	if got := labels(c.binsAt(ksrLine)); !slices.Equal(got, lineBefore) {
+		t.Errorf("the line holds %v after the supply went home, want %v: its bin came to the line", got, lineBefore)
+	}
+	if got := task(); got == string(domain.NodeTaskWaiting) {
+		tk, err := c.edge.DB.GetChangeoverNodeTaskByNode(co.ID, c.nodeID)
+		mustNil(t, err, "the position's task")
+		t.Errorf("the position still waits on Core's act once nothing is coming to it, want it planned for B: %+v", tk)
+	}
+	c.assertNothingCarried("after the supply went home")
+}
+
+// swapStaged runs the line's REQUEST in a plain two-robot cell, its spare first
+// moved off the spot, until the supply has set A's bin down on the spot and
+// both legs stand at their station waits, staged at the Edge: a swap as START
+// finds it. It answers what the line held before the request, the last order
+// before it, and the two legs.
+func (c *ksrCell) swapStaged() (lineBefore []string, before int64, supply, evac domain.Order) {
+	c.t.Helper()
+	if spare := c.spareOnSpot(); spare != nil {
+		out, err := c.core.eng.DB().GetNodeByDotName(ksrOutStg)
+		mustNil(c.t, err, "outbound staging")
+		c.moveByHand(spare, out.ID, "clear the staging spot for the supply's bin")
+	}
+	c.settle()
+	lineBefore = labels(c.binsAt(ksrLine))
+	before = c.lastID()
+	c.operatorRequest()
+	c.tick()
+	supply, evac = c.pairLegs("the request", before)
+	c.t.Cleanup(func() { c.coreRoute("at the end", c.rows()...) })
+	c.eventually("the pair with the fleet", func() bool {
+		c.fleetStep()
+		return c.coreOf(supply).VendorOrderID != "" && c.coreOf(evac).VendorOrderID != ""
+	})
+	c.drive(c.coreOf(supply), "RUNNING")
+	if !c.blockDone(c.coreOf(supply), "KSR-MKT-A-1", "JackLoad") || !c.blockDone(c.coreOf(supply), ksrSpot, "JackUnload") {
+		c.t.Fatalf("the supply holds no lift at A's market or set-down on the spot: %v", c.coreStops(c.coreOf(supply)))
+	}
+	c.drive(c.coreOf(supply), "WAITING")
+	c.drive(c.coreOf(evac), "RUNNING", "WAITING")
+	c.eventually("both legs staged at the Edge", func() bool {
+		return c.edgeRow(supply.ID).Status == protocol.StatusStaged && c.edgeRow(evac.ID).Status == protocol.StatusStaged
+	})
+	return lineBefore, before, supply, evac
+}
+
+// TestScenario_TwoRobotSwap_ASentHomeLegsLaterEndHoldsNoKeeper: START,
+// confirmed at a two-robot swap whose supply waits on the spot with A's bin,
+// has Core send the supply home with it (the act's redirect). The leg then
+// ends short of home: a person cancels it on Core, or the fleet fails it.
+// Either way no keeper is held at the line: the leg stopped serving the
+// position when Core sent it home (its departed stamp), so its end stops
+// nothing the line runs.
+// cost: one Core and Edge per case through a swap, START and the leg's end.
+func TestScenario_TwoRobotSwap_ASentHomeLegsLaterEndHoldsNoKeeper(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		end  func(c *ksrCell, o *coreorders.Order)
+	}{
+		{"a person cancels it on Core", func(c *ksrCell, o *coreorders.Order) {
+			c.core.eng.Dispatcher().Lifecycle().CancelOrder(o, o.StationUID, "cancelled on Core's orders page",
+				dispatch.CancelCause{Code: protocol.TermOperatorCancelled, Actor: "ksr-operator"})
+		}},
+		{"its robot faults past its grace", func(c *ksrCell, o *coreorders.Order) {
+			c.drive(o, "RUNNING", "FAILED")
+			now := func() *coreorders.Order {
+				got, err := c.core.eng.DB().GetOrderByUUID(o.EdgeUUID)
+				mustNil(c.t, err, "Core's supply")
+				return got
+			}
+			c.eventually("the supply faulted at Core", func() bool { return now().Status == protocol.StatusFaulted })
+			mustNil(c.t, c.core.eng.Dispatcher().Lifecycle().Fail(now(), o.Requester(),
+				string(protocol.TermGraceTimeout), "the robot's fault outlasted its grace"), "Core fails the supply")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true})
+			_, _, supply, _ := c.swapStaged()
+			held := func(when string) []string {
+				rows, err := c.edge.DB.DB.Query(`SELECT keeper, held, held_by, held_why FROM keeper_states
+					WHERE process_node_id = ? AND held <> ''`, c.nodeID)
+				mustNil(t, err, "read the position's keeper rows "+when)
+				defer rows.Close()
+				var out []string
+				for rows.Next() {
+					var keeper, kind, by, why string
+					mustNil(t, rows.Scan(&keeper, &kind, &by, &why), "scan a keeper row")
+					out = append(out, keeper+" "+kind+" by "+by+": "+why)
+				}
+				mustNil(t, rows.Err(), "keeper rows "+when)
+				return out
+			}
+			start := func(confirmed bool) error {
+				return c.bus.Asking(func() error {
+					_, err := c.edge.Engine.StartChangeover(c.processID, c.styleB, "ksr-operator", "", confirmed)
+					return err
+				})
+			}
+			var ask *edgeengine.ChangeoverConfirm
+			if err := start(false); !errors.As(err, &ask) {
+				c.dump("START")
+				t.Fatalf("START = %v, want Core's look asking to confirm", err)
+			}
+			mustNil(t, start(true), "START, confirmed")
+			c.settle()
+			c.tick()
+			row := c.edgeRow(supply.ID)
+			t.Logf("sent home: supply at the Edge %s, sent home %v, departed %v; Core %s %v", row.Status, row.SentHome,
+				row.Departed, c.coreOf(supply).Status, c.coreStops(c.coreOf(supply)))
+			if !dispatch.RedirectedHome(c.coreOf(supply)) {
+				t.Fatal("Core does not hold the supply as sent home: the case would end a leg still serving the line")
+			}
+			if got := held("before the leg's end"); len(got) != 0 {
+				t.Fatalf("the position holds %v before the sent-home leg ends, want nothing: the case reads no change", got)
+			}
+
+			tc.end(c, c.coreOf(supply))
+			c.settle()
+			c.eventually("the supply's end at the Edge", func() bool {
+				s := c.edgeRow(supply.ID).Status
+				return s == protocol.StatusCancelled || s == protocol.StatusFailed
+			})
+			c.tick()
+			t.Logf("ended: supply at the Edge %s; Core %s", c.edgeRow(supply.ID).Status, c.coreOf(supply).Status)
+			if got := held("after the leg's end"); len(got) != 0 {
+				t.Errorf("the sent-home leg's end held %v at the line, want nothing: it no longer served the position", got)
+			}
+		})
+	}
+}
+
+// TestScenario_TwoRobotSwap_StartReadsEachRobot: START at a two-robot swap
+// reads the supply's robot as Core does (dispatch's changeoverVerdict): not
+// yet lifted, it is cancelled with no confirm; carrying its bin in, or
+// faulted, it is named in the confirm (a faulted robot called out) and CONFIRM
+// cancels it for the recovery. Each ends with the supply ended at Core and the
+// line holding only its own cart. Waiting with its bin set down is
+// TestScenario_TwoRobotSwap_AReleaseBehindTheConfirmedStartIsRefused.
+// cost: one Core and Edge per case through a swap and START.
+func TestScenario_TwoRobotSwap_StartReadsEachRobot(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		drive   []string // the supply's fleet states before START
+		lifts   bool     // the fleet reports its lift at A's market done
+		verdict string
+		confirm []string // in the confirm; none for no confirm
+	}{
+		{"not yet lifted", nil, false, protocol.ChangeoverCancel, nil},
+		{"carrying its bin in", []string{"RUNNING"}, true, protocol.ChangeoverRecover,
+			[]string{"1 robot in process.", "It will be sent home with its bin."}},
+		{"faulted", []string{"RUNNING", "FAILED"}, false, protocol.ChangeoverFaulted,
+			[]string{"has faulted", "Get the team lead."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, plain: true})
+			if spare := c.spareOnSpot(); spare != nil {
+				out, err := c.core.eng.DB().GetNodeByDotName(ksrOutStg)
+				mustNil(t, err, "outbound staging")
+				c.moveByHand(spare, out.ID, "clear the staging spot for the supply's bin")
+			}
+			c.settle()
+			lineBefore := labels(c.binsAt(ksrLine))
+			before := c.lastID()
+			c.operatorRequest()
+			c.tick()
+			supply, _ := c.pairLegs(tc.name, before)
+			defer func() { c.coreRoute("at the end", c.rows()...) }()
+			c.eventually("the pair with the fleet", func() bool {
+				c.fleetStep()
+				return c.coreOf(supply).VendorOrderID != ""
+			})
+			if len(tc.drive) > 0 {
+				c.drive(c.coreOf(supply), tc.drive...)
+			}
+			if tc.lifts && !c.blockDone(c.coreOf(supply), "KSR-MKT-A-1", "JackLoad") {
+				t.Fatal("the supply holds no lift at A's market")
+			}
+			t.Logf("before START: supply at Core %s", c.coreOf(supply).Status)
+			start := func(confirmed bool) error {
+				return c.bus.Asking(func() error {
+					_, err := c.edge.Engine.StartChangeover(c.processID, c.styleB, "ksr-operator", "", confirmed)
+					return err
+				})
+			}
+			err := start(false)
+			c.settle()
+			var ask *edgeengine.ChangeoverConfirm
+			switch {
+			case len(tc.confirm) == 0:
+				mustNil(t, err, "START with nothing to confirm")
+			case !errors.As(err, &ask):
+				c.dump("START")
+				t.Fatalf("START = %v, want Core's look asking to confirm", err)
+			default:
+				t.Logf("the confirm: %q %+v", ask.Sentence, ask.Orders)
+				for _, want := range tc.confirm {
+					if !strings.Contains(ask.Sentence, want) {
+						t.Errorf("the confirm %q does not say %q", ask.Sentence, want)
+					}
+				}
+				if !slices.ContainsFunc(ask.Orders, func(o protocol.ChangeoverOrder) bool {
+					return o.OrderUUID == supply.UUID && o.Verdict == tc.verdict
+				}) {
+					t.Errorf("the confirm's orders %+v do not read the supply as %s", ask.Orders, tc.verdict)
+				}
+				mustNil(t, start(true), "START, confirmed")
+			}
+			c.eventually("the supply ended at Core", func() bool { return protocol.IsTerminal(c.coreOf(supply).Status) })
+			if s := c.coreOf(supply).Status; s != protocol.StatusCancelled {
+				t.Errorf("the supply ended %s at Core, want cancelled", s)
+			}
+			if got := labels(c.binsAt(ksrLine)); !slices.Equal(got, lineBefore) {
+				t.Errorf("the line holds %v after START, want %v: the supply's bin reached it", got, lineBefore)
+			}
+		})
+	}
+}
+
 // partChangeWaits is the part change with no spot for the old cart: both legs
 // wait at Core on the loader, saying which spot frees them, and nothing is
 // lifted; then a person moves A's spare off its home on Core's bins page.
@@ -873,17 +1454,9 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 	// ask and the answer, as the two outbox drainers do on a plant.
 	asked := func(door func() error) error {
 		t.Helper()
-		done := make(chan error, 1)
-		go func() { done <- door() }()
-		for {
-			select {
-			case err := <-done:
-				c.settle()
-				return err
-			case <-time.After(10 * time.Millisecond):
-				c.bus.PumpAll()
-			}
-		}
+		err := c.bus.Asking(door)
+		c.settle()
+		return err
 	}
 
 	// ── the loader's screen, made by its own door, and the home's cart loaded at it ──
@@ -920,7 +1493,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 	c.bus.PushBins()
 	c.settle()
 	pack := int64(40)
-	mustNil(t, asked(func() error { return c.edge.Engine.LoadBin(home, ksrPartA, &pack, nil) }),
+	mustNil(t, asked(func() error { return c.edge.Engine.LoadBin(home, drawnAt(c.edge.Engine, home), ksrPartA, &pack, nil) }),
 		"the loader operator's LOAD of 40 on the home")
 
 	card := func() homeCard {
@@ -945,16 +1518,17 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 		t.Fatalf("the loader screen's view has no card for %s (node %d): %s", ksrHomeA, home, body)
 		return homeCard{}
 	}
-	// clearBin is the card's CLEAR BIN: the door it posts to, with the body it
-	// posts (operator-util.js postAction), and the door's answer: its status
-	// and the sentence the board toasts ("ok" for an accept).
-	clearBin := func() (int, string) {
+	// clearBin is the card's CLEAR BIN of the bin saw, the one the card drew: the
+	// door it posts to, with the body it posts (operator-util.js postAction), and
+	// the door's answer: its status and the sentence the board toasts ("ok" for an
+	// accept).
+	clearBin := func(saw edgeorders.SeenBin) (int, string) {
 		t.Helper()
 		var status int
 		var said string
 		mustNil(t, asked(func() error {
 			res, err := http.Post(fmt.Sprintf("%s/api/process-nodes/%d/clear-bin", r.page, home), "application/json",
-				strings.NewReader("{}"))
+				strings.NewReader(fmt.Sprintf(`{"bin_id":%d,"epoch":%d}`, saw.ID, saw.Epoch)))
 			if err != nil {
 				return err
 			}
@@ -1012,7 +1586,8 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 		t.Errorf("staged: the card reads %s; want it as it is: LOADED (40 UoP), no order, KSR-HOME-A-FULL stocked, "+
 			"CLEAR BIN offered", staged)
 	}
-	status, said := clearBin()
+	saw := drawnAt(c.edge.Engine, home)
+	status, said := clearBin(saw)
 	t.Logf("staged: CLEAR BIN answers %d %q", status, said)
 	want := "clear bin: Not cleared: a robot is staged at " + ksrHomeA + " to take KSR-HOME-A-FULL to " + ksrLine + "."
 	if status != http.StatusBadRequest || said != want {
@@ -1046,9 +1621,10 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 		t.Errorf("lifted: Core's home holds %v and the card reads %s; want nothing there, EMPTY, no CLEAR BIN", got,
 			lifted)
 	}
-	status, said = clearBin()
+	// The card's panel is still open on the bin that left.
+	status, said = clearBin(saw)
 	t.Logf("lifted: CLEAR BIN answers %d %q", status, said)
-	if want := "clear bin: no bin at node " + ksrHomeA; status != http.StatusBadRequest || said != want {
+	if want := "clear bin: Core has bin KSR-HOME-A-FULL on a robot. If it is here, move it on Core's page first."; status != http.StatusBadRequest || said != want {
 		t.Errorf("lifted: CLEAR BIN answers %d %q; want %d %q", status, said, http.StatusBadRequest, want)
 	}
 
@@ -1083,7 +1659,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_LoaderCardWhileStaged(t *testing.T
 		t.Errorf("swapped: Core's home holds %v and the card reads %s; want the old cart, held by nobody, "+
 			"LOADED (40 UoP), CLEAR BIN offered", got, swapped)
 	}
-	status, said = clearBin()
+	status, said = clearBin(drawnAt(c.edge.Engine, home))
 	t.Logf("swapped: CLEAR BIN answers %d %q; Core's home holds %v", status, said, cartsAt(ksrHomeA))
 	if got := cartsAt(ksrHomeA); status != http.StatusOK || said != "ok" ||
 		!slices.Equal(got, []string{`KSR-LINE-BIN "" 0 held by nobody`}) {

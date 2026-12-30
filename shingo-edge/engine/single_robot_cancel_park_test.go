@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"shingo/protocol"
@@ -10,15 +11,15 @@ import (
 	"shingoedge/orders"
 )
 
-// A CANCELLED SINGLE-ROBOT CHANGEOVER AND THE LINE'S BIN ON OUTBOUND STAGING.
+// A CANCELLED SINGLE-ROBOT CHANGEOVER AND THE BINS IT LEFT ON STAGING.
 //
 // The single-robot changeover leg lifts the line's bin, parks it on the
 // outgoing claim's outbound staging, collects the incoming bin, delivers it,
-// and only then takes the parked bin on to the outbound destination. Cancelled
-// in between, the leg is aborted and the parked bin stands on outbound staging,
-// which every later single-robot swap at the line drops on. The cancel finishes
-// that bin's trip: one plain move from outbound staging to where the leg was
-// taking it, carrying the bin's own payload, attributed to the line.
+// and only then takes the parked bin on to the outbound destination. Onto a
+// claim that keeps no spare it first parks the incoming bin on inbound staging
+// and collects it from there. Cancelled in between, the leg is aborted and a
+// parked bin stands on staging, set down short of its last drop. Core takes
+// such a bin home (its set-down return), so the cancel makes no move for it.
 
 // parkMoves is every live plain move off a node.
 func parkMoves(t *testing.T, fx *coFixture, from string) []domain.Order {
@@ -34,7 +35,18 @@ func parkMoves(t *testing.T, fx *coFixture, from string) []domain.Order {
 	return out
 }
 
-func TestSingleRobotCancel_FinishesTheParkedBinsTrip(t *testing.T) {
+// moveNames is each move as source->delivery, for a failure message.
+func moveNames(moves []domain.Order) []string {
+	out := make([]string, 0, len(moves))
+	for _, m := range moves {
+		out = append(out, m.SourceNode+"->"+m.DeliveryNode)
+	}
+	return out
+}
+
+// TestSingleRobotCancel_LeavesTheParkedBinToCore: the line's bin parked on
+// outbound staging gets no move from the cancel.
+func TestSingleRobotCancel_LeavesTheParkedBinToCore(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name       string
@@ -67,71 +79,18 @@ func TestSingleRobotCancel_FinishesTheParkedBinsTrip(t *testing.T) {
 
 			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
 
-			moves := parkMoves(t, fx, out)
-			if len(moves) != 1 {
-				t.Fatalf("moves off %s = %d, want 1: the parked bin's trip finished", out, len(moves))
-			}
-			m := moves[0]
-			if m.DeliveryNode != "KSCO-DEST" || m.PayloadCode != "PART-OLD" || !m.AutoConfirm {
-				t.Errorf("the move goes %s->%s carrying %q autoConfirm=%v, want ->KSCO-DEST carrying PART-OLD, auto-confirmed",
-					m.SourceNode, m.DeliveryNode, m.PayloadCode, m.AutoConfirm)
-			}
-			if m.ProcessNodeID == nil || *m.ProcessNodeID != fx.nodeIDs["L1"] {
-				t.Errorf("the move is attributed to %v, want the line L1 (%d)", m.ProcessNodeID, fx.nodeIDs["L1"])
-			}
-			rt, err := fx.db.GetProcessNodeRuntime(fx.nodeIDs["L1"])
-			testutil.MustNoErr(t, err, "runtime")
-			for _, slot := range []*int64{rt.ActiveOrderID, rt.StagedOrderID} {
-				if slot != nil && *slot == m.ID {
-					t.Errorf("the move %d sits in the line's runtime slots", m.ID)
-				}
+			if moves := parkMoves(t, fx, out); len(moves) != 0 {
+				t.Errorf("the cancel moved %v: the Edge makes no move for a bin a cancelled leg left on staging, "+
+					"Core takes it home", moveNames(moves))
 			}
 		})
 	}
 }
 
-// Nothing parked, nothing moved: the cancel came before the leg lifted the
-// line's bin, or after it took the bin off outbound staging again.
-func TestSingleRobotCancel_NothingParkedMovesNothing(t *testing.T) {
-	t.Parallel()
-	rows := map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"}}
-	fx := seedKeepStagedChangeover(t,
-		[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, false, false}},
-		[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, false, false}},
-		rows)
-	startKSChangeover(t, fx)
-	testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
-	if moves := parkMoves(t, fx, "KSCO-OUT-L1"); len(moves) != 0 {
-		t.Fatalf("moves off outbound staging = %+v, want none: nothing stands there", moves)
-	}
-}
-
-// A two-robot changeover parks nothing: its evac goes straight to the outbound
-// destination, and its supply's stop on inbound staging is the incoming bin's,
-// which a cancel must not carry on to the line.
-func TestTwoRobotCancel_MovesNothingOffStaging(t *testing.T) {
-	t.Parallel()
-	rows := map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"},
-		"SPOT": {Occupied: true, PayloadCode: "PART-NEW"}}
-	fx := seedKeepStagedChangeover(t,
-		[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, false, false}},
-		[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, false, false}},
-		rows)
-	startKSChangeover(t, fx)
-	testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
-	if moves := parkMoves(t, fx, "SPOT"); len(moves) != 0 {
-		t.Fatalf("moves off inbound staging = %+v, want none", moves)
-	}
-}
-
-// THE INCOMING BIN LEFT ON INBOUND STAGING. A single-robot changeover onto a
-// claim that keeps no spare is one order: it parks the incoming bin on inbound
-// staging first, and collects it from there itself after parking the line's
-// bin. Cancelled with the robot past the park and before the collect, the bin
-// stands on inbound staging, where every later swap at the line sets its own
-// incoming bin down. The cancel sends it back to the incoming claim's inbound
-// source, by the same plain move as the park, carrying its own payload.
-func TestSingleRobotCancel_SendsTheStagedBinBack(t *testing.T) {
+// TestSingleRobotCancel_LeavesTheStagedBinToCore: the incoming bin parked on
+// inbound staging, with the robot at the line's wait or past it, gets no move
+// from the cancel.
+func TestSingleRobotCancel_LeavesTheStagedBinToCore(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name   string
@@ -160,49 +119,24 @@ func TestSingleRobotCancel_SendsTheStagedBinBack(t *testing.T) {
 
 			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
 
-			moves := parkMoves(t, fx, "SPOT")
-			if len(moves) != 1 {
-				t.Fatalf("moves off inbound staging = %d, want 1: the staged bin sent back", len(moves))
-			}
-			m := moves[0]
-			if m.DeliveryNode != "SRC-NEW" || m.PayloadCode != incoming.PayloadCode || !m.AutoConfirm {
-				t.Errorf("the move goes %s->%s carrying %q autoConfirm=%v, want ->SRC-NEW carrying %q, auto-confirmed",
-					m.SourceNode, m.DeliveryNode, m.PayloadCode, m.AutoConfirm, incoming.PayloadCode)
-			}
-			if m.ProcessNodeID == nil || *m.ProcessNodeID != fx.nodeIDs["L1"] {
-				t.Errorf("the move is attributed to %v, want the line L1 (%d)", m.ProcessNodeID, fx.nodeIDs["L1"])
+			if moves := parkMoves(t, fx, "SPOT"); len(moves) != 0 {
+				t.Errorf("the cancel moved %v: the Edge makes no move for a bin a cancelled leg left on staging, "+
+					"Core takes it home", moveNames(moves))
 			}
 		})
 	}
 }
 
-// An order that never reached a robot parked nothing: a bin Core reports on
-// inbound staging then is not the changeover's, and the cancel leaves it.
-func TestSingleRobotCancel_StageNotYetFlownMovesNothing(t *testing.T) {
-	t.Parallel()
-	rows := map[string]protocol.NodeBinInfo{"L1": {Occupied: true, PayloadCode: "PART-OLD"},
-		"SPOT": {Occupied: true, PayloadCode: "PART-OTHER"}}
-	fx := seedKeepStagedChangeover(t,
-		[]coClaim{{"L1", "SPOT", "SRC-OLD", "PART-OLD", protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, false, false}},
-		[]coClaim{{"L1", "SPOT", "SRC-NEW", "PART-NEW", protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot, false, false}},
-		rows)
-	startKSChangeover(t, fx)
-	testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
-	if moves := parkMoves(t, fx, "SPOT"); len(moves) != 0 {
-		t.Fatalf("moves off inbound staging = %+v, want none", moves)
-	}
-}
-
 // THE CANCEL MEETING A DELIVERED LEG. A changeover leg is minted
 // auto-confirmed, so the Edge confirms it as Core's delivered lands; it reads
-// delivered longer only when Core's delivered facts land late or an Edge
-// restart drops them (orders coreDelivered), until Core's sweep confirms it. A
-// cancel in that window leaves the leg as it is: the abort refuses a delivered
-// order (orders.ErrDelivered), so the cancel sends nothing for it, and it
-// counts no park for a leg it did not abort (taskLeftOnStaging), so a bin on
-// outbound staging is not moved for it. The style stays the outgoing one, the
-// changeover ends cancelled, and the leg's later confirm changes nothing at the
-// line.
+// delivered longer only while order.delivered's facts have not landed
+// (orders.Manager.HandleDeliveredNotice), until Core's sweep confirms it. A
+// cancel then leaves the leg as it is (the abort refuses a delivered order,
+// orders.ErrDelivered) and moves no bin on outbound staging for it. The leg is
+// the changeover's own and works the cell until confirmed, so the cancel waits
+// for its confirm: then the changeover is cancelled, the style stays the
+// outgoing one, the line points at its claim before the cancel, and nothing new
+// is ordered.
 func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -234,7 +168,11 @@ func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
 			fx.holdRows(t, rows)
 			before := orderHistory(t, fx.db, leg)
 
-			testutil.MustNoErr(t, fx.eng.CancelProcessChangeover(fx.processID), "cancel")
+			rt, err := fx.db.GetProcessNodeRuntime(fx.nodeIDs["L1"])
+			testutil.MustNoErr(t, err, "read the line's runtime")
+			if err := fx.eng.CancelProcessChangeover(fx.processID); !errors.Is(err, ErrCancelAwaitsCore) {
+				t.Fatalf("cancel with its leg delivered = %v, want ErrCancelAwaitsCore", err)
+			}
 
 			// What it sends: nothing for the delivered leg.
 			msgs, err := fx.db.ListUnsentOutboxByType([]string{protocol.TypeOrderCancel})
@@ -257,27 +195,29 @@ func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
 			expectRows(t, "the leg's history", orderHistory(t, fx.db, leg), before)
 			co, err := fx.db.GetProcessChangeoverByID(coID)
 			testutil.MustNoErr(t, err, "read the changeover")
-			if co.State != domain.ChangeoverCancelled {
-				t.Errorf("the changeover reads %s, want cancelled", co.State)
+			if co.State != domain.ChangeoverCancelling {
+				t.Errorf("the changeover reads %s with its leg delivered, want cancelling", co.State)
 			}
 
-			// What it counts, and where the bin on outbound staging ends: no park
-			// for a leg the cancel did not abort, so nothing is moved for it.
+			// Where the bin on outbound staging ends: nothing is moved for it.
 			if moves := parkMoves(t, fx, out); len(moves) != 0 {
-				t.Errorf("moves off %s = %+v, want none: the delivered leg's park is not counted", out, moves)
+				t.Errorf("moves off %s = %+v, want none", out, moves)
 			}
 
 			// The leg's confirm, as its auto-confirm makes it once Core's
-			// delivered facts land: the line stays as the cancel left it.
+			// delivered facts land, finishes the cancel: its end reaches the
+			// engine as at the plant (withCascade).
+			withCascade(fx)
 			proc, err := fx.db.GetProcess(fx.processID)
 			testutil.MustNoErr(t, err, "read the process")
-			rt, err := fx.db.GetProcessNodeRuntime(fx.nodeIDs["L1"])
-			testutil.MustNoErr(t, err, "read the line's runtime")
 			live, err := fx.db.ListActiveOrders()
 			testutil.MustNoErr(t, err, "read the live orders")
 			testutil.MustNoErr(t, fx.eng.OrderManager().ConfirmDelivery(leg, 1), "the leg's confirm")
 			if o := orderRow(t, fx.db, leg); o.Status != protocol.StatusConfirmed {
 				t.Errorf("the leg reads %s after its confirm, want confirmed", o.Status)
+			}
+			if co, err := fx.db.GetProcessChangeoverByID(coID); err != nil || co.State != domain.ChangeoverCancelled {
+				t.Errorf("after the leg's confirm the changeover reads %+v (%v), want cancelled", co, err)
 			}
 			after, err := fx.db.GetProcess(fx.processID)
 			testutil.MustNoErr(t, err, "read the process")
@@ -288,7 +228,7 @@ func TestSingleRobotCancel_ADeliveredLeg(t *testing.T) {
 			rtAfter, err := fx.db.GetProcessNodeRuntime(fx.nodeIDs["L1"])
 			testutil.MustNoErr(t, err, "read the line's runtime")
 			if styleOf(rtAfter.ActiveClaimID) != styleOf(rt.ActiveClaimID) {
-				t.Errorf("after the leg's confirm the line points at claim %s, want %s as the cancel left it",
+				t.Errorf("after the leg's confirm the line points at claim %s, want %s as before the cancel",
 					styleOf(rtAfter.ActiveClaimID), styleOf(rt.ActiveClaimID))
 			}
 			liveAfter, err := fx.db.ListActiveOrders()

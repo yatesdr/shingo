@@ -91,13 +91,13 @@ func TestSingleRobotChangeover_SwapLegRebindsTheCarrierItsPartnerStaged(t *testi
 	})
 	eng.handleStoreBlockCompleted(BlockCompletedEvent{
 		OrderID: swap.ID, BlockID: "src25-b2", Location: outStage.Name, BinTask: "JackUnload",
-	})
+	}, false)
 	eng.handlePickupBlockCompleted(BlockCompletedEvent{
 		OrderID: swap.ID, BlockID: "src25-b3", Location: inStage.Name, BinTask: "JackLoad",
 	})
 	eng.handleStoreBlockCompleted(BlockCompletedEvent{
 		OrderID: swap.ID, BlockID: "src25-b4", Location: line.Name, BinTask: "JackUnload",
-	})
+	}, false)
 
 	got, err := db.GetBin(fresh.ID)
 	testutil.MustNoErr(t, err, "reload the new carrier")
@@ -165,7 +165,7 @@ func TestPressIndex3_R2RebindsTheCarrierItSetOnThePress(t *testing.T) {
 	})
 	eng.handleStoreBlockCompleted(BlockCompletedEvent{
 		OrderID: r2.ID, BlockID: "pi3-b3", Location: press.Name, BinTask: "JackUnload",
-	})
+	}, false)
 
 	testdb.RequireBinAtNode(t, db, onDeck.ID, press.ID)
 	ann := landingsAt(t, db, press.Name)

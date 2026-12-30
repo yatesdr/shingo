@@ -350,7 +350,7 @@ func TestTableTurnSetDown_SupplyWaitsForTheEvac(t *testing.T) {
 		voDrop("TS3-LINE", &vacateStamp{Node: "TS3-LINE", Bin: cart.ID, Partner: evac.ID, StampedAt: &stamped})})
 	r.backend.SetOrderVehicle(supply.VendorOrderID, ttVehicle)
 
-	pts := r.d.ReleasePoints("line-1", []string{supply.EdgeUUID})
+	pts := askPoints(t, r.d, "line-1", supply.EdgeUUID)
 	if len(pts) != 1 || len(pts[0].AwaitsLift) != 1 || pts[0].AwaitsLift[0].Node != "TS3-LINE" || pts[0].AwaitsLift[0].CoRelease {
 		t.Fatalf("release points %+v, want the supply to await the evac's lift at TS3-LINE, not co-released", pts)
 	}

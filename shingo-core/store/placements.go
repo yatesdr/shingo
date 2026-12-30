@@ -32,6 +32,11 @@ func LockMovesTx(tx *sql.Tx, intents ...MoveIntent) (*Moves, error) {
 	return helpers.LockMovesTx(tx, intents...)
 }
 
+// LockBinTx locks a bin's row and says where it stands (helpers.LockBinTx).
+func LockBinTx(tx *sql.Tx, binID int64) (node, generation int64, err error) {
+	return helpers.LockBinTx(tx, binID)
+}
+
 // WritePlacementTx writes a move's placement row (helpers.WritePlacementTx).
 func WritePlacementTx(tx *sql.Tx, m *Moves, p Placement) error {
 	return helpers.WritePlacementTx(tx, m, p)
@@ -57,6 +62,12 @@ func NodePlacedAt(q helpers.QueryRower, node int64) (NodePlaced, error) {
 // claim's (helpers.NodesPlacedSeq).
 func NodesPlacedSeq(q helpers.RowsQuerier, nodes []int64) (map[int64]int64, error) {
 	return helpers.NodesPlacedSeq(q, nodes)
+}
+
+// AnotherBroughtSince reports whether a robot has landed another bin at a node
+// since a placement stamp (helpers.AnotherBroughtSince).
+func (db *DB) AnotherBroughtSince(nodeID, binID, seq int64) (bool, error) {
+	return helpers.AnotherBroughtSince(db.DB, nodeID, binID, seq)
 }
 
 // PurgeOldPlacements is the placements' retention (helpers.PurgeOldPlacements).

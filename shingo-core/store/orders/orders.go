@@ -40,7 +40,11 @@ type History = domain.OrderHistory
 // the same statement over idx_order_bins_order: every reader of an order has
 // its carts for no further statement. It names the outer row as orders.id, so
 // a statement using SelectCols reads FROM orders unaliased (all of them do).
-const SelectCols = `id, edge_uuid, station_uid, requested_by, order_type, status, quantity, source_node, delivery_node, process_node, vendor_order_id, vendor_state, robot_id, priority, payload_desc, error_detail, created_at, updated_at, completed_at, parent_order_id, sequence, steps_json, payload_code, wait_index, queue_reason, queue_code, queue_cause, skip_auto_confirm, sibling_order_uuid, key_route, key_task, source_intent, coordinated, remaining_uop, remaining_uop_log_era, remaining_uop_log_id, origin_id, origin_class, open_for_children, recovers_order_id, named_bin_id, station_unaware, projects_to_station_uid, plan, want, steps_done, version, asked_vendor_order_id, block_actions, ` + CartsColSQL
+// source_node is where the order lifts from (SourceNodeSQL).
+var SelectCols = `id, edge_uuid, station_uid, requested_by, order_type, status, quantity, ` + SourceNodeSQL("orders") + `, delivery_node, process_node, vendor_order_id, vendor_state, robot_id, priority, payload_desc, error_detail, created_at, updated_at, completed_at, parent_order_id, sequence, steps_json, payload_code, wait_index, queue_reason, queue_code, queue_cause, skip_auto_confirm, sibling_order_uuid, key_route, key_task, source_intent, coordinated, remaining_uop, remaining_uop_log_era, remaining_uop_log_id, origin_id, origin_class, open_for_children, recovers_order_id, named_bin_id, station_unaware, projects_to_station_uid, plan, want, steps_done, version, asked_vendor_order_id, block_actions, ` + CartsColSQL
+
+// SourceNodeSQL is where the order lifts from (helpers.SourceNodeSQL).
+func SourceNodeSQL(alias string) string { return helpers.SourceNodeSQL(alias) }
 
 // CartsColSQL is the order's carts as one JSON text column: an array of
 // [bin_id, pick_step, drop_step], in plan order (a carried-over row, with no
@@ -876,13 +880,6 @@ func SetCompoundOpen(db *sql.DB, parentOrderID int64, open bool) error {
 	return nil
 }
 
-// UpdateSourceNode rewrites the source_node field.
-func UpdateSourceNode(db *sql.DB, id int64, sourceNode string) error {
-	_, err := db.Exec(`UPDATE orders SET source_node=$1, updated_at=$3 WHERE id=$2`,
-		sourceNode, id, clock.Now().UTC())
-	return err
-}
-
 // UpdateDeliveryNode rewrites the delivery_node field.
 func UpdateDeliveryNode(db *sql.DB, id int64, deliveryNode string) error {
 	_, err := db.Exec(`UPDATE orders SET delivery_node=$1, updated_at=$3 WHERE id=$2`,
@@ -906,30 +903,16 @@ func UpdateRemainingUOP(db *sql.DB, id int64, remainingUOP *int, logEra, logID i
 	return err
 }
 
-// UpdateStepsJSON rewrites the steps_json field, a stored plan. Its writers are
-// named by TestCensus_RepointIsTheOneStepNodeWriter.
-func UpdateStepsJSON(db *sql.DB, id int64, stepsJSON string) error {
-	_, err := db.Exec(`UPDATE orders SET steps_json=$1, updated_at=$3 WHERE id=$2`,
-		stepsJSON, id, clock.Now().UTC())
+// Complete marks an order as completed (timestamp only; status transitions
+// happen via UpdateStatusFromWithReason and TerminalizeOrder).
+func Complete(db helpers.Execer, id int64) error {
+	_, err := db.Exec(`UPDATE orders SET completed_at=$2, updated_at=$2 WHERE id=$1`, id, clock.Now().UTC())
 	return err
 }
 
-// Complete marks an order as completed (timestamp only; status transitions
-// happen via UpdateStatusFromWithReason and TerminalizeOrder).
-func Complete(db *sql.DB, id int64) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE orders SET completed_at=$2, updated_at=$2 WHERE id=$1`, id, clock.Now().UTC()); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// Get fetches an order by ID.
-func Get(db *sql.DB, id int64) (*Order, error) {
+// Get fetches an order by ID, on a connection of its own or on a caller's
+// transaction.
+func Get(db helpers.QueryRower, id int64) (*Order, error) {
 	row := db.QueryRow(fmt.Sprintf(`SELECT %s FROM orders WHERE id=$1`, SelectCols), id)
 	return ScanOrder(row)
 }
@@ -942,8 +925,8 @@ func GetByUUID(db *sql.DB, uuid string) (*Order, error) {
 
 // GetRecovering returns the order that recovers cancelledID -- the return
 // order whose recovers_order_id names it -- or (nil, nil) when there is none.
-// Newest first, so if a bin was ever returned twice for one cancel the page
-// shows the return that ran last. Served by the partial index v140 builds.
+// Newest first: an order that left several bins has a return for each, and
+// the page shows the one made last. Served by the partial index v140 builds.
 func GetRecovering(db *sql.DB, cancelledID int64) (*Order, error) {
 	row := db.QueryRow(fmt.Sprintf(
 		`SELECT %s FROM orders WHERE recovers_order_id=$1 ORDER BY id DESC LIMIT 1`, SelectCols), cancelledID)
@@ -997,7 +980,7 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 // searchColumns are what the orders board prints in a row: the id, the route's
 // three nodes, the requester (its station, or a Core actor), type, payload,
 // status, robot and the wait sentence.
-var searchColumns = []string{"CAST(id AS text)", "source_node", "process_node", "delivery_node",
+var searchColumns = []string{"CAST(id AS text)", SourceNodeSQL("orders"), "process_node", "delivery_node",
 	"station_uid", "requested_by", "order_type", "payload_code", "payload_desc", "status", "robot_id", "queue_reason"}
 
 // filterWhere builds the WHERE clause and its arguments for a Filter. ONE
@@ -1748,10 +1731,12 @@ func ListOpenPlannedOrderIDs(db *sql.DB) ([]int64, error) {
 }
 
 // ListActiveBySourceRef returns orders at rest before the fleet (PreDispatchSQL:
-// pending or queued, no ask open) whose source_node matches any of the provided
-// names. An order Core is asking the fleet for is out of it, as one the fleet
-// has is.
-// Used by reparent/delete guards to detect orders that would break.
+// pending or queued, no ask open) that lift from one of the names (SourceNodeSQL)
+// or asked for it as their source: a waiting order picks again from the source it
+// asked for if it loses its bin. An order Core is asking the fleet for is out of
+// it, as one the fleet has is. Used by reparent/delete guards to detect orders
+// that would break.
+// PIN: TestWaitingPick_ItKeepsTheSourceItAskedFor (engine)
 func ListActiveBySourceRef(db *sql.DB, names []string) ([]*Order, error) {
 	if len(names) == 0 {
 		return nil, nil
@@ -1762,8 +1747,8 @@ func ListActiveBySourceRef(db *sql.DB, names []string) ([]*Order, error) {
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = n
 	}
-	q := fmt.Sprintf(`SELECT %s FROM orders WHERE source_node IN (%s) AND %s ORDER BY created_at ASC`,
-		SelectCols, strings.Join(placeholders, ","), PreDispatchSQL(""))
+	q := fmt.Sprintf(`SELECT %s FROM orders WHERE (source_node IN (%[2]s) OR %[3]s IN (%[2]s)) AND %[4]s ORDER BY created_at ASC`,
+		SelectCols, strings.Join(placeholders, ","), SourceNodeSQL("orders"), PreDispatchSQL(""))
 	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -1796,14 +1781,13 @@ func UpdatePayloadCode(db *sql.DB, orderID int64, payloadCode string) error {
 	return err
 }
 
-// InFlightForDropoffSQL renders "this order is bringing a bin to its delivery
-// node", the dropoff-capacity gate's population: the order holds a claimed bin,
-// whatever its status, or it is a compound leg not yet sent that carries a cart
-// row (a dig leg's parent holds the lane, and the leg takes its claim at its
-// handover, store.ClaimCompoundLegBinTx). A reservation is a plan and does not
-// count: two orders parked on paper for one node are kept apart by the gate
-// re-running before every dispatch, not by this count. Its readers are the
-// gate's sites.
+// InFlightForDropoffSQL renders "this order is bringing a bin somewhere": the
+// order holds a claimed bin, whatever its status, or it is a compound leg not
+// yet sent that carries a cart row (a dig leg's parent holds the lane, and the
+// leg takes its claim at its handover, store.ClaimCompoundLegBinTx). A
+// reservation is a plan and does not count: two orders parked on paper for one
+// node are kept apart by the gate re-running before every dispatch, not by
+// this. Where it takes the bin is takingSpotSQL's, its one reader.
 // PIN: TestInFlightForDropoff_CountsHoldersNotStatuses
 // PIN: TestDropoffGate_TwoShoppersForOneExclusiveDropoffOneGoes
 // PIN: TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes
@@ -1815,13 +1799,57 @@ func InFlightForDropoffSQL() string {
 	             AND ` + AwaitingFleetSQL("orders") + `))`
 }
 
-// CountInFlightByDeliveryNode counts the orders delivering to a node that hold a
-// claimed bin — see InFlightForDropoffSQL.
+// takingSpotSQL is the FROM and WHERE of "the orders that take these nodes", $1
+// the nodes' names (text[]): the dropoff-capacity gate's population, a row per
+// order and node (at.node). The order has a bin (InFlightForDropoffSQL) and sets
+// one down there, or its robot will stand there with one until the station
+// releases it (at.holds, for one that only stands). It is the SQL twin of
+// domain.SpotUse, which has what each of the two reads. The delivery node counts
+// as long as the order holds a bin. A plan is read once however many nodes are
+// asked, and only a holder's; delivery_node or status is what the indexes serve.
+// PIN: TestTakingSpot_TheSQLAndTheGoAgree
+// PIN: TestASwapStagingAtTheSpotAndARefillOfIt_OnlyOneIsSent (engine)
+func takingSpotSQL() string {
+	live := `orders.status IN (` + protocol.NonTerminalStatusSQLList() + `)`
+	return `
+		  FROM orders CROSS JOIN LATERAL (
+		       SELECT spot.node, bool_and(spot.holds) FROM (
+		              SELECT orders.delivery_node AS node, false AS holds
+		               UNION ALL
+		              SELECT plan.node, plan.action = '` + protocol.ActionWait + `' FROM (
+		                     SELECT rest.step->>'node' AS node, rest.step->>'action' AS action, rest.pos,
+		                            COALESCE(rest.step->>'wait_kind', '') IN ('', '` + protocol.WaitKindStation + `') AS stations,
+		                            COUNT(*) FILTER (WHERE rest.step->>'action' = '` + protocol.ActionWait + `') OVER ahead AS waits,
+		                            MAX(rest.pos) FILTER (WHERE rest.step->>'action' = '` + protocol.ActionPickup + `') OVER ahead AS lifted,
+		                            MAX(rest.pos) FILTER (WHERE rest.step->>'action' = '` + protocol.ActionDropoff + `') OVER ahead AS set_down
+		                       FROM jsonb_array_elements(
+		                            CASE WHEN left(COALESCE(orders.steps_json, ''), 1) = '[' THEN orders.steps_json::jsonb ELSE '[]'::jsonb END
+		                            ) WITH ORDINALITY AS rest(step, pos)
+		                     WINDOW ahead AS (ORDER BY rest.pos ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+		                     ) plan
+		               WHERE ` + live + ` AND (
+		                     (plan.action = '` + protocol.ActionDropoff + `' AND plan.pos > orders.steps_done)
+		                  OR (plan.action = '` + protocol.ActionWait + `' AND plan.stations AND plan.waits >= orders.wait_index
+		                      AND plan.lifted > COALESCE(plan.set_down, 0)))
+		              ) spot GROUP BY spot.node
+		       ) AS at(node, holds)
+		  LEFT JOIN orders parent ON parent.id = orders.parent_order_id
+		 WHERE (orders.delivery_node = ANY($1::text[]) OR ` + live + `)
+		   AND ` + InFlightForDropoffSQL() + `
+		   AND at.node = ANY($1::text[])`
+}
+
+// settingDownSQL is takingSpotSQL's narrower question, "the orders that will set
+// a bin down on these nodes": without the robots that only stand there. Who waits
+// for a bin to land asks this one, since a robot's own bin never does.
+// PIN: TestListInFlightByDeliveryNodes_IsTheGatesSet
+func settingDownSQL() string {
+	return takingSpotSQL() + ` AND NOT at.holds`
+}
+
+// CountInFlightByDeliveryNode counts the orders that take a node (takingSpotSQL).
 func CountInFlightByDeliveryNode(db *sql.DB, deliveryNode string) (int, error) {
-	var count int
-	err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM orders WHERE delivery_node = $1 AND %s`,
-		InFlightForDropoffSQL()), deliveryNode).Scan(&count)
-	return count, err
+	return CountInFlightByDeliveryNodeExcluding(db, deliveryNode, 0)
 }
 
 // CountInFlightByDeliveryNodeExcluding is the same count but excludes
@@ -1831,48 +1859,47 @@ func CountInFlightByDeliveryNode(db *sql.DB, deliveryNode string) (int, error) {
 // exclusion).
 func CountInFlightByDeliveryNodeExcluding(db *sql.DB, deliveryNode string, excludeID int64) (int, error) {
 	var count int
-	err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM orders WHERE delivery_node = $1 AND %s AND id != $2`,
-		InFlightForDropoffSQL()), deliveryNode, excludeID).Scan(&count)
+	err := db.QueryRow(`SELECT COUNT(*)`+takingSpotSQL()+` AND orders.id != $2`,
+		[]string{deliveryNode}, excludeID).Scan(&count)
 	return count, err
 }
 
-// DropoffInbound is one order the dropoff gate counts as on its way to a node:
-// the order (its id), the UUID of the order its station made, and the delivery
-// node as the order names it. EdgeUUID is the station's order, not the claim's
-// holder: the order a notice about it names (helpers.SpeaksAsUUIDSQL,
-// domain.Order.SpeaksAsParent), a dig leg's parent's, since a leg's UUID is one
-// Core minted (dispatch legNeed) and no Edge has a row for it; every other
-// order's own, a home clear's leg included. The Edge counts a keep-staged
-// refill as coming while the spot's bins row lists it inbound (shingo-edge
-// engine spotComing).
+// DropoffInbound is one order counted as on its way to a node
+// (settingDownSQL): the node as it was asked, the order's id, the UUID of the
+// order its station made, and its delivery node as it names it, a later one
+// when it sets a bin down at Node on its way there; Holds, that it sets none down
+// at Node and its robot stands there with one. EdgeUUID is the station's
+// order, not the claim's holder: the order a notice about it names
+// (helpers.SpeaksAsUUIDSQL, domain.Order.SpeaksAsParent), a dig leg's
+// parent's, since a leg's UUID is one Core minted (dispatch legNeed) and no
+// Edge has a row for it; every other order's own, a home clear's leg included.
 // PIN: TestListInFlightByDeliveryNodes_ADigLegIsNamedByItsStationsOrder
 type DropoffInbound struct {
+	Node         string
 	OrderID      int64
 	EdgeUUID     string
 	DeliveryNode string
+	Holds        bool
 }
 
-// ListInFlightByDeliveryNodes is the set CountInFlightByDeliveryNodeExcluding
-// counts (excludeID 0), as rows, for many delivery names in one statement:
-// the same WHERE (delivery_node named, InFlightForDropoffSQL), in order id
-// order.
+// ListInFlightByDeliveryNodes lists the orders that will set a bin down on any of
+// many nodes, in one statement (settingDownSQL), in order id order. An order that
+// sets a bin down on two of them has a row for each. It is what
+// CountInFlightByDeliveryNodeExcluding counts, less the robots that only stand
+// there.
 // PIN: TestListInFlightByDeliveryNodes_IsTheGatesSet
 func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string) ([]DropoffInbound, error) {
-	if len(deliveryNodes) == 0 {
+	return listInbound(db, settingDownSQL(), deliveryNodes)
+}
+
+// listInbound is population's orders (takingSpotSQL, settingDownSQL) at nodes.
+func listInbound(db helpers.RowsQuerier, population string, nodes []string) ([]DropoffInbound, error) {
+	if len(nodes) == 0 {
 		return nil, nil
 	}
-	placeholders := make([]string, len(deliveryNodes))
-	args := make([]any, len(deliveryNodes))
-	for i, n := range deliveryNodes {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
-		args[i] = n
-	}
-	rows, err := db.Query(fmt.Sprintf(`SELECT orders.id, `+helpers.SpeaksAsUUIDSQL("orders", "parent")+`,
-		       orders.delivery_node
-		  FROM orders
-		  LEFT JOIN orders parent ON parent.id = orders.parent_order_id
-		 WHERE orders.delivery_node IN (%s) AND %s
-		 ORDER BY orders.id`, strings.Join(placeholders, ","), InFlightForDropoffSQL()), args...)
+	rows, err := db.Query(`SELECT at.node, orders.id, `+helpers.SpeaksAsUUIDSQL("orders", "parent")+`,
+		       orders.delivery_node, at.holds`+population+`
+		 ORDER BY orders.id, at.node`, nodes)
 	if err != nil {
 		return nil, err
 	}
@@ -1880,12 +1907,27 @@ func ListInFlightByDeliveryNodes(db helpers.RowsQuerier, deliveryNodes []string)
 	var out []DropoffInbound
 	for rows.Next() {
 		var in DropoffInbound
-		if err := rows.Scan(&in.OrderID, &in.EdgeUUID, &in.DeliveryNode); err != nil {
+		if err := rows.Scan(&in.Node, &in.OrderID, &in.EdgeUUID, &in.DeliveryNode, &in.Holds); err != nil {
 			return nil, err
 		}
 		out = append(out, in)
 	}
 	return out, rows.Err()
+}
+
+// ListSettingDownAt is ListInFlightByDeliveryNodes for one node: whether a bin is
+// about to land there (dispatch's binComing).
+// PIN: TestHold_AnotherOrdersFetchThatNamesTheSpotGoesToTheMarket (engine)
+func ListSettingDownAt(db helpers.RowsQuerier, node string) ([]DropoffInbound, error) {
+	return ListInFlightByDeliveryNodes(db, []string{node})
+}
+
+// ListTakingSpot is the orders CountInFlightByDeliveryNode counts, as rows: the
+// ones a person's doors name when they refuse the node (service.BinService's
+// refuseOccupied).
+// PIN: TestRefuseOccupied_AnOrderStillToSetABinDownThereIsRefusedAtEveryDoor (service)
+func ListTakingSpot(db helpers.RowsQuerier, node string) ([]DropoffInbound, error) {
+	return listInbound(db, takingSpotSQL(), []string{node})
 }
 
 // CountLiveByOrigin returns a demand episode's own live order count, a bare
@@ -2154,6 +2196,66 @@ func ReadPartAtLoader(db helpers.RowsQuerier, windows, targets []string, payload
 	return out, rows.Err()
 }
 
+// ActOrderUUID is the uuid of the nth order made for a person's act (a request
+// for carriers), under prefix, so that the act tried again finds what it made.
+func ActOrderUUID(prefix, act string, n int) string {
+	return fmt.Sprintf("%sact-%s-%d", prefix, act, n)
+}
+
+// MadeForAct is the orders made for act so far, of the most it asks for, in the
+// order they were made. One statement.
+func MadeForAct(db *sql.DB, prefix, act string, most int) ([]*Order, error) {
+	uuids := make([]string, most)
+	for i := range uuids {
+		uuids[i] = ActOrderUUID(prefix, act, i+1)
+	}
+	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders WHERE edge_uuid = ANY($1::text[]) ORDER BY id`, SelectCols), uuids)
+	if err != nil {
+		return nil, fmt.Errorf("read the orders made for act %s: %w", act, err)
+	}
+	defer rows.Close()
+	return ScanOrders(rows)
+}
+
+// CarriersOrderedSince is the window of each pull (a retrieve or a
+// retrieve_empty; of payloadCode, "" for any) that came to be at windows for
+// station after the station saw them as seen: an order it did not know of, live,
+// or ended with its bin standing at a window where the station saw another or
+// none. The bin's last order is what brought it. One that came and has gone
+// again is not found, nor is another station's, which the asker is never told of,
+// nor one made for an act (ActOrderUUID): a person asked for that one beside
+// this, before it or after. One statement.
+func CarriersOrderedSince(db *sql.DB, windows []string, pull protocol.OrderType, payloadCode, station string, seen protocol.LoaderSeen) ([]string, error) {
+	at, bin := make([]string, 0, len(seen.Bins)), make([]int64, 0, len(seen.Bins))
+	for node, id := range seen.Bins {
+		at, bin = append(at, node), append(bin, id)
+	}
+	rows, err := db.Query(fmt.Sprintf(`SELECT delivery_node FROM orders
+		 WHERE delivery_node = ANY($1::text[]) AND order_type = $2 AND ($3 = '' OR payload_code = $3)
+		   AND CASE WHEN station_unaware THEN projects_to_station_uid ELSE station_uid END = $4
+		   AND edge_uuid <> ALL($5::text[]) AND edge_uuid NOT LIKE 'core-__-act-%%'
+		   AND (status NOT IN (%s) OR id IN (
+		        SELECT (SELECT max(ob.order_id) FROM order_bins ob WHERE ob.bin_id = b.id)
+		          FROM unnest($6::text[], $7::bigint[]) AS saw(node, bin)
+		          JOIN nodes n ON n.name = saw.node
+		          JOIN bins b ON b.node_id = n.id AND b.id <> saw.bin))
+		 ORDER BY delivery_node`, protocol.TerminalStatusSQLList()),
+		windows, pull, payloadCode, station, append([]string{}, seen.Orders...), at, bin)
+	if err != nil {
+		return nil, fmt.Errorf("read the carriers ordered since a request was pressed: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var node string
+		if err := rows.Scan(&node); err != nil {
+			return nil, fmt.Errorf("scan a carrier ordered since a request was pressed: %w", err)
+		}
+		out = append(out, node)
+	}
+	return out, rows.Err()
+}
+
 // UpdateRobotID rewrites just the robot_id field, on its own transaction. It
 // queues no tell: production writes go through store.DB.UpdateOrderRobotID.
 func UpdateRobotID(db *sql.DB, id int64, robotID string) error {
@@ -2194,6 +2296,28 @@ func ForgetHeldCart(db *sql.DB, orderID int64) error {
 		 WHERE o.id = $1 AND ob.order_id = o.id AND ob.bin_id IS DISTINCT FROM o.named_bin_id)
 		UPDATE orders SET updated_at=$2 WHERE id=$1`, orderID, clock.Now().UTC())
 	return err
+}
+
+// EndedWithARelaySince lists, oldest first, the cancelled and failed orders
+// whose end is at or after since, that are no order's return themselves, and
+// that carry a bin with a drop before its last, or one a person had set down for
+// them (helpers.LiftsOwnSQL): only such a bin can be set down short. updated_at
+// is no clock of the end (a vendor update moves it), but it is never before the
+// end, so it narrows the status index's rows and the terminal history row
+// decides.
+func EndedWithARelaySince(db *sql.DB, since time.Time) ([]*Order, error) {
+	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders
+		WHERE status IN ($2, $3) AND recovers_order_id IS NULL AND updated_at >= $1
+		  AND EXISTS (SELECT 1 FROM order_history h
+		               WHERE h.order_id = orders.id AND h.status = orders.status AND h.created_at >= $1)
+		  AND EXISTS (SELECT 1 FROM order_bins ob WHERE ob.order_id = orders.id AND ob.drop_step IS NOT NULL
+		               GROUP BY ob.bin_id HAVING count(*) > 1 OR `+helpers.LiftsOwnSQL("orders", "min(ob.pick_step)")+`)
+		ORDER BY id`, SelectCols), since, string(protocol.StatusCancelled), string(protocol.StatusFailed))
+	if err != nil {
+		return nil, fmt.Errorf("orders ended since %s with a relay: %w", since.Format(time.RFC3339), err)
+	}
+	defer rows.Close()
+	return ScanOrders(rows)
 }
 
 // ListByBinID returns recent orders involving a specific bin.
@@ -2289,18 +2413,38 @@ func TurnWaitCandidates(db *sql.DB) ([]*Order, error) {
 	return ScanOrders(rows)
 }
 
-// SettleWaitCandidates is the settle hold's population (dispatch/settle_hold.go):
-// every live fleet order, staged or driving, whose plan carries a settle mark.
-// The mark can sit on a wait the row has passed; the re-driver asks only the
-// wait the row is at. One statement, the floor's.
-func SettleWaitCandidates(db *sql.DB) ([]*Order, error) {
+// HeldWaitCandidates is the population of a release Core holds on a station
+// wait by a mark in the plan (dispatch/settle_hold.go's "settle",
+// dispatch/redirect_home.go's "redirect", the mark's JSON key): every live fleet
+// order, staged or driving, whose plan carries the mark. The mark can sit on a
+// wait the row has passed; the re-driver asks only the wait the row is at. One
+// statement, the floor's.
+func HeldWaitCandidates(db *sql.DB, mark string) ([]*Order, error) {
 	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders
 		WHERE vendor_order_id <> '' AND status IN ($1, $2)
-		  AND steps_json LIKE '%%"settle":%%'
+		  AND steps_json LIKE $3
 		ORDER BY id`, SelectCols),
-		string(protocol.StatusStaged), string(protocol.StatusInTransit))
+		string(protocol.StatusStaged), string(protocol.StatusInTransit), `%"`+mark+`":%`)
 	if err != nil {
 		return nil, err
+	}
+	defer rows.Close()
+	return ScanOrders(rows)
+}
+
+// stepsNameNodeSQL is that a step of the order's plan names node $1.
+const stepsNameNodeSQL = `CASE WHEN steps_json LIKE '[%' THEN steps_json::jsonb @> jsonb_build_array(jsonb_build_object('node', $1::text))
+		               ELSE false END`
+
+// ListLiveNaming is the live orders that name node as where they lift from, go
+// to, or work on the way, oldest first; what each still has to do there is the
+// reader's to say from its plan and steps_done (dispatch's KeepSpare).
+func ListLiveNaming(db *sql.DB, node string) ([]*Order, error) {
+	rows, err := db.Query(fmt.Sprintf(`SELECT %s FROM orders
+		WHERE status IN (%s) AND (%s = $1 OR delivery_node = $1 OR %s) ORDER BY id`,
+		SelectCols, protocol.NonTerminalStatusSQLList(), SourceNodeSQL("orders"), stepsNameNodeSQL), node)
+	if err != nil {
+		return nil, fmt.Errorf("live orders naming %s: %w", node, err)
 	}
 	defer rows.Close()
 	return ScanOrders(rows)
@@ -2322,9 +2466,7 @@ func CarrierComingTo(db *sql.DB, node string, asker *Order) (bool, error) {
 		  AND id <> $2
 		  AND NOT ($3 <> '' AND edge_uuid = $3)
 		  AND NOT ($4 <> '' AND sibling_order_uuid = $4)
-		  AND (delivery_node = $1
-		       OR CASE WHEN steps_json LIKE '[%' THEN steps_json::jsonb @> jsonb_build_array(jsonb_build_object('node', $1::text))
-		               ELSE false END)`,
+		  AND (delivery_node = $1 OR `+stepsNameNodeSQL+`)`,
 		node, asker.ID, asker.SiblingOrderUUID, asker.EdgeUUID)
 	if err != nil {
 		return false, fmt.Errorf("carriers coming to %s: %w", node, err)

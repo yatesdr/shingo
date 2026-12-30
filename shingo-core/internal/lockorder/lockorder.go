@@ -14,6 +14,7 @@
 //	Scan         the scanner: passes, acquires, doors   fulfillment/scanner.go
 //	LaneGate     one node group's lane gate        dispatch/lane_gate_release.go
 //	Summon, GateFail, Futility   taken under a lane gate
+//	CarrierNodes bins parking on robots' nodes     engine/stranded_transit.go
 package lockorder
 
 // The ranks. Everything from rank 100 down is a leaf: it guards a map or a few
@@ -33,10 +34,13 @@ type (
 	Summon       struct{}
 	GateFail     struct{}
 	Futility     struct{}
+	CarrierNodes struct{}
 
 	MessagingClient struct{}
 	MessagingFeeds  struct{}
 	MessagingBins   struct{}
+	Acts            struct{}
+	CatchUp         struct{}
 	RDSClient       struct{}
 	RDSPoller       struct{}
 	SeerScene       struct{}
@@ -101,10 +105,13 @@ func (LaneGate) Rank() int     { return 30 }
 func (Summon) Rank() int       { return 40 }
 func (GateFail) Rank() int     { return 41 }
 func (Futility) Rank() int     { return 42 }
+func (CarrierNodes) Rank() int { return 45 }
 
 func (MessagingClient) Rank() int { return 100 }
 func (MessagingFeeds) Rank() int  { return 101 }
 func (MessagingBins) Rank() int   { return 105 }
+func (Acts) Rank() int            { return 106 }
+func (CatchUp) Rank() int         { return 107 }
 func (RDSClient) Rank() int       { return 102 }
 func (RDSPoller) Rank() int       { return 103 }
 func (SeerScene) Rank() int       { return 104 }
@@ -168,10 +175,13 @@ func (LaneGate) Name() string     { return "dispatch.laneGates[group]" }
 func (Summon) Name() string       { return "dispatch.summonMu" }
 func (GateFail) Name() string     { return "dispatch.gateFailMu" }
 func (Futility) Name() string     { return "dispatch.FutilityDetector.mu" }
+func (CarrierNodes) Name() string { return "engine.carrierNodesMu" }
 
 func (MessagingClient) Name() string { return "messaging.Client.mu" }
 func (MessagingFeeds) Name() string  { return "messaging.feeds.mu" }
 func (MessagingBins) Name() string   { return "messaging.binsFeed.mu" }
+func (Acts) Name() string            { return "acts.Runner.mu" }
+func (CatchUp) Name() string         { return "messaging.catchUp.mu" }
 func (RDSClient) Name() string       { return "rds.Client.mu" }
 func (RDSPoller) Name() string       { return "rds.Poller.mu" }
 func (SeerScene) Name() string       { return "seerrds.sceneMu" }

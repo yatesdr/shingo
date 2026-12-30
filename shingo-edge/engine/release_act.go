@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/liveness"
 	"shingo/protocol/lockcheck"
+	"shingoedge/corelink"
+	"shingoedge/domain"
 	"shingoedge/internal/lockorder"
 	"shingoedge/release"
 	storeorders "shingoedge/store/orders"
@@ -25,14 +28,15 @@ import (
 //  1. a refused act changes nothing;
 //  2. the press: an operator's act declares what it declares whether its legs
 //     go now or hold — the departing produce bin's count splits at the press,
-//     and a sequential line moves to its partner (the held press);
+//     and a sequential line moves to its partner (the held press). A leg an
+//     earlier press released (release.Kept) is declared by that one alone;
 //  3. the intents, for every leg the act covers, before any envelope;
 //  4. each leg that goes, lifters first: its paperwork, the flush, the
 //     envelope with its echo, and the intent's sent_at in the outbox's
-//     transaction; each leg that holds: the sentence for the chip.
+//     transaction; each leg that holds: the sentence for the panel.
 //
-// A failure is I/O only, after every gate: the unsent intents remain and the
-// worker retries them.
+// A failure is I/O only, after every gate: the unsent intents remain, the panel
+// says why, and the worker retries them.
 func (e *Engine) commitAct(act *releaseAct, p release.ActPlan, lls []*legLoad) error {
 	e.emitLogs(p.Logs)
 	if p.Refusal != nil {
@@ -56,7 +60,7 @@ func (e *Engine) commitAct(act *releaseAct, p release.ActPlan, lls []*legLoad) e
 			ll.flipped = true
 		}
 		if d.Trunk.Finalize && ll.order != nil {
-			if err := e.finalizeDepartingProduce(ll.node, ll.order, byLeg(act, ll)); err != nil {
+			if err := e.finalizeDepartingProduce(ll.node, ll.order, byAct(act)); err != nil {
 				return err
 			}
 			ll.finalized = true
@@ -77,6 +81,9 @@ func (e *Engine) commitAct(act *releaseAct, p release.ActPlan, lls []*legLoad) e
 			released, err := e.commitLeg(act, trunk, ll)
 			if err != nil {
 				act.fail(d.OrderID, err)
+				if ll.order != nil && ll.order.ReleaseHeld != err.Error() {
+					e.setReleaseHeld(d.OrderID, err.Error())
+				}
 				continue
 			}
 			if released {
@@ -103,6 +110,9 @@ func (e *Engine) commitAct(act *releaseAct, p release.ActPlan, lls []*legLoad) e
 				}
 			}
 			e.logRelease("order=%d held at %s: %s", d.OrderID, d.Gate, d.Sentence)
+		case release.Kept:
+			// The earlier press is planned again now, not on the next floor.
+			e.wakeOrderNodes(ll.order, "pressed again")
 		default:
 			e.emitLogs(d.Logs)
 		}
@@ -125,10 +135,11 @@ func anyCovered(p release.ActPlan) bool {
 	return false
 }
 
-// writeIntent records the act's promise to a leg for its station wait. An
-// intent already held for the same wait keeps what its release out carries
-// (sent_at, envelope, Core's hold, re-send mark); a re-evaluation never
-// rewrites one.
+// writeIntent records the act's promise to a leg for its station wait, with
+// the changeover position's task the release marks released and its state
+// before. An intent already held for the same wait keeps what its release out
+// carries (sent_at, envelope, Core's hold, re-send mark, the task's state and
+// the seat's count before); a re-evaluation never rewrites one.
 func (e *Engine) writeIntent(act *releaseAct, d release.Decision, ll *legLoad) {
 	if act.Reevaluation || ll.order == nil || (!ll.point.HasWait && !ll.point.NoWaits) {
 		return
@@ -138,12 +149,17 @@ func (e *Engine) writeIntent(act *releaseAct, d release.Decision, ll *legLoad) {
 		Purpose:     ll.point.Purpose,
 		Origin:      act.Origin,
 		CalledBy:    act.CalledBy,
+		PressedAt:   clock.Now().UTC(),
 		Choices: release.Choices{
 			Mode: string(ll.disp.Mode), Captures: ll.disp.LinesideCapture, PartialCount: ll.disp.TypedCount(),
 		},
 	}
 	if old := ll.snap.Intent; old != nil && old.StationWait == in.StationWait {
 		in.SentAt, in.Env, in.Unsettled, in.Resent = old.SentAt, old.Env, old.Unsettled, old.Resent
+		in.TaskID, in.TaskWas, in.Took = old.TaskID, old.TaskWas, old.Took
+	}
+	if t := ll.nodeTask; in.TaskID == 0 && t != nil && t.State != domain.NodeTaskReleased {
+		in.TaskID, in.TaskWas = t.ID, string(t.State)
 	}
 	raw, err := in.Encode()
 	if err == nil {
@@ -182,10 +198,13 @@ func (e *Engine) commitPairDoor(p release.PairPlan) error {
 
 // ── The act's loads ───────────────────────────────────────────────────────
 
-// loadAct reads an act-level group: Core's point for the act's live legs, in
-// one round trip (G3 when it fails).
+// loadAct reads an act-level group: the legs' changeover rows (G10), or
+// Core's point for the act's live legs, in one round trip (G3 when it fails).
 func (e *Engine) loadAct(act *releaseAct, lls []*legLoad, need release.Need) {
-	if need == release.NeedPoint {
+	switch need {
+	case release.NeedChangeover:
+		e.loadEnding(act, lls)
+	case release.NeedPoint:
 		e.loadPoints(act, lls)
 	}
 	act.actFacts.Loaded |= need
@@ -206,8 +225,12 @@ func (e *Engine) loadPoints(act *releaseAct, lls []*legLoad) {
 	}
 	src := e.points
 	if src == nil {
-		if !e.CoreAnswers(protocol.AskReleasePoints) {
-			act.actFacts.PointErr = fmt.Errorf("Core does not answer the %s ask", protocol.AskReleasePoints)
+		switch why := e.link.Takes(protocol.AskReleasePoints); {
+		case errors.Is(why, corelink.ErrCoreOlder):
+			act.actFacts.PointRefused = corelink.Cannot("RELEASE", why)
+			return
+		case why != nil:
+			act.actFacts.PointErr = why
 			return
 		}
 		src = releasePointsAsker{e}
@@ -294,8 +317,7 @@ func (e *Engine) heldIntentLegs(nodeID int64) []heldIntent {
 			continue
 		}
 		in, err := release.DecodeIntent(o.ReleaseIntent)
-		// A sent intent is not held: its release went out, and only Core
-		// staging it again at the same wait (OnStaged's one re-send) makes it
+		// A sent intent is not held: its release went out. holdAgain makes it
 		// held again.
 		if err != nil || in == nil || in.Sent() {
 			continue
@@ -521,6 +543,7 @@ func (e *Engine) startIntentWorker() {
 				return
 			case <-t.C:
 				e.wakeIntentNodes("floor")
+				e.lookAtSign()
 			}
 		}
 	})
@@ -564,22 +587,42 @@ func (e *Engine) onStagedMessage(orderID int64, stationWait *int) {
 	case release.StageAdvance:
 		// A creation's standing intent (S7): the leg reached the next wait put
 		// in front of a curtained node, and the intent now waits there.
-		in.StationWait, in.SentAt, in.Resent = *stationWait, "", false
-		if raw, err := in.Encode(); err == nil {
-			if err := e.db.SetOrderReleaseIntent(orderID, raw); err != nil {
-				e.logRelease("order=%d: advance release intent: %v", orderID, err)
-			}
-		}
+		in.StationWait, in.Resent = *stationWait, false
+		e.holdAgain(orderID, in)
 	case release.StageResend:
-		in.SentAt, in.Resent = "", true
-		if raw, err := in.Encode(); err == nil {
-			if err := e.db.SetOrderReleaseIntent(orderID, raw); err != nil {
-				e.logRelease("order=%d: re-send release intent: %v", orderID, err)
-			}
-		}
+		in.Resent = true
+		e.holdAgain(orderID, in)
 		e.logRelease("order=%d staged again at station wait %d after its release went out — re-sending once", orderID, in.StationWait)
 	}
 	e.wakeOrderNodes(o, "staged")
+}
+
+// onReleaseLost is a release Core did not take (orders.Manager.
+// resendLostRelease). It is planned again with the rest of its node, so the
+// robot goes only if the line's gates still let it.
+// PIN: TestVersionedRelease_ALostReleaseWaitsForItsGates
+func (e *Engine) onReleaseLost(o *storeorders.Order, in *release.Intent) {
+	e.holdAgain(o.ID, in)
+	e.wakeOrderNodes(o, "release lost")
+}
+
+// holdAgain makes a sent release a held one, which its node's next plan sends
+// again. A count a person typed went on the seat with the first send, and the
+// line has drawn from it since, so the copy takes the seat's; a typed 0, a bin
+// with nothing left, stands.
+// PIN: TestVersionedRelease_ACopyDeclaresWhatTheBinHoldsNow
+func (e *Engine) holdAgain(orderID int64, in *release.Intent) {
+	in.SentAt = ""
+	if n := in.Choices.PartialCount; n != nil && *n > 0 {
+		in.Choices.PartialCount = nil
+	}
+	raw, err := in.Encode()
+	if err == nil {
+		err = e.db.SetOrderReleaseIntent(orderID, raw)
+	}
+	if err != nil {
+		e.logRelease("order=%d: hold the release again: %v", orderID, err)
+	}
 }
 
 // wakeOrderNodes wakes the order's node and its sibling's.

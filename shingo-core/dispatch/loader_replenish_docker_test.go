@@ -630,9 +630,8 @@ func TestReplenishLoader_FailsClosedWhenTheEpisodeReadErrors(t *testing.T) {
 // TestReplenishLoader_FailsClosedWhenAnyReadDies pins that against a dead store,
 // whichever guard's read fails first, no order is created and a reason surfaces:
 // the episode read (Skipped), the per-window count (HeldBy "window-check-failed")
-// and CheckDropoffCapacity all fail closed. The per-window branch cannot be
-// isolated here: it fires only on a read that errors after CheckDropoffCapacity on
-// the same node succeeded, which needs a store fault-injection seam.
+// and CheckDropoffCapacity all fail closed. Each read failing alone, the
+// per-window count's among them, is TestDoors_AFaultIsNeverARefusal's (www).
 func TestReplenishLoader_FailsClosedWhenAnyReadDies(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
@@ -662,6 +661,36 @@ func TestReplenishLoader_FailsClosedWhenAnyReadDies(t *testing.T) {
 		t.Errorf("neither Skipped nor HeldBy is set on a dead read (%+v); a fail-closed run must say why it ordered nothing", res)
 	}
 	_ = windows
+}
+
+// TestReplenishLoader_APanicLetsTheLoaderGo: an ask that panics while it holds
+// the loader's lock leaves it to the next one. The panic is answered at the door
+// (asks.Server), so Core runs on, and the ask after it would wait for good.
+func TestReplenishLoader_APanicLetsTheLoaderGo(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	d, _ := newTestDispatcher(t, db, nil)
+	req, cfg, _ := replenishFixture(t, db, "RPL", 1)
+	req.OriginID, req.OriginClass = "not an episode", string(protocol.OriginClassAttached)
+	var locked bool
+	d.DebugLog = func(string, ...any) {
+		if locked = !d.loaderLock(req.LoaderID).TryLock(); locked {
+			panic("in the loader's lock")
+		}
+		d.loaderLock(req.LoaderID).Unlock()
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_, err := d.ReplenishLoader(req, cfg)
+		t.Errorf("the ask answered %v, want it to panic", err)
+	}()
+	if !locked {
+		t.Fatal("the ask never panicked in the lock: nothing was checked")
+	}
+	if !d.loaderLock(req.LoaderID).TryLock() {
+		t.Fatal("the loader's lock is still held: the next ask at this loader waits for good")
+	}
+	d.loaderLock(req.LoaderID).Unlock()
 }
 
 // ── THE REPLENISH EMPTY RIDES A CARRIER THE LOADER'S PART MAY RIDE ──────────

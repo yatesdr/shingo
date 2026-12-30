@@ -75,13 +75,14 @@ func TestApiBinLoad_BinIDLoadsTheNamedBin(t *testing.T) {
 	}
 
 	// A bin that is not at the node is a 409, not a silent fall-back.
+	elsewhere := testdb.CreateBinAtNode(t, db, "", sd.LineNode.ID, "LD-ELSEWHERE")
 	rec = postJSON(t, h.apiBinLoad, "/api/telemetry/bin-load", map[string]any{
-		"node_name": sd.StorageNode.Name, "bin_id": 987654321, "payload_code": sd.Payload.Code,
+		"node_name": sd.StorageNode.Name, "bin_id": elsewhere.ID, "payload_code": sd.Payload.Code,
 	})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("foreign bin_id: status %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
-	assertJSONError(t, rec.Body.Bytes(), "is not at node")
+	assertJSONError(t, rec.Body.Bytes(), "Core has bin LD-ELSEWHERE at "+sd.LineNode.Name+".")
 }
 
 // TestApiBinLoad_UnknownPayloadIsRefused: a code Core has no template for is
@@ -194,6 +195,7 @@ type heldCase struct {
 	name    string
 	hold    func(t *testing.T, db *store.DB, binID int64) int64 // returns the holder, 0 for none
 	refused bool
+	waiting bool // its holder has no robot yet
 }
 
 // heldCases: refused under a live order's hard claim or soft hold; loaded when
@@ -206,7 +208,7 @@ var heldCases = []heldCase{
 		o := testdb.CreateOrder(t, db, testdb.AskingFor(protocol.StatusPending, "sg-held-asking"))
 		testdb.ClaimBinForTest(t, db, binID, o.ID)
 		return o.ID
-	}, true},
+	}, true, false},
 	// The rest of the order's life before delivery holds the carrier the same
 	// way: in transit, held at a wait (staged), acknowledged by the fleet, and
 	// faulted short of its drop. Delivery gives the hold up (ApplyArrival).
@@ -221,14 +223,14 @@ var heldCases = []heldCase{
 		o := testdb.CreateOrder(t, db)
 		testdb.ReserveBin(t, db, o.ID, binID)
 		return o.ID
-	}, true},
+	}, true, true},
 	{"claimed by a terminal order", func(t *testing.T, db *store.DB, binID int64) int64 {
 		o := testdb.CreateOrder(t, db)
 		testdb.ClaimBinForTest(t, db, binID, o.ID)
 		testdb.SeedOrderStatus(t, db, o.ID, string(protocol.StatusConfirmed), "")
 		return o.ID
-	}, false},
-	{"held by nobody", func(*testing.T, *store.DB, int64) int64 { return 0 }, false},
+	}, false, false},
+	{"held by nobody", func(*testing.T, *store.DB, int64) int64 { return 0 }, false, false},
 }
 
 // claimedAt is a heldCase for a carrier claimed by an order at a status short
@@ -238,13 +240,18 @@ func claimedAt(status protocol.Status) heldCase {
 		o := testdb.CreateOrder(t, db, func(o *orders.Order) { o.Status = status })
 		testdb.ClaimBinForTest(t, db, binID, o.ID)
 		return o.ID
-	}, true}
+	}, true, false}
 }
 
-// heldRefusalSentence is the held-carrier refusal's sentence, written out here
-// rather than read from the service so a change to it fails these pins.
-func heldRefusalSentence(order int64) string {
-	return fmt.Sprintf("Order %d holds this bin (robot on its way) — cancel it first, or load after it leaves.", order)
+// heldRefusalSentence is the held-carrier refusal's sentence for an order that
+// has a robot, or for one still waiting for its own, written out here rather
+// than read from the service so a change to it fails these pins.
+func heldRefusalSentence(order int64, waiting bool) string {
+	robot := "robot on its way"
+	if waiting {
+		robot = "no robot sent yet"
+	}
+	return fmt.Sprintf("Order %d holds this bin (%s) — cancel it first, or load after it leaves.", order, robot)
 }
 
 // assertHeldAnswer checks one LOAD door's answer against a heldCase: refused
@@ -270,7 +277,7 @@ func assertHeldAnswer(t *testing.T, db *store.DB, tc heldCase, rec *httptest.Res
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("decode the refusal: %v; body=%s", err, rec.Body.String())
 	}
-	if want := heldRefusalSentence(holder); env["error"] != want {
+	if want := heldRefusalSentence(holder, tc.waiting); env["error"] != want {
 		t.Errorf("refusal:\n got %q\nwant %q", env["error"], want)
 	}
 	if got.PayloadCode != bin.PayloadCode || got.UOPRemaining != bin.UOPRemaining {
@@ -356,9 +363,9 @@ func TestBinDetail_LoadRefusalAgreesWithTheLoadDoors(t *testing.T) {
 			}
 			testutil.MustNoErr(t, json.Unmarshal(got.Body.Bytes(), &detail), "decode detail")
 			switch {
-			case tc.refused && (detail.LoadRefusal == nil || *detail.LoadRefusal != heldRefusalSentence(holder)):
+			case tc.refused && (detail.LoadRefusal == nil || *detail.LoadRefusal != heldRefusalSentence(holder, tc.waiting)):
 				t.Errorf("the page offers a load the door refuses: load_refusal %v, want %q",
-					detail.LoadRefusal, heldRefusalSentence(holder))
+					detail.LoadRefusal, heldRefusalSentence(holder, tc.waiting))
 			case !tc.refused && detail.LoadRefusal != nil:
 				t.Errorf("the page withholds a load the door accepts: load_refusal %q", *detail.LoadRefusal)
 			}
@@ -578,14 +585,12 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 			answer: func(t *testing.T, f *doorFix) (int, string) {
 				return refusalAt(t, f, f.sd.LineNode.Name, http.StatusBadRequest, "no bin at node "+f.sd.LineNode.Name)
 			}},
-		{name: "a bin_id not at the node is refused",
+		{name: "a bin_id Core has no bin by is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-FOREIGNID")
 				return loadBody(f, map[string]any{"bin_id": 987654321}), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusConflict, "bin 987654321 is not at node "+storage(f))
-			}},
+			answer: refusedAt(storage, http.StatusNotFound, "the bin is not known to Core — nothing was done")},
 		{name: "two bins and no bin_id is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				a, b := onStorage(t, f, "LD-A-AMB-1"), onStorage(t, f, "LD-A-AMB-2")
@@ -603,7 +608,7 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				return loadBody(f, map[string]any{"uop_count": 30}), []int64{b.ID}
 			},
 			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusConflict, heldRefusalSentence(f.holder))
+				return refusalAt(t, f, storage(f), http.StatusConflict, heldRefusalSentence(f.holder, false))
 			}},
 		{name: "a carrier the part may not ride is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
@@ -619,13 +624,9 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				bare(t, f, b)
 				return loadBody(f, map[string]any{"uop_count": 12}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, foreign),
-			// The carrier is stamped before the judgement and put back after
-			// it, two statements outside the load's transaction: the type ends
-			// where it began, and the row's updated_at has moved.
-			wrote: func(f *doorFix) (map[int64][]string, map[string]int) {
-				return map[int64][]string{binIDOf(f, "LD-A-BARE-FOREIGN"): {"updated_at"}}, map[string]int{}
-			}},
+			// The carrier is stamped in the load's transaction, before the
+			// judgement, and goes with it.
+			answer: refusedAt(storage, http.StatusConflict, foreign)},
 		{name: "no count at a partial home of the part is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				ppHome(t, f.db, f.sd.StorageNode, "LD-PPH")
@@ -665,16 +666,13 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 			},
 			answer: loaded("LD-A-NOPACK-OK", "LD-NOPACK", 40),
 			wrote:  wroteLoad("LD-A-NOPACK-OK")},
-		{name: "a write the database refuses is a server failure",
+		{name: "a write the database refuses is a could not",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-FAULT")
 				failBinWrites(t, f.db, b.ID, "payload_code")
 				return loadBody(f, map[string]any{"uop_count": 5}), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusInternalServerError, fmt.Sprintf("set manifest bin %d: ERROR: door fault (SQLSTATE P0001)",
-					binIDOf(f, "LD-A-FAULT")))
-			}},
+			answer: refusedAt(storage, http.StatusInternalServerError, "Core could not load LD-A-FAULT. Press again.")},
 		{name: "a declared count loads the one bin",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-OK")
@@ -719,26 +717,26 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				b := onStorage(t, f, "LD-A-EPOCH")
 				return loadBody(f, map[string]any{"uop_count": 5, "epoch": b.DeltaEpoch + 1, "expect": "bare"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-A-EPOCH (bare)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-A-EPOCH (bare)")},
 		{name: "a carrier read bare that holds a part is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.StorageNode.ID, "LD-A-NOTBARE")
 				return loadBody(f, map[string]any{"uop_count": 5, "epoch": b.DeltaEpoch, "expect": "bare"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-A-NOTBARE (PART-A)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-A-NOTBARE (PART-A)")},
 		{name: "a carrier read partial that is bare is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-NOTPART")
 				return loadBody(f, map[string]any{"uop_count": 5, "expect": "partial"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-A-NOTPART (bare)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-A-NOTPART (bare)")},
 		{name: "a carrier read partial that holds another part is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				testutil.MustNoErr(t, f.db.CreatePayload(&payloads.Payload{Code: "LD-OTHER", UOPCapacity: 50}), "another part")
 				b := testdb.CreateBinAtNode(t, f.db, "LD-OTHER", f.sd.StorageNode.ID, "LD-A-OTHERPART")
 				return loadBody(f, map[string]any{"uop_count": 5, "expect": "partial"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-A-OTHERPART (LD-OTHER)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-A-OTHERPART (LD-OTHER)")},
 		{name: "an expect the door has no term for is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "LD-A-EMPTY")
@@ -780,14 +778,14 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				b := onStorage(t, f, "LD-R-BARE")
 				return loadBody(f, map[string]any{"uop_count": 800, "epoch": b.DeltaEpoch, "expect": "replace"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-R-BARE (bare)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-R-BARE (bare)")},
 		{name: "a replace of another part is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				testutil.MustNoErr(t, f.db.CreatePayload(&payloads.Payload{Code: "LD-OTHER", UOPCapacity: 50}), "another part")
 				b := testdb.CreateBinAtNode(t, f.db, "LD-OTHER", f.sd.StorageNode.ID, "LD-R-OTHER")
 				return loadBody(f, map[string]any{"uop_count": 800, "epoch": b.DeltaEpoch, "expect": "replace"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-R-OTHER (LD-OTHER)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-R-OTHER (LD-OTHER)")},
 		{name: "a replace of a carrier at 0 is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.StorageNode.ID, "LD-R-ZERO")
@@ -795,13 +793,13 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				b = binByLabel(t, f.db, "LD-R-ZERO")
 				return loadBody(f, map[string]any{"uop_count": 800, "epoch": b.DeltaEpoch, "expect": "replace"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-R-ZERO (PART-A)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-R-ZERO (PART-A)")},
 		{name: "a replace whose generation moved is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.StorageNode.ID, "LD-R-EPOCH")
 				return loadBody(f, map[string]any{"uop_count": 800, "epoch": b.DeltaEpoch + 1, "expect": "replace"}), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusConflict, "the carrier changed since you looked — it now holds LD-R-EPOCH (PART-A)")},
+			answer: refusedAt(storage, http.StatusConflict, "the bin changed since you looked — it now holds LD-R-EPOCH (PART-A)")},
 		{name: "a replace of a carrier a live order holds is refused, its clear with it",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.StorageNode.ID, "LD-R-HELD")
@@ -812,7 +810,7 @@ func TestBinLoadDoor_Arms(t *testing.T) {
 				return loadBody(f, map[string]any{"uop_count": 800, "epoch": b.DeltaEpoch, "expect": "replace"}), []int64{b.ID}
 			},
 			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusConflict, heldRefusalSentence(f.holder))
+				return refusalAt(t, f, storage(f), http.StatusConflict, heldRefusalSentence(f.holder, false))
 			}},
 		// The replace's sentence is the LOAD's: the carrier at the window is a
 		// partial of the part, and a count of 0 says it holds none, which is

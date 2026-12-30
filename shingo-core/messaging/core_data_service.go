@@ -70,6 +70,8 @@ type CoreDataService struct {
 	plantTimezone string
 	// askKinds is the ask kinds this Core answers, for the ack (SetAskKinds).
 	askKinds func() []string
+	// acts runs the acts of the stations' logs (SetActs); nil takes none.
+	acts ActRunner
 	// ephemeralTopic is the ephemeral topic this Core verified, "" for none
 	// (SetEphemeralTopic); nil names none.
 	ephemeralTopic func() string
@@ -211,13 +213,18 @@ func (s *CoreDataService) asksFor() []string {
 // and the placements' and the station logs' 90-day purges on the same ticker,
 // the log's verdicts, corrections and the carts' declared counts after the
 // log's.
-// Call once at the composition root; the goroutine lives as long as the
-// process.
-func (s *CoreDataService) StartHeartbeatMaintenance() {
+// Call once at the composition root, which closes stop at Core's shutdown: a
+// pass started after it would run on a database about to close.
+func (s *CoreDataService) StartHeartbeatMaintenance(stop <-chan struct{}) {
 	go func() {
 		t := time.NewTicker(24 * time.Hour)
 		defer t.Stop()
-		for range t.C {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+			}
 			now := clock.Now().UTC()
 			// The raw delta purge: delta rows only, the exceptions ledger
 			// being the permanent record (audit.PurgeOldBinUOPDelta).
@@ -397,23 +404,22 @@ func edgeCellsOf(catalog []protocol.CellCatalogEntry) []store.EdgeCell {
 
 // HandleEdgeHeartbeat marks the envelope's station alive (the body names none),
 // acks it with the feeds, the owned map and the log's answer (answerLog), and
-// after an answered log sends the corrections due (sendLogCorrections); it
+// after an answered log sends the corrections due and takes the list of acts. It
 // adds no registry row: an unknown uid is sent edge.register_request instead.
 // PIN: TestCoverage_UpdateHeartbeat_UnknownStationIsRefusedAndWritesNothing,
 // TestHandleEdgeRegister_ANewEdgeIsIntroducedAndThenKnown
 //
-// The same UPDATE stamps the Edge's clock offset: the envelope's ts minus Core's
-// clock now, so every delay between them reads as the Edge being behind (its
-// outbox, the broker, the wait behind the messages ahead on the one reader, the
-// scan lock a door ahead waits for). A heartbeat with no ts leaves the last.
-// The Edge's own reading, from the ack's ServerTS, carries no such wait.
-// PIN: TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock
+// The same UPDATE stamps the Edge's clock offset as the Edge measured it
+// (EdgeHeartbeat.ClockOffsetMS), nil leaving the last. The envelope's ts, read
+// against Core's clock now, has the heartbeat's whole wait in it, and a wait only
+// makes the Edge look behind: a ts further ahead than the reading is a clock set
+// forward since, and is taken.
+// PIN: TestHeartbeat_RecordsTheEdgesClockOffset
 func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protocol.EdgeHeartbeat) {
 	station := env.Src.Station
-	var clockOffsetMS *int64
-	if !env.Timestamp.IsZero() {
-		ms := env.Timestamp.Sub(clock.Now()).Milliseconds()
-		clockOffsetMS = &ms
+	clockOffsetMS := p.ClockOffsetMS
+	if ahead := env.Timestamp.Sub(clock.Now()).Milliseconds(); clockOffsetMS != nil && ahead > *clockOffsetMS {
+		clockOffsetMS = &ahead
 	}
 	// The log's answer first: the registry write records it beside the head.
 	logAnswer, logBeat := s.answerLog(station, p.Log)
@@ -446,19 +452,22 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 	if err == nil && found {
 		name = &displayName
 	}
-	s.resp.replyData(env, protocol.SubjectEdgeHeartbeatAck,
-		&protocol.EdgeHeartbeatAck{
-			ServerTS:    clock.Now().UTC(),
-			Timezone:    s.plantTimezone,
-			DisplayName: name,
-			Feeds:       feeds,
-			Owned:       owned,
-			Asks:        s.asksFor(),
-			// Core's verified topic, afresh on every ack: absent, the Edge
-			// closes its ephemeral reader and writer (protocol/ephemeral.go).
-			EphemeralTopic: s.ephemeralTopicName(),
-			Log:            logAnswer,
-		})
+	s.ackBinsInTurn(station, feeds, func() {
+		s.resp.replyData(env, protocol.SubjectEdgeHeartbeatAck,
+			&protocol.EdgeHeartbeatAck{
+				ServerTS:    clock.Now().UTC(),
+				Timezone:    s.plantTimezone,
+				DisplayName: name,
+				Feeds:       feeds,
+				Owned:       owned,
+				Asks:        s.asksFor(),
+				// Core's verified topic, afresh on every ack: absent, the Edge
+				// closes its ephemeral reader and writer (protocol/ephemeral.go).
+				EphemeralTopic: s.ephemeralTopicName(),
+				Log:            logAnswer,
+				Acts:           s.actKinds(),
+			})
+	})
 
 	if err == nil && !found {
 		log.Printf("core_handler: heartbeat from unenrolled station %s, requesting registration", station)
@@ -466,9 +475,13 @@ func (s *CoreDataService) HandleEdgeHeartbeat(env *protocol.Envelope, p *protoco
 			&protocol.EdgeRegisterRequest{Reason: "station not enrolled"})
 	}
 	// The sweep of the station's log corrections, after the ack: one a page's
-	// send left due goes on the next beat whose log Core answered.
+	// send left due goes on the next beat whose log Core answered. The list of
+	// the acts that wait is taken there too: an act Core could not do is tried
+	// again by it, and one a lost answer left waiting is answered again, by no
+	// other list.
 	if logAnswer != nil {
 		s.sendLogCorrections(station)
+		s.takeActs(station, p.Log.Acts, true)
 	}
 }
 
@@ -495,6 +508,10 @@ func (s *CoreDataService) catchUpPlacementSeq(station string, high int64) {
 // did not name, so an order it has no row for gets one. The second half is the
 // only repair of an order projection the outbox dead-lettered (order.projected
 // is not in protocol/must_arrive.go). An older Core sends the first half only.
+//
+// Found false is a fact, Core holds no such order, and the Edge ends its order
+// on two of them: a named order Core could not read is left out of the answer.
+// PIN: TestOrderReconcile_AFailedReadIsNotAnOrderCoreDoesNotHold
 func (s *CoreDataService) HandleOrderStatusRequest(env *protocol.Envelope, req *protocol.OrderStatusRequest) {
 	resp := &protocol.OrderStatusResponse{Orders: make([]protocol.OrderStatusSnapshot, 0, len(req.OrderUUIDs))}
 	asked := make(map[string]bool, len(req.OrderUUIDs))
@@ -502,6 +519,10 @@ func (s *CoreDataService) HandleOrderStatusRequest(env *protocol.Envelope, req *
 		asked[orderUUID] = true
 		snap := protocol.OrderStatusSnapshot{OrderUUID: orderUUID}
 		order, err := s.db.GetOrderByUUID(orderUUID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("core_handler: order reconcile for %s: read order %s: %v — left out of the answer", env.Src.Station, orderUUID, err)
+			continue
+		}
 		if err == nil && order != nil {
 			snap.Found = true
 			snap.Status = string(order.Status)
@@ -565,7 +586,7 @@ func (s *CoreDataService) unlistedFor(stationID string, asked map[string]bool) [
 		out = append(out, dispatch.ProjectionFor(o))
 	}
 	if len(out) > 0 {
-		log.Printf("core_handler: order reconcile for %s: %d order(s) it has no row for — sending them down", stationID, len(out))
+		log.Printf("core_handler: order reconcile for %s: %d live order(s) it did not name — sending them down", stationID, len(out))
 	}
 	return out
 }

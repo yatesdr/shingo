@@ -34,13 +34,13 @@ func reportBody(t *testing.T, payload []byte) string {
 func TestFeedsPin_PlantClaimsReportBytes(t *testing.T) {
 	t.Parallel()
 	const base = `{"process_id":"PCL","styles":[` +
-		`{"style_id":"PCL-S-000","claims":[{"core_node_name":"N-0","role":"produce","swap_mode":"sequential","payload_code":"PCL-P-000-0","allowed_payload_codes":["PCL-P-000-0"],"uop_capacity":100,"reorder_point":0}]},` +
-		`{"style_id":"PCL-S-001","claims":[{"core_node_name":"N-0","role":"produce","swap_mode":"sequential","payload_code":"PCL-P-001-0","allowed_payload_codes":["PCL-P-001-0"],"uop_capacity":100,"reorder_point":0}],"active":true}]}`
+		`{"style_id":"PCL-S-000","claims":[{"core_node_name":"N-0","role":"produce","swap_mode":"sequential","payload_code":"PCL-P-000-0","allowed_payload_codes":["PCL-P-000-0"],"uop_capacity":100,"reorder_point":0,"inbound_source":"SRC-GROUP","outbound_destination":"DST-GROUP"}]},` +
+		`{"style_id":"PCL-S-001","claims":[{"core_node_name":"N-0","role":"produce","swap_mode":"sequential","payload_code":"PCL-P-001-0","allowed_payload_codes":["PCL-P-001-0"],"uop_capacity":100,"reorder_point":0,"inbound_source":"SRC-GROUP","outbound_destination":"DST-GROUP"}],"active":true}]}`
 	// The same bytes with the report's digest appended: protocol.ClaimsDigest
 	// of the report without it, set where the report is built. base is already
 	// in ClaimsDigest's canonical order, so the digest is the first 16 hex of
 	// sha256(base). Before the digest the body was exactly base.
-	want := base[:len(base)-1] + `,"digest":"86d786a5a3800350"}`
+	want := base[:len(base)-1] + `,"digest":"bff6d804102b8d5a"}`
 
 	cases := []struct {
 		name    string

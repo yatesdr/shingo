@@ -353,6 +353,7 @@ function bootPage(opts) {
         requestAnimationFrame: fakeRAF, cancelAnimationFrame: fakeCancelRAF,
         document: document, window: win, Node: FakeEl, EventSource: FakeEventSource,
         location: win.location, fetch: fetchStub, localStorage: localStorage,
+        sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
         mountFlowPanel() {}, openFlowPanel() {}, syncFlowPanel() {},
         ensureComposer: async () => ({ openPicker() {} }), openKeypad() {},
         __import(url) {
@@ -398,8 +399,10 @@ function bootPage(opts) {
     ctx.clearLostConnectionBanner = () => {};
     ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
         'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js',
-        'operator-release.js', 'operator-modal.js', 'operator-instructions.js', 'operator-render.js'].forEach(n => loadModule(n));
+        'operator-release.js', 'operator-tile.js', 'operator-modal.js', 'operator-render.js'].forEach(n => loadModule(n));
     loadModule('operator-robot-panel.js', true);
+    ctx.wireInstructions = function() {};
+    ctx.openInstructions = function() {};
     loadModule('operator.js');
     h.ctx = ctx;
 

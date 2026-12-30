@@ -15,6 +15,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"runtime"
+	"strings"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 	"sync/atomic"
 	"time"
@@ -34,8 +36,38 @@ type QueryCounter struct {
 	n atomic.Int64
 
 	mu    lockcheck.Mutex[lockorder.QueryCount]
-	stmts []string // the SQL of each counted statement, for a breakdown by kind
+	stmts []string              // the SQL of each counted statement, for a breakdown by kind
+	fails func(sql string) bool // which statements are not sent (FailWhen)
 }
+
+// FailWhen has every statement of the caller's goroutine that pick takes fail
+// unsent, as one does whose connection is lost; nil ends it. Every other
+// goroutine's is sent, and pick is not asked of it. database/sql asks again, on
+// another connection, for one that is in no transaction: pick should answer the
+// same each time.
+func (c *QueryCounter) FailWhen(pick func(sql string) bool) {
+	var fails func(sql string) bool
+	if mine := goroutineID(); pick != nil {
+		fails = func(sql string) bool { return goroutineID() == mine && pick(sql) }
+	}
+	c.mu.Lock()
+	c.fails = fails
+	c.mu.Unlock()
+}
+
+// goroutineID is the id of the goroutine that calls it, of the first line of its
+// stack ("goroutine 7 [running]:").
+func goroutineID() string {
+	buf := make([]byte, 64)
+	return strings.Fields(string(buf[:runtime.Stack(buf, false)]))[1]
+}
+
+// unsent is the context a statement FailWhen takes is asked with: over already.
+var unsent = func() context.Context {
+	ctx, over := context.WithCancel(context.Background())
+	over()
+	return ctx
+}()
 
 // Count returns the statements issued since the last Reset (or open).
 func (c *QueryCounter) Count() int64 { return c.n.Load() }
@@ -61,13 +93,17 @@ func (c *QueryCounter) Statements() []string {
 var _ pgx.QueryTracer = (*QueryCounter)(nil)
 
 // TraceQueryStart is the count. One call per statement the application hands
-// pgx; the context is returned unchanged because nothing here needs per-query
-// state.
+// pgx; the context is returned unchanged, because nothing here needs per-query
+// state, but for a statement FailWhen takes.
 func (c *QueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	c.mu.Lock()
 	c.n.Add(1)
 	c.stmts = append(c.stmts, data.SQL)
+	pick := c.fails
 	c.mu.Unlock()
+	if pick != nil && pick(data.SQL) {
+		return unsent
+	}
 	return ctx
 }
 

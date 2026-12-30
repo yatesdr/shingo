@@ -27,7 +27,7 @@
             </select>
         </div>
         <button class="btn" data-action="previewProcessChangeover">Preview</button>
-        <button class="btn btn-primary" data-action="startProcessChangeover">Start Changeover</button>
+        <button class="btn btn-primary" data-action="startProcessChangeover"{{if not .BinsKnown}} disabled title="Core has not answered"{{end}}>Start Changeover</button>
     </div>
     {{end}}
 </div>
@@ -59,6 +59,10 @@
             working release was per ORDER, from the orders page — four clicks
             for a four-node changeover, none of them on this screen.
         */}}
+        {{/* Being cancelled: the cancel ends it once its own robots in process are clear (Engine.finishCancelIfClear); RELEASE, CUTOVER, Retry and Skip are refused meanwhile, so none is offered. */}}
+        {{if eq .ActiveChangeover.State "cancelling"}}
+        <span style="font-size:0.9rem">Being cancelled: it ends once its own robots in process are clear</span>
+        {{else}}
         <button class="btn btn-sm" data-action="releaseChangeoverMaterial"
                 title="Release every leg that is holding at inbound staging">Setup Done — Release Material</button>
         {{if .ActiveProcess.TargetStyleID}}
@@ -67,6 +71,7 @@
             {{else}}
                 <button class="btn btn-sm" disabled title="All nodes must complete before cutover">Complete Cutover</button>
             {{end}}
+        {{end}}
         {{end}}
     </div>
 
@@ -116,21 +121,21 @@
                 <td class="mono">{{.NodeName}}{{if .LastOrderError}}<br><span style="color:red;font-size:0.8rem">{{.LastOrderError}}</span>{{end}}{{if .BinReturn}}<br><span style="color:var(--text-muted);font-size:0.8rem">{{.BinReturn}}</span>{{end}}</td>
                 <td>{{if .FromPayload}}{{.FromPayload}} <span style="color:var(--text-muted);font-size:0.8rem">({{.FromRole}})</span>{{else}}<span style="color:var(--text-muted)">&mdash;</span>{{end}}</td>
                 <td>{{if .ToPayload}}{{.ToPayload}} <span style="color:var(--text-muted);font-size:0.8rem">({{.ToRole}})</span>{{else}}<span style="color:var(--text-muted)">&mdash;</span>{{end}}</td>
-                <td>{{template "nodeActions" .}}</td>
+                <td>{{if eq $.ActiveChangeover.State "cancelling"}}<span style="color:var(--text-muted);font-size:0.85rem">Being cancelled</span>{{else}}{{template "nodeActions" .}}{{end}}</td>
             </tr>
             {{end}}
         </tbody>
     </table>
     {{end}}
 
-    {{range .StationTasks}}
+    {{range .Stations}}
     <div style="border:1px solid var(--border);border-radius:6px;padding:0.75rem 1rem;margin-bottom:0.75rem">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.5rem">
             <div>
                 <strong>{{.StationName}}</strong>
-                <span class="badge" style="margin-left:0.5rem">{{.State}}</span>
+                <span class="badge" style="margin-left:0.5rem">{{.Badge}}</span>
             </div>
-            <button class="btn btn-sm" data-action="switchStation:{{.OperatorStationID}}">Complete Station</button>
+            {{if ne $.ActiveChangeover.State "cancelling"}}<button class="btn btn-sm" data-action="switchStation:{{.OperatorStationID}}">Complete Station</button>{{end}}
         </div>
         <table class="table" style="margin:0">
             <thead>
@@ -147,7 +152,7 @@
                     <td class="mono">{{.NodeName}}{{if .LastOrderError}}<br><span style="color:red;font-size:0.8rem">{{.LastOrderError}}</span>{{end}}{{if .BinReturn}}<br><span style="color:var(--text-muted);font-size:0.8rem">{{.BinReturn}}</span>{{end}}</td>
                     <td>{{if .FromPayload}}{{.FromPayload}} <span style="color:var(--text-muted);font-size:0.8rem">({{.FromRole}})</span>{{else}}<span style="color:var(--text-muted)">&mdash;</span>{{end}}</td>
                     <td>{{if .ToPayload}}{{.ToPayload}} <span style="color:var(--text-muted);font-size:0.8rem">({{.ToRole}})</span>{{else}}<span style="color:var(--text-muted)">&mdash;</span>{{end}}</td>
-                    <td>{{template "nodeActions" .}}</td>
+                    <td>{{if eq $.ActiveChangeover.State "cancelling"}}<span style="color:var(--text-muted);font-size:0.85rem">Being cancelled</span>{{else}}{{template "nodeActions" .}}{{end}}</td>
                 </tr>
                 {{end}}
             </tbody>

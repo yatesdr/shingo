@@ -106,8 +106,8 @@ REPO_ROOT="$(pwd)"
 # local edits and commits saved first (deploy/sync-checkout.sh).
 # shellcheck source=deploy/sync-checkout.sh
 . "$REPO_ROOT/deploy/sync-checkout.sh"
-# The rollback slot and the way back both installers print
-# (deploy/rollback-slot.sh: slot_fill, slot_keep_next, print_rollback).
+# What both installers do around the new binary (deploy/rollback-slot.sh): the
+# rollback slot, the conversion before the start, the way back, the backups kept.
 SLOT_BIN=shingocore
 SLOT_UNIT=shingo-core
 SLOT_WHO=Core
@@ -442,12 +442,10 @@ BACKUP_TS=$(date +%Y%m%d-%H%M%S)
 BACKUP_PATH="${BACKUP_DIR}/shingo-pre-install-${BACKUP_TS}.tar.gz"
 echo "==> Creating backup at ${BACKUP_PATH}"
 
-# Prune older backups before creating the new one — keep the most
-# recent 3; nothing else cleans this directory. ls -t
-# orders by mtime newest-first; tail -n +4 skips the first 3 and
-# emits everything older. xargs -r is a no-op when input is empty
-# (fresh install, no prior backups).
-ls -1t "$BACKUP_DIR"/shingo-pre-install-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f || true
+# The newest three are kept, and the one from before the first try of the update
+# under way (THE BACKUPS, deploy/rollback-slot.sh); nothing else cleans this
+# directory.
+backup_prune
 
 BACKUP_FILES=()
 for f in "$LEGACY_CONFIG" /etc/shingo/shingocore.yaml; do
@@ -574,10 +572,8 @@ fi
 
 # print_rollback (deploy/rollback-slot.sh) prints the way back to the build in
 # the rollback slot. It runs at the end of a good install, and from the EXIT
-# trap when the install fails after the binary swap (SWAPPED), with STARTED
-# saying whether Core has started on the new build.
+# trap when the install fails after the binary swap (SWAPPED).
 SWAPPED=no
-STARTED=no
 
 # ----------------------------------------------------------------------
 # FHS directories
@@ -614,7 +610,7 @@ touch "$DEPLOY_MARKER"
 # swap (print_rollback, deploy/rollback-slot.sh). A rerun of the same build keeps the rollback slot,
 # but a run of another build would fill it with this one, so the recipe printed
 # here is the one to keep.
-trap 'rc=$?; rm -f "$DEPLOY_MARKER"; if [ "$rc" -ne 0 ] && [ "$SWAPPED" = yes ]; then echo ""; echo "The install stopped after the new binary went in (exit $rc). To go back to the previous build:"; print_rollback "$STARTED"; fi' EXIT
+trap 'rc=$?; rm -f "$DEPLOY_MARKER"; if [ "$rc" -ne 0 ] && [ "$SWAPPED" = yes ]; then echo ""; echo "The install stopped after the new binary went in (exit $rc). To go back to the previous build:"; print_rollback; fi' EXIT
 
 # ----------------------------------------------------------------------
 # Stop existing core
@@ -907,10 +903,12 @@ echo "==> Linking the wiki folder into /opt/shingo..."
 ln -sfn "$REPO_ROOT/wiki" /opt/shingo/wiki
 
 # ----------------------------------------------------------------------
-# Start service
+# Convert the database, then start the service
 # ----------------------------------------------------------------------
+# Stopped here, the EXIT trap prints the way back from where the database stands.
+slot_migrate_up || { echo "The install FAILED. Backup: $BACKUP_PATH"; exit 1; }
+
 echo "==> Starting shingo-core..."
-STARTED=yes
 systemctl start shingo-core
 # The restart counter is read AFTER the start: a manual start resets NRestarts
 # to 0 (systemd's service_start), so a value read before it, on a box whose Core
@@ -929,12 +927,11 @@ install_failed() {
 }
 
 # WAIT FOR CORE TO ANSWER, NOT FOR is-active. The unit is Type=simple, so it
-# reads active the moment the process exists, while Core is still migrating the
-# database (the column-model migration takes minutes on a large plant database)
-# or already crash-looping on a refused one (Restart=always brings it back every
-# 5 s, active each time). Any HTTP answer counts, not only a healthy one: the
-# web server starts after migrate (cmd/shingocore/main.go: store.Open, then
-# startHTTPServer), so an answer means the migration is done.
+# reads active the moment the process exists, and while it crash-loops
+# (Restart=always brings it back every 5 s, active each time). Any HTTP answer
+# counts, not only a healthy one: the web server starts after the database is
+# open (cmd/shingocore/main.go: store.Open, then startHTTPServer). The database
+# was converted above, so this is the wait for a start.
 #
 # THE PROBE IS GET /login, NOT /api/health. /login answers as soon as the web
 # server does: it renders the sign-in page (www handleLoginPage) and makes no
@@ -966,7 +963,6 @@ if [ "$MODE" = "FRESH" ]; then
     echo "==> Waiting for shingo-core to be active (a fresh box has no database configured, so Core cannot answer yet)"
 else
     echo "==> Waiting up to ${HEALTH_WAIT_S}s for Core to answer ${WEB_URL}"
-    echo "    (a release that migrates the database starts serving only when the migration is done)"
 fi
 HEALTHY=no
 HEALTH_CODE=""
@@ -1105,6 +1101,7 @@ else
     echo "==> journald restarted: $(systemctl is-active systemd-journald)"
 fi
 
+backup_update_done
 echo ""
 echo "============================================================"
 echo " shingo-core install complete"
@@ -1121,7 +1118,7 @@ echo " Version: ${BUILD_VERSION} (${BUILD_COMMIT})"
 sync_checkout_source_line
 echo " Logs:    sudo journalctl -u shingo-core -f"
 if [ -n "$DB_FROM" ]; then
-    print_rollback yes
+    print_rollback
 fi
 if [ "$MODE" = "FRESH" ]; then
     echo ""

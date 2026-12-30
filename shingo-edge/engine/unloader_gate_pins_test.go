@@ -11,7 +11,7 @@ import (
 )
 
 // unloader_gate_pins_test.go: the three unloader re-pull gates, CLEAR
-// (ClearBin), PUSH EMPTY (PushEmptyOut) and U2-landed (applyManualSwap). Each
+// (ClearBin), PUSH EMPTY (PushBin) and U2-landed (applyManualSwap). Each
 // fires only when the node's claim says AutoPush, and each asks Core only for
 // the unloader that owns the node (rePushOwnUnloader), not the all-unloader
 // sweep, which would read Core once per auto-pulling consume loader and pull a
@@ -125,18 +125,18 @@ func TestPinUnloaderGate_Clear(t *testing.T) {
 	f := newUGFixture(t, "UGC")
 	f.core.set(f.nCore, true, "PART-UG")
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin")
 	f.checkGate(t, "CLEAR", f.core.nodeBinReads()-before, 0, 1, 0) // the gate reads the table; the clear answers hadBin
 }
 
-// TestPinUnloaderGate_PushEmpty: PUSH EMPTY at N (an empty carrier on it). One
-// read, by the gate; the tap reads the bins table (site 5 of the reads).
+// TestPinUnloaderGate_PushEmpty: PUSH EMPTY at N (an empty carrier on it). The
+// tap names the bin its tile showed and reads nothing; the gate reads the table.
 func TestPinUnloaderGate_PushEmpty(t *testing.T) {
 	t.Parallel()
 	f := newUGFixture(t, "UGP")
 	f.core.set(f.nCore, true, "")
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.PushEmptyOut(f.n), "PushEmptyOut")
+	testutil.MustNoErr(t, f.eng.PushBin(f.n, drawn(f.eng, f.n)), "PushBin")
 	f.checkGate(t, "PUSH EMPTY", f.core.nodeBinReads()-before, 0, 1, 0)
 }
 
@@ -146,12 +146,7 @@ func TestPinUnloaderGate_U2Landed(t *testing.T) {
 	t.Parallel()
 	f := newUGFixture(t, "UGL")
 	f.core.set(f.nCore, true, "")
-	nNode, err := f.db.GetProcessNode(f.n)
-	testutil.MustNoErr(t, err, "read N")
-	_, _, claim, err := f.eng.loadActiveNode(f.n)
-	testutil.MustNoErr(t, err, "load N")
-	_, u2Err := f.eng.createUnloaderEmptyOut(nNode, claim, 0)
-	testutil.MustNoErr(t, u2Err, "the U2, without the tap's own gate")
+	f.core.sendOut(f.nCore) // with no tap, so without the tap's own gate
 	moves := scMovesFrom(t, f.db, f.nCore)
 	if len(moves) != 1 {
 		t.Fatalf("fixture: U2s leaving %s = %d, want 1", f.nCore, len(moves))
@@ -180,7 +175,7 @@ func TestPinUnloaderGate_OffAtALoaderWithoutAutoPush(t *testing.T) {
 	f.core.set(f.w3Core, true, "PART-UG")
 	f.core.set(f.nCore, false, "")
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.ClearBin(f.w3, "", false, nil), "ClearBin at W3 (M, auto_push off)")
+	testutil.MustNoErr(t, f.eng.ClearBin(f.w3, drawn(f.eng, f.w3), "", false, nil), "ClearBin at W3 (M, auto_push off)")
 	if got := f.fulls(t, f.nCore) + f.fulls(t, f.n2Core) + f.fulls(t, f.w3Core); got != 0 {
 		t.Errorf("U1s after CLEAR at a loader without auto_push = %d, want 0", got)
 	}

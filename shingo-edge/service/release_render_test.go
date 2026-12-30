@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -165,14 +166,13 @@ func TestReleaseOffers_EachButtonGetsItsReleasesOffer(t *testing.T) {
 		return orders.Order{ID: id, ProcessNodeID: &nodeID, Status: protocol.StatusStaged, StationWait: iptr(at),
 			WaitKind: st, ReleaseFacts: facts}
 	}
-	claim := &processes.NodeClaim{Role: protocol.ClaimRoleConsume, PayloadCode: "SYN-PART"}
 	rows := func(legs []orders.Order, named []int64, changes bool) ReleaseOfferRows {
 		co := map[int64]bool{}
 		for _, id := range named {
 			co[id] = true
 		}
-		return ReleaseOfferRows{NodeID: nodeID, CoreNode: node, Claim: claim,
-			Runtime: &processes.RuntimeState{RemainingUOPCached: 30}, Legs: legs, Changeover: co, TaskChanges: changes}
+		return ReleaseOfferRows{NodeID: nodeID, CoreNode: node, Seat: release.OfferFacts{Role: protocol.ClaimRoleConsume,
+			Parts: []string{"SYN-PART"}, Count: iptr(30)}, Legs: legs, Changeover: co, TaskChanges: changes}
 	}
 	say := func(o *release.Offer) string {
 		if o == nil {
@@ -233,25 +233,44 @@ func TestReleaseOffers_EachButtonGetsItsReleasesOffer(t *testing.T) {
 	}
 	// The seat with no runtime row: the count is unknown, not 0.
 	r := rows([]orders.Order{leg(41, 0, supply)}, nil, false)
-	r.Runtime = nil
+	r.Seat.Count = nil
 	if _, offers := ReleaseOffers(r, nil); !offers["41"].Asks || offers["41"].Count {
 		t.Errorf("no runtime row: offer %+v, want one that asks and keys no count", offers["41"])
 	}
 }
 
-// L9: the chip reads every live leg's sentence at the node, not only the
-// runtime's active order's.
-func TestReleaseHeld(t *testing.T) {
+// L9: the tile reads every live leg's sentence at the node, not only the
+// runtime's active order's: a remembered release is held, amber only when Core
+// refused one.
+func TestReleasePress(t *testing.T) {
 	t.Parallel()
-	got := releaseHeld([]orders.Order{
-		{Status: protocol.StatusStaged, ReleaseHeld: "waiting for the bin on SYN-PRESS to be lifted"},
-		{Status: protocol.StatusStaged, ReleaseHeld: "Core rejected the release: invalid_state"},
-		{Status: protocol.StatusStaged, ReleaseHeld: "waiting for the bin on SYN-PRESS to be lifted"},
-		{Status: protocol.StatusCancelled, ReleaseHeld: "an ended leg says nothing"},
-		{Status: protocol.StatusInTransit},
-	})
-	want := "waiting for the bin on SYN-PRESS to be lifted; Core rejected the release: invalid_state"
-	if got != want {
-		t.Errorf("chip = %q, want %q", got, want)
+	held := orders.Order{Status: protocol.StatusStaged, ReleaseHeld: "waiting for the bin on SYN-PRESS to be lifted", ReleaseIntent: "{}"}
+	refused := orders.Order{Status: protocol.StatusStaged, ReleaseHeld: "RELEASE refused: the robot is elsewhere"}
+	quiet := []orders.Order{{Status: protocol.StatusCancelled, ReleaseHeld: "an ended leg says nothing"}, {Status: protocol.StatusInTransit}}
+	if got := releasePress(quiet); got != nil {
+		t.Errorf("no leg has one: %+v, want nothing", got)
+	}
+	pressed := release.Intent{PressedAt: time.Now()}
+	raw, err := pressed.Encode()
+	testutil.MustNoErr(t, err, "encode")
+	timed := held
+	timed.ReleaseIntent = raw
+	at := "RELEASE at " + pressed.PressedAt.Format("15:04") + " held"
+	if got := releasePress([]orders.Order{timed}); got == nil || got.Text != at+": waiting for the bin on SYN-PRESS to be lifted" {
+		t.Errorf("a press whose time is kept = %+v, want it said", got)
+	}
+	// Remembered, and nothing has said yet what holds it: the button is gone, so
+	// the press is said all the same.
+	timed.ReleaseHeld, timed.ReleaseWaits = "", true
+	if got := releasePress([]orders.Order{timed}); got == nil || got.Text != at {
+		t.Errorf("a press with no reason yet = %+v, want %q", got, at)
+	}
+	const says = "RELEASE held: waiting for the bin on SYN-PRESS to be lifted"
+	if got := releasePress(append(quiet, held, held)); got == nil || *got != (domain.TilePress{Text: says}) {
+		t.Errorf("held = %+v, want %q", got, says)
+	}
+	want := domain.TilePress{Text: says + "; RELEASE refused: the robot is elsewhere", Refused: true}
+	if got := releasePress([]orders.Order{held, refused, held}); got == nil || *got != want {
+		t.Errorf("one held, one refused = %+v, want %+v", got, want)
 	}
 }

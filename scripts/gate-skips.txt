@@ -32,7 +32,6 @@ shingoedge/engine TestBudget_EdgeConsumeTwoRobot measurement instrument that ass
 shingoedge/engine TestBudget_EdgeProduceTwoRobot measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
 shingoedge/engine TestBudget_EdgeChangeoverTwoRobot measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
 shingoedge/engine TestBudget_EdgeSourcingStateReplace measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
-shingoedge/engine TestArmIntentCost measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand
 shingoedge/engine TestReleaseCosts measurement instrument; run with RELEASE_COUNTS=1 | a cost instrument; RELEASE_COUNTS=1 runs it by hand
 
 shingocore/engine TestBudget_ScannerPass measurement instrument that asserts nothing | a cost instrument; BUDGET_COUNTS=1 runs it by hand

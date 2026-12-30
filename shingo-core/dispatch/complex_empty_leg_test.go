@@ -59,15 +59,15 @@ func TestReserveConfirm_EmptyLegClaimsEmptyCarrier(t *testing.T) {
 	// pickup line full → store at storeNode → pickup EMPTY at src → deliver to line.
 	steps := []resolvedStep{
 		{Action: "wait", Node: lineNode.Name},
-		{Action: "pickup", Node: lineNode.Name},
+		{Action: "pickup", Takes: protocol.TakesOld, Node: lineNode.Name},
 		{Action: "dropoff", Node: storeNode.Name},
-		{Action: "pickup", Node: src.Name, Empty: true},
+		{Action: "pickup", Takes: protocol.TakesNew, Node: src.Name, Empty: true},
 		{Action: "dropoff", Node: lineNode.Name},
 	}
 	// The plan as persisted: the order's rows point into it.
 	stepsJSON, err := json.Marshal(steps)
 	testutil.MustNoErr(t, err, "marshal the plan")
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(stepsJSON)), "persist the plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, order.ID, string(stepsJSON)), "persist the plan")
 	plan := BuildComplexPlan(steps)
 	// The store drop first, as DispatchPreparedComplex does (slots before bins):
 	// it is a standalone STOR node, a slot need (slotNeedsOver asks the plain
@@ -162,13 +162,15 @@ func TestDispatcher_ComplexOrder_QueuesOnDryEmptyPool(t *testing.T) {
 		},
 	})
 
+	prScanPass(t, d, db, "empty-dry-1") // the door's one acquire
+
 	// The order must exist at Core and be WAITING — NOT rejected via sendError.
 	order, err := db.GetOrderByUUID("empty-dry-1")
 	if err != nil {
 		t.Fatalf("get order: %v — a dry empty pool must create the order waiting, not reject it at intake", err)
 	}
-	// `queued` is the rung: a dry pool is a hand that is short, and the intake
-	// knows it waits, so it parks with its cause.
+	// `queued` is the rung: a dry pool is a hand that is short, so the acquire
+	// parks it with its cause.
 	if order.Status != StatusQueued {
 		t.Errorf("status = %q, want %q (a dry empty pool is sourceable-eventually — it must wait, not fail)", order.Status, StatusQueued)
 	}

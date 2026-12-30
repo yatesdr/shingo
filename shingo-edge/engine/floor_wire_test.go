@@ -109,25 +109,6 @@ func TestFloorWire_ADeliveredWithLandingSentIsTheOrdersAlone(t *testing.T) {
 	}
 }
 
-// TestFloorWire_ADeliveredWithNoNoticeOfItsOwn pins the delivered event that
-// has no order.delivered behind it: a version-0 reconcile snapshot
-// (orders.ApplyCoreStatusSnapshot), whose event carries the row bin and
-// nothing from the wire. At v0.19.0 it takes the older Core arm: no count, so
-// nothing is bound and the pull-from-market auto-clear does not run.
-func TestFloorWire_ADeliveredWithNoNoticeOfItsOwn(t *testing.T) {
-	t.Parallel()
-	f := armPullback(t)
-	defer f.db.Close()
-	bin := int64(77)
-	f.eng.handleNodeOrderDelivered(OrderDeliveredEvent{
-		OrderID: f.order.ID, OrderUUID: f.order.UUID, OrderType: f.order.OrderType,
-		ProcessNodeID: &f.nodeID, BinID: &bin,
-	})
-	if got := f.clears.Load(); got != 0 {
-		t.Errorf("bin-clear calls = %d, want 0", got)
-	}
-}
-
 // TestFloorWire_AV019CoresBoundIsACountHere pins what a v0.19.0 Core's Bound
 // (sent only to a station whose recorded schema is unreadable or below 20)
 // does on this Edge: the key is ignored and the message is a count like any

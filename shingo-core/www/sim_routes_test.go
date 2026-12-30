@@ -83,6 +83,16 @@ func TestSimInjectionRoutes(t *testing.T) {
 	if !sim.CancelFails() {
 		t.Fatal("cancel-fails did not reach the simulator")
 	}
+	for _, url := range []string{
+		"/api/sim/robot/hold?id=AMR-02&by=person-1",
+		"/api/sim/robot/place?id=AMR-02&at=SPOT-A&off=0.8",
+		"/api/sim/robot/restart?id=AMR-01",
+		"/api/sim/no-cart?at=SPOT-A&on=1",
+	} {
+		if rec := doSim(t, r, http.MethodPost, url); rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", url, rec.Code, rec.Body)
+		}
+	}
 
 	// Bad input is refused, not guessed at.
 	for _, url := range []string{
@@ -90,6 +100,12 @@ func TestSimInjectionRoutes(t *testing.T) {
 		"/api/sim/robot/fault?id=AMR-99&on=1",    // not in the fleet
 		"/api/sim/robot/deck?id=AMR-01&loaded=x", // unreadable
 		"/api/sim/cancel-fails",                  // no on=
+		"/api/sim/robot/hold?id=AMR-99&by=p",     // not in the fleet
+		"/api/sim/robot/place?id=AMR-01",         // no at=
+		"/api/sim/robot/place?id=AMR-01&at=A&off=x",
+		"/api/sim/robot/restart?id=AMR-01&blank=0",
+		"/api/sim/no-cart?at=SPOT-A",
+		"/api/sim/no-cart?on=1",
 	} {
 		if rec := doSim(t, r, http.MethodPost, url); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: want 400, got %d %s", url, rec.Code, rec.Body)
@@ -108,9 +124,13 @@ func TestSimInjectionRoutes(t *testing.T) {
 	if !body.CancelFails {
 		t.Errorf("listing must report cancel_fails on: %+v", body)
 	}
+	// AMR-01 is silent in its restart and stands at a place of its own, having
+	// worked no point; AMR-02 stands beside a spot, so it has a place and no name.
+	ownX, ownY := simulator.PointPlace("AMR-01")
+	spotX, spotY := simulator.PointPlace("SPOT-A")
 	want := []simRobotJSON{
-		{ID: "AMR-01", Fault: true},
-		{ID: "AMR-02", DeckLoaded: true},
+		{ID: "AMR-01", Fault: true, Placed: true, X: ownX, Y: ownY},
+		{ID: "AMR-02", DeckLoaded: true, HeldBy: "person-1", Connected: true, Placed: true, X: spotX + 0.8, Y: spotY},
 	}
 	if len(body.Robots) != len(want) {
 		t.Fatalf("want %+v, got %+v", want, body.Robots)

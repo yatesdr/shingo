@@ -3,20 +3,28 @@ package engine
 import (
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
 
-// goAtRequest is a REQUEST saying go at its position: it clears a pause or an
-// off there and stamps the position's last go (processes.GoReorder). A person's
-// REQUEST only: the sweep's own ask (the autoreorder trigger) is not a go, and
-// is never made at a held position. Called where the keeper's re-arm is, once
-// the request has passed every refusal, so a refused REQUEST says nothing. A
-// failed write is logged and does not fail the request.
-func (e *Engine) goAtRequest(node *processes.Node, trigger string) {
+// restartAtRequest is a person's REQUEST restarting the keepers at its
+// position (processes.RestartKeepers), in one statement: auto-reorder, and
+// keep-staged where the claim keeps a spot. It ends a hold there and stamps
+// the restart the idle rule's hour starts from. The sweep's own ask (the
+// autoreorder trigger) restarts nothing: an automatic ask is no person's word.
+// Called once the request has passed every refusal, so a refused REQUEST says
+// nothing. A failed write is logged and does not fail the request: the swap is
+// what was asked for, and the next REQUEST or the tile restarts them.
+// PIN: TestKeepStagedKeeper_AutoReordersOwnAskRestartsNothing, TestGo_ARequestEndsEveryHoldButTheLines
+func (e *Engine) restartAtRequest(node *processes.Node, claim *processes.NodeClaim, trigger string) {
 	if trigger == protocol.EpisodeTriggerAutoreorder {
 		return
 	}
-	if err := processes.GoReorder(e.db.DB, node.ID, clock.Now()); err != nil {
-		e.logFn("auto-reorder: node %s: the go on REQUEST: %v", node.Name, err)
+	keepers := []domain.Keeper{domain.KeeperAutoReorder}
+	if spotNode(claim) != "" {
+		keepers = append(keepers, domain.KeeperKeepStaged)
+	}
+	if err := processes.RestartKeepers(e.db.DB, node.ID, clock.Now(), keepers...); err != nil {
+		e.logFn("keepers: node %s: the restart on REQUEST: %v", node.Name, err)
 	}
 }

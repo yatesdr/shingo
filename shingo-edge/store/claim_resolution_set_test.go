@@ -37,6 +37,7 @@ func TestNodeClaimSet_MatchesThePerNodeResolver(t *testing.T) {
 			StyleID: styleID, CoreNodeName: name, Role: "consume",
 			SwapMode: protocol.SwapModeSingleRobot, PayloadCode: payload, UOPCapacity: 100,
 			InboundStaging: "SET-IN", OutboundStaging: "SET-OUT", OutboundDestination: "SET-DEST",
+			InboundSource: "SRC-GROUP",
 		})
 		if err != nil {
 			t.Fatalf("upsert claim %s/%s: %v", name, payload, err)
@@ -116,6 +117,7 @@ func TestNodeClaimSet_SharesOneClaimPerRow(t *testing.T) {
 		StyleID: styleID, CoreNodeName: "ALIAS_WINDOW", Role: "consume",
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-SHARED", UOPCapacity: 100,
 		InboundStaging: "ALIAS-IN", OutboundStaging: "ALIAS-OUT", OutboundDestination: "ALIAS-DEST",
+		InboundSource: "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert claim: %v", err)
 	}
@@ -157,6 +159,7 @@ func TestResolveExact_EqualsActiveFirstPlusGuard(t *testing.T) {
 		if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: c.style, CoreNodeName: c.node, Role: "consume", SwapMode: protocol.SwapModeSingleRobot,
 			PayloadCode: "P", UOPCapacity: 10, InboundStaging: "IN", OutboundStaging: "OUT", OutboundDestination: "DEST",
+			InboundSource: "SRC-GROUP",
 		}); err != nil {
 			t.Fatalf("claim %s: %v", c.node, err)
 		}

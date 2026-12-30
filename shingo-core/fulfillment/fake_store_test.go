@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"errors"
 	"shingocore/store/reservations"
+	"time"
 
 	"shingo/protocol"
 	"shingocore/domain"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/stationlog"
 )
 
 // fakeStore is an in-memory Store used by the fulfillment scanner unit tests. It
@@ -40,6 +42,10 @@ type fakeStore struct {
 	errCountInFlight   error
 	errCountBinsByNode error
 	errReserveBin      error // soft-acquire (ReserveForDispatch) failure
+	errHoldsTrip       error
+
+	// tripHold is the press every cart's trip waits for; nil, none.
+	tripHold *stationlog.TripHold
 
 	// getNodeByDotNameFn, when non-nil, replaces the default map lookup for
 	// GetNodeByDotName — lets a test make specific names resolve or fail.
@@ -56,10 +62,10 @@ type fakeStore struct {
 	clearedBinIDs        []int64    // orderIDs that FORGOT a stale held-bin pointer
 	errListReservations  error      // inject to make the reservations read fail
 	binIDUpdates         [][2]int64 // (orderID, binID)
-	sourceNodeUpdates    []sourceNodeUpdate
 	statusUpdates        []statusUpdate
 	queueReasons         []queueReasonUpdate
 	capacityExcludeIDs   []int64 // excludeID passed to each capacity-gate in-flight count
+	tripsAsked           []int64 // the carts a press was asked of (HoldsTrip)
 	childrenByParent     map[int64][]*nodes.Node
 }
 
@@ -68,11 +74,6 @@ type queueReasonUpdate struct {
 	Reason  string
 	Code    string
 	Cause   string
-}
-
-type sourceNodeUpdate struct {
-	OrderID    int64
-	SourceNode string
 }
 
 type statusUpdate struct {
@@ -122,6 +123,16 @@ func (f *fakeStore) GetOrderByUUID(uuid string) (*orders.Order, error) {
 		}
 	}
 	return nil, errors.New("order not found")
+}
+
+// GetBin has no bin to read: an order whose cart cannot be read goes on to the
+// hand, which asks again (waitsForItsLock).
+func (f *fakeStore) GetBin(int64) (*bins.Bin, error) { return nil, errors.New("bin not found") }
+
+// HoldsTrip records the cart asked of and answers tripHold, or errHoldsTrip.
+func (f *fakeStore) HoldsTrip(bin int64, _ time.Duration) (*stationlog.TripHold, error) {
+	f.tripsAsked = append(f.tripsAsked, bin)
+	return f.tripHold, f.errHoldsTrip
 }
 
 func (f *fakeStore) GetOrder(id int64) (*orders.Order, error) {
@@ -221,13 +232,6 @@ func (f *fakeStore) ListReservationsByOrder(orderID int64) ([]reservations.Reser
 		}
 	}
 	return out, nil
-}
-
-func (f *fakeStore) UpdateOrderSourceNode(id int64, sourceNode string) error {
-	f.sourceNodeUpdates = append(f.sourceNodeUpdates, sourceNodeUpdate{
-		OrderID: id, SourceNode: sourceNode,
-	})
-	return nil
 }
 
 // UpdateOrderStatus is not a Store method (the scanner transitions via

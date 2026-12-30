@@ -47,7 +47,8 @@ const src = fs.readFileSync(path.join(SRC_DIR, 'operator-release.js'), 'utf8');
 const ctx = vm.createContext({ esc: (s) => String(s) });
 require('./lend-count.js')(ctx);
 vm.runInContext(
-    ['releaseHeaderWords', 'releaseButtonHTML', 'releasePromptStep1HTML'].map((f) => extractFn(src, f)).join('\n') +
+    /^const PULL_PARTS_LABEL = .*$/m.exec(src)[0] + '\n' +
+    ['releaseHeaderWords', 'releaseButtonHTML', 'chipRatio', 'releasePromptStep1HTML'].map((f) => extractFn(src, f)).join('\n') +
     '\nthis.releasePromptStep1HTML = releasePromptStep1HTML;', ctx);
 const { releasePromptStep1HTML } = ctx;
 

@@ -19,7 +19,7 @@ type attributingEmitter struct {
 func (a *attributingEmitter) AttributeTick(processID, pointStyleID int64) TickIdentity { return a.id }
 
 // TestPoll_TheCountedReadCarriesTheAttributedIdentity: the stroke is counted
-// under the PLC's part and the attributed style, not the reporting point's.
+// under the PLC's part and the attributed style, not the running style's.
 func TestPoll_TheCountedReadCarriesTheAttributedIdentity(t *testing.T) {
 	t.Parallel()
 	em := &attributingEmitter{}

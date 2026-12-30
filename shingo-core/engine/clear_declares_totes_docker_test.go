@@ -7,14 +7,15 @@ import (
 
 	"shingo/protocol/testutil"
 	"shingocore/fleet/simulator"
+	"shingocore/service"
 	"shingocore/store/bins"
 )
 
-// TestClearDeclare_InTheCMSClearsTransaction: at a CMS boundary the clear owns
-// the transaction that books the departure (ClearForReuseStampAndBookDeparture's
-// second arm), and the declared height is written in that same transaction,
-// after the clear: layers × the cart's own totes per layer, with the
-// departure booked as it always was. The other arm is the www door's
+// TestClearDeclare_InTheCMSClearsTransaction: at a CMS boundary the clear books
+// the departure in its transaction (ClearForReuseStampAndBookDeparture), and
+// the declared height is written in that same transaction, after the clear:
+// layers × the cart's own totes per layer, with the departure booked as it
+// always was. A clear that owes CMS nothing is the www door's
 // TestBinClear_DeclaresTheHeight.
 func TestClearDeclare_InTheCMSClearsTransaction(t *testing.T) {
 	t.Parallel()
@@ -29,13 +30,13 @@ func TestClearDeclare_InTheCMSClearsTransaction(t *testing.T) {
 	testutil.MustNoErr(t, err, "type the cart")
 
 	two := 2
-	_, err = eng.ClearForReuseStampAndBookDeparture(bin.ID, nodeID, nil, bins.StampNone, &two)
+	_, err = eng.ClearForReuseStampAndBookDeparture(bin.ID, nodeID, nil, bins.StampNone, &two, service.Beside{})
 	testutil.MustNoErr(t, err, "clear and declare at a boundary")
 
 	var totes, declared int
 	testutil.MustNoErr(t, db.QueryRow(`SELECT COALESCE(totes_on_cart, -1) FROM bins WHERE id=$1`, bin.ID).Scan(&totes), "read the count")
 	testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM bin_uop_ledger WHERE bin_id=$1 AND op='totes_declared'
-		AND source='engine/cms_transactions.go:ClearForReuseAndBookDeparture'`, bin.ID).Scan(&declared), "read the ledger")
+		AND source='service/bin_manifest.go:ClearForReuse'`, bin.ID).Scan(&declared), "read the ledger")
 	if totes != 16 || declared != 1 {
 		t.Errorf("after the boundary clear: totes_on_cart %d (-1 unknown), totes_declared rows %d; want 16 and 1", totes, declared)
 	}

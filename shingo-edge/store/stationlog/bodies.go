@@ -3,8 +3,8 @@ package stationlog
 import "shingo/protocol"
 
 // Reading is a KindReading row's body: one counted read of a counter, a
-// reporting point's (Point) or a station counter's (Counter, whose second tag
-// is Value2). Delta and Anomaly are the read's (plc.CalculateDelta); CatchUp
+// production counter's (Point) or a station counter's (Counter, whose second
+// tag is Value2). Delta and Anomaly are the read's (plc.CalculateDelta); CatchUp
 // says why the read is a catch-up, "" when it is not; At is the read's time,
 // for display (TimeLayout).
 type Reading struct {
@@ -92,9 +92,14 @@ type Told struct {
 // bind, a leave, a capture, a pile drain, a count, a hold carried, cleared or
 // dropped, a stop and its lift, the ledger's charges and write-offs): the seat,
 // its Core node on a capture and a hold carried (empty on the others), the cart
-// and generation the row is about, the parts and part it moves, the cart's
-// count after it where it sets one, why, and the door (By).
+// and generation the row is about (a capture's: the bin the parts came off, 0
+// where the RELEASE knew none, when it is the seat's), the parts and part it
+// moves, the cart's count after it where it sets one, why, and the door (By).
+// AsOf is the row a count of Core's was declared at, a bind's by a count or a
+// hand load too (countSupersedes), nil for a count that names none; Parts is then
+// what the seat's rows since AsOf make of the number Core said (StatedAt).
 // PIN: TestCapture_TheRowNamesTheSeatAndItsNode
+// PIN: TestCapture_TheRowNamesTheBinTheReleaseWorkedOut
 type Change struct {
 	Seat   int64  `json:"seat"`
 	Node   string `json:"node,omitempty"`
@@ -105,6 +110,7 @@ type Change struct {
 	Count  *int   `json:"count,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	By     string `json:"by,omitempty"`
+	AsOf   *Ref   `json:"as_of,omitempty"`
 }
 
 // Release is a KindRelease row's body: a RELEASE of Cart at the seat, its

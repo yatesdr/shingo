@@ -154,15 +154,11 @@ func GroupsOf(fx scenefixtures.Plant) map[string][]string {
 	return out
 }
 
-// BinTypeOf resolves a payload code to its first bin type in the pull.
-func BinTypeOf(fx scenefixtures.Plant) func(string) string {
+// PartCarriersOf is the pull's catalog as the station service reads it
+// (SetPartCarriers): a part's carriers in the pull's order, the catalog held.
+func PartCarriersOf(fx scenefixtures.Plant) func(string) ([]string, bool) {
 	m := fx.PayloadBinTypeCodes()
-	return func(code string) string {
-		if codes := m[code]; len(codes) > 0 {
-			return codes[0]
-		}
-		return ""
-	}
+	return func(code string) ([]string, bool) { return m[code], true }
 }
 
 // SeedRoutingSet writes a process's routing set the way an engineer would:

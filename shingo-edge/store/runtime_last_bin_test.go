@@ -9,11 +9,10 @@ import (
 )
 
 // TestEmptyingASlotRemembersTheBinThatLeft is the store half of the empty-slot
-// guard: each of the five writers here that sets active_bin_id to NULL records
+// guard: each of the four writers here that sets active_bin_id to NULL records
 // the departing bin and its active_bin_epoch in last_bin_id / last_bin_epoch
 // (processes.rememberDepartedBin) in its one statement, and a second emptying
-// of an already empty slot keeps the record. SetProcessNodeActiveBinIDAndEpoch,
-// the production one, writes its bind row beside it (a second statement).
+// of an already empty slot keeps the record.
 // LeaveProcessNodeSeat writes the same columns and is not exercised here.
 func TestEmptyingASlotRemembersTheBinThatLeft(t *testing.T) {
 	t.Parallel()
@@ -30,9 +29,6 @@ func TestEmptyingASlotRemembersTheBinThatLeft(t *testing.T) {
 		"SetProcessNodeRuntimeWithBinAndEpoch(nil)": func(db *DB, node int64) error {
 			return db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, nil, 0, 0)
 		},
-		"SetProcessNodeActiveBinIDAndEpoch(nil)": func(db *DB, node int64) error {
-			return db.SetProcessNodeActiveBinIDAndEpoch(node, nil, 0)
-		},
 	}
 	for name, empty := range writers {
 		t.Run(name, func(t *testing.T) {
@@ -46,12 +42,8 @@ func TestEmptyingASlotRemembersTheBinThatLeft(t *testing.T) {
 
 			counter.Reset()
 			testutil.MustNoErr(t, empty(db, node), "empty the slot")
-			want := int64(1)
-			if name == "SetProcessNodeActiveBinIDAndEpoch(nil)" {
-				want = 2
-			}
-			if got := counter.Count(); got != want {
-				t.Errorf("emptying issued %d statements, want %d", got, want)
+			if got := counter.Count(); got != 1 {
+				t.Errorf("emptying issued %d statements, want 1", got)
 			}
 			testutil.MustNoErr(t, empty(db, node), "empty it again")
 

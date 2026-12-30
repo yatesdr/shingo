@@ -1,17 +1,16 @@
-import { el, fillColor, postAction, STATION_TOASTS, fetchWithTimeout, formatETA } from './operator-util.js';
+import { el, postAction, postAnswer, sayLostTap, SENDS, STATION_TOASTS, fetchWithTimeout } from './operator-util.js';
 import { formatClock } from '/static/shared/clock.js';
 import { toast } from '/static/shared/notice.js';
 import { countBracketed, typedNote } from '/static/shared/count-words.js';
-import { getView, claimedNodes, isReplenishing, getLink } from './operator-state.js';
-import { isActive } from './order-status.js';
-import { ROLE_WORDS, clearRunning, CLEAR_RUNNING } from './operator-window-state.js';
-import { loaderOf, tileRole, takesBare, stageTwoOn, carriersOf, isDedicated, isUnloaderWindow, boardLayout, isBoard, staleSign } from './operator-board-model.js';
+import { getView, claimedNodes, getLink } from './operator-state.js';
+import { tileView } from './operator-tile.js';
+import { loaderOf, isDedicated, isUnloaderWindow, outboundOf, pressWaits, binSeen, windowAct, boardLayout, isBoard, staleSign } from './operator-board-model.js';
 import { clearChoices, choiceLabel, heightWords, isLit, clearHighlight } from './operator-board-model.js';
-import { windowWords, tileCount, ratioFor } from './operator-board-model.js';
+import { ratioFor } from './operator-board-model.js';
+import { binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
 import { renderBoard, resetBoard } from './operator-board.js';
 import { mountFlowPanel, openFlowPanel, syncFlowPanel } from './operator-flow.js';
 import { ensureComposer } from './composer-boot.js';
-import { confirmResumeKeepStaged } from './operator-supply-refusal.js';
 import { openKeypad } from './operator-keypad.js';
 import { openInstructions } from './operator-instructions.js';
 
@@ -24,9 +23,11 @@ const footerBadge = document.getElementById('os-footer-badge');
 let openModalRef = null;
 let openLoadBinRef = null;
 let loadViewRef = null;
+let cardActionRef = null;
 
 export function setRenderRefs(refs) {
     openModalRef = refs.openModal;
+    cardActionRef = refs.cardAction;
     openLoadBinRef = refs.openLoadBin;
     loadViewRef = refs.loadView;
 }
@@ -103,11 +104,11 @@ export function renderHeader() {
     } else if (header === 'changeover') {
         if (view.active_changeover) {
             headerActions.appendChild(headerBtn('CUTOVER', 'cutover', confirmCutover));
-            // CANCEL during an active changeover aborts every in-flight evac
-            // and supply order on the process's node tasks, marks the
-            // changeover row cancelled and puts the process back to
-            // active_production on the from-style; Core resolves orders already
-            // mid-route. It is destructive, so it confirms first.
+            // CANCEL during an active changeover asks Core to act on the
+            // changeover's own orders still coming to its positions, another
+            // flow's left to run (Engine.CancelChangeover); the changeover is
+            // cancelled when Core answers. It confirms first, twice when a
+            // robot would be sent home with its bin.
             headerActions.appendChild(headerBtn('CANCEL', 'cancel-changeover', confirmCancelChangeover));
         } else {
             headerActions.appendChild(headerBtn('CHANGEOVER', 'changeover', openComposerPicker));
@@ -115,8 +116,8 @@ export function renderHeader() {
     }
 
     // The line's auto-reorder switch, where Processes shows it on the station
-    // (view.auto_reorder_switch), named as the line's: a tile's chip is its
-    // own position's (auto_reorder_chip, "REORDER AT 110: ..."). The server
+    // (view.auto_reorder_switch), named as the line's: a tile's word is its own
+    // position's (auto_reorder_chip, "Auto-reorder off"). The server
     // refuses turning it on without a readable counter and says why.
     if (view.auto_reorder_switch) {
         const on = !!view.auto_reorder_switch.on;
@@ -124,12 +125,12 @@ export function renderHeader() {
             'auto-reorder' + (on ? '' : ' off'), () => confirmAutoReorderFlip(!on)));
     }
 
+    headerActions.appendChild(headerBtn('Instructions', 'instructions', openInstructions));
     headerActions.appendChild(headerBtn('REFRESH', 'refresh', loadViewRef));
 
     // THE INSTRUCTIONS BUTTON: the board's reader for the repo's
     // wiki/Instructions pages. The one cyan on the screen, so it catches
     // the eye at a glance (the guide's --info token).
-    headerActions.appendChild(headerBtn('Instructions', 'instructions', openInstructions));
 }
 
 // confirmAutoReorderFlip asks before switching the line's auto-reorder: off
@@ -146,7 +147,7 @@ function confirmAutoReorderFlip(turnOn) {
         textContent: turnOn ? 'Positions ask for material on their own again.'
             : 'No position asks for material on its own until someone turns it back on. REQUEST still asks.' }));
     const confirm = el('button', { className: 'os-co-picker-btn' + (turnOn ? '' : ' danger'),
-        textContent: turnOn ? 'TURN ON' : 'TURN OFF' });
+        textContent: turnOn ? 'TURN ON' : 'TURN OFF', dataset: SENDS });
     confirm.addEventListener('click', async () => {
         overlay.remove();
         const ok = await postAction('/api/operator-stations/' + sid + '/auto-reorder', { on: turnOn }, loadViewRef);
@@ -175,6 +176,11 @@ export function openComposerPicker(targetStyleID) {
 }
 
 
+// CANCEL_SAYS is the line under CANCEL's first confirm.
+// PIN: TestJSUnits/operator-loader-station.test.js
+const CANCEL_SAYS = "Only this changeover's robots are called off. A robot with a bin is sent home with it. " +
+    'Other robots keep their jobs.';
+
 async function confirmCancelChangeover() {
     const view = getView();
     const pid = view.process.id;
@@ -183,14 +189,14 @@ async function confirmCancelChangeover() {
     const panel = el('div', { className: 'os-co-picker' });
     panel.appendChild(el('div', { className: 'os-co-picker-title',
         textContent: 'Cancel changeover to ' + (co.to_style_name || 'target') + '?' }));
-    panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'In-flight robots will be recalled. Loaded bins are routed to safe storage.' }));
+    // What CANCEL does: Core's act takes only this changeover's own orders
+    // (ChangeoverAsk.OnlyOrigin), and sends home a robot that has a bin.
+    panel.appendChild(el('div', { className: 'os-co-picker-subtitle', textContent: CANCEL_SAYS }));
 
-    const confirm = el('button', { className: 'os-co-picker-btn danger', textContent: 'CANCEL CHANGEOVER' });
+    const confirm = el('button', { className: 'os-co-picker-btn danger', textContent: 'CANCEL CHANGEOVER', dataset: SENDS });
     confirm.addEventListener('click', async () => {
         overlay.remove();
-        const ok = await postAction('/api/processes/' + pid + '/changeover/cancel', {}, loadViewRef);
-        if (ok) toast('Changeover cancelled', 'success', STATION_TOASTS);
+        await cancelChangeoverAt('/api/processes/' + pid + '/changeover/cancel');
     });
     panel.appendChild(confirm);
 
@@ -203,6 +209,66 @@ async function confirmCancelChangeover() {
     showOverlay(overlay);
 }
 
+// cancelChangeoverAt is the station's CANCEL at url, from the header or a
+// refused request's exit (operator.js takeExitAs): Core's confirm when a robot
+// will be sent home with its bin (changeover-start.js cancelChangeover), then
+// what came of it, said (cancelOutcome); it resolves true once the changeover
+// is cancelled. changeover-start.js loads on the first CANCEL, as for the
+// composer, not on the board's cold boot; one that does not load is a lost tap.
+// PIN: TestJSUnits/operator-loader-station.test.js
+export function cancelChangeoverAt(url) {
+    return (async () => {
+        const start = await import('/static/js/changeover-start.js').catch((err) => {
+            console.error('changeover-start.js', err);
+            sayLostTap();
+            return null;
+        });
+        if (!start) return false;
+        const { cancelChangeover, cancelOutcome, KEEP } = start;
+        const answer = await cancelChangeover((body) => postAnswer(url, body), {},
+            (sentence) => confirmCancelSentence(sentence, KEEP));
+        if (answer.said) {
+            if (loadViewRef) loadViewRef();
+            return false;
+        }
+        const out = cancelOutcome(answer);
+        if (out.kind === 'kept') return false;
+        toast(out.say, { done: 'success', pending: 'info' }[out.kind] || 'error', STATION_TOASTS);
+        if (out.kind !== 'refused' && loadViewRef) await loadViewRef();
+        return out.kind === 'done';
+    })();
+}
+
+// confirmCancelSentence asks the operator Core's sentence for a CANCEL that
+// sends a robot home with its bin: CONFIRM resolves true, keep (KEEP
+// CHANGEOVER), a tap outside or another overlay put in its place
+// (showOverlay) false, so the CANCEL that asked is always answered.
+// PIN: TestJSUnits/operator-loader-station.test.js
+function confirmCancelSentence(sentence, keep) {
+    return new Promise((resolve) => {
+        const overlay = el('div', { className: 'os-co-picker-overlay' });
+        const panel = el('div', { className: 'os-co-picker os-co-picker--confirm' });
+        panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Confirm the cancel' }));
+        panel.appendChild(el('div', { className: 'os-co-picker-subtitle os-confirm-sentence', textContent: sentence }));
+        const kept = () => answer(false);
+        const answer = (yes) => {
+            if (keptIfReplaced === kept) keptIfReplaced = null;
+            overlay.remove();
+            resolve(yes);
+        };
+        const yes = el('button', { className: 'os-co-picker-btn danger', textContent: 'CONFIRM', dataset: SENDS });
+        yes.addEventListener('click', () => answer(true));
+        panel.appendChild(yes);
+        const no = el('button', { className: 'os-co-picker-btn cancel', textContent: keep });
+        no.addEventListener('click', kept);
+        panel.appendChild(no);
+        overlay.appendChild(panel);
+        overlay.addEventListener('click', evt => { if (evt.target === overlay) kept(); });
+        showOverlay(overlay);
+        keptIfReplaced = kept;
+    });
+}
+
 async function confirmCutover() {
     const view = getView();
     const pid = view.process.id;
@@ -212,7 +278,7 @@ async function confirmCutover() {
     panel.appendChild(el('div', { className: 'os-co-picker-title',
         textContent: 'Complete cutover to ' + (co.to_style_name || 'target') + '?' }));
 
-    const confirm = el('button', { className: 'os-co-picker-btn', textContent: 'CONFIRM CUTOVER' });
+    const confirm = el('button', { className: 'os-co-picker-btn', textContent: 'CONFIRM CUTOVER', dataset: SENDS });
     confirm.addEventListener('click', async () => {
         overlay.remove();
         const ok = await postAction('/api/processes/' + pid + '/changeover/cutover', undefined, loadViewRef);
@@ -229,15 +295,24 @@ async function confirmCutover() {
     showOverlay(overlay);
 }
 
+// keptIfReplaced answers the open overlay that awaits one, the CANCEL
+// confirm's (confirmCancelSentence), as its keep: showOverlay calls it when it
+// puts another overlay in that one's place. Null when none awaits.
+let keptIfReplaced = null;
+
 // showOverlay puts a confirm or picker on screen in place of any other one
 // open, so a second activation of a still-focused card does not stack a second
-// confirm for the same request. The supply refusal's question is not a confirm
-// and stays. PIN: TestJSUnits/operator-safe-taps.test.js
+// confirm for the same request; one it replaces that awaits an answer is
+// answered as kept (keptIfReplaced). The supply refusal's question is not a
+// confirm and stays. PIN: TestJSUnits/operator-safe-taps.test.js
 function showOverlay(overlay) {
+    const kept = keptIfReplaced;
+    keptIfReplaced = null;
     document.querySelectorAll('.os-co-picker-overlay').forEach(function(o) {
         if (!o.classList.contains('os-refusal-overlay')) o.remove();
     });
     document.body.appendChild(overlay);
+    if (kept) kept();
 }
 
 function headerBtn(label, cls, onClick) {
@@ -264,19 +339,18 @@ function postFromBar(a, url, body) {
         renderGrid();
     });
 }
-const boardActs = {
+export const boardActs = {
     act: function (a) {
         switch (a.kind) {
-        case 'load': openLoadBinRef(a.node, a.codes, 0); break;
-        case 'unload': confirmUnloadSwap(a.node, a.carriers, a.discarding, a.leavesBare, a.lit, a.cart); break;
-        case 'unload-held': confirmUnloadHeld(a.node, a.heldFor, a.count, a.stageTwo, a.pack, a.part); break;
-        case 'push-empty': confirmPushEmpty(a.node, a.carriers, a.bare, a.lit, a.stageTwo, a.cart); break;
-        case 'push': confirmPush(a.node, a.bin, a.payload, a.cart); break;
-        case 'clear-home': confirmClearLoaderHome(a.node, a.home, a.spot, a.partial); break;
+        case 'load': openLoadBinRef(a.node, a.codes, a.saw); break;
+        case 'unload': confirmUnloadSwap(a.node, a.saw, a.carriers, a.discarding, a.leavesBare, a.lit, a.cart); break;
+        case 'unload-held': confirmUnloadHeld(a.node, a.saw, a.heldFor, a.count, a.stageTwo, a.pack, a.part); break;
+        case 'push-empty': confirmPushEmpty(a.node, a.saw, a.carriers, a.bare, a.lit, a.stageTwo, a.cart); break;
+        case 'push': confirmPush(a.node, a.saw, a.payload, a.cart); break;
+        case 'clear-home': confirmClearLoaderHome(a.node, a.saw, a.home, a.spot, a.partial); break;
         case 'modal': openModalRef(a.node); break;
-        case 'request-empty': postFromBar(a, '/api/process-nodes/' + a.node + '/request-empty', {}); break;
-        case 'request-full': postFromBar(a, '/api/process-nodes/' + a.node + '/request-full', { payload_code: a.payload }); break;
-        case 'pull-from-market': showPullFromMarketPicker(a.node); break;
+        case 'request-empty': postFromBar(a, '/api/process-nodes/' + a.node + '/request-empty', { seen: a.saw }); break;
+        case 'request-full': postFromBar(a, '/api/process-nodes/' + a.node + '/request-full', { payload_code: a.payload, seen: a.saw }); break;
         }
     },
     busy: function (a) { return barPosting.has(barKey(a)); },
@@ -334,6 +408,7 @@ export function renderGrid() {
     for (const entry of nodes) {
         grid.appendChild(createNodeButton(entry));
     }
+    fitTiles();
 }
 
 // confirmUnloadHeld is a held partial's tap: no plain CLEAR, because the count
@@ -344,8 +419,9 @@ export function renderGrid() {
 // the panel has ONE primary button, PARTIAL OFF · EMPTY ON, named for both
 // motions the person makes before the tap; the cart is then a dressed empty
 // the line may fetch. COUNT is a small secondary beside it, the one correction
-// for a lost count. At any other unloader window: COUNT and UNLOAD.
-function confirmUnloadHeld(nodeID, line, count, stageTwo, pack, part) {
+// for a lost count. At any other unloader window: COUNT and UNLOAD. saw is the
+// bin the tile drew (binSeen), which both name.
+function confirmUnloadHeld(nodeID, saw, line, count, stageTwo, pack, part) {
     var overlay = el('div', { className: 'os-co-picker-overlay' });
     var panel = el('div', { className: 'os-co-picker os-co-picker--one-tap' });
     panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Partial, held for ' + (line || 'its line') }));
@@ -361,17 +437,18 @@ function confirmUnloadHeld(nodeID, line, count, stageTwo, pack, part) {
         const ratio = ratioFor((getView() || {}).load_templates, null, part);
         openKeypad(nodeID, count || 0, {
             // Above a ratio of 1 the box takes parts.
-            title: ratio > 1 ? 'Count on this carrier (parts)' : 'Count on this carrier',
+            title: ratio > 1 ? 'Count on this bin (parts)' : 'Count on this bin',
+            sends: true,
             note: function(qty) { return typedNote(qty, ratio, pack); },
             onOk: function(_n, qty) {
-                return postAction('/api/process-nodes/' + nodeID + '/record-count', { actual_uop: qty }, loadViewRef);
+                return postAction('/api/process-nodes/' + nodeID + '/record-count', Object.assign({ actual_uop: qty }, saw), loadViewRef);
             },
         });
     });
-    var go = el('button', { className: 'os-co-picker-btn', textContent: stageTwo ? 'PARTIAL OFF · EMPTY ON' : 'UNLOAD' });
+    var go = el('button', { className: 'os-co-picker-btn', textContent: stageTwo ? 'PARTIAL OFF · EMPTY ON' : 'UNLOAD', dataset: SENDS });
     go.addEventListener('click', function() {
         overlay.remove();
-        postAction('/api/process-nodes/' + nodeID + '/clear-bin', { unload: true }, loadViewRef);
+        postAction('/api/process-nodes/' + nodeID + '/clear-bin', Object.assign({ unload: true }, saw), loadViewRef);
     });
     if (stageTwo) {
         panel.appendChild(go);
@@ -390,22 +467,35 @@ function confirmUnloadHeld(nodeID, line, count, stageTwo, pack, part) {
     document.body.appendChild(overlay);
 }
 
-// discardWords is the clear's discard line: the slot's count at its bin's
+// discardWords is the clear's discard line: the window's count at its bin's
 // part's ratio (the view's load templates; count-words.js countBracketed),
-// "This slot still counts 50 UoP (404 parts)." above a ratio of 1, the count
+// "This bin still counts 50 UoP (404 parts)." above a ratio of 1, the count
 // alone at 1.
 function discardWords(nodeID, discarding) {
     const view = getView() || {};
-    const tile = (view.nodes || []).find(n => n.node && n.node.id === nodeID);
+    const tile = tileAt(nodeID);
     const part = tile && tile.bin_state ? tile.bin_state.payload_code || '' : '';
     const said = countBracketed(discarding, ratioFor(view.load_templates, null, part), String(discarding), '');
-    return 'This slot still counts ' + said + '. Confirming writes it to zero.';
+    return 'This bin still counts ' + said + '. Confirming writes it to zero.';
+}
+
+function tileAt(nodeID) {
+    return ((getView() || {}).nodes || []).find(n => n.node && n.node.id === nodeID);
+}
+
+// goesTo is where a window's bin goes from here, by its loader's outbound
+// (outboundOf), '' where it goes nowhere: a line pulls it, or no outbound is set.
+function goesTo(nodeID) {
+    const tile = tileAt(nodeID);
+    const loader = tile && loaderOf(tile);
+    return loader && !loader.pulled_directly ? outboundOf(tile) : '';
 }
 
 // confirmUnloadSwap confirms the unloader swap (clear-bin) before it fires: it
 // confirms the inbound full was received, sends the empty back and pulls the
 // next full, and cannot be undone mid-shift. Exported for the node modal's
 // CLEAR BIN on an unloader (operator-modal.js).
+//   saw         the bin the tile drew (binSeen), which the clear names.
 //   carriers    the tile's carrier list (loader.carriers, service carriersFor):
 //               the bin types Core's catalog gives the window's parts, or every
 //               type when its parts match none, so no empty menu; empty when
@@ -424,9 +514,9 @@ function discardWords(nodeID, discarding) {
 // the type with each wanted height ("TOTE-1 · 3 high") and, with a "Tops &
 // bottoms" row, "TOTE-1 · tops & bottoms" (layers 0) (clearChoices).
 // PIN: TestJSUnits/operator-render-clear-panels.test.js
-export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit, cartType) {
+export function confirmUnloadSwap(nodeID, saw, carriers, discarding, leavesBare, lit, cartType) {
     if (leavesBare) {
-        confirmFullOff(nodeID, discarding);
+        confirmFullOff(nodeID, saw, discarding);
         return;
     }
     const choices = clearChoices(getView(), carriers, cartType, lit);
@@ -434,8 +524,10 @@ export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit,
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
     panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Full pulled, empty filled?' }));
+    const to = goesTo(nodeID);
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'Confirms the bin is unloaded. The empty returns to the supermarket and the next full is requested.' }));
+        textContent: to ? 'Confirms the bin is unloaded. The empty goes to ' + to + ' and the next full is requested.'
+            : 'Confirms the bin is unloaded. The next full is requested.' }));
     if (discarding > 0) {
         panel.appendChild(el('div', { className: 'os-co-picker-subtitle os-co-picker-warn',
             textContent: discardWords(nodeID, discarding) }));
@@ -448,23 +540,23 @@ export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit,
     if (choices.length > 0 && !autoCode) {
         // Two or more choices: show the picker so the operator selects one.
         panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-            textContent: 'Select dunnage type for this carrier:' }));
+            textContent: 'Select the type of this bin:' }));
         choices.forEach(function(choice) {
             const btn = el('button', { className: 'os-co-picker-btn' + (isLit(choice, lit) ? ' os-co-picker-btn--lit' : ''),
-                textContent: choiceLabel(choice) });
+                textContent: choiceLabel(choice), dataset: SENDS });
             btn.addEventListener('click', function() {
                 overlay.remove();
-                postAction('/api/process-nodes/' + nodeID + '/clear-bin', clearBody(choice), loadViewRef);
+                postAction('/api/process-nodes/' + nodeID + '/clear-bin', clearBody(saw, choice), loadViewRef);
             });
             panel.appendChild(btn);
         });
     } else {
         // No catalog / exactly one type (auto-fill): one button.
-        const confirm = el('button', { className: 'os-co-picker-btn', textContent: 'CONFIRM SWAP' });
+        const confirm = el('button', { className: 'os-co-picker-btn', textContent: 'CONFIRM SWAP', dataset: SENDS });
         confirm.addEventListener('click', function() {
             overlay.remove();
             postAction('/api/process-nodes/' + nodeID + '/clear-bin',
-                autoCode ? { bin_type_code: autoCode } : undefined, loadViewRef);
+                autoCode ? clearBody(saw, choices[0]) : saw, loadViewRef);
         });
         panel.appendChild(confirm);
     }
@@ -478,24 +570,24 @@ export function confirmUnloadSwap(nodeID, carriers, discarding, leavesBare, lit,
     showOverlay(overlay);
 }
 
-// clearBody is the clear-bin body a CLEAR choice posts: its type, and its
-// layers where it names a height.
-function clearBody(choice) {
+// clearBody is the clear-bin body a CLEAR choice posts: the bin seen, its type,
+// and its layers where it names a height.
+function clearBody(saw, choice) {
     const body = { bin_type_code: choice.bin_type };
     if (typeof choice.layers === 'number') body.layers = choice.layers;
-    return body;
+    return Object.assign(body, saw);
 }
 
-// oneTapPanel is the two-stage unloader's panel: a title, what to do, one
-// button that posts clear-bin with a blank code, the line saying what happens
-// next, and CANCEL. It names no type: Core stamps the cart from its own type.
-// heights, when given, are the wanted heights beside the one button (stage 2's
+// oneTapPanel is the two-stage unloader's panel: a title, what to do, one button
+// that posts clear-bin of the bin seen (saw) with a blank code, the line saying
+// what happens next, and CANCEL. It names no type: Core stamps the cart from its
+// own type. heights, when given, are the wanted heights beside the one button (stage 2's
 // Send on for a type the group wants heights of): the label alone, posting no
 // layers, then the label with each height ("Send on · 3 high", "Send on · tops
 // & bottoms"), each posting the CLEAR with its layers and still no type.
 // extras, when given, are more acts after them, each {label, act}: a stage 2's
 // FULL ON and PARTIAL ON (confirmStageTwoOn); each closes the panel and runs act.
-function oneTapPanel(nodeID, title, subtitles, label, after, heights, lit, extras) {
+function oneTapPanel(nodeID, saw, title, subtitles, label, after, heights, lit, extras) {
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker os-co-picker--one-tap' });
     panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: title }));
@@ -505,18 +597,18 @@ function oneTapPanel(nodeID, title, subtitles, label, after, heights, lit, extra
     if (label) {
         const many = heights && heights.length > 0;
         const plainLit = many && !!lit && typeof lit.layers !== 'number';
-        const go = el('button', { className: 'os-co-picker-btn' + (plainLit ? ' os-co-picker-btn--lit' : ''), textContent: label });
+        const go = el('button', { className: 'os-co-picker-btn' + (plainLit ? ' os-co-picker-btn--lit' : ''), textContent: label, dataset: SENDS });
         go.addEventListener('click', function() {
             overlay.remove();
-            postAction('/api/process-nodes/' + nodeID + '/clear-bin', undefined, loadViewRef);
+            postAction('/api/process-nodes/' + nodeID + '/clear-bin', saw, loadViewRef);
         });
         panel.appendChild(go);
         (heights || []).forEach(function(choice) {
             const btn = el('button', { className: 'os-co-picker-btn' + (isLit(choice, lit) ? ' os-co-picker-btn--lit' : ''),
-                textContent: label + ' · ' + heightWords(choice.layers) });
+                textContent: label + ' · ' + heightWords(choice.layers), dataset: SENDS });
             btn.addEventListener('click', function() {
                 overlay.remove();
-                postAction('/api/process-nodes/' + nodeID + '/clear-bin', { layers: choice.layers }, loadViewRef);
+                postAction('/api/process-nodes/' + nodeID + '/clear-bin', Object.assign({ layers: choice.layers }, saw), loadViewRef);
             });
             panel.appendChild(btn);
         });
@@ -543,13 +635,13 @@ function oneTapPanel(nodeID, title, subtitles, label, after, heights, lit, extra
 // partial from a consume line) and the cart goes on to stage 2 bare. BIN OFF
 // on either side; the CLEAR books the count. The discard count is still
 // stated. It leaves the cart bare, so it offers no height and posts no layers.
-function confirmFullOff(nodeID, discarding) {
+function confirmFullOff(nodeID, saw, discarding) {
     const subs = [];
     if (discarding > 0) {
         subs.push(el('div', { className: 'os-co-picker-subtitle os-co-picker-warn',
             textContent: discardWords(nodeID, discarding) }));
     }
-    oneTapPanel(nodeID, 'Bin on the cart', subs, 'BIN OFF', 'The cart goes on to Stage 2.');
+    oneTapPanel(nodeID, saw, 'Bin on the cart', subs, 'BIN OFF', 'The cart goes on to Stage 2.');
 }
 
 // confirmSendOn is stage 2 with a bare cart in the window (bin_state.bare):
@@ -557,10 +649,11 @@ function confirmFullOff(nodeID, discarding) {
 // send the cart on still bare, and a PUSH AS picker asks a question the cart
 // already answers, so it is one tap — or, where the group wants heights of the
 // window's type, one tap per height beside it (the type stays Core's).
-function confirmSendOn(nodeID, carriers, lit) {
-    oneTapPanel(nodeID, 'Cart, no bin',
+function confirmSendOn(nodeID, saw, carriers, lit) {
+    const to = goesTo(nodeID);
+    oneTapPanel(nodeID, saw, 'Cart, no bin',
         [el('div', { className: 'os-co-picker-subtitle', textContent: 'Put an empty bin on it, then send it on.' })],
-        'Send on', 'Goes to the empties supermarket. No type to pick — it\'s the cart it came in as.', sendOnHeights(carriers), lit);
+        'Send on', (to ? 'Goes to ' + to + '. ' : '') + 'No type to pick — it\'s the cart it came in as.', sendOnHeights(carriers), lit);
 }
 
 // sendOnHeights is the wanted heights a bare cart's one tap is offered beside:
@@ -580,22 +673,22 @@ function sendOnHeights(carriers) {
 // the consume lines' parts, the count defaulting to the pack. PARTIAL ON is the
 // LOAD door with every part the lines take and a count the person types, which
 // must be above 0. Core un-bares the cart first on either LOAD.
-function confirmStageTwoOn(nodeID, carriers, lit, on) {
+function confirmStageTwoOn(nodeID, saw, carriers, lit, on) {
     const extras = [];
     if (on.full.length > 0) {
-        extras.push({ label: 'FULL ON', act: function () { openLoadBinRef(nodeID, on.full, 0); } });
+        extras.push({ label: 'FULL ON', act: function () { openLoadBinRef(nodeID, on.full, saw); } });
     }
     if (on.partial.length > 0) {
-        extras.push({ label: 'PARTIAL ON', act: function () { openLoadBinRef(nodeID, on.partial, 0, { typedCount: true }); } });
+        extras.push({ label: 'PARTIAL ON', act: function () { openLoadBinRef(nodeID, on.partial, saw, { typedCount: true }); } });
     }
-    oneTapPanel(nodeID, 'Cart, no bin', [el('div', { className: 'os-co-picker-subtitle', textContent: on.copy })],
+    oneTapPanel(nodeID, saw, 'Cart, no bin', [el('div', { className: 'os-co-picker-subtitle', textContent: on.copy })],
         on.empty ? 'EMPTY ON' : '', on.empty ? 'No type to pick — it\'s the cart it came in as.' : '',
         on.empty ? sendOnHeights(carriers) : [], lit, extras);
 }
 
 // confirmPushEmpty shows a confirmation panel for an empty carrier sitting in an
-// unloader window. Tapping PUSH EMPTY fires the push-empty endpoint so the carrier is
-// sent to the supermarket and the node can request a fresh full bin.
+// unloader window. PUSH EMPTY has Core send the carrier the tile drew (saw,
+// binSeen) to the loader's outbound, and the node can request a fresh full bin.
 //
 // bare is the carrier's bin_state.bare: a stage-2 cart with no bin on it gets
 // the one-tap Send on panel instead (confirmSendOn), or, at a takes_bare
@@ -603,41 +696,42 @@ function confirmStageTwoOn(nodeID, carriers, lit, on) {
 // stageTwoOn decided, null anywhere else). lit is the choice the board's card
 // says to send it back as: its PUSH AS is lit. cartType is the cart's type: PUSH
 // AS offers the types of its family, and lit (clearChoices).
-function confirmPushEmpty(nodeID, carriers, bare, lit, stageTwo, cartType) {
+function confirmPushEmpty(nodeID, saw, carriers, bare, lit, stageTwo, cartType) {
     if (bare) {
-        if (stageTwo) confirmStageTwoOn(nodeID, carriers, lit, stageTwo);
-        else confirmSendOn(nodeID, carriers, lit);
+        if (stageTwo) confirmStageTwoOn(nodeID, saw, carriers, lit, stageTwo);
+        else confirmSendOn(nodeID, saw, carriers, lit);
         return;
     }
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
-    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Empty bin in slot' }));
+    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Empty bin at the window' }));
+    const to = goesTo(nodeID);
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'Send the empty carrier to the supermarket so a full bin can be requested.' }));
+        textContent: 'Send the empty bin ' + (to ? 'to ' + to : 'on') + ' so a full one can be requested.' }));
 
     // PUSH EMPTY declares nothing: the cart keeps its tote number.
-    const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH EMPTY' });
+    const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH EMPTY', dataset: SENDS });
     push.addEventListener('click', function() {
         overlay.remove();
-        postAction('/api/process-nodes/' + nodeID + '/push-empty', undefined, loadViewRef);
+        postAction('/api/process-nodes/' + nodeID + '/push-bin', saw, loadViewRef);
     });
     panel.appendChild(push);
 
     // RE-CLEAR: say what this carrier is, on the way out. It posts the CLEAR,
-    // not push-empty: on an empty carrier a clear discards nothing, writes the
-    // declared bin type (and a wanted height), and fires push-empty's move, so
-    // a carrier Core typed wrong leaves typed right. The operator asserts, as
+    // not the push: on an empty carrier a clear discards nothing, writes the
+    // declared bin type (and a wanted height), and sends the carrier on, so a
+    // carrier Core typed wrong leaves typed right. The operator asserts, as
     // RecoverTransitAnomaly believes a person, from the cart's family's types.
     const choices = clearChoices(getView(), carriers, cartType, lit);
     if (choices.length > 0) {
         panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-            textContent: 'Or push it out and correct the carrier type:' }));
+            textContent: 'Or push it out and correct the bin type:' }));
         choices.forEach(function(choice) {
             const btn = el('button', { className: 'os-co-picker-btn' + (isLit(choice, lit) ? ' os-co-picker-btn--lit' : ''),
-                textContent: 'PUSH AS ' + choiceLabel(choice) });
+                textContent: 'PUSH AS ' + choiceLabel(choice), dataset: SENDS });
             btn.addEventListener('click', function() {
                 overlay.remove();
-                postAction('/api/process-nodes/' + nodeID + '/clear-bin', clearBody(choice), loadViewRef);
+                postAction('/api/process-nodes/' + nodeID + '/clear-bin', clearBody(saw, choice), loadViewRef);
             });
             panel.appendChild(btn);
         });
@@ -652,21 +746,23 @@ function confirmPushEmpty(nodeID, carriers, bare, lit, stageTwo, cartType) {
     showOverlay(overlay);
 }
 
-// confirmPush shows the bin hold's release: the same picker panel the
-// load used, one state later - the cart is loaded and holding, and the
-// button sends it on its way. The type rides the button the way EMPTY ON
-// carried it, because that is the operator's whole vocabulary: tap, panel,
-// button. Core clears the hold and the demand resolver takes it from there.
-function confirmPush(nodeID, binID, payload, cartType) {
+// confirmPush is PUSH for a loaded bin: one its window holds until a person
+// sends it, or one nothing is taking away (pushOf). The type rides the button
+// the way EMPTY ON carried it, because that is the operator's whole vocabulary:
+// tap, panel, button. Core takes the hold off and makes the bin's trip out if
+// it has none. While a press there waits for Core, the panel says that in place
+// of what it does: after a CLEAR the bin is not a loaded one.
+function confirmPush(nodeID, saw, payload, cartType) {
+    const tile = tileAt(nodeID);
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
-    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Release bin' }));
+    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Send the bin' }));
     panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'Send the loaded bin on its way - the line waiting for it gets the order.' }));
-    const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH · ' + (cartType || payload || '') });
+        textContent: tile && pressWaits(tile) ? tile.press.text : 'The loaded bin goes on its way.' }));
+    const push = el('button', { className: 'os-co-picker-btn', textContent: 'PUSH · ' + (cartType || payload || ''), dataset: SENDS });
     push.addEventListener('click', function() {
         overlay.remove();
-        postAction('/api/process-nodes/' + nodeID + '/push-bin', { bin_id: binID }, loadViewRef);
+        postAction('/api/process-nodes/' + nodeID + '/push-bin', saw, loadViewRef);
     });
     panel.appendChild(push);
     const cancel = el('button', { className: 'os-co-picker-btn cancel', textContent: 'CANCEL' });
@@ -682,10 +778,11 @@ function confirmPush(nodeID, binID, payload, cartType) {
 // what brings the partial home (a waiting pull, an open buffer spot, or not
 // yet), saying which in one sentence (apiClearLoaderHome). From the board's
 // card it names the home and the spot the partial stands on
-// (tile.buffer_partial); the header's picker names no spot. The buttons go at
+// (tile.buffer_partial); the header's picker names no spot. saw is the bin the
+// home's tile drew (binSeen), which the clear names. The buttons go at
 // the tap, so a tap sends one request. Recorded, it closes and the sentence is
 // the board's success toast; refused, it stays and shows the refusal.
-export function confirmClearLoaderHome(nodeID, home, spot, partial) {
+export function confirmClearLoaderHome(nodeID, saw, home, spot, partial) {
     const overlay = el('div', { className: 'os-co-picker-overlay' });
     const panel = el('div', { className: 'os-co-picker' });
     // What is on the home: a full bin, or a partial (Core's row flag).
@@ -699,13 +796,13 @@ export function confirmClearLoaderHome(nodeID, home, spot, partial) {
             ? 'Take the ' + held + ' bin off the cart first. CONFIRM marks the cart empty: a robot takes it away and brings the partial from ' + spot + ' here.'
             : 'Take the ' + held + ' bin off the cart first. CONFIRM marks the cart empty.' }));
 
-    const confirm = el('button', { className: 'os-co-picker-btn', textContent: 'BIN IS OFF · CONFIRM' });
+    const confirm = el('button', { className: 'os-co-picker-btn', textContent: 'BIN IS OFF · CONFIRM', dataset: SENDS });
     confirm.addEventListener('click', async function() {
         confirm.remove();
         cancel.remove();
         let refused = false;
         let said = '';
-        const ok = await postAction('/api/process-nodes/' + nodeID + '/clear-loader-home', undefined, loadViewRef, {
+        const ok = await postAction('/api/process-nodes/' + nodeID + '/clear-loader-home', saw, loadViewRef, {
             onRefused: function(msg) {
                 refused = true;
                 panel.appendChild(el('div', { className: 'os-co-picker-subtitle', textContent: msg }));
@@ -746,7 +843,8 @@ function openPullFullFromHomePicker() {
 
     if (eligible.length === 0) {
         panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-            textContent: 'No home has a matching buffer partial ready right now.' }));
+            textContent: binsKnown(getView()) ? 'No home has a matching buffer partial ready right now.'
+                : CORE_NOT_ANSWERED + ', so what stands on the homes is not known.' }));
     }
     eligible.forEach(function(n) {
         var bs = n.bin_state || {};
@@ -758,7 +856,7 @@ function openPullFullFromHomePicker() {
             style: 'font-size:17px;font-weight:600;margin-top:5px;' }));
         btn.addEventListener('click', function() {
             overlay.remove();
-            confirmClearLoaderHome(n.node.id, n.node.name, '', !!bs.partial);
+            confirmClearLoaderHome(n.node.id, binSeen(n), n.node.name, '', !!bs.partial);
         });
         panel.appendChild(btn);
     });
@@ -772,83 +870,6 @@ function openPullFullFromHomePicker() {
     showOverlay(overlay);
 }
 
-// marketBinContents is the pull-back picker's word for what a market bin
-// holds, from its row in the bins table (stocked, partial), as the Production
-// page's bin modal says it.
-function marketBinContents(b) {
-    if (!b.stocked) return 'Empty';
-    if (b.partial) return 'Partial';
-    return b.uop_capacity > 0 ? 'Full' : 'Has parts';
-}
-
-// showPullFromMarketPicker fetches the bins sitting in the loader's outbound
-// supermarket and offers them, so the operator can pull one back to the loader
-// window (a cell launch recovering bins from the market before the normal
-// empty-request and load-full flow).
-function showPullFromMarketPicker(nodeID) {
-    const overlay = el('div', { className: 'os-co-picker-overlay' });
-    const panel = el('div', { className: 'os-co-picker' });
-    panel.appendChild(el('div', { className: 'os-co-picker-title', textContent: 'Pull bin from market' }));
-    panel.appendChild(el('div', { className: 'os-co-picker-subtitle',
-        textContent: 'Select a bin in the outbound market to pull back to this loader window.' }));
-
-    const listDiv = el('div', { style: 'margin:8px 0 4px;display:flex;flex-direction:column;gap:10px;' });
-    listDiv.textContent = 'Loading…';
-    panel.appendChild(listDiv);
-
-    const cancel = el('button', { className: 'os-co-picker-btn cancel', textContent: 'CANCEL' });
-    cancel.addEventListener('click', () => overlay.remove());
-    panel.appendChild(cancel);
-
-    overlay.appendChild(panel);
-    overlay.addEventListener('click', evt => { if (evt.target === overlay) overlay.remove(); });
-    showOverlay(overlay);
-
-    // Bounded, so a severed connection trips the .catch below ("Could not load
-    // market bins.") rather than leaving the picker on "Loading…".
-    fetchWithTimeout('/api/process-nodes/' + nodeID + '/market-bins', { credentials: 'same-origin' })
-        .then(function(r) { return r.json(); })
-        .then(function(bins) {
-            listDiv.textContent = '';
-            if (!bins || bins.length === 0) {
-                listDiv.textContent = 'No bins available in the market.';
-                return;
-            }
-            bins.forEach(function(b) {
-                // Strip group prefix — "AMR Supermarket.SMN_0010" → "SMN_0010"
-                var nodeShort = b.node_name.replace(/^.*\./, '');
-
-                var btn = el('button', { className: 'os-co-picker-btn' });
-                btn.style.cssText = 'text-align:left;padding:14px 18px;display:block;width:100%;';
-
-                var nodeEl = el('div', { textContent: nodeShort });
-                nodeEl.style.cssText = 'font-size:22px;font-weight:700;letter-spacing:0.03em;';
-
-                var payloadEl = el('div', { textContent: b.payload_code });
-                payloadEl.style.cssText = 'font-size:17px;font-weight:600;margin-top:5px;';
-
-                // The bins table says whether the bin holds parts and fewer
-                // than its part's capacity, not how many (marketBinContents).
-                var uopEl = el('div', { textContent: marketBinContents(b) });
-                uopEl.style.cssText = 'font-size:13px;margin-top:3px;opacity:0.7;';
-
-                btn.appendChild(nodeEl);
-                btn.appendChild(payloadEl);
-                btn.appendChild(uopEl);
-
-                btn.addEventListener('click', function() {
-                    overlay.remove();
-                    postAction('/api/process-nodes/' + nodeID + '/pull-from-market',
-                        { source_core_node: b.node_name }, loadViewRef);
-                });
-                listDiv.appendChild(btn);
-            });
-        })
-        .catch(function() {
-            listDiv.textContent = 'Could not load market bins.';
-        });
-}
-
 function gridDimensions() {
     var w = window.innerWidth;
     // Columns per screen size (7": 2, 10": 3, 15"+: 4) and rows that hold
@@ -859,214 +880,47 @@ function gridDimensions() {
     return { cols: cols, rows: Math.max(2, Math.ceil(count / cols)) };
 }
 
-// unloaderWindowColour maps an unloader window (isUnloaderWindow) to the
-// loader-board card palette (not the saturated fill colors): full parked = green,
-// full inbound = amber, empty = neutral.
-function unloaderWindowColour(entry) {
-    const bs = entry.bin_state;
-    const awaiting = (entry.orders || []).some(o => isActive(o.status));
-    if (bs && bs.occupied && bs.payload_code) return 'os-drain-ready';
-    if (awaiting) return 'os-drain-awaiting';
-    return 'os-drain-idle';
-}
-
+// createNodeButton draws one tile: what it says is tileView's (operator-tile.js);
+// a tap opens its panel, or at an unloader window the panel its bin calls for.
 function createNodeButton(entry) {
     const claim = entry.active_claim;
     const loader = loaderOf(entry);
-    const runtime = entry.runtime || {};
-    const remaining = runtime.remaining_uop_cached != null ? runtime.remaining_uop_cached : 0;
-    const capacity = claim ? claim.uop_capacity : 0;
+    const left = entry.runtime && entry.runtime.remaining_uop_cached != null ? entry.runtime.remaining_uop_cached : 0;
+    // A child tile's panel offers no act, and neither does its tile.
+    const card = claim && !loader && !entry.child_of_node ? cardActionRef(entry, claim, left) : null;
+    const tile = tileView(entry, card);
+    const btn = el('div', { className: 'os-node-btn' + (tile.kind ? ' os-node-btn--' + tile.kind : '') });
 
-    // Tile background by priority: release-ready (blue) > changeover (orange)
-    // > in-transit (purple) > fill state, one cue per tile, not a stack of
-    // overlays; replenishing stays an inset ring. In-transit covers staged (a
-    // robot parked at its wait point in a two-robot swap, still inbound), so
-    // the tile does not flicker colour as the robot comes closest.
-    const releaseReady = isReleaseReady(entry);
-    const inChangeover = !!entry.changeover_task;
-    // Dispatched is inbound too (a robot is being sent), so it is purple.
-    const inboundOrders = (entry.orders || []).filter(o =>
-        o.status === 'in_transit' || o.status === 'staged' || o.status === 'dispatched'
-    );
-    const unloaderWindow = isUnloaderWindow(entry);
-    let stateClass;
-    if (unloaderWindow) {
-        // An unloader window owns its palette (idle/awaiting/ready): an
-        // in_transit order there is the outbound empty leaving after a clear,
-        // not a full arriving, so purple (inbound) would be a lie.
-        // unloaderWindowColour maps any active order to amber 'awaiting', an
-        // AMR-fed unloader's inbound full included.
-        stateClass = unloaderWindowColour(entry);
-    } else if (releaseReady) {
-        stateClass = 'os-release-ready';
-    } else if (inChangeover) {
-        stateClass = 'os-changeover';
-    } else if (inboundOrders.length > 0) {
-        stateClass = 'os-in-transit';
-    } else {
-        stateClass = nodeColorClass(entry);
-    }
-    const btn = el('div', { className: 'os-node-btn ' + stateClass });
-
-    if (isReplenishing(entry)) btn.classList.add('os-replenishing');
-
-    btn.appendChild(el('span', { className: 'os-node-name', textContent: entry.node.name }));
-
-    // The residue of a refusal, once it has been answered. NOT the alert — the
-    // modal was the alert, and it is gone. This is what answers "why is this cell
-    // stopped" for the operator who walks up ten minutes later, for the incoming
-    // shift, and for the team lead, without ever interrupting again. Who
-    // refused is in the tile's panel (renderModal): a touch panel has no hover.
-    var refusedForMe = entry.supply_refused_for_me;
-    if (refusedForMe && refusedForMe.answered) {
-        const chip = el('span', {
-            className: 'os-node-alarm',
-            textContent: 'NO ' + refusedForMe.payload_code,
+    btn.appendChild(el('span', { className: 'os-node-name', textContent: tile.name }));
+    const middle = el('div', { className: 'os-node-middle' });
+    const count = el('div', { className: 'os-node-count' });
+    count.appendChild(el('span', { className: 'os-node-remaining' + (tile.word ? ' os-node-remaining--word' : ''), textContent: tile.count }));
+    if (tile.of) count.appendChild(el('span', { className: 'os-node-capacity', textContent: tile.of }));
+    if (tile.parts) count.appendChild(el('span', { className: 'os-node-parts', textContent: tile.parts }));
+    middle.appendChild(count);
+    if (tile.says.length > 0) {
+        const status = el('div', { className: 'os-node-status' });
+        tile.says.forEach(function (w) {
+            status.appendChild(el('span', { className: 'os-node-say' + (w.warn ? ' os-node-say--warn' : ''), textContent: w.text }));
         });
-        chip.style.cssText = 'position:absolute;bottom:4px;right:4px;font-size:11px;' +
-            'font-weight:700;color:#1a1204;background:#ffd98a;padding:2px 6px;border-radius:4px';
-        btn.appendChild(chip);
+        middle.appendChild(status);
+    }
+    btn.appendChild(middle);
+    btn.appendChild(el('span', { className: 'os-node-payload' + (loader ? ' os-node-payload--bin' : ''), textContent: tile.part }));
+    if (tile.level) {
+        const bar = el('div', { className: 'os-node-level' });
+        bar.style.setProperty('--level', tile.level.pct + '%');
+        bar.style.setProperty('--level-color', tile.level.color);
+        bar.appendChild(el('div', { className: 'os-node-level-fill' }));
+        btn.appendChild(bar);
     }
 
-    // Keep-staged keeper: paused (REQUEST resumes it) or unable to keep its
-    // spot. Amber, because it asks someone to do something; the sentence is the
-    // server's (keep_staged_note), in the tile's panel. Top-left, so it does not
-    // sit on the bottom-left chips.
-    if (entry.keep_staged_note) {
-        const paused = entry.keep_staged_note.indexOf('paused') !== -1;
-        const ks = el('span', {
-            className: 'os-node-alarm',
-            textContent: paused ? 'KEEP-STAGED PAUSED - TAP TO RESUME' : 'SPOT BLOCKED',
-        });
-        ks.style.cssText = 'position:absolute;top:4px;left:4px;font-size:11px;' +
-            'font-weight:700;padding:2px 6px;border-radius:4px;color:#1a1204;background:#ffd98a';
-        // A paused keeper resumes from its own chip: the tap is the chip's, not
-        // the tile's, so it does not open the node.
-        if (paused) {
-            ks.style.cursor = 'pointer';
-            ks.addEventListener('click', function (evt) {
-                evt.stopPropagation();
-                confirmResumeKeepStaged(entry.node.id, entry.node.name, loadViewRef);
-            });
-        }
-        btn.appendChild(ks);
-    }
-
-    // The position's automatic ask is held: its reorder point and the cause in
-    // the server's words (auto_reorder_chip, domain.ReorderHoldChip), "REORDER
-    // AT 110: LINE IDLE". None for a person's off where the header carries the
-    // line's switch. Amber, below the tile's name and the keeper's chip; the
-    // sentence (auto_reorder_note) is in the panel, and REQUEST asks as ever.
-    if (entry.auto_reorder_chip) {
-        const ar = el('span', { className: 'os-node-alarm', textContent: entry.auto_reorder_chip });
-        ar.style.cssText = 'position:absolute;left:4px;top:32px;font-size:11px;' +
-            'font-weight:700;padding:2px 6px;border-radius:4px;color:#1a1204;background:#ffd98a';
-        btn.appendChild(ar);
-    }
-
-    // The line moved onto this sequential position before its bin arrived:
-    // its strokes are logged until the bin lands. Informational; the sentence
-    // is the server's (count_waits), in the tile's panel.
-    if (entry.count_waits) {
-        const waits = el('span', { className: 'os-node-alarm', textContent: 'NO BIN: STROKES LOGGED' });
-        waits.style.cssText = 'position:absolute;bottom:4px;left:4px;font-size:11px;' +
-            'font-weight:700;padding:2px 6px;border-radius:4px;color:#dbe7f5;background:#2b3a4d';
-        btn.appendChild(waits);
-    }
-
-    // CONTAINED chip: the bin on this tile carries a payload whose quality
-    // containment flag is active, so its next FG-bound delivery diverts to the
-    // hold spot. Red, and it asks nothing of anyone (the system working), so an
-    // operator watching the tile sees the divert coming; what it means is in
-    // the tile's panel.
-    if (entry.containment_flagged) {
-        const chip = el('span', {
-            className: 'os-node-alarm',
-            textContent: 'CONTAINED',
-        });
-        chip.style.cssText = 'position:absolute;top:4px;right:4px;font-size:11px;' +
-            'font-weight:700;color:#fff;background:#842029;padding:2px 6px;border-radius:4px';
-        btn.appendChild(chip);
-    }
-
-    // Banner label for the priority states. The full-tile background
-    // already signals "something is up"; the label says what.
-    if (releaseReady && !unloaderWindow) {
-        btn.appendChild(el('span', { className: 'os-node-banner', textContent: 'RELEASE READY' }));
-    } else if (inChangeover && !unloaderWindow) {
-        btn.appendChild(el('span', { className: 'os-node-banner', textContent: 'CHANGEOVER' }));
-    }
-
-    // [REP] corner badge stays for replenishing (different signal — bin
-    // move in flight). [CO] badge is suppressed because the full-tile
-    // CHANGEOVER banner makes it redundant.
-    const icon = statusIcon(entry);
-    if (icon && icon === '[REP]') {
-        btn.appendChild(el('span', { className: 'os-node-icon', textContent: icon }));
-    }
-
-    if (loader) {
-        const binState = entry.bin_state;
-        const binLabel = binState && binState.bin_label ? binState.bin_label : '';
-        // "Awaiting stock" = any non-terminal order: the words go on saying it
-        // while the order moves through its statuses (windowWords).
-        const hasActiveOrder = (entry.orders || []).some(o => isActive(o.status));
-        const awaiting = (ROLE_WORDS[tileRole(entry)] && ROLE_WORDS[tileRole(entry)].awaiting) || 'STOCK';
-        const statusText = windowWords(entry, awaiting, hasActiveOrder);
-        btn.appendChild(el('span', { className: 'os-node-remaining', textContent: statusText }));
-        // A home whose clear runs with its empty still on it says the job above
-        // the bin's label; the board's card says the same.
-        if (tileRole(entry) === 'produce' && clearRunning(entry)) {
-            btn.appendChild(el('span', { className: 'os-node-partial', textContent: CLEAR_RUNNING }));
-        }
-        if (binLabel) {
-            const labelEl = el('span', { className: 'os-node-payload', textContent: binLabel });
-            labelEl.style.cssText = 'font-size:14px;font-weight:600;color:#fff';
-            btn.appendChild(labelEl);
-        } else {
-            btn.appendChild(el('span', { className: 'os-node-payload', textContent: 'Manual Swap' }));
-        }
-    } else {
-        // NO BIN, not 0: a claimed node with no carrier bound has nothing to
-        // count, and a bare 0 reads as a slot that has run out, which the
-        // operator acts on. The claim's capacity is not put in the count: Core
-        // reads that field as a physical measurement (SwitchNode).
-        const noCarrier = claim && runtime.active_bin_id == null;
-        // The count and the pack in UoP above a ratio of 1, the parts under
-        // them; at 1 the tile as it always was (tileCount).
-        const shown = tileCount(claim, remaining, capacity, noCarrier, entry.bin_ratio);
-        btn.appendChild(el('span', {
-            className: 'os-node-remaining',
-            textContent: claim ? (noCarrier ? 'NO BIN' : String(shown.count)) : '--'
-        }));
-        if (claim && capacity > 0 && !noCarrier) {
-            btn.appendChild(el('span', {
-                className: 'os-node-capacity',
-                textContent: '/ ' + shown.capacity
-            }));
-        }
-        if (shown.parts) btn.appendChild(el('span', { className: 'os-node-parts', textContent: shown.parts }));
-        const payloadText = claim ? (claim.payload_code || 'Unassigned') : '';
-        appendETAPills(btn, inboundOrders, entry.bin_state);
-        btn.appendChild(el('span', { className: 'os-node-payload', textContent: payloadText }));
-    }
-
-    if (unloaderWindow) {
-        // Unloader window tap logic:
-        //   full parked  → confirm-swap panel (with optional carrier picker)
-        //   empty parked → push-empty confirmation panel
-        //   no bin       → no-op
+    if (isUnloaderWindow(entry)) {
+        // The board's own tap (windowAct). The panel lights what the window
+        // should go back as (clearHighlight).
         btn.addEventListener('click', () => {
-            const bs = entry.bin_state;
-            const fullPresent = bs && bs.occupied && bs.payload_code;
-            const emptyPresent = bs && bs.occupied && !bs.payload_code;
-            if (bs && bs.held_since) { confirmUnloadHeld(entry.node.id, bs.held_for, bs.held_uop, takesBare(entry), bs.uop_capacity, bs.payload_code); return; }
-            // The panel lights what the window should go back as (clearHighlight).
-            const lit = loader.leaves_bare ? null : clearHighlight(entry, getView().serves);
-            if (fullPresent) confirmUnloadSwap(entry.node.id, carriersOf(entry),
-                entry.runtime && entry.runtime.remaining_uop_cached, !!loader.leaves_bare, lit);
-            else if (emptyPresent) confirmPushEmpty(entry.node.id, carriersOf(entry), !!bs.bare, lit,
-                bs.bare && takesBare(entry) ? stageTwoOn(entry) : null);
+            const tap = windowAct(entry, 'grid', loader.leaves_bare ? null : clearHighlight(entry, getView().serves));
+            if (tap) boardActs.act(tap);
         });
     } else {
         btn.addEventListener('click', () => openModalRef(entry.node.id));
@@ -1074,110 +928,20 @@ function createNodeButton(entry) {
     return btn;
 }
 
-// Renders one pill per inbound order, by its state:
-//   - this station's cancel sent       → "Cancel sent" (the order keeps
-//     Core's status until Core's word ends it)
-//   - Core refused the cancel          → "Not cancelled", Core's sentence its title
-//   - dispatched                       → the robot's name, "Dispatched" until the
-//     fleet names one (Core tells dispatched before any robot moves)
-//   - in_transit + no bin at this node → ETA countdown ("ETA: ~3 min")
-//   - staged, released here, and Core  → "Released, waiting on the robot
-//     holds it until the robot system    system" (release_unsettled)
-//     says whether it took it
-//   - staged, released here and sent   → "Released · sent" (the robot
-//     leaves when Core says so)
-//   - staged                           → "Arrived" (robot at the spot)
-//   - in_transit + bin already at node → skip (the order has reverted
-//     to in_transit on the back half of a two-robot swap — partner
-//     robot leaving with the old bin; operator already had their
-//     moment when the bin first landed)
-//
-// inboundOrders is the same list used by the color-priority decision in
-// createNodeButton so the pill row and the background color can't
-// disagree. binAtNode discriminates the approach half from the depart
-// half of a swap; without it the pill would tick into "Running late"
-// even though the robot has been at the spot for minutes.
-function appendETAPills(btn, inboundOrders, binState) {
-    if (!inboundOrders || inboundOrders.length === 0) return;
-    const binAtNode = !!(binState && binState.occupied);
-    const pills = [];
-    inboundOrders.forEach(o => {
-        if (o.cancel_sent) {
-            // This station's cancel is out; the order keeps Core's status
-            // until Core's word ends it (or says it cannot).
-            pills.push({ text: 'Cancel sent', overdue: false });
-        } else if (o.cancel_refused) {
-            // Core said it cannot cancel; its sentence is the pill's title.
-            pills.push({ text: 'Not cancelled', overdue: true, title: o.cancel_refused });
-        } else if (o.status === 'dispatched') {
-            pills.push({ text: o.robot_id || 'Dispatched', overdue: false });
-        } else if (o.status === 'staged' && o.release_unsettled) {
-            // Released here; the robot system has not said whether it took it.
-            pills.push({ text: 'Released, waiting on the robot system', overdue: false });
-        } else if (o.status === 'staged' && o.release_sent) {
-            // Released here; the robot leaves when Core says so.
-            pills.push({ text: 'Released · sent', overdue: false });
-        } else if (o.status === 'staged') {
-            pills.push({ text: 'Arrived', overdue: false });
-        } else if (o.status === 'faulted') {
-            // The pill is one word ("Fault" / "Replanning"); the reason is in
-            // the node's panel. Red once it is a fault, not a replan.
-            const word = (o.fault_line || 'Replanning').split(' · ')[0];
-            pills.push({ text: word, overdue: word !== 'Replanning' });
-        } else if (o.status === 'in_transit' && !binAtNode) {
-            const d = formatETA(o.eta);
-            if (!d.empty) pills.push(d);
-        }
+// fitTiles keeps what a tile says inside it: a word cut short is one the operator
+// cannot read. On a screen whose tiles are too low for their rows the count and
+// its status stand side by side (os-grid--short), and then a name, a count or a
+// part wider than its tile is stepped down in size until it fits.
+// PIN: TestJSUnits/operator-tile.test.js
+function fitTiles() {
+    grid.classList.remove('os-grid--short');
+    const low = Array.from(grid.querySelectorAll('.os-node-middle')).some(function (m) { return m.scrollHeight > m.clientHeight; });
+    if (low) grid.classList.add('os-grid--short');
+    const wide = [];
+    grid.querySelectorAll('.os-node-name, .os-node-count, .os-node-payload').forEach(function (n) {
+        if (n.scrollWidth > n.clientWidth) wide.push([n, n.clientWidth / n.scrollWidth]);
     });
-    if (pills.length === 0) return;
-    const row = el('div', { className: 'os-node-eta' });
-    pills.forEach(p => {
-        row.appendChild(el('span', {
-            className: 'os-node-eta-pill' + (p.overdue ? ' overdue' : ''),
-            textContent: p.text,
-            title: p.title,
-        }));
-    });
-    btn.appendChild(row);
-}
-
-// isReleaseReady drives the os-release-ready blue glow.
-// Production: swap_ready (store.ComputeSwapReady), the pair released as one.
-// Changeover: a leg parked at a station wait of a purpose the server offers a
-// changeover RELEASE of (release_purposes' offer: ready or tooling done, at a
-// node the changeover changes), the button changeoverReleasePurpose draws.
-// The act at the click decides what goes and what holds, and a supply that
-// cannot go yet is held with an intent that goes by itself, so the glow does
-// not wait on the supply. A node the changeover leaves unchanged keeps its
-// production glow.
-function isReleaseReady(entry) {
-    if (entry.swap_ready) return true;
-    return (entry.release_purposes || []).some(p => p.ready && p.offer);
-}
-
-function nodeColorClass(entry) {
-    const claim = entry.active_claim;
-    const remaining = entry.runtime ? entry.runtime.remaining_uop_cached : 0;
-    if (loaderOf(entry)) {
-        const hasActiveOrder = entry.orders && entry.orders.some(o => isActive(o.status));
-        if (hasActiveOrder) return 'os-mid';
-        return remaining > 0 ? 'os-full' : 'os-empty';
-    }
-    if (!claim) return 'os-unclaimed';
-    const capacity = claim.uop_capacity || 1;
-    if (remaining <= 0) return 'os-empty';
-    const pct = remaining / capacity;
-    if (pct < 0.33) return 'os-low';
-    if (pct < 0.66) return 'os-mid';
-    return 'os-full';
-}
-
-function statusIcon(entry) {
-    if (entry.changeover_task && entry.changeover_task.state !== 'switched' && entry.changeover_task.state !== 'verified') {
-        return '[CO]';
-    }
-    if (isReplenishing(entry)) return '[REP]';
-    return null;
+    wide.forEach(function (w) { w[0].style.setProperty('--fit', String(Math.floor(w[1] * 100) / 100)); });
 }
 
 // ─── Footer ───
@@ -1187,29 +951,11 @@ export function renderFooter() {
     const co = view.active_changeover;
 
     if (co) {
-    const nodes = claimedNodes();
-
-    // THE STAGE-2 BANNER: what the pulling lines' levels ask for, above the
-    // board - the operator loading a cart reads the bin type before choosing.
-    // The data rides the view (Stage2Wants, the bins feed's group lines); a
-    // board that is not a stage 2 hides the strip.
-    let banner = document.getElementById('stage2-banner');
-    if (!banner) {
-        banner = el('div', { id: 'stage2-banner', className: 'stage2-banner' });
-        grid.parentNode.insertBefore(banner, grid);
-    }
-    const wants = (getView().Stage2Wants) || [];
-    if (wants.length) {
-        banner.textContent = 'This stage 2 feeds: ' + wants.map(function(w) {
-            return w.bin_type + ' \u00d7 ' + w.want;
-        }).join('   \u00b7   ');
-        banner.style.display = '';
-    } else {
-        banner.style.display = 'none';
-    }
-
+        const nodes = claimedNodes();
         const coNodes = nodes.filter(n => n.changeover_task);
-        const done = coNodes.filter(n => n.changeover_task.state === 'switched' || n.changeover_task.state === 'verified').length;
+        // Done is the server's answer (changeover_done: the task's IsTerminal,
+        // what the cutover gate reads), not a state list of the footer's own.
+        const done = coNodes.filter(n => n.changeover_done).length;
         footerStatus.textContent = co.from_style_name + ' \u2192 ' + co.to_style_name +
             ' [' + done + '/' + coNodes.length + ' nodes]';
     } else {
@@ -1228,10 +974,6 @@ export function renderFooter() {
     if (changing) footerBadge.classList.add('changeover');
     if (!changing && current) footerBadge.classList.add('producing');
 }
-
-// Expose fillColor so the modal module can render the fill bar without
-// re-importing it from operator-util.
-export { fillColor };
 
 
 // ─── The customer's side of a supply refusal ─────────────────────────────
@@ -1297,7 +1039,7 @@ function maybeShowRefusalModal() {
         });
     }
 
-    const wait = el('button', { className: 'os-co-picker-btn', textContent: 'WAIT' });
+    const wait = el('button', { className: 'os-co-picker-btn', textContent: 'WAIT', dataset: SENDS });
     wait.addEventListener('click', function () { answer('wait'); });
     panel.appendChild(wait);
 
@@ -1305,7 +1047,7 @@ function maybeShowRefusalModal() {
     // operator still has to say which part. The ack is the decision; the picker is the
     // destination. The cancel of the outstanding order is NOT special-cased here:
     // StartProcessChangeover cancels pre-dispatch orders as a general property.
-    const co = el('button', { className: 'os-co-picker-btn danger', textContent: 'CHANGE OVER' });
+    const co = el('button', { className: 'os-co-picker-btn danger', textContent: 'CHANGE OVER', dataset: SENDS });
     co.addEventListener('click', function () { answer('changeover', openComposerPicker); });
     panel.appendChild(co);
 

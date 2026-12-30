@@ -44,8 +44,8 @@ type (
 
 const selectCols = `o.id, o.uuid, o.order_type, o.status, o.process_node_id, o.retrieve_empty, o.quantity,
 	o.delivery_node, o.staging_node, o.source_node, o.want,
-	o.waybill_id, o.robot_id, o.external_ref, o.final_count,
-	o.count_confirmed, o.eta, o.auto_confirm, o.staged_expire_at, o.bin_id, o.payload_code, o.payload_desc, o.sibling_order_id, o.queue_reason, o.queue_code, o.authored_by, o.origin_id, o.origin_class,
+	o.waybill_id, o.robot_id, o.final_count,
+	o.count_confirmed, o.eta, o.auto_confirm, o.staged_expire_at, o.bin_id, o.delivered_dest, o.payload_code, o.payload_desc, o.sibling_order_id, o.queue_reason, o.queue_code, o.authored_by, o.origin_id, o.origin_class,
 	o.fault_since, o.fault_deadline, o.fault_notice_after_s, o.fault_ref, o.departed_at, o.cell_left_at, o.station_wait, o.wait_kind, COALESCE(o.release_facts, ''), o.release_intent, o.release_held, o.cancel_intent, o.staged_at, o.core_version, COALESCE(o.steps_json, ''), o.created_at, o.updated_at,
 	COALESCE(pl.name, ''), COALESCE(n.name, ''), COALESCE(os.name, ''),
 	CASE WHEN o.status = 'staged' AND COALESCE(o.steps_json, '') = '' THEN 1 ELSE 0 END`
@@ -215,43 +215,9 @@ func scanOrders(rows *sql.Rows) ([]Order, error) {
 	var out []Order
 	for rows.Next() {
 		var o Order
-		var stagedExpireAt sql.NullString
-		var faultSince, faultDeadline, faultRef sql.NullString
-		var departedAt, cellLeftAt, stagedAt sql.NullString
-		var binID, siblingID, stationWait sql.NullInt64
-		var createdAt, updatedAt, want string
-		var laneHeld int
-		if err := rows.Scan(&o.ID, &o.UUID, &o.OrderType, &o.Status, &o.ProcessNodeID, &o.RetrieveEmpty, &o.Quantity,
-			&o.DeliveryNode, &o.StagingNode, &o.SourceNode, &want,
-			&o.WaybillID, &o.RobotID, &o.ExternalRef, &o.FinalCount,
-			&o.CountConfirmed, &o.ETA, &o.AutoConfirm, &stagedExpireAt, &binID, &o.PayloadCode, &o.PayloadDesc, &siblingID, &o.QueueReason, &o.QueueCode, &o.AuthoredBy, &o.OriginID, &o.OriginClass,
-			&faultSince, &faultDeadline, &o.FaultNoticeAfterS, &faultRef, &departedAt, &cellLeftAt, &stationWait, &o.WaitKind, &o.ReleaseFacts, &o.ReleaseIntent, &o.ReleaseHeld, &o.CancelIntent, &stagedAt, &o.CoreVersion, &o.StepsJSON, &createdAt, &updatedAt,
-			&o.ProcessName, &o.ProcessNodeName, &o.StationName, &laneHeld); err != nil {
+		if err := scanOrder(&o, rows); err != nil {
 			return nil, err
 		}
-		readWant(&o, want)
-		o.StagedAt = helpers.ScanTimePtr(stagedAt)
-		o.ReleaseSent = o.Status == protocol.StatusStaged && release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent)
-		o.ReleaseUnsettled = o.ReleaseSent && release.Unsettled(o.ReleaseIntent)
-		applyCancelIntent(&o)
-		o.LaneHeld = laneHeld == 1
-		o.StationWait = nullInt(stationWait)
-		applyFaultClock(&o, faultSince, faultDeadline, faultRef)
-		applyDeparture(&o, departedAt, cellLeftAt)
-		if stagedExpireAt.Valid {
-			t := helpers.ScanTime(stagedExpireAt.String)
-			o.StagedExpireAt = &t
-		}
-		if binID.Valid {
-			v := binID.Int64
-			o.BinID = &v
-		}
-		if siblingID.Valid {
-			v := siblingID.Int64
-			o.SiblingOrderID = &v
-		}
-		o.CreatedAt = helpers.ScanTime(createdAt)
-		o.UpdatedAt = helpers.ScanTime(updatedAt)
 		out = append(out, o)
 	}
 	return out, rows.Err()
@@ -275,16 +241,22 @@ func scanOrder(o *Order, scanner interface{ Scan(...any) error }) error {
 	var laneHeld int
 	if err := scanner.Scan(&o.ID, &o.UUID, &o.OrderType, &o.Status, &o.ProcessNodeID, &o.RetrieveEmpty, &o.Quantity,
 		&o.DeliveryNode, &o.StagingNode, &o.SourceNode, &want,
-		&o.WaybillID, &o.RobotID, &o.ExternalRef, &o.FinalCount,
-		&o.CountConfirmed, &o.ETA, &o.AutoConfirm, &stagedExpireAt, &binID, &o.PayloadCode, &o.PayloadDesc, &siblingID, &o.QueueReason, &o.QueueCode, &o.AuthoredBy, &o.OriginID, &o.OriginClass,
+		&o.WaybillID, &o.RobotID, &o.FinalCount,
+		&o.CountConfirmed, &o.ETA, &o.AutoConfirm, &stagedExpireAt, &binID, &o.DeliveredDest, &o.PayloadCode, &o.PayloadDesc, &siblingID, &o.QueueReason, &o.QueueCode, &o.AuthoredBy, &o.OriginID, &o.OriginClass,
 		&faultSince, &faultDeadline, &o.FaultNoticeAfterS, &faultRef, &departedAt, &cellLeftAt, &stationWait, &o.WaitKind, &o.ReleaseFacts, &o.ReleaseIntent, &o.ReleaseHeld, &o.CancelIntent, &stagedAt, &o.CoreVersion, &o.StepsJSON, &createdAt, &updatedAt,
 		&o.ProcessName, &o.ProcessNodeName, &o.StationName, &laneHeld); err != nil {
 		return err
 	}
 	readWant(o, want)
 	o.StagedAt = helpers.ScanTimePtr(stagedAt)
-	o.ReleaseSent = o.Status == protocol.StatusStaged && release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent)
+	o.SentHome = release.SentHomeIn(o.ReleaseFacts)
+	o.ReleaseSent = o.Status == protocol.StatusStaged &&
+		(o.SentHome || release.ReleasedFromWait(o.Status, nullInt(stationWait), o.ReleaseIntent))
 	o.ReleaseUnsettled = o.ReleaseSent && release.Unsettled(o.ReleaseIntent)
+	// An order at no position is on no intent worker's round, so no release of
+	// it goes by itself: it is pressed again.
+	o.ReleaseWaits = o.ProcessNodeID != nil && o.ReleaseIntent != "" &&
+		release.KeptWhereItStands(o.Status, nullInt(stationWait), o.WaitKind, o.ReleaseIntent, o.ReleaseFacts)
 	applyCancelIntent(o)
 	o.LaneHeld = laneHeld == 1
 	o.StationWait = nullInt(stationWait)
@@ -539,6 +511,17 @@ func UpdateStepsAndFacts(db Execer, id int64, stepsJSON, factsJSON string) error
 	return err
 }
 
+// MarkSentHome records on a live order's release facts that Core's changeover
+// act sent it home (release.Facts.SentHome), in one statement, a row with no
+// facts (NULL or empty) included. Its one writer is the act's answer
+// (engine.applyChangeoverAct); the keeper hold reads it (orders holdKeeperAt).
+func MarkSentHome(db Execer, uuid string) error {
+	_, err := db.Exec(`UPDATE orders SET release_facts = json_set(CASE WHEN COALESCE(release_facts, '') = '' THEN '{}'
+		ELSE release_facts END, '$.sent_home', json('true')), updated_at = datetime('now')
+		WHERE uuid = ? AND status NOT IN ('confirmed', 'cancelled', 'failed')`, uuid)
+	return err
+}
+
 // GetStepsJSON returns the raw steps_json document for an order, or "" when the
 // order has none. A complex order leaves Order.DeliveryNode blank and carries
 // its per-leg destinations here, so the engine's readers of where a leg goes
@@ -551,10 +534,10 @@ func GetStepsJSON(db *sql.DB, id int64) (string, error) {
 	return s.String, nil
 }
 
-// UpdateBinID writes the bin's Core-side ID, at a create that names its bin
-// and from the order.delivered envelope. PLC tick attribution at
-// consume/produce time looks up the active order's BinID for delta envelope
-// routing. nil clears the column.
+// UpdateBinID writes the bin's Core-side ID: at a create that names its bin and
+// at a move's lift; order.delivered's is WriteDelivery's. The tile tells one bin's
+// trip from another's by it (domain Loader.TripOwed), and a release and a
+// changeover's completion name their bin from it. nil clears the column.
 func UpdateBinID(db Execer, id int64, binID *int64) error {
 	if binID == nil {
 		_, err := db.Exec(`UPDATE orders SET bin_id=NULL, updated_at=datetime('now') WHERE id=?`, id)
@@ -571,8 +554,7 @@ func UpdateBinID(db Execer, id int64, binID *int64) error {
 // A no-op when nothing changes, as SetFaultClock is. The handler clears the
 // reason on every non-waiting order.update, and a rewrite bumps updated_at,
 // which reads as the order advancing to the stuck-order and
-// unconfirmed-delivery anomalies (reconciliation.ListAnomalies) and to
-// keep-staged's pause (engine spotPause).
+// unconfirmed-delivery anomalies (reconciliation.ListAnomalies).
 // PIN: TestSetQueueReason_AnUnchangedReasonWritesNothing
 func SetQueueReason(db *sql.DB, uuid, reason, code string) error {
 	_, err := db.Exec(`UPDATE orders SET queue_reason=?, queue_code=?, updated_at=datetime('now')
@@ -902,20 +884,6 @@ func ListStagedByProcessNode(db *sql.DB, processNodeID int64) ([]Order, error) {
 	return scanOrders(rows)
 }
 
-// ListActiveByBinAndType returns non-terminal orders of one type that carry the
-// bin (bin_id: Core's id, which a move naming its bin records at its birth and
-// every order learns at delivery), oldest first, wherever they are tracked.
-func ListActiveByBinAndType(db *sql.DB, binID int64, orderType protocol.OrderType) ([]Order, error) {
-	rows, err := db.Query(fmt.Sprintf(`SELECT `+selectCols+` `+joinClause+`
-		WHERE o.bin_id = ? AND o.order_type = ? AND o.status NOT IN (%s)
-		ORDER BY o.created_at`, protocol.TerminalStatusSQLList()), binID, orderType)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanOrders(rows)
-}
-
 // ListActiveByProcessNodeAndType returns non-terminal orders for a
 // process node filtered by order type.
 func ListActiveByProcessNodeAndType(db *sql.DB, processNodeID int64, orderType protocol.OrderType) ([]Order, error) {
@@ -965,19 +933,18 @@ const (
 	PlacingCarrier
 )
 
-// placingAtSQL answers PlacingAt in one statement over the live rows for every
-// asked node (?1, a JSON array). It is the SQL twin of protocol.OrderPlacesBinAt,
+// placingAtSQL answers PlacingAt in one statement over the live rows, for the
+// node ?1. It is the SQL twin of protocol.OrderPlacesBinAt,
 // keyed on the type as that rule is, and reads a complex leg as the release
 // does (engine legFacts, release.Facts):
 //
 //   - any other type: a plain order (retrieve, store, move, ...), which leaves
-//     its bin at delivery_node whatever plan it carries. Only that node is
-//     read, by the join.
+//     its bin at delivery_node whatever plan it carries.
 //   - a complex leg whose steps_json is "null" or "[]": a leg with no steps,
-//     which leaves a bin nowhere (legFacts.none). Excluded by the join.
+//     which leaves a bin nowhere (legFacts.none).
 //   - a complex leg with no release_facts: its steps were never stored (a row
 //     Core projected down) or it is older than the column. Read as placing at
-//     every asked node: its shape cannot be established here, and the answer
+//     any node: its shape cannot be established here, and the answer
 //     must not drop a hold a carrier is coming for.
 //   - release_facts that are not JSON: unreadable (1). The CASE keeps
 //     json_each off them, which would fail the whole statement.
@@ -992,52 +959,27 @@ const (
 // spelling, so the read walks idx_orders_live_process_node's live rows.
 // PIN: TestComingVectors_TheEdgesReadersAgree
 // PIN: TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex
-var placingAtSQL = `SELECT a.value, COALESCE(MAX(CASE
-		WHEN o.id IS NULL THEN 0
+var placingAtSQL = `SELECT COALESCE(MAX(CASE
 		WHEN o.order_type <> '` + string(protocol.OrderTypeComplex) + `' THEN 2
 		WHEN COALESCE(o.release_facts, '') = '' THEN 2
 		WHEN NOT json_valid(o.release_facts) THEN 1
-		WHEN EXISTS (SELECT 1 FROM json_each(o.release_facts, '$.places') p WHERE p.value = a.value) THEN 2
+		WHEN EXISTS (SELECT 1 FROM json_each(o.release_facts, '$.places') p WHERE p.value = ?1) THEN 2
 		ELSE 0 END), 0)
-	FROM json_each(?1) a
-	LEFT JOIN orders o ON o.status NOT IN (` + protocol.TerminalStatusSQLList() + `)
+	FROM orders o
+	WHERE o.status NOT IN (` + protocol.TerminalStatusSQLList() + `)
 	  AND CASE o.order_type WHEN '` + string(protocol.OrderTypeComplex) + `' THEN o.steps_json NOT IN ('null', '[]')
-	      ELSE o.delivery_node = a.value END
-	GROUP BY a.value`
+	      ELSE o.delivery_node = ?1 END`
 
-// PlacingAt reports, for each node, whether a live order is placing a carrier
-// there: the produce hold's question (an unbound produce seat holds its ticks,
-// never past one pack, while one is, or between bins without one) and
-// REQUEST's (which of a press's dependent positions a
-// carrier is already coming to). One statement and one snapshot for the whole
-// set; see placingAtSQL for how each row is read. Every asked node has an
-// entry; no nodes asks nothing.
-func PlacingAt(db Querier, nodes ...string) (map[string]Placing, error) {
-	if len(nodes) == 0 {
-		return nil, nil
+// PlacingAt reports whether a live order is placing a carrier at node: the
+// produce hold's question (an unbound produce seat holds its ticks, never past
+// one pack, while one is, or between bins without one) and Robot 3's follow-on's
+// (is the position behind the front already being brought one). See placingAtSQL
+// for how each row is read.
+func PlacingAt(db Querier, node string) (p Placing, err error) {
+	if err := db.QueryRow(placingAtSQL, node).Scan(&p); err != nil {
+		return PlacingUnreadable, fmt.Errorf("live orders placing at %s: %w", node, err)
 	}
-	asked, err := json.Marshal(nodes)
-	if err != nil {
-		return nil, fmt.Errorf("live orders placing at %v: %w", nodes, err)
-	}
-	rows, err := db.Query(placingAtSQL, string(asked))
-	if err != nil {
-		return nil, fmt.Errorf("live orders placing at %v: %w", nodes, err)
-	}
-	defer rows.Close()
-	out := make(map[string]Placing, len(nodes))
-	for rows.Next() {
-		var node string
-		var p Placing
-		if err := rows.Scan(&node, &p); err != nil {
-			return nil, fmt.Errorf("live orders placing at %v: %w", nodes, err)
-		}
-		out[node] = p
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("live orders placing at %v: %w", nodes, err)
-	}
-	return out, nil
+	return p, nil
 }
 
 // ListActiveByDeliveryNodeSet returns non-terminal orders whose delivery_node is
@@ -1065,64 +1007,6 @@ func ListActiveByDeliveryNodeSet(db *sql.DB, deliveryNodes []string) ([]Order, e
 	return scanOrders(rows)
 }
 
-// ListKeptSpotRows is the keep-staged keeper's one read for a line and its
-// spot: the line's live orders plus, in any status, the newest refill (a
-// retrieve to the spot), the newest return off the spot to anywhere but the
-// line newer than it, and the newest other order of the line.
-//
-// It reads no history: the live rows come through idx_orders_live_process_node,
-// the refill is one seek on idx_orders_process_node_delivery_id, the return is
-// searched above the refill's id, and the newest other order stops at the
-// first row walking back. The keeper runs it on every sweep, against a table
-// the Edge does not prune.
-// PIN: TestKeptSpotRows_LiveRowsAndTheThreeNewest
-// PIN: TestKeptSpotRows_ReadsNoHistory
-func ListKeptSpotRows(db *sql.DB, processNodeID int64, spot, line string) ([]Order, error) {
-	q, args := KeptSpotRowsQuery(processNodeID, spot, line)
-	rows, err := db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanOrders(rows)
-}
-
-// KeptSpotRowsQuery is ListKeptSpotRows' statement and arguments, exported so
-// the plan test reads the statement the keeper runs, not a copy of it.
-func KeptSpotRowsQuery(processNodeID int64, spot, line string) (string, []any) {
-	newestRefill := `SELECT MAX(r.id) FROM orders r
-			WHERE r.process_node_id = ? AND r.delivery_node = ? AND r.order_type IN (?, ?)`
-	q := fmt.Sprintf(`SELECT `+selectCols+` `+joinClause+`
-		WHERE o.id IN (
-			SELECT l.id FROM orders l WHERE l.process_node_id = ? AND l.status NOT IN (%s)
-			UNION ALL
-			`+newestRefill+`
-			UNION ALL
-			SELECT * FROM (SELECT m.id FROM orders m
-				WHERE m.process_node_id = ? AND m.id > COALESCE((`+newestRefill+`), 0)
-				  AND m.order_type = ? AND m.source_node = ? AND m.delivery_node <> ?
-				ORDER BY m.id DESC LIMIT 1)
-			UNION ALL
-			SELECT * FROM (SELECT x.id FROM orders x
-				WHERE x.process_node_id = ?
-				  AND NOT (x.delivery_node = ? AND x.order_type IN (?, ?, ?))
-				  AND NOT (x.order_type = ? AND x.source_node = ? AND x.delivery_node <> ?)
-				ORDER BY x.id DESC LIMIT 1))
-		ORDER BY o.created_at`, protocol.TerminalStatusSQLList())
-	return q, keptSpotArgs(processNodeID, spot, line)
-}
-
-// keptSpotArgs is ListKeptSpotRows' arguments in statement order.
-func keptSpotArgs(processNodeID int64, spot, line string) []any {
-	retrieve, retrieveEmpty, move := string(protocol.OrderTypeRetrieve), string(protocol.OrderTypeRetrieveEmpty), string(protocol.OrderTypeMove)
-	return []any{
-		processNodeID,
-		processNodeID, spot, retrieve, retrieveEmpty,
-		processNodeID, processNodeID, spot, retrieve, retrieveEmpty, move, spot, line,
-		processNodeID, spot, retrieve, retrieveEmpty, move, move, spot, line,
-	}
-}
-
 // ListActiveByProcessNode returns non-terminal orders for a process
 // node.
 func ListActiveByProcessNode(db *sql.DB, processNodeID int64) ([]Order, error) {
@@ -1135,6 +1019,27 @@ func ListActiveByProcessNode(db *sql.DB, processNodeID int64) ([]Order, error) {
 	defer rows.Close()
 	return scanOrders(rows)
 }
+
+// ListActiveNaming returns the non-terminal orders that may have business at a
+// core node, oldest first: the process node's own, those delivering to
+// coreNode, and those with a step there, whatever process node they are for.
+// A row elsewhere whose steps were never stored names nothing and is left out.
+// PIN: TestListActiveNaming_ReadsTheLiveRowsAlone
+func ListActiveNaming(db Querier, processNodeID int64, coreNode string) ([]Order, error) {
+	rows, err := db.Query(listActiveNamingSQL, processNodeID, coreNode)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanOrders(rows)
+}
+
+var listActiveNamingSQL = `SELECT ` + selectCols + ` ` + joinClause + `
+	WHERE o.status NOT IN (` + protocol.TerminalStatusSQLList() + `)
+	  AND (o.process_node_id = ?1 OR o.delivery_node = ?2
+	       OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(o.steps_json) THEN o.steps_json END) s
+	                  WHERE json_extract(s.value, '$.node') = ?2))
+	ORDER BY o.created_at`
 
 // NodeKey identifies one operator-board tile for the batched active-order
 // lookup: its process_node row and the Core node name it maps to (which may be
@@ -1232,26 +1137,6 @@ func ListActiveByNodeKeys(db *sql.DB, keys []NodeKey) (map[int64][]Order, error)
 	return out, nil
 }
 
-// ListActiveByProcessNodeOrSource returns non-terminal orders tracked at the
-// process node or sourcing from sourceNodeName (orders.source_node, the Core
-// node name), so a loader sees the demand for orders that take its bins but
-// are tracked at the line node. An empty sourceNodeName skips the source match
-// (ListActiveByProcessNode).
-func ListActiveByProcessNodeOrSource(db *sql.DB, processNodeID int64, sourceNodeName string) ([]Order, error) {
-	if sourceNodeName == "" {
-		return ListActiveByProcessNode(db, processNodeID)
-	}
-	rows, err := db.Query(fmt.Sprintf(`SELECT `+selectCols+` `+joinClause+`
-		WHERE (o.process_node_id = ? OR o.source_node = ?)
-		  AND o.status NOT IN (%s)
-		ORDER BY o.created_at`, protocol.TerminalStatusSQLList()), processNodeID, sourceNodeName)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanOrders(rows)
-}
-
 // ListHistory returns the status history for one order, oldest first.
 func ListHistory(db *sql.DB, orderID int64) ([]History, error) {
 	rows, err := db.Query(`SELECT id, order_id, old_status, new_status, detail, created_at FROM order_history WHERE order_id = ? ORDER BY created_at`, orderID)
@@ -1270,43 +1155,6 @@ func ListHistory(db *sql.DB, orderID int64) ([]History, error) {
 		out = append(out, h)
 	}
 	return out, rows.Err()
-}
-
-// SetPendingIntent writes the order's armed future action (pending_intent, an
-// opaque string the engine encodes; "" disarms). It does NOT bump updated_at:
-// the intent is bookkeeping for a later event, not a change to the order, and
-// updated_at is read by staleness sweeps (see SetFaultClock).
-func SetPendingIntent(db *sql.DB, id int64, intent string) error {
-	_, err := db.Exec(`UPDATE orders SET pending_intent=? WHERE id=?`, intent, id)
-	return err
-}
-
-// GetPendingIntent returns the order's armed intent, "" when none is armed.
-// sql.ErrNoRows when the order does not exist.
-func GetPendingIntent(db *sql.DB, id int64) (string, error) {
-	var s string
-	err := db.QueryRow(`SELECT pending_intent FROM orders WHERE id=?`, id).Scan(&s)
-	return s, err
-}
-
-// TakePendingIntent clears the order's intent iff it still equals expected,
-// and reports whether THIS call cleared it. The conditional UPDATE is the
-// exactly-once decision: of any number of takers racing one intent (a replayed
-// Core event, two handlers), one sees RowsAffected == 1 and fires; the rest see
-// 0 and do nothing. No updated_at bump, as SetPendingIntent.
-func TakePendingIntent(db *sql.DB, id int64, expected string) (bool, error) {
-	if expected == "" {
-		return false, nil
-	}
-	res, err := db.Exec(`UPDATE orders SET pending_intent='' WHERE id=? AND pending_intent=?`, id, expected)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return n == 1, nil
 }
 
 // nullInt converts a nullable integer column to *int.
@@ -1338,6 +1186,23 @@ func MarkReleaseIntentSent(ex interface {
 	return err
 }
 
+// NoteReleaseTook writes on an order's release intent the count its release
+// wrote over at its seat (release.Took), through ex: the transaction that wrote
+// the declared one. A release sent again took the first one's too. An order with
+// no intent, or a release that changes no count, is left alone.
+// PIN: TestReleaseRefused_PutsTheSeatsCountBack
+func NoteReleaseTook(ex interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}, id int64, t release.Took) error {
+	_, err := ex.Exec(`UPDATE orders SET release_intent = json_set(release_intent, '$.took', json_object(
+			'node', ?, 'bin', ?, 'gen', ?, 'declared', ?, 'log_era', ?, 'log_id', ?,
+			'count', ? + CASE WHEN json_extract(release_intent, '$.took.bin') = ?
+				THEN json_extract(release_intent, '$.took.count') - json_extract(release_intent, '$.took.declared') ELSE 0 END))
+		WHERE id = ? AND release_intent <> '' AND (? <> ? OR json_extract(release_intent, '$.took') IS NOT NULL)`,
+		t.Node, t.Bin, t.Gen, t.Declared, t.LogEra, t.LogID, t.Count, t.Bin, id, t.Count, t.Declared)
+	return err
+}
+
 // MarkReleaseIntentUnsettled marks the sent release whose sent_at is sentAt
 // as one Core holds while it settles (release.Intent.Unsettled). It reports
 // whether the row still held that release.
@@ -1352,7 +1217,7 @@ func MarkReleaseIntentUnsettled(db *sql.DB, id int64, sentAt string) (bool, erro
 	return n == 1, err
 }
 
-// SetReleaseHeld writes the sentence the board's chip shows for an order's
+// SetReleaseHeld writes the sentence the position's panel shows for an order's
 // held or rejected release ("" clears it).
 func SetReleaseHeld(db *sql.DB, id int64, sentence string) error {
 	_, err := db.Exec(`UPDATE orders SET release_held=?, updated_at=datetime('now') WHERE id=?`, sentence, id)

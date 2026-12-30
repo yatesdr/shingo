@@ -1,6 +1,6 @@
 # Designing a Sim Plant
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 Reference for building a section of `plants/master.yaml`, the one plant spec, so it **flows end-to-end in the
 local-dev simulator** (the dockerized `shingo-dev` stack + `//go:build sim`
@@ -29,8 +29,8 @@ processes (`seeddev --edge`, `plantspec.Plant.ForEdge`):
 - **`seedCore`** → Postgres, through the store accessors: node types, bin types (families, sizes, robot
   groups) and payloads, the storage hierarchy (zone → lane → slot) and stations, bins (+ manifests),
   node↔payload links, the demand registry, the bin loaders, the kanbans, and every Edge it names enrolled.
-- **`seedEdge`** → SQLite, in one transaction: processes, styles, operator stations, claims, reporting
-  points, payload catalog, and the initial runtime states, each produce/consume node bound to the bin
+- **`seedEdge`** → SQLite, in one transaction: processes, styles, operator stations, claims, counters,
+  payload catalog, and the initial runtime states, each produce/consume node bound to the bin
   standing on it (so the loops bootstrap).
 - **`crossValidate`** → every node an Edge row names resolves to a Core node.
 
@@ -51,7 +51,7 @@ Every key, with its rules, is a field of `plantspec.Plant` (its yaml tags and fi
 | **Operator station / cell** | `operator_stations[]`, `cell_configs[]` | The Edge's operator stations, and which one each process's cell uses. |
 | **Payload / Bin** | `payloads[]`, `bins[]` | A part (`uop_capacity`, carrier type, robot group) and a physical container holding some UOP of a payload at a slot/node. |
 | **Demand** | `demands[]` | A demand-registry entry (payload wanted at a node). `replenish_uop_threshold` is a loader's C-push trigger: unset follows the claim's `reorder_point`, 0 is informational only. |
-| **Reporting point / station counter** | `reporting_points[]`, `station_counters[]` | Ties a PLC counter tag to a node; a station counter counts its listed positions in place of the production counter. `plc_name`/`tag_name` MUST match the Edge sim process entries in `shingoedge.dev.yaml`. |
+| **Reporting point / station counter** | `reporting_points[]`, `station_counters[]` | A reporting point is a process's production counter, named through one of its styles; a station counter counts its listed positions in place of the production counter, on the PLC its `plc_name` names (left out: the production counter's). `plc_name`/`tag_name` MUST match the Edge sim process entries in `shingoedge.dev.yaml`. |
 | **Kanban** | `kanbans[]` | A zone Core holds an empty-carrier level in: its levels, pools, sources and the positions it supports. |
 | **Loader settings** | `loader_settings` | The per-loader switches a claim cannot express (`auto_push`, `accept_partials`), keyed by loader name. A loader claim seeds no Edge claim row, so a claim's own `auto_push` reaches nothing. |
 
@@ -95,9 +95,9 @@ step choreographies are in `material_orders.go`. The four swap modes are `protoc
 | `swap_mode` | inbound_staging | outbound_staging | paired_core_node | keep_staged_node | refill_by | also requires | robots | sim drives? |
 |---|:---:|:---:|:---:|:---:|:---:|---|:---:|:---:|
 | `sequential` (A/B) | – (required with a tool change's marks) | – | the A/B partner (blank: a one-node line) | optional | – | `inbound_source` ✅, `outbound_destination` ✅; `active_pull` arbitration | 1/leg | yes (release) |
-| `single_robot` | both or neither (neither: No staging, needs `inbound_source`), distinct | both or neither | refused | optional (needs the stagings) | – | `outbound_destination` ✅ | 1 | yes (release) |
-| `two_robot` | optional (blank: No staging, the robot waits at `inbound_source`: one node or a group, not a lane, no keep-staged spot) | – | – | optional | – | `outbound_destination` ✅ | 2 | yes (release ×2) |
-| `two_robot_press_index` | – | – | ✅ **required** | optional | optional | `outbound_destination` ✅ | 2 | yes (release ×2) |
+| `single_robot` | both or neither (neither: No staging), distinct | both or neither | refused | optional (needs the stagings) | – | `inbound_source` ✅, `outbound_destination` ✅ | 1 | yes (release) |
+| `two_robot` | optional (blank: No staging, the robot waits at `inbound_source`: one node or a group, not a lane, no keep-staged spot) | – | – | optional | – | `inbound_source` ✅, `outbound_destination` ✅ | 2 | yes (release ×2) |
+| `two_robot_press_index` | – | – | ✅ **required** | optional | optional | `inbound_source` ✅, `outbound_destination` ✅ | 2 | yes (release ×2) |
 | `manual_swap` | – | – | – | – | – | `outbound_destination` ✅ (not on a produce `home_of` position); a demand threshold (loaders) | 0 | yes (LOAD/CLEAR) |
 
 > **The #1 pitfall:** a `single_robot` claim's inbound and outbound staging go together, and

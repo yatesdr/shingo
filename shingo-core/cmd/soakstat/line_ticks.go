@@ -34,12 +34,21 @@ type stoppedLine struct {
 }
 
 // readLineTicks reads each process's PLC ticks and its last one. A reading
-// with no process (0, or its process gone) folds under its reporting point's
-// PLC name; one with neither under "".
+// with no process (0, or its process gone) folds under its production
+// counter's PLC name; one with neither under "". An Edge before v85 keeps the
+// production counters in a table of their own (reporting_points).
 func readLineTicks(db *sql.DB) ([]lineTick, error) {
-	rows, err := db.Query(`SELECT COALESCE(p.name, rp.plc_name, ''), COUNT(*), MAX(json_extract(l.body, '$.at'))
+	var merged bool
+	if err := db.QueryRow(`SELECT COUNT(*) > 0 FROM pragma_table_info('line_counters') WHERE name = 'point'`).Scan(&merged); err != nil {
+		return nil, err
+	}
+	made := `SELECT id AS point, plc_name FROM reporting_points`
+	if merged {
+		made = `SELECT point, plc_name FROM line_counters WHERE point IS NOT NULL`
+	}
+	rows, err := db.Query(`SELECT COALESCE(p.name, made.plc_name, ''), COUNT(*), MAX(json_extract(l.body, '$.at'))
 		FROM station_log l
-		LEFT JOIN reporting_points rp ON rp.id = json_extract(l.body, '$.point')
+		LEFT JOIN (`+made+`) made ON made.point = json_extract(l.body, '$.point')
 		LEFT JOIN processes p ON p.id = json_extract(l.body, '$.process')
 		WHERE l.kind = ? AND json_extract(l.body, '$.delta') > 0
 		GROUP BY 1 ORDER BY 1`, protocol.LogKindReading)

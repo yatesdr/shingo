@@ -25,7 +25,7 @@ import (
 type rule int
 
 const (
-	// ruleNoPayload: a bare carrier. ClearForReuse blanks payload_code, so an
+	// ruleNoPayload: a bare carrier. A clear blanks payload_code, so an
 	// emptied bin has no template to read and no count worth reading. It is
 	// empty by definition, and the only thing that can hold it back is its
 	// carrier type — which is exactly what an empty FG rack needs.

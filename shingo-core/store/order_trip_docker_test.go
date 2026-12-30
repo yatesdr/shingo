@@ -3,6 +3,7 @@
 package store_test
 
 import (
+	"slices"
 	"testing"
 
 	"shingo/protocol"
@@ -203,5 +204,91 @@ func TestOrderTrips_EveryAnswer(t *testing.T) {
 	if n := counter.Count(); n != 0 || len(trips) != len(rowsOnly) {
 		t.Errorf("%d orders their rows answer: %d answers in %d statements, want %d in 0", len(rowsOnly),
 			len(trips), n, len(rowsOnly))
+	}
+}
+
+// TestOrderCartTrips_EachBinsAnswer: where each bin of an order is, the four
+// answers, among them one order with one bin carried and one set down short,
+// an ended order's (its claims released), and a bin a person had set down for it,
+// which its plan lifts first as its own: one statement for them all.
+func TestOrderCartTrips_EachBinsAnswer(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	r := newTripRig(t, db)
+
+	type binWant struct {
+		label string
+		want  domain.Trip
+	}
+	type cartCase struct {
+		name string
+		o    *orders.Order
+		want []binWant
+	}
+	var cases []cartCase
+	relayOrder := func(name, uuid string, status protocol.Status, a, b *nodes.Node, aClaimed, bClaimed bool, wantA, wantB domain.Trip) {
+		o := r.order(t, uuid, status, relay)
+		r.relayCarts(t, o, a, b, aClaimed, bClaimed)
+		cases = append(cases, cartCase{name, o, []binWant{{uuid + "-A", wantA}, {uuid + "-B", wantB}}})
+	}
+	relayOrder("relay: A parked at STG with its claim, B in the forks", "cart-relay-carrying",
+		protocol.StatusInTransit, r.stg, r.transit, true, true, domain.TripSetDownShort, domain.TripCarried)
+	relayOrder("relay: A at STG and B at OUT, both unclaimed", "cart-relay-mid",
+		protocol.StatusInTransit, r.stg, r.out, false, false, domain.TripSetDownShort, domain.TripSetDown)
+	relayOrder("relay: A at LINE and B at OUT, both unclaimed", "cart-relay-done",
+		protocol.StatusInTransit, r.line, r.out, false, false, domain.TripSetDown, domain.TripSetDown)
+	relayOrder("relay: neither lifted, both claimed where they stand", "cart-relay-fresh",
+		protocol.StatusInTransit, r.src, r.line, true, true, domain.TripNotLifted, domain.TripNotLifted)
+	relayOrder("relay cancelled: A left at STG, B at _TRANSIT, the claims released", "cart-relay-ended",
+		protocol.StatusCancelled, r.stg, r.transit, false, false, domain.TripSetDownShort, domain.TripNotLifted)
+
+	for _, by := range []struct {
+		takes string
+		want  domain.Trip
+	}{{"own", domain.TripSetDownShort}, {"new", domain.TripNotLifted}} {
+		o := r.order(t, "cart-lifted-"+by.takes, protocol.StatusCancelled,
+			`[{"action":"pickup","node":"TRIP-STG","takes":"`+by.takes+`"},{"action":"dropoff","node":"LINE1-IN"}]`)
+		r.cart(t, o, "CART-LIFTED-"+by.takes, r.stg, 0, 1, false)
+		cases = append(cases, cartCase{"ended before the lift of its " + by.takes + " bin at STG", o, []binWant{{"CART-LIFTED-" + by.takes, by.want}}})
+	}
+
+	o := r.order(t, "cart-moved-on", protocol.StatusCancelled, `[{"action":"pickup","node":"TRIP-STG","takes":"own"},`+
+		`{"action":"dropoff","node":"TRIP-SLOT"},{"action":"pickup","node":"TRIP-SLOT","takes":"own"},{"action":"dropoff","node":"LINE1-IN"}]`)
+	r.cart(t, o, "CART-MOVED-ON", r.slot, 0, 1, false)
+	cases = append(cases, cartCase{"ended with its own bin set down again, short of its last", o, []binWant{{"CART-MOVED-ON", domain.TripSetDownShort}}})
+	moved, err := db.GetBinByLabel("CART-MOVED-ON")
+	testutil.MustNoErr(t, err, "the bin moved on")
+	testdb.SeedCartRow(t, db, o.ID, moved.ID, 2, 3)
+
+	var all []*orders.Order
+	for i, c := range cases {
+		fresh, err := db.GetOrder(c.o.ID)
+		testutil.MustNoErr(t, err, "reload "+c.name)
+		cases[i].o = fresh
+		all = append(all, fresh)
+	}
+	cdb, counter, err := store.OpenCounting(cfg)
+	testutil.MustNoErr(t, err, "counting db")
+	t.Cleanup(func() { cdb.Close() })
+	counter.Reset()
+	got, err := cdb.OrderCartTrips(all)
+	testutil.MustNoErr(t, err, "ask every case at once")
+	if n := counter.Count(); n != 1 {
+		t.Errorf("%d orders asked at once cost %d statements, want 1: %v", len(all), n, counter.Statements())
+	}
+	for _, c := range cases {
+		carts := got[c.o.ID]
+		if len(carts) != len(c.want) {
+			t.Errorf("%s: %d bins answered, want %d", c.name, len(carts), len(c.want))
+			continue
+		}
+		for _, w := range c.want {
+			b, err := db.GetBinByLabel(w.label)
+			testutil.MustNoErr(t, err, "bin "+w.label)
+			i := slices.IndexFunc(carts, func(ct domain.CartTrip) bool { return ct.BinID == b.ID })
+			if i < 0 || carts[i].Trip != w.want {
+				t.Errorf("%s: bin %s %v, want %v", c.name, w.label, carts, w.want)
+			}
+		}
 	}
 }

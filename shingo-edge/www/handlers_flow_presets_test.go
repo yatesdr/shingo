@@ -345,7 +345,7 @@ func TestFlowPresets_AHandBuiltDraftIsNamedFromThePage(t *testing.T) {
 		t.Fatalf("routing staging: %v", err)
 	}
 	shape := []domain.FlowCell{{CoreNodeName: "PP_01", Role: "consume", SwapMode: "two_robot",
-		InboundStaging: "PP-STG", OutboundDestination: "PP-DST"}}
+		InboundSource: "PP-SRC", InboundStaging: "PP-STG", OutboundDestination: "PP-DST"}}
 	var view struct {
 		Presets []struct {
 			Name      string            `json:"name"`

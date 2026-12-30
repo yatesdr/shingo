@@ -6,6 +6,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/store/orders"
+	"shingoedge/store/processes"
 )
 
 // order_projection_test.go — the projection applier, tested from the reconcile
@@ -192,6 +193,76 @@ func TestProjection_UnresolvableDeliveryNodeStillLandsTheRow(t *testing.T) {
 	}
 	if got.DeliveryNode != "A-NODE-THIS-EDGE-HAS-NEVER-HEARD-OF" {
 		t.Errorf("delivery node = %q; the name Core sent must survive even when it resolves to nothing here", got.DeliveryNode)
+	}
+}
+
+// TestProjection_AKeptSpotsOrderIsItsLines: an order Core made for a keep-staged
+// spot names the line that keeps it, both the bin brought there and the one
+// taken home to a node that is no position here; and, once no line keeps the
+// spot, the line that kept it last, until Core has cleared it.
+func TestProjection_AKeptSpotsOrderIsItsLines(t *testing.T) {
+	t.Parallel()
+	eng, _, nodeID, _ := seedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot, true, nil)
+	testutil.MustNoErr(t, processes.LeaveSpot(eng.db.DB, nodeID, "LEFT-SPOT"), "leave a spot")
+	for _, c := range []struct {
+		name, from, to string
+		lines          bool
+	}{
+		{"the bin brought", ksMarket, ksSpot, true},
+		{"the bin taken home", ksSpot, "SOME-LANE", true},
+		{"the bin a left spot still holds", "LEFT-SPOT", "SOME-LANE", true},
+		{"a move between two nodes no line keeps", ksMarket, "SOME-LANE", false},
+	} {
+		o := spotOrder(t, eng, "core-"+c.name, protocol.OrderProjection{SourceNode: c.from, DeliveryNode: c.to})
+		if got := o.ProcessNodeID != nil && *o.ProcessNodeID == nodeID; got != c.lines {
+			t.Errorf("%s, %s to %s: process node %v, want the line's: %v", c.name, c.from, c.to, o.ProcessNodeID, c.lines)
+		}
+	}
+}
+
+// TestProjection_AMoveOutOfALoaderWindowIsTheWindows: a move Core made that takes
+// a bin from a loader's window to the loader's outbound names the window, whose
+// tile shows it and whose next bin is asked for when it lands. A home sends
+// nothing out, so a home clear's empty leg names no node, as before; and a move
+// that ends at a position here is that position's, whatever it leaves.
+func TestProjection_AMoveOutOfALoaderWindowIsTheWindows(t *testing.T) {
+	t.Parallel()
+	eng, db, _, _, window := scLoaderEngine(t, "SC-OUT-W1")
+	at := func(name string) int64 {
+		t.Helper()
+		win, err := db.GetProcessNode(window)
+		testutil.MustNoErr(t, err, "the window")
+		id, err := db.CreateProcessNode(processes.NodeInput{ProcessID: win.ProcessID, CoreNodeName: name, Code: name,
+			Name: name, Sequence: 2, Enabled: true})
+		testutil.MustNoErr(t, err, "node "+name)
+		return id
+	}
+	home, line := at("SC-OUT-HOME"), at("SC-OUT-LINE")
+	homes := sharedLoaderInfo("SC-OUT-HOME", "produce", "operator", "PART-SC", 0, 0)
+	homes.OutboundDest = ""
+	seedCoreLoader(t, eng, sharedLoaderInfo("SC-OUT-W1", "produce", "operator", "PART-SC", 0, 0), homes)
+	if claim := eng.synthLoaderClaim("SC-OUT-HOME"); claim == nil {
+		t.Fatal("fixture: the home is no loader's")
+	}
+	for _, c := range []struct {
+		name, from, to string
+		typ            protocol.OrderType
+		want           int64 // 0: no node
+	}{
+		{"a trip from the window to the outbound", "SC-OUT-W1", "FG-MARKET", protocol.OrderTypeMove, window},
+		{"a home clear's empty leg", "SC-OUT-HOME", "SOME-BUFFER", protocol.OrderTypeMove, 0},
+		{"a move from the window to a position here", "SC-OUT-W1", "SC-OUT-LINE", protocol.OrderTypeMove, line},
+		{"a home clear's partial, coming home", "SOME-BUFFER", "SC-OUT-HOME", protocol.OrderTypeMove, home},
+		{"another station's order fetching from the window", "SC-OUT-W1", "ANOTHER-LINE", protocol.OrderTypeRetrieve, 0},
+	} {
+		o := spotOrder(t, eng, "core-"+c.name, protocol.OrderProjection{OrderType: c.typ, SourceNode: c.from, DeliveryNode: c.to})
+		got := int64(0)
+		if o.ProcessNodeID != nil {
+			got = *o.ProcessNodeID
+		}
+		if got != c.want {
+			t.Errorf("%s, %s to %s: process node %d, want %d", c.name, c.from, c.to, got, c.want)
+		}
 	}
 }
 

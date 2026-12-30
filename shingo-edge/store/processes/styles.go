@@ -7,7 +7,6 @@ package processes
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -154,28 +153,11 @@ func CreateStyle(db DBTX, name, description string, processID int64) (int64, err
 	return res.LastInsertId()
 }
 
-// UpdateStyle modifies an existing style. A move to another process clears
-// the newest counted reading of the style's reporting points
-// (last_counted_era, last_counted_id), in the same transaction: their counts
-// no longer answer for any process (stationlog.LastCounted), as a point
-// re-pointed to another process's style does not (counters.UpdateReportingPoint).
-// PIN: TestCountedReads_ARepointedPointDoesNotAnswerForItsOldProcess
+// UpdateStyle modifies an existing style. Guarded on liveness: editing a
+// retired style should not silently succeed.
 func UpdateStyle(db *sql.DB, id int64, name, description string, processID int64) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE reporting_points SET last_counted_era = NULL, last_counted_id = NULL
-		WHERE style_id = ?1 AND EXISTS (SELECT 1 FROM styles WHERE id = ?1 AND process_id IS NOT ?2 AND`+liveStyles+`)`,
-		id, processID); err != nil {
-		return err
-	}
-	// Guarded on liveness: editing a retired style should not silently succeed.
-	if _, err := tx.Exec(`UPDATE styles SET name=?, description=?, process_id=? WHERE id=? AND`+liveStyles, name, description, processID, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := db.Exec(`UPDATE styles SET name=?, description=?, process_id=? WHERE id=? AND`+liveStyles, name, description, processID, id)
+	return err
 }
 
 // SetStyleExpectedCATID sets (or clears, when empty) the style's expected PLC
@@ -188,72 +170,38 @@ func SetStyleExpectedCATID(db *sql.DB, id int64, expectedCATID string) error {
 }
 
 // DeleteStyle retires a style: it sets deleted_at, so nothing that points at
-// the row dangles, changeover history keeps its name, and RestoreStyle undoes
-// it. Its reporting points are disabled in the same transaction (enabled is
-// the poll gate, counters.ListPolledReportingPoints): a retired style stops
-// counting, and its readings stay attributable. StyleDeleteImpact counts what
-// the confirmation says it carries; docs/data-model.md, "Deleting on the
-// Edge", says why a style is retired, not deleted.
+// the row dangles, changeover history keeps its name, its readings stay
+// attributable, and RestoreStyle undoes it. The process's counter is not the
+// style's, and goes on counting under the style that runs. StyleDeleteImpact
+// counts what the confirmation says it carries; docs/data-model.md, "Deleting
+// on the Edge", says why a style is retired, not deleted.
 func DeleteStyle(db *sql.DB, id int64) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE styles SET deleted_at = datetime('now') WHERE id=? AND`+liveStyles, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE reporting_points SET enabled = 0 WHERE style_id = ?`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := db.Exec(`UPDATE styles SET deleted_at = datetime('now') WHERE id=? AND`+liveStyles, id)
+	return err
 }
 
 // RestoreStyle un-retires a style, the undo that makes the delete reversible.
 // DeleteStyle retires no claim, so the style's live claims come back with it,
-// and each is asked what a claim write is asked of Core's list: one naming a
-// node another station claims refuses the restore, with the same exemption
-// (refuseClaimedElsewhere), before the one write. It does not re-enable the
-// reporting points: resuming a PLC poll is its own deliberate act, not a side
-// effect of undoing a delete.
-// PIN: TestRestoreStyle_ANodeAnotherStationClaimsIsRefusedByName.
+// and each is asked what a claim write is asked, before the one write: its
+// swap type's routing (refuseBlankRouting), and Core's list, one naming a node
+// another station claims refusing the restore, with the same exemption
+// (refuseClaimedElsewhere).
+// PIN: TestRestoreStyle_ANodeAnotherStationClaimsIsRefusedByName, TestABlankSource_NoDoorSpreadsIt.
 func RestoreStyle(db *sql.DB, kinds domain.CoreNodeKinds, id int64) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := refuseRestoredClaims(tx, kinds, id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE styles SET deleted_at = NULL WHERE id=? AND deleted_at IS NOT NULL`, id); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// refuseRestoredClaims is refuseClaimedElsewhere over the live claims of the
-// style a restore brings back. A list that marks no node reads nothing.
-func refuseRestoredClaims(tx *sql.Tx, kinds domain.CoreNodeKinds, styleID int64) error {
-	if len(kinds.ClaimedBy) == 0 {
-		return nil
-	}
-	rows, err := tx.Query(`SELECT core_node_name, COALESCE(paired_core_node, '') FROM style_node_claims
-		WHERE style_id = ? AND`+liveClaims, styleID)
+	style, err := GetStyle(tx, id)
 	if err != nil {
 		return err
 	}
-	var claims []NodeClaimInput
-	for rows.Next() {
-		var in NodeClaimInput
-		if err := rows.Scan(&in.CoreNodeName, &in.PairedCoreNode); err != nil {
-			rows.Close()
-			return err
-		}
-		claims = append(claims, in)
+	claims, err := storedRouting(tx, id)
+	if err != nil {
+		return err
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	if err := refuseBlankRouting(claims, style.Name); err != nil {
 		return err
 	}
 	for _, in := range claims {
@@ -261,7 +209,10 @@ func refuseRestoredClaims(tx *sql.Tx, kinds domain.CoreNodeKinds, styleID int64)
 			return err
 		}
 	}
-	return nil
+	if _, err := tx.Exec(`UPDATE styles SET deleted_at = NULL WHERE id=? AND deleted_at IS NOT NULL`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // cloneClaimColumns is the verbatim-copy column list for cloneStyleTx, one
@@ -298,10 +249,12 @@ const notLoaderClaim = ` swap_mode != '` + string(protocol.SwapModeManualSwap) +
 // cloneStyleTx inserts a new style in src's process and copies src's live
 // claims verbatim, less what notLoaderClaim leaves behind, in the caller's
 // transaction, stamping the copies with source and calledBy: a clone is its
-// own act. It returns the new style id (CloneStyle). A copied claim naming a
-// lane on any leg refuses the clone, naming the source style, the claim's node
-// and the leg (refuseStoredLegs): the source is fixed first, nothing is
-// cleared on the way. The dedicated-spot check is the caller's.
+// own act. It returns the new style id (CloneStyle). The copy never meets
+// UpsertClaim, so what that refuses of a claim's legs refuses the clone,
+// naming the source style, the claim's node and the leg: a routing field its
+// swap type requires left blank (refuseBlankRouting), and a leg Core's list
+// refuses (refuseStoredLegs). The source is fixed first, nothing is cleared on
+// the way. The dedicated-spot check is the caller's.
 func cloneStyleTx(tx *sql.Tx, kinds domain.CoreNodeKinds, src *Style, name, description, source, calledBy string) (int64, error) {
 	res, err := tx.Exec(
 		`INSERT INTO styles (name, description, process_id) VALUES (?, ?, ?)`,
@@ -321,7 +274,14 @@ func cloneStyleTx(tx *sql.Tx, kinds domain.CoreNodeKinds, src *Style, name, desc
 	if err != nil {
 		return 0, err
 	}
-	if err := refuseStoredLegs(tx, kinds, newID, fmt.Sprintf("style %q", src.Name)); err != nil {
+	copied, err := storedRouting(tx, newID)
+	if err != nil {
+		return 0, err
+	}
+	if err := refuseBlankRouting(copied, src.Name); err != nil {
+		return 0, err
+	}
+	if err := refuseStoredLegs(kinds, copied, src.Name); err != nil {
 		return 0, err
 	}
 	return newID, nil
@@ -360,117 +320,78 @@ func CloneStyle(db *sql.DB, kinds domain.CoreNodeKinds, srcID int64, name, descr
 	return newID, nil
 }
 
-// copiedClaim is the slice of a freshly copied claim row the clone's lane
-// refusal reads (readCopiedClaims, refuseCopiedLegs).
-type copiedClaim struct {
-	node                               string
-	swapMode                           protocol.SwapMode
-	payload                            string
-	allowed                            []string
-	inboundSource, outboundDestination string
-	inboundStaging, outboundStaging    string
-	containment                        string
-	partial                            string
-	paired                             string
-	keepStagedNode                     string
-	pairedStaging                      string
-}
-
-// legs is the copied row's legs (domain.ClaimLegs) as a claim input, for the
-// lane refusal.
-func (c *copiedClaim) legs() NodeClaimInput {
-	return NodeClaimInput{
-		InboundSource: c.inboundSource, OutboundDestination: c.outboundDestination,
-		ContainmentDestination: c.containment,
-		PartialDestination:     c.partial,
-		InboundStaging:         c.inboundStaging, OutboundStaging: c.outboundStaging,
-		KeepStagedNode:          &c.keepStagedNode,
-		ChangeoverPairedStaging: &c.pairedStaging,
-	}
-}
-
-// refuseStoredLegs reads one style's live claims as this transaction has
-// written them and refuses the first leg the leg rule refuses. One SELECT, and
-// none when no node list is heard (empty kinds refuse nothing).
-func refuseStoredLegs(tx *sql.Tx, kinds domain.CoreNodeKinds, styleID int64, from string) error {
-	if kinds.Empty() {
-		return nil
-	}
-	rows, err := readCopiedClaims(tx, styleID)
+// storedRouting reads one style's live claims as this transaction sees them,
+// in node order, as claim inputs that carry the routing alone: what a claim's
+// legs name (domain.ClaimLegs), its swap type and its paired position.
+func storedRouting(tx *sql.Tx, styleID int64) ([]NodeClaimInput, error) {
+	rows, err := tx.Query(`SELECT core_node_name, role, swap_mode, COALESCE(paired_core_node, ''),
+		inbound_source, outbound_destination, inbound_staging, outbound_staging,
+		containment_destination, partial_destination, keep_staged_node, changeover_paired_staging
+		FROM style_node_claims WHERE style_id = ? AND`+liveClaims+` ORDER BY core_node_name`, styleID)
 	if err != nil {
-		return fmt.Errorf("read copied claims for the lane check: %w", err)
+		return nil, err
 	}
-	return refuseCopiedLegs(kinds, rows, from)
+	defer rows.Close()
+	var out []NodeClaimInput
+	for rows.Next() {
+		in := NodeClaimInput{KeepStagedNode: new(string), ChangeoverPairedStaging: new(string)}
+		if err := rows.Scan(&in.CoreNodeName, &in.Role, &in.SwapMode, &in.PairedCoreNode,
+			&in.InboundSource, &in.OutboundDestination, &in.InboundStaging, &in.OutboundStaging,
+			&in.ContainmentDestination, &in.PartialDestination, in.KeepStagedNode, in.ChangeoverPairedStaging); err != nil {
+			return nil, err
+		}
+		out = append(out, in)
+	}
+	return out, rows.Err()
 }
 
-// refuseCopiedLegs refuses the first copied claim, by node name, with a
-// refused leg: "<from>, claim at <node>: <leg>: <sentence>".
-func refuseCopiedLegs(kinds domain.CoreNodeKinds, rows map[string]*copiedClaim, from string) error {
-	nodes := make([]string, 0, len(rows))
-	for node := range rows {
-		nodes = append(nodes, node)
-	}
-	slices.Sort(nodes)
-	for _, node := range nodes {
-		if err := kinds.RefuseLegs(rows[node].legs()); err != nil {
-			return fmt.Errorf("%s, claim at %s: %w", from, node, err)
+// refuseBlankRouting refuses the first of style's stored claims that leaves
+// blank a routing field its swap type requires (domain.RefuseBlankRouting):
+// `style "<name>", claim at <node>: <field>: <sentence>`. A loader or unloader
+// row is not asked: what it carries is Core's to say.
+func refuseBlankRouting(claims []NodeClaimInput, style string) error {
+	for _, in := range claims {
+		if in.IsLoaderNode() {
+			continue
+		}
+		if err := domain.RefuseBlankRouting(in); err != nil {
+			return fmt.Errorf("style %q, claim at %s: %w", style, in.CoreNodeName, err)
 		}
 	}
 	return nil
 }
 
-// readCopiedClaims loads the just-inserted copies for the lane refusal. An
-// allowed_payload_codes value that does not parse (the column's legacy empty
-// default) reads as no allowed list.
-func readCopiedClaims(tx *sql.Tx, targetID int64) (map[string]*copiedClaim, error) {
-	gr, err := tx.Query(`SELECT core_node_name, swap_mode, payload_code, allowed_payload_codes,
-		inbound_source, outbound_destination, inbound_staging, outbound_staging,
-		containment_destination, partial_destination,
-		paired_core_node, keep_staged_node, changeover_paired_staging FROM style_node_claims WHERE style_id = ? AND`+liveClaims, targetID)
-	if err != nil {
-		return nil, err
-	}
-	defer gr.Close()
-	out := map[string]*copiedClaim{}
-	for gr.Next() {
-		var c copiedClaim
-		var allowed string
-		if err := gr.Scan(&c.node, &c.swapMode, &c.payload, &allowed, &c.inboundSource,
-			&c.outboundDestination, &c.inboundStaging, &c.outboundStaging,
-			&c.containment, &c.partial, &c.paired, &c.keepStagedNode, &c.pairedStaging); err != nil {
-			return nil, err
+// refuseStoredLegs is refuseBlankRouting for the legs Core's node list refuses
+// (domain.CoreNodeKinds.RefuseLegs); an empty list refuses none.
+func refuseStoredLegs(kinds domain.CoreNodeKinds, claims []NodeClaimInput, style string) error {
+	for _, in := range claims {
+		if err := kinds.RefuseLegs(in); err != nil {
+			return fmt.Errorf("style %q, claim at %s: %w", style, in.CoreNodeName, err)
 		}
-		var allowedList []string
-		_ = json.Unmarshal([]byte(allowed), &allowedList)
-		c.allowed = allowedList
-		out[c.node] = &c
 	}
-	return out, gr.Err()
+	return nil
 }
 
 // StyleImpact is what a style carries, counted so a confirmation can say it.
 // Each field is a row count a hard delete would destroy under the schema's
 // declared foreign-key actions; DeleteStyle retires the row instead, so these
 // answer "what am I retiring" and what a purge would cost. The shape matters
-// more than the total: the counter readings of a long-running style's
-// reporting points can outnumber everything else by thousands. Snapshots is
-// the station log's readings of those points, one per counted read; its JSON
-// key keeps the counter_snapshots table's name, which Edge migration v73
-// dropped.
+// more than the total: a long-running style's counter readings can outnumber
+// everything else by thousands. Snapshots is the station log's production
+// readings counted under the style; its JSON key keeps the counter_snapshots
+// table's name, which Edge migration v73 dropped.
 type StyleImpact struct {
 	StyleID int64  `json:"style_id"`
 	Name    string `json:"name"`
 	Retired bool   `json:"retired"`
 
-	Claims          int `json:"claims"`
-	ReportingPoints int `json:"reporting_points"`
-	Snapshots       int `json:"counter_snapshots"`
-	HourlyCounts    int `json:"hourly_counts"`
-	PartsCounted    int `json:"parts_counted"`
-	ChangeoversTo   int `json:"changeovers_to"`
-	NodeTasks       int `json:"changeover_node_tasks"`
-	StationTasks    int `json:"changeover_station_tasks"`
-	Participants    int `json:"changeover_participants"`
+	Claims        int `json:"claims"`
+	Snapshots     int `json:"counter_snapshots"`
+	HourlyCounts  int `json:"hourly_counts"`
+	PartsCounted  int `json:"parts_counted"`
+	ChangeoversTo int `json:"changeovers_to"`
+	NodeTasks     int `json:"changeover_node_tasks"`
+	Participants  int `json:"changeover_participants"`
 
 	// ChangeoversFrom is SET NULL, not CASCADE: those changeover rows survive a
 	// hard delete and merely lose the pointer that says what they came from.
@@ -485,12 +406,10 @@ type StyleImpact struct {
 // StyleDeleteImpact counts everything a hard delete of styleID would take.
 //
 // It walks the cascade explicitly rather than trusting the declared actions to
-// be what anybody expects. The readings are the second hop, styles ->
-// reporting_points -> the station log's readings of those points, and that
-// hop is where the volume lives; the log names a point by id in its body, with
-// no foreign key, so no declared action reaches it. The count includes the
-// readings history (Edge migration v71).
-// PIN: TestCountedReads_TheStyleImpactIsTheSnapshotsOnOneInput
+// be what anybody expects. The readings are where the volume lives; the log
+// names a reading's style in its body, with no foreign key, so no declared
+// action reaches it.
+// PIN: TestCountedReads_TheStyleImpactIsTheReadingsMadeUnderIt
 func StyleDeleteImpact(db *sql.DB, styleID int64) (*StyleImpact, error) {
 	imp := &StyleImpact{StyleID: styleID}
 	var deletedAt sql.NullString
@@ -505,15 +424,12 @@ func StyleDeleteImpact(db *sql.DB, styleID int64) (*StyleImpact, error) {
 		sql string
 	}{
 		{&imp.Claims, `SELECT count(*) FROM style_node_claims WHERE style_id = ? AND retired_at IS NULL`},
-		{&imp.ReportingPoints, `SELECT count(*) FROM reporting_points WHERE style_id = ?`},
 		{&imp.Snapshots, `SELECT count(*) FROM station_log WHERE kind = 'reading'
-			AND json_extract(body, '$.point') IN (SELECT id FROM reporting_points WHERE style_id = ?)`},
+			AND json_extract(body, '$.point') IS NOT NULL AND json_extract(body, '$.style') = ?`},
 		{&imp.HourlyCounts, `SELECT count(*) FROM hourly_counts WHERE style_id = ?`},
 		{&imp.PartsCounted, `SELECT COALESCE(SUM(delta), 0) FROM hourly_counts WHERE style_id = ?`},
 		{&imp.ChangeoversTo, `SELECT count(*) FROM process_changeovers WHERE to_style_id = ?`},
 		{&imp.NodeTasks, `SELECT count(*) FROM changeover_node_tasks
-			WHERE process_changeover_id IN (SELECT id FROM process_changeovers WHERE to_style_id = ?)`},
-		{&imp.StationTasks, `SELECT count(*) FROM changeover_station_tasks
 			WHERE process_changeover_id IN (SELECT id FROM process_changeovers WHERE to_style_id = ?)`},
 		{&imp.Participants, `SELECT count(*) FROM changeover_participants
 			WHERE process_changeover_id IN (SELECT id FROM process_changeovers WHERE to_style_id = ?)`},
@@ -523,7 +439,7 @@ func StyleDeleteImpact(db *sql.DB, styleID int64) (*StyleImpact, error) {
 			return nil, fmt.Errorf("style %d impact: %w", styleID, err)
 		}
 	}
-	imp.TotalDeleted = 1 + imp.Claims + imp.ReportingPoints + imp.Snapshots + imp.HourlyCounts +
-		imp.ChangeoversTo + imp.NodeTasks + imp.StationTasks + imp.Participants
+	imp.TotalDeleted = 1 + imp.Claims + imp.Snapshots + imp.HourlyCounts +
+		imp.ChangeoversTo + imp.NodeTasks + imp.Participants
 	return imp, nil
 }

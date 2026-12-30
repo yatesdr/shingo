@@ -137,8 +137,8 @@ func TestRobot3_RobotTwosLiftOrdersTheBackItsCarrierOnce(t *testing.T) {
 	}
 	placing, err := db.LiveOrderPlacing("INDEX-B")
 	testutil.MustNoErr(t, err, "placing")
-	if placing["INDEX-B"] != orders.PlacingCarrier {
-		t.Errorf("after Robot 2 faulted the back reads %v, want a carrier coming (a REQUEST primes nothing more)", placing["INDEX-B"])
+	if placing != orders.PlacingCarrier {
+		t.Errorf("after Robot 2 faulted the back reads %v, want a carrier coming", placing)
 	}
 }
 
@@ -176,40 +176,6 @@ func TestRobot3_TheStepsDecideNotTheSetting(t *testing.T) {
 	eng.HandleBinPickedUp(r2.UUID, 503, "INDEX-B")
 	if n := len(followOnsTo(t, db, nodeID, "INDEX-B")); n != 0 {
 		t.Errorf("a Robot 1 pair after an edit to Robot 3: %d orders to the back, want none (Robot 1 refills it)", n)
-	}
-}
-
-// TestRobot3_ACancelledChangeoverAbortsTheCarrierNotYetFlown: a changeover's
-// cancel aborts a carrier coming to the back that no robot has taken, and
-// leaves one already moving and an order to the line.
-func TestRobot3_ACancelledChangeoverAbortsTheCarrierNotYetFlown(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	nodeID, node, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
-	setRefill(t, db, protocol.RefillByOwnRobot)
-	claim := requestedClaimAtNode(db, node)
-	eng := testEngine(t, db)
-	waiting, err := eng.carrierToPosition(nodeID, claim, "INDEX-B", 1, ordermgr.Attached("EP-CO"))
-	testutil.MustNoErr(t, err, "a carrier not yet flown")
-	moving, err := eng.carrierToPosition(nodeID, claim, "INDEX-B", 1, ordermgr.Attached("EP-CO"))
-	testutil.MustNoErr(t, err, "a carrier moving")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(moving.ID, string(protocol.StatusInTransit)), "moving")
-	line, err := eng.orderMgr.CreateRetrieveOrder(ordermgr.RetrieveSpec{Process: &nodeID, Delivery: "PRESS",
-		Source: "MARKET-EMPTIES", Empty: true, Quantity: 1, Origin: ordermgr.Attached("EP-CO")})
-	testutil.MustNoErr(t, err, "an order to the line")
-
-	eng.abortCarriersComingBehindFronts([]processes.NodeTask{{ProcessNodeID: nodeID, FromClaimID: &claim.ID}})
-
-	for _, c := range []struct {
-		name    string
-		id      int64
-		aborted bool
-	}{{"the carrier not yet flown", waiting.ID, true}, {"the moving carrier", moving.ID, false}, {"the order to the line", line.ID, false}} {
-		o, err := db.GetOrder(c.id)
-		testutil.MustNoErr(t, err, c.name)
-		if got := ordermgr.IsTerminal(o.Status); got != c.aborted {
-			t.Errorf("%s: status %s, aborted = %v, want %v", c.name, o.Status, got, c.aborted)
-		}
 	}
 }
 
@@ -261,7 +227,7 @@ func TestRobot3_TheFollowOnsRetrieveSpec(t *testing.T) {
 			}
 			node, err := db.GetProcessNode(nodeID)
 			testutil.MustNoErr(t, err, "node")
-			counted, err := eng.carrierToPosition(nodeID, requestedClaimAtNode(db, node), "INDEX-B", 4, ordermgr.Attached("EP-COUNT"))
+			counted, err := eng.carrierToPosition(node, requestedClaimAtNode(db, node), "INDEX-B", 4, ordermgr.Attached("EP-COUNT"))
 			testutil.MustNoErr(t, err, "a carrier asked for with a count")
 			wantCounted := int64(4)
 			if c.empty {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"strconv"
 
 	"shingo/protocol"
 	"shingocore/domain"
@@ -196,8 +195,7 @@ func (h *Handlers) binClear(b *domain.Bin, _ json.RawMessage) error {
 	// seat keeps its binding and zeroes the tile; an unbound one binds the
 	// carrier through the repair path (DeclaredByPerson). Released is binMove's.
 	// PIN: TestExecuteBinAction_Clear_AnnouncesOnceAsAPerson
-	_, err := h.engine.BinService().Manifest().ClearForReuse(b.ID, nil, protocol.DeclaredByPerson)
-	if err != nil {
+	if err := h.orchestration.ClearOnPage(b); err != nil {
 		return err
 	}
 	h.engine.AuditService().Append("bin", b.ID, "cleared", oldCode, "", protocol.AuditActorUI)
@@ -291,7 +289,6 @@ func (h *Handlers) binRecordCount(b *domain.Bin, params json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	h.engine.AuditService().Append("bin", b.ID, "counted", strconv.Itoa(res.Expected), strconv.Itoa(res.Actual), actor)
 	if res.Discrepancy {
 		svc.AddNote(b.ID, "count",
 			fmt.Sprintf("Cycle count discrepancy: expected %d, actual %d (%+d)", res.Expected, res.Actual, res.Actual-res.Expected),

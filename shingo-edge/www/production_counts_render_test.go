@@ -2,9 +2,11 @@ package www
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
 
+	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store"
 )
@@ -59,5 +61,54 @@ func TestProductionCountsRenderInUoP(t *testing.T) {
 	}
 	if got := pile(1); !strings.Contains(got, `class="mono">404</td>`) {
 		t.Errorf("at 1 the lineside pile does not read 404 as it did")
+	}
+}
+
+// TestProduction_APositionNamesWhatItsBinHolds: a position whose bin holds
+// another part than its claim's names that part in the Production page's part
+// column, and the claim's as the part it needs, as the station's tile does
+// (StationNodeView.Part); one whose bin is its claim's part names the claim's.
+func TestProduction_APositionNamesWhatItsBinHolds(t *testing.T) {
+	t.Parallel()
+	set := edgePageSet(t)
+	partCell := func(binPart string) string {
+		view := store.StationNodeView{
+			Node:        domain.Node{ID: 1, Name: "N1"},
+			ActiveClaim: &domain.NodeClaim{PayloadCode: "PART-WANTED", Role: "consume", SwapMode: "two_robot"},
+			BinPart:     binPart,
+		}
+		var b bytes.Buffer
+		data := map[string]any{"StationViews": []domain.OperatorStationView{{Nodes: []store.StationNodeView{view}}}}
+		if err := set.ExecuteTemplate(&b, "production-body", data); err != nil {
+			t.Fatalf("render production-body: %v", err)
+		}
+		m := regexp.MustCompile(`consume</span>\s*([^<\n]*\S)`).FindStringSubmatch(b.String())
+		if m == nil {
+			t.Fatalf("the row has no part column:\n%s", b.String())
+		}
+		return m[1]
+	}
+	if got := partCell("PART-HELD"); got != "PART-HELD (needs PART-WANTED)" {
+		t.Errorf("a position holding another part's bin reads %q, want PART-HELD, what the bin holds, "+
+			"needing PART-WANTED", got)
+	}
+	if got := partCell(""); got != "PART-WANTED" {
+		t.Errorf("a position holding its claim's part reads %q, want PART-WANTED", got)
+	}
+}
+
+// TestProduction_ALoaderRowCarriesWhatItDrew: the row of a loader's tile carries
+// what a Request Empty says its page drew (production.js reSeen), and a line's
+// row carries nothing.
+func TestProduction_ALoaderRowCarriesWhatItDrew(t *testing.T) {
+	t.Parallel()
+	loader := domain.StationNodeView{Node: domain.Node{ID: 3, CoreNodeName: "W1"}, Loader: &domain.TileLoader{}, Orders: []domain.Order{{ID: 9}}}
+	line := domain.StationNodeView{Node: domain.Node{ID: 4, CoreNodeName: "N1"}}
+	var b bytes.Buffer
+	testutil.MustNoErr(t, edgePageSet(t).ExecuteTemplate(&b, "production-body", map[string]any{
+		"StationViews": []domain.OperatorStationView{{Nodes: []domain.StationNodeView{loader, line}}}}), "render production-body")
+	want := `data-loader-tile="{&#34;node_id&#34;:3,&#34;node&#34;:&#34;W1&#34;,&#34;bin_id&#34;:null,&#34;orders&#34;:[9]}"`
+	if got := regexp.MustCompile(`data-loader-tile="[^"]*"`).FindAllString(b.String(), -1); len(got) != 1 || got[0] != want {
+		t.Errorf("the rows carry %v, want the loader's alone: %s", got, want)
 	}
 }

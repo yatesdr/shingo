@@ -60,7 +60,7 @@ func TestRecordBinCount_DeclaresToCoreAndTakesTheAnswerBack(t *testing.T) {
 
 	head, err := stationlog.Head(db.DB)
 	testutil.MustNoErr(t, err, "the log's head before the count")
-	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 200, "operator-under-test"), "RecordBinCount")
+	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, drawn(eng, nodeID), 200, "operator-under-test"), "RecordBinCount")
 	if declared.LogID == 0 || declared.LogEra != head.Era || declared.LogID != head.ID || declared.Gen != 4 {
 		t.Errorf("the ask carried log (%d, %d) gen %d, want the head (%d, %d) and the seat's generation 4",
 			declared.LogEra, declared.LogID, declared.Gen, head.Era, head.ID)
@@ -130,7 +130,7 @@ func TestRecordBinCount_WritesNothingLocallyWhenCoreRefuses(t *testing.T) {
 	bin := int64(5555)
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, rt.ActiveClaimID, &bin, 4, 25), "bind")
 
-	if err := eng.RecordBinCount(nodeID, 200, "operator"); err == nil {
+	if err := eng.RecordBinCount(nodeID, drawn(eng, nodeID), 200, "operator"); err == nil {
 		t.Fatal("RecordBinCount returned nil when Core refused — the operator would think " +
 			"the correction landed")
 	}
@@ -153,7 +153,7 @@ func TestRecordBinCount_RefusesANegativeCount(t *testing.T) {
 	nodeID, _ := seedManualSwapClaim(t, db, "RC-NEG", "consume", "PART-RC3", "EMPTY-TOTES")
 	eng := testEngine(t, db)
 
-	if err := eng.RecordBinCount(nodeID, -1, "operator"); err == nil {
+	if err := eng.RecordBinCount(nodeID, drawn(eng, nodeID), -1, "operator"); err == nil {
 		t.Error("a negative count was accepted")
 	}
 }

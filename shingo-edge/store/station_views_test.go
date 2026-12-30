@@ -46,6 +46,7 @@ func seedSwapReadyFixture(t *testing.T) (db *DB, claim *processes.NodeClaim, run
 		InboundStaging:      "SWAP-IN-STAGING",
 		OutboundStaging:     "SWAP-OUT-STAGING",
 		OutboundDestination: "SWAP-OUT",
+		InboundSource:       "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "upsert claim")
 	gotClaim, err := d.GetStyleNodeClaimByNode(styleID, "SWAP-NODE")

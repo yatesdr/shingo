@@ -12,7 +12,7 @@ import (
 	"shingo/protocol"
 )
 
-// CellCatalogFunc returns the edge's cell catalog (PLC-grouped reporting points)
+// CellCatalogFunc returns the edge's cell catalog (PLC-grouped production counters)
 // to attach to the registration payload. Nil or a nil return means "no
 // catalog": an old or absent catalog is not an error.
 type CellCatalogFunc func() []protocol.CellCatalogEntry
@@ -69,6 +69,10 @@ type Heartbeater struct {
 	// (engine PlacedSeqHigh), from memory, stamped onto every heartbeat. Nil
 	// or 0 leaves the field off.
 	PlacedSeqHighFn func() int64
+	// ClockOffsetFn, when set, supplies the Edge's clock less Core's as last
+	// measured (engine ClockOffsetMS), stamped onto every heartbeat. Nil, or a
+	// nil answer, leaves the field off.
+	ClockOffsetFn func() *int64
 	// LogFn, when set, calls use with the station log as the heartbeat names
 	// it: its era, head and start rows, which Core answers on the ack with the
 	// row it applied. It holds the log's pages until use returns
@@ -84,6 +88,11 @@ type Heartbeater struct {
 	// Start (and on a Kafka reconnect, with the other one-shots), so the list
 	// rides the boot burst. Nil sends none: the first ack asks instead.
 	BinWatchFn func(publish func(*protocol.BinWatchList) error)
+	// SendingFn, when set, is told the subject and envelope id of each
+	// register and heartbeat before it is published (engine SentToCore): Core
+	// answers both by that id, and the Edge takes only an answer to its own.
+	// Set post-construction, before Start.
+	SendingFn func(subject, id string)
 	// AfterOwedBurst, when set, runs after a burst the loop sent because the
 	// boot's did not get out (sendOwedBoot): the boot's order reconcile
 	// (cmd/shingoedge setupKafkaSubscribers). An error keeps the boot owed.
@@ -130,7 +139,7 @@ func (h *Heartbeater) Start() {
 // registration, the node list and catalog requests, the bins watch list, and
 // then one heartbeat. The heartbeat is what makes the first ack come one round
 // trip after the burst rather than at the loop's first tick 60 s later, and no
-// decision is actable before a first ack (engine Actable, NotActableNoAck).
+// decision is actable before a first ack (corecopy.Actable, NotActableNoAck).
 // It goes last so its feed digests are read after the watch list is out. A
 // Kafka reconnect re-fires the whole burst, and so does the loop, once, after
 // a register the broker refused (sendOwedBoot).
@@ -142,9 +151,9 @@ func (h *Heartbeater) SendBootBurst() {
 	h.sendHeartbeat()
 }
 
-// Stop halts the heartbeat loop. No shutdown path calls it: the heartbeater
-// lives for the process (main.go starts it and does not defer Stop), and it
-// is kept for a shutdown that must stop heartbeats before the process exits.
+// Stop halts the heartbeat loop and cuts its sender's retry waits; a send in
+// flight finishes. main calls it as the process's stop begins
+// (setupKafkaSubscribers). Idempotent.
 func (h *Heartbeater) Stop() {
 	h.stopOnce.Do(func() { close(h.stopCh) })
 }
@@ -186,6 +195,7 @@ func (h *Heartbeater) sendRegister() {
 		log.Printf("heartbeater: build register: %v", err)
 		return
 	}
+	h.sending(protocol.SubjectEdgeRegister, env.ID)
 	if err := h.sender.PublishEnvelope(env, "register"); err != nil {
 		log.Printf("heartbeater: send register failed after retries: %v — sent again with the first heartbeat that gets out", err)
 		h.bootOwed.Store(true)
@@ -313,6 +323,9 @@ func (h *Heartbeater) withBody(use func(*protocol.EdgeHeartbeat) error) error {
 	if h.PlacedSeqHighFn != nil {
 		b.PlacedSeqHigh = h.PlacedSeqHighFn()
 	}
+	if h.ClockOffsetFn != nil {
+		b.ClockOffsetMS = h.ClockOffsetFn()
+	}
 	if h.LogFn == nil {
 		return use(b)
 	}
@@ -333,6 +346,7 @@ func (h *Heartbeater) sendHeartbeat() {
 			log.Printf("heartbeater: build heartbeat: %v", err)
 			return err
 		}
+		h.sending(protocol.SubjectEdgeHeartbeat, env.ID)
 		if err = h.sender.PublishEnvelope(env, "heartbeat"); err != nil {
 			log.Printf("heartbeater: send heartbeat failed after retries: %v", err)
 		}
@@ -341,6 +355,13 @@ func (h *Heartbeater) sendHeartbeat() {
 	h.heartbeatOut.Store(err == nil)
 	if err == nil {
 		h.DebugLog.Log("heartbeat sent station=%s", h.stationID)
+	}
+}
+
+// sending tells SendingFn of a register or heartbeat about to be published.
+func (h *Heartbeater) sending(subject, id string) {
+	if h.SendingFn != nil {
+		h.SendingFn(subject, id)
 	}
 }
 
@@ -401,8 +422,8 @@ func (h *Heartbeater) loop() {
 					// Every other tick (~2 min at 60 s), an older Core is
 					// asked for the node list and catalog again; a Core
 					// that answers feed digests sends both when they
-					// differ. CoreNodes gates the delivery and prime paths
-					// (engine/operator_produce.go), so it must not go stale.
+					// differ. A request's builders read each node's kind
+					// from it (Engine.CoreNodeKinds), so it must not go stale.
 					if tick%2 == 0 && !h.coreSpeaksFeeds() {
 						h.sendNodeListRequest()
 						h.sendCatalogRequest()

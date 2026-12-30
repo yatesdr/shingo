@@ -96,7 +96,7 @@ func TestScenario_MultiNodeChangeover_ReleasesStayOnTheirNode(t *testing.T) {
 		}
 	}
 
-	changeover, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "test", "multi-node scenario")
+	changeover, err := startedThroughCore(answeringCore(t, edge), edge, processID, toStyleID, "multi-node scenario")
 	testutil.MustNoErr(t, err, "start changeover")
 
 	taskA, err := edge.DB.GetChangeoverNodeTaskByNode(changeover.ID, nodeA)

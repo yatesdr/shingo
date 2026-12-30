@@ -40,15 +40,16 @@ func (e *Engine) handleBlockCompleted(ev BlockCompletedEvent) {
 	// (a restarted poller reports every finished block again) and is counted
 	// once; the bin handlers below see it again and are idempotent on the
 	// bin's own state.
-	if e.recordBlockLeg(ev, order, action) {
+	fresh := e.recordBlockLeg(ev, order, action)
+	if action == protocol.ActionDropoff {
+		e.handleStoreBlockCompleted(ev, fresh)
+		return
+	}
+	if fresh {
 		e.countStepDone(ev, order, action)
 	}
-
-	switch action {
-	case protocol.ActionPickup:
-		e.handlePickupBlockCompletedFor(ev, order)
-	case protocol.ActionDropoff:
-		e.handleStoreBlockCompleted(ev)
+	if action == protocol.ActionPickup {
+		e.handlePickupBlockCompletedFor(ev, order, fresh)
 	}
 }
 
@@ -212,20 +213,24 @@ func (e *Engine) handlePickupBlockCompleted(ev BlockCompletedEvent) {
 	if err != nil {
 		order = nil
 	}
-	e.handlePickupBlockCompletedFor(ev, order)
+	e.handlePickupBlockCompletedFor(ev, order, true)
 }
 
 // handlePickupBlockCompletedFor is handlePickupBlockCompleted with the order
 // already read (handleBlockCompleted reads it once for the leg, the count and
 // this). An order that could not be read lifts nothing: its carts are not
-// known, and a wrong cart on _TRANSIT is worse than a late one.
-func (e *Engine) handlePickupBlockCompletedFor(ev BlockCompletedEvent, order *orders.Order) {
+// known, and a wrong cart on _TRANSIT is worse than a late one. fresh: the block
+// is no replay, so it can find a cart a person's set-down left lost.
+func (e *Engine) handlePickupBlockCompletedFor(ev BlockCompletedEvent, order *orders.Order, fresh bool) {
 	if order == nil {
 		e.logFn("transit: order %d block %s @ %s — the order could not be read; nothing lifted",
 			ev.OrderID, ev.BlockID, ev.Location)
 		return
 	}
 	bin, stepIndex, fromNodeID, ok := e.resolvePickupBinRow(order, ev.Location)
+	if !ok && fresh {
+		bin, stepIndex, ok = e.foundByItsLift(order, ev.Location)
+	}
 	if !ok {
 		e.logFn("transit: order %d block %s @ %s — no cart of this order stands here to lift; it moves to its drop at delivery",
 			ev.OrderID, ev.BlockID, ev.Location)
@@ -401,20 +406,25 @@ func (e *Engine) appendedLift(order *orders.Order, loc string, claimed []*bins.B
 }
 
 // handleStoreBlockCompleted is a finished dropoff block: it records the cart
-// where it was set down, then gives back the lane. In that order: a lane freed
-// with its cart unrecorded reads empty at that slot, and the pass that follows
-// this event would let a pull in for a cart behind it. The release keeps the
+// where it was set down, counts the step when the block is fresh, then gives
+// back the lane. In that order: a step counted with its cart unrecorded reads as
+// nothing there and nothing coming (settingDownSQL), and a lane freed with its
+// cart unrecorded reads empty at that slot, so the pass that follows this event
+// would let a pull in for a cart behind it. The release keeps the
 // lane when the cart could not be recorded here (Dispatcher.ReleaseLaneOccupancy),
 // and the order's settle records it and asks again (applyBinArrivalForOrder).
 // PIN: TestStoreBlock_TheLaneIsFreedOnceItsCartIsRecorded
 // PIN: TestStoreBlock_ACartItCouldNotRecordKeepsTheLaneUntilTheSettle
-func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent) {
+func (e *Engine) handleStoreBlockCompleted(ev BlockCompletedEvent, fresh bool) {
 	order, err := e.db.GetOrder(ev.OrderID)
 	if err != nil || order == nil {
 		return
 	}
 	location := strings.TrimSpace(ev.Location)
 	e.recordSetDown(order, ev, location)
+	if fresh {
+		e.countStepDone(ev, order, protocol.ActionDropoff)
+	}
 	// Release the order's inbound hold on the drop lane as soon as the dropoff
 	// completes: a simple store's final drop has no later block to release it
 	// at. A no-op when the gate is off or the drop is not into a lane.

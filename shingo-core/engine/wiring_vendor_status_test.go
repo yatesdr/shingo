@@ -303,3 +303,144 @@ func TestVendorStatus_NonExistentOrder(t *testing.T) {
 		NewStatus: "RUNNING",
 	})
 }
+
+// stopWitness is the fleet with a witness on the stop: for each job Core asks
+// the fleet to stop, what the order's row read at that moment. echo, when
+// set, runs once inside the first stop, as a fleet that reports the job
+// stopped before the stop call returns.
+type stopWitness struct {
+	*simulator.SimulatorBackend
+	db   *store.DB
+	mu   sync.Mutex
+	seen []string // "<vendor order id>: <status> <code>"
+	echo func(vendorOrderID string)
+}
+
+func (w *stopWitness) CancelOrder(vendorOrderID string) error {
+	row := "no order"
+	if o, err := w.db.GetOrderByVendorID(vendorOrderID); err == nil && o != nil {
+		code := ""
+		if h, err := w.db.LatestOrderHistoryForStatus(o.ID, o.Status); err == nil && h != nil {
+			code = h.Code
+		}
+		row = string(o.Status) + " " + code
+	}
+	w.mu.Lock()
+	w.seen = append(w.seen, vendorOrderID+": "+row)
+	echo := w.echo
+	w.echo = nil
+	w.mu.Unlock()
+	if echo != nil {
+		echo(vendorOrderID)
+	}
+	return w.SimulatorBackend.CancelOrder(vendorOrderID)
+}
+
+// TestVendorStatus_GraceExpiryFailsBeforeItStopsTheJob: a faulted order whose
+// grace runs out (handleGraceExpired) is written failed, coded
+// grace_timeout, before Core asks the fleet to stop its job, and the stop is
+// asked once. The fleet's STOPPED that follows (the poller's echo,
+// handleFleetOrderCancelled) leaves the failure as the order's terminal: no
+// cancelled row. The bin the robot lifted is not moved by either: it stays
+// where the lift put it.
+//
+// MUTATION: in handleGraceExpired, call e.fleet.CancelOrder before
+// FailWithRef; the stop then meets a faulted row and this fails.
+func TestVendorStatus_GraceExpiryFailsBeforeItStopsTheJob(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	bin := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-GRACE-1")
+	sim := simulator.New()
+	fl := &stopWitness{SimulatorBackend: sim, db: db}
+	eng := newTestEngine(t, db, fl)
+	eng.Dispatcher().HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{
+		OrderUUID: "grace-1", OrderType: dispatch.OrderTypeRetrieve, PayloadCode: sd.Payload.Code,
+		DeliveryNode: sd.LineNode.Name, Quantity: 1,
+	})
+	order := testdb.RequireOrderStatus(t, db, "grace-1", dispatch.StatusDispatched)
+	sim.DriveStateWithRobot(order.VendorOrderID, "RUNNING", "AMR-GRACE")
+	for _, b := range sim.BlocksForOrder(order.VendorOrderID) {
+		if b.Action == protocol.ActionPickup {
+			sim.CompleteBlock(order.VendorOrderID, b.BlockID, b.Location, b.BinTask, 0, 0)
+			break
+		}
+	}
+	liftedTo := binNodeName(t, db, bin.ID)
+	sim.DriveState(order.VendorOrderID, "FAILED")
+	testdb.AssertOrderStatus(t, db, "grace-1", "faulted")
+
+	eng.handleGraceExpired(GraceExpiredEvent{OrderID: order.ID, VendorOrderID: order.VendorOrderID})
+
+	fl.mu.Lock()
+	seen := append([]string(nil), fl.seen...)
+	fl.mu.Unlock()
+	want := order.VendorOrderID + ": failed " + string(protocol.TermGraceTimeout)
+	if len(seen) != 1 || seen[0] != want {
+		t.Fatalf("the stops Core asked of the fleet, with the order's row at each: %q; want one, %q", seen, want)
+	}
+
+	eng.handleVendorStatusChange(OrderStatusChangedEvent{
+		OrderID: order.ID, VendorOrderID: order.VendorOrderID, OldStatus: "FAILED", NewStatus: "STOPPED",
+		RobotID: "AMR-GRACE", Detail: "fleet state: FAILED -> STOPPED",
+	})
+	got := testdb.RequireOrder(t, db, "grace-1")
+	h, err := db.LatestOrderHistoryForStatus(order.ID, dispatch.StatusCancelled)
+	testutil.MustNoErr(t, err, "read a cancelled row")
+	if got.Status != dispatch.StatusFailed || h != nil {
+		t.Errorf("after the fleet's STOPPED the order is %q (cancelled row %+v), want failed with no cancelled row",
+			got.Status, h)
+	}
+	if at := binNodeName(t, db, bin.ID); at != liftedTo {
+		t.Errorf("the lifted bin is at %q after the failure, want where the lift put it, %q", at, liftedTo)
+	}
+	t.Logf("record: the lifted bin stands at %q after the failure", liftedTo)
+}
+
+// TestCancelOrder_TheFleetsStopEchoKeepsWhoCancelled: a person's cancel of a
+// moving order is written before the fleet is asked to stop, so a fleet that
+// reports the job STOPPED at once finds the order cancelled and the person's
+// code stands, on the row and in what the station is told.
+//
+// MUTATION: stop the fleet job before the transition in CancelOrder and this
+// fails: the echo ends the order first as a fleet stop, uncoded.
+func TestCancelOrder_TheFleetsStopEchoKeepsWhoCancelled(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	sd := testdb.SetupStandardData(t, db)
+	testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-ECHO-1")
+	sim := simulator.New()
+	fl := &stopWitness{SimulatorBackend: sim, db: db}
+	eng := newTestEngine(t, db, fl)
+	eng.Dispatcher().HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{
+		OrderUUID: "echo-1", OrderType: dispatch.OrderTypeRetrieve, PayloadCode: sd.Payload.Code,
+		DeliveryNode: sd.LineNode.Name, Quantity: 1,
+	})
+	order := testdb.RequireOrderStatus(t, db, "echo-1", dispatch.StatusDispatched)
+	sim.DriveStateWithRobot(order.VendorOrderID, "RUNNING", "AMR-ECHO")
+	order = testdb.RequireOrder(t, db, "echo-1")
+	fl.echo = func(job string) {
+		eng.handleVendorStatusChange(OrderStatusChangedEvent{
+			OrderID: order.ID, VendorOrderID: job, OldStatus: "RUNNING", NewStatus: "STOPPED",
+			RobotID: "AMR-ECHO", Detail: "fleet state: RUNNING -> STOPPED",
+		})
+	}
+
+	eng.Dispatcher().Lifecycle().CancelOrder(order, order.Requester(), "cancelled by person-1",
+		dispatch.CancelCause{Code: protocol.TermOperatorCancelled, Actor: "person-1"})
+
+	fl.mu.Lock()
+	seen := append([]string(nil), fl.seen...)
+	fl.mu.Unlock()
+	want := order.VendorOrderID + ": cancelled " + string(protocol.TermOperatorCancelled)
+	if len(seen) == 0 || seen[0] != want {
+		t.Fatalf("the stops Core asked of the fleet, with the order's row at each: %q; want the first %q", seen, want)
+	}
+	got := testdb.RequireOrder(t, db, "echo-1")
+	h, err := db.LatestOrderHistoryForStatus(order.ID, dispatch.StatusCancelled)
+	testutil.MustNoErr(t, err, "read the cancelled row")
+	if got.Status != dispatch.StatusCancelled || h == nil || h.Code != string(protocol.TermOperatorCancelled) {
+		t.Errorf("after the fleet's STOPPED echo the order is %q (cancelled row %+v); want cancelled, coded %s",
+			got.Status, h, protocol.TermOperatorCancelled)
+	}
+}

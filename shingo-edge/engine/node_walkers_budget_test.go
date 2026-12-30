@@ -3,7 +3,6 @@ package engine
 import (
 	"fmt"
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -119,7 +118,7 @@ func TestStrandedMonitor_StatementsPerPass(t *testing.T) {
 			sm := &strandedMonitor{eng: eng}
 
 			counter.Reset()
-			sm.tick(time.Now())
+			sm.sweep()
 			checkBudget(t, size, counter.Count(),
 				"node list + process list + claims-for-styles + runtimes-for-nodes = 4")
 		})
@@ -165,7 +164,7 @@ func TestStrandedMonitor_StatementsPerPass(t *testing.T) {
 			sm := &strandedMonitor{eng: eng}
 
 			counter.Reset()
-			sm.tick(time.Now())
+			sm.sweep()
 			if got := counter.Count(); got != tc.want {
 				t.Errorf("%d statements, pinned at %d (4 + one placing read per unbound holding produce seat)", got, tc.want)
 			}
@@ -173,7 +172,16 @@ func TestStrandedMonitor_StatementsPerPass(t *testing.T) {
 	}
 }
 
-// ── WALKER 3: handleCounterDelta ──────────────────────────────────────────
+// ── WALKER 3: countDelta ──────────────────────────────────────────────────
+
+// walkStrokes is the walk alone as one count, for the four budgets below: the
+// reading's row, the counter's and the hour's are countRead's.
+func walkStrokes(e *Engine, d CounterDeltaEvent) {
+	_ = e.inCountTx(func() error {
+		e.countDelta(d)
+		return nil
+	})
+}
 
 // TestCounterDelta_StatementsPerTickWalk pins the walk alone: a tick carrying a
 // style no node on the process claims.
@@ -200,7 +208,7 @@ func TestCounterDelta_StatementsPerTickWalk(t *testing.T) {
 			eng := testEngine(t, db)
 
 			counter.Reset()
-			eng.handleCounterDelta(CounterDeltaEvent{
+			walkStrokes(eng, CounterDeltaEvent{
 				ProcessID: f.ProcessID, StyleID: f.StyleID + 9999, Delta: 3,
 			})
 			checkBudget(t, size, counter.Count(),
@@ -230,7 +238,7 @@ func TestCounterDelta_StatementsPerTickLanding(t *testing.T) {
 			eng := testEngine(t, db)
 
 			counter.Reset()
-			eng.handleCounterDelta(CounterDeltaEvent{
+			walkStrokes(eng, CounterDeltaEvent{
 				ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 3,
 			})
 			checkBudget(t, size, counter.Count(),
@@ -266,7 +274,7 @@ func TestCounterDelta_StatementsPerTickLogged(t *testing.T) {
 			eng := testEngine(t, db)
 
 			counter.Reset()
-			eng.handleCounterDelta(CounterDeltaEvent{
+			walkStrokes(eng, CounterDeltaEvent{
 				ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 3,
 			})
 			checkBudget(t, size, counter.Count(),
@@ -301,7 +309,7 @@ func TestCounterDelta_StatementsPerPart(t *testing.T) {
 			eng := testEngine(t, db)
 
 			counter.Reset()
-			eng.handleCounterDelta(CounterDeltaEvent{
+			walkStrokes(eng, CounterDeltaEvent{
 				ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 3,
 			})
 			if got := counter.Count(); got != tc.want {

@@ -192,6 +192,7 @@ function boot(page) {
         fetch,
         crypto: { randomUUID: () => '00000000-0000-4000-8000-0000000000aa' },
         setTimeout: () => 0, clearTimeout() {},
+        htmx: { trigger() {} },
         toast: (msg, kind) => { rec.toasts.push([kind || 'info', String(msg)]); },
         onSSE: (type, fn) => { (rec.sse[type] = rec.sse[type] || []).push(fn); return () => {}; },
         delegateActions: (root, map) => { rec.actions = map; },
@@ -415,13 +416,13 @@ async function loadBin(title, allowed, choose, answers, opts) {
     opts = opts || {};
     const b = boot('production');
     if (opts.catalogFails) b.rec.next.push(A['retrieve-500']);
-    await b.rec.actions.openLoadBinModal.call(button(b, 2, allowed, { 'data-uop-capacity': '24' }));
+    await b.rec.actions.openLoadBinModal.call(button(b, 2, allowed, { 'data-uop-capacity': '24', 'data-bin-id': '9', 'data-bin-epoch': '4' }));
     await settle();
-    const lines = ['## ' + title, 'button data-allowed-payloads=' + show(JSON.stringify(allowed)) + ' data-uop-capacity="24"',
+    const lines = ['## ' + title, 'button data-allowed-payloads=' + show(JSON.stringify(allowed)) + ' data-uop-capacity="24" data-bin-id="9" data-bin-epoch="4"',
         'on open: ' + requests(b).join(' ') + (opts.catalogFails ? ' (answered 500)' : ''),
         options(b, 'rb-payload', 'modal ' + active(b, 'load-bin-modal'))];
     if (opts.reopen) {
-        await b.rec.actions.openLoadBinModal.call(button(b, 2, allowed, { 'data-uop-capacity': '24' }));
+        await b.rec.actions.openLoadBinModal.call(button(b, 2, allowed, { 'data-uop-capacity': '24', 'data-bin-id': '9', 'data-bin-epoch': '4' }));
         await settle();
         lines.push('opened again: ' + requests(b).join(' '), options(b, 'rb-payload'));
     }

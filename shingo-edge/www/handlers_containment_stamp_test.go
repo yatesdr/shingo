@@ -1,10 +1,15 @@
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+
 package www
 
 import (
 	"testing"
+	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	"shingoedge/engine"
 	"shingoedge/store/processes"
 )
 
@@ -31,6 +36,7 @@ func TestEnrichViewContainmentTargets(t *testing.T) {
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-S", UOPCapacity: 20,
 		PairedCoreNode: "PLN-STAMP-B", OutboundDestination: "ULN-1",
 		ContainmentDestination: "CONT-1",
+		InboundSource:          "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert claim: %v", err)
 	}
@@ -73,6 +79,7 @@ func TestEnrichViewContainmentTargets(t *testing.T) {
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-B", UOPCapacity: 5,
 		PairedCoreNode: "PLN-STAMP-B3", OutboundDestination: "ULN-2",
 		ContainmentDestination: "CONT-1",
+		InboundSource:          "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert second producer's claim: %v", err)
 	}
@@ -84,7 +91,15 @@ func TestEnrichViewContainmentTargets(t *testing.T) {
 			{Node: domain.Node{CoreNodeName: "CONT-1"}, BinState: &domain.NodeBinState{Occupied: true, PayloadCode: "PART-OTHER"}},
 		},
 	}}
+	heldAt := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+	views2[0].Nodes[0].BinState.BinID = 41
+	h.engine.(*stubEngine).containment = &engine.ContainmentState{Destinations: []protocol.ContainmentDestination{
+		{Node: "CONT-1", Bins: []protocol.ContainmentBin{{Node: "CONT-1", BinID: 41, HoldAt: &heldAt}}}}}
 	enrichViewContainmentTargets(h.engine, views2)
+	// The tile names the hold of the bin on it, which its Verify Good ends.
+	if got := views2[0].Nodes[0].ContainmentHoldAt; got == nil || !got.Equal(heldAt) || views2[0].Nodes[1].ContainmentHoldAt != nil {
+		t.Errorf("the tiles say their bins were held at %v and %v, want %v and none", got, views2[0].Nodes[1].ContainmentHoldAt, heldAt)
+	}
 	if got := views2[0].Nodes[0].ContainmentReleaseTarget; got != "ULN-1" {
 		t.Errorf("PART-S bin stamped %q, want ULN-1 (the payload's own producer's outbound)", got)
 	}
@@ -117,6 +132,7 @@ func TestEnrichViewContainmentTargets_ConflictingOutboundsStampNothing(t *testin
 			SwapMode: "two_robot_press_index", PayloadCode: "PART-CONFLICT", UOPCapacity: 10 + i,
 			PairedCoreNode:      "PLN-CONFLICT-B-" + out,
 			OutboundDestination: out, ContainmentDestination: "CONT-CONFLICT",
+			InboundSource: "SRC-GROUP",
 		}); err != nil {
 			t.Fatalf("upsert claim %s: %v", out, err)
 		}

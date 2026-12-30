@@ -1,6 +1,9 @@
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+
 package service
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -33,6 +36,7 @@ func TestProcessContainment_SetAndClear(t *testing.T) {
 			StyleID: styleID, CoreNodeName: node, Role: role,
 			SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PART-H",
 			OutboundDestination: "FG-9", InboundStaging: "STG-1",
+			InboundSource: "SRC-GROUP",
 		})
 		testutil.MustNoErr(t, err, "seed claim "+node)
 	}
@@ -88,5 +92,35 @@ func TestProcessContainment_SetAndClear(t *testing.T) {
 		if c.ContainmentDestination != "" {
 			t.Errorf("claim %s still carries %q after clear", c.CoreNodeName, c.ContainmentDestination)
 		}
+	}
+}
+
+// TestProcessContainment_WritesItsOneColumn: the switch writes each produce
+// claim's containment destination, with who wrote it and when, and nothing
+// else of the row. A row the save would refuse today (no source, stored before
+// the save asked) takes the switch like any other: the blank is not its.
+func TestProcessContainment_WritesItsOneColumn(t *testing.T) {
+	db := testdb.Open(t)
+	svc := NewProcessService(db)
+	pid, err := db.CreateProcess("HOLD-ONE", "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	style, err := db.CreateStyle("HOLD-ONE-A", "", pid)
+	testutil.MustNoErr(t, err, "create style")
+	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+		StyleID: style, CoreNodeName: "PLN-1", Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeTwoRobot,
+		PayloadCode: "PART-H", InboundSource: "SRC-9", OutboundDestination: "FG-9", InboundStaging: "STG-1",
+	})
+	testutil.MustNoErr(t, err, "seed claim")
+	_, err = db.Exec(`UPDATE style_node_claims SET inbound_source = '' WHERE id = ?`, id)
+	testutil.MustNoErr(t, err, "a row stored with no source")
+	want, err := db.GetStyleNodeClaim(id)
+	testutil.MustNoErr(t, err, "the claim before")
+
+	testutil.MustNoErr(t, svc.SetContainment(domain.CoreNodeKinds{}, pid, true, "HOLD-1", "tester"), "enable")
+	got, err := db.GetStyleNodeClaim(id)
+	testutil.MustNoErr(t, err, "the claim after")
+	want.ContainmentDestination, want.CalledBy, want.UpdatedAt = "HOLD-1", "tester", got.UpdatedAt
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the switch left\n  %+v\nwant only the containment destination and its attribution changed\n  %+v", got, want)
 	}
 }

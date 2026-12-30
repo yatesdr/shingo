@@ -244,8 +244,9 @@ func (h *Handlers) styleInUse(styleID int64) (string, error) {
 
 // apiRestoreStyle un-retires a style. Soft delete without an undo is just a
 // slower delete. A claim of the style naming a node another station claims is
-// a 409 with the flow save's sentence (domain.ClaimedElsewhereError), and the
-// style stays retired.
+// a 409 with the flow save's sentence (domain.ClaimedElsewhereError), one that
+// leaves its source or destination blank a 400 with the store's, and the style
+// stays retired.
 // PIN: TestRestoreStyle_ANodeAnotherStationClaimsIsRefusedByName.
 func (h *Handlers) apiRestoreStyle(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
@@ -259,7 +260,7 @@ func (h *Handlers) apiRestoreStyle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, held.Error())
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, styleWriteStatus(err), err.Error())
 		return
 	}
 	h.requestBackup("style-restored")
@@ -309,8 +310,8 @@ func (h *Handlers) coreNodeKinds() domain.CoreNodeKinds {
 	return h.engine.CoreNodeKinds()
 }
 
-// styleWriteStatus is 400 for a clone refused because a copied
-// claim names a lane, and 500 for anything else.
+// styleWriteStatus is 400 for a clone or a restore refused on a leg of one of
+// the style's claims (domain.LegError), and 500 for anything else.
 func styleWriteStatus(err error) int {
 	if errors.Is(err, domain.ErrRefusedLeg) {
 		return http.StatusBadRequest

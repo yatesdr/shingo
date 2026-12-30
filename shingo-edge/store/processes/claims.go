@@ -166,6 +166,7 @@ func logUnreachableProduceReorderPoint(c NodeClaim) {
 // the claim whose ordinary outbound is where a verified bin goes; more than
 // one DISTINCT outbound among the rows is an ambiguity the caller refuses
 // (the same rule the Core divert applies).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func ListClaimsByContainmentDest(db *sql.DB, dest string) ([]NodeClaim, error) {
 	rows, err := db.Query(`SELECT `+claimSelect+`
 		FROM style_node_claims
@@ -191,6 +192,7 @@ func ListClaimsByContainmentDest(db *sql.DB, dest string) ([]NodeClaim, error) {
 // that declares a containment destination — the recall path's work list: for
 // each claim, bins of that payload sitting at the claim's outbound get walked
 // into containment.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func ListContainmentClaimsForPayload(db *sql.DB, payloadCode string) ([]NodeClaim, error) {
 	rows, err := db.Query(`SELECT `+claimSelect+`
 		FROM style_node_claims
@@ -216,6 +218,7 @@ func ListContainmentClaimsForPayload(db *sql.DB, payloadCode string) ([]NodeClai
 // containment destination, across all styles. The containment screen groups
 // its nodes from this: each distinct containment destination is a screen
 // section, each claim its outbound release target.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func ListAllContainmentClaims(db *sql.DB) ([]NodeClaim, error) {
 	rows, err := db.Query(`SELECT ` + claimSelect + `
 		FROM style_node_claims
@@ -242,6 +245,7 @@ func ListAllContainmentClaims(db *sql.DB) ([]NodeClaim, error) {
 // Quality Hold toggle's derived state (service ProcessService.ContainmentState
 // says what a disagreement shows). Only produce rows count: the divert scopes
 // to FG-bound legs, which ride produce claims.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func ListProduceContainmentDestinations(db DBTX) (map[int64]string, error) {
 	rows, err := db.Query(`SELECT s.process_id, c.containment_destination
 		FROM style_node_claims c
@@ -265,6 +269,22 @@ func ListProduceContainmentDestinations(db DBTX) (map[int64]string, error) {
 		}
 	}
 	return out, rows.Err()
+}
+
+// SetContainmentDestination writes dest, "" to clear it, as the containment
+// destination of every live produce claim of the process's live styles, with
+// who wrote it and when; a claim already there is left alone. One statement,
+// and no other column of the row: a row the claim write would refuse for some
+// other field takes the Quality Hold switch like any other. The caller asks
+// Core's list about dest.
+// PIN: TestProcessContainment_WritesItsOneColumn
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+func SetContainmentDestination(db DBTX, processID int64, dest, calledBy string) error {
+	_, err := db.Exec(`UPDATE style_node_claims
+		SET containment_destination = ?1, called_by = ?2, updated_at = datetime('now')
+		WHERE role = 'produce' AND containment_destination <> ?1 AND`+liveClaims+`
+		  AND style_id IN (SELECT id FROM styles WHERE process_id = ?3 AND`+liveStyles+`)`, dest, calledBy, processID)
+	return err
 }
 
 // ListClaims returns every live claim for a style.
@@ -542,11 +562,11 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 	}
 
 	var existingID int64
-	var priorSpot, priorSource, priorMarks, priorCarryover string
+	var priorSpot, priorMarks, priorCarryover string
 	var priorMode protocol.SwapMode
-	err := db.QueryRow(`SELECT id, keep_staged_node, inbound_source, swap_mode, COALESCE(changeover_evac_nodes, ''),
+	err := db.QueryRow(`SELECT id, keep_staged_node, swap_mode, COALESCE(changeover_evac_nodes, ''),
 		COALESCE(changeover_carryover_disposition, '') FROM style_node_claims WHERE style_id=? AND core_node_name=?`,
-		in.StyleID, in.CoreNodeName).Scan(&existingID, &priorSpot, &priorSource, &priorMode, &priorMarks, &priorCarryover)
+		in.StyleID, in.CoreNodeName).Scan(&existingID, &priorSpot, &priorMode, &priorMarks, &priorCarryover)
 	if nerr := noStaging(kinds, &in, err == nil, priorSpot, priorMarks); nerr != nil {
 		return 0, nil, nerr
 	}
@@ -571,7 +591,7 @@ func upsertClaim(db DBTX, kinds domain.CoreNodeKinds, in NodeClaimInput) (int64,
 		}
 		var prior *KeptSpot
 		if priorSpot != "" {
-			prior = &KeptSpot{StyleID: in.StyleID, Line: in.CoreNodeName, Spot: priorSpot, Source: priorSource}
+			prior = &KeptSpot{StyleID: in.StyleID, Line: in.CoreNodeName, Spot: priorSpot}
 		}
 		return existingID, prior, updateClaim(db, existingID, in)
 	}
@@ -668,30 +688,15 @@ func noStaging(kinds domain.CoreNodeKinds, in *NodeClaimInput, stored bool, prio
 
 // modeArmViolation is the per-mode arm of UpsertClaim: the fields a swap mode
 // needs present or absent before a row may be written, the first violation
-// named. two_robot and two_robot_press_index keep hand-written arms
-// (two_robot's staging rule is noStaging's, which needs the stored row); the
-// strict modes read flowspec.Steady through domain.SteadyViolations; every
-// mode is asked about a keep-staged spot, who brings the next carrier and an
-// Out and back with nowhere to step out to. Each arm is the API's refusal
-// (domain.ValidateNodeClaim) asked again, so an import meets it too.
+// named. Every mode is asked for its routing (domain.RefuseBlankRouting), a
+// keep-staged spot, who brings the next carrier and an Out and back with
+// nowhere to step out to; the strict modes for the rest of their row
+// (domain.SteadyViolations). What needs the stored row is noStaging's. Each
+// arm is the API's refusal (domain.ValidateNodeClaim) asked again, so an
+// import meets it too.
 func modeArmViolation(in NodeClaimInput) error {
-	// two_robot needs OutboundDestination: robot B takes the old bin straight
-	// there, and the planner refuses a pair without one.
-	if in.SwapMode == protocol.SwapModeTwoRobot && in.OutboundDestination == "" {
-		return fmt.Errorf("two_robot claims require outbound_destination to be set")
-	}
-	// two_robot_press_index claims need PairedCoreNode (back position B) and
-	// OutboundDestination. R1's multi-step ComplexOrder carries the full bin
-	// from A → outbound and the replacement from inbound → B; R2 indexes B → A.
-	// Without PairedCoreNode or OutboundDestination, BuildTwoRobotPressIndexSwapSteps
-	// returns nil and the operator's RELEASE silently no-ops.
-	if in.SwapMode == protocol.SwapModeTwoRobotPressIndex {
-		if in.PairedCoreNode == "" {
-			return fmt.Errorf("two_robot_press_index claims require paired_core_node (back position) to be set")
-		}
-		if in.OutboundDestination == "" {
-			return fmt.Errorf("two_robot_press_index claims require outbound_destination to be set")
-		}
+	if err := domain.RefuseBlankRouting(in); err != nil {
+		return err
 	}
 	// A keep-staged node in a mode whose row forbids it: no swap of that mode
 	// fetches from the spot.
@@ -877,7 +882,7 @@ func deleteClaim(db DBTX, id int64) (*KeptSpot, error) {
 		WHERE from_claim_id = ?1 OR to_claim_id = ?1`, id).Scan(&refs); err != nil {
 		return nil, fmt.Errorf("claim %d: count history references: %w", id, err)
 	}
-	const returning = ` RETURNING style_id, core_node_name, keep_staged_node, inbound_source`
+	const returning = ` RETURNING style_id, core_node_name, keep_staged_node`
 	stmt := `DELETE FROM style_node_claims WHERE id=?` + returning
 	if refs > 0 {
 		stmt = `UPDATE style_node_claims
@@ -885,7 +890,7 @@ func deleteClaim(db DBTX, id int64) (*KeptSpot, error) {
 			WHERE id = ? AND retired_at IS NULL` + returning
 	}
 	var prior KeptSpot
-	err := db.QueryRow(stmt, id).Scan(&prior.StyleID, &prior.Line, &prior.Spot, &prior.Source)
+	err := db.QueryRow(stmt, id).Scan(&prior.StyleID, &prior.Line, &prior.Spot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil // no live row by that id: nothing removed, as before
 	}
@@ -1080,11 +1085,10 @@ const seatKinds = `('` + placeOwn + `', '` + placePaired + `')`
 // claims name across every live style that an Edge decision reads from the
 // bins table, sorted, in one statement: every style, so the watch list
 // (StationService.heldBinNodes) does not move with a changeover. Its readers:
-// a produce claim's outbound_destination (the produce loader's pull-back);
-// keep_staged_node (Engine.spotsCleared, keepSpot, readSpotsAnd); the inbound
-// and outbound staging, where a cancel leaves a carrier (readSpotsAnd,
-// finishParkedTrips, sendCarrierBack, claimOccupancy); paired_core_node
-// (claimOccupancy). Every kind of claimPlacesSQL but the claim's own node,
+// a produce claim's outbound_destination (Engine.RecallContainedPayload);
+// keep_staged_node (Engine.spotsCleared, keepSpot); the inbound and outbound
+// staging (Engine.runningMoveOccupancy); paired_core_node (Engine.SendBack).
+// Every kind of claimPlacesSQL but the claim's own node,
 // which its seat's row puts on the list (a position or a SeatWork seat).
 func ListClaimWatchPlaces(db DBTX) (map[int64][]string, error) {
 	rows, err := db.Query(`SELECT DISTINCT process_id, place FROM (` + claimPlacesSQL + `)

@@ -24,10 +24,10 @@ func stationCounter(t *testing.T, db *store.DB, pid int64, nodes ...int64) int64
 	return id
 }
 
-// stationTick emits one station counter's strokes as the poll does.
+// stationTick counts one station counter's strokes as the poll does.
 func stationTick(eng *Engine, counterID, pid int64, id plc.TickIdentity, delta int64) {
-	em := &plcEmitter{bus: eng.Events, eng: eng}
-	em.EmitLineCounterDelta(counterID, pid, delta, "", id)
+	countStrokes(eng, CounterDeltaEvent{CounterID: counterID, ProcessID: pid, StyleID: id.StyleID, CATID: id.CATID,
+		Kind: id.Kind, Delta: delta})
 }
 
 // TestLineTick_IncomingOnlyNodeChargedOnceThePLCRunsTheIncomingPart: a position
@@ -46,7 +46,7 @@ func TestLineTick_IncomingOnlyNodeChargedOnceThePLCRunsTheIncomingPart(t *testin
 	_, err = eng.db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "runtime")
 	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, binPtr(9411), 40), "a cart")
-	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover to B")
 	lc := stationCounter(t, eng.db, pid, nodeID)
 
@@ -65,9 +65,9 @@ func TestLineTick_IncomingOnlyNodeChargedOnceThePLCRunsTheIncomingPart(t *testin
 	}
 }
 
-// TestStation_NoIdentityKeepsTheActiveStyle: with no part read (no style in
-// the attribution: no monitor, identity none, a stale read), or today's part, a
-// station stroke is charged under the active style; no draw goes uncharged.
+// TestStation_NoIdentityKeepsTheActiveStyle: with no part read (no monitor,
+// identity none, a stale read), or today's part, a station stroke is charged
+// under the active style; no draw goes uncharged.
 // (An off-plan or held stroke draws its share from no cart:
 // station_holds_test.go.)
 func TestStation_NoIdentityKeepsTheActiveStyle(t *testing.T) {
@@ -76,8 +76,7 @@ func TestStation_NoIdentityKeepsTheActiveStyle(t *testing.T) {
 	n := r.consume("ST-1", "", "simple", true)
 	lc := stationCounter(t, r.db, r.pid, n)
 	for i, id := range []plc.TickIdentity{
-		{},
-		{StyleID: r.style, Kind: plc.TickToday},
+		r.eng.attributeTick(r.pid, r.style), // no monitor runs
 		{StyleID: r.style, CATID: "1001", Kind: plc.TickToday},
 	} {
 		stationTick(r.eng, lc, r.pid, id, 1)
@@ -183,8 +182,8 @@ func TestStation_PileDrainsUnderTheTicksStyle(t *testing.T) {
 }
 
 // TestStationStroke_NeverPokesTheCutover: a station stroke on the incoming
-// part, attributed to the target, never reaches the counted-part force: the
-// station emit records no counted tick and pokes nothing, so the changeover
+// part, attributed to the target, never reaches the counted-part force: its
+// count records no counted tick and pokes nothing, so the changeover
 // stays open behind its red gate. Only the production counter's stroke forces
 // (TestForcedCutover_CountedIncomingPartCompletesPastARedGate).
 func TestStationStroke_NeverPokesTheCutover(t *testing.T) {
@@ -198,7 +197,7 @@ func TestStationStroke_NeverPokesTheCutover(t *testing.T) {
 	if id.Kind != plc.TickTarget {
 		t.Fatalf("attribution = %+v, want the target's", id)
 	}
-	em.EmitLineCounterDelta(lc, pid, 1, "", id)
+	stationTick(eng, lc, pid, id, 1)
 	if n := drainPokes(eng, cm); n != 0 {
 		t.Errorf("a station stroke poked the cutover %d time(s)", n)
 	}

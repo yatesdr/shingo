@@ -6,22 +6,24 @@ package www
 // screens render the containment feed's copy, not a read of this API.
 //
 // The per-bin hold has its own write: binQualityHold below, the
-// bin.quality_hold ask's body (Doors.AskQualityHold), which the Edge's release
-// of a held bin asks (its hold is born with its move). It sets or clears the
-// bins.quality_hold marker (v100); the move order carries the bin, and its
-// provenance is the audit.
+// bin.quality_hold ask's body (Doors.AskQualityHold), which the Edge's unhold
+// of a stray asks (a station's hold and its release each ride the order that
+// moves the bin). It sets or clears the bins.quality_hold marker (v100).
 
 import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
+	"shingo/protocol"
+
 	"shingocore/asks"
+	"shingocore/service"
 )
 
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (h *Handlers) apiSetPayloadContainment(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PayloadCode string `json:"payload_code"`
@@ -54,6 +56,7 @@ func (h *Handlers) apiSetPayloadContainment(w http.ResponseWriter, r *http.Reque
 // page's verbs are classic form POSTs with data-action-submit confirms; the
 // JSON endpoint above exists for programmatic callers). Redirects back to the
 // screen, which re-renders the new state.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (h *Handlers) handlePayloadContainment(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		h.jsonError(w, err.Error(), http.StatusBadRequest)
@@ -77,32 +80,47 @@ func (h *Handlers) handlePayloadContainment(w http.ResponseWriter, r *http.Reque
 	http.Redirect(w, r, "/payloads", http.StatusSeeOther)
 }
 
-// qualityHoldRequest is the hold door's body: the bin, set or clear, and who.
-type qualityHoldRequest struct {
-	BinID int64  `json:"bin_id"`
-	Hold  bool   `json:"hold"`
-	By    string `json:"by"`
-}
-
-// binQualityHold is the hold's body: the marker set or cleared, {"ok": true}.
+// binQualityHold is the hold's body, for the press p: the marker set or cleared,
+// {"ok": true}. A clear that names the hold and the load the person saw is
+// refused when either has changed since, with what the bin is now.
 // No bin_id is a bad request. An id no bin has is refused with its sentence:
 // nothing was held or cleared, and an ok over a write that matched nothing is
 // an answer that is not one. The request names no node, so the refusal carries
-// no rows. A write the database refuses is a fault, 500, with its error.
-func (d *Doors) binQualityHold(req qualityHoldRequest) asks.Result {
+// no rows.
+func (d *Doors) binQualityHold(p press, req protocol.QualityHoldRequest) asks.Result {
 	if req.BinID == 0 {
 		return badRequest("bin_id is required")
 	}
 	if req.By == "" {
 		req.By = "unknown"
 	}
-	err := d.engine.PayloadService().SetBinHold(req.BinID, req.Hold, req.By)
+	what := "take the hold off"
+	if req.Hold {
+		what = "hold the bin"
+	}
+	done := map[string]bool{"ok": true}
+	then := func(tx *sql.Tx) error { return p.taken(tx, done, nil, nil) }
+	var err error
+	if !req.Hold && req.Epoch != 0 && req.HoldAt != nil {
+		err = d.engine.PayloadService().ClearSeenHold(req.BinID, req.Epoch, *req.HoldAt, then)
+	} else {
+		err = d.engine.PayloadService().SetBinHold(req.BinID, req.Hold, req.By, then)
+	}
 	switch {
 	case err == nil:
-		return accepted(map[string]bool{"ok": true})
+		return accepted(done)
+	case errors.Is(err, service.ErrHoldChanged):
+		bin, err := d.engine.BinService().GetBin(req.BinID)
+		switch {
+		case err != nil:
+			return asks.CouldNot("read the bin again", err)
+		case bin.LoadEnded(req.Epoch):
+			return refused(http.StatusConflict, bin.ChangedSentence())
+		}
+		return refused(http.StatusConflict, bin.HeldAgainSentence())
 	case errors.Is(err, sql.ErrNoRows):
-		return refused(http.StatusNotFound, fmt.Sprintf("bin %d is not known to Core — nothing was done", req.BinID))
+		return refused(http.StatusNotFound, "the bin is not known to Core — nothing was done")
 	default:
-		return refused(http.StatusInternalServerError, err.Error())
+		return asks.CouldNot(what, err)
 	}
 }

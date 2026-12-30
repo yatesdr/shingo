@@ -62,7 +62,7 @@ func TestClassifyLinesideReport_EpochZeroIsNotADivergence(t *testing.T) {
 // An epoch-0 carrier that has flushed nothing gives the in-flight test no
 // scope: its FlushedSeq and Core's last_seq both read the empty epoch-0 row, so
 // "0 == 0" says nothing is in flight without having looked. A count gap there is
-// undecided, not a divergence (row L item 1). The scope guard: the same gap at
+// undecided, not a divergence. The scope guard: the same gap at
 // a real generation, where 0/0 is a fresh generation with no deltas on either
 // side, is still compared.
 func TestClassifyLinesideReport_EpochZeroNeverFlushedIsUndecided(t *testing.T) {

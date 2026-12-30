@@ -42,7 +42,7 @@ func TestOperatorFlowPerModeCharacterisation(t *testing.T) {
 	seeded := testdb.SeedPlant(t, db, fx, "Press A1")
 	stationID := seeded.Stations["screen-a4"]
 	svc := service.NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	geom := testdb.SceneGeometryOf(fx)
 
@@ -194,7 +194,7 @@ func TestFlowPicture_PlantAGolden(t *testing.T) {
 	fx := scenefixtures.A()
 	db := testdb.Open(t)
 	svc := service.NewStationService(db)
-	svc.SetBinTypeResolver(testdb.BinTypeOf(fx))
+	svc.SetPartCarriers(testdb.PartCarriersOf(fx))
 	svc.SetCoreNodeGroupResolver(func() map[string][]string { return testdb.GroupsOf(fx) })
 	geom := testdb.SceneGeometryOf(fx)
 	svc.SetSceneGeometryResolver(func() *domain.SceneGeometry { return geom })

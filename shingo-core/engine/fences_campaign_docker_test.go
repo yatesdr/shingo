@@ -166,7 +166,7 @@ func TestFences_F3_KanbanKeeperTopsOffAcrossTheFence(t *testing.T) {
 	marketBin := landAt(t, db, btID, market.ID, "F3-MARKET-BIN")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "F3-GRP", "F3-45x58")
 	if st.Created == 0 {
 		t.Fatalf("the keeper created no asks against a gap of %d", st.Gap)
@@ -257,7 +257,7 @@ func TestFences_F9_ComingIsSubtracted(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateOrder(push), "create the inbound push")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "F9-GRP", "F9-45x58")
 
 	if st.Coming != 1 {

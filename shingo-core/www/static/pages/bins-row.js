@@ -30,13 +30,15 @@ function uopSort(b) {
 
 // flagsHTML is the row's labelled flag chips. Twin of the bins.html flags cell
 // (the Return button is added by binRowView). hasNotes is the answer's
-// has_notes: the bin record does not carry it.
-export function flagsHTML(b, hasNotes) {
+// has_notes: the bin record does not carry it. The anomaly stamp puts a bin's
+// count in doubt; on a bin that is not on the floor (inTransit) it says the bin
+// went missing, which the location cell says.
+export function flagsHTML(b, hasNotes, inTransit) {
   var flags = '';
   if (b.locked) flags += '<span class="chip chip-muted" title="Locked by ' + escapeHtml(b.locked_by || '') + '">locked</span>';
   if (b.claimed_by) flags += '<span class="chip chip-muted" title="Claimed by order #' + b.claimed_by + '">order #' + b.claimed_by + '</span>';
   if (!b.manifest_confirmed && b.payload_code) flags += '<span class="chip chip-warn" title="Manifest unconfirmed">unconfirmed</span>';
-  if (b.anomaly_at) flags += '<span class="chip chip-err" title="Counts refused — payload mismatch (anomaly); reconcile this bin">counts refused</span>';
+  if (b.anomaly_at && !inTransit) flags += '<span class="chip chip-err" title="Its count may be wrong: a line made another part into it while it still held parts, or its station counted parts that Core could not add. A count clears this.">needs a count</span>';
   if (hasNotes) flags += '<span class="chip chip-muted" title="Has notes">notes</span>';
   return flags;
 }
@@ -49,17 +51,17 @@ export function binContents(b) {
 }
 
 // binTransit is handleBins' binRow decoration (handlers_bins.go): a bin at
-// _TRANSIT or on a robot deck is in transit; at _TRANSIT with no claim it is
-// stranded; the order behind it is its claim (current_order) or, with no
-// claim, its most recent order (recent_orders[0], newest first like
-// transitOrderFor's ListByBin(id, 1)).
+// _TRANSIT or on a robot deck is in transit; at _TRANSIT with no claim, or left
+// lost by a person's set-down, it is stranded; the order behind it is its claim
+// (current_order) or, with no claim, its most recent order (recent_orders[0],
+// newest first like transitOrderFor's ListByBin(id, 1)).
 export function binTransit(detail) {
   var b = detail.bin;
   var name = b.node_name || '';
   var t = { inTransit: false, stranded: false, carriedBy: '', payload: '', source: '', dest: '', orderID: 0, orderStatus: '' };
   if (name === TRANSIT_NODE) {
     t.inTransit = true;
-    t.stranded = !b.claimed_by;
+    t.stranded = !b.claimed_by || !!b.lost_by_hand;
   } else if (name.indexOf(CARRIER_PREFIX) === 0) {
     t.inTransit = true;
     t.carriedBy = name.slice(CARRIER_PREFIX.length);
@@ -93,7 +95,7 @@ export function binRowView(detail, auth, ratios) {
   var loc;
   if (t.stranded) {
     loc = t.orderID
-      ? '<span title="The order this route came from is over; the bin is not moving">last order #' + t.orderID +
+      ? '<span title="The last order that carried it; the bin is not moving">last order #' + t.orderID +
         ' (' + esc(t.orderStatus) + '): ' + esc(t.source) + ' &rarr; ' + esc(t.dest) + '</span>'
       : 'lost in transit';
   } else if (t.inTransit) {
@@ -146,6 +148,6 @@ export function binRowView(detail, auth, ratios) {
     payload: { html: payloadHTML, sort: payload },
     uop: { html: uopText(b, (ratios || {})[b.payload_code]), sort: uopSort(b) },
     status: { html: '<span class="badge badge-' + esc(b.status) + '">' + esc(b.status) + '</span>', sort: b.status || '' },
-    flags: { html: flagsHTML(b, detail.has_notes), returnHTML: returnHTML }
+    flags: { html: flagsHTML(b, detail.has_notes, t.inTransit), returnHTML: returnHTML }
   };
 }

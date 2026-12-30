@@ -9,6 +9,7 @@
   {{if .Notice}}
   <div class="card mb-2"><div class="card-body text-muted">{{.Notice}}</div></div>
   {{else if .Containment}}
+  {{/* POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination. */ -}}
   <div class="card mb-2">
     <div class="card-header"><strong>Contained payloads</strong></div>
     <div class="card-body">
@@ -25,6 +26,7 @@
             <td>
               <button class="btn btn-sm" data-action="recallContained"
                 data-payload="{{.PayloadCode}}">Recall landed bins</button>
+              {{template "containment-moves" .Moves}}
             </td>
           </tr>
           {{end}}
@@ -37,6 +39,15 @@
   <div class="card mb-2"><div class="card-body text-muted">Nothing is currently contained. Set a payload's containment flag on Core's Payloads screen.</div></div>
   {{end}}
 
+  {{/* POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination. */ -}}
+  {{if .Moves}}
+  <div class="card mb-2">
+    <div class="card-header"><strong>Sent from this page</strong></div>
+    <div class="card-body">{{template "containment-moves" .Moves}}</div>
+  </div>
+  {{end}}
+
+  {{/* POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination. */ -}}
   {{if .Sections}}
   <div class="card mb-2">
     <div class="card-header"><strong>Containment locations</strong></div>
@@ -62,7 +73,8 @@
             <td>{{.UOP}}</td>
             <td>
               <button class="btn btn-primary btn-sm" data-action="verifyContainmentBin"
-                data-node="{{.NodeName}}" data-bin-id="{{.BinID}}">Verify Good — release to FG</button>
+                data-node="{{.NodeName}}" data-bin-id="{{.BinID}}" data-bin-epoch="{{.Epoch}}" data-hold-at="{{.HoldAt}}">Verify Good — release to FG</button>
+              {{template "containment-press" .Press}}
             </td>
           </tr>
           {{end}}
@@ -94,8 +106,9 @@
           <td class="text-muted-sm">{{.HoldBy}}</td>
           <td class="text-muted-sm">{{.HoldAt}}</td>
           <td>
-            <button class="btn btn-sm" data-action="unholdHeldBin" data-bin-id="{{.BinID}}"
+            <button class="btn btn-sm" data-action="unholdHeldBin" data-bin-id="{{.BinID}}" data-bin-epoch="{{.Epoch}}" data-hold-at="{{.HoldAt}}"
               title="Clear the hold marker. The bin returns to the ordinary flow — use only when the hold is stale or was a mistake.">Unhold</button>
+            {{template "containment-press" .Press}}
           </td>
         </tr>
         {{end}}

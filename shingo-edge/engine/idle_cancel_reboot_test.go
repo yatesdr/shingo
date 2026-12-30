@@ -24,10 +24,10 @@ func (l *idleLine) reboot(t *testing.T) {
 
 // noPartStamp moves the line's clock with no part, ago before now: the
 // reading a counter reset to 0 writes (the sim's fake PLC does it at every
-// Edge boot), or a point's first read.
+// Edge boot), or a counter's first read.
 func (l *idleLine) noPartStamp(t *testing.T, ago time.Duration) {
 	t.Helper()
-	_, err := l.db.DB.Exec(`UPDATE reporting_points SET last_poll_at=? WHERE plc_name='PLC1' AND tag_name='COUNT'`,
+	_, err := l.db.DB.Exec(`UPDATE line_counters SET last_poll_at=? WHERE plc_name='PLC1' AND tag_name='COUNT'`,
 		time.Now().Add(-ago).UTC().Format("2006-01-02 15:04:05"))
 	testutil.MustNoErr(t, err, "stamp the clock with no part")
 }
@@ -42,8 +42,8 @@ func TestIdleCancel_TheRulesOffEndsOnARestartAcrossAReboot(t *testing.T) {
 		l := newIdleLine(t, 3*time.Hour)
 		l.addLegs(t, parked)
 		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.ReorderHoldOff {
-			t.Fatalf("setup: the position holds %q after the hour, want off", got)
+		if got := l.hold(t); got != domain.HoldIdle {
+			t.Fatalf("setup: the position holds %q after the hour, want idle", got)
 		}
 		return l
 	}
@@ -52,12 +52,12 @@ func TestIdleCancel_TheRulesOffEndsOnARestartAcrossAReboot(t *testing.T) {
 		l := sentBack(t)
 		l.reboot(t)
 		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.ReorderHoldOff {
+		if got := l.hold(t); got != domain.HoldIdle {
 			t.Fatalf("the boot alone ended the off (%q); the line has not counted", got)
 		}
 		l.lastPart(t, -2*time.Second)
 		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.ReorderHoldNone {
+		if got := l.hold(t); got != domain.HoldNone {
 			t.Errorf("the line counted after the boot and the position holds %q, want nothing", got)
 		}
 	})
@@ -67,12 +67,12 @@ func TestIdleCancel_TheRulesOffEndsOnARestartAcrossAReboot(t *testing.T) {
 		l.reboot(t)
 		l.noPartStamp(t, -time.Second)
 		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.ReorderHoldOff {
+		if got := l.hold(t); got != domain.HoldIdle {
 			t.Fatalf("a reading with no part ended the off (%q)", got)
 		}
 		l.lastPart(t, -2*time.Second)
 		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.ReorderHoldNone {
+		if got := l.hold(t); got != domain.HoldNone {
 			t.Errorf("the line counted after the boot and the position holds %q, want nothing", got)
 		}
 	})
@@ -82,7 +82,7 @@ func TestIdleCancel_TheRulesOffEndsOnARestartAcrossAReboot(t *testing.T) {
 		l.lastPart(t, -2*time.Second) // what it made while the Edge was down, counted at the first poll after boot
 		l.reboot(t)
 		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.ReorderHoldNone {
+		if got := l.hold(t); got != domain.HoldNone {
 			t.Errorf("the line had restarted when the Edge booted and the position holds %q, want nothing", got)
 		}
 	})
@@ -116,7 +116,7 @@ func TestIdleCancel_AReleaseCoreRejectedRestartsTheHour(t *testing.T) {
 			t.Errorf("order %d was sent back a moment after a release Core rejected", id)
 		}
 	}
-	if got := l.hold(t); got != domain.ReorderHoldNone {
+	if got := l.hold(t); got != domain.HoldNone {
 		t.Errorf("the position holds %q, want nothing", got)
 	}
 }
@@ -149,9 +149,9 @@ func TestIdleCancel_APairThatParksAtALineIdleForHours(t *testing.T) {
 					t.Errorf("order %d sent back = %v, want %v", id, got, tc.wantSentBack)
 				}
 			}
-			want := domain.ReorderHoldNone
+			want := domain.HoldNone
 			if tc.wantSentBack {
-				want = domain.ReorderHoldOff
+				want = domain.HoldIdle
 			}
 			if got := l.hold(t); got != want {
 				t.Errorf("the position holds %q, want %q", got, want)

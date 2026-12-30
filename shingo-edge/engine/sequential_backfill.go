@@ -4,10 +4,10 @@
 // drives to the line, waits for the station's RELEASE, lifts the old bin and
 // takes it away; Order B brings the new one. B is created when the station's
 // RELEASE of A at the line node goes out (ensureSequentialBackfill, from the
-// release act's commit), not before. A release that went out while the Edge
-// then stopped, before B was created, is found again at start
-// (recoverSequentialBackfills).
-// PIN: TestSequentialBackfill_WhenTheSecondRobotIsCalled, TestSequentialBackfill_ARestartBetweenTheReleaseAndB
+// release act's commit), not before, or when Core skips A because the line
+// holds no bin to take away. Either followed by a stop before B was created is
+// found again at start (recoverSequentialBackfills).
+// PIN: TestSequentialBackfill_WhenTheSecondRobotIsCalled, TestSequentialBackfill_ASkippedRemovalMakesB, TestSequentialBackfill_ARestartBetweenTheReleaseAndB
 
 package engine
 
@@ -20,14 +20,18 @@ import (
 )
 
 // ensureSequentialBackfill creates Order B for a sequential position once its
-// Order A, the position's active order, has been released at the line node,
-// and when it was never given one. Called for each leg whose release went out
-// (Engine.commitAct) and, once per start, for each position with an active
-// order and no B (recoverSequentialBackfills). Anything else returns with
-// nothing made.
+// Order A, the position's active order, has been released at the line node or
+// skipped by Core, and when it was never given one. Called for each leg whose
+// release went out (Engine.commitAct), for each skipped order
+// (handleNodeOrderCompleted) and once per start (recoverSequentialBackfills).
+// Anything else returns with nothing made.
 func (e *Engine) ensureSequentialBackfill(orderID int64) {
 	order, err := e.db.GetOrder(orderID)
-	if err != nil || order.ProcessNodeID == nil || protocol.IsTerminal(order.Status) {
+	if err != nil || order.ProcessNodeID == nil {
+		return
+	}
+	skipped := order.Status == protocol.StatusSkipped
+	if protocol.IsTerminal(order.Status) && !skipped {
 		return
 	}
 	node, err := e.db.GetProcessNode(*order.ProcessNodeID)
@@ -39,8 +43,9 @@ func (e *Engine) ensureSequentialBackfill(orderID int64) {
 		return
 	}
 
-	// Only act on the active order (Order A) for this node
-	if runtime.ActiveOrderID == nil || *runtime.ActiveOrderID != order.ID {
+	// Only act on the active order (Order A) for this node. A start has already
+	// cleared the pointer at a skipped one (store clearEndedOrderPointers).
+	if active := runtime.ActiveOrderID; (active == nil && !skipped) || (active != nil && *active != order.ID) {
 		return
 	}
 	// Don't create backfill if one already exists
@@ -57,9 +62,19 @@ func (e *Engine) ensureSequentialBackfill(orderID int64) {
 	if claim == nil || claim.SwapMode != protocol.SwapModeSequential {
 		return
 	}
+	// A changing position (changingTask) gets no Order B: B would bring the
+	// outgoing claim's carrier, and the changeover's own legs bring the
+	// incoming one.
+	// PIN: TestSequentialBackfill_AChangingPositionGetsNone
+	if task, _ := e.changingTask(node); task != nil {
+		log.Printf("sequential backfill: no Order B for node %s — it is changing in changeover %d",
+			node.Name, task.ProcessChangeoverID)
+		return
+	}
 	planA, ok := e.orderSteps(order)
-	if !ok || !releasedAtLine(order, planA, claim.CoreNodeName) {
-		return // A has not been released at the line yet
+	at := waitBeforeLift(planA, claim.CoreNodeName)
+	if !ok || at < 0 || (!skipped && !releasedThrough(order, at)) {
+		return // not a removal, or not released at the line yet
 	}
 
 	// One position, one inbound carrier: a steady-state Order A only removes,
@@ -74,6 +89,10 @@ func (e *Engine) ensureSequentialBackfill(orderID int64) {
 		return
 	}
 
+	if err := requireInboundSource(node, claim); err != nil {
+		log.Printf("sequential backfill: no Order B: %v", err)
+		return
+	}
 	steps := BuildSequentialBackfillSteps(claim)
 	nodeID := node.ID
 	// Attributed to the demand that produced Order A, whose plan counted this
@@ -97,15 +116,12 @@ func (e *Engine) ensureSequentialBackfill(orderID int64) {
 	if err := e.db.LinkOrderSiblings(order.ID, orderB.ID); err != nil {
 		log.Printf("link sequential siblings %d↔%d: %v", order.ID, orderB.ID, err)
 	}
-	log.Printf("sequential backfill: created Order B %d for node %s (Order A %d released at the line)", orderB.ID, node.Name, order.ID)
+	log.Printf("sequential backfill: created Order B %d for node %s (Order A %d is %s)", orderB.ID, node.Name, order.ID, order.Status)
 }
 
-// releasedAtLine reports whether an order's release of the station wait in
-// front of its lift at line has gone out: its sent intent is for that wait or
-// a later one, or Core has since staged it at a later station wait (which
-// consumes the intent, release.Intent.OnStaged). The wait is the last station
-// wait at line before the first lift there; a plan with none answers false.
-func releasedAtLine(o *orders.Order, steps []protocol.ComplexOrderStep, line string) bool {
+// waitBeforeLift is the number of the station wait in front of a plan's lift at
+// line: the last one at line before the first lift there, -1 for none.
+func waitBeforeLift(steps []protocol.ComplexOrderStep, line string) int {
 	at, waits := -1, 0
 	for _, s := range steps {
 		if s.Action == protocol.ActionWait && protocol.IsStationWaitKind(s.WaitKind) {
@@ -119,19 +135,26 @@ func releasedAtLine(o *orders.Order, steps []protocol.ComplexOrderStep, line str
 			break
 		}
 	}
-	if at < 0 {
-		return false
-	}
+	return at
+}
+
+// releasedThrough reports whether an order's release of its station wait at has
+// gone out: its sent intent is for that wait or a later one, or Core has since
+// staged it at a later station wait (which consumes the intent,
+// release.Intent.OnStaged).
+func releasedThrough(o *orders.Order, at int) bool {
 	if in, err := release.DecodeIntent(o.ReleaseIntent); err == nil && in != nil && in.Sent() && in.StationWait >= at {
 		return true
 	}
 	return o.StationWait != nil && *o.StationWait > at
 }
 
-// recoverSequentialBackfills is ensureSequentialBackfill for every position
-// with an active order and no Order B, once at start: the release of a
-// sequential Order A went out and the Edge stopped before B was created. Its
-// cost is the start's only: the positions, and one runtime row each.
+// recoverSequentialBackfills is ensureSequentialBackfill once at start, for
+// every position with an active order and no Order B (the release of a
+// sequential Order A went out and the Edge stopped before B was created), and
+// for every skipped order whose demand is still open and nothing followed (Core
+// skipped A, and the same stop). Its cost is the start's only: the positions,
+// one runtime row each, and one read of the skipped orders.
 func (e *Engine) recoverSequentialBackfills() {
 	nodes, err := e.db.ListProcessNodes()
 	if err != nil {
@@ -144,5 +167,12 @@ func (e *Engine) recoverSequentialBackfills() {
 			continue
 		}
 		e.ensureSequentialBackfill(*rt.ActiveOrderID)
+	}
+	skipped, err := e.db.ListSkippedWithOpenDemand()
+	if err != nil {
+		e.logFn("sequential backfill: read the skipped orders at start: %v", err)
+	}
+	for _, id := range skipped {
+		e.ensureSequentialBackfill(id)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"shingo/protocol"
 	"shingocore/dispatch/plan"
 	"shingocore/store"
+	"shingocore/store/bins"
 )
 
 // QueueParams carries the values the operator-visible sentence is generated
@@ -18,6 +19,10 @@ import (
 // field that stops being read should be deleted or rendered, not left
 // populated and ignored. PIN: TestQueueParams_EveryFieldIsRead
 type QueueParams struct {
+	// Say is the whole sentence of a wait on one bin where it stands: at a
+	// position the line is fed from, when Core cannot take it home
+	// (plan.KeepSpot's; askFedPosition), or locked (LockedCartWait).
+	Say string
 	// Payload is the part code the order is waiting on material for. Empty for
 	// an empty-carrier wait, and empty when the capacity shape could not be
 	// classified (see QueueParams.Group and the unclassified note below).
@@ -241,8 +246,12 @@ func FormatQueueSentence(code protocol.QueueCode, p QueueParams) string {
 
 // outsideSentence is a swap leg holding for the carrier at a position its cell
 // depends on: one is coming there, or the one standing there is being moved
-// away (reserveHoldingForOutside). The part, when the order names one.
+// away (reserveHoldingForOutside). The part, when the order names one; Say in
+// place of both, when the carrier stays until a person acts.
 func outsideSentence(p QueueParams) string {
+	if p.Say != "" {
+		return p.Say
+	}
 	if p.Payload != "" {
 		return fmt.Sprintf("Waiting for outside material: %s", p.Payload)
 	}
@@ -253,6 +262,9 @@ func outsideSentence(p QueueParams) string {
 // bottoms, a named payload, and an unclassified shortage, which says only
 // "Waiting for material" rather than sending anyone to find an empty.
 func materialSentence(p QueueParams) string {
+	if p.Say != "" {
+		return p.Say
+	}
 	var s string
 	switch {
 	// Before the payload arm: the pull names the press's part.
@@ -320,6 +332,27 @@ func materialSentence(p QueueParams) string {
 	return s
 }
 
+// LockedCartWait is the wait of an order whose own cart is locked where it
+// stands (CauseCartLocked).
+func LockedCartWait(cart *bins.Bin) QueueParams {
+	if cart.OnHold() {
+		return QueueParams{Say: fmt.Sprintf("Waiting for PUSH: bin %s is held at %s", cart.Label, cart.NodeName)}
+	}
+	return QueueParams{Say: fmt.Sprintf("Bin %s is locked at %s: it goes when it is unlocked", cart.Label, cart.NodeName)}
+}
+
+// PressWait is the wait of a cart's trip out that a press on the cart holds
+// (CausePressWaits): a LOAD, given up by Core or still to be done, or another.
+func PressWait(cart string, load, gaveUp bool) QueueParams {
+	switch {
+	case gaveUp:
+		return QueueParams{Say: fmt.Sprintf("Core could not load bin %s: press LOAD again", cart)}
+	case load:
+		return QueueParams{Say: fmt.Sprintf("Bin %s goes once Core has done its LOAD", cart)}
+	}
+	return QueueParams{Say: fmt.Sprintf("Bin %s goes once Core has done the press on it", cart)}
+}
+
 // tableSentence is a lift (or set-down) held for the robot's jack table.
 func tableSentence(p QueueParams) string {
 	switch {
@@ -344,7 +377,7 @@ func tableSentence(p QueueParams) string {
 // slotSentence names the destination and, when known, WHY it is unavailable.
 // The bin count and the inbound count are both computed at the capacity gate;
 // carrying them here is what makes "go clear it" and "wait, one is coming"
-// distinguishable without reading queue_cause (which no surface renders).
+// distinguishable without queue_cause, which only Core's order page shows.
 func slotSentence(p QueueParams) string {
 	// A HELD RELEASE THE FLEET REFUSED, or whose outcome is not known, says
 	// so: its hold is met (the bin has left, the table is turned) and the

@@ -128,7 +128,7 @@ func TestC2bPin_AnUnliftedDigLegIsNotStandingOutside(t *testing.T) {
 		o.Status = StatusInTransit
 		o.HoldFromBirth(blocker.ID)
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(leg.ID, string(planJSON)), "persist the leg's plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, leg.ID, string(planJSON)), "persist the leg's plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(leg.ID, "C2BS-V1", "RUNNING", "AMR-1"), "the leg's vendor order")
 
 	fresh, err := db.GetOrder(leg.ID)
@@ -175,7 +175,7 @@ func TestWaitingAtLane_ADigLegAtItsMarkBeforeItsPickupIsReleased(t *testing.T) {
 		o.Status = StatusStaged
 		o.HoldFromBirth(blocker.ID)
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(leg.ID, string(planJSON)), "persist the leg's plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, leg.ID, string(planJSON)), "persist the leg's plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(leg.ID, "C2BM-V1", "WAITING", "AMR-1"), "the leg's vendor order")
 
 	var red []string

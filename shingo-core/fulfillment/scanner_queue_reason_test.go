@@ -9,6 +9,7 @@ import (
 	"shingocore/dispatch"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 )
 
 // Sentinel errors injected into the fakes to drive each requeue path.
@@ -126,9 +127,8 @@ func TestScanner_RequeuePaths_SetQueueCode(t *testing.T) {
 	})
 
 	// --- An unreadable destination is not a contended one ---
-	// A failed read parks under the reserve verdict's own cause, not "the slot is
-	// contended". No fixture produces a hard DB error, which is why this seam
-	// exists.
+	// A failed read parks as one (parkUnread), not as "the slot is contended". No
+	// fixture produces a hard DB error, which is why this seam exists.
 	t.Run("unreadable destination is not contention", func(t *testing.T) {
 		f := newFakeStore()
 		order := seedQueuedRetrieve(f, 14, "LINE-E")
@@ -148,9 +148,8 @@ func TestScanner_RequeuePaths_SetQueueCode(t *testing.T) {
 					"telling an operator it is contended invents a fact and points them at the "+
 					"wrong end of the plant", qr.Cause)
 			}
-			if qr.Cause != string(dispatch.CauseCapacityCheckFailed) {
-				t.Fatalf("an unreadable destination parked under %q, want %q — the undetermined "+
-					"family", qr.Cause, dispatch.CauseCapacityCheckFailed)
+			if qr.Cause != string(dispatch.CauseReadFailed) {
+				t.Fatalf("an unreadable destination parked under %q, want %q", qr.Cause, dispatch.CauseReadFailed)
 			}
 			return
 		}
@@ -192,6 +191,60 @@ func foundFinderWith(binID int64, nodeName string) BinFinder {
 		Bin:     &bins.Bin{ID: binID},
 		Node:    &nodes.Node{ID: 900, Name: nodeName},
 	}}
+}
+
+// TestScanner_APlanChangedUnderTheCreateYields: a create whose plan write the
+// door refused (orders.ErrPlanChangeRefused: the order was cancelled or
+// re-planned since the pass read it) held nothing and sent nothing, so the
+// scanner yields, as it does to a lost ask CAS: no trip through the
+// fleet-refusal door, no wait named on the row. Both arms, fresh bin and held.
+func TestScanner_APlanChangedUnderTheCreateYields(t *testing.T) {
+	t.Parallel()
+	changed := fmt.Errorf("persist gated plan for order 20: %w", orders.ErrPlanChangeRefused)
+
+	t.Run("fresh bin", func(t *testing.T) {
+		d := &recordingDispatcher{directErr: changed}
+		f := newFakeStore()
+		order := seedQueuedRetrieve(f, 20, "LINE-P")
+		order.PayloadCode = "PN-PLAN"
+		f.nodesByDot["LINE-P"] = &nodes.Node{ID: 120, Name: "LINE-P"}
+		s := newScannerWith(t, f, foundFinderWith(50, "SRC-P"), d, nil)
+		s.RunOnce()
+		if len(d.directCalls) != 1 {
+			t.Fatalf("the create was asked %d times, want 1", len(d.directCalls))
+		}
+		assertYielded(t, d, f, 20)
+	})
+
+	t.Run("held bin", func(t *testing.T) {
+		d := &recordingDispatcher{directErr: changed}
+		f := newFakeStore()
+		order := seedQueuedRetrieve(f, 21, "LINE-Q")
+		order.HoldFromBirth(51)
+		order.SourceNode = "SRC-Q"
+		f.nodesByDot["LINE-Q"] = &nodes.Node{ID: 121, Name: "LINE-Q"}
+		f.nodesByDot["SRC-Q"] = &nodes.Node{ID: 122, Name: "SRC-Q"}
+		s := newScannerWith(t, f, foundFinderWith(51, "SRC-Q"), d, nil)
+		s.RunOnce()
+		if len(d.directCalls) != 1 {
+			t.Fatalf("the create was asked %d times, want 1", len(d.directCalls))
+		}
+		assertYielded(t, d, f, 21)
+	})
+}
+
+// assertYielded: the order met no door after its create and had no wait
+// written on it.
+func assertYielded(t *testing.T, d *recordingDispatcher, f *fakeStore, orderID int64) {
+	t.Helper()
+	if len(d.demoteCalls) != 0 {
+		t.Errorf("order %d went through the fleet-refusal door %+v; a refused plan write is not the fleet's", orderID, d.demoteCalls)
+	}
+	for _, qr := range f.queueReasons {
+		if qr.OrderID == orderID {
+			t.Errorf("order %d had a wait written (%+v); the pass yields and the next reads it again", orderID, qr)
+		}
+	}
 }
 
 // assertDemoted checks that a fleet refusal reached the one door for this order,

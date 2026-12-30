@@ -1,13 +1,12 @@
 package service
 
 import (
-	"database/sql"
 	"fmt"
 	"strings"
 
-	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/store"
+	"shingoedge/store/counters"
 	"shingoedge/store/lineside"
 	"shingoedge/store/process_groups"
 	"shingoedge/store/processes"
@@ -65,6 +64,7 @@ func (s *ProcessService) List() ([]processes.Process, error) {
 // source of truth — Core's divert reads the claim through the mirror — and
 // a process-level copy of the same fact is exactly the second source that
 // drifts. The settings toggle reads this and writes through SetContainment.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *ProcessService) ContainmentState(processID int64) (bool, string, error) {
 	dests, err := s.db.ListProduceContainmentDestinations()
 	if err != nil {
@@ -77,6 +77,7 @@ func (s *ProcessService) ContainmentState(processID int64) (bool, string, error)
 // ContainmentStates is the list read: every process's derived containment
 // state in one query, keyed by process id — what the process list stamps
 // into its rows for the settings draft.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *ProcessService) ContainmentStates() (map[int64]string, error) {
 	return s.db.ListProduceContainmentDestinations()
 }
@@ -84,53 +85,20 @@ func (s *ProcessService) ContainmentStates() (map[int64]string, error) {
 // SetContainment stamps or clears the containment destination on every live
 // style's PRODUCE claims of one process — the settings toggle's write, a
 // batch editor over the claims, which remain the storage. Produce claims
-// only: the divert scopes to FG-bound legs, which ride produce claims.
-//
-// Each claim is echoed through InputFromClaim, so the stamp touches only the
-// containment route, and called_by records the actor. One transaction for the
-// whole stamp: the store's claim write refuses a lane on any leg (kinds, Core's
-// lane set), and a refusal on any claim leaves the process as it was.
+// only: the divert scopes to FG-bound legs, which ride produce claims. The
+// destination is asked of Core's list (kinds) as a claim's leg is, and nothing
+// is written when it is refused; what else a claim names is not the switch's
+// to judge (processes.SetContainmentDestination).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *ProcessService) SetContainment(kinds domain.CoreNodeKinds, processID int64, enabled bool, destination, by string) error {
 	dest := strings.TrimSpace(destination)
 	if enabled && dest == "" {
 		return fmt.Errorf("a containment destination is required when the hold is enabled")
 	}
-	styles, err := s.db.ListStylesByProcess(processID)
-	if err != nil {
+	if err := kinds.RefuseLegs(domain.NodeClaimInput{ContainmentDestination: dest}); err != nil {
 		return err
 	}
-	type stamp struct {
-		in    domain.NodeClaimInput
-		node  string
-		style string
-	}
-	var stamps []stamp
-	for _, st := range styles {
-		claims, err := s.db.ListStyleNodeClaims(st.ID)
-		if err != nil {
-			return err
-		}
-		for _, c := range claims {
-			if c.Role != protocol.ClaimRoleProduce {
-				continue
-			}
-			if c.ContainmentDestination == dest {
-				continue // already there — idempotent on replays
-			}
-			in := domain.InputFromClaim(c)
-			in.ContainmentDestination = dest
-			in.CalledBy = by
-			stamps = append(stamps, stamp{in: in, node: c.CoreNodeName, style: st.Name})
-		}
-	}
-	return s.db.Transaction(func(tx *sql.Tx) error {
-		for _, st := range stamps {
-			if _, _, err := processes.UpsertClaimChecked(tx, kinds, st.in); err != nil {
-				return fmt.Errorf("stamp containment on %s (style %s): %w", st.node, st.style, err)
-			}
-		}
-		return nil
-	})
+	return processes.SetContainmentDestination(s.db.DB, processID, dest, by)
 }
 
 // Create inserts a new process and returns the new row id. (The
@@ -143,7 +111,7 @@ func (s *ProcessService) Create(name, description, counterPLC, counterTag string
 // Update modifies an existing process.
 // Update writes a process's name and description. Its counter and
 // part-identity configuration go through the engine's EditProcessCounter,
-// which refuses while a changeover is open and re-points the reporting point.
+// which refuses while a changeover is open and moves the tag's publishing.
 func (s *ProcessService) Update(id int64, name, description string) error {
 	return s.db.UpdateProcess(id, name, description)
 }
@@ -155,6 +123,10 @@ var ErrDuplicateGroupName = process_groups.ErrDuplicateGroupName
 // ErrProcessNameTaken re-exports the store's refusal of a name another process
 // holds, from Create and Update.
 var ErrProcessNameTaken = processes.ErrNameTaken
+
+// ErrCounterTaken re-exports the store's refusal of a create on a counter tag
+// another process counts on.
+var ErrCounterTaken = counters.ErrTaken
 
 // NameTaken reports whether a process other than exceptID is called name.
 // A rename asks it before its first write (apiUpdateProcess).
@@ -478,24 +450,12 @@ func (s *ProcessService) SetAutoReorderSwitchHMI(processID int64, allowed bool) 
 	return processes.SetAutoReorderSwitchHMI(s.db.DB, processID, allowed)
 }
 
-// AutoReorderSwitch is a line's switch as Processes shows it: the setting, the
-// positions a person has switched off, and the last flips.
+// AutoReorderSwitch is a line's switch as Processes shows it: the setting and
+// the last flip, both from the process row.
 func (s *ProcessService) AutoReorderSwitch(processID int64) (*domain.AutoReorderSwitch, error) {
 	p, err := s.db.GetProcess(processID)
 	if err != nil || p == nil {
 		return nil, fmt.Errorf("process %d: not found", processID)
 	}
-	off, positions, err := processes.SwitchedOffPositions(s.db.DB, processID)
-	if err != nil {
-		return nil, err
-	}
-	flips, err := processes.ListAutoReorderFlips(s.db.DB, processID, 1)
-	if err != nil {
-		return nil, err
-	}
-	sw := &domain.AutoReorderSwitch{Positions: positions, SwitchedOff: off}
-	if len(flips) > 0 {
-		sw.LastFlip = &flips[0]
-	}
-	return sw, nil
+	return &domain.AutoReorderSwitch{On: p.AutoReorderOff() == nil, LastFlip: p.AutoReorderLastFlip}, nil
 }

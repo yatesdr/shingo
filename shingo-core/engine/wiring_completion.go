@@ -22,6 +22,11 @@ import (
 	"shingocore/store/orders"
 )
 
+// codeCargoLedgerMismatch is the failure of a delivery whose cargo the ledger
+// refuses: Core cannot tell what the robot holds, so its bins get no recovery
+// (recoveryRefused) and are left for a person.
+const codeCargoLedgerMismatch = "cargo_ledger_mismatch"
+
 // handleOrderDelivered runs on fleet-reported FINISHED. Notifies Edge
 // and moves the bin to its destination immediately so subsequent orders
 // see accurate occupancy.
@@ -42,7 +47,7 @@ func (e *Engine) handleOrderDelivered(order *orders.Order) {
 			"recorded and the order is failed rather than reported delivered.",
 			refusal.BinID, claimant, refusal.Context())
 		e.logFn("FAIL: order=%d refused at %s — %s", order.ID, refusal.Site, detail)
-		e.failOrderAndEmit(order.ID, "cargo_ledger_mismatch", detail)
+		e.failOrderAndEmit(order.ID, codeCargoLedgerMismatch, detail)
 		return
 	}
 
@@ -126,8 +131,10 @@ func (e *Engine) materialNotice(order *orders.Order) (station, orderUUID string,
 // deliveredCart is the cart order.delivered ships: the order's one cart, or for
 // an order that carries several the one its plan sets down last at the
 // consuming (process) node (selectConsumingCart). dest is that cart's drop node,
-// shipped only for an order of several carts, as before. multi reports an order
-// of several carts.
+// shipped for every order: one cart may rest away from the process node (an
+// evac's outbound, a redirected order's home), and the notice says where. multi
+// reports an order of several carts.
+// PIN: TestF1b_OneCartDelivered_SaysWhereItRests
 func deliveredCart(order *orders.Order) (bin *int64, dest string, multi bool) {
 	finals := order.FinalDrops()
 	switch len(finals) {
@@ -135,7 +142,7 @@ func deliveredCart(order *orders.Order) (bin *int64, dest string, multi bool) {
 		return nil, "", false
 	case 1:
 		b := finals[0].BinID
-		return &b, "", false
+		return &b, domain.StepNode(order, *finals[0].DropStep), false
 	}
 	if c := selectConsumingCart(order, finals); c != nil {
 		b := c.BinID
@@ -298,7 +305,9 @@ func (e *Engine) settleCarts(order *orders.Order, finals []domain.Cart) []*Arriv
 		// has taken since (takenSinceItsLanding). Skipping strands no claim:
 		// TerminalizeOrderWithReason releases them all.
 		// PIN: TestMultiBinSettle_LandedBinGetsNoInstruction
-		if binAlreadyAt(guardBin, destNode.ID) || e.takenSinceItsLanding(order, guardBin, destNode) {
+		// Nor is a cart a person's set-down left lost: its robot came here without
+		// it, and what stands here is another. PIN: TestHandMove_AFullSpotIsLostWithTheNote
+		if guardBin.LostByHand || binAlreadyAt(guardBin, destNode.ID) || e.takenSinceItsLanding(order, guardBin, destNode) {
 			continue
 		}
 		if r := e.recordArrivalRefusal(refuseArrival(order, guardBin, destNode.ID, arrivalSiteDelivery)); r != nil {
@@ -465,7 +474,7 @@ func (e *Engine) completionNet(order *orders.Order, finals []domain.Cart) {
 			e.logFn("engine: order %d bin %d get for the completion net: %v", order.ID, c.BinID, err)
 			continue
 		}
-		if e.takenSinceItsLanding(order, bin, destNode) {
+		if bin.LostByHand || e.takenSinceItsLanding(order, bin, destNode) {
 			continue
 		}
 		// The net's question — is there anything left to re-apply? — is answered

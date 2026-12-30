@@ -9,7 +9,7 @@
 //
 // Every tap goes through the acts its caller hands in (operator-render.js).
 
-import { el } from './operator-util.js';
+import { el, SENDS } from './operator-util.js';
 import { boardModel, boardViewport, fitBoard, statusRowLayout, GEOM } from './operator-board-model.js';
 
 // What the person at the screen chose; this screen only, nothing is stored.
@@ -70,6 +70,11 @@ function wordLine(cls, tone, word, reason) {
     return line;
 }
 
+// noteLine is a card's note, amber where Core refused a press (sayPress).
+function noteLine(card) {
+    return el('span', { className: 'os-pc-note' + (card.warn ? ' os-pc-note--warn' : ''), textContent: card.note });
+}
+
 // windowCard draws a cart at an unloader window in its three lines
 // (windowCards): the spot's name with the cart's state beside it (its mark on
 // a coloured state), what is on the cart, and the instruction, a change amber;
@@ -92,7 +97,7 @@ function windowCard(card, acts) {
         body.appendChild(el('span', { className: 'os-pc-instruction' + (card.change ? ' os-pc-instruction--change' : ''),
             textContent: card.reason }));
     }
-    if (card.note) body.appendChild(el('span', { className: 'os-pc-note', textContent: card.note }));
+    if (card.note) body.appendChild(noteLine(card));
     btn.appendChild(body);
     btn.appendChild(chevron());
     btn.addEventListener('click', function () { acts.act(card.act); });
@@ -119,7 +124,7 @@ function buildCard(card, acts) {
         body.appendChild(el('span', { className: 'os-pc-also', textContent: 'Also ' + card.also.join(', ') }));
     }
     if (card.word || card.reason) body.appendChild(wordLine('os-pc-reason', card.tone, card.word, card.reason));
-    if (card.note) body.appendChild(el('span', { className: 'os-pc-note', textContent: card.note }));
+    if (card.note) body.appendChild(noteLine(card));
     btn.appendChild(body);
     btn.appendChild(chevron());
     btn.addEventListener('click', function () { acts.act(card.act); });
@@ -143,7 +148,7 @@ function lessCard(key, acts) {
 // ── the bands ────────────────────────────────────────────────────────────────
 
 // buildBanner draws the stage-2 running banner (stageTwoBanner): one chip per
-// line and the bin type its running payload uses, a waiting line's tag amber
+// line and the bin types its running payload may ride, a waiting line's tag amber
 // at its chip's edge. A changeover in flight rides as incoming chips beside
 // the running ones, and the label names it. Display-only: nothing here taps.
 function buildBanner(rows) {
@@ -184,11 +189,12 @@ function buildBar(bar, acts) {
     const wrap = el('div', { className: 'os-pc-bar' });
     bar.buttons.forEach(function (b) {
         const btn = el('button', { type: 'button', className: 'os-pc-btn' + (b.key === 'request' ? ' os-pc-btn--primary' : ''),
-            textContent: b.label });
+            textContent: b.label, dataset: /^request-/.test(b.act.kind) ? SENDS : null });
         if (!b.enabled || acts.busy(b.act)) btn.disabled = true;
         else btn.addEventListener('click', function () { acts.act(b.act); });
         wrap.appendChild(btn);
     });
+    if (bar.says) wrap.appendChild(el('span', { className: 'os-pc-bar-says' + (bar.says.refused ? ' os-pc-note--warn' : ''), textContent: bar.says.text }));
     return wrap;
 }
 
@@ -259,12 +265,12 @@ function pressItems(p) {
 
 function buildCells(cells, layout, rowsPerTile, open, acts) {
     const wrap = el('div', { className: 'os-pc-status' });
-    wrap.appendChild(buildStatusBar('Cells', cellItems(cells), open, acts));
+    wrap.appendChild(buildStatusBar('Lines', cellItems(cells), open, acts));
     if (!open) return wrap;
     const row = el('div', { className: 'os-pc-tiles' + (layout.countUnder ? ' os-pc-tiles--under' : '') });
     row.style.setProperty('--os-pc-tile-cols', String(layout.columns || 1));
     if (cells.failed) {
-        row.appendChild(el('div', { className: 'os-pc-tile os-pc-tile--quiet', textContent: 'Cells: could not look' }));
+        row.appendChild(el('div', { className: 'os-pc-tile os-pc-tile--quiet', textContent: 'Lines: could not look' }));
     }
     cells.tiles.forEach(function (t) {
         const tile = el('div', { className: 'os-pc-tile' + (t.red ? ' os-pc-tile--red' : '') + (t.covered ? ' os-pc-tile--quiet' : '') });
@@ -286,13 +292,13 @@ function buildCells(cells, layout, rowsPerTile, open, acts) {
         if (hidden > 0) tile.appendChild(el('div', { className: 'os-pc-tile-more', textContent: '+' + hidden }));
         row.appendChild(tile);
     });
-    if (cells.more > 0) row.appendChild(el('div', { className: 'os-pc-tile os-pc-tile--quiet os-pc-tile--more', textContent: '+' + cells.more + ' more cells' }));
+    if (cells.more > 0) row.appendChild(el('div', { className: 'os-pc-tile os-pc-tile--quiet os-pc-tile--more', textContent: '+' + cells.more + ' more lines' }));
     wrap.appendChild(row);
     return wrap;
 }
 
 // buildPresses is an unloader board's status band: the lines it serves, under
-// the word "Lines". The loader board's band (buildCells) keeps "Cells".
+// the word "Lines", as on a loader's (buildCells).
 function buildPresses(p, layout, open, acts) {
     const wrap = el('div', { className: 'os-pc-status' });
     wrap.appendChild(buildStatusBar('Lines', pressItems(p), open, acts));

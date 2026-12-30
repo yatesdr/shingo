@@ -28,6 +28,8 @@ type CapacityBlock struct {
 	Stated binresolver.BinTypeStatement
 	// Node is the destination a physical node's block read (plan.CapacityVerdict.Node).
 	Node *nodes.Node
+	// Err is the read that failed (plan.CapacityVerdict.Err).
+	Err error
 }
 
 // CheckDropoffCapacity returns (false, zero) when the named delivery node can
@@ -55,7 +57,7 @@ func capacityBlockOf(blocked bool, v plan.CapacityVerdict) (bool, CapacityBlock)
 	if !blocked {
 		return false, CapacityBlock{}
 	}
-	return true, CapacityBlock{Cause: queueCauseOf(v.Cause), Params: queueParamsOf(v.Params), Stated: v.Stated, Node: v.Node}
+	return true, CapacityBlock{Cause: queueCauseOf(v.Cause), Params: queueParamsOf(v.Params), Stated: v.Stated, Node: v.Node, Err: v.Err}
 }
 
 // CheckDropoffCapacityAt is CheckDropoffCapacityForType for a caller holding the

@@ -1,10 +1,17 @@
 package www
 
 import (
+	"html/template"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
+	"shingoedge/engine"
 	"shingoedge/service"
 	"shingoedge/store/processes"
 )
@@ -12,8 +19,37 @@ import (
 // buildChangeoverViewData carries nearly all of handleChangeover's and
 // handleChangeoverPartial's reads, so these tests drive it across its states:
 // no process, no active changeover, an active changeover with pending,
-// switched and stationless node tasks. handleManualOrder renders with no
-// branch; its admin gate is TestAdminPages_AdminGate_Redirects's.
+// switched and stationless node tasks. handleManualOrder's admin gate is
+// TestAdminPages_AdminGate_Redirects's.
+
+// TestManualOrder_SaysWhatBecameOfItsRequests: a request made from the form that
+// waits for Core, or that Core refused, is under it wherever it stands; one
+// pressed again while it waits is a notice with what it waits on, not a fault.
+func TestManualOrder_SaysWhatBecameOfItsRequests(t *testing.T) {
+	t.Parallel()
+	h, router := newApiOrdersRouter(t)
+	stub := h.engine.(*stubEngine)
+	h.tmpl = template.Must(template.New("").Funcs(templateFuncs()).
+		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
+	stub.nodeBins.ManualRequests = []domain.TilePress{{Text: "W-1: REQUEST EMPTY sent, waiting for Core since 10:42"},
+		{Text: "W-2: REQUEST FULL refused: no window is free", Refused: true}}
+	const want = `<div id="mo-requests"><p class="text-muted-sm">W-1: REQUEST EMPTY sent, waiting for Core since 10:42</p>` +
+		`<p class="chip-warn">W-2: REQUEST FULL refused: no window is free</p></div>`
+	for path, page := range map[string]http.HandlerFunc{"/manual-order": h.handleManualOrder, "/production": h.handleProduction} {
+		if got := renderEdgePage(t, page, path); !strings.Contains(got, want) {
+			t.Errorf("%s does not say what became of the form's requests: want %s", path, want)
+		}
+	}
+
+	h.orchestration.(*stubEngine).apiRetrieveErr = &engine.PressOut{Says: "REQUEST EMPTY sent, waiting for Core since 10:42"}
+	resp := doRequest(t, router, "POST", "/api/orders/retrieve", map[string]any{"retrieve_empty": true, "quantity": 1, "delivery_node": "W-1"}, nil)
+	assertStatus(t, resp, http.StatusBadRequest)
+	var got map[string]any
+	decodeJSON(t, resp, &got)
+	if got["kept"] != true || got["notice"] != true || got["error"] != "REQUEST EMPTY sent, waiting for Core since 10:42" {
+		t.Errorf("the same request again answered %v, want a kept notice", got)
+	}
+}
 
 func TestBuildChangeoverViewData_NilProcess(t *testing.T) {
 	t.Parallel()
@@ -84,7 +120,6 @@ func TestBuildChangeoverViewData_ActiveChangeoverWithPendingNodeTasks(t *testing
 		toStyleID,
 		"test",
 		"test changeover",
-		[]int64{stationID},
 		[]processes.NodeTaskInput{{
 			ProcessID:    pid,
 			CoreNodeName: "CO-NODE-A",
@@ -108,8 +143,8 @@ func TestBuildChangeoverViewData_ActiveChangeoverWithPendingNodeTasks(t *testing
 	if d.CurrentStyleName != "From-Style" {
 		t.Errorf("CurrentStyleName: got %q, want From-Style", d.CurrentStyleName)
 	}
-	if len(d.StationTasks) != 1 {
-		t.Errorf("StationTasks: got %d, want 1", len(d.StationTasks))
+	if len(d.Stations) != 1 || d.Stations[0].OperatorStationID != stationID || d.Stations[0].Badge != "0 of 1 position done" {
+		t.Errorf("Stations: got %+v, want the one station, 0 of 1 position done (its one task pending)", d.Stations)
 	}
 	if len(d.NodeTaskMap[stationID]) != 1 {
 		t.Errorf("NodeTaskMap[stationID]: got %d, want 1", len(d.NodeTaskMap[stationID]))
@@ -137,7 +172,6 @@ func TestBuildChangeoverViewData_AllSwitchedTasksMarkComplete(t *testing.T) {
 	fromCopy := from
 	cid, err := service.NewChangeoverService(db).Create(
 		pid, &fromCopy, to, "tester", "",
-		[]int64{stationID},
 		[]processes.NodeTaskInput{{
 			ProcessID:    pid,
 			CoreNodeName: "CO-NODE-B",
@@ -178,8 +212,7 @@ func TestBuildChangeoverViewData_CentralNodeTasksWhenNoStation(t *testing.T) {
 	existing, _ := db.ListProcessNodesByProcess(pid)
 	fromCopy := from
 	if _, err := service.NewChangeoverService(db).Create(
-		pid, &fromCopy, to, "tester", "",
-		nil, // no station tasks
+		pid, &fromCopy, to, "tester", "", // no station tasks
 		[]processes.NodeTaskInput{{
 			ProcessID:    pid,
 			CoreNodeName: "CO-CENTRAL-A",
@@ -201,5 +234,69 @@ func TestBuildChangeoverViewData_CentralNodeTasksWhenNoStation(t *testing.T) {
 	}
 	if d.AllNodesComplete {
 		t.Error("AllNodesComplete: got true, want false (pending central task)")
+	}
+}
+
+// TestStationBadge: a station card's badge is how many of its positions are
+// done by the cutover gate's rule, with nothing stored, in floor words: never
+// "waiting" (a node task's state beside it) or a code word. An unchanged
+// position is done from the start.
+func TestStationBadge(t *testing.T) {
+	t.Parallel()
+	task := func(state domain.NodeTaskState, situation string) changeoverNodeView {
+		return changeoverNodeView{NodeTask: domain.NodeTask{State: state}, Situation: situation}
+	}
+	swap := task(domain.NodeTaskSwapRequired, "swap")
+	switched := task(domain.NodeTaskSwitched, "swap")
+	unchanged := task(domain.NodeTaskUnchanged, "unchanged")
+	for _, c := range []struct {
+		name  string
+		tasks []changeoverNodeView
+		want  string
+	}{
+		{"none done", []changeoverNodeView{swap, swap}, "0 of 2 positions done"},
+		{"one switched", []changeoverNodeView{swap, switched}, "1 of 2 positions done"},
+		{"an unchanged position beside one to swap", []changeoverNodeView{unchanged, swap}, "1 of 2 positions done"},
+		{"all done", []changeoverNodeView{switched, unchanged}, "2 of 2 positions done"},
+		{"one position, not done", []changeoverNodeView{swap}, "0 of 1 position done"},
+		{"no positions", nil, "no positions"},
+	} {
+		if got := stationBadge(c.tasks); got != c.want {
+			t.Errorf("%s: badge %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestChangeoverPage_StartIsGreyUntilTheBinsAreKnown: the page's Start
+// Changeover is not pressable while this station has had no bins from Core, on
+// the page and on the partial that redraws it. With the bins a restart kept it
+// is: the START asks Core, and says so when Core is away.
+func TestChangeoverPage_StartIsGreyUntilTheBinsAreKnown(t *testing.T) {
+	t.Parallel()
+	h, _ := newTestHandlers(t)
+	h.tmpl = template.Must(template.New("").Funcs(templateFuncs()).
+		ParseFS(templatesFS, "templates/*.html", "templates/partials/*.html"))
+	pid := seedProcess(t, dbOf(h), "SYN-PROCESS")
+	stub := h.engine.(*stubEngine)
+	const start = `data-action="startProcessChangeover"`
+	for _, tc := range []struct {
+		name string
+		bins engine.NodeBinsState
+		want string
+	}{
+		{"nothing from Core yet", engine.NodeBinsState{}, start + ` disabled title="Core has not answered">Start Changeover</button>`},
+		{"the bins a restart kept", engine.NodeBinsState{Held: true, Why: corecopy.NotActableNoAck}, start + `>Start Changeover</button>`},
+		{"Core heard", engine.NodeBinsState{Held: true}, start + `>Start Changeover</button>`},
+	} {
+		stub.nodeBins = tc.bins
+		for path, fn := range map[string]http.HandlerFunc{
+			"/changeover": h.handleChangeover, "/changeover/partial": h.handleChangeoverPartial,
+		} {
+			rec := httptest.NewRecorder()
+			fn(rec, httptest.NewRequest(http.MethodGet, path+"?process="+strconv.FormatInt(pid, 10), nil))
+			if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, tc.want) {
+				t.Errorf("%s, %s: status %d, want %s in\n%s", path, tc.name, rec.Code, tc.want, body)
+			}
+		}
 	}
 }

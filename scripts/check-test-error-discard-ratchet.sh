@@ -150,7 +150,16 @@ cd "$(dirname "$0")/.."
 # (SetNodePayloads, SetNodeStations) with the door (three).
 # 1272 → 1271: TestDigMarkExemption_TheInLaneMoveCycleBreaksEndToEnd, re-based
 # on the lane lock for in-lane moves, checks the move's lane holds it read.
-FROZEN=1271
+# 1271 → 1270: one discard went with the tests START's confirm rewrote (the
+# scenarios' asks answered through Core's heartbeat ack, the sim's START
+# refusals, START's refusal on an older Core).
+# 1270 → 1261: nine went with the tests stage 6 removed or trimmed, chiefly
+# Abandon's and the changeover station task's.
+# 1261 → 1258: three went with the awaiting_material entry test (Edge v79).
+# 1255 → 1246: StoreInto and partialHome answer a read that failed as an error
+# of its own, and the tests that call them check it; nine more went with tests
+# that were deleted, chiefly reporting points' (Edge v85).
+FROZEN=1246
 
 if ! command -v golangci-lint >/dev/null 2>&1; then
   echo "FAIL test-error-discard ratchet — golangci-lint not on PATH"

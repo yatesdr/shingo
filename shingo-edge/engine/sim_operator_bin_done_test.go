@@ -185,7 +185,7 @@ func TestSimOperator_ACommonPositionsSwapWaitsThroughAChangeover(t *testing.T) {
 	ns, err := w.f.db.ListProcessNodesByProcess(w.f.processID)
 	testutil.MustNoErr(t, err, "nodes")
 	from := w.f.styleID
-	_, err = testEngine(t, w.f.db).changeoverService.Create(w.f.processID, &from, toStyle, "test", "", nil,
+	_, err = testEngine(t, w.f.db).changeoverService.Create(w.f.processID, &from, toStyle, "test", "",
 		[]processes.NodeTaskInput{{ProcessID: w.f.processID, CoreNodeName: "ALN_003", Situation: string(SituationUnchanged), State: "unchanged"}},
 		[]domain.ParticipantInput{{CoreNodeName: "ALN_003", Role: domain.ParticipantRoleTask}}, ns)
 	testutil.MustNoErr(t, err, "start a changeover that leaves ALN_003 unchanged")

@@ -5,6 +5,7 @@ import (
 	"log"
 
 	"shingo/protocol"
+	"shingoedge/domain"
 	"shingoedge/orders"
 )
 
@@ -162,11 +163,11 @@ func (h *EdgeHandler) HandleOrderError(env *protocol.Envelope, p *protocol.Order
 
 	// Recoverable: Core could not sync the bin manifest at release (claim
 	// mismatch, locked bin, a transient DB error) and the bin is as it was, so
-	// the release rolls back with a "release error" chip for the operator to
+	// the release rolls back and the tile says why, for the operator to
 	// fix the cause and release again; a refusal of an earlier release than
 	// the one out changes nothing (RollbackForRetry).
 	if p.ErrorCode == "manifest_sync_failed" {
-		detail := "Manifest sync failed at Core: " + p.Detail + ". Click release to retry."
+		detail := domain.PressRefused("RELEASE", "Core could not set the bin's parts: "+p.Detail)
 		if err := h.orderMgr.RollbackForRetry(corIDOf(env), p.OrderUUID, detail); err != nil {
 			log.Printf("edge_handler: rollback for retry %s: %v", p.OrderUUID, err)
 		}
@@ -178,7 +179,7 @@ func (h *EdgeHandler) HandleOrderError(env *protocol.Envelope, p *protocol.Order
 	// the Edge's row: AnswerReleaseRefusal rolls back the release the reply
 	// names (RollbackReleaseRejection), with the sentence naming the blocker,
 	// and ignores a terminal or pre-release leg.
-	// PIN: TestRollbackReleaseRejection_TerminalIgnored, TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry
+	// PIN: TestRollbackReleaseRejection_TerminalIgnored, TestReleaseRejectionDetail_NamesTheBlocker
 	// PIN: TestVersionedRelease_CoreHoldsAnUnsettledRelease
 	if p.ErrorCode == "invalid_state" {
 		if err := h.orderMgr.AnswerReleaseRefusal(corIDOf(env), p.OrderUUID, p.Detail); err != nil {

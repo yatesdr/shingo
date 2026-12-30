@@ -11,7 +11,7 @@
 
 'use strict';
 
-import { cardModel, emptyCarrierHeld, clearRunning, CLEAR_RUNNING, isActiveStatus, leavesAsDemand, windowRole } from './operator-window-state.js';
+import { cardModel, emptyCarrierHeld, CLEAR_RUNNING, isActiveStatus, leavesAsDemand, windowRole } from './operator-window-state.js';
 import { countBracketed, countOfSaid, countReading } from '/static/shared/count-words.js';
 import { uopRatio } from '/static/shared/count.js';
 
@@ -29,6 +29,20 @@ export function ratioFor(templates, entry, code) {
     if (claim && code === claim.payload_code) return Number(claim.pieces_per_cycle) || 1;
     const t = templates && templates[code];
     return t ? uopRatio(t.items) : 1;
+}
+
+// tilePart is the part a node tile and its panel name: where the view says the
+// bin bound here is a part the claim does not take (bin_part,
+// StationNodeView.Part), that part with the claim's beside it as the part the
+// position needs; else the claim's; '' with neither. A position is never shown
+// holding the part its claim wants when its bin holds one the claim does not
+// take; an allowed alternate's bin is named as the claim's part.
+export function tilePart(entry) {
+    const claim = entry && entry.active_claim;
+    const needs = (claim && claim.payload_code) || '';
+    const holds = entry && entry.bin_part;
+    if (holds) return needs ? holds + ' (needs ' + needs + ')' : holds;
+    return needs;
 }
 
 // tileCount is what a node tile shows of its count and its pack, press and
@@ -89,11 +103,12 @@ export function stageTwoOn(tile) {
 }
 
 // stageTwoBanner is the running banner's rows: the lines a stage-2 feeds, one
-// chip per line and the bin type its running payload uses. The server filters
-// them (view.stage_two_banner: the served produce rows whose claim's inbound
-// source names this stage 2's windows — no other line, however close, rides);
-// this gate keeps the banner off every board that is not a stage-2's, and
-// returns null when there is no row to show: no banner, not an empty bar.
+// chip per line and the bin types its running payload may ride, in words
+// ("KD-1 or TOTE-1"). The server filters them (view.stage_two_banner: the
+// served produce claims whose inbound source names this stage 2's windows —
+// no other line, however close, rides); this gate keeps the banner off every
+// board that is not a stage-2's, and returns null when there is no row to
+// show: no banner, not an empty bar.
 export function stageTwoBanner(view, tiles) {
     if (!tiles || !tiles.some(function (t) { return takesBare(t); })) return null;
     const rows = view.stage_two_banner;
@@ -227,19 +242,21 @@ function readyAt(view, part) {
     });
 }
 
-// emptyReady reports whether the board's empties hold one of the bin type
-// (view.empties, absent until the board reads its outbound group).
-function emptyReady(view, binType) {
+// emptyReady reports whether the board's empties hold one of the bin types
+// (view.empties, absent until the board reads its outbound group): a served
+// row's rides, the types its part may ride by Core's rule, answered on the
+// server.
+function emptyReady(view, binTypes) {
     const empties = view.empties;
     if (!empties || !Array.isArray(empties.rows)) return false;
-    return empties.rows.some(function (r) { return r.bin_type === binType && r.have > 0; });
+    return empties.rows.some(function (r) { return (binTypes || []).indexOf(r.bin_type) !== -1 && r.have > 0; });
 }
 
 // coverage grades each served row, most urgent first:
 //
 //   a running row: left = have_uop; ready (covered) when a tile of this board
 //   holds a stocked bin of the part, or for a produce row on an unloader board
-//   when the empties hold one of its bin type. A count below 0 (overpack, the
+//   when the empties hold one of a type it rides. A count below 0 (overpack, the
 //   cell still runs) or null (a cell the Edge cannot see) is never out: it is
 //   'waiting' while the cell has asked for it and nothing here is ready (a
 //   queued order is not hidden by a count the Edge cannot read), else
@@ -262,7 +279,7 @@ export function coverage(view) {
             if (!row.waiting) return;
             state = known && left === 0 ? 'out' : 'waiting';
         } else {
-            const ready = row.role === 'produce' ? emptyReady(view, row.carrier) : readyAt(view, row.part);
+            const ready = row.role === 'produce' ? emptyReady(view, row.rides) : readyAt(view, row.part);
             if (!known) state = row.waiting && !ready ? 'waiting' : 'unknown';
             else if (ready) state = 'covered';
             else if (left === 0) state = 'out';
@@ -285,7 +302,8 @@ export function coverage(view) {
 // clearHighlight is the choice an unloader's CLEAR panel lights for the cart at
 // a window, {bin_type, layers?}: the window's assignment from Core
 // (tile.assignment, from the group line of the Edge's copy; absent from a Core
-// that sends none); else a waiting row's bin type; else like for like, the
+// that sends none); else for a waiting row, the cart's own type where its part
+// rides it (row.rides), else its part's first carrier; else like for like, the
 // cart's own type, and for a tote cart the height it stands at (heightOf).
 // Nothing when nothing grounds a choice, and nothing when Core says no group is
 // short of this cart (assignment.none_short): like for like would light a place
@@ -300,10 +318,13 @@ export function clearHighlight(tile, serves) {
     }
     const role = servedRole(tile);
     const waiting = (serves || []).find(function (row) {
-        return row.waiting && row.role === role && !!row.carrier;
+        return row.waiting && row.role === role && !!row.carriers && row.carriers.length > 0;
     });
-    if (waiting) return { bin_type: waiting.carrier };
     const bin = tile && tile.bin_state;
+    if (waiting) {
+        const own = bin && bin.occupied ? bin.bin_type_code || '' : '';
+        return { bin_type: own && (waiting.rides || []).indexOf(own) !== -1 ? own : waiting.carriers[0] };
+    }
     if (bin && bin.occupied && bin.bin_type_code) {
         const h = heightOf(bin);
         return h && h.extra === 0 ? { bin_type: bin.bin_type_code, layers: h.layers } : { bin_type: bin.bin_type_code };
@@ -396,54 +417,64 @@ export function isLit(choice, lit) {
     return a === b;
 }
 
-// ── a window's words on the node grid ────────────────────────────────────────
-
-// windowWords is what a loader window's slot says, from what stands in it:
-//
-//   an unloader window holding a full: the part (a next full on its way does
-//   not hide the one to clear);
-//   a loader home whose clear runs with its empty still on it: CLEARING (the
-//   tile adds the job, CLEAR_RUNNING, below; clearRunning);
-//   a live order: AWAITING and what it waits for (awaiting, by role);
-//   a bin with a part: the part; counted parts with no bin read: LOADED;
-//   an empty: EMPTY; nothing there: NO BIN;
-//   and no bin read at all (Core could not be asked): COULD NOT LOOK (a bug
-//   fixed: it read NO BIN, a fact nobody had established).
-export function windowWords(tile, awaiting, hasActiveOrder) {
-    const bin = tile.bin_state;
-    const binPayload = bin && bin.payload_code ? bin.payload_code : '';
-    const remaining = tile.runtime && tile.runtime.remaining_uop_cached != null ? tile.runtime.remaining_uop_cached : 0;
-    if (isUnloaderWindow(tile) && bin && bin.occupied && binPayload) return binPayload;
-    if (tileRole(tile) === 'produce' && clearRunning(tile)) return 'CLEARING';
-    if (hasActiveOrder) return 'AWAITING ' + awaiting;
-    if (binPayload) return binPayload;
-    if (remaining > 0) return 'LOADED';
-    if (bin && bin.occupied) return 'EMPTY';
-    if (!bin) return 'COULD NOT LOOK';
-    return 'NO BIN';
-}
-
 // ── what the screen knows: the stale sign ────────────────────────────────────
 
 // binsKnown reports whether the view's bins are known: false while the Edge
-// holds no copy of Core's node bins from a Core that serves them, or when the
-// read over HTTP failed (view.bins.known). A view with no bins key is an
-// older Edge's and reads as known, as before. While bins are not known an
-// absent bin_state means nothing: no act whose offer reads it is offered, and
-// a tile says "could not look".
+// holds no copy of Core's node bins, or when the read over HTTP failed
+// (view.bins.known). A view with no bins key is an older Edge's and reads as
+// known, as before. While bins are not known an absent bin_state means
+// nothing: no act whose offer reads it is offered, and a tile says "could
+// not look".
 export function binsKnown(view) {
     return !(view && view.bins && view.bins.known === false);
 }
 
+// binsWaiting reports whether the doors refuse on the bins until Core answers
+// (view.bins.waiting, the Edge's decision rule): the sign says so.
+export function binsWaiting(view) {
+    return !!(view && view.bins && view.bins.waiting);
+}
+
+// binsActable reports whether a door that decides on the bins copy may be
+// pressed: the bins known and the doors not waiting, the Edge's rule
+// (engine BinsActable). Otherwise the door answers engine BinsNotCurrent, so
+// it is drawn not pressable, saying CORE_NOT_ANSWERED, and lit again with the
+// next view once Core answers. A door that asks Core (CLEAR, PUSH, a request, and
+// a LOAD, a quality hold, a VERIFY GOOD or a SEND BACK of a bin the station has
+// seen) is not gated on it: Core decides.
+// PIN: TestJSUnits/operator-loader-station.test.js (section 25)
+export function binsActable(view) {
+    return binsKnown(view) && !binsWaiting(view);
+}
+
+// CORE_NOT_ANSWERED is what a door not pressable by binsActable says: the
+// sign's words, and the start of the refusal behind it. Not "waiting": nothing
+// was asked of Core that it could still act on.
+export const CORE_NOT_ANSWERED = 'Core has not answered';
+
+// RESTARTING is what the station says while its Edge is away (operator.js
+// linkChanged): a restart, or a network that dropped, which looks the same
+// from here.
+export const RESTARTING = 'Station restarting';
+
 // staleSign is the station's sign, in the top line of every station: its
-// words and the header dot. link is {answering, dataAt} (operator-state.js
-// getLink); clock(iso) prints a time.
+// words and the header dot. link is {answering, away, dataAt}
+// (operator-state.js getLink); clock(iso) prints a time.
 //
+//   "Station restarting · data from <time>"   the Edge away (RESTARTING), and
+//                                        nothing else: what Core has not said
+//                                        is old news from a page cut off
 //   "Not answering · data from <time>"   a failed view fetch, or the stream down
+//   "Core has not answered"              the doors refuse on the bins until it
+//                                        does (binsWaiting), with "· bins as of
+//                                        <time>" when the copy is not current,
+//                                        as one a restart read back is at once
 //   "Bins as of <time>"                  the held copy is not current
-//   "Bins not known yet"                 view.bins.known false
+//   "Bins not known yet"                 view.bins.known false: a station that
+//                                        has never had them from Core
 //   "Containment not known yet"          view.containment.known false
-//   "Catalog as of <time>"               the held payload catalog is not current
+//   "Catalog as of <time>"               the held payload catalog is not current,
+//                                        and, while waiting, the bins' time said
 //   "Catalog not known yet"              view.catalog.known false
 //   "Live"                               none of these
 //
@@ -452,13 +483,14 @@ export function binsKnown(view) {
 export function staleSign(view, link, clock) {
     const words = [];
     const answering = !link || link.answering !== false;
-    if (!answering) words.push('Not answering' + (link.dataAt ? ' · data from ' + clock(link.dataAt) : ''));
-    if (view) {
+    if (!answering) words.push((link.away ? RESTARTING : 'Not answering') + (link.dataAt ? ' · data from ' + clock(link.dataAt) : ''));
+    if (view && !(link && link.away)) {
         if (!binsKnown(view)) words.push('Bins not known yet');
+        else if (binsWaiting(view)) words.push(CORE_NOT_ANSWERED + (view.bins.as_of ? ' · bins as of ' + clock(view.bins.as_of) : ''));
         else if (view.bins && view.bins.as_of) words.push('Bins as of ' + clock(view.bins.as_of));
         if (view.containment && view.containment.known === false) words.push('Containment not known yet');
         if (view.catalog && view.catalog.known === false) words.push('Catalog not known yet');
-        else if (view.catalog && view.catalog.as_of) words.push('Catalog as of ' + clock(view.catalog.as_of));
+        else if (view.catalog && view.catalog.as_of && (!binsWaiting(view) || view.bins.as_of)) words.push('Catalog as of ' + clock(view.catalog.as_of));
     }
     let dot = 'online';
     if (!answering) dot = 'offline';
@@ -481,11 +513,12 @@ export function staleSign(view, link, clock) {
 //   unload            the CLEAR panel (confirmUnloadSwap; BIN OFF at stage 1)
 //   unload-held       a held partial's panel (confirmUnloadHeld; PARTIAL OFF ·
 //                     EMPTY ON at a stage 2)
+//   push              the push panel (confirmPush)
 //   push-empty        the empty-cart panel (confirmPushEmpty; Send on when bare,
 //                     EMPTY ON or PARTIAL ON when bare at a stage 2)
 //   clear-home        the home's clear (confirmClearLoaderHome)
 //   modal             the node modal
-//   request-empty, request-full, pull-from-market    the board bar's three
+//   request-empty, request-full    the board bar's two
 
 // isBoard reports whether a station's tiles draw as the board: every tile
 // carries tile.loader. A shared unloader's windows are a board too; a station
@@ -549,8 +582,8 @@ function clearMoves(tile) {
 }
 
 // CLEAR_RUNNING (the job a home's card says while its clear runs) and
-// clearRunning are declared beside cardModel, so the node grid's tile says the
-// same words from the same rule.
+// clearRunning are declared beside cardModel, so the home's panel says the same
+// words from the same rule.
 
 // clearRow is the home's clear while it runs: a live move that delivers TO the
 // home (Core's clear pushes its parent, home to home, and the partial's move,
@@ -582,9 +615,9 @@ function worstRow(cov, part, role) {
 // plain. rank orders the cards: out, waiting, the count the card prints
 // (fewest first), unknown, could not look, a part no cell runs.
 function loadReason(view, cov, part) {
-    if (!Array.isArray(view.serves)) return { tone: 'plain', reason: 'Cells could not look', rank: [4, 0] };
+    if (!Array.isArray(view.serves)) return { tone: 'plain', reason: 'Lines: could not look', rank: [4, 0] };
     const c = worstRow(cov, part, 'consume');
-    if (!c) return { tone: 'plain', reason: 'No cell runs this part', rank: [5, 0] };
+    if (!c) return { tone: 'plain', reason: 'No line runs this part', rank: [5, 0] };
     const cell = c.row.cell;
     if (c.state === 'out') return { tone: 'red', word: 'NOW', reason: cell + ' out', rank: [0, 0], fixes: cell + '|' + part };
     if (c.state === 'waiting') return { tone: 'amber', word: 'SOON', reason: cell + ' waiting', rank: [1, c.left === null ? Infinity : c.left] };
@@ -621,7 +654,7 @@ export const MAX_TILE_ROWS = 4;
 // board fixes it (fixes holds "cell|part"). Rows: out and exposed first, at
 // most four, then "+N". Cells: by the worst drawn row's count, covered rows
 // left out, unknown last; past six, the covered cells fold into "+N more
-// cells". failed when the served read failed.
+// lines". failed when the served read failed.
 export function cellsRow(view, fixes) {
     if (!Array.isArray(view.serves)) return { failed: true, tiles: [], more: 0 };
     fixes = fixes || {};
@@ -704,14 +737,14 @@ function emptiesHave(e, binType) {
 }
 
 // pressesRow is the unloader's status row: one tile per running produce row,
-// "N of M" or "full", its bin type the headline, its part; not ready ("no
-// empty ready") when the empties hold none of its type. Closest to full first,
-// a count the Edge cannot see last; past six tiles the ready ones fold. Then
-// the Empties tile, in words: a line per bin type a served press uses, each
-// once (a type the group holds that no served press uses gets none), "N ready"
-// or "none" ("N of M" where the group wants M), and under it, small, a line
-// per height the group wants of it ("TOTE-1 · 3 high  1 of 2"); the group's
-// open spots once (every row carries the group's count); its name.
+// "N of M" or "full", its bin types the headline ("KD-1 or TOTE-1"), its part;
+// not ready ("no empty ready") when the empties hold none of a type it rides
+// (row.rides). Closest to full first, a count the Edge cannot see last; past
+// six tiles the ready ones fold. Then the Empties tile, in words: a line per
+// type of the empties' rows a served press rides, each once, "N ready" or
+// "none" ("N of M" where the group wants M), and under it, small, a line per
+// height the group wants of it ("TOTE-1 · 3 high  1 of 2"); the group's open
+// spots once (every row carries the group's count); its name.
 export function pressesRow(view, tiles) {
     const e = emptiesOf(view, tiles);
     const rows = (view.serves || []).filter(function (r) { return r.role === 'produce' && !r.incoming; });
@@ -724,9 +757,9 @@ export function pressesRow(view, tiles) {
                 fmtCount(r.have_uop) + ' of ' + fmtCount(r.capacity_uop));
         } else if (known) words = 'full';
         return {
-            cell: r.cell, node: shortNode(r.node), bin: r.carrier, part: r.part,
+            cell: r.cell, node: shortNode(r.node), bin: (r.carriers || []).join(' or '), rides: r.rides || [], part: r.part,
             have: known ? r.have_uop : null, capacity: r.capacity_uop, words: words,
-            full: full, ready: !!e && emptiesHave(e, r.carrier) > 0, red: false,
+            full: full, ready: !!e && (r.rides || []).some(function (t) { return emptiesHave(e, t) > 0; }), red: false,
             room: known ? r.capacity_uop - r.have_uop : Infinity, i: i,
         };
     });
@@ -738,7 +771,9 @@ export function pressesRow(view, tiles) {
     let empties = null;
     if (e) {
         const types = [];
-        rows.forEach(function (r) { if (r.carrier && types.indexOf(r.carrier) === -1) types.push(r.carrier); });
+        rows.forEach(function (r) {
+            (r.rides || []).forEach(function (t) { if (typeRow(e, t) && types.indexOf(t) === -1) types.push(t); });
+        });
         let open = 0;
         e.rows.forEach(function (r) { open = Math.max(open, r.spots || 0); });
         empties = {
@@ -829,6 +864,24 @@ function partAct(tile, code) {
     return cardModel(tile, code).action;
 }
 
+// binSeen is the bin a tile draws, as a button that acts on it sends it: which
+// bin and which load of it, both 0 where the tile draws none. An act takes it
+// when it is drawn, so a panel or a form still open when the tile redraws sends
+// the bin it was opened on, and Core refuses that one if it has gone or changed.
+// PIN: TestJSUnits/operator-loader-station.test.js (section 28)
+export function binSeen(tile) {
+    const bin = tile.bin_state || {};
+    return bin.occupied ? { bin_id: bin.bin_id || 0, epoch: bin.epoch || 0 } : { bin_id: 0, epoch: 0 };
+}
+
+// loaderSeen is what a request at a loader names: each loader's tile of tiles as
+// the station sent it (seen, domain.TileSeen), so that Core refuses one made
+// before the person saw what is coming.
+// PIN: TestJSUnits/operator-loader-station.test.js (section 28)
+export function loaderSeen(tiles) {
+    return (tiles || []).map(function (t) { return t.seen; }).filter(Boolean);
+}
+
 function unloadAct(tile, lit) {
     const bin = tile.bin_state || {};
     // A held partial in its partial home is not cleared on the plain CLEAR:
@@ -836,34 +889,81 @@ function unloadAct(tile, lit) {
     // ON with COUNT beside it at a stage 2 (takesBare), else UNLOAD and COUNT;
     // both post the clear with unload, Core's held_uop riding along.
     if (bin.held_since) {
-        return { kind: 'unload-held', node: tile.node.id, heldFor: bin.held_for || '', count: bin.held_uop || 0,
+        return { kind: 'unload-held', node: tile.node.id, saw: binSeen(tile), heldFor: bin.held_for || '', count: bin.held_uop || 0,
             stageTwo: takesBare(tile), pack: bin.uop_capacity || 0, part: bin.payload_code || '' };
     }
     return {
-        kind: 'unload', node: tile.node.id, carriers: carriersOf(tile),
+        kind: 'unload', node: tile.node.id, saw: binSeen(tile), carriers: carriersOf(tile),
         discarding: (tile.runtime && tile.runtime.remaining_uop_cached) || 0,
         leavesBare: !!loaderOf(tile).leaves_bare, lit: lit, cart: bin.bin_type_code,
     };
 }
 
-// windowAct is what a tap on a cart at an unloader window opened before:
-// where every window was a shared unloader's (the old node grid), a full the
-// CLEAR and an empty the empty-cart panel; on a payload or home board the
-// card's act (cardModel), the CLEAR for either.
-function windowAct(tile, kind, lit) {
+// pushEmptyAct is the empty-cart panel for the cart on a window. A bare cart at
+// a stage-2 window (takesBare) carries its card (stageTwo, stageTwoOn); anywhere
+// else stageTwo is null.
+function pushEmptyAct(tile, lit) {
     const bin = tile.bin_state || {};
-    if (kind === 'grid') {
-        // THE BIN HOLD: a holding cart's tap is the push panel - the
-        // release rides the same tap-panel flow as the load did.
-        if (bin.payload_code && bin.locked_at) {
-            return { kind: 'push', node: tile.node.id, bin: bin.bin_id, payload: bin.payload_code, cart: bin.bin_type_code };
-        }
-        if (bin.payload_code) return unloadAct(tile, lit);
-        // A bare cart at a stage-2 window (takesBare) carries its card
-        // (stageTwo, stageTwoOn); anywhere else stageTwo is null.
-        return { kind: 'push-empty', node: tile.node.id, carriers: carriersOf(tile), bare: !!bin.bare, lit: lit,
-            cart: bin.bin_type_code, stageTwo: bin.bare && takesBare(tile) ? stageTwoOn(tile) : null };
-    }
+    return { kind: 'push-empty', node: tile.node.id, saw: binSeen(tile), carriers: carriersOf(tile), bare: !!bin.bare, lit: lit,
+        cart: bin.bin_type_code, stageTwo: bin.bare && takesBare(tile) ? stageTwoOn(tile) : null };
+}
+
+// pushOf is PUSH at a loader's window: the act for a bin its hold keeps until a
+// person sends it (bin.locked_at), or one that owes a trip out and has none
+// (loader.trip_owed, the server's reading), else null. A held partial waits for
+// its line. The board's cards and the node modal's button both read it.
+// PIN: TestJSUnits/operator-push.test.js
+export function pushOf(tile, lit) {
+    const bin = tile.bin_state || {};
+    const loader = loaderOf(tile) || {};
+    const owed = !!loader.trip_owed && !bin.held_since;
+    if (!bin.payload_code) return owed ? pushEmptyAct(tile, lit) : null;
+    if (!bin.locked_at && !owed) return null;
+    return { kind: 'push', node: tile.node.id, saw: binSeen(tile), payload: bin.payload_code, cart: bin.bin_type_code };
+}
+
+// NO_TRIP is what a card says of a bin that owes a trip out and has none.
+const NO_TRIP = 'Nothing is taking this bin away · PUSH sends it';
+
+// tripsOut is the live moves taking the bin off a window: not a delivered one,
+// which waits only for its confirm.
+function tripsOut(tile) {
+    const home = (tile.node && tile.node.core_node_name) || '';
+    return liveOrders(tile).filter(function (o) {
+        return o.order_type === 'move' && o.status !== 'delivered' && shortNode(o.source_node) === shortNode(home);
+    });
+}
+
+// outboundOf is where a window's loader sends its bins on: its outbound, '' for
+// none and for the window itself. A home's bins stay.
+export function outboundOf(tile) {
+    const to = shortNode((loaderOf(tile) || {}).outbound_dest);
+    return to !== shortNode(tile.node && tile.node.core_node_name) ? to : '';
+}
+
+function robotOn(orders) {
+    return orders.some(function (o) { return ROBOT_ON_IT.indexOf(o.status) !== -1; });
+}
+
+// tripCause is why trips wait, in Core's words (queue_reason): '' once a robot
+// is on one, or where Core has not said.
+function tripCause(trips) {
+    const waits = !robotOn(trips) && trips.find(function (o) { return !!o.queue_reason; });
+    return waits ? waits.queue_reason : '';
+}
+
+// windowAct is what a tap on an unloader window opens: PUSH where that is what
+// the bin waits for (pushOf); else, where every window is a shared unloader's
+// (the node grid too), a full the CLEAR and an empty the empty-cart panel, and
+// on a payload or home board the card's act (cardModel), the CLEAR for either.
+// On the node grid, which has no part cards, an open window opens its panel,
+// where REQUEST FULL is; a stage-2 window requests nothing, so nothing (null).
+export function windowAct(tile, kind, lit) {
+    const bin = tile.bin_state || {};
+    if (kind === 'grid' && !bin.occupied) return takesBare(tile) ? null : { kind: 'modal', node: tile.node.id };
+    const push = pushOf(tile, lit);
+    if (push) return push;
+    if (kind === 'grid') return bin.payload_code ? unloadAct(tile, lit) : pushEmptyAct(tile, lit);
     const codes = bin.payload_code ? [bin.payload_code] : partCodes(tile);
     if (codes.some(function (c) { return partAct(tile, c) === 'unload'; })) return unloadAct(tile, lit);
     return { kind: 'modal', node: tile.node.id };
@@ -902,6 +1002,34 @@ function alarmOf(tile) {
     return '';
 }
 
+// pressWaits is whether the last press at a tile's node waits for Core: there is
+// nothing to do there until Core answers.
+export function pressWaits(tile) {
+    return !!tile.press && !tile.press.refused;
+}
+
+// sayPress puts the last press at a card's node on it, the server's sentence.
+// One that waits for Core takes the reason's place, as on a tile
+// (operator-tile.js withPress), and the state that asks for a tap goes with it:
+// there is nothing to do here until Core answers.
+// A red card keeps its reason, and so does one about a part (of), with the
+// press in its note. So is Core's refusal, in amber: the move is the person's.
+function sayPress(card, press, of) {
+    if (!press.refused && card.tone !== 'red' && !of) {
+        Object.assign(card, { tone: 'plain', word: card.window && card.tone === 'plain' ? card.word : '', reason: press.text, change: false, flash: false });
+        return;
+    }
+    card.note = press.text + (card.note ? ' · ' + card.note : '');
+    card.warn = !!press.refused;
+}
+
+// sayRequest puts the last request made at a card's window in its note: the bin
+// there can still be loaded or sent, so the card's own state stands.
+function sayRequest(card, request) {
+    card.note = request.text + (card.note ? ' · ' + card.note : '');
+    card.warn = card.warn || !!request.refused;
+}
+
 function headlineOf(tile) {
     const bin = tile.bin_state || {};
     if (tileRole(tile) === 'consume') return bin.bin_type_code || partCodes(tile)[0] || '';
@@ -916,10 +1044,10 @@ function headlineOf(tile) {
 // or a stocked bin covers it. The
 // reason is the cell and when it was said, short enough for a 1024 px card:
 // "CELL out", "CELL waiting", "CELL 212 left", "CELL running" (a count the
-// Edge cannot read); plain "CELL bin ready" (covered) or "No cell runs it".
+// Edge cannot read); plain "CELL bin ready" (covered) or "No line runs it".
 function refusalReason(view, c, when) {
     const at = when ? ' · ' + when : '';
-    if (!c || c.state === 'covered') return { tone: 'plain', reason: (c ? c.row.cell + ' bin ready' : 'No cell runs it') + at };
+    if (!c || c.state === 'covered') return { tone: 'plain', reason: (c ? c.row.cell + ' bin ready' : 'No line runs it') + at };
     const cell = c.row.cell;
     let words = cell + ' running';
     if (c.state === 'out') words = cell + ' out';
@@ -954,8 +1082,9 @@ export function replacePartialPart(tile) {
 // home and part, or per shared window listing the parts called for, the first
 // by coverage lit), No parts available (a standing refusal, red while a cell
 // runs the part; its tap opens the load modal, where Undo and LOAD are), Clear
-// partials (tile.buffer_partial) and Check bin (a bin with a part and a count
-// of 0 or below).
+// partials (tile.buffer_partial), Not sent yet (a loaded bin that waits for
+// PUSH, pushOf, or whose trip out waits and Core says why) and Check bin (a bin
+// with a part and a count of 0 or below).
 function loaderCards(t, ctx) {
     const view = ctx.view;
     const spot = spotWords(t);
@@ -970,7 +1099,7 @@ function loaderCards(t, ctx) {
             const r = refusalReason(view, worstRow(ctx.cov, code, 'consume'), ctx.when(refusals[code].refused_at));
             ctx.refused.push(ctx.card(t, 'refused:' + code, [r.tone === 'red' ? 0 : 1], {
                 tone: r.tone, spotWords: spot.words, spotCode: spot.code, headline: code, reason: r.reason,
-                act: held ? { kind: 'modal', node: t.node.id } : { kind: 'load', node: t.node.id, codes: [code] },
+                act: held ? { kind: 'modal', node: t.node.id } : { kind: 'load', node: t.node.id, saw: binSeen(t), codes: [code] },
             }));
             return;
         }
@@ -990,7 +1119,7 @@ function loaderCards(t, ctx) {
         const card = ctx.card(t, 'load', first.rank, {
             tone: first.tone, word: first.word || '', reason: first.reason,
             spotWords: spot.words, spotCode: spot.code, headline: lit[0].code,
-            act: { kind: 'load', node: t.node.id, codes: lit.map(function (x) { return x.code; }) },
+            act: { kind: 'load', node: t.node.id, saw: binSeen(t), codes: lit.map(function (x) { return x.code; }) },
         });
         if (lit.length > 1) card.also = lit.slice(1).map(function (x) { return x.code; });
         if (first.fixes) card.fixes = first.fixes;
@@ -998,6 +1127,17 @@ function loaderCards(t, ctx) {
     }
     const bin = t.bin_state || {};
     if (!ctx.known) return;
+    const push = bin.payload_code ? pushOf(t, null) : null;
+    const trips = outboundOf(t) && bin.payload_code ? tripsOut(t) : [];
+    const cause = tripCause(trips);
+    if (push || cause) {
+        const holding = !!bin.locked_at;
+        ctx.other('Not sent yet', ctx.card(t, 'send', [0], {
+            tone: push && !holding ? 'amber' : 'plain', spotWords: spot.words, headline: bin.payload_code,
+            reason: push ? (holding ? 'Held here · PUSH sends it' : NO_TRIP) : cause,
+            act: push || { kind: 'modal', node: t.node.id },
+        }));
+    }
     const bring = bringHomeOf(t);
     if (bring) {
         // What is on the home, Core's row flag: a full bin or a partial.
@@ -1005,7 +1145,7 @@ function loaderCards(t, ctx) {
         ctx.partials.push(ctx.card(t, 'partial', [0], {
             spotWords: held, headline: bin.payload_code,
             reason: 'Take the ' + held + ' bin off · partial on ' + bring.spot + ' comes here', partialSpot: bring.spot,
-            act: { kind: 'clear-home', node: t.node.id, home: bring.home, spot: bring.spot, partial: bring.partial },
+            act: { kind: 'clear-home', node: t.node.id, saw: binSeen(t), home: bring.home, spot: bring.spot, partial: bring.partial },
         }));
     } else if (loadable.length === 0 && bin.occupied && bin.payload_code && !bin.stocked) {
         ctx.other('Check bin', ctx.card(t, 'check', [0], {
@@ -1058,18 +1198,25 @@ function windowCards(consumers, ctx) {
         const at = heightOf(bin);
         const atLayers = at && at.extra === 0 ? at.layers : null;
         const changes = !!back && !!own && (back !== own || (typeof lit.layers === 'number' && lit.layers !== atLayers));
-        // A cart cleared and on its way out: its move off this window is live
-        // (the stage-1 cart to stage 2, an emptied cart's U2). It stands here
-        // until a robot lifts it, and says so rather than read as if nobody
-        // had dealt with it.
-        const home = (t.node && t.node.core_node_name) || '';
-        const outbound = !full ? liveOrders(t).filter(function (o) {
-            return o.order_type === 'move' && shortNode(o.source_node) === shortNode(home);
-        }) : [];
+        // A cart on its way out: its move off this window is live (the stage-1
+        // cart to stage 2, an emptied cart's U2, a stage 2's partial). It
+        // stands here until a robot lifts it, and says so rather than read as
+        // if nobody had dealt with it.
+        const outbound = !full || takesBare(t) ? tripsOut(t) : [];
         const leaving = outbound.length > 0;
         // ON ITS WAY MEANS A ROBOT HAS IT. A parked push is a live move with no robot, and
         // telling the window it is coming sends a person away from a cart that is staying.
-        const robot = outbound.some(function (o) { return ROBOT_ON_IT.indexOf(o.status) !== -1; });
+        const robot = robotOn(outbound);
+        // THE BIN HOLD: a hold-enabled loader's loaded cart holds until the
+        // operator pushes it (or the dwell expires). The headline says holding
+        // with the countdown, and asks for the PUSH unless a press there waits
+        // for Core; the act is the push panel. The deadline is bin.locked_at (RFC 3339) + the
+        // loader's dwell minutes; past it the tile is the normal loaded view.
+        const dwellMs = (loader.dwell_minutes || 5) * 60000;
+        const deadline = Date.parse(bin.locked_at) + dwellMs;
+        const holding = full && !!bin.locked_at && deadline > Date.now();
+        // The bin owes a trip out and has none: PUSH is what it waits for.
+        const owed = !!loader.trip_owed && !bin.held_since && !holding;
         const noneShort = !!(t.assignment && t.assignment.none_short);
         // The group the choice is for, when Core names one (a source a whole kanban
         // repays): words only, the push still names the unloader's one outbound.
@@ -1078,8 +1225,10 @@ function windowCards(consumers, ctx) {
         if (full && bin.held_since) {
             const since = ctx.when(bin.held_since);
             note = 'Partial · held for ' + (bin.held_for || 'its line') + (since ? ' · since ' + since : '');
-        // A cart cleared and leaving says so in its state; it is owed nothing.
-        } else if (leaving && !noneShort) note = '';
+        } else if (holding) note = '';
+        else if (owed) note = NO_TRIP;
+        // A cart leaving says so in its state, and why it waits where it does.
+        else if (leaving && !noneShort) note = tripCause(outbound);
         // A bare cart is not finished, so it does not wait for the line (a bug
         // fixed: it said so); at a stage-2 window its tap says what to put on
         // (EMPTY ON or PARTIAL ON) and the card names nothing to send back.
@@ -1092,19 +1241,11 @@ function windowCards(consumers, ctx) {
         // pulsing until it is (flash), so shipping sees a bin arrive and at
         // which spot. A held partial is no full to unload and
         // stays plain: its card's act is the held panel (unloadAct).
-        // THE BIN HOLD: a hold-enabled loader's loaded cart holds until the
-        // operator pushes it (or the dwell expires) - the tile says holding,
-        // carries the countdown, and its act is the push panel. The deadline is
-        // the lock's timestamp (bin.locked_at, RFC 3339) against the loader's dwell:
-        // the deadline is locked_at + dwell minutes. Once it passes the hold is over - the bin is sourceable
-        // again and the tile drops back to the normal loaded view.
-        const dwellMs = (loader.dwell_minutes || 5) * 60000;
-        const deadline = Date.parse(bin.locked_at) + dwellMs;
-        const holding = full && !!bin.locked_at && deadline > Date.now();
-        const arrived = full && !bin.held_since && !holding;
+        const arrived = full && !bin.held_since && !holding && !leaving && !owed;
         let state = arrived ? 'ARRIVED' : '';
         if (holding) state = 'HOLDING';
-        if (leaving && !noneShort) state = robot ? 'CLEARED · ROBOT COMING' : 'CLEARED · WAITING TO MOVE';
+        if (leaving && !noneShort && !holding) state = (full ? 'LOADED' : 'CLEARED') + (robot ? ' · ROBOT COMING' : ' · WAITING TO MOVE');
+        if (owed) state = 'NOT SENT';
         const count = typeof bin.display_uop === 'number' ? bin.display_uop
             : (bin.held_since && typeof bin.held_uop === 'number' ? bin.held_uop : null);
         let headline = 'no bin';
@@ -1123,17 +1264,13 @@ function windowCards(consumers, ctx) {
             headline = (own || bin.bin_label || 'Unknown bin') + ' · empty' + (height ? ' · ' + height : '');
         }
         if (holding) {
-            if (!isNaN(deadline)) {
-                const secs = Math.max(0, Math.round((deadline - Date.now()) / 1000));
-                const label = secs >= 120 ? Math.ceil(secs / 60) + ' min' : secs + ' sec';
-                headline += ' — holding, push to release (' + label + ')';
-            } else {
-                headline += ' — holding, push to release';
-            }
+            const secs = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+            const label = secs >= 120 ? Math.ceil(secs / 60) + ' min' : secs + ' sec';
+            headline += (pressWaits(t) ? ' — holding (' : ' — holding, push to release (') + label + ')';
         }
         ctx.windows.push(ctx.card(t, 'cart', [arrived ? 1 : 2], {
             window: true, headline: headline,
-            tone: arrived ? 'green' : 'plain', word: state, flash: arrived,
+            tone: arrived ? 'green' : (owed ? 'amber' : 'plain'), word: state, flash: arrived,
             reason: note, change: changes && note.indexOf('Change to ') === 0,
             back: back, own: own, full: full,
             act: windowAct(t, ctx.kind, lit),
@@ -1142,24 +1279,24 @@ function windowCards(consumers, ctx) {
 }
 
 // lightStoppedPresses gives each stopped press one red: a full press with no
-// empty of its bin ready lights the first cart, carts holding an empty first
-// and then fulls, each in the plant's order, whose send-back bin is the one
-// it needs ("NOW · Change to <bin>" or "NOW · Send back <bin>"). The press's
-// tile is red with it; every other cart keeps its own colour (an arrived full
-// stays green, a red one keeps pulsing).
+// empty ready of a type it rides lights the first cart, carts holding an empty
+// first and then fulls, each in the plant's order, whose send-back bin is one
+// it rides (press.rides): "NOW · Change to <bin>" or "NOW · Send back <bin>".
+// The press's tile is red with it; every other cart keeps its own colour (an
+// arrived full stays green, a red one keeps pulsing).
 function lightStoppedPresses(presses, windows) {
     const walk = windows.slice().sort(function (a, b) {
         if (a.full !== b.full) return a.full ? 1 : -1;
         return a.order - b.order;
     });
     presses.forEach(function (p) {
-        if (!p.full || p.ready || !p.bin) return;
-        const cart = walk.find(function (c) { return c.tone !== 'red' && c.back === p.bin; });
+        if (!p.full || p.ready) return;
+        const cart = walk.find(function (c) { return c.tone !== 'red' && !!c.back && p.rides.indexOf(c.back) !== -1; });
         if (!cart) return;
         cart.tone = 'red';
         cart.word = 'NOW';
-        cart.change = !!cart.own && cart.own !== p.bin;
-        cart.reason = (cart.change ? 'Change to ' : 'Send back ') + p.bin;
+        cart.change = !!cart.own && cart.own !== cart.back;
+        cart.reason = (cart.change ? 'Change to ' : 'Send back ') + cart.back;
         cart.rank = [0];
         p.red = true;
     });
@@ -1174,7 +1311,7 @@ function lightStoppedPresses(presses, windows) {
 //                  or amber
 //   tileCount      Show all's N
 //   sign           the station's stale sign (staleSign), from ui
-//   bar            the board bar (boardBar), or null
+//   bar            the board bar (boardBar: {buttons, says}), or null
 //   cells          the loader's status row (cellsRow), or null
 //   presses        the unloader's status row and its Empties tile, or null
 //   zones          [{key, title, count, tone, word, reason, cards, empty,
@@ -1231,22 +1368,31 @@ export function boardModel(view, ui) {
         presses = { tiles: fold.tiles, more: fold.more, empties: pr.empties };
     }
 
-    // Alarms: the sentence is its card's note; a tile with no card of its own
-    // gets one in the board's first zone, which opens the node modal.
+    // Alarms and the last press: said on the tile's cards; a tile with no card of
+    // its own gets one in the board's first zone, which opens the node modal.
     const cards = ctx.load.concat(ctx.refused, ctx.partials, ctx.windows);
     otherOrder.forEach(function (l) { cards.push.apply(cards, otherCards[l]); });
+    const bar = boardBar(tiles, ctx.kind, view);
     tiles.forEach(function (t, i) {
         const alarm = alarmOf(t);
-        if (!alarm) return;
+        const request = bar && i === 0 ? null : t.request_press; // the bar says its own
+        if (!alarm && !t.press && !request) return;
         const mine = cards.filter(function (c) { return c.tile === i; });
-        if (mine.length > 0) { mine.forEach(function (c) { c.note = alarm; }); return; }
-        const spot = spotWords(t);
-        const card = ctx.card(t, 'alarm', [9], {
-            spotWords: spot.words, spotCode: spot.code, headline: headlineOf(t), note: alarm,
-            act: { kind: 'modal', node: t.node.id },
+        if (mine.length === 0) {
+            const spot = spotWords(t);
+            const card = ctx.card(t, 'alarm', [9], {
+                spotWords: spot.words, spotCode: spot.code, headline: headlineOf(t),
+                act: { kind: 'modal', node: t.node.id },
+            });
+            (producers.length > 0 ? ctx.load : ctx.windows).push(card);
+            cards.push(card);
+            mine.push(card);
+        }
+        mine.forEach(function (c) {
+            if (alarm) c.note = alarm;
+            if (t.press) sayPress(c, t.press, ctx.refused.indexOf(c) !== -1);
+            if (request) sayRequest(c, request);
         });
-        (producers.length > 0 ? ctx.load : ctx.windows).push(card);
-        cards.push(card);
     });
 
     // The buffer.
@@ -1304,7 +1450,7 @@ export function boardModel(view, ui) {
             if (c.row.role === 'consume' && c.state === 'out' && out.indexOf(c.row.cell) === -1) out.push(c.row.cell);
         });
         out.reverse().forEach(function (cell) { words.unshift(cell + ' out'); });
-        if (cells.failed) words.push('Cells: could not look');
+        if (cells.failed) words.push('Lines: could not look');
     }
 
     const counts = [];
@@ -1324,11 +1470,12 @@ export function boardModel(view, ui) {
     }
 
     // Show all has no Bring partials home section to colour its cards, so each
-    // carries the section's tone itself.
+    // carries the section's tone itself, but for a home whose press waits for
+    // Core: there is nothing to do there (sayPress).
     const bufferTone = partials ? partials.tone : 'plain';
     const byTile = tiles.map(function () { return []; });
     cards.forEach(function (c) {
-        byTile[c.tile].push(c.partialSpot ? Object.assign({}, c, { tone: bufferTone }) : c);
+        byTile[c.tile].push(c.partialSpot && !pressWaits(tiles[c.tile]) ? Object.assign({}, c, { tone: bufferTone }) : c);
     });
     const all = [];
     tiles.forEach(function (t, i) {
@@ -1355,7 +1502,7 @@ export function boardModel(view, ui) {
         words: counts.concat(words),
         tileCount: tiles.length,
         banner: stageTwoBanner(view, tiles),
-        bar: boardBar(tiles, ctx.kind, view),
+        bar: bar,
         sign: ui.sign || null,
         cells: cells,
         presses: presses,
@@ -1364,14 +1511,25 @@ export function boardModel(view, ui) {
     };
 }
 
+// comingTo reports whether an order brings a bin to a window, whichever of the
+// loader's tiles holds it: a request's order is on the tile that asked, and Core
+// sends its bin to a free window.
+function comingTo(tile, windows) {
+    const here = shortNode(tile.node.core_node_name);
+    return windows.some(function (w) {
+        return liveOrders(w).some(function (o) { return shortNode(o.delivery_node) === here; });
+    });
+}
+
 // boardBar is the board's bar on a board of shared windows: REQUEST EMPTY on a
 // loader, REQUEST FULL with the first part the board lists on an unloader,
 // offered while a window of the loader's role holds no bin and nothing is
 // coming to it, posting for the first window (the server stages at the free
-// one); PULL FROM MARKET on a loader with an outbound destination. Its request
-// is not offered while the bins are not known (whether a window holds a bin is
-// what it asks), nor at a stage-2 window (takesBare), which nothing is asked
-// into. PIN: TestJSUnits/operator-board-model.test.js
+// one). The request is not offered while the bins are not known (whether a
+// window holds a bin is what it asks), nor at a stage-2 window (takesBare),
+// which nothing is asked into. says is the last request made from the bar, or
+// null: that it waits for Core, or Core's refusal.
+// PIN: TestJSUnits/operator-board-model.test.js
 function boardBar(tiles, kind, view) {
     if (kind !== 'payload') return null;
     const entry = tiles[0];
@@ -1381,21 +1539,18 @@ function boardBar(tiles, kind, view) {
     const windows = tiles.filter(function (t) { return tileRole(t) === role; });
     const holdsBin = function (t) { return !!(t.bin_state && t.bin_state.occupied); };
     const known = binsKnown(view);
-    const canRequest = known && windows.some(function (t) { return !holdsBin(t) && liveOrders(t).length === 0; });
+    const canRequest = known && windows.some(function (t) { return !holdsBin(t) && !comingTo(t, windows); });
     const payload = isProduce ? '' : (cardParts(entry, view.serves)[0] || '');
     if (!isProduce && !payload) return null;
     const label = isProduce ? 'Request empty' : 'Request full';
     let why = windows.every(holdsBin) ? 'bin at node' : 'bin already inbound';
     if (!known) why = 'could not look';
-    const buttons = [{
+    return { says: entry.request_press || null, buttons: [{
         key: 'request', enabled: canRequest,
         label: canRequest ? label : label + ' — ' + why,
-        act: isProduce ? { kind: 'request-empty', node: entry.node.id } : { kind: 'request-full', node: entry.node.id, payload: payload },
-    }];
-    if (isProduce && loaderOf(entry).outbound_dest) {
-        buttons.push({ key: 'market', enabled: true, label: 'Pull from market', act: { kind: 'pull-from-market', node: entry.node.id } });
-    }
-    return { buttons: buttons };
+        act: Object.assign(isProduce ? { kind: 'request-empty', node: entry.node.id } : { kind: 'request-full', node: entry.node.id, payload: payload },
+            { saw: loaderSeen(tiles) }),
+    }] };
 }
 
 // ═════════════════════════════════════════════════════════════════════════════

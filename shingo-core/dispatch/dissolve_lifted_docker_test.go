@@ -135,8 +135,8 @@ type secondPassEmitter struct {
 	onCancel func(orderID int64)
 }
 
-func (e *secondPassEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, recovers *int64) {
-	e.mockEmitter.EmitOrderCancelled(orderID, edgeUUID, stationID, reason, previousStatus, recovers)
+func (e *secondPassEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, code protocol.TermCode, byPerson bool, recovers *int64) {
+	e.mockEmitter.EmitOrderCancelled(orderID, edgeUUID, stationID, reason, previousStatus, code, byPerson, recovers)
 	if f := e.onCancel; f != nil {
 		e.onCancel = nil
 		f(orderID)

@@ -51,14 +51,14 @@ func TestKanbanKeeper_DoesNotSourceFromItsOwnGroup(t *testing.T) {
 	mntOutsideEmpty(t, db, bt, "SELFSRC-FAR2")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 
 	// Two carriers leave. The keeper is now short two, and the two still
 	// standing there are of exactly the type it wants — the bait.
 	_, err = db.Exec(`DELETE FROM bins WHERE label IN ('SELF-BIN-1','SELF-BIN-2')`)
 	testutil.MustNoErr(t, err, "two carriers leave")
 
-	m.Tick()
+	m.Tick(t.Context())
 	st := evidence(t, m, "short two, two resident", "SELFSRC", "SELF-STD")
 	if st.Created != 2 {
 		t.Fatalf("setup: created=%d, want 2", st.Created)
@@ -85,7 +85,7 @@ func TestKanbanKeeper_DoesNotSourceFromItsOwnGroup(t *testing.T) {
 	// AND THE COUNT HELD. The whole consequence of the defect was `resident`
 	// collapsing as the group's own carriers got claimed, so the count is the
 	// assertion that matters most.
-	m.Tick()
+	m.Tick(t.Context())
 	st = evidence(t, m, "count held", "SELFSRC", "SELF-STD")
 	if st.Resident != 2 {
 		t.Errorf("resident=%d, want 2. The group's own carriers were claimed by its own "+

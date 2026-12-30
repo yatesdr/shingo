@@ -7,30 +7,46 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/orders"
 )
 
 // REQUEST EMPTY BIN ON A SWAP-MODE LINE GOES THROUGH THE PRODUCE REQUEST'S PATH.
 //
-// It reads the line first and plans what the line needs, exactly as the produce
-// request does; only the guards about the parts are left out. These pin what
-// that brings to this button, each of which it went without while it built the
-// swap blind. The request census pins the orders and Core calls per mode.
+// It asks the line what the produce request asks and sends the same swap; only
+// the guards about the parts are left out. The request census pins the orders
+// and Core calls per mode.
 
-// A position still being worked reads empty mid-swap: the button is refused and
-// nothing is created, as both requests are.
-func TestRequestEmptyBin_PositionStillWorkedRefuses(t *testing.T) {
+// liveLineRows is the line's live rows, by type.
+func liveLineRows(t *testing.T, eng *Engine, nodeID int64) (complex, plain []domain.Order) {
+	t.Helper()
+	rows, err := eng.db.ListActiveOrdersByProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "rows")
+	for _, o := range rows {
+		if o.OrderType == orders.TypeComplex {
+			complex = append(complex, o)
+		} else {
+			plain = append(plain, o)
+		}
+	}
+	return complex, plain
+}
+
+// A bin still to be set down on the line refuses the button as it refuses both
+// requests, and nothing is created.
+func TestRequestEmptyBin_ABinOnItsWayRefuses(t *testing.T) {
 	t.Parallel()
 	eng, _, nodeID, _ := seedCell(t, protocol.ClaimRoleProduce, protocol.SwapModeSingleRobot, false,
 		map[string]protocol.NodeBinInfo{ksLine: {}})
-	// A live order of the line that sits in no runtime slot and ends away from
-	// it, as a single-robot swap leg does: only the line's own rows see it.
-	_, err := eng.orderMgr.CreateMoveOrder(&nodeID, 1, ksMarket, ksDest, false, orders.Attached("prior"))
+	// A live order of the line that sits in no runtime slot: only the line's own
+	// rows see it.
+	prior, err := eng.orderMgr.CreateMoveOrder(&nodeID, 1, ksMarket, ksLine, false, orders.Attached("prior"))
 	testutil.MustNoErr(t, err, "prior order")
+	testutil.MustNoErr(t, eng.db.UpdateOrderStatus(prior.ID, string(protocol.StatusQueued)), "Core has taken it")
 
-	_, err = eng.RequestEmptyBin(nodeID, ksPart)
-	if err == nil || !strings.Contains(err.Error(), "still working this position") {
-		t.Fatalf("empty-bin request = %v, want the still-working refusal", err)
+	_, err = eng.RequestEmptyBin(nodeID, ksPart, nil)
+	if err == nil || !strings.Contains(err.Error(), "already bringing a bin") {
+		t.Fatalf("empty-bin request = %v, want the refusal that a bin is on its way", err)
 	}
 	legs, plain := liveLineRows(t, eng, nodeID)
 	if len(legs) != 0 || len(plain) != 1 {
@@ -39,39 +55,22 @@ func TestRequestEmptyBin_PositionStillWorkedRefuses(t *testing.T) {
 }
 
 // A keep-staged line's swap lifts the spare from the spot, and the request
-// orders nothing for the spot, as the produce request does: the keeper refills
+// orders nothing for the spot, as the produce request does: Core is asked to keep
 // it once the spare is lifted.
 func TestRequestEmptyBin_KeepStagedSpotIsRefilled(t *testing.T) {
 	t.Parallel()
-	eng, db, nodeID, _ := seedCell(t, protocol.ClaimRoleProduce, protocol.SwapModeSingleRobot, true,
+	eng, _, nodeID, _ := seedCell(t, protocol.ClaimRoleProduce, protocol.SwapModeSingleRobot, true,
 		map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksSpot: {Occupied: true}})
 
-	_, err := eng.RequestEmptyBin(nodeID, ksPart)
+	_, err := eng.RequestEmptyBin(nodeID, ksPart, nil)
 	testutil.MustNoErr(t, err, "empty-bin request")
 
-	legs, _ := liveLineRows(t, eng, nodeID)
+	legs, plain := liveLineRows(t, eng, nodeID)
 	if len(legs) != 1 {
 		t.Fatalf("swap legs = %d, want the one single-robot leg", len(legs))
 	}
-	if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 0 {
-		t.Errorf("spot refills=%d returns=%d, want none from the request", got.refills, got.returns)
-	}
-}
-
-// A bin a cancelled changeover left on single-robot outbound staging is moved on
-// before the swap is built, as at the produce request.
-func TestRequestEmptyBin_MovesABinLeftOnOutboundStaging(t *testing.T) {
-	t.Parallel()
-	eng, _, nodeID, _ := seedCell(t, protocol.ClaimRoleProduce, protocol.SwapModeSingleRobot, false, nil)
-	srv, _ := countingNodeBinsStub(t, eng, map[string]protocol.NodeBinInfo{
-		ksLine: {Occupied: true, PayloadCode: ksPart}, ksOut: {Occupied: true, PayloadCode: "PART-PARKED"}})
-	bridgeCore(t, eng, srv.URL)
-
-	_, err := eng.RequestEmptyBin(nodeID, ksPart)
-	testutil.MustNoErr(t, err, "empty-bin request")
-
-	if moves := movesOff(t, eng, nodeID, ksOut); len(moves) != 1 || moves[0].DeliveryNode != ksDest {
-		t.Fatalf("moves off outbound staging = %+v, want one to %s", moves, ksDest)
+	if len(plain) != 0 {
+		t.Errorf("the request made plain orders %v for the spot, want none", plain)
 	}
 }
 
@@ -84,10 +83,10 @@ func TestRequestEmptyBin_BlockedForOutgoingStyleDuringChangeover(t *testing.T) {
 	otherStyleID, err := db.CreateStyle("CO-TARGET", "target", processID)
 	testutil.MustNoErr(t, err, "create target style")
 	fromStyle := styleID
-	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(processID, &fromStyle, otherStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 
-	_, err = eng.RequestEmptyBin(nodeID, "WIDGET-A")
+	_, err = eng.RequestEmptyBin(nodeID, "WIDGET-A", nil)
 	var armed *ChangeoverArmedError
 	if !errors.As(err, &armed) {
 		t.Fatalf("empty-bin request = %v, want the armed-changeover refusal", err)
@@ -104,10 +103,10 @@ func TestRequestEmptyBin_SwapModeNeedsNoPayloadCode(t *testing.T) {
 	eng, _, nodeID, _ := seedCell(t, protocol.ClaimRoleProduce, protocol.SwapModeSingleRobot, false,
 		map[string]protocol.NodeBinInfo{ksLine: {}})
 
-	_, err := eng.RequestEmptyBin(nodeID, "")
+	_, err := eng.RequestEmptyBin(nodeID, "", nil)
 	testutil.MustNoErr(t, err, "empty-bin request with no payload code")
-	if _, plain := liveLineRows(t, eng, nodeID); len(plain) != 1 || plain[0].PayloadCode != ksPart {
-		t.Fatalf("plain orders %+v, want the one empty for the claim's part %s", plain, ksPart)
+	if legs, _ := liveLineRows(t, eng, nodeID); len(legs) != 1 || legs[0].PayloadCode != ksPart {
+		t.Fatalf("swap legs %+v, want the one for the claim's part %s", legs, ksPart)
 	}
 }
 
@@ -124,7 +123,7 @@ func TestRequestEmptyBin_AModeOutsideTheConfigurableSetIsRefused(t *testing.T) {
 		_, err := db.Exec(`UPDATE style_node_claims SET swap_mode = ? WHERE id = ?`, mode, claimID)
 		testutil.MustNoErr(t, err, "store a retired mode")
 
-		_, err = eng.RequestEmptyBin(nodeID, "WIDGET-A")
+		_, err = eng.RequestEmptyBin(nodeID, "WIDGET-A", nil)
 		if err == nil || !strings.Contains(err.Error(), "no request") {
 			t.Errorf("mode %q: empty-bin request = %v, want the refusal", mode, err)
 		}
@@ -158,7 +157,7 @@ func TestRequestEmptyBin_LoaderPullsFromItsInboundSource(t *testing.T) {
 			info.InboundSource = tc.inbound
 			seedCoreLoader(t, eng, info)
 
-			order, err := eng.RequestEmptyBin(nodeID, "P1")
+			order, err := eng.RequestEmptyBin(nodeID, "P1", nil)
 			testutil.MustNoErr(t, err, "request empty")
 			if !order.RetrieveEmpty || order.OrderType != orders.TypeRetrieve {
 				t.Fatalf("order = %s retrieve_empty=%v, want a retrieve of an empty", order.OrderType, order.RetrieveEmpty)

@@ -399,13 +399,17 @@ type Reseated struct {
 // stations locked before the resident's row (store.LockMovesTx). With saw (the
 // seat repair) it draws nothing: the landing carries the stamp of the placement
 // that made the state found (placedInState) and names saw (BinLanded.Repair); a
-// seat holding the cart closed (heldClosed) is sent nothing.
+// seat that saw the cart closed is sent nothing.
 // PIN: TestReseat_ReAnnouncesTheCarrierToTheAsker, TestReseat_DoesNotReadACartALiftIsMoving, TestReseat_ASharedNodeAnswersNotYours
 // PIN: TestSeatRepair_TheLandingCarriesThePlacementsStampAndNamesWhatTheSeatSaw, TestReseat_ALandingInFlightComesFirst, TestResident_TheFeedAndReseatNameTheSameCarrier
+// PIN: TestSeatRepair_TheClosedCartIsReadFromTheAsk
 func (s *BinService) Reseat(station, node string, saw *protocol.SeatSaw) (Reseated, error) {
 	n, err := s.db.GetNodeByDotName(node)
-	if err != nil || n == nil {
+	switch {
+	case errors.Is(err, sql.ErrNoRows), err == nil && n == nil:
 		return Reseated{}, fmt.Errorf("reseat %s: %w", node, ErrReseatUnknownNode)
+	case err != nil:
+		return Reseated{}, fmt.Errorf("reseat %s: read the node: %w", node, err)
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -446,16 +450,10 @@ func (s *BinService) Reseat(station, node string, saw *protocol.SeatSaw) (Reseat
 			return Reseated{}, fmt.Errorf("reseat %s: %w", node, err)
 		}
 	}
-	if saw != nil {
+	if saw != nil && saw.BinID == 0 && saw.ClosedBinID == p.BinID {
 		// A seat holding it closed is sent nothing: a landing would open a
 		// cart its RELEASE closed.
-		closed, err := heldClosed(tx, station, node, n.ID, p.BinID, saw)
-		if err != nil {
-			return Reseated{}, fmt.Errorf("reseat %s: %w", node, err)
-		}
-		if closed {
-			return Reseated{Landed: true, BinID: p.BinID, PlacedSeq: p.PlacedSeq}, nil
-		}
+		return Reseated{Landed: true, BinID: p.BinID, PlacedSeq: p.PlacedSeq}, nil
 	}
 	if s.manifest == nil || !s.manifest.announce.Wired() {
 		return Reseated{}, fmt.Errorf("reseat %s: no announce topic wired, the carrier cannot be announced", node)
@@ -476,24 +474,6 @@ func (s *BinService) Reseat(station, node string, saw *protocol.SeatSaw) (Reseat
 		return Reseated{}, fmt.Errorf("reseat %s: %w", node, err)
 	}
 	return Reseated{Landed: true, BinID: p.BinID, PlacedSeq: p.PlacedSeq}, nil
-}
-
-// heldClosed reports whether the asking seat holds binID, the cart at node,
-// closed. For a station Core has held a live era for it is Core's copy's
-// answer (store.HoldsClosed), whatever the ask saw, and whatever the last
-// heartbeat carried (a log Edge's names no log while it boots); for one on the
-// old stream (store.OnOldStream: an older Edge, which has no log) it is the
-// ask's (saw).
-// PIN: TestSeatRepair_TheClosedCartIsReadFromTheStationsLog
-func heldClosed(tx *sql.Tx, station, node string, nodeID, binID int64, saw *protocol.SeatSaw) (bool, error) {
-	old, err := store.OnOldStream(tx, station)
-	if err != nil {
-		return false, err
-	}
-	if old {
-		return saw.BinID == 0 && saw.ClosedBinID == binID, nil
-	}
-	return store.HoldsClosed(tx, station, node, nodeID, binID)
 }
 
 // placedInState is the stamp of the placement that put node in the state a

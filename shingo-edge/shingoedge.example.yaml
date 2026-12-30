@@ -25,7 +25,7 @@ warlink:
 web:
   host: 0.0.0.0
   port: 8081
-  session_secret: ""                    # empty: generated at start, written on the next save
+  session_secret: ""                    # empty: generated and written here at the first start
   auto_confirm: false                   # true: orders this station mints confirm their own delivery
 
 messaging:

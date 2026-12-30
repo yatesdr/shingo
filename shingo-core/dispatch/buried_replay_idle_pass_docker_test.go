@@ -79,7 +79,7 @@ func TestBuriedReplay_AnIdlePassWritesNothingAndTellsNobody(t *testing.T) {
 		o, err := db.GetOrder(demand.ID)
 		testutil.MustNoErr(t, err, "reload the demand")
 		e0, w0 := len(stationTellsOf(t, db, "idlepass-demand")), writes()
-		d.handleComplexBuriedOnReplay(o, buried)
+		d.handleComplexBurial(o, buried)
 		emits = append(emits, len(stationTellsOf(t, db, "idlepass-demand"))-e0)
 		wrote = append(wrote, writes()-w0)
 	}

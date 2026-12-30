@@ -493,7 +493,7 @@ type costRig struct {
 	poll, sweep, stranded, watch loopClock
 	reading                      map[string]int64 // each PLC tag's value
 	bin, seq                     int64
-	feedsNow                     func() time.Time // the feed book's clock, when set
+	feedsNow                     func() time.Time // the feed clock, when set
 }
 
 func newCostRig(t *testing.T) *costRig {
@@ -587,7 +587,7 @@ type cell struct {
 
 // cell seeds a process counting on its own tag, its style active, a node per
 // seat (claimed, unless the seat has no role) and unclaimed nodes beside
-// them, and its reporting point. Names are synthetic.
+// them. Names are synthetic.
 func (r *costRig) cell(prefix string, unclaimed int, seats ...seat) *cell {
 	r.t.Helper()
 	c := &cell{tag: prefix + "_COUNT", nodes: map[string]int64{}}
@@ -598,8 +598,6 @@ func (r *costRig) cell(prefix string, unclaimed int, seats ...seat) *cell {
 	c.style, err = r.db.CreateStyle(prefix+"-STYLE", "", c.pid)
 	testutil.MustNoErr(r.t, err, "style "+prefix)
 	testutil.MustNoErr(r.t, r.db.SetActiveStyle(c.pid, &c.style), "active "+prefix)
-	_, err = r.db.CreateReportingPoint(rigPLC, c.tag, c.style)
-	testutil.MustNoErr(r.t, err, "reporting point "+prefix)
 	for _, s := range seats {
 		if s.station && c.station == 0 {
 			c.stationTag = prefix + "_STATION"
@@ -1055,7 +1053,7 @@ type timerCost struct {
 // agrees with every digest), the lineside report and a second with nothing
 // to do. The feeds clock (feedBook.now) runs
 // a minute ahead per beat, so the fifth beat reaches the five-minute marks
-// (feedConfirmPersistEvery, ownedFloor). Core's feeds are held as digests
+// (corecopy's confirmPersistEvery, ownedFloor). Core's feeds are held as digests
 // with no body, so a containment row is shorter here than at a plant.
 func measureTimers(t *testing.T) timerCost {
 	t.Helper()
@@ -1069,7 +1067,7 @@ func measureTimers(t *testing.T) timerCost {
 	r.prime(c.tag)
 	feeds := []string{protocol.FeedContainment, protocol.FeedNodes, protocol.FeedCatalog, protocol.FeedBins}
 	for _, key := range feeds {
-		r.eng.holdFeed(key, "measure-"+key, "")
+		r.eng.copies.Hold(key, "measure-"+key, "")
 	}
 	hb := messaging.NewHeartbeater(nil, rigStation, "measure", "measure-1", "orders")
 	hb.TimezoneFn = func() string {
@@ -1276,33 +1274,6 @@ func (r *costRig) purgeOutbox(what string) {
 	testutil.MustNoErr(r.t, err, what)
 }
 
-// rigOutbox is the drainer's store over the rig's database, as the Edge's own
-// adapter (messaging's edgeOutboxStore) builds it.
-type rigOutbox struct{ db *store.DB }
-
-func (s rigOutbox) ListPendingOutbox(limit int) ([]outbox.Message, error) {
-	msgs, err := s.db.ListPendingOutbox(limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]outbox.Message, len(msgs))
-	for i, m := range msgs {
-		out[i] = outbox.Message{ID: m.ID, Payload: m.Payload, MsgType: m.MsgType, Retries: m.Retries}
-	}
-	return out, nil
-}
-
-func (s rigOutbox) AckOutbox(id int64) error              { return s.db.AckOutbox(id) }
-func (s rigOutbox) IncrementOutboxRetries(id int64) error { return s.db.IncrementOutboxRetries(id) }
-func (s rigOutbox) MarkOutboxExhausted(id int64, reason string) error {
-	return s.db.MarkOutboxExhausted(id, reason)
-}
-
-func (s rigOutbox) PurgeOldOutbox(delivered, deadLetter time.Duration) (int, error) {
-	n, err := s.db.PurgeOldOutbox(delivered, deadLetter)
-	return int(n), err
-}
-
 // rigBroker takes every publish.
 type rigBroker struct{ n atomic.Int64 }
 
@@ -1314,7 +1285,7 @@ func (b *rigBroker) IsConnected() bool            { return true }
 func (r *costRig) drain(want int64) int64 {
 	r.t.Helper()
 	b := &rigBroker{}
-	d := outbox.NewDrainer(rigOutbox{r.db}, b, "orders", time.Hour, messaging.DrainBatchSize)
+	d := outbox.NewDrainer(drainedOutbox{r.db}, b, "orders", time.Hour, messaging.DrainBatchSize)
 	d.Start()
 	defer d.Stop()
 	for sent := int64(0); sent < want; {

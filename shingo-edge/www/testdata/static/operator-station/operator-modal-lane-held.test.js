@@ -26,8 +26,7 @@ function eq(got, want, label) {
     console.error('FAIL: ' + label + '\n   got:  ' + JSON.stringify(got) + '\n   want: ' + JSON.stringify(want));
 }
 
-// Same brace-matching extraction the waitingLabel tests use, and for the same
-// reason: exercise the SHIPPING source rather than a copy that can drift.
+// Brace matching, to exercise the SHIPPING source rather than a copy that can drift.
 // operator-modal.js cannot be loaded wholesale — it touches the DOM at module
 // scope — but isStationReleasable is pure.
 function extractFn(src, name) {
@@ -61,6 +60,10 @@ eq(isStationReleasable({ status: 'staged', lane_held: true }), false,
 // against the fence degenerating into "never offer RELEASE".
 eq(isStationReleasable({ status: 'staged', lane_held: false }), true,
     'a station-held staged order still offers RELEASE');
+
+// Its cancel has gone out: Core may be ending it, and the door refuses a tap.
+eq(isStationReleasable({ status: 'staged', cancel_sent: true }), false,
+    'a staged order whose cancel is out offers no RELEASE');
 
 // Absent field — an older Core/Edge pairing, or a row written before the column
 // was computed. Must read as releasable, i.e. exactly today's behaviour, so the

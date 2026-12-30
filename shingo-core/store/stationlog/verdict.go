@@ -111,7 +111,8 @@ func (d DrawFacts) toldMoved() bool {
 // StaySeq: the stamp of the placement that began the stay of the cart the
 // draw counts against (C's arrival, the arrival ChargeTo names; the told
 // stamp at rows 0 and 1), which the fold reads to place the draw against a
-// declaration made at no log row.
+// declaration made at no log row. A capture, which no row judges, keeps one
+// only for a bin its seat did not hold (placedAt).
 type Verdict struct {
 	Row       int
 	Stands    bool
@@ -316,7 +317,7 @@ const (
 )
 
 // settleWait is row 7's wait for draw id at seat (node) against tail, the
-// station's log rows above the lift's applied row in id order. It waits for
+// station's log rows that bear on it (tailRows), in id order. It waits for
 // the seat's next cart row, the first told row at node above id: the wait
 // stands when that row carries the lift's stamp, whatever its word (a pickup,
 // a retire, the seat repair's heal), and no start row and no "Core not heard"

@@ -8,8 +8,8 @@ import (
 	"shingoedge/store/processes"
 )
 
-// loadActiveNode loads a process node, its runtime state, and active claim.
-// Pure function - takes db parameter instead of Engine receiver.
+// loadActiveNode loads a process node, its runtime state (its row made if it has
+// none) and its active claim.
 func loadActiveNode(db *store.DB, nodeID int64) (*processes.Node, *processes.RuntimeState, *processes.NodeClaim, error) {
 	node, err := db.GetProcessNode(nodeID)
 	if err != nil {
@@ -28,9 +28,10 @@ func loadActiveNode(db *store.DB, nodeID int64) (*processes.Node, *processes.Run
 // returns the claim synthesized from that loader, so the operator load, clear
 // and request paths treat the node as a loader with no stored style claim. The
 // synthetic claim has ID 0; a caller that persists active_claim_id must guard
-// on it. A stored claim at a node Core's loader set names is not read; a node
-// whose Core loader is gone stops being a loader, and LOAD, CLEAR and the
-// loader requests refuse with "no active claim" (requireLoaderClaim).
+// on it. A stored claim at a node Core's loader set names is not read here (the
+// counter tick reads it: claims.Resolve); a node whose Core loader is gone stops
+// being a loader, and LOAD, CLEAR and the loader requests refuse with "no active
+// claim" (requireLoaderClaim).
 func (e *Engine) loadActiveNode(nodeID int64) (*processes.Node, *processes.RuntimeState, *processes.NodeClaim, error) {
 	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil {
@@ -63,7 +64,7 @@ func (e *Engine) claimAtNode(node *processes.Node) *processes.NodeClaim {
 }
 
 // requireLoaderClaim is the shared precondition of every operator action only a
-// loader window may take: LOAD, CLEAR, push-empty-out, request-full-bin. Its
+// loader window may take: LOAD, CLEAR, PUSH, request-full-bin. Its
 // sentences are what an operator reads when a tap is refused ("not a
 // manual_swap node"), so they are behaviour. It takes an already-loaded node
 // and claim because LoadBin runs its on-deck check between the load and this
@@ -152,24 +153,6 @@ func (e *Engine) changeoverToClaim(toStyleID int64, node *processes.Node, task *
 		return nil
 	}
 	return e.positionClaimForTask(task.ToClaimID, node.CoreNodeName)
-}
-
-// loadChangeoverNodeTask loads the changeover station task and node task for a given changeover and node.
-// Pure function - takes db parameter instead of Engine receiver.
-func loadChangeoverNodeTask(db *store.DB, changeoverID int64, node *processes.Node) (*processes.StationTask, *processes.NodeTask, error) {
-	var changeoverTask *processes.StationTask
-	if node.OperatorStationID != nil {
-		task, err := db.GetChangeoverStationTaskByStation(changeoverID, *node.OperatorStationID)
-		if err != nil {
-			return nil, nil, err
-		}
-		changeoverTask = task
-	}
-	nodeTask, err := db.GetChangeoverNodeTaskByNode(changeoverID, node.ID)
-	if err != nil {
-		return nil, nil, err
-	}
-	return changeoverTask, nodeTask, nil
 }
 
 // persistedClaimID is the claim's stored row id, for the runtime's

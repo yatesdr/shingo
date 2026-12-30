@@ -213,7 +213,7 @@ func TestScenario_KeepStagedChangeover_CancelledWhileItsOwnFetchDigs(t *testing.
 			co := c.startChangeover()
 			ksrDigMomentOf(c, co, false)
 			c.dump("at the cancel: the changeover's own fetch digging")
-			mustNil(t, c.edge.Engine.CancelProcessChangeover(c.processID), "cancel")
+			mustNil(t, c.cancel(), "cancel")
 			c.caseEStore()
 			c.quiet()
 			c.dump("after the cancel")

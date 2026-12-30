@@ -34,7 +34,7 @@ func c2cPaperHolder(t *testing.T, db *store.DB, uuid, payload string, priority i
 		o.DeliveryNode = s.Name
 		o.Status = protocol.StatusQueued
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(x.ID, fmt.Sprintf(
+	testutil.MustNoErr(t, testdb.SeedPlan(db, x.ID, fmt.Sprintf(
 		`[{"action":%q,"node":%q},{"action":%q,"node":%q,"group":%q}]`,
 		protocol.ActionPickup, strings.ToUpper(uuid)+"-SRC", protocol.ActionDropoff, s.Name, g.grp.Name)),
 		"X's plan")

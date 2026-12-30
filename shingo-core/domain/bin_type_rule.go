@@ -1,6 +1,12 @@
 package domain
 
-// BinTypeRule is payload_bin_types for one payload, resolved to a set: which
+import (
+	"slices"
+
+	"shingo/protocol"
+)
+
+// BinTypeRule is payload_bin_types for one payload, resolved to a list: which
 // carrier types may hold the part. A door loads it once per call and passes it
 // down as a value, because the predicates it binds run per candidate bin
 // (binresolver.BinUnavailableReason, binsource.RejectReason): a read per bin
@@ -9,7 +15,7 @@ package domain
 //
 // Where the payload has rows only those types may carry it; a payload with no
 // rows constrains nothing, as helpers.PayloadBinTypeRuleArm's OR NOT EXISTS
-// reads it (PIN: TestBinTypeRule_NoRulesPermitsEverything). A nil set is "no
+// reads it (PIN: TestBinTypeRule_NoRulesPermitsEverything). A nil list is "no
 // rows", a non-nil empty one "carryable by nothing", which refuses every type
 // (PIN: TestBinTypeRule_EmptyRuleRefusesEverything). The zero value is
 // unrestricted, for a door that asks for a bin without naming a part (PIN:
@@ -18,7 +24,7 @@ type BinTypeRule struct {
 	// allowed is nil when the payload has no payload_bin_types rows at all.
 	// Unexported so the nil-vs-empty distinction cannot be flattened by a
 	// caller building the struct literally.
-	allowed map[int64]bool
+	allowed []int64
 	// totes is how many of the allowed types are tote carriers (they state
 	// their totes per layer, protocol.IsToteType): 0 for the zero rule, which
 	// names no type and permits every one.
@@ -35,13 +41,12 @@ func NewBinTypeRule(binTypeIDs, toteIDs []int64) BinTypeRule {
 	if binTypeIDs == nil {
 		return BinTypeRule{}
 	}
-	allowed := make(map[int64]bool, len(binTypeIDs))
-	for _, id := range binTypeIDs {
-		allowed[id] = true
-	}
+	// A copy, so a caller's later write to its slice moves no rule; Clone keeps
+	// an empty list non-nil.
+	allowed := slices.Clone(binTypeIDs)
 	totes := 0
 	for _, id := range toteIDs {
-		if allowed[id] {
+		if slices.Contains(allowed, id) {
 			totes++
 		}
 	}
@@ -56,12 +61,11 @@ func NewBinTypeRule(binTypeIDs, toteIDs []int64) BinTypeRule {
 func (r BinTypeRule) PermitsATote() bool { return r.allowed == nil || r.totes > 0 }
 
 // Permits reports whether a carrier of binTypeID may hold the payload this rule
-// was built for. Unrestricted (the zero value) permits everything.
+// was built for: the carrier rule both modules ask (protocol.MayRide), over
+// ids. Unrestricted (the zero value) permits everything.
+// PIN: TestCarrierVectors_CoresFenceAgrees
 func (r BinTypeRule) Permits(binTypeID int64) bool {
-	if r.allowed == nil {
-		return true
-	}
-	return r.allowed[binTypeID]
+	return protocol.MayRide(r.allowed, binTypeID)
 }
 
 // Restricts reports whether the rule constrains anything: true when the

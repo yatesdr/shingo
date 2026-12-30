@@ -42,6 +42,7 @@ CREATE TABLE orders (
     auto_confirm    INTEGER NOT NULL DEFAULT 0,
     staged_expire_at TEXT,
     bin_id          INTEGER,
+    delivered_dest  TEXT,
     payload_code    TEXT NOT NULL DEFAULT '',
     payload_desc    TEXT NOT NULL DEFAULT '',
     sibling_order_id INTEGER,

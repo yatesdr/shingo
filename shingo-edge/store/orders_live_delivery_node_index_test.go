@@ -70,25 +70,37 @@ func TestLiveDeliveryNodeIndex_ServesTheBoundForLineRead(t *testing.T) {
 	}
 }
 
-// TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex pins that the produce
-// hold's question, "is a live order placing a carrier at this node", is one statement
-// that walks only the live rows: through idx_orders_live_process_node, the
-// partial index whose WHERE is the terminal list, never a scan of every order
-// the Edge has held. The statement is taken from the counting driver as issued.
+// TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex: the produce hold's
+// question, "is a live order placing a carrier at this node", is one statement
+// that walks the live rows alone.
 func TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex(t *testing.T) {
 	t.Parallel()
-	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "placing.db"))
+	walksTheLiveRows(t, func(db *DB) error { _, err := db.LiveOrderPlacing("A"); return err }, "A")
+}
+
+// TestListActiveNaming_ReadsTheLiveRowsAlone: the orders a line's REQUEST reads
+// come by one statement that walks the live rows alone.
+func TestListActiveNaming_ReadsTheLiveRowsAlone(t *testing.T) {
+	t.Parallel()
+	walksTheLiveRows(t, func(db *DB) error { _, err := orders.ListActiveNaming(db.DB, 1, "A"); return err }, int64(1), "A")
+}
+
+// walksTheLiveRows fails unless read is one statement that goes through
+// idx_orders_live_process_node, the partial index whose WHERE is the terminal
+// list, never a scan of every order the Edge has held. The statement is taken
+// from the counting driver as issued.
+func walksTheLiveRows(t *testing.T, read func(*DB) error, args ...any) {
+	t.Helper()
+	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "live.db"))
 	testutil.MustNoErr(t, err, "open")
 	defer db.Close()
 	counter.Reset()
-	if _, err := db.LiveOrderPlacing("A", "B"); err != nil {
-		t.Fatalf("placing: %v", err)
-	}
+	testutil.MustNoErr(t, read(db), "the read")
 	stmts := counter.Statements()
 	if len(stmts) != 1 {
 		t.Fatalf("statements = %q, want exactly one", stmts)
 	}
-	rows, err := db.DB.Query(`EXPLAIN QUERY PLAN `+stmts[0], `["A","B"]`)
+	rows, err := db.DB.Query(`EXPLAIN QUERY PLAN `+stmts[0], args...)
 	testutil.MustNoErr(t, err, "explain")
 	defer rows.Close()
 	var plan []string
@@ -100,7 +112,7 @@ func TestLiveOrderPlacing_ReadsTheLiveRowsThroughTheLiveIndex(t *testing.T) {
 	}
 	joined := strings.Join(plan, "\n")
 	if !strings.Contains(joined, "idx_orders_live_process_node") || strings.Contains(joined, "SCAN o\n") || strings.HasSuffix(joined, "SCAN o") {
-		t.Errorf("the placing read does not walk the live rows through idx_orders_live_process_node. Plan:\n%s", joined)
+		t.Errorf("the read does not walk the live rows through idx_orders_live_process_node. Plan:\n%s", joined)
 	}
 }
 
@@ -124,6 +136,7 @@ func TestLiveOrderPlacing_Answers(t *testing.T) {
 		{"a leg placing elsewhere", []string{`complex|staged|[{}]|{"places":["B"]}|A`}, orders.PlacingNone},
 		{"a leg placing nowhere", []string{`complex|staged|[{}]|{"role":"departing"}|A`}, orders.PlacingNone},
 		{"a terminal leg placing at A", []string{`complex|confirmed|[{}]|{"places":["A"]}|`}, orders.PlacingNone},
+		{"legs and orders for A and for B", []string{`complex|staged|[{}]|{"places":["B"]}|`, `retrieve|in_transit||NULL|A`}, orders.PlacingCarrier},
 		{"a plain order to A", []string{`retrieve|in_transit||NULL|A`}, orders.PlacingCarrier},
 		{"a plain order elsewhere", []string{`retrieve|in_transit||NULL|B`}, orders.PlacingNone},
 		{"a plain order elsewhere, carrying a plan", []string{`move|in_transit|[{}]|NULL|B`}, orders.PlacingNone},
@@ -151,41 +164,9 @@ func TestLiveOrderPlacing_Answers(t *testing.T) {
 			}
 			got, err := db.LiveOrderPlacing("A")
 			testutil.MustNoErr(t, err, "placing")
-			if got["A"] != tc.want {
-				t.Errorf("placing at A = %v, want %v", got["A"], tc.want)
+			if got != tc.want {
+				t.Errorf("placing at A = %v, want %v", got, tc.want)
 			}
 		})
-	}
-}
-
-// TestLiveOrderPlacing_OneStatementAnswersEachNode pins the set form, as REQUEST
-// asks a press's dependent positions: one statement, an answer per asked node,
-// each node judged on its own (a leg's places name B and not A; a plain order
-// is at A only), and a node nothing places at reads none.
-func TestLiveOrderPlacing_OneStatementAnswersEachNode(t *testing.T) {
-	t.Parallel()
-	db, counter, err := OpenCounting(filepath.Join(t.TempDir(), "placing-set.db"))
-	testutil.MustNoErr(t, err, "open")
-	defer db.Close()
-	for i, r := range [][4]string{{`complex`, `[{}]`, `{"places":["B"]}`, ``}, {`retrieve`, ``, ``, `A`}} {
-		if _, err := db.DB.Exec(`INSERT INTO orders (uuid, order_type, status, steps_json, release_facts, delivery_node)
-			VALUES (?, ?, 'staged', ?, ?, ?)`, fmt.Sprintf("u%d", i), r[0], r[1], r[2], r[3]); err != nil {
-			t.Fatalf("insert: %v", err)
-		}
-	}
-	counter.Reset()
-	got, err := db.LiveOrderPlacing("A", "B", "C")
-	testutil.MustNoErr(t, err, "placing")
-	if n := len(counter.Statements()); n != 1 {
-		t.Errorf("statements = %d, want one for the whole set", n)
-	}
-	want := map[string]orders.Placing{"A": orders.PlacingCarrier, "B": orders.PlacingCarrier, "C": orders.PlacingNone}
-	if len(got) != len(want) {
-		t.Errorf("answers = %v, want one per asked node %v", got, want)
-	}
-	for n, w := range want {
-		if got[n] != w {
-			t.Errorf("placing at %s = %v, want %v", n, got[n], w)
-		}
 	}
 }

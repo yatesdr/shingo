@@ -43,7 +43,8 @@ function extractFn(src, name) {
     throw new Error('unclosed function ' + name);
 }
 
-const PENDING = { status: 'pending', pending: true, notice: 'sent — waiting for Core' };
+const PENDING = { status: 'pending', pending: true, notice: 'Request sent' };
+const KEPT = { status: 'pending', pending: true, kept: true, notice: 'LOAD sent, waiting for Core since 10:42' };
 
 // A transport whose every action is answered 202 pending: api.post resolves
 // the body (shingoedge.js answered reads any 2xx as done), postAct returns it.
@@ -78,6 +79,10 @@ function pageContext(extra) {
         closeLoadBinModal: () => {},
         confirmHolding: async () => true,
         applyHeldReload: () => {},
+        rbSeen: { bin_id: 9, epoch: 4 },
+        reSeen: [],
+        binSeen: () => ({ bin_id: 9, epoch: 4 }),
+        redrawRows: () => {},
         parseInt, String, Number, isNaN, JSON, console, Promise,
     }, extra));
     return { ctx, toasts };
@@ -113,8 +118,9 @@ async function pagesSayPending() {
     }
 }
 
-// postAct: the 202 is held by URL for ASK_HOLD_MS, a 200 is the body, a refusal
-// throws its sentence — and the hold is the station's.
+// postAct: the 202 is held by URL for ASK_HOLD_MS, but not a press the Edge
+// keeps until Core answers; a 200 is the body, a refusal throws its sentence —
+// and the hold is the station's.
 async function postActHolds() {
     const src = fs.readFileSync(path.join(SRC_DIR, '..', 'ask-act.js'), 'utf8');
     let now = 1000;
@@ -150,6 +156,15 @@ async function postActHolds() {
     now += ctx.ASK_HOLD_MS + 1;
     await ctx.postAct('/api/process-nodes/42/load-bin', {});
     check('postAct: past the hold the act is sent again', sent.length === 3, '3 sends', sent.length);
+    answer = { status: 202, body: KEPT };
+    const kept = await ctx.postAct('/api/process-nodes/45/load-bin', {});
+    await ctx.postAct('/api/process-nodes/45/load-bin', {});
+    check('postAct: a kept press is pending, and holds no URL', sent.length === 5 && kept.notice === KEPT.notice,
+        '5 sends + ' + KEPT.notice, sent.length + ' ' + JSON.stringify(kept));
+    answer = { status: 400, body: { error: KEPT.notice, notice: true, kept: true } };
+    const second = await ctx.postAct('/api/process-nodes/45/load-bin', {}).catch((e) => ({ thrown: e }));
+    check('postAct: a press not taken while one waits is pending, not an error', second.pending && second.notice === KEPT.notice,
+        'pending + ' + KEPT.notice, JSON.stringify(second));
     answer = { status: 409, body: { error: 'bin changed since you looked' } };
     let thrown = null;
     try { await ctx.postAct('/api/process-nodes/44/load-bin', {}); } catch (e) { thrown = e; }
@@ -162,8 +177,32 @@ async function postActHolds() {
         'station ' + (m && m[1]), String(ctx.ASK_HOLD_MS));
 }
 
+// manualRequests: the form's section is drawn from the manual order page, and
+// again on a frame that redraws the screens while it says anything.
+async function manualRequests() {
+    const src = fs.readFileSync(path.join(SRC_DIR, '..', 'ask-act.js'), 'utf8');
+    const box = { children: [], innerHTML: '' };
+    const read = [];
+    const ctx = vm.createContext({
+        Map,
+        document: { getElementById: (id) => (id === 'mo-requests' ? box : null) },
+        fetch: async (url) => { read.push(url); return { ok: true, text: async () => '<p>sent</p>' }; },
+        DOMParser: class { parseFromString(html) { return { getElementById: () => ({ innerHTML: html }) }; } },
+    });
+    vm.runInContext(src.replace(/^export /gm, ''), ctx);
+    await ctx.readManualRequests(true);
+    check('manualRequests: with nothing said, a frame reads nothing', read.length === 0, 'no read', read.join(' '));
+    await ctx.readManualRequests();
+    check('manualRequests: the section is the manual order page\'s', read.join(' ') === '/manual-order' && box.innerHTML === '<p>sent</p>',
+        '/manual-order, <p>sent</p>', read.join(' ') + ', ' + box.innerHTML);
+    box.children = [1];
+    await ctx.readManualRequests(true);
+    check('manualRequests: while it says anything, a frame reads it again', read.length === 2, '2 reads', read.length);
+}
+
 (async () => {
     await pagesSayPending();
+    await manualRequests();
     let postActLoaded = true;
     try { fs.accessSync(path.join(SRC_DIR, '..', 'ask-act.js')); } catch (e) { postActLoaded = false; }
     if (postActLoaded) {

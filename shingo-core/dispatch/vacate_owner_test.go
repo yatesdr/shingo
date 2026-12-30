@@ -154,15 +154,17 @@ func TestWidenStopsAtAStationOrVacateWait(t *testing.T) {
 func TestOnlyCoreOwnsWaitReadsTheHeldStamp(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{
-		"complex.go":     true, // coreOwnsWait / heldVacateAfter / turnHeldOrTurnWait / coreWaitKind
-		"vacate_hold.go": true, // writes HeldAt and TurnHeldAt at the tap (markHeld), and the settle mark (markSettle)
-		"settle_hold.go": true, // the settle mark's re-driver: its times, and the mark it asks under
+		"complex.go":       true, // coreOwnsWait / heldVacateAfter / turnHeldOrTurnWait / coreWaitKind
+		"vacate_hold.go":   true, // writes HeldAt and TurnHeldAt at the tap (markHeld), and the settle mark (markSettle)
+		"settle_hold.go":   true, // the settle mark's re-driver: its times, and the mark it asks under
+		"redirect_home.go": true, // the redirect: writes its mark over a held release's, and its re-driver
 	}
 	files, err := filepath.Glob("*.go")
 	testutil.MustNoErr(t, err, "")
-	// The table turn's held mark on a wait (plan.Step.TurnHeldAt) and the
-	// settle mark (plan.Step.Settle) are the same kind of fact.
-	read := regexp.MustCompile(`\.((Turn)?HeldAt|Settle)\b`)
+	// The table turn's held mark on a wait (plan.Step.TurnHeldAt), the settle
+	// mark (plan.Step.Settle) and the redirect mark (plan.Step.Redirect) are
+	// the same kind of fact.
+	read := regexp.MustCompile(`\.((Turn)?HeldAt|Settle|Redirect)\b`)
 	checked := 0
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
@@ -174,7 +176,7 @@ func TestOnlyCoreOwnsWaitReadsTheHeldStamp(t *testing.T) {
 		}
 		checked++
 		if read.Match(b) && !allowed[f] {
-			t.Errorf("%s reads a held mark (plan.Vacate.HeldAt, plan.Step.TurnHeldAt or plan.Step.Settle). Who owns a wait is "+
+			t.Errorf("%s reads a held mark (plan.Vacate.HeldAt, plan.Step.TurnHeldAt, Settle or Redirect). Who owns a wait is "+
 				"coreOwnsWait's answer (complex.go); ask it rather than reading the mark", f)
 		}
 	}

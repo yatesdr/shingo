@@ -1,5 +1,6 @@
-// The station's helpers: pure ones, and postAction, the one POST door, which
-// says what it was answered in a toast on the notice (shared/notice.js).
+// The station's helpers: pure ones, and sendTap, the one door a tap leaves the
+// page by, under postAction, which says what it was answered in a toast on the
+// notice (shared/notice.js), and postAnswer, whose caller says it.
 
 // serverNow, not Date.now: formatETA below differences a SERVER instant, and
 // the two clocks are not the same one. See shared/clock.js.
@@ -107,22 +108,122 @@ export async function fetchWithTimeout(url, opts, ms) {
 // only one with no answer at all. PIN: TestJSUnits/operator-safe-taps.test.js
 const POST_TIMEOUT_MS = 30000;
 
-// ASK_HOLD_MS is how long a station holds an action whose ask is still out
+// ASK_HOLD_MS is how long a station holds an action whose question is still out
 // (a 202 pending answer): the ask's lifetime at Core (protocol.AskTTL, 25 s)
 // and the Edge's slack past it (engine askForgetSlack, 10 s). Past it Core can
 // no longer act on the ask, so the action may be sent again.
 const ASK_HOLD_MS = 35000;
 
-// pendingAsks holds, by action URL (the node and the act), the actions sent
-// and not yet answered.
+// pendingAsks holds, by action URL (the node and the act), the questions sent
+// and not yet answered. Not a press the Edge keeps until Core answers (the
+// answer's kept): the Edge says what its window takes meanwhile.
 const pendingAsks = new Map();
+
+// exitTakers is each refusal exit a surface takes itself, by its kind, in
+// place of a plain post of its url (takeExitAs, from the boot): the taker
+// resolves true once the exit is done, and the refused request is then sent
+// again. PIN: TestJSUnits/operator-safe-taps.test.js
+const exitTakers = new Map();
+export function takeExitAs(kind, taker) { exitTakers.set(kind, taker); }
+
+// ── the Edge away, and a tap it never answered ──
+
+// SENDS is the dataset of a button whose tap sends something. The page greys
+// it, and it takes no tap, while the Edge is away (operator.css); a button that
+// opens a panel or moves about does not carry it.
+// PIN: TestJSUnits/operator-safe-taps.test.js
+export const SENDS = Object.freeze({ sends: '1' });
+
+// awaySaid is what the station says while its Edge is away, '' while it is not.
+let awaySaid = '';
+
+// setEdgeAway greys every button that sends and shuts sendTap, saying words, or
+// with '' undoes both. Core being away is not this: a REQUEST is then saved on
+// the Edge and sent on, and its button stays live.
+export function setEdgeAway(words) {
+    awaySaid = words;
+    document.body.classList[words ? 'add' : 'remove']('os-edge-away');
+}
+
+const LOST_TAP = 'That tap may not have gone through. Check the tile.';
+const LOST_KEY = 'os-lost-tap:' + stationID;
+let tapsOut = 0;
+let lostNotice = null;
+
+// sayLostTap puts the lost-tap notice up until a person takes it down. Lost
+// taps share one: they say the same thing, and the tiles say which.
+export function sayLostTap() {
+    lostNotice = toast(LOST_TAP, 'warning', { sticky: true, max: STATION_TOASTS.max });
+}
+
+// keepLostTap carries the notice over a page load, which a restarted Edge
+// always brings (the bus reloads a kiosk on a new build): a page that goes with
+// the notice up, or a tap still out, stores that in the tab, and the next one
+// says it once more. The boot calls it. PIN: TestJSUnits/operator-refresh.test.js
+export function keepLostTap() {
+    window.addEventListener('pagehide', function () {
+        storeLostTap(tapsOut > 0 || (lostNotice && lostNotice.isConnected));
+    });
+    if (storeLostTap(false)) sayLostTap();
+}
+
+// storeLostTap stores or clears the tab's mark and reports whether it was set.
+// A browser that keeps no storage loses the notice, not the station's boot.
+function storeLostTap(on) {
+    try {
+        const was = sessionStorage.getItem(LOST_KEY) !== null;
+        if (on) sessionStorage.setItem(LOST_KEY, '1');
+        else sessionStorage.removeItem(LOST_KEY);
+        return was;
+    } catch (err) {
+        console.error('storeLostTap', err);
+        return false;
+    }
+}
+
+// sendTap makes the request a tap asks for, once, and resolves its Response, or
+// null, already said to the operator: nothing leaves while the Edge is away,
+// and one with no answer by ms (dropped, refused by the network, too late) may
+// have landed, so it is never sent again and the notice says to look.
+export async function sendTap(url, init, ms) {
+    if (awaySaid) {
+        toast(awaySaid + ', nothing was sent', 'info', STATION_TOASTS);
+        return null;
+    }
+    tapsOut++;
+    try {
+        return await fetchWithTimeout(url, init, ms || POST_TIMEOUT_MS);
+    } catch (err) {
+        console.error('sendTap', url, err);
+        sayLostTap();
+        return null;
+    } finally {
+        tapsOut--;
+    }
+}
+
+function postInit(body) {
+    return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) };
+}
+
+// postAnswer posts body to url and resolves {ok, status, body} whatever came
+// back, for a caller that says it itself (changeover-start.js's flows, the
+// composer); said: true is no answer, which sendTap has already said. ms is past
+// the door's own wait where that is longer than POST_TIMEOUT_MS.
+export async function postAnswer(url, body, ms) {
+    const res = await sendTap(url, postInit(body), ms);
+    if (!res) return { ok: false, status: 0, said: true, body: {} };
+    let parsed = null;
+    try { parsed = await res.json(); } catch { parsed = null; }
+    return { ok: res.ok, status: res.status, body: parsed || {} };
+}
 
 // postAction is the single POST→refresh path: it posts an operator action,
 // says the answer in a toast, and refreshes the view with the caller's
-// loadView, so this module holds no view state. It returns true on a 2xx. A
-// request with no answer by POST_TIMEOUT_MS is given up (false): the modal
-// that sent it comes back live, and the toast says to look at the board,
-// because the action may have landed.
+// loadView, so this module holds no view state. It returns true on a 2xx, and
+// 'pending' for one Core has not answered: sent, and not known done. A
+// request with no answer (sendTap) is given up (false): the modal that sent it
+// comes back live over a view read again, for the operator told to look.
 //   opts.onResult(parsedBody)  called with the decoded success body, for a
 //                              caller that reads the outcome of its own click
 //                              (the loader home's CLEAR message); a per-click
@@ -132,7 +233,7 @@ const pendingAsks = new Map();
 //                              error toast, for a caller that shows them
 //                              where the operator tapped.
 export async function postAction(url, body, loadView, opts) {
-    // A tap whose ask is still out with Core is held: the same action on the
+    // A question still out with Core is held: the same action on the
     // same node is not sent again until Core can no longer act on the first
     // (ASK_HOLD_MS). The answer redraws the tile when it lands.
     const held = pendingAsks.get(url);
@@ -141,12 +242,12 @@ export async function postAction(url, body, loadView, opts) {
         return false;
     }
     pendingAsks.delete(url);
+    const res = await sendTap(url, postInit(body));
+    if (!res) {
+        if (loadView) loadView();
+        return false;
+    }
     try {
-        const res = await fetchWithTimeout(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body || {})
-        }, POST_TIMEOUT_MS);
         if (!res.ok) {
             const text = await res.text();
             let parsed = null;
@@ -170,10 +271,12 @@ export async function postAction(url, body, loadView, opts) {
             const exit = parsed && parsed.exit;
             if (exit && exit.url && exit.label) {
                 const takeExit = async () => {
-                    const took = await postAction(exit.url, {}, null);
+                    const taker = exitTakers.get(exit.kind);
+                    const took = taker ? await taker(exit.url) : await postAction(exit.url, {}, null);
                     if (took) await postAction(url, body, loadView);
                 };
-                toast(msg, 'error', Object.assign({ sticky: true, action: { label: exit.label, onClick: takeExit } }, STATION_TOASTS));
+                const up = toast(msg, 'error', Object.assign({ sticky: true, action: { label: exit.label, onClick: takeExit } }, STATION_TOASTS));
+                Object.assign(up.querySelector('.notice-action').dataset, SENDS);
                 return false;
             }
             // An ADVISORY refusal is the system working: the request was
@@ -195,64 +298,43 @@ export async function postAction(url, body, loadView, opts) {
         }
         // 202 pending: the tap went to Core as an ask and Core had not
         // answered within the tap's wait. Not an error and not a done: a
-        // notice, and the action held until Core can no longer act on it.
+        // notice, and a question's action held for ASK_HOLD_MS.
         if (res.status === 202) {
             let parsed = null;
             try { parsed = await res.clone().json(); } catch { parsed = null; }
             if (parsed && parsed.pending) {
-                pendingAsks.set(url, { notice: parsed.notice, until: Date.now() + ASK_HOLD_MS });
+                if (!parsed.kept) pendingAsks.set(url, { notice: parsed.notice, until: Date.now() + ASK_HOLD_MS });
                 toast(parsed.notice, 'info', STATION_TOASTS);
                 if (loadView) await loadView();
-                return true;
+                return 'pending';
             }
         }
-        if (opts && typeof opts.onResult === 'function') {
-            // Read before the refresh so a caller can compare against what it
-            // asked for; failures here must not swallow the refresh.
-            try {
-                opts.onResult(await res.clone().json());
-            } catch (e) {
-                console.error('postAction onResult', url, e);
-            }
+        // Read before the refresh so a caller can compare against what it asked
+        // for; failures here must not swallow the refresh. With no reader of its
+        // own, an answer's message is said here: the tap stood, and this is what
+        // else the person needs to know (www writeTap).
+        try {
+            const done = await res.clone().json();
+            if (opts && typeof opts.onResult === 'function') opts.onResult(done);
+            else if (done && done.message) toast(done.message, done.warn ? 'warning' : 'info', STATION_TOASTS);
+        } catch (e) {
+            console.error('postAction answer', url, e);
         }
         if (loadView) await loadView();
         return true;
     } catch (err) {
+        // Answered, and the connection went before its words arrived.
         console.error('postAction', url, err);
-        toast(err && err.name === 'AbortError' ? 'No answer — check the board before trying again' : 'Network error', 'error', STATION_TOASTS);
+        sayLostTap();
         return false;
     }
 }
 
-// withQueueCause appends Core's queue-cause sentence to a status label, beside
-// whatever the surface already said: the status word stays and is not renamed,
-// and no cause returns the label untouched (no dangling dash).
-// PIN: TestJSUnits/operator-queue-cause.test.js
-// Core's queue-reason formatter builds the sentence once, from the structured
-// cause (queue_code and queue_cause carry the analytic signal; this the human
-// one), and OrderUpdate pushes it to the Edge order row, which nothing here
-// rebuilds. The Edge writes it apart from the status (SetOrderQueueReason), so
-// it lands even when the status push itself was refused.
-export function withQueueCause(label, order) {
-    const cause = order && order.queue_reason;
-    return cause ? label + ' — ' + cause : label;
-}
-
-// queueCauseWords is Core's queue-cause sentence as the operator reads it:
-// the leading "Step N:" plan position stripped. A step number is dispatch
-// machinery the operator never acts on — the step context rides in the
-// status line's order id — and without it the cause is one clean phrase
-// ("Waiting for a slot at SYN_MARKET"). A sentence with no step prefix
-// returns whole. PIN: TestJSUnits/order-status-label.test.js
-export function queueCauseWords(cause) {
-    if (!cause) return '';
-    const m = /^Step \d+:\s*(.+)$/.exec(cause);
-    return m ? m[1] : cause;
-}
-
 // distinctQueueCauses returns the cause sentences across a set of parked
 // orders, in first-seen order, with duplicates dropped. A swap pair parked for
-// the same reason has one reason, not two identical lines.
+// the same reason has one reason, not two identical lines. The sentence is
+// Core's, built once there and pushed to the Edge's order row apart from the
+// status (SetOrderQueueReason), so it lands even when the status push was refused.
 //
 // Orders with no cause contribute nothing rather than a blank entry: the count
 // line already says how many are parked, and an empty line would read as a
@@ -271,11 +353,12 @@ export function distinctQueueCauses(orders) {
 //   < 45s   → "Arriving"
 //   45–90s  → "ETA: ~1 min"
 //   ≥ 90s   → "ETA: ~N min" rounded to the nearest whole minute
-//   overdue by > 60s → "Running late" (overdue: true, the amber pill)
+//   overdue by > 60s → "Running late" (overdue: true)
 // No sub-minute precision past the first bucket. An order with no ETA yet
 // (Core has not stamped one) returns empty: true, and the caller shows
-// nothing rather than a placeholder. It lives here because the node grid's
-// pill and the modal's waiting label both use it.
+// nothing rather than a placeholder. mins is the minutes it says, none under
+// 45s: the node grid's tile says them in its own words (operator-tile.js
+// robotWords), the robot map in these.
 export function formatETA(etaStr) {
     if (!etaStr) return { text: '', overdue: false, empty: true };
     const etaMs = Date.parse(etaStr);
@@ -289,10 +372,10 @@ export function formatETA(etaStr) {
         return { text: 'Arriving', overdue: false };
     }
     if (remainingSec < 90) {
-        return { text: 'ETA: ~1 min', overdue: false };
+        return { text: 'ETA: ~1 min', overdue: false, mins: 1 };
     }
     const mins = Math.round(remainingSec / 60);
-    return { text: 'ETA: ~' + mins + ' min', overdue: false };
+    return { text: 'ETA: ~' + mins + ' min', overdue: false, mins: mins };
 }
 
 // ── the status line's leg sentence ──────────────────────────────────────────

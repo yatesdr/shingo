@@ -10,15 +10,15 @@ import (
 )
 
 // SumCounterDeltaSince sums the strokes the process counted with the PLC on
-// catid read at or after sinceMs (unix ms): the log's point readings, the
-// history included (stationlog.CountedSince).
+// catid read at or after sinceMs (unix ms): the log's point readings
+// (stationlog.CountedSince).
 func (db *DB) SumCounterDeltaSince(processID int64, catid string, sinceMs int64) (int64, error) {
 	return stationlog.CountedSince(db.DB, processID, catid, time.UnixMilli(sinceMs))
 }
 
 // LastCountedAt is when the process's latest counted read was read, to the
-// millisecond, zero when it has none: the log's point readings, the history
-// included (stationlog.LastCounted).
+// millisecond, zero when it has none: the log's point readings
+// (stationlog.LastCounted).
 func (db *DB) LastCountedAt(processID int64) (time.Time, error) {
 	return stationlog.LastCounted(db.DB, processID)
 }

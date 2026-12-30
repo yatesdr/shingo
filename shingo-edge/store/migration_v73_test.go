@@ -291,13 +291,13 @@ func TestV73_TheOldStreamsTablesGoAndEverySeatKeepsItsRow(t *testing.T) {
 // baseline held them (v73V72Objects), empty and at their defaults, every seat
 // keeping its kept columns; v72's down step runs on what it left; and this
 // build's start on it reaches a born database's shape with the seats intact
-// (over the columns v74 keeps: the start runs v74 too).
+// (over the columns v75 keeps: the start runs v74 and v75 too).
 func TestV73_TheDownStepPutsTheShapeBack(t *testing.T) {
 	t.Parallel()
 	path := v73Fixture(t)
 	db, err := openAt(path, 73)
 	testutil.MustNoErr(t, err, "v73 on the v72 file")
-	seats, kept := v73Seats(t, db), seatsOver(t, db, v74RuntimeColumns)
+	seats, kept := v73Seats(t, db), seatsOver(t, db, v75RuntimeColumns)
 	db.Close()
 
 	testutil.MustNoErr(t, MigrateDown(path, 73), "migrate down 73")
@@ -330,8 +330,9 @@ func TestV73_TheDownStepPutsTheShapeBack(t *testing.T) {
 	db, err = Open(path)
 	testutil.MustNoErr(t, err, "this build after down 72 and 73")
 	defer db.Close()
-	// This build's start runs v74 too, which drops the fence's columns.
-	if got := seatsOver(t, db, v74RuntimeColumns); got != kept {
+	// This build's start runs v74 and v75 too, which drop the fence's columns
+	// and the hold's.
+	if got := seatsOver(t, db, v75RuntimeColumns); got != kept {
 		t.Errorf("the seats after down and up:\n%s\nwant\n%s", got, kept)
 	}
 	if missing, differs := schema.Compare(schema.ParseShape(schema.Baseline), v73Shape(t, path)); len(missing)+len(differs) > 0 {

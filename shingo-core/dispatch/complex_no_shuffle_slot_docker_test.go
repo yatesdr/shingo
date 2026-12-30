@@ -17,23 +17,20 @@ import (
 )
 
 // complex_no_shuffle_slot_docker_test.go — which planning failures may kill a
-// complex parent. Both complex entries, planBuriedReshuffleAtIntake (intake) and
-// handleComplexBuriedOnReplay (the scanner's pass), go through handleComplexBurial.
+// complex parent (handleComplexBurial).
 // No shuffle slot is congestion and waits, with a real releaser (a slot freeing
 // anywhere), as on the simple path (TestBuriedRetrieve_NoShuffleSlot_WaitsThenReshuffles).
 // A geometry fault stays terminal: a target slot with no parent lane never
 // changes, and a parent parked on it would wait forever under "storage
 // rearranging". The fault is driven through a planning error one errors.Is away
-// from the wait, so the tests are about the split. One test per site and
-// disposition, since the sites differ in what they announce.
+// from the wait, so the tests are about the split.
 
 // complexBuriedFixture builds a group whose only shuffle slot is occupied, a
-// buried target behind one blocker, and a complex parent in the state each site's
-// own caller hands it: `pending` at intake (born there), `queued` on replay. It
-// is the simple-path test's fixture (two lane slots, one shuffle slot with a
-// squatter), so the only variable is which planner asks; squatter is returned for
-// the liveness half of the wait tests.
-func complexBuriedFixture(t *testing.T, db *store.DB, prefix string, status protocol.Status) (
+// buried target behind one blocker, and a queued complex parent. It is the
+// simple-path test's fixture (two lane slots, one shuffle slot with a squatter),
+// so the only variable is which planner asks; squatter is returned for the
+// liveness half of the wait test.
+func complexBuriedFixture(t *testing.T, db *store.DB, prefix string) (
 	sc *testdb.CompoundScenario, parent *orders.Order, buried *BuriedError, squatter *bins.Bin,
 ) {
 	t.Helper()
@@ -55,7 +52,7 @@ func complexBuriedFixture(t *testing.T, db *store.DB, prefix string, status prot
 	parent = testdb.CreateOrder(t, db, func(o *orders.Order) {
 		o.EdgeUUID = prefix + "-complex"
 		o.OrderType = OrderTypeComplex
-		o.Status = status
+		o.Status = StatusQueued
 		o.PayloadCode = sc.Payload.Code
 		o.DeliveryNode = sc.LineNode.Name
 	})
@@ -63,8 +60,7 @@ func complexBuriedFixture(t *testing.T, db *store.DB, prefix string, status prot
 	return sc, parent, buried, squatter
 }
 
-// assertParkedOnShuffleSlot is the disposition half, shared between the two
-// sites because it is the property under test.
+// assertParkedOnShuffleSlot is the disposition half.
 func assertParkedOnShuffleSlot(t *testing.T, db *store.DB, d *Dispatcher, parent *orders.Order, laneID int64) {
 	t.Helper()
 	after, err := db.GetOrder(parent.ID)
@@ -135,66 +131,30 @@ func assertDugAfterSlotFreed(t *testing.T, db *store.DB, parent *orders.Order) {
 	}
 }
 
-// TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles pins the intake site: no
-// shuffle slot parks the parent, tells the station once, and the dig runs when a
-// slot frees.
+// TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles pins the wait: no shuffle
+// slot leaves the parent queued with its cause, which is the retry, and the dig
+// runs when a slot frees, by the same call the scanner makes on its next pass.
 //
-// Scar: both complex sites once sent a shuffle-slot shortage straight to
-// failOrderInternal, so on the lane-stress rig one crowded lane queued a plain
-// retrieve and killed a complex parent, with a two-robot swap hanging off it.
+// Scar: a shuffle-slot shortage once went straight to failOrderInternal, so on
+// the lane-stress rig one crowded lane queued a plain retrieve and killed a
+// complex parent, with a two-robot swap hanging off it.
 //
 // MUTATION: fail the order in handleComplexBurial's laneClearNoShuffleSlot arm: the parent comes back failed.
-func TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles(t *testing.T) {
-	t.Parallel()
-	db := testDBShared(t)
-	tellToStations(db)
-	sc, parent, buried, squatter := complexBuriedFixture(t, db, "CXNOSHUF", StatusPending)
-	d, emitter := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-
-	d.planBuriedReshuffleAtIntake(parent, sc.Payload.Code, "line-1", buried)
-
-	assertParkedOnShuffleSlot(t, db, d, parent, sc.Lane.ID)
-
-	// The station is told, this site's difference from its twin: intake answers
-	// a request that just arrived, its neighbouring arms all announce the park,
-	// and the park tells the station once, through the wait-change notify.
-	if len(stationTellsOf(t, db, parent.EdgeUUID)) != 1 {
-		t.Errorf("station tells = %d, want 1 — the intake site announces its parks", len(stationTellsOf(t, db, parent.EdgeUUID)))
-	}
-	if len(emitter.failed) != 0 {
-		t.Errorf("failed events = %d, want 0 — a failure event against a parked order raises an "+
-			"alarm for congestion", len(emitter.failed))
-	}
-
-	// A shuffle slot frees: some other order cleared it. Nothing is reset — the
-	// same parent, the same burial, the same call.
-	mustExecDispatch(t, db, `DELETE FROM bins WHERE id=$1`, squatter.ID)
-	reloaded, err := db.GetOrder(parent.ID)
-	testutil.MustNoErr(t, err, "reload the parked parent")
-	d.planBuriedReshuffleAtIntake(reloaded, sc.Payload.Code, "line-1", buried)
-
-	assertDugAfterSlotFreed(t, db, parent)
-}
-
-// TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles pins the scanner-path twin.
-// The parent already exists and is acquiring, so leaving it queued with a cause is
-// the retry, and the liveness half is the same call the scanner makes on its next
-// pass.
 func TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
 	tellToStations(db)
-	sc, parent, buried, squatter := complexBuriedFixture(t, db, "CXRPNOSHUF", StatusQueued)
+	sc, parent, buried, squatter := complexBuriedFixture(t, db, "CXNOSHUF")
 	d, emitter := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
-	d.handleComplexBuriedOnReplay(parent, buried)
+	d.handleComplexBurial(parent, buried)
 
 	assertParkedOnShuffleSlot(t, db, d, parent, sc.Lane.ID)
 
-	// And this site is silent: the parent was already queued and announced, and
-	// re-announcing on every scan would put an event per tick on the station.
+	// Silent: the parent was already queued and announced, and re-announcing on
+	// every scan would put an event per tick on the station.
 	if len(stationTellsOf(t, db, parent.EdgeUUID)) != 0 {
-		t.Errorf("station tells = %d, want 0 — the replay site parks silently, so a scan loop over a "+
+		t.Errorf("station tells = %d, want 0 — the burial parks silently, so a scan loop over a "+
 			"crowded group does not become an event storm", len(stationTellsOf(t, db, parent.EdgeUUID)))
 	}
 	if len(emitter.failed) != 0 {
@@ -204,21 +164,21 @@ func TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles(t *testing.T) {
 	mustExecDispatch(t, db, `DELETE FROM bins WHERE id=$1`, squatter.ID)
 	reloaded, err := db.GetOrder(parent.ID)
 	testutil.MustNoErr(t, err, "reload the parked parent")
-	d.handleComplexBuriedOnReplay(reloaded, buried)
+	d.handleComplexBurial(reloaded, buried)
 
 	assertDugAfterSlotFreed(t, db, parent)
 }
 
-// TestComplexIntake_PlannerFaultStillFails pins the intake site's terminal arm: a
-// geometry fault fails the parent rather than parking it.
+// TestComplexReplay_PlannerFaultStillFails pins the terminal arm: a geometry
+// fault fails the parent rather than parking it.
 //
 // MUTATION: make handleComplexBurial park its geometry outcomes (laneClearSlotNotInLane
 // and its siblings) instead of failing: the parent is queued for a fault nothing
-// clears and the status assertion should fire, with both wait tests green.
-func TestComplexIntake_PlannerFaultStillFails(t *testing.T) {
+// clears and the status assertion should fire, with the wait test green.
+func TestComplexReplay_PlannerFaultStillFails(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
-	sc, parent, buried, _ := complexBuriedFixture(t, db, "CXFAULT", StatusPending)
+	sc, parent, buried, _ := complexBuriedFixture(t, db, "CXFAULT")
 	d, emitter := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
 	// A target slot detached from its lane: planUnbury refuses on geometry before
@@ -226,29 +186,13 @@ func TestComplexIntake_PlannerFaultStillFails(t *testing.T) {
 	// ErrNoShuffleSlot.
 	buried.Slot = detachedSlot(t, db, sc.Slots[1].ID)
 
-	d.planBuriedReshuffleAtIntake(parent, sc.Payload.Code, "line-1", buried)
+	d.handleComplexBurial(parent, buried)
 
 	assertPlannerFaultTerminal(t, db, parent)
 	if len(emitter.failed) != 1 {
 		t.Errorf("failed events = %d, want 1 — a fault the station is never told about is a fault "+
 			"nobody goes and fixes", len(emitter.failed))
 	}
-}
-
-// TestComplexReplay_PlannerFaultStillFails pins the scanner-path twin's terminal
-// arm. A separate test rather than a table row, so a divergence between the two
-// sites cannot hide inside a loop.
-func TestComplexReplay_PlannerFaultStillFails(t *testing.T) {
-	t.Parallel()
-	db := testDBShared(t)
-	sc, parent, buried, _ := complexBuriedFixture(t, db, "CXRPFAULT", StatusQueued)
-	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
-
-	buried.Slot = detachedSlot(t, db, sc.Slots[1].ID)
-
-	d.handleComplexBuriedOnReplay(parent, buried)
-
-	assertPlannerFaultTerminal(t, db, parent)
 }
 
 // detachedSlot returns the slot as the planner will see it with no parent lane.

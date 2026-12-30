@@ -85,6 +85,10 @@ type SendBack struct {
 	Outside  string        `json:"outside"`
 	Bin      string        `json:"bin"`
 	Outbound string        `json:"outbound"`
+	// BinID and Epoch are the outside's cart, and which load of it: what the page
+	// sends with the press (engine SendBack). Absent for none.
+	BinID int64 `json:"bin_id,omitempty"`
+	Epoch int64 `json:"epoch,omitempty"`
 	// CanCancel: waiting, with an order of its own that CANCEL would abort
 	// (protocol.ChangeoverStartActionFor says Cancel).
 	CanCancel bool `json:"can_cancel"`
@@ -111,7 +115,7 @@ func SendBackLine(f SendBackFacts) SendBack {
 	}
 	line := SendBack{Outside: f.Paired, Outbound: f.Outbound}
 	if f.Outside != nil {
-		line.Bin = f.Outside.BinLabel
+		line.Bin, line.BinID, line.Epoch = f.Outside.BinLabel, f.Outside.BinID, f.Outside.Epoch
 	}
 	if len(f.Own) > 0 {
 		line.State = SendBackWaiting

@@ -9,8 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol/testutil"
+	"shingocore/domain"
+	"shingocore/fleet"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -150,6 +153,27 @@ func TestApiRepairAnomaly_CarriedBinRefusalIsTheReasonVerbatim(t *testing.T) {
 	// operator is looking at already says.
 	if strings.Contains(body, "cannot be recovered by order right now") {
 		t.Errorf("body %q wraps the reason instead of showing it", body)
+	}
+}
+
+// A home Core could not read is no refusal: the button says what Core could not do
+// and to press again, and 500, never that the bin has nowhere to go.
+func TestApiRepairAnomaly_AHomeThatDoesNotReadIsNotARefusal(t *testing.T) {
+	t.Parallel()
+	h, db, robots := testHandlersWithRobotFleet(t)
+	sd := testdb.SetupStandardData(t, db)
+	deck := &nodes.Node{Name: bins.CarrierNodePrefix + "AMR-RU", IsSynthetic: true, Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(deck), "the robot's deck")
+	riding := testdb.CreateBinAtNode(t, db, sd.Payload.Code, deck.ID, "RIDING-RU")
+	_, err := db.Exec(`ALTER TABLE style_claims RENAME TO style_claims_hidden`)
+	testutil.MustNoErr(t, err, "hide where the claims send it")
+	robots.mu.Lock()
+	robots.robots = []fleet.RobotStatus{{VehicleID: "AMR-RU", Connected: true, Available: true, JackState: 1, JackIsFull: true, IsLoaded: true, LiftHeight: 0.0601}}
+	robots.mu.Unlock()
+	testutil.Eventually(t, 20*time.Second, func() bool { _, ok := h.engine.GetCachedRobotStatus("AMR-RU"); return ok })
+	rec := postJSON(t, h.apiRepairAnomaly, "/api/recovery/repair", map[string]any{"action": "recover_carried_bin", "bin_id": riding.ID})
+	if want := "Core could not read where the bin goes. Press again."; rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("%d %s, want 500 %q", rec.Code, rec.Body.String(), want)
 	}
 }
 
@@ -301,7 +325,9 @@ func TestBinsPage_OnlyABinWithAPartShowsACount(t *testing.T) {
 }
 
 // THE FLAGS SAY WHAT THEY ARE. Each flag was an emoji with its meaning only in a
-// hover title.
+// hover title. The anomaly stamp puts the count in doubt on a bin on the floor
+// alone: on one lost at _TRANSIT, or on a robot's deck, it says the bin went
+// missing, and the location cell says so with its note.
 func TestBinsPage_FlagsAreLabelled(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlers(t)
@@ -314,13 +340,32 @@ func TestBinsPage_FlagsAreLabelled(t *testing.T) {
 	_, err := db.Exec(`UPDATE bins SET locked = true, locked_by = 'op-2', payload_code = 'PART-A',
 		manifest_confirmed = false, anomaly_at = NOW() WHERE id = $1`, b.ID)
 	testutil.MustNoErr(t, err, "flag the bin")
+	transit, err := db.GetNodeByName(domain.TransitNodeName)
+	testutil.MustNoErr(t, err, "find _TRANSIT")
+	deck := &nodes.Node{Name: "_ROBOT:AMR-12", IsSynthetic: true, Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(deck), "a robot's deck")
+	lost, carried := binsAt(t, db, bt, "LOST"), binsAt(t, db, bt, "CARRIED")
+	for id, node := range map[int64]int64{lost.ID: transit.ID, carried.ID: deck.ID} {
+		_, err = db.Exec(`UPDATE bins SET node_id = $2, anomaly_at = NOW(), anomaly_note = 'went missing' WHERE id = $1`, id, node)
+		testutil.MustNoErr(t, err, "lose the bin")
+	}
 
-	row := binRowHTML(t, binsPage(t, h, loginCookie(t, h)), b.ID)
+	page := binsPage(t, h, loginCookie(t, h))
+	for _, away := range []*bins.Bin{lost, carried} {
+		row := binRowHTML(t, page, away.ID)
+		if strings.Contains(row, "needs a count") {
+			t.Errorf("%s is not on the floor and is flagged for its count:\n%s", away.Label, row)
+		}
+		if !strings.Contains(row, "went missing") {
+			t.Errorf("%s does not say it went missing:\n%s", away.Label, row)
+		}
+	}
+	row := binRowHTML(t, page, b.ID)
 	// Was: &#128274; &#9888; &#9940;, meaning in the title only.
 	for _, want := range []string{
 		`title="Locked by op-2">locked</span>`,
 		`title="Manifest unconfirmed">unconfirmed</span>`,
-		`>counts refused</span>`,
+		`title="Its count may be wrong: a line made another part into it while it still held parts, or its station counted parts that Core could not add. A count clears this.">needs a count</span>`,
 	} {
 		if !strings.Contains(row, want) {
 			t.Errorf("labelled flag %s missing from the row:\n%s", want, row)

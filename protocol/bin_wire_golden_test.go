@@ -95,6 +95,16 @@ func TestBinClearRequest_Golden(t *testing.T) {
 			req:  BinClearRequest{NodeName: "SMN_A1", BinID: 27, BinTypeCode: "KD-1"},
 			want: `{"node_name":"SMN_A1","bin_id":27,"bin_type_code":"KD-1"}`,
 		},
+		{
+			name: "a named bin, its trip left to Core",
+			req:  BinClearRequest{NodeName: "SMN_A1", BinID: 27, CoreSends: true},
+			want: `{"node_name":"SMN_A1","bin_id":27,"core_sends":true}`,
+		},
+		{
+			name: "of the load the tile showed",
+			req:  BinClearRequest{NodeName: "SMN_A1", BinID: 27, Epoch: 4, CoreSends: true},
+			want: `{"node_name":"SMN_A1","bin_id":27,"epoch":4,"core_sends":true}`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -118,7 +128,7 @@ var countMessages = []any{
 	ReleaseFence{}, OrderIngestRequest{}, IngestManifestItem{}, CatalogPayloadInfo{},
 	LinesideBucketLevel{}, UOPAdjustment{}, PlantClaim{}, ContainmentBin{}, NodeBinsRow{}, NodeBinInfo{},
 	BinLoadItem{}, BinLoadRequest{}, BinLoadResponse{}, BinCountRequest{}, BinCountResponse{},
-	BinClearResponse{}, HeldPartial{}, PartCreateRequest{}, HoldDropped{}, LinesideLevelEntry{},
+	BinClearRequest{}, BinPushRequest{}, BinClearResponse{}, HeldPartial{}, PartCreateRequest{}, HoldDropped{}, LinesideLevelEntry{},
 	ManifestItem{},
 }
 

@@ -330,7 +330,7 @@ func TestRefusalsDigest_ByCoreVersionAndReadFailure(t *testing.T) {
 		t.Errorf("newer Core: refusals digest = %q, want %q", got, want)
 	}
 	f.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedRefusals: want}})
-	if _, confirmed := f.eng.FeedTimes(protocol.FeedRefusals); confirmed.IsZero() {
+	if _, confirmed, _ := f.eng.FeedTimes(protocol.FeedRefusals); confirmed.IsZero() {
 		t.Error("an ack quoting the computed digest did not confirm it")
 	}
 

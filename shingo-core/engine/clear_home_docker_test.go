@@ -122,7 +122,7 @@ func clearBin(t *testing.T, db *store.DB, part string, nodeID int64, label strin
 
 func (r *clearRig) tap(t *testing.T) ClearHomeAnswer {
 	t.Helper()
-	return r.eng.ClearLoaderHome(clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name})
+	return r.eng.ClearLoaderHome(clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name}, ClearPress{})
 }
 
 // parentOf reads the live clear parent for the home, or nil.
@@ -554,11 +554,11 @@ func TestClearHome_CandidatesDecline_BirthTheTrade(t *testing.T) {
 func TestClearHome_TheExemptionClosesWhenTheJobEnds_WithNoWrite(t *testing.T) {
 	t.Parallel()
 	r := newClearRig(t, "CHZ", false)
-	job, refusal := r.eng.resolveClearJob(r.home, clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name})
+	job, refusal := r.eng.resolveClearJob(r.home, clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name}, nil)
 	if refusal != nil {
 		t.Fatalf("resolve: %+v", refusal.Body)
 	}
-	birth, _, err := r.eng.issueClear(job)
+	birth, _, err := r.eng.issueClear(job, ClearPress{})
 	testutil.MustNoErr(t, err, "birth")
 	found, err := r.db.FindEmptyCompatibleBin(r.part, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
 	if err != nil || found == nil || found.ID != r.e.ID {
@@ -828,15 +828,16 @@ func TestClearHome_StalledChapterSweepWaitsOnAHeldPartial(t *testing.T) {
 // birth's commit and its choice — the parent and the partial's move exist, the
 // carrier is zeroed, and no arm was taken. That is exactly the re-run's state
 // (the carrier on the home held by nobody, the partial's move waiting), so the
-// floor's re-run chooses, without re-zeroing.
+// floor's re-run chooses, without re-zeroing, and sends the station the clear's
+// rows, which it had not been sent.
 func TestClearHome_CrashAfterTheBirth_TheFloorChooses(t *testing.T) {
 	t.Parallel()
 	r := newClearRig(t, "CHA", true)
-	job, refusal := r.eng.resolveClearJob(r.home, clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name})
+	job, refusal := r.eng.resolveClearJob(r.home, clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name}, nil)
 	if refusal != nil {
 		t.Fatalf("resolve: %+v", refusal.Body)
 	}
-	birth, epoch, err := r.eng.issueClear(job)
+	birth, recorded, err := r.eng.issueClear(job, ClearPress{})
 	testutil.MustNoErr(t, err, "birth, then the crash")
 	if n := r.d.RerunClears(); n != 1 {
 		t.Fatalf("the floor re-ran %d, want 1", n)
@@ -847,8 +848,16 @@ func TestClearHome_CrashAfterTheBirth_TheFloorChooses(t *testing.T) {
 	}
 	e, err := r.db.GetBin(r.e.ID)
 	testutil.MustNoErr(t, err, "E")
-	if e.DeltaEpoch != epoch {
-		t.Errorf("re-zeroed: epoch %d, birth's %d", e.DeltaEpoch, epoch)
+	if e.DeltaEpoch != recorded.DeltaEpoch {
+		t.Errorf("re-zeroed: epoch %d, birth's %d", e.DeltaEpoch, recorded.DeltaEpoch)
+	}
+	for what, o := range map[string]*orders.Order{"parent": birth.Parent, "partial's move": birth.Partial} {
+		var told bool
+		testutil.MustNoErr(t, r.db.DB.QueryRow(`SELECT EXISTS (SELECT 1 FROM outbox WHERE dst_station = $1 AND msg_type = $2 AND strpos(convert_from(payload, 'UTF8'), $3) > 0)`,
+			clearStation, "data."+protocol.SubjectOrderProjected, o.EdgeUUID).Scan(&told), "outbox")
+		if !told {
+			t.Errorf("the station was not sent the clear's %s", what)
+		}
 	}
 }
 
@@ -1075,7 +1084,7 @@ func TestClearHomeDoor_Refusals(t *testing.T) {
 				return home(r)
 			},
 			http.StatusInternalServerError, func(r *clearRig) string {
-				return fmt.Sprintf("could not start the clear: clear manifest bin %d: ERROR: door fault (SQLSTATE P0001)", r.e.ID)
+				return fmt.Sprintf("Core could not clear %s. Press again.", r.home.Name)
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1085,7 +1094,7 @@ func TestClearHomeDoor_Refusals(t *testing.T) {
 			r.eng.SetBinsRowsFunc(rows)
 			req := tc.arrange(t, r)
 			before := r.snapDoor(t)
-			ans := r.eng.ClearLoaderHome(clearStation, req)
+			ans := r.eng.ClearLoaderHome(clearStation, req, ClearPress{})
 			// The refusal carries Core's current rows for the home and the spot it
 			// named: the rows the snapshot's own code reads now (the refusal
 			// wrote nothing), the home's first.
@@ -1098,6 +1107,10 @@ func TestClearHomeDoor_Refusals(t *testing.T) {
 			if len(now) == 0 || now[0].Node != req.HomeNode {
 				t.Fatalf("rows now = %+v, want the home's first", now)
 			}
+			if (ans.Err != nil) != (tc.status == http.StatusInternalServerError) {
+				t.Errorf("answer %d carries the error %v; only a could not has one", ans.Status, ans.Err)
+			}
+			ans.Err = nil
 			want := ClearHomeAnswer{Status: tc.status, Body: protocol.ClearHomeResponse{Status: "error", Error: tc.sentence(r), Rows: now}}
 			if !reflect.DeepEqual(ans, want) {
 				t.Errorf("answer:\n got %d %+v\nwant %d %+v", ans.Status, ans.Body, want.Status, want.Body)
@@ -1141,13 +1154,13 @@ func TestDeclaration_EveryClearWaitsForTheStationBeforeItHoldsTheCart(t *testing
 	t.Run("a home's clear", func(t *testing.T) {
 		t.Parallel()
 		r := newClearRig(t, "CLK", false)
-		job, refusal := r.eng.resolveClearJob(r.home, clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name})
+		job, refusal := r.eng.resolveClearJob(r.home, clearStation, protocol.ClearHomeRequest{HomeNode: r.home.Name}, nil)
 		if refusal != nil {
 			t.Fatalf("resolve: %+v", refusal.Body)
 		}
 		testdb.OnTheLog(t, r.db, clearStation, r.home.Name, 3)
 		if err := testdb.DeclaresAfterTheStation(t, r.db, clearStation, job.Empty.ID, "the home's clear", func() error {
-			_, _, err := r.eng.issueClear(job)
+			_, _, err := r.eng.issueClear(job, ClearPress{})
 			return err
 		}); err != nil {
 			t.Fatalf("the home's clear after the page: %v", err)
@@ -1166,7 +1179,7 @@ func TestDeclaration_EveryClearWaitsForTheStationBeforeItHoldsTheCart(t *testing
 		const station = "edge-clear-lock.line"
 		testdb.OnTheLog(t, db, station, n.Name, 3)
 		if err := testdb.DeclaresAfterTheStation(t, db, station, booked.ID, "the booked CLEAR", func() error {
-			_, err := eng.ClearForReuseStampAndBookDeparture(booked.ID, nodeID, nil, bins.StampNone, nil)
+			_, err := eng.ClearForReuseStampAndBookDeparture(booked.ID, nodeID, nil, bins.StampNone, nil, service.Beside{})
 			return err
 		}); err != nil {
 			t.Fatalf("the booked CLEAR after the page: %v", err)

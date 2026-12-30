@@ -1,6 +1,8 @@
 package dispatch
 
 import (
+	"log"
+
 	"shingo/protocol"
 	"shingocore/dispatch/plan"
 	"shingocore/store/orders"
@@ -47,7 +49,37 @@ func WriteQueueDetail(db QueueDetailStore, logf func(string, ...any), who string
 	order *orders.Order, code protocol.QueueCode, cause QueueCause, params QueueParams) bool {
 	return writeQueueWait(db, logf, who, order,
 		QueueWait{Code: string(code), Cause: string(cause),
-			Reason: FormatQueueSentence(code, withCartsInFront(cause, withWantedKind(order, params)))})
+			Reason: waitSentence(code, cause, withWantedKind(order, params))})
+}
+
+// databaseSilent is the sentence of a wait on Core's own database, whatever was
+// being asked for: nothing on the floor is missing, and nobody has to do anything.
+const databaseSilent = "Core's database did not answer. Core tries again by itself."
+
+// waitSentence is what a wait says: the code's sentence over its params, but for a
+// cause that is a failed read (QueueCause.Unread), where the code's own words would
+// name a shortage nobody found.
+// PIN: TestWriteQueueDetail_AFailedReadSaysSoUnderEveryCode
+func waitSentence(code protocol.QueueCode, cause QueueCause, params QueueParams) string {
+	if cause.Unread() {
+		return databaseSilent
+	}
+	return FormatQueueSentence(code, withCartsInFront(cause, params))
+}
+
+// ParkUnread parks order on a read or a write of Core's own that failed (err):
+// nothing was found out, so nothing is ended or sent on it, and the next pass asks
+// again. code is what the caller was asking for. It lets go of nothing: a caller
+// whose order must not wait holding (a stopped pair's) lets go itself.
+func ParkUnread(db QueueDetailStore, logf func(string, ...any), who string,
+	order *orders.Order, code protocol.QueueCode, err error) {
+	logf("%s: order %d: %v — waiting for the database", who, order.ID, err)
+	WriteQueueDetail(db, logf, who, order, code, CauseReadFailed, QueueParams{})
+}
+
+// parkUnread is ParkUnread in this package's name.
+func (d *Dispatcher) parkUnread(order *orders.Order, code protocol.QueueCode, err error) {
+	ParkUnread(d.db, log.Printf, "dispatch", order, code, err)
 }
 
 // withCartsInFront is p marked as a wait for the carts in front to leave when

@@ -30,11 +30,15 @@ import (
 
 // Stage2EdgeUUIDPrefix marks stage 2's pull and DrainEdgeUUIDPrefix the
 // drain's, beside core-l1- and core-u1- (the loader loop's asks), core-mnt-
-// (the level keeper) and core-sp- (its surplus arm). The engine confirms a landed
-// one of these two and of the arm's: there is no receipt to wait for.
+// (the level keeper) and core-sp- (its surplus arm). SpareEdgeUUIDPrefix marks
+// both orders of a kept spot, the refill and the take-home (KeepSpare), and
+// SendOutEdgeUUIDPrefix a cart's trip out of a loader's window (TapWindow). The engine confirms a landed one of these four and of the
+// arm's: there is no receipt to wait for.
 const (
-	Stage2EdgeUUIDPrefix = "core-s2-"
-	DrainEdgeUUIDPrefix  = "core-dr-"
+	Stage2EdgeUUIDPrefix  = "core-s2-"
+	DrainEdgeUUIDPrefix   = "core-dr-"
+	SpareEdgeUUIDPrefix   = "core-ks-"
+	SendOutEdgeUUIDPrefix = "core-out-"
 )
 
 // PullStage2 moves bare carts from a pair's wait group into its free stage-2
@@ -142,7 +146,7 @@ func (d *Dispatcher) pullInto(free []*nodes.Node, carts []*bins.Bin, prefix, des
 
 // windowMove issues one move of cart c into window w, for the cart and holding
 // the window from its issue (Need.Cart, Need.Window), and acquires it once
-// (acquireCoreAsk, under the loader's lock its pull holds). The plan is the bin
+// (AcquireStanding, under the loader's lock its pull holds). The plan is the bin
 // move's (PlanMove). A window pull is Core's own errand, so it takes no hold
 // another order has: a stranger's hold on the cart, or another order's on the
 // window (ErrWindowTaken), refuses the issue. It asks no dig verdict (the
@@ -177,7 +181,7 @@ func (d *Dispatcher) windowMove(prefix, desc string, c *bins.Bin, w *nodes.Node,
 	if err != nil {
 		return err
 	}
-	d.acquireCoreAsk(order)
+	d.AcquireStanding(order.ID)
 	return nil
 }
 

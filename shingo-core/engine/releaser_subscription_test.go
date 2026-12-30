@@ -34,6 +34,7 @@ func TestDeclaredReleaserEventsAreSubscribed(t *testing.T) {
 		"Dispatcher.AdvanceCompoundOrder":     {"wiring.go"},
 		"Dispatcher.RedriveTableTurns":        {"wiring_vendor_status.go", "engine_background.go"},
 		"Dispatcher.RedriveUnsettledReleases": {"wiring_vendor_status.go"},
+		"Dispatcher.RedriveRedirects":         {"wiring_vendor_status.go"},
 	}
 
 	sources := map[string]string{}

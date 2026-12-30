@@ -4,8 +4,10 @@ package messaging
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"runtime"
 	"sync"
 	"testing"
@@ -14,17 +16,55 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"shingo/protocol"
+	"shingo/protocol/router"
 	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/dispatch"
 	"shingocore/fleet"
 	"shingocore/internal/testdb"
 	"shingocore/messaging/middleware"
+	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/payloads"
 )
+
+// TestCoreHandler_TheAckAndTheRegisteredReplyNameTheirAsk: Core's heartbeat
+// ack names the heartbeat it answers, and its registered reply the register,
+// by envelope id (CorID), as they reach the outbox; the Edge takes either
+// only as the answer to an ask of its own process (shingo-edge engine
+// TakeCoreAnswer), so an answer naming nothing would be refused.
+func TestCoreHandler_TheAckAndTheRegisteredReplyNameTheirAsk(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	svc := NewCoreDataService(db, NewCoreHandler(db, nil, "core", "dispatch", nil), service.EpochAnnounce{})
+	src, dst := protocol.Address{Role: protocol.RoleEdge, Station: "edge.cor"}, protocol.Address{Role: protocol.RoleCore}
+	register, err := protocol.NewDataEnvelope(protocol.SubjectEdgeRegister, src, dst, &protocol.EdgeRegister{})
+	testutil.MustNoErr(t, err, "register")
+	heartbeat, err := protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat, src, dst, &protocol.EdgeHeartbeat{})
+	testutil.MustNoErr(t, err, "heartbeat")
+
+	svc.HandleEdgeRegister(register, &protocol.EdgeRegister{})
+	svc.HandleEdgeHeartbeat(heartbeat, &protocol.EdgeHeartbeat{})
+
+	want := map[string]string{protocol.SubjectEdgeRegistered: register.ID, protocol.SubjectEdgeHeartbeatAck: heartbeat.ID}
+	rows, err := db.ListPendingOutbox(100)
+	testutil.MustNoErr(t, err, "outbox")
+	got := map[string]string{}
+	for _, row := range rows {
+		var env protocol.Envelope
+		testutil.MustNoErr(t, json.Unmarshal(row.Payload, &env), "decode envelope")
+		var d protocol.Data
+		testutil.MustNoErr(t, env.DecodePayload(&d), "decode data")
+		if _, answer := want[d.Subject]; answer {
+			got[d.Subject] = env.CorID
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Core's answers name %v, want the ids of the asks they answer, %v", got, want)
+	}
+}
 
 type countingBackend struct {
 	cancels int
@@ -59,7 +99,7 @@ func (noopEmitter) EmitOrderDispatched(orderID int64, vendorOrderID, sourceNode,
 func (noopEmitter) EmitOrderFailed(orderID int64, edgeUUID, stationID, errorCode, detail string, recovers *int64) {
 }
 func (noopEmitter) EmitOrderSkipped(orderID int64, edgeUUID, stationID, errorCode, detail string) {}
-func (noopEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, recovers *int64) {
+func (noopEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, code protocol.TermCode, byPerson bool, recovers *int64) {
 }
 func (noopEmitter) EmitOrderCompleted(orderID int64, edgeUUID, stationID string, recovers *int64) {}
 func (noopEmitter) EmitOrderResumed(orderID int64, edgeUUID, stationID string)                    {}
@@ -90,7 +130,7 @@ func TestCoreHandlerDeduplicatesRedirectByEnvelopeID(t *testing.T) {
 	backend := &countingBackend{}
 	dispatcher := dispatch.NewDispatcher(db, backend, noopEmitter{}, "core", "dispatch", nil)
 	handler := NewCoreHandler(db, nil, "core", "dispatch", dispatcher)
-	dedupMW := middleware.NewInboxDedup(db, nil)
+	dedupMW := middleware.NewInboxDedup(db, nil, nil)
 
 	env := &protocol.Envelope{
 		ID:   "msg-redirect-1",
@@ -132,7 +172,7 @@ func TestCoreHandlerDeduplicatesOrderRequestByEnvelopeID(t *testing.T) {
 	backend := &countingBackend{}
 	dispatcher := dispatch.NewDispatcher(db, backend, noopEmitter{}, "core", "dispatch", nil)
 	handler := NewCoreHandler(db, nil, "core", "dispatch", dispatcher)
-	dedupMW := middleware.NewInboxDedup(db, nil)
+	dedupMW := middleware.NewInboxDedup(db, nil, nil)
 
 	env := &protocol.Envelope{
 		ID:   "msg-request-1",
@@ -183,7 +223,7 @@ func TestCoreHandlerDeduplicationPersistsAcrossHandlerRestart(t *testing.T) {
 		Quantity:     1,
 	}
 
-	dedupMW := middleware.NewInboxDedup(db, nil)
+	dedupMW := middleware.NewInboxDedup(db, nil, nil)
 
 	first := NewCoreHandler(db, nil, "core", "dispatch", dispatch.NewDispatcher(db, &countingBackend{}, noopEmitter{}, "core", "dispatch", nil))
 	dedupMW(env, env.Type, func() { first.HandleOrderRequest(env, req) })
@@ -218,7 +258,7 @@ func TestCoreHandlerDeduplicatesReceiptAcrossHandlerRestart(t *testing.T) {
 	}
 	req := &protocol.OrderReceipt{OrderUUID: order.EdgeUUID, ReceiptType: "delivered", FinalCount: 1}
 
-	dedupMW := middleware.NewInboxDedup(db, nil)
+	dedupMW := middleware.NewInboxDedup(db, nil, nil)
 
 	first := NewCoreHandler(db, nil, "core", "dispatch", dispatch.NewDispatcher(db, &countingBackend{}, noopEmitter{}, "core", "dispatch", nil))
 	dedupMW(env, env.Type, func() { first.HandleOrderReceipt(env, req) })
@@ -309,7 +349,7 @@ func TestCoreHandler_AnOrderCutInHalfIsCreatedOnceAfterRedelivery(t *testing.T) 
 			deliver := func(on *store.DB, work func()) {
 				h := NewCoreHandler(on, nil, "core", "dispatch",
 					dispatch.NewDispatcher(on, &countingBackend{}, noopEmitter{}, "core", "dispatch", nil))
-				middleware.NewInboxDedup(on, nil)(env, env.Type, func() {
+				middleware.NewInboxDedup(on, nil, nil)(env, env.Type, func() {
 					work()
 					h.HandleOrderRequest(env, req)
 				})
@@ -390,6 +430,165 @@ func cutByACrash(t *testing.T, first *store.DB, deliver func(on *store.DB, work 
 	return false
 }
 
+// TestCoreHandler_AMessageOutlastsAFailedDedupRead: Core reads the inbox to see
+// whether a RELEASE or a CANCEL is a repeat, and the database fails that read
+// (the table locked past the pool's lock_timeout): once, then it is free again,
+// or until this Core is stopped. The message is handled all the same, once: by
+// this Core, or by the next, whom the broker offers it again. The message
+// behind it is an ordinary cancel, which a commit must not carry the group past
+// while the first is not handled.
+// cost: 6 leaves, each its own cloned database, each waiting out the pool's lock_timeout: the failed read is
+// the database's own.
+func TestCoreHandler_AMessageOutlastsAFailedDedupRead(t *testing.T) {
+	t.Parallel()
+	const topic, station = "shingo.orders", "edge.1"
+	for _, tc := range []struct {
+		msgType string
+		payload any
+		want    protocol.Status // the order's status once the message is handled
+	}{
+		{protocol.TypeOrderRelease, &protocol.OrderRelease{OrderUUID: "uuid-leg"}, dispatch.StatusInTransit},
+		{protocol.TypeOrderCancel, &protocol.OrderCancel{OrderUUID: "uuid-leg", Reason: "cancelled by operator"},
+			dispatch.StatusCancelled},
+	} {
+		for _, reads := range []string{"answers", "fails once", "fails until Core is stopped"} {
+			t.Run(tc.msgType+"/the read "+reads, func(t *testing.T) {
+				t.Parallel()
+				db, cfg := testdb.OpenWithConfig(t)
+				testdb.SetupStandardData(t, db)
+				staged := testdb.CreateOrder(t, db, func(o *orders.Order) {
+					o.EdgeUUID, o.StationUID, o.OrderType = "uuid-leg", station, dispatch.OrderTypeComplex
+					o.Status, o.DeliveryNode = dispatch.StatusStaged, "STORAGE-A1"
+					o.StepsJSON = `[{"action":"wait","node":"LINE1-IN","wait_kind":"station"},` +
+						`{"action":"pickup","node":"LINE1-IN"},{"action":"dropoff","node":"STORAGE-A1"}]`
+				})
+				testutil.MustNoErr(t, db.UpdateOrderVendor(staged.ID, "job-leg", "WAITING", ""), "the fleet's job")
+				testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID, o.StationUID = "uuid-behind", station })
+
+				part := &partition{}
+				for _, m := range []struct {
+					msgType string
+					payload any
+				}{{tc.msgType, tc.payload}, {protocol.TypeOrderCancel, &protocol.OrderCancel{OrderUUID: "uuid-behind"}}} {
+					env, err := protocol.NewEnvelope(m.msgType, protocol.Address{Role: protocol.RoleEdge, Station: station},
+						protocol.Address{Role: protocol.RoleCore}, m.payload)
+					testutil.MustNoErr(t, err, "envelope")
+					raw, err := env.Encode()
+					testutil.MustNoErr(t, err, "encode")
+					part.msgs = append(part.msgs, kafka.Message{Topic: topic, Value: raw})
+				}
+				backend := testdb.NewTrackingBackend()
+				handled := func() bool {
+					return testdb.RequireOrder(t, db, "uuid-leg").Status == tc.want &&
+						testdb.RequireOrder(t, db, "uuid-behind").Status == dispatch.StatusCancelled
+				}
+				// core runs one Core on the partition from its committed offset, on
+				// a pool of its own, until both messages are handled or committed,
+				// and stops it as main does.
+				core := func(meanwhile func(pool *store.DB) (stop bool)) {
+					pool, err := store.OpenWithoutMigrate(cfg)
+					testutil.MustNoErr(t, err, "open a Core's pool")
+					defer pool.Close()
+					h := NewCoreHandler(pool, nil, "core", "dispatch",
+						dispatch.NewDispatcher(pool, backend, noopEmitter{}, "core", "dispatch", nil))
+					reader := part.reader()
+					c := NewClient(&config.MessagingConfig{})
+					c.kafka = &kafkaState{readers: map[string]kafkaReader{topic: reader}}
+					r := router.New[string]()
+					r.UseFor(middleware.NewInboxDedup(pool, c.Hold, nil), protocol.TypeOrderRelease, protocol.TypeOrderCancel)
+					router.Register(r, protocol.TypeOrderRelease, h.HandleOrderRelease)
+					router.Register(r, protocol.TypeOrderCancel, h.HandleOrderCancel)
+					in := protocol.NewIngestor(nil)
+					in.Dispatch = func(env *protocol.Envelope) { r.Dispatch(env, env.Type) }
+
+					done := make(chan struct{})
+					go func() {
+						defer close(done)
+						c.readLoop(topic, reader, func(_ string, data []byte) { in.HandleRaw(data) })
+					}()
+					stop := meanwhile(pool)
+					for deadline := time.Now().Add(10 * time.Second); !stop && time.Now().Before(deadline); {
+						if handled() || part.committed() == int64(len(part.msgs)) {
+							break
+						}
+						time.Sleep(20 * time.Millisecond)
+					}
+					c.Close()
+					<-done
+				}
+
+				answers := func(*store.DB) (stop bool) { return false }
+				switch reads {
+				case "answers":
+					core(answers)
+				case "fails once":
+					failed, letGo := lockInbox(t, db)
+					core(func(pool *store.DB) bool { failed(pool); letGo(); return false })
+				default:
+					failed, letGo := lockInbox(t, db)
+					core(func(pool *store.DB) bool { failed(pool); return true })
+					if n := part.committed(); n != 0 {
+						t.Errorf("the stopped Core committed to offset %d with neither message handled", n)
+					}
+					letGo()
+				}
+				if part.committed() < int64(len(part.msgs)) {
+					core(answers) // the restart: the broker offers what was not committed
+				}
+
+				leg := testdb.RequireOrder(t, db, "uuid-leg")
+				if leg.Status != tc.want {
+					t.Errorf("the station's %s was never handled: its order is %q, want %q, and the group is committed "+
+						"to offset %d of %d, so it is not offered again", tc.msgType, leg.Status, tc.want,
+						part.committed(), len(part.msgs))
+				}
+				told := len(backend.ReleaseCalls())
+				if tc.msgType == protocol.TypeOrderCancel {
+					told = len(backend.CancelRequests())
+				}
+				if told != 1 {
+					t.Errorf("the fleet was told of the %s %d time(s), want once", tc.msgType, told)
+				}
+				testdb.AssertOrderStatus(t, db, "uuid-behind", dispatch.StatusCancelled)
+			})
+		}
+	}
+}
+
+// lockInbox takes the inbox table. failed waits for the pool's read of it to
+// queue behind the lock and then past the pool's lock_timeout, so that read has
+// failed; letGo frees the table.
+func lockInbox(t *testing.T, db *store.DB) (failed func(pool *store.DB), letGo func()) {
+	t.Helper()
+	tx, err := db.Begin()
+	testutil.MustNoErr(t, err, "begin")
+	t.Cleanup(func() { tx.Rollback() })
+	_, err = tx.Exec(`LOCK TABLE inbox IN ACCESS EXCLUSIVE MODE`)
+	testutil.MustNoErr(t, err, "lock the inbox")
+	failed = func(pool *store.DB) {
+		t.Helper()
+		var ms int
+		testutil.MustNoErr(t, pool.QueryRow(`SELECT setting::int FROM pg_settings WHERE name = 'lock_timeout'`).Scan(&ms),
+			"the pool's lock_timeout")
+		if ms <= 0 {
+			t.Fatal("fixture: the pool has no lock_timeout, so its read would wait for the lock and not fail")
+		}
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			var waiting bool
+			testutil.MustNoErr(t, db.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_locks
+				WHERE relation = 'inbox'::regclass AND NOT granted)`).Scan(&waiting), "who waits for the inbox")
+			if waiting {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("fixture: Core never read the inbox")
+			}
+		}
+		time.Sleep(time.Duration(ms)*time.Millisecond + 300*time.Millisecond)
+	}
+	return failed, func() { testutil.MustNoErr(t, tx.Rollback(), "let the inbox go") }
+}
+
 // partition is one Kafka partition and its consumer group's committed offset. A
 // reader starts at the committed offset; a commit through a closed reader moves
 // nothing, and a fetch from one ends, as kafka-go v0.4.50's Reader answers
@@ -450,6 +649,8 @@ func (r *partitionReader) CommitMessages(_ context.Context, msgs ...kafka.Messag
 	}
 	return nil
 }
+
+func (r *partitionReader) Stats() kafka.ReaderStats { return kafka.ReaderStats{} }
 
 func (r *partitionReader) Close() error {
 	r.once.Do(func() { close(r.closed) })

@@ -42,7 +42,7 @@ func (e *Engine) classifySwapLegsBySteps(processNode string, posEvacID, posSuppl
 //	press-index, FLIPPED       | EVAC       | SUPPLY     | leg A  (the evac)
 //
 // store.ResolveSwapPair labels the pair positionally (staged→evac,
-// active→supply) over applyProducePlan's active=A, staged=B: right for
+// active→supply) over sendSwap's active=A, staged=B: right for
 // two_robot, inverted for both press-index shapes. The wrong leg clears the
 // manifest of the bin placed onto the press (the ALN_002 shape). Consume role:
 // the produce branch of ReleaseOrderWithLineside discards remaining_uop.
@@ -187,7 +187,7 @@ func TestClassifySwapLegsBySteps_ClassifiesAWellFormedPair(t *testing.T) {
 // ── helpers ──────────────────────────────────────────────────────────────
 
 // seedConsumeSwapPair builds a consume-role swap at a press with both legs
-// staged, siblings linked, and the runtime slots filled the way applyProducePlan
+// staged, siblings linked, and the runtime slots filled the way sendSwap
 // fills them: active = leg A, staged = leg B.
 //
 // The steps come from the REAL builders via BuildSwapDispatch. A hand-written
@@ -236,7 +236,7 @@ func seedConsumeSwapPair(t *testing.T, db *store.DB, mode protocol.SwapMode, fli
 	}
 	_, err = db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
-	// active = A, staged = B — the mapping applyProducePlan writes and
+	// active = A, staged = B — the mapping sendSwap writes and
 	// ResolveSwapPair reads.
 	testutil.MustNoErr(t, db.UpdateProcessNodeRuntimeOrders(nodeID, &legA.ID, &legB.ID), "runtime slots")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, &claim.ID, 0), "bind claim to runtime")

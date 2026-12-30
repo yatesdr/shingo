@@ -1,6 +1,7 @@
 package www
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,7 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
+	"shingoedge/corelink"
 	"shingoedge/engine"
 )
 
@@ -22,8 +27,8 @@ import (
 // Nothing else sees the difference: the order put back compiles and passes
 // every other test.
 //
-// Not listed: /request and /finalize answer NodeOrderResult (the chain's
-// prime_orders, the swap's order_a and order_b) for the API's callers, and
+// Not listed: /request and /finalize answer NodeOrderResult (the
+// swap's order_a and order_b) for the API's callers, and
 // changeover.js reads the changeover /start and /preview bodies.
 func TestOperatorActionsAnswerWithAnAcknowledgement(t *testing.T) {
 	t.Parallel()
@@ -79,16 +84,15 @@ func TestOperatorActionsAnswerWithAnAcknowledgement(t *testing.T) {
 }
 
 // cycle_mode is gone from NodeOrderResult and must not come back: it read
-// "simple" for both a produce round with no swap and a consume downgrade, so
-// the discrimination it looks like it offers is one it cannot make: a reader
-// keys on the swap legs instead.
+// "simple" for two different rounds, so the discrimination it looks like it
+// offers is one it cannot make: a reader keys on the swap legs instead.
 func TestNodeOrderResultHasNoCycleMode(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile("../engine/operator_stations.go")
 	testutil.MustNoErr(t, err, "read operator_stations.go")
 	if strings.Contains(string(b), `json:"cycle_mode"`) {
 		t.Error(`cycle_mode is back on NodeOrderResult. It has no reader, and it cannot serve the ` +
-			`one it would attract: a round with no swap and a consume downgrade both report "simple". ` +
+			`one it would attract. ` +
 			`Discriminate on the swap legs, not on this.`)
 	}
 }
@@ -108,5 +112,76 @@ func TestWriteAskPending_SaysSentNotFailed(t *testing.T) {
 	}
 	if writeAskPending(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/x", nil), errors.New("refused")) {
 		t.Error("an ordinary error was answered as pending")
+	}
+}
+
+// TestWriteRefusal_WaitingOnCoreIsANotice: a door's refusal that ends when
+// Core answers (engine.WaitsOnCore) is written in its own sentence with the
+// notice flag, which the station shows as a notice; any other keeps the
+// caller's status and no flag.
+func TestWriteRefusal_WaitingOnCoreIsANotice(t *testing.T) {
+	t.Parallel()
+	waiting := fmt.Errorf("push: %w", &engine.BinsNotCurrent{Node: "PUSH-NODE", Why: corecopy.NotActableNoAck})
+	rec := httptest.NewRecorder()
+	writeRefusal(rec, http.StatusConflict, waiting)
+	var body struct {
+		Error  string `json:"error"`
+		Notice bool   `json:"notice"`
+	}
+	testutil.MustNoErr(t, json.NewDecoder(rec.Body).Decode(&body), "decode")
+	if rec.Code != http.StatusBadRequest || !body.Notice || body.Error != waiting.Error() {
+		t.Errorf("waiting on Core = %d %+v, want 400, the notice flag and %q", rec.Code, body, waiting.Error())
+	}
+	rec = httptest.NewRecorder()
+	writeRefusal(rec, http.StatusConflict, errors.New("refused"))
+	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "notice") {
+		t.Errorf("an ordinary refusal = %d %s, want 409 and no notice", rec.Code, rec.Body.String())
+	}
+}
+
+// TestCoreNotHeard_IsANoticeFromEveryDoor: a press refused because Core has not
+// been heard yet ends by itself, so each door that asks Core shows it as a
+// notice, in the press's own sentence; one refused because Core must be updated
+// is an error.
+func TestCoreNotHeard_IsANoticeFromEveryDoor(t *testing.T) {
+	t.Parallel()
+	h, _ := newOperatorStationsRouter(t)
+	stub := h.orchestration.(*stubEngine)
+	seen := map[string]any{"bin_id": 42, "epoch": 3}
+	for name, door := range map[string]struct {
+		press http.HandlerFunc
+		body  map[string]any
+		older int // the status of a refusal that asks something of a person
+	}{
+		"PUSH":               {h.apiPushBin, seen, http.StatusBadRequest},
+		"BRING PARTIAL HOME": {h.apiClearLoaderHome, seen, http.StatusBadGateway},
+		"REQUEST EMPTY":      {h.apiRequestEmptyBin, map[string]any{"seen": []any{}}, http.StatusBadRequest},
+		"REQUEST FULL":       {h.apiRequestFullBin, map[string]any{"seen": []any{}}, http.StatusBadRequest},
+		"the order page's": {h.apiCreateRetrieveOrder, map[string]any{"payload_code": "SYN-A", "delivery_node": "SYN-L", "quantity": 1},
+			http.StatusInternalServerError},
+	} {
+		for _, why := range []error{corelink.ErrCoreNotHeard, corelink.ErrCoreOlder} {
+			err := fmt.Errorf("cannot X — %w, nothing was done", why)
+			stub.pushBinErr, stub.clearLoaderHomeErr, stub.requestEmptyBinErr = err, err, err
+			stub.requestFullBinErr, stub.apiRetrieveErr = err, err
+			mux := chi.NewRouter()
+			mux.Post("/{id}", door.press)
+
+			resp := doRequest(t, mux, "POST", "/1", door.body, nil)
+
+			var body struct {
+				Error  string `json:"error"`
+				Notice bool   `json:"notice"`
+			}
+			testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&body), "decode "+name)
+			resp.Body.Close()
+			notice, status := errors.Is(why, corelink.ErrCoreNotHeard), door.older
+			if notice {
+				status = http.StatusBadRequest
+			}
+			if resp.StatusCode != status || body.Notice != notice || body.Error != err.Error() {
+				t.Errorf("%s, %v: %d %+v, want %d, notice %v and %q", name, why, resp.StatusCode, body, status, notice, err)
+			}
+		}
 	}
 }

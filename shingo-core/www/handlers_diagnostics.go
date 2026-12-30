@@ -2,11 +2,14 @@ package www
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
+	"shingocore/asks"
+	"shingocore/dispatch"
 	"shingocore/engine"
 )
 
@@ -229,16 +232,7 @@ func (h *Handlers) apiRepairAnomaly(w http.ResponseWriter, r *http.Request) {
 		}
 		order, detail, err := h.engine.Recovery().RecoverCarriedBin(req.BinID, actor)
 		if err != nil {
-			// The reason, verbatim: each refusal is a sentence written for a
-			// person, and the bins page's button shows what it is given.
-			// Error() would wrap it in "bin 5 cannot be recovered by order
-			// right now:", which the operator's row already says.
-			var refused *engine.CarriedBinNotRecoverable
-			if errors.As(err, &refused) {
-				h.jsonError(w, refused.Reason, http.StatusBadRequest)
-				return
-			}
-			h.jsonError(w, err.Error(), http.StatusBadRequest)
+			h.carriedBinNotOrdered(w, req.BinID, err)
 			return
 		}
 		// THE ONLY CASE THAT ANSWERS WITH MORE THAN "ok", because it is the only
@@ -258,4 +252,23 @@ func (h *Handlers) apiRepairAnomaly(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.jsonSuccess(w)
+}
+
+// carriedBinNotOrdered answers a Recover press that made no order. A refusal is its
+// reason, verbatim: each is a sentence written for a person, and Error() would wrap
+// it in "bin 5 cannot be recovered by order right now:", which the operator's row
+// already says. A home Core could not read is none, and the press is to be made again.
+// PIN: TestApiRepairAnomaly_CarriedBinRefusalIsTheReasonVerbatim
+// PIN: TestApiRepairAnomaly_AHomeThatDoesNotReadIsNotARefusal
+func (h *Handlers) carriedBinNotOrdered(w http.ResponseWriter, binID int64, err error) {
+	var refused *engine.CarriedBinNotRecoverable
+	switch {
+	case errors.As(err, &refused):
+		h.jsonError(w, refused.Reason, http.StatusBadRequest)
+	case errors.Is(err, dispatch.ErrHomeUnread):
+		log.Printf("www: recover carried bin %d: %v", binID, err)
+		h.jsonError(w, asks.CouldNot("read where the bin goes", err).Sentence, http.StatusInternalServerError)
+	default:
+		h.jsonError(w, err.Error(), http.StatusBadRequest)
+	}
 }

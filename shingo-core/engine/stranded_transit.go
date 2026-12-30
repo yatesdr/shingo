@@ -15,11 +15,13 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingo/shared/planttime"
 	"shingocore/domain"
 	"shingocore/fleet"
 	"shingocore/service"
@@ -64,8 +66,9 @@ func (e *Engine) inferStrandedTransitBin(orderID int64) {
 		}
 		// Only a cart actually stranded: on _TRANSIT with nobody holding it. A
 		// cart that reached its drop, or that another order has already picked
-		// up, is not this function's business.
-		if bin.NodeName != transitNodeName || bin.ClaimedBy != nil {
+		// up, is not this function's business. Nor is one a person's set-down
+		// left lost (domain.Bin.LostByHand): the order's robot cannot say where.
+		if bin.NodeName != transitNodeName || bin.LostByHand || bin.ClaimedBy != nil {
 			continue
 		}
 		robot, haveRobot := e.GetCachedRobotStatus(order.RobotID)
@@ -105,7 +108,7 @@ func (e *Engine) placeStrandedBin(binID int64, robotID string, robot fleet.Robot
 	// live robot and no Busy check: the reading was taken at rest.
 	// PIN: TestStrandedTransit_ASetDownDuringTheOrderIsWhereTheBinWent
 	window := e.strandedSweepWindow()
-	obs, expired, held := e.heldDrop(binID, window)
+	obs, verdict, held := e.heldDrop(binID, window)
 
 	var carrying, certain bool
 	if haveRobot {
@@ -120,13 +123,17 @@ func (e *Engine) placeStrandedBin(binID int64, robotID string, robot fleet.Robot
 		return
 	}
 	if held {
-		if expired {
+		switch verdict {
+		case dropPlaceToCome:
+			// Its robot has restarted and does not know where it is yet. Nothing
+			// is written: the sweep asks again (fillBlankDrops).
+		case dropExpired:
 			e.declineInferred(binID, robotID, obs, e.placementIntent(binID),
 				"drop observed more than "+window.String()+" ago, never placed — too old to record", true)
-			return
-		}
-		if e.placeInferred(binID, robotID, obs, true) {
-			e.forgetDrop(binID)
+		default:
+			if e.placeInferred(binID, robotID, obs, true) {
+				e.forgetDrop(binID)
+			}
 		}
 		return
 	}
@@ -231,16 +238,17 @@ func (e *Engine) pickupAt(ord *orders.Order, binID int64) (time.Time, bool) {
 
 // placeInferred is the placement gate both inference paths share, in the
 // order things can be known: the deck at rest and empty (the caller's
-// precondition); the reported point resolved to a node (identity, then the
-// scene alias), declining a miss or an ambiguity; the node's bin-type config
-// (binTypeRefusal); then the placement. A set-down the watch saw
-// (watchedUnload) is placed as an arrival, and PlaceObserved evicts a stale
-// record there; a single reading of a parked robot declines a node Core shows
-// occupied. The order's intended drop goes into the log line, the note and the
-// audit row on every outcome and gates none: an operator often cancels
-// because the plan was wrong. watchedUnload also picks the words.
+// precondition); the point it stands at resolved to a node, declining a miss or an
+// ambiguity, and never the last point it left, for a robot on a spot names it; the node's bin-type config (binTypeRefusal); then the placement. A
+// set-down the watch saw (watchedUnload, which also picks the words) is placed
+// as an arrival, and PlaceObserved evicts a stale record there; a single
+// reading of a parked robot, or a set-down after a long silence (Unseen),
+// declines a node Core shows occupied. The order's intended drop goes into the
+// log line, the note and the audit row on every outcome and gates none: an
+// operator often cancels because the plan was wrong.
 // PIN: TestCarriedBin_ObservationBeatsADisagreeingIntent
 // PIN: TestStrandedTransit_OccupiedNodeFallsToAnomaly
+// PIN: TestStrandedBin_IsNeverBookedAtTheRobotsLastStation
 func (e *Engine) placeInferred(binID int64, robotID string, obs dropObservation, watchedUnload bool) bool {
 	bin, err := e.BinService().GetBin(binID)
 	if err != nil || bin == nil {
@@ -249,15 +257,14 @@ func (e *Engine) placeInferred(binID int64, robotID string, obs dropObservation,
 	}
 	intent := e.placementIntent(binID)
 
-	node, point, resolved := service.ResolveReportedPoints(e.NodeService(), obs.CurrentStation, obs.LastStation)
-	if !resolved {
+	node := service.ResolveReportedPoint(e.NodeService(), obs.CurrentStation)
+	if node == nil {
 		lead := "robot not at a known node"
 		if watchedUnload {
-			lead = "set down at an unknown spot"
+			lead = "at no known spot"
 		}
 		e.declineInferred(binID, robotID, obs, intent, lead+": "+
-			service.DescribeUnresolvedPoints(e.NodeService(), obs.CurrentStation, obs.LastStation),
-			watchedUnload)
+			service.DescribeUnresolvedPoint(e.NodeService(), obs.CurrentStation), watchedUnload)
 		return false
 	}
 	if why := e.binTypeRefusal(node, bin); why != "" {
@@ -265,7 +272,7 @@ func (e *Engine) placeInferred(binID int64, robotID string, obs dropObservation,
 		return false
 	}
 
-	if !watchedUnload {
+	if !watchedUnload || obs.Unseen {
 		if n, err := e.db.CountBinsByNode(node.ID); err != nil || n > 0 {
 			e.declineInferred(binID, robotID, obs, intent,
 				fmt.Sprintf("could not place at %s: Core shows %d bin(s) there (%v)", node.Name, n, err), watchedUnload)
@@ -277,7 +284,7 @@ func (e *Engine) placeInferred(binID int64, robotID string, obs dropObservation,
 		placedBy = ord.ID
 	}
 	evidence := fmt.Sprintf("recovered to node %s — inferred from %s at %s, reported by %s; %s",
-		node.Name, point, obs.At.Format(time.RFC3339), robotID, intentPhrase(intent))
+		node.Name, obs.CurrentStation, obs.At.Format(time.RFC3339), robotID, intentPhrase(intent))
 	evicted, err := e.BinService().PlaceObserved(binID, node.ID, e.resolveNodeStaging(node), placedBy, evidence)
 	if err != nil {
 		e.declineInferred(binID, robotID, obs, intent,
@@ -289,23 +296,40 @@ func (e *Engine) placeInferred(binID int64, robotID string, obs dropObservation,
 	// the same way logs again instead of matching its own stale note.
 	e.forgetStrandedNote(binID)
 	e.logFn("engine: stranded transit: bin %d placed at %s (point %s; robot %s; deck read empty %s; %s)",
-		binID, node.Name, point, robotID, obs.At.Format(time.RFC3339), intentPhrase(intent))
+		binID, node.Name, obs.CurrentStation, robotID, obs.At.Format(time.RFC3339), intentPhrase(intent))
 	return true
 }
 
 // declineInferred is branch C from the gate: the note says why, with what the
 // gate knew. Coordinates come from the frozen sample, not the robot, so the
 // note describes where the deck emptied and holds still as the robot drives
-// on. The set-down instant is printed only for a watched drop: the _TRANSIT
-// path reads fresh each pass, and a note that changes every pass defeats both
-// dedups (the log's, on the text, and bins.MarkAnomalyWithNote's).
+// on. The set-down and its instant are told only for a watched drop: the
+// _TRANSIT path reads fresh each pass, and a note that changes every pass
+// defeats both dedups (the log's, on the text, and bins.MarkAnomalyWithNote's).
 // PIN: TestStrandedBin_TransitDeclineIsByteStableAcrossPasses
 func (e *Engine) declineInferred(binID int64, robotID string, obs dropObservation, intent, why string, watchedUnload bool) {
-	parts := []string{why, intentPhrase(intent)}
+	note := why + "; " + intentPhrase(intent)
 	if watchedUnload {
-		parts = append(parts, "set down "+obs.At.Format(time.RFC3339))
+		note = e.setDownLead(robotID, obs, intent) + "; " + why
 	}
-	e.strandedAnomaly(binID, robotID, obs.status(), true, strings.Join(parts, "; "))
+	e.strandedAnomaly(binID, robotID, obs.status(), true, note)
+}
+
+// setDownLead is the front of a set-down's note, what a person who goes for the
+// bin reads first: how far the robot stood from where its order was taking it,
+// which robot, and when. Only ever that distance, and only to a spot the synced
+// scene holds once: the nearest spot is no evidence of where a bin belongs
+// (service.DescribeUnresolvedPoint).
+// PIN: TestCarriedBin_TheNoteLeadsWithHowFarFromWhereItWasGoing
+func (e *Engine) setDownLead(robotID string, obs dropObservation, intent string) string {
+	lead := "set down, " + intentPhrase(intent)
+	if intent != "" && !placeless(obs.status()) {
+		if at, err := e.db.SceneLocationsNamed([]string{intent}); err == nil && len(at) == 1 {
+			lead = fmt.Sprintf("set down %.1f m from %s, where it was going",
+				math.Hypot(obs.X-at[0].PosX, obs.Y-at[0].PosY), intent)
+		}
+	}
+	return lead + "; " + robotID + ", " + planttime.InSentence(obs.At, e.plantZone)
 }
 
 // placementIntent is where the last order that carried this cart was taking IT:
@@ -394,23 +418,8 @@ func (e *Engine) parkOnCarrier(binID int64, robotID string, robot fleet.RobotSta
 		e.strandedAnomaly(binID, robotID, robot, true, "bin on a deck, but the order names no robot")
 		return
 	}
-	node, err := e.carrierNode(robotID)
-	if err != nil {
-		e.logFn("engine: stranded transit: carrier node for %s: %v", robotID, err)
-		e.strandedAnomaly(binID, robotID, robot, true, "bin still on the robot's deck")
-		return
-	}
-	// Through BinService.Move, not the store (forbidigo guards the store's
-	// moves): the service owns the occupancy fail-close and the orphaned-order
-	// guard. A synthetic destination skips the occupancy check (a carrier node
-	// has no slot to contend for); the orphan guard passes, the order is ended.
-	bin, err := e.BinService().GetBin(binID)
-	if err != nil || bin == nil {
-		e.logFn("engine: stranded transit: read bin %d: %v", binID, err)
-		return
-	}
-	if _, err := e.BinService().Move(bin, node.ID); err != nil {
-		e.logFn("engine: stranded transit: park bin %d on %s: %v", binID, node.Name, err)
+	if err := e.rideCarrier(binID, robotID); err != nil {
+		e.logFn("engine: stranded transit: park bin %d on %s: %v", binID, carrierNodeName(robotID), err)
 		e.strandedAnomaly(binID, robotID, robot, true, "bin still on the robot's deck")
 		return
 	}
@@ -432,7 +441,31 @@ func (e *Engine) parkOnCarrier(binID int64, robotID string, robot fleet.RobotSta
 	e.logFn("engine: stranded transit: bin %d rides %s (deck loaded)", binID, robotID)
 }
 
-// carrierNode returns the robot's carrier node, creating it on first use.
+// rideCarrier puts the bin on its robot's carrier node, made on first use. The
+// node is empty until the move commits, and an empty carrier node is retired, so
+// carrierNodesMu is read over both steps (retireEmptyCarrierNodes).
+// PIN: TestSweepCarriedBins_LeavesTheNodeABinIsMovingOnto
+func (e *Engine) rideCarrier(binID int64, robotID string) error {
+	e.carrierNodesMu.RLock()
+	defer e.carrierNodesMu.RUnlock()
+	node, err := e.carrierNode(robotID)
+	if err != nil {
+		return err
+	}
+	// Through BinService.Move, not the store (forbidigo guards the store's
+	// moves): the service owns the occupancy fail-close and the orphaned-order
+	// guard. A synthetic destination skips the occupancy check (a carrier node
+	// has no slot to contend for); the orphan guard passes, the order is ended.
+	bin, err := e.BinService().GetBin(binID)
+	if err != nil {
+		return err
+	}
+	_, err = e.BinService().Move(bin, node.ID)
+	return err
+}
+
+// carrierNode returns the robot's carrier node, creating it on first use. Its
+// caller holds carrierNodesMu until a bin is on it (rideCarrier).
 func (e *Engine) carrierNode(robotID string) (*nodes.Node, error) {
 	name := carrierNodeName(robotID)
 	if node, err := e.db.GetNodeByName(name); err == nil && node != nil {
@@ -440,16 +473,13 @@ func (e *Engine) carrierNode(robotID string) (*nodes.Node, error) {
 	}
 	// No node_type_id, matching _TRANSIT's shape (name, is_synthetic,
 	// enabled): every predicate that matters keys on is_synthetic. The row is
-	// temporary: DeleteCarrierNodeIfEmpty retires it once the deck is clear.
+	// temporary: retireEmptyCarrierNodes takes it once the deck is clear.
 	node := &nodes.Node{Name: name, IsSynthetic: true, Enabled: true}
-	// The tick sweeps carrier nodes only while one may exist: from here on,
-	// one does. Set before the insert and again after it, so a sweep that
-	// counted none an instant before the insert cannot leave the flag clear
-	// past it (the reconciliation sweep re-decides it regardless).
+	// The tick sweeps carrier nodes only while one may exist: from here on, one
+	// does. The sweep that clears the flag holds the lock this caller reads.
 	e.carriersClear.Store(false)
-	defer e.carriersClear.Store(false)
 	if err := e.db.CreateNode(node); err != nil {
-		// A concurrent sweep may have created it between the read and the
+		// Another bin's park may have created it between the read and the
 		// write; re-read rather than failing the placement.
 		if existing, rerr := e.db.GetNodeByName(name); rerr == nil && existing != nil {
 			return existing, nil
@@ -471,6 +501,7 @@ func (e *Engine) carrierNode(robotID string) (*nodes.Node, error) {
 // the reconciliation sweep's sweepCarriedBinsAll runs it regardless.
 // PIN: TestSweepCarriedBins_TheTickStopsWhenNoCarrierNodeIsLeft
 func (e *Engine) sweepCarriedBins() {
+	e.fillBlankDrops()
 	var carried []*bins.Bin
 	if !e.carriersClear.Load() {
 		e.retireEmptyCarrierNodes()
@@ -556,16 +587,20 @@ func (e *Engine) watchOrderDeck(binID int64, robotID string) {
 	}
 }
 
-// retireEmptyCarrierNodes removes the carrier nodes no bin rides, before the
-// walk, by shape rather than by name: a recovery order's unload ends in the
-// ordinary arrival handling, which knows nothing of carrier nodes. The bulk
-// delete is one statement, so one carrier node a foreign key pins
-// (cms_transactions.node_id has no ON DELETE) fails all of it; the per-node
-// fallback retires the rest and logs the error. The same statement counts
-// the carrier nodes still ridden and so decides carriersClear; a failed
-// bulk delete leaves the flag false.
+// retireEmptyCarrierNodes removes the carrier nodes no bin rides, by shape, not by
+// name: a recovery order's unload ends in the ordinary arrival handling, which
+// knows nothing of carrier nodes. While a bin is being parked on one it retires
+// none (rideCarrier) and leaves carriersClear false, so the next sweep does. One
+// carrier node a foreign key pins (cms_transactions.node_id has no ON DELETE)
+// fails the bulk delete; the per-node fallback retires the rest and logs it. The
+// statement counts the nodes still ridden and so decides carriersClear.
+// PIN: TestSweepCarriedBins_LeavesTheNodeABinIsMovingOnto
 // Scar: engine-carrier-retire-fk-fallback
 func (e *Engine) retireEmptyCarrierNodes() {
+	if !e.carrierNodesMu.TryLock() {
+		return
+	}
+	defer e.carrierNodesMu.Unlock()
 	n, left, err := e.db.RetireEmptyCarrierNodes(bins.CarrierNodePrefix)
 	if err == nil {
 		if n > 0 {
@@ -616,6 +651,10 @@ func (e *Engine) placeCarriedBinIfSettled(bin *bins.Bin, robotID string, robot f
 		// PIN: TestCarriedBin_ADisconnectedRobotDoesNotRefreshTheWitness
 		if robot.Connected {
 			e.markDeckLoaded(bin.ID)
+			if certain && carrying {
+				// Lifted again, as in watchOrderDeck: an earlier set-down is over.
+				e.forgetDrop(bin.ID)
+			}
 		}
 		// THE CANCEL-RETURN TRIGGER, on a reading that is certainly a loaded
 		// deck at rest — an uncertain jack (lowering, mid-travel) is no basis
@@ -651,6 +690,10 @@ func (e *Engine) placeCarriedBinIfSettled(bin *bins.Bin, robotID string, robot f
 		return
 	}
 	switch verdict {
+	case dropPlaceToCome:
+		// Down, and the robot does not know where yet: the bin stays as it is,
+		// on this watch, until fillBlankDrops has the place.
+		return
 	case dropUnwitnessed:
 		// An empty deck this process never saw loaded is a Core that restarted
 		// after the unload (freezeDrop), and no evidence. No position on the
@@ -688,26 +731,19 @@ func (e *Engine) placeCarriedBinIfSettled(bin *bins.Bin, robotID string, robot f
 	// The bin has left the deck; if it was the last one, the carrier node has
 	// served its purpose. Removed here rather than left to accumulate — a
 	// lazily-created node per vehicle would otherwise be permanent furniture on
-	// a table operators read. The query declines while any bin is still on it,
-	// so a robot carrying two is unaffected.
-	if err := e.db.DeleteCarrierNodeIfEmpty(bin.NodeName); err != nil {
-		e.dbg("engine: carried bins: retire %s: %v", bin.NodeName, err)
-		return
-	}
-	// The plant-wide node list carried it, if it went.
-	e.feedDoors.FeedsChangedPlantWide()
+	// a table operators read. A robot carrying two keeps its node.
+	e.retireEmptyCarrierNodes()
 }
 
 // sweepStrandedBins is the reconciliation half: it asks the world, not an
 // event. Every bin riding a deck has its jack re-checked (sweepCarriedBinsAll),
-// and every unclaimed _TRANSIT bin whose order ended within the window has the
-// A/B/C decision re-run against that order's robot. Across a restart it
-// recovers only a deck still loaded: a bin found on a carrier node with the
-// deck already empty was unloaded while Core was down, perhaps by hand, so
-// the robot's position describes the robot (freezeDrop). It does not backfill:
-// the inference reads current telemetry, which stops describing an old bin,
-// and an empty node there would take a phantom. Carrier bins are exempt from
-// the window: a deck that reports empty has set its bin down.
+// every unclaimed _TRANSIT bin whose order ended within the window has the
+// A/B/C decision re-run against that order's robot, and every bin such an
+// order set down short gets its return if it has none (sweepSetDownBins).
+// Across a restart it recovers only a deck still loaded: a deck found empty
+// was unloaded while Core was down, perhaps by hand (freezeDrop). It does not
+// backfill: current telemetry stops describing an old bin, and an empty node
+// there would take a phantom. Carrier bins are exempt from the window.
 // PIN: TestStrandedSweep_DeclinesABinOlderThanTheWindow
 // PIN: TestStrandedSweep_CarrierBinIsRecheckedDespiteAStaleOrder
 func (e *Engine) sweepStrandedBins() {
@@ -721,9 +757,10 @@ func (e *Engine) sweepStrandedBins() {
 	window := e.strandedSweepWindow()
 	declined := 0
 	for _, bin := range stranded {
-		if bin.NodeName != transitNodeName {
+		if bin.NodeName != transitNodeName || bin.LostByHand {
 			// ListAnomalies also lists bins stray at other synthetic nodes (a
-			// node group, a lane root); only a _TRANSIT bin has a robot to ask.
+			// node group, a lane root); only a _TRANSIT bin has a robot to ask,
+			// and not one a person's set-down left lost, whose note stands.
 			continue
 		}
 		ord, robotID, ok := e.lastClaimingOrder(bin.ID)
@@ -750,6 +787,24 @@ func (e *Engine) sweepStrandedBins() {
 		e.logFn("engine: stranded sweep: %d bin(s) left as anomalies — older than %s, "+
 			"robot telemetry no longer describes where they went", declined, window)
 	}
+	e.sweepSetDownBins(window)
+}
+
+// sweepSetDownBins is the slow pass of the set-down bins' return
+// (set_down_return.go): every order that ended within the window with a bin
+// set down short has its return made, where the end's own pass made none (a
+// restart in between, or a failed order's robot not yet idle). It reads one
+// window further back for the failed orders whose robot never read idle in
+// theirs, whose bins it holds (giveUpSetDownReturn).
+// PIN: TestSetDownReturn_TheSweepMakesOnlyAMissingReturn
+func (e *Engine) sweepSetDownBins(window time.Duration) {
+	since := clock.Now().UTC().Add(-window)
+	list, err := e.db.EndedWithARelaySince(since.Add(-window))
+	if err != nil {
+		e.logFn("engine: stranded sweep: %v", err)
+		return
+	}
+	e.returnSetDownBinsOf(list, since)
 }
 
 // strandedSweepWindow is the config age limit, with the shipped default when
@@ -864,8 +919,8 @@ func (e *Engine) forgetStrandedNote(binID int64) {
 }
 
 // strandedNote is the line an operator reads on the bins page: why, then the
-// robot, the point it reported and its x/y. Angle, the other station field
-// and the jack reading go to the log line (strandedDetail). The position is
+// robot, the point it stands at and its x/y. Angle, the last point it passed,
+// which may be far off, and the jack reading go to the log line (strandedDetail). The position is
 // the cache's latest sample, ordered by Core's poll time; the robot's own
 // clock is not consulted (robot clocks drift).
 // PIN: TestStrandedNote_IsShort
@@ -877,8 +932,6 @@ func strandedNote(robotID string, robot fleet.RobotStatus, haveRobot bool, why s
 	if haveRobot {
 		if st := robot.CurrentStation; st != "" {
 			where += " at " + st
-		} else if robot.LastStation != "" {
-			where += " near " + robot.LastStation
 		}
 		where += fmt.Sprintf(" (x=%.2f y=%.2f)", robot.X, robot.Y)
 	}

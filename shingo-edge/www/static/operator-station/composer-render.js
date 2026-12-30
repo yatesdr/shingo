@@ -30,6 +30,9 @@
 
 import { renderFlowPicture } from './operator-flow.js';
 import { esc } from '/static/shared/esc.js';
+import { HELD_SUB, robotLine, startChangeover } from '/static/js/changeover-start.js';
+import { postAnswer } from './operator-util.js';
+import { binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
 
 const M = () => window.ComposerModel;
 
@@ -52,6 +55,7 @@ let preview = null;     // the last mint preview's answer
 let previewStatus = 0;
 let previewAbort = null;
 let countdown = null;
+let confirmAnswer = null; // the open START confirm's resolve (startUI), null when none
 let np = null;          // the New part form's state while it is open (npBlank)
 
 const $ = id => document.getElementById(id);
@@ -133,9 +137,12 @@ function ensureFlow() {
 // show() rather than root() at every draw site: the root is created hidden,
 // and a screen drawn into it without clearing `hidden` renders into a box
 // nobody can see.
+// A screen drawn over START's open confirm answers it as its CANCEL
+// (keepOpenConfirm).
 function show() {
     const r = root();
     r.hidden = false;
+    keepOpenConfirm();
     return r;
 }
 
@@ -170,6 +177,7 @@ export function close() {
     flowPayloadFor = 0;
     if (countdown) { clearInterval(countdown); countdown = null; }
     if (previewAbort) { previewAbort.abort(); previewAbort = null; }
+    keepOpenConfirm();
 }
 
 // ── open ─────────────────────────────────────────────────────────────────────
@@ -394,7 +402,7 @@ function drawNewPart() {
         '<div class="os-comp-say">' +
         (np.say ? '<div class="' + np.say.cls + '">' + esc(np.say.text) + '</div>' : '') + '</div>' +
         '<div class="os-comp-acts"><button class="os-btn os-btn-quiet os-btn-lg" data-act="topart">Back</button>' +
-        '<button class="os-btn os-btn-primary os-btn-lg" data-act="npsend"' + (np.sending ? ' disabled' : '') +
+        '<button class="os-btn os-btn-primary os-btn-lg" data-sends="1" data-act="npsend"' + (np.sending ? ' disabled' : '') +
         '>Add part</button></div>' +
         '</div></div>';
 }
@@ -416,28 +424,34 @@ function npWire(s) {
     };
 }
 
+// PART_WAIT_MS is how long the page waits for Add part's answer: past the
+// door's own wait for Core (engine partCreateWait, 35 s), so the door's word
+// comes first.
+// PIN: TestComposerModalJS
+const PART_WAIT_MS = 45000;
+
 // sendNewPart is Add part. The button disables itself on the first tap and
-// the form says it waits for Core while the request is out: the door holds
+// the form says the request is sent while the request is out: the door holds
 // the request until Core's word, early or late, for the ask's whole life
 // (engine CreatePart). The outcomes:
 //   - 200, done: Core made the part (or had, from this cell) and it is
 //     applied here; the picker opens again on it (npDone);
 //   - anything else: the server's sentence, and the form can be changed and
 //     sent again: Core's no (409), no answer in the ask's life (504), or the
-//     Edge's own refusal.
+//     Edge's own refusal, or nothing at all, which the page has said (sendTap).
 // A sheet closed while it waits takes nothing back: Core's yes is applied on
 // the Edge all the same, and the read the picker fetches next lists the part.
 async function sendNewPart() {
     if (!np || np.sending) return;
     npRead();
     np.sending = true;
-    np.say = { cls: 'os-comp-pending', text: 'Waiting for Core…' };
+    np.say = { cls: 'os-comp-pending', text: 'Request sent' };
     drawNewPart();
-    const res = await postJSON('/api/processes/' + processID() + '/parts', npWire(np));
+    const res = await postAnswer('/api/processes/' + processID() + '/parts', npWire(np), PART_WAIT_MS);
     if (screen !== 'newpart' || !np) return;   // closed while it was out
     if (res.status === 200) { npDone(res.body); return; }
     np.sending = false;
-    np.say = { cls: 'os-comp-refusal', text: (res.body && res.body.error) || ('Core did not add the part (' + res.status + ').') };
+    np.say = res.said ? null : { cls: 'os-comp-refusal', text: (res.body && res.body.error) || ('Core did not add the part (' + res.status + ').') };
     drawNewPart();
 }
 
@@ -463,6 +477,16 @@ function onSaved(id) {
     go();
 }
 
+// startButton is START: grey and CORE_NOT_ANSWERED while this station's Edge
+// holds no bins from Core (binsKnown); the view that says so lights it
+// (setView). After a restart the kept bins light it, and the START asks Core.
+// PIN: TestComposerModalJS
+function startButton(words) {
+    const heard = binsKnown(view);
+    return '<button class="os-btn os-btn-primary os-btn-lg" data-sends="1" data-act="start"' + (heard ? '' : ' disabled') + '>' +
+        (heard ? words : CORE_NOT_ANSWERED) + '</button>';
+}
+
 // The confirm, setup off: the style's name, Back and Start. The running style
 // says so in the card's words and offers no Start. A refused start lands in
 // .os-comp-say (showRefusal).
@@ -476,7 +500,7 @@ function drawConfirm(s) {
         '</div></div>' +
         '<div class="os-comp-say"></div>' +
         '<div class="os-comp-acts"><button class="os-btn os-btn-quiet os-btn-lg" data-act="back">Back</button>' +
-        (running ? '' : '<button class="os-btn os-btn-primary os-btn-lg" data-act="start">Start</button>') +
+        (running ? '' : startButton('Start')) +
         '</div></div></div>';
 }
 
@@ -484,11 +508,79 @@ async function startSaved() {
     const btn = root().querySelector('[data-act="start"]');
     if (btn) btn.disabled = true;
     const s = styles().find(x => x.id === chosen) || { name: '' };
-    const started = await postJSON('/api/processes/' + processID() + '/changeover/start', {
+    const ui = startUI({ style_name: s.name });
+    const url = '/api/processes/' + processID() + '/changeover/start';
+    const started = await startChangeover((body) => postAnswer(url, body), {
         to_style_id: chosen, called_by: stationName(),
-    });
-    if (!started.ok) { showRefusal(started.body, started.status); return; }
-    openStarted({ style_name: s.name });
+    }, ui);
+    if (started.cancelled) return;
+    if (!started.ok) { showRefusal(started); return; }
+    if (!ui.held) openStarted({ style_name: s.name });
+}
+
+// startUI is startChangeover's ui on the station (changeover-start.js): the
+// confirm in the composer's own card, its CONFIRM and CANCEL taps answered by
+// answerConfirm, CANCEL going back to the screen START was pressed on; and the
+// held page, the started screen listing each robot sent home, which goes back
+// to the board once every robot is accepted or cancelled. res is what the
+// started screen names.
+function startUI(res) {
+    const ui = {
+        held: false,
+        confirm: (sentence) => new Promise((resolve) => {
+            show().innerHTML =
+                '<div class="os-comp-scrim on"></div>' +
+                '<div class="os-comp-setup on"><div class="os-comp-card os-comp-confirm" role="dialog" ' +
+                'aria-label="Confirm the changeover"><div class="top"><div><h2>Confirm the changeover</h2>' +
+                '<div class="os-confirm-sentence">' + esc(sentence) + '</div></div></div>' +
+                '<div class="os-comp-say"></div>' +
+                '<div class="os-comp-acts"><button class="os-btn os-btn-quiet os-btn-lg" data-act="cocancel">' +
+                'CANCEL</button><button class="os-btn os-btn-primary os-btn-lg" data-sends="1" data-act="coconfirm">' +
+                'CONFIRM</button></div></div></div>';
+            confirmAnswer = resolve;
+        }),
+        hold: (robots) => {
+            ui.held = true;
+            openStarted(res, false, robots);
+            return drawHeld;
+        },
+        release: () => { if (screen === 'started') close(); },
+    };
+    return ui;
+}
+
+// answerConfirm answers the open START confirm (startUI) once: CONFIRM greys
+// its button while the confirmed START is out, CANCEL goes back. CANCEL goes
+// back too once that START was refused or not answered, its card still up.
+function answerConfirm(yes) {
+    const resolve = confirmAnswer;
+    confirmAnswer = null;
+    if (!resolve) {
+        if (!yes) back();
+        return;
+    }
+    if (yes) {
+        const btn = root().querySelector('[data-act="coconfirm"]');
+        if (btn) btn.disabled = true;
+    }
+    resolve(yes);
+    if (!yes) back();
+}
+
+// keepOpenConfirm answers the open START confirm (startUI) as its CANCEL,
+// nothing posted, when its card leaves the screen unanswered: another screen
+// drawn in its place (show) or the composer closed (close). The START that
+// asked is answered, cancelled. PIN: TestComposerModalJS
+function keepOpenConfirm() {
+    const resolve = confirmAnswer;
+    confirmAnswer = null;
+    if (resolve) resolve(false);
+}
+
+// drawHeld writes each held robot's line on the started screen.
+function drawHeld(robots) {
+    const ul = $('os-comp-held');
+    if (ul) ul.innerHTML = robots.map(r => '<li>' + esc(robotLine(r)) + '</li>').join('');
 }
 
 // ── a part, and how the press runs it ────────────────────────────────────────
@@ -1028,7 +1120,7 @@ function drawGo() {
                 orders.map(o => '<tr><td class="r' + o.robot + '">Robot ' + o.robot + '</td><td>' +
                     esc(M().orderTrip(o)) + '</td></tr>').join('') + '</table>';
         }
-        acts = back + (pv.error ? '' : '<button class="os-btn os-btn-primary os-btn-lg" data-act="start">Start changeover</button>');
+        acts = back + (pv.error ? '' : startButton('Start changeover'));
     }
     // THE PRESS IT MAKES, ALWAYS DRAWN: the flow the changeover goes to, with
     // the parts on their spots, so the operator checks a picture rather than
@@ -1059,33 +1151,30 @@ function drawGo() {
 async function start() {
     const btn = root().querySelector('[data-act="start"]');
     if (btn) btn.disabled = true;
-    const minted = await postJSON('/api/processes/' + processID() + '/flow/mint', mintBody());
-    if (!minted.ok) { showRefusal(minted.body, minted.status); return; }
-    const started = await postJSON('/api/processes/' + processID() + '/changeover/start', {
+    const minted = await postAnswer('/api/processes/' + processID() + '/flow/mint', mintBody());
+    if (!minted.ok) { showRefusal(minted); return; }
+    const ui = startUI(minted.body);
+    const url = '/api/processes/' + processID() + '/changeover/start';
+    const started = await startChangeover((body) => postAnswer(url, body), {
         to_style_id: minted.body.style_id, called_by: stationName(),
         flow_fingerprint: minted.body.fingerprint,
-    });
+    }, ui);
     // ANYTHING THAT IS NOT A 2xx IS NOT A STARTED CHANGEOVER: the engine's
     // refusals come back 400 and the stale fingerprint 409, and both are shown
-    // by name on the screen the operator is standing on.
-    if (!started.ok) { showRefusal(started.body, started.status, minted.body.minted); return; }
-    openStarted(minted.body);
+    // by name on the screen the operator is standing on. A 409 naming a
+    // confirm is Core's look, asked of the operator first (startUI).
+    if (started.cancelled) return;
+    if (!started.ok) { showRefusal(started, minted.body.minted); return; }
+    if (!ui.held) openStarted(minted.body);
 }
 
-async function postJSON(url, body) {
-    try {
-        const res = await fetch(url, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        });
-        return { ok: res.ok, status: res.status, body: await res.json().catch(() => ({})) };
-    } catch (_) {
-        return { ok: false, status: 0, body: { error: 'Could not reach this edge.' } };
-    }
-}
-
-function showRefusal(json, status, minted) {
+// showRefusal says a START's refused answer (postAnswer) on the screen it was
+// pressed on and gives START back. One with no answer the page has said (sendTap).
+function showRefusal(answer, minted) {
+    const btn = root().querySelector('[data-act="start"]');
+    if (btn) btn.disabled = false;
     const say = root().querySelector('.os-comp-say');
-    if (!say) return;
+    if (!say || answer.said) return;
     let el = say.querySelector('.os-comp-refusal');
     if (!el) {
         el = document.createElement('div');
@@ -1093,26 +1182,28 @@ function showRefusal(json, status, minted) {
         say.appendChild(el);
     }
     el.textContent = (minted ? 'The style was made, and the changeover was refused: ' : '') +
-        ((json && json.error) || ('The changeover was refused (' + status + ')'));
-    const btn = root().querySelector('[data-act="start"]');
-    if (btn) btn.disabled = false;
+        (answer.body.error || ('The changeover was refused (' + answer.status + ')'));
 }
 
 // ── started ──────────────────────────────────────────────────────────────────
 // 4 s countdown, no button, back to the board by itself.
-function openStarted(res, hold) {
+function openStarted(res, hold, sentHome) {
     screen = 'started';
     const pv = preview || {};
     const n = typeof pv.order_count === 'number' ? ' · ' + pv.order_count + ' order' + (pv.order_count === 1 ? '' : 's') : '';
     const robots = orderRobots(pv);
-    const line = ((res && res.style_name) || '') + n + (robots ? ' · ' + robots : '') + '.' +
-        (res && res.minted ? ' New style from ' + (recipe ? recipe.name : 'the recipe') + '.' : '');
+    // A list of facts, not a sentence: no full stop after the style's name.
+    const line = ((res && res.style_name) || '') + n + (robots ? ' · ' + robots : '') +
+        (res && res.minted ? ' · new style from ' + (recipe ? recipe.name : 'the recipe') : '');
     show().innerHTML =
         '<div class="os-comp-started on"><div class="ring">✓</div>' +
         '<h2>Changeover started</h2><p>' + esc(line) + '</p>' +
+        (sentHome ? '<p>' + esc(HELD_SUB) + '</p><ul class="os-comp-held" id="os-comp-held"></ul>' : '') +
         '<span class="os-lbl">Started by ' + esc(stationName()) + ' · source HMI</span>' +
-        '<div class="count" id="os-comp-count">back to the board in 4</div></div>';
-    if (hold) return;   // the shot-only hold; see openFromHash
+        (sentHome ? '' : '<div class="count" id="os-comp-count">back to the board in 4</div>') + '</div>';
+    // The shot-only hold (see openFromHash), and the robots sent home, whose
+    // last update lets the screen go (startUI).
+    if (hold || sentHome) return;
     let k = 4;
     if (countdown) clearInterval(countdown);
     countdown = setInterval(() => {
@@ -1150,6 +1241,8 @@ function onClick(e) {
         case 'saved': onSaved(+btn.dataset.style); break;
         case 'topart': openPicker(); break;
         case 'back': back(); break;
+        case 'coconfirm': answerConfirm(true); break;
+        case 'cocancel': answerConfirm(false); break;
         case 'one': split = false; afterParts(); break;
         case 'two': split = false; screen = 'second'; drawPartSheet(secondTitle()); break;
         case 'split': split = true; afterParts(); break;
@@ -1217,9 +1310,17 @@ export function openFromHash() {
     return true;
 }
 
+// setView is the board's next view. A screen offering START is drawn again
+// only when Core was heard or no longer is (startButton): a START that is out
+// stays as its tap left it.
 export function setView(v) {
+    const heard = binsKnown(view);
     view = v;
     if (listing()) drawRows(($('os-comp-q') || {}).value || '');
+    if (binsKnown(view) === heard) return;
+    const s = styles().find(x => x.id === chosen);
+    if (screen === 'confirm' && s) drawConfirm(s);
+    else if (screen === 'go') drawGo();
 }
 
 // A page that throws renders the board underneath and photographs as a

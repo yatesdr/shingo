@@ -40,9 +40,13 @@ var mainOnly = map[string]string{
 	"coreHandler.DebugLog =":                                 "no debug log",
 	"coreHandler.StaleEdgeThreshold =":                       "the stale-edge pass is not run (coreHandler.Start)",
 	"coreHandler.Start()":                                    "the stale-edge pass: a loop on a wall-clock ticker",
-	"defer coreHandler.Stop()":                               "coreHandler.Start's pair",
+	"defer func() { done := stopStage(\"core handler stop\"": "coreHandler.Start's pair",
 	"subjectRouter, err := buildSubjectRouter(":              "NewCore's takes the cell's routes (harnessOnly)",
-	"coreDataService.StartHeartbeatMaintenance()":            "a 24-hour loop with no stop of its own: a test would leak it",
+	"actRunner.HoldWhile(msgClient.":                         "no Kafka client: nothing waits for a harness's Core",
+	"actRunner.Watch(watch)":                                 "no freeze watch: a harness's Core lives as long as its test",
+	"msgClient.PressesFirst(actRunner.":                      "no Kafka client: nothing waits for a harness's Core",
+	"defer func() { done := stopStage(\"acts stop\"":         "NewCore's stops it when the test ends (harnessOnly)",
+	"coreDataService.StartHeartbeatMaintenance(":             "a 24-hour loop: no test runs a day",
 	"ingestor.DebugLog =":                                    "no debug log",
 	"coreDataService.SetEphemeralTopic(msgClient.":           "the ephemeral topic is the Kafka client's (robot_feed_test sets its own)",
 	"eng.SetRobotPositionsPublisher(msgClient.":              "the ephemeral topic is the Kafka client's (robot_feed_test sets its own)",
@@ -58,7 +62,8 @@ var harnessOnly = map[string]string{
 	"coreHandler := messaging.NewCoreHandler(db, nil,":                              "main's, with no Kafka client",
 	"subjectRouter := buildSubjectRouter(coreDataService, askServer, o)":            "main's, with the cell's routes",
 	"protoRouter := buildProtocolRouter(coreHandler, subjectRouter, dedup, nil, o)": "main's, with the cell's routes and dedup option, and no debug log",
-	"return &Core{": "the harness's result",
+	"t.Cleanup(actRunner.Stop)":                                                     "main's deferred stop, at the test's end",
+	"return &Core{":                                                                 "the harness's result",
 }
 
 // coreOnly are NewCore's statements NewTables does not make, with no engine
@@ -70,6 +75,8 @@ var coreOnly = map[string]string{
 	"if sm := eng.":       "a hook on the engine",
 	"doors :=":            "the doors are the engine's",
 	"askServer, err :=":   "the ask server answers through the doors",
+	"actRunner":           "an act's door is the engine's",
+	"t.Cleanup(actRunner": "no runner to stop",
 	"subjectRouter := buildSubjectRouter(coreDataService, askServer, o)": "routes edge.ask to the ask server (tablesOnly has NewTables's line)",
 	"ingestor.OnExpired =":                    "no ask server to answer an expired ask",
 	"if cfg.Messaging.SigningKey":             "Core's default config signs nothing",
@@ -89,7 +96,7 @@ var tablesOnly = map[string]string{
 // composition NewCore copies.
 var compositionNames = []string{
 	"coreHandler", "coreDataService", "askServer", "subjectRouter", "protoRouter", "ingestor",
-	"eng.Set", "eng.Subscribe", "eng.Emit", "doors",
+	"eng.Set", "eng.Subscribe", "eng.Emit", "doors", "actRunner",
 }
 
 func TestNewCore_MakesWhatMainMakes(t *testing.T) {

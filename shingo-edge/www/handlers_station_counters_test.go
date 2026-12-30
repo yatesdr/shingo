@@ -2,10 +2,15 @@ package www
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
+	"shingoedge/config"
+	"shingoedge/engine"
 )
 
 // handlers_station_counters_test.go — the station-counter routes over the stub
@@ -141,4 +146,67 @@ func TestStationCounterRoutes_CarryTheSecondTag(t *testing.T) {
 	if v, ok := list[0]["tag_name_2"]; !ok || v != "" {
 		t.Errorf("list row = %v, want tag_name_2 present (\"\" for none)", list[0])
 	}
+}
+
+// TestStationCounterSave_NamesItsPLC: through the routes and the real engine, a
+// station counter reads the PLC its save names, and the production counter's
+// where it names none (a page from before the field). A counter keeps its PLC:
+// an update that names another is refused, and one that names none or its own
+// saves.
+func TestStationCounterSave_NamesItsPLC(t *testing.T) {
+	t.Parallel()
+	h, r := newTestHandlers(t)
+	db := dbOf(h)
+	h.orchestration = engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+	r.Get("/api/processes/{id}/station-counters", h.apiListStationCounters)
+	r.Post("/api/processes/{id}/station-counters", h.apiCreateStationCounter)
+	r.Put("/api/station-counters/{id}", h.apiUpdateStationCounter)
+	pid, err := db.CreateProcess("TWO-PLC", "", "PLC-1", "MES_Cell.Prod_Counter_01", true)
+	testutil.MustNoErr(t, err, "process")
+	do := func(method, path, body string) (int, string) {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return rec.Code, rec.Body.String()
+	}
+	list := fmt.Sprintf("/api/processes/%d/station-counters", pid)
+	for _, body := range []string{`{"label":"one","tag_name":"Sta010.Count"}`,
+		`{"label":"two","plc_name":"PLC-2","tag_name":"Sta010.Count"}`} {
+		if code, said := do(http.MethodPost, list, body); code != http.StatusOK {
+			t.Errorf("create %s = %d %s", body, code, said)
+		}
+	}
+	rows := func(when, want string) map[string]int64 {
+		t.Helper()
+		_, body := do(http.MethodGet, list, "")
+		var got []struct {
+			ID      int64  `json:"id"`
+			Label   string `json:"label"`
+			PLCName string `json:"plc_name"`
+			TagName string `json:"tag_name"`
+		}
+		testutil.MustNoErr(t, json.Unmarshal([]byte(body), &got), "the list")
+		ids, said := map[string]int64{}, ""
+		for _, c := range got {
+			ids[c.Label] = c.ID
+			said += fmt.Sprintf("%s: %s %s; ", c.Label, c.PLCName, c.TagName)
+		}
+		if said != want {
+			t.Errorf("%s the counters are %q, want %q", when, said, want)
+		}
+		return ids
+	}
+	two := rows("after the saves", "one: PLC-1 Sta010.Count; two: PLC-2 Sta010.Count; ")["two"]
+	for _, c := range []struct {
+		body string
+		want int
+	}{
+		{`{"label":"two","plc_name":"PLC-1","tag_name":"Sta020.Count"}`, http.StatusBadRequest},
+		{`{"label":"two","plc_name":"PLC-2","tag_name":"Sta020.Count"}`, http.StatusOK},
+		{`{"label":"two","tag_name":"Sta030.Count"}`, http.StatusOK},
+	} {
+		if code, said := do(http.MethodPut, fmt.Sprintf("/api/station-counters/%d", two), c.body); code != c.want {
+			t.Errorf("update %s = %d %s, want %d", c.body, code, said, c.want)
+		}
+	}
+	rows("after the updates", "one: PLC-1 Sta010.Count; two: PLC-2 Sta030.Count; ")
 }

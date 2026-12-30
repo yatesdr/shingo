@@ -92,7 +92,7 @@ func TestSequentialEmptyBin_RemovalMintsOneBackfill(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 
-	if _, err := eng.RequestEmptyBin(nodeID, "WIDGET-A"); err != nil {
+	if _, err := eng.RequestEmptyBin(nodeID, "WIDGET-A", nil); err != nil {
 		t.Fatalf("REQUEST EMPTY BIN on a sequential cell: %v", err)
 	}
 	rt, err := db.GetProcessNodeRuntime(nodeID)

@@ -47,8 +47,8 @@ func CoreOwnsWaitAt(stepsJSON string, waitIndex int) bool {
 // stored kind is (protocol.IsCoreWaitKind: lane and vacate; an unrecognised
 // kind too, which assertEveryWaitDeclaresAnOwner refuses before persisting),
 // when its next drop carries a held vacate stamp, or when it carries the table
-// turn's held mark (TurnHeldAt) or the settle mark (Settle). Station and
-// untagged waits are the station's.
+// turn's held mark (TurnHeldAt), the settle mark (Settle) or the redirect mark
+// (Redirect). Station and untagged waits are the station's.
 // PIN: TestCoreOwnsWait
 // PIN: TestOnlyCoreOwnsWaitReadsTheHeldStamp
 func coreOwnsWait(steps []resolvedStep, waitIndex int) bool {
@@ -59,7 +59,7 @@ func coreOwnsWait(steps []resolvedStep, waitIndex int) bool {
 	if protocol.IsCoreWaitKind(w.WaitKind) {
 		return true
 	}
-	if w.TurnHeldAt != nil || w.Settle != nil {
+	if w.TurnHeldAt != nil || w.Settle != nil || w.Redirect != nil {
 		return true
 	}
 	return heldVacateAfter(steps, waitIndex) != nil
@@ -96,13 +96,16 @@ func heldVacateAfter(steps []resolvedStep, waitIndex int) *plan.Vacate {
 // coreWaitKind is the kind Core reports for a wait coreOwnsWait answered true
 // for: the stored kind when it is a Core kind (lane, vacate, turn, or one this
 // build does not know, reported as written), turn for a station wait Core holds
-// for the table, settle for one whose release Core holds while it settles, and
-// vacate for a station wait Core holds on a vacate stamp. Held for both turn
-// and vacate, it is turn: the Edge reads either as Core's, and the row's cause
-// says which is outstanding.
+// for the table, settle for one whose release Core holds while it settles or
+// whose redirect it holds, and vacate for a station wait Core holds on a vacate
+// stamp. Held for both turn and vacate, it is turn: the Edge reads either as
+// Core's, and the row's cause says which is outstanding.
 func coreWaitKind(w resolvedStep) string {
 	if protocol.IsCoreWaitKind(w.WaitKind) {
 		return w.WaitKind
+	}
+	if redirectHeld(w) {
+		return WaitKindSettle
 	}
 	if w.TurnHeldAt != nil {
 		return WaitKindTurn
@@ -112,6 +115,11 @@ func coreWaitKind(w resolvedStep) string {
 	}
 	return WaitKindVacate
 }
+
+// redirectHeld reports whether the wait carries the redirect mark: Core holds
+// it as it holds a settling release (coreWaitKind), and says so in its own
+// words (coreHeldRefusal).
+func redirectHeld(w resolvedStep) bool { return w.Redirect != nil }
 
 // claimedBin records which bin was claimed at which pickup step.
 type claimedBin struct {
@@ -144,9 +152,9 @@ const (
 	// configuration failure (group has no enabled children, or no
 	// child accepts the payload). Terminal-fail.
 	ResolutionStructural
-	// ResolutionTransient covers wrapped DB errors the resolver surfaces
-	// ("list children of N: ...", "get target depth: ..."). They are treated
-	// as terminal here rather than looped on.
+	// ResolutionTransient is a read that failed on the way (plan.DatabaseFault):
+	// nothing was found out, so an order that waits asks again, under
+	// CauseReadFailed. PIN: TestSplice_OnlyARefusalEndsTheOrder
 	ResolutionTransient
 	// ResolutionFatal covers everything else — unknown shape, treat
 	// as terminal.
@@ -264,6 +272,11 @@ func classifyResolutionError(err error) (ResolutionErrorClass, any) {
 		// fatal rather than crashing.
 		return ResolutionFatal, nil
 	}
+	// Before the message shapes: a read that failed inside a group's resolve is
+	// wrapped in the same words as a group that has no room.
+	if databaseFault(err) {
+		return ResolutionTransient, nil
+	}
 	// Capacity-shaped errors (untyped strings from the resolver; the wrap
 	// "cannot resolve group X: <original>" keeps them). Two shapes per
 	// direction: a full dropoff group or a payload shortage, and a dry empty
@@ -293,12 +306,6 @@ func classifyResolutionError(err error) (ResolutionErrorClass, any) {
 	case plan.CapacityBin:
 		return detail(capacityBin)
 	}
-	// DB-layer wraps that aren't structural or capacity.
-	if strings.Contains(msg, "list children of") ||
-		strings.Contains(msg, "get target depth") ||
-		strings.Contains(msg, "list lane slots") {
-		return ResolutionTransient, nil
-	}
 	return ResolutionFatal, nil
 }
 
@@ -321,28 +328,25 @@ func queueCodeForCapacity(k capacityKind) protocol.QueueCode {
 	}
 }
 
-// causeForCapacity gives a classified capacity shape its own queue cause, or
-// zero to keep the call site's coarse cause (CauseIntakeResolve,
-// CauseNGRPResolve, honest for a shortage). Only the empties-only refusal
-// names itself ("this will never fit, look at the overflow"), and a loader's
+// causeForCapacity is a classified capacity shape's queue cause, CauseNGRPResolve
+// unless the shape has its own. The empties-only refusal names itself ("this will never fit, look at the overflow"), and a loader's
 // group with no room for the cart is CauseLoaderParkNoSlot, naming which
 // members to empty (queueParamsForCapacity); the resolver's takers mark it.
-func causeForCapacity(d *capacityDetail, siteCause QueueCause) QueueCause {
+func causeForCapacity(d *capacityDetail) QueueCause {
 	switch {
 	case d.kindOf() == capacityEmptiesOnly:
 		return CauseGroupHoldsEmptiesOnly
 	case d.kindOf() == capacitySlot && d.Takers != "":
 		return CauseLoaderParkNoSlot
 	}
-	return siteCause
+	return CauseNGRPResolve
 }
 
 // queueParamsForCapacity builds the sentence params for a classified capacity
 // error. A payload shortage names the group it is short in, never the order's
 // lineside delivery node. For capacityUnknown the payload is withheld: an
 // unrecognised message is possible, and naming a payload from it would be a
-// confident claim. payloadCode and deliveryNode come from the order at replay,
-// or from the envelope at intake, where no row exists yet.
+// confident claim.
 func queueParamsForCapacity(d *capacityDetail, payloadCode, deliveryNode string) QueueParams {
 	if d == nil {
 		return QueueParams{}
@@ -367,6 +371,17 @@ func queueParamsForCapacity(d *capacityDetail, payloadCode, deliveryNode string)
 		p.Group = d.Group
 	}
 	return p
+}
+
+// partShort is the part a payload shortage is of: the waiting step's own, since a
+// tool change carries the old part and waits for the new one, and the order's
+// for a step that names none.
+// PIN: TestComplexWait_NamesTheWaitingStepsOwnPart
+func (d *capacityDetail) partShort(steps []resolvedStep, orderPart string) string {
+	if d == nil || !d.HasStep || d.Step >= len(steps) {
+		return orderPart
+	}
+	return resolvedStepPayload(steps[d.Step], orderPart)
 }
 
 // capacityDetailFrom narrows the ResolutionCapacity payload. Older call sites

@@ -23,11 +23,11 @@ func TestPreflightDoor_Arms(t *testing.T) {
 		{name: "an undecodable body is refused",
 			arrange: func(*testing.T, *doorFix) (any, []int64) { return "{", nil },
 			answer:  refusedWith(http.StatusBadRequest, "decode request: unexpected EOF")},
-		{name: "an empty payload code is a server failure",
+		{name: "an empty payload code is refused",
 			arrange: func(*testing.T, *doorFix) (any, []int64) {
 				return map[string]any{"payloads": []string{"PART-A", ""}}, nil
 			},
-			answer: refusedWith(http.StatusInternalServerError, "preflight: preflight: empty payload code in request")},
+			answer: refusedWith(http.StatusBadRequest, "preflight: empty payload code in request")},
 		{name: "no payloads asked answers empty lists",
 			arrange: func(*testing.T, *doorFix) (any, []int64) { return map[string]any{}, nil },
 			answer: func(*testing.T, *doorFix) (int, string) {

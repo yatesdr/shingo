@@ -218,7 +218,8 @@ func (c *twoClaimants) claimant(uid, process string) *claimantEdge {
 	mustNil(t, edb.SetActiveStyle(e.process, &e.style), "active style")
 	empty, err := edb.GetProcessNodeRuntime(e.node)
 	mustNil(t, err, "read the empty seat")
-	seated, err := edb.SetProcessNodeRuntimeClaimCountAndEpoch(processes.CarrierOf(empty), &claim, 0, 0, empty.ActiveBinEpoch, "")
+	seated, err := edb.SetProcessNodeCountFromCoreIn(edb.DB, processes.CoreCount{Seat: processes.CarrierOf(empty), Claim: &claim,
+		Epoch: empty.ActiveBinEpoch, Onto: processes.OntoRead})
 	mustNil(t, err, "an empty seat")
 	if !seated {
 		t.Fatal("fixture: Core's count at the empty seat did not land")
@@ -403,9 +404,8 @@ func (c *twoClaimants) deliveredToA() int64 {
 // strokes is n consume strokes counted by e and flushed to Core.
 func (c *twoClaimants) strokes(e *claimantEdge, n int) {
 	c.t.Helper()
-	for i := 0; i < n; i++ {
-		e.edge.Engine.Events.Emit(edgeengine.Event{Type: edgeengine.EventCounterDelta,
-			Payload: edgeengine.CounterDeltaEvent{ProcessID: e.process, StyleID: e.style, Delta: 1}})
+	for range n {
+		edgeharness.CountStroke(e.edge.Engine, e.process, e.style, time.Now())
 	}
 	e.acc.Flush()
 	c.settle()
@@ -431,7 +431,7 @@ func (c *twoClaimants) whilePumping(what string, act func() error) {
 
 // TestScenario_TwoClaimants_DoubleCountPath: A holds the delivered bin, and a
 // person's count of it on the bins page binds nobody. Neither door binds B to
-// it, so only A draws it: B's count at the line (setSeatCountLocked leaves the
+// it, so only A draws it: B's count at the line (processes.OntoRead leaves the
 // pointer), and the seat repair a cancelled changeover asks, answered not
 // yours (BinService.Reseat). Both corrections reach A, as lifecycle.
 //
@@ -451,7 +451,7 @@ func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
 		c.wantBooks("counted 35 on the bins page", seatBooks{bin, 35, bin, 35, 0, 0})
 
 		c.whilePumping("the count at the line of B", func() error {
-			return c.b.edge.Engine.RecordBinCount(c.b.node, 30, "operator-b")
+			return c.b.edge.Engine.RecordBinCount(c.b.node, drawnAt(c.b.edge.Engine, c.b.node), 30, "operator-b")
 		})
 		c.wantBooks("counted 30 at the line of B", seatBooks{bin, 30, bin, 30, 0, 30})
 
@@ -478,7 +478,8 @@ func TestScenario_TwoClaimants_DoubleCountPath(t *testing.T) {
 			_, err := c.b.edge.Engine.StartProcessChangeover(c.b.process, c.b.styleB, "scenario", "")
 			return err
 		})
-		c.whilePumping("the cancel at B", func() error { return c.b.edge.Engine.CancelProcessChangeover(c.b.process) })
+		c.whilePumping("the cancel at B", func() error { return cancelSent(c.b.edge.Engine.CancelProcessChangeover(c.b.process)) })
+		wantNoChangeover(t, c.b.edge, c.b.process)
 		// Core's answers to the seat repairs of B, as Core's outbox holds them
 		// (an answer is a reply there: ReplyAnswer).
 		answered := func() []protocol.SeatRepairAnswer {
@@ -552,19 +553,15 @@ func TestScenario_TwoClaimants_TwoOrderPath(t *testing.T) {
 		c.eventually("A bound", func() bool { b, _ := c.seat(c.a); return b != 0 })
 		first, _ := c.seatBin()
 		c.wantBooks("delivered to A", seatBooks{first, tcPack, first, tcPack, 0, 0})
-		parked, err := c.core.eng.DB().GetOrderByUUID(ofB[0].EdgeUUID)
+		// The order of B is a whole swap, and the seat it reaches is full now: it
+		// takes A's cart away, as in the next subtest.
+		swap, err := c.core.eng.DB().GetOrderByUUID(ofB[0].EdgeUUID)
 		mustNil(t, err, "the order of B")
-		if parked.Status != protocol.StatusQueued || parked.VendorOrderID != "" {
-			t.Fatalf("the order of B at a full seat reads %s (vendor %q), want queued and not flown: %s",
-				parked.Status, parked.VendorOrderID, c.orders())
+		if swap.VendorOrderID == "" || !c.holdsSeatBin(swap, first) {
+			t.Fatalf("the order of B is flown %t and holds the bin of A %t, want both: %s", swap.VendorOrderID != "",
+				c.holdsSeatBin(swap, first), c.orders())
 		}
-		t.Logf("parked: %s", c.orders())
-
-		// The seat empties; nobody asks again, and the carrier of B comes.
-		dest, err := c.core.eng.DB().GetNodeByName(tcDest)
-		mustNil(t, err, "dest")
-		mustNil(t, c.core.eng.DB().MoveBinClearingStaging(first, dest.ID, true), "the seat empties")
-		c.carry(parked)
+		c.finishSwap(c.b, swap)
 		c.eventually("B bound", func() bool { b, _ := c.seat(c.b); return b != 0 })
 		second, _ := c.seatBin()
 		if got, _ := c.seat(c.b); second == first || got != second {

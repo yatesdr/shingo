@@ -18,12 +18,11 @@ func OldStreamSQL(uid string) string {
 }
 
 // StationLogTickSQL is the predicate of a reading of Core's copy, named by
-// alias, that is a tick as the old stream shipped one (the Edge's
-// stationlog.HistoryShippable: a reporting point's read that moved the count
-// under a style). A history era (below 0, protocol.IsLogHistoryEra) holds only such
-// ticks. A live era's reading is one when it names a point, its delta is above
-// 0 and its style is not 0: a station counter's read is not, nor a read that
-// moved nothing.
+// alias, that is a tick as the old stream shipped one: a reporting point's
+// read that moved the count under a style. A history era (below 0,
+// protocol.IsLogHistoryEra) holds only such ticks. A live era's reading is one
+// when it names a point, its delta is above 0 and its style is not 0: a
+// station counter's read is not, nor a read that moved nothing.
 // PIN: TestListEvents_ReadsTheCopyAsTheTicks
 func StationLogTickSQL(alias string) string {
 	return `(` + alias + `.era < 0 OR (COALESCE((` + alias + `.body->>'point')::bigint, 0) <> 0 AND (` + alias +

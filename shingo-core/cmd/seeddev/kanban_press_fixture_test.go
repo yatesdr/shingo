@@ -265,7 +265,8 @@ func TestSeedKanbanPress_EdgeBuildsTheBoards(t *testing.T) {
 	for proc, want := range map[string]string{"KP-PRESS": "KP-PRESS_COUNTER", "KW-WELD": "KW-WELD_COUNTER"} {
 		var tag string
 		var enabled int
-		if err := db.QueryRow(`SELECT counter_tag_name, counter_enabled FROM processes WHERE name = ?`, proc).Scan(&tag, &enabled); err != nil {
+		if err := db.QueryRow(`SELECT c.tag_name, p.counter_enabled FROM processes p
+			JOIN line_counters c ON c.process_id = p.id AND c.point IS NOT NULL WHERE p.name = ?`, proc).Scan(&tag, &enabled); err != nil {
 			t.Fatalf("process %s: %v", proc, err)
 		}
 		if tag != want || enabled != 1 {

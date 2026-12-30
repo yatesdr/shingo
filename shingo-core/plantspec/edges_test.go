@@ -201,7 +201,7 @@ func renderEdgeSplit(t *testing.T, spec string) string {
 			fmt.Fprintf(&b, "  point %s %s %s style=%s\n", rp.PLCName, rp.TagName, rp.Node, rp.Style)
 		}
 		for _, sc := range v.StationCounters {
-			fmt.Fprintf(&b, "  counter %s %s %s\n", sc.Process, sc.TagName, strings.Join(sc.Nodes, ","))
+			fmt.Fprintf(&b, "  counter %s %s %s\n", sc.Process, strings.TrimSpace(sc.PLCName+" "+sc.TagName), strings.Join(sc.Nodes, ","))
 		}
 		for _, cc := range v.CellConfigs {
 			fmt.Fprintf(&b, "  cell %s %s\n", cc.Process, cc.Station)

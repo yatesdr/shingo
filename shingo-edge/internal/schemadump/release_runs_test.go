@@ -51,7 +51,8 @@ func countOf(t *testing.T, path, query string) int {
 // TestRetiredChainReleaseRunsOnThisSchema is v60's drop rule and its way back:
 // on each plant shape this build has migrated, the previous release boots and
 // reads orders, processes and claims, and this build then starts again on what
-// that boot added back, with the shape of a born database.
+// that boot added back, with the shape of a born database and the process's
+// counter as it was: that release makes the counters' old table again, empty.
 func TestRetiredChainReleaseRunsOnThisSchema(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -60,6 +61,10 @@ func TestRetiredChainReleaseRunsOnThisSchema(t *testing.T) {
 	for _, file := range []string{"plant_a_v59.sql", "plant_b_v59.sql"} {
 		t.Run(file, func(t *testing.T) {
 			path := v59File(t, file)
+			plant(t, path, // the process's counter, number 7, read at 42
+				`UPDATE processes SET active_style_id = 1, counter_plc_name = 'RUNS-PLC', counter_tag_name = 'COUNT', counter_enabled = 1`,
+				`INSERT INTO reporting_points (id, style_id, plc_name, tag_name, last_count, last_poll_at)
+					VALUES (7, 1, 'RUNS-PLC', 'COUNT', 42, '2026-03-04 06:00:00')`)
 			testutil.MustNoErr(t, startThisBuild(path), "this build on the v59 shape")
 			if _, err := rel.Boot(ctx, path); err != nil {
 				t.Fatal(err)
@@ -71,6 +76,10 @@ func TestRetiredChainReleaseRunsOnThisSchema(t *testing.T) {
 			testutil.MustNoErr(t, err, "")
 			if missing, differs := schema.Compare(born, schema.ParseShape(dump)); len(missing)+len(differs) > 0 {
 				t.Errorf("down and up again is not a born database's shape: missing %q, differs %q", missing, differs)
+			}
+			if countOf(t, path, `SELECT COUNT(*) FROM line_counters WHERE process_id = 1 AND plc_name = 'RUNS-PLC'
+				AND tag_name = 'COUNT' AND point = 7 AND last_count = 42 AND last_poll_at IS NOT NULL`) != 1 {
+				t.Error("the process's counter did not outlast the previous release: want number 7 on its tag, read at 42")
 			}
 		})
 	}
@@ -214,73 +223,108 @@ func TestV61_AFileAtMainsV60ReachesV61WithItsRows(t *testing.T) {
 	})
 }
 
-// TestV61_DownLeavesWhatMainsV60Runs pins the Edge's way back across v61, the
-// way Core's are pinned: a plant's file that mainsV60Release took to v60, with
-// rows in orders (one with a cancel mark), operator_stations and
-// process_changeovers, is started by this build (its head), brought down one
-// version at a time to v60 (store.MigrateDown), and then started by mainsV60Release's
-// own build: it boots, every row of every table is as it was over its v60
-// columns, and the schema is the one that release is born with. The cancel
-// marks are what the down step loses.
-func TestV61_DownLeavesWhatMainsV60Runs(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	rel, err := schemadump.BuildRelease(ctx, moduleRoot(t), mainsV60Release, releaseWork)
-	if err != nil {
-		t.Fatalf("build %s: %v", mainsV60Release, err)
-	}
-	relBorn := filepath.Join(t.TempDir(), "born.db")
-	if _, err := rel.Boot(ctx, relBorn); err != nil {
-		t.Fatalf("a database %s is born on: %v", rel.Rev, err)
-	}
-	relDump, err := schemadump.Dump(relBorn)
-	testutil.MustNoErr(t, err, "")
-	const head = `SELECT MAX(version) FROM schema_migrations`
-	for _, file := range []string{"plant_a_v59.sql", "plant_b_v59.sql"} {
-		t.Run(file, func(t *testing.T) {
-			path := v59File(t, file)
-			if _, err := rel.Boot(ctx, path); err != nil {
-				t.Fatal(err)
-			}
-			plant(t, path,
-				`INSERT INTO orders (uuid, order_type, status, delivery_node, source_node, quantity, steps_json,
-					release_intent, release_held, core_version, want, station_wait, wait_kind)
-					VALUES ('DOWN-2', 'complex', 'staged', 'DOWN-LINE', 'DOWN-HOME', 2, '[{"action":"pickup"}]',
-					'{"station_wait":1}', 'held for the curtain', 7, 'low', 1, 'release')`,
-				`INSERT INTO operator_stations (process_id, code, name, sequence, core_loader_key)
-					VALUES (1, 'DOWN-OP', 'DOWN screen', 2, 'DOWN-LOADER')`,
-				`INSERT INTO process_changeovers (process_id, from_style_id, to_style_id, state, called_by)
-					VALUES (1, NULL, 1, 'running', 'DOWN-CALLER')`)
-			cols := keptColumns(t, columnsOf(t, path))
-			if err := startThisBuild(path); err != nil {
-				t.Fatalf("this build on %s's v60: %v", rel.Rev, err)
-			}
-			plant(t, path, `UPDATE orders SET cancel_intent = '{"asked":"DOWN"}' WHERE uuid = 'DOWN-2'`)
-			before := rowsOf(t, path, cols)
+// plantsRelease is the release the plants run: the way back from this build
+// goes to it.
+const plantsRelease = "v0.24.2"
 
-			for v := countOf(t, path, head); v >= 61; v-- { // this build's head down to v61
-				if err := store.MigrateDown(path, v); err != nil {
-					t.Fatalf("migrate down %d: %v", v, err)
-				}
+// TestV61_DownLeavesWhatMainsV60Runs pins the Edge's way back to a release:
+// mainsV60Release (v60, the lowest a down step reaches) and plantsRelease (v74). A
+// plant's file at the release's version, with rows in the tables the steps rebuild,
+// is started by this build, brought down a version at a time, and started by the
+// release's own build: it boots, the rows and the counters' numbers are as they
+// were, and the schema is the one it is born with. v61's down loses a cancel mark.
+//
+// cost: builds two releases, one for this test alone; a release's own program is what says it runs on the file,
+// and a build of its source is the only one there is.
+func TestV61_DownLeavesWhatMainsV60Runs(t *testing.T) {
+	for _, c := range []struct {
+		release string
+		version int
+		counted string // the process's counter, as that release keeps it
+	}{
+		{mainsV60Release, 60, `SELECT COUNT(*) FROM reporting_points WHERE id = 7 AND plc_name = 'DOWN-PLC' AND last_count = 42`},
+		{plantsRelease, 74, `SELECT COUNT(*) FROM reporting_points WHERE id = 7 AND plc_name = 'DOWN-PLC' AND last_count = 42
+			AND last_counted_era = 3 AND last_counted_id = 480`},
+	} {
+		t.Run(c.release, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			rel, err := schemadump.BuildRelease(ctx, moduleRoot(t), c.release, releaseWork)
+			if err != nil {
+				t.Fatalf("build %s: %v", c.release, err)
 			}
-			if got := countOf(t, path, head); got != 60 {
-				t.Errorf("head v%d after down 61, want v60", got)
+			relBorn := filepath.Join(t.TempDir(), "born.db")
+			if _, err := rel.Boot(ctx, relBorn); err != nil {
+				t.Fatalf("a database %s is born on: %v", rel.Rev, err)
 			}
-			if _, err := rel.Boot(ctx, path); err != nil {
-				t.Fatalf("%s after down 61: %v", rel.Rev, err)
-			}
-			after := rowsOf(t, path, cols)
-			for table, rows := range before {
-				if after[table] != rows {
-					t.Errorf("down 61 and %s's start changed %s's rows:\nbefore:\n%s\nafter:\n%s", rel.Rev, table, rows, after[table])
-				}
-			}
-			dump, err := schemadump.Dump(path)
+			relDump, err := schemadump.Dump(relBorn)
 			testutil.MustNoErr(t, err, "")
-			if missing, differs := schema.Compare(schema.ParseShape(relDump), schema.ParseShape(dump)); len(missing)+len(differs) > 0 {
-				t.Errorf("not the shape %s is born with: missing %q, differs %q", rel.Rev, missing, differs)
+			for _, file := range []string{"plant_a_v59.sql", "plant_b_v59.sql"} {
+				t.Run(file, func(t *testing.T) { downLeavesWhatRuns(ctx, t, rel, c.version, c.counted, file, relDump) })
 			}
 		})
+	}
+}
+
+func downLeavesWhatRuns(ctx context.Context, t *testing.T, rel *schemadump.Release, version int, counted, file, relDump string) {
+	const head = `SELECT MAX(version) FROM schema_migrations`
+	path := v59File(t, file)
+	if _, err := rel.Boot(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if got := countOf(t, path, head); got != version {
+		t.Fatalf("%s left the file at v%d, want v%d", rel.Rev, got, version)
+	}
+	plant(t, path,
+		`INSERT INTO orders (uuid, order_type, status, delivery_node, source_node, quantity, steps_json,
+			release_intent, release_held, core_version, want, station_wait, wait_kind)
+			VALUES ('DOWN-2', 'complex', 'staged', 'DOWN-LINE', 'DOWN-HOME', 2, '[{"action":"pickup"}]',
+			'{"station_wait":1}', 'held for the curtain', 7, 'low', 1, 'release')`,
+		`INSERT INTO operator_stations (process_id, code, name, sequence, core_loader_key)
+			VALUES (1, 'DOWN-OP', 'DOWN screen', 2, 'DOWN-LOADER')`,
+		`INSERT INTO process_changeovers (process_id, from_style_id, to_style_id, state, called_by)
+			VALUES (1, NULL, 1, 'running', 'DOWN-CALLER')`,
+		`UPDATE processes SET active_style_id = 1, counter_plc_name = 'DOWN-PLC', counter_tag_name = 'COUNT', counter_enabled = 1`,
+		`INSERT INTO reporting_points (id, style_id, plc_name, tag_name, last_count, last_poll_at)
+			VALUES (7, 1, 'DOWN-PLC', 'COUNT', 42, '2026-03-04 06:00:00')`,
+		`INSERT INTO line_counters (id, process_id, label, plc_name, tag_name, last_count)
+			VALUES (4, 1, 'STATION', 'DOWN-PLC', 'STATION-COUNT', 17)`)
+	mark := func() { plant(t, path, `UPDATE orders SET cancel_intent = '{"asked":"DOWN"}' WHERE uuid = 'DOWN-2'`) }
+	if version >= 69 { // the log, and the counter's place in it; and v61's cancel mark, which stands
+		plant(t, path, `UPDATE reporting_points SET last_counted_era = 3, last_counted_id = 480`)
+		mark()
+	}
+	cols := keptColumns(t, columnsOf(t, path))
+	before := rowsOf(t, path, cols)
+	if err := startThisBuild(path); err != nil {
+		t.Fatalf("this build on %s's v%d: %v", rel.Rev, version, err)
+	}
+	mark()
+
+	for v := countOf(t, path, head); v > version; v-- { // this build's head down to the release's
+		if err := store.MigrateDown(path, v); err != nil {
+			t.Fatalf("migrate down %d: %v", v, err)
+		}
+	}
+	if got := countOf(t, path, head); got != version {
+		t.Errorf("head v%d after the down steps, want v%d", got, version)
+	}
+	if _, err := rel.Boot(ctx, path); err != nil {
+		t.Fatalf("%s after the down steps: %v", rel.Rev, err)
+	}
+	after := rowsOf(t, path, cols)
+	for table, rows := range before {
+		if after[table] != rows {
+			t.Errorf("the way back and %s's start changed %s's rows:\nbefore:\n%s\nafter:\n%s", rel.Rev, table, rows, after[table])
+		}
+	}
+	if countOf(t, path, counted) != 1 {
+		t.Errorf("the process's counter is not number 7 at 42 for %s", rel.Rev)
+	}
+	dump, err := schemadump.Dump(path)
+	testutil.MustNoErr(t, err, "")
+	if missing, differs := schema.Compare(schema.ParseShape(relDump), schema.ParseShape(dump)); len(missing)+len(differs) > 0 {
+		t.Errorf("not the shape %s is born with: missing %q, differs %q", rel.Rev, missing, differs)
 	}
 }
 
@@ -324,7 +368,7 @@ func columnsOf(t *testing.T, path string) map[string][]string {
 }
 
 // rowsOf is every row of each table in cols over those columns, each value as
-// SQL's quote() writes it, one line a row in rowid order.
+// SQL's quote() writes it, one line a row, in the lines' order.
 func rowsOf(t *testing.T, path string, cols map[string][]string) map[string]string {
 	t.Helper()
 	db, err := sql.Open("sqlite", "file:"+path)
@@ -336,7 +380,7 @@ func rowsOf(t *testing.T, path string, cols map[string][]string) map[string]stri
 		for i, c := range columns {
 			quoted[i] = `quote("` + c + `")`
 		}
-		rows, err := db.Query(`SELECT ` + strings.Join(quoted, ` || ',' || `) + ` FROM "` + table + `" ORDER BY rowid`)
+		rows, err := db.Query(`SELECT ` + strings.Join(quoted, ` || ',' || `) + ` FROM "` + table + `" ORDER BY 1`)
 		if err != nil {
 			t.Fatalf("read %s: %v", table, err)
 		}

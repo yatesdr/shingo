@@ -9,6 +9,7 @@ import (
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/reservations"
 )
 
 // These tests pin soft until complete (docs/reservations.md) on the plain path:
@@ -257,6 +258,50 @@ func TestRule1_ConfirmFailWithNoHoldHoldsANamedCartAgain(t *testing.T) {
 	}
 	if !held {
 		t.Fatalf("the named cart %d was not held again (reserved: %v)", named, f.reservedBins)
+	}
+}
+
+// TestScanner_AMovesEndingSaysWhatStandsOnItsSource: a move whose bin has left
+// its source ends saying so, and names the bin found there only when one was: an
+// order that held its own bin looked for no other.
+func TestScanner_AMovesEndingSaysWhatStandsOnItsSource(t *testing.T) {
+	t.Parallel()
+	const left = "move 313 was for bin 314, which is no longer on SRC-07"
+	for _, tc := range []struct {
+		name string
+		held bool
+		want string
+	}{
+		{"it held its bin", true, left},
+		{"another bin was found", false, left + " (found bin 999 there)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeStore()
+			named := int64(314)
+			order := &orders.Order{
+				ID: 313, Status: protocol.StatusQueued, OrderType: protocol.OrderTypeMove, SourceIntent: dispatch.SourceIntentLocal,
+				NamedBinID: &named, SourceNode: "SRC-07", DeliveryNode: "STOR-07", PayloadCode: "PN-R1G",
+			}
+			dispatcher := &recordingDispatcher{}
+			if tc.held {
+				order.HoldFromBirth(named)
+				dispatcher.confirmErr = reservations.ErrNotTheNamedBin
+			} else {
+				f.errReserveBin = reservations.ErrNotTheNamedBin
+			}
+			f.queued = append(f.queued, order)
+			f.ordersByID[313] = order
+			f.nodesByDot["SRC-07"] = &nodes.Node{ID: 907, Name: "SRC-07"}
+			storageDest(f, "STOR-07", 2007)
+			s := newScannerWith(t, f, foundFinderFor(999, "SRC-07"), dispatcher, func(int64, string, string) {
+				t.Errorf("a move whose bin has left is skipped, not failed")
+			})
+			s.RunOnce()
+			if len(dispatcher.skipDetails) != 1 || dispatcher.skipDetails[0] != tc.want {
+				t.Errorf("ended with %q, want %q", dispatcher.skipDetails, tc.want)
+			}
+		})
 	}
 }
 

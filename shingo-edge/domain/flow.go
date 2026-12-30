@@ -242,9 +242,8 @@ func Expand(cell FlowCell, prior *NodeClaim, source, calledBy string) NodeClaimI
 }
 
 // InputFromClaim is the write that rewrites a stored claim as it is: every
-// column spoken, the pointer-gated ones included. The process settings'
-// containment stamp rewrites claims through it (ProcessService), and the
-// saved-setups report puts a stored claim in front of the leg rule with it.
+// column spoken, the pointer-gated ones included. The saved-setups report puts
+// a stored claim in front of the leg rule with it.
 func InputFromClaim(c NodeClaim) NodeClaimInput {
 	return NodeClaimInput{
 		StyleID:             c.StyleID,
@@ -257,8 +256,7 @@ func InputFromClaim(c NodeClaim) NodeClaimInput {
 		OutboundStaging:     c.OutboundStaging,
 		InboundSource:       c.InboundSource,
 		OutboundDestination: c.OutboundDestination,
-		// Echoed like every column, so a rewrite through here wipes none; the
-		// containment stamp sets its route on top.
+		// Echoed like every column, so a rewrite through here wipes none.
 		ContainmentDestination:         c.ContainmentDestination,
 		PartialDestination:             c.PartialDestination,
 		CurtainRequired:                c.CurtainRequired,

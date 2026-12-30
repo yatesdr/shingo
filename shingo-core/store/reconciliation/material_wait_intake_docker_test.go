@@ -13,11 +13,10 @@ import (
 )
 
 // TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound: the
-// NGRP resolver parks a complex order on material under its own causes
-// (intake-resolve at intake, ngrp-resolve on replay) with the
-// waiting_for_material code: the shortage the finder tiers report, found one
+// NGRP resolver parks a complex order on material under its own cause
+// (ngrp-resolve) with the waiting_for_material code: the shortage the finder tiers report, found one
 // layer earlier, so it gets the same two hours. A slot-kind resolver park (the
-// group has no free child) writes the same causes under waiting_for_slot, a
+// group has no free child) writes the same cause under waiting_for_slot, a
 // throughput wait that keeps the 30-minute alarm: the code separates them.
 //
 // Scar: materialWaitCauseLiterals once listed only the finder tiers and
@@ -51,11 +50,10 @@ func TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound(t *te
 		return o.ID
 	}
 
-	intakeMaterial := mk("ir-mat", "waiting_for_material", "intake-resolve", 3600)
-	replayMaterial := mk("nr-mat", "waiting_for_material", "ngrp-resolve", 3600)
+	hourMaterial := mk("nr-mat", "waiting_for_material", "ngrp-resolve", 3600)
 	replaySlot := mk("nr-slot", "waiting_for_slot", "ngrp-resolve", 3600)
 	occupied := mk("do-slot", "waiting_for_slot", "dropoff-occupied", 3600)
-	oldIntake := mk("ir-old", "waiting_for_material", "intake-resolve", 10800)
+	oldMaterial := mk("nr-old", "waiting_for_material", "ngrp-resolve", 10800)
 
 	anomalies, err := reconciliation.ListAnomalies(db.DB)
 	testutil.MustNoErr(t, err, "ListAnomalies")
@@ -66,12 +64,9 @@ func TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound(t *te
 		}
 	}
 
-	if flagged[intakeMaterial] {
-		t.Error("an hour-old material wait parked by the resolver at INTAKE (intake-resolve) was flagged; " +
+	if flagged[hourMaterial] {
+		t.Error("an hour-old material wait parked by the resolver (ngrp-resolve) was flagged; " +
 			"it is the same shortage the finder tiers report and gets the same two hours")
-	}
-	if flagged[replayMaterial] {
-		t.Error("an hour-old material wait parked by the resolver on REPLAY (ngrp-resolve) was flagged")
 	}
 	if !flagged[replaySlot] {
 		t.Error("an hour-old SLOT-kind resolver park (waiting_for_slot / ngrp-resolve) was not flagged — " +
@@ -80,7 +75,7 @@ func TestListAnomalies_AMaterialWaitParkedByTheResolverKeepsTheLongerBound(t *te
 	if !flagged[occupied] {
 		t.Error("an hour-old dropoff-occupied wait was not flagged — the slot family alarms at 30 minutes")
 	}
-	if !flagged[oldIntake] {
-		t.Error("a 3h intake-resolve material wait raised nothing — the longer bound is still a bound")
+	if !flagged[oldMaterial] {
+		t.Error("a 3h ngrp-resolve material wait raised nothing — the longer bound is still a bound")
 	}
 }

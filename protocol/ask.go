@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -9,11 +10,10 @@ import (
 // order topics (Edge outbox to shingo.orders, Core outbox to shingo.dispatch):
 // a write a person waits on, or a read computed at the moment of a decision.
 // SubjectEdgeAsk carries an EdgeAsk; SubjectEdgeAnswer carries an EdgeAnswer,
-// a reply (NewDataReply) whose CorID is the ask's envelope ID. An ask expires
-// AskTTL after its birth, and Core answers a late one with AnswerExpired,
-// doing nothing; an answer never expires, and the Edge applies it by its kind
-// whether or not a tap still waits. An Edge asks a kind while Core's last
-// heartbeat ack names it (EdgeHeartbeatAck.Asks), so Core deploys first.
+// a reply (NewDataReply) whose CorID is the ask's envelope ID. An ask
+// expires AskTTL after its birth, and Core answers a late one with
+// AnswerExpired, doing nothing. An answer never expires. An Edge asks a kind while Core's last heartbeat ack
+// names it (EdgeHeartbeatAck.Asks), so Core deploys first.
 // docs/wire-protocol.md (EdgeAsk, EdgeAnswer) holds the contract.
 // PIN: TestAskSubjects_TTLs
 
@@ -24,9 +24,10 @@ const (
 	SubjectEdgeAnswer = "edge.answer"
 )
 
-// AskTTL is how long an ask stays answerable: long enough to cross a broker
+// AskTTL is how long a question stays answerable: long enough to cross a broker
 // hiccup, short enough that a tile waiting on it ends while the person who
-// tapped is still there.
+// tapped is still there. A press takes it only at a Core that would act on a
+// late one (EdgeHeartbeatAck.Acts).
 const AskTTL = 25 * time.Second
 
 // The ask kinds Core answers, each with its request body and its answer body
@@ -37,7 +38,7 @@ const (
 	AskBinPush       = "bin.push"         // the bin hold's release: BinPushRequest → BinPushResponse
 	AskBinCount      = "bin.count"        // BinCountRequest → BinCountResponse
 	AskBinClear      = "bin.clear"        // BinClearRequest → BinClearResponse
-	AskQualityHold   = "bin.quality_hold" // a {bin_id, hold, by} body → {"ok": true}
+	AskQualityHold   = "bin.quality_hold" // QualityHoldRequest → {"ok": true}
 	AskClearHome     = "clear_home"       // ClearHomeRequest → ClearHomeResponse
 	AskPreflight     = "preflight"        // PreflightRequest → PreflightResponse
 	AskReleasePoints = "release_points"   // ReleasePointsRequest → ReleasePointsResponse
@@ -68,6 +69,21 @@ const (
 	// picker; Core creates it through the checks every create runs and answers
 	// with its catalog row and carrier rows.
 	AskPartCreate = "part.create" // PartCreateRequest → PartCreateResponse
+	// AskChangeoverLook: a changeover START's question, ChangeoverAsk →
+	// ChangeoverOrders: what Core would do with each of the station's orders
+	// still bringing a bin to the changeover's nodes. It writes nothing.
+	AskChangeoverLook = "changeover.look"
+	// AskChangeoverAct: the act at CONFIRM, and at a changeover's CANCEL and
+	// forced cutover, ChangeoverAsk → ChangeoverOrders: Core does it, on what
+	// is true when the ask arrives, and answers what it did. A repeat is
+	// answered with the first answer.
+	AskChangeoverAct = "changeover.act"
+	// AskSpareKeep: what a kept spot needs now, SpareKeepRequest →
+	// SpareKeepResponse. Core decides it on its own rows and makes at most one
+	// order: a retrieve to a bare spot, or the take-home of a bin that is not the
+	// spare. Asked again it makes nothing twice, so an Edge may ask as often as
+	// it likes.
+	AskSpareKeep = "spare.keep"
 )
 
 // AskKinds is every kind Core answers, in a fixed order. Each side's census
@@ -77,23 +93,29 @@ const (
 // PIN: TestAskKinds_NamesEveryAskConst
 func AskKinds() []string {
 	return []string{AskBinLoad, AskBinPush, AskBinCount, AskBinClear, AskQualityHold, AskClearHome,
-		AskPreflight, AskReleasePoints, AskHeldPartials, AskReseat, AskSeatRepair, AskLoaderRetrieve, AskPartCreate}
+		AskPreflight, AskReleasePoints, AskHeldPartials, AskReseat, AskSeatRepair, AskLoaderRetrieve, AskPartCreate,
+		AskChangeoverLook, AskChangeoverAct, AskSpareKeep}
 }
 
-// EdgeAsk is one question. Body is the kind's request, encoded.
+// EdgeAsk is one question or one press. Body is the kind's request, encoded.
 type EdgeAsk struct {
 	Kind string          `json:"kind"`
 	Body json.RawMessage `json:"body"`
 }
 
 // The answer's status, as the HTTP status code a door body (shingo-core
-// www.Doors) answers with.
+// www.Doors) answers with: taken (AnswerOK), refused (AnswerRefused, AnswerBad,
+// AnswerNotFound: what stands there or what was asked says no) or could not
+// (AnswerFailed).
 const (
 	AnswerOK       = 200
 	AnswerRefused  = 409
 	AnswerBad      = 400
 	AnswerNotFound = 404
-	AnswerFailed   = 500
+	// AnswerFailed: a read or a write of Core's failed. It says nothing of what
+	// was asked about, nothing is known to have been done, and the same press may
+	// be made again.
+	AnswerFailed = 500
 	// AnswerExpired: the ask reached Core after its ExpiresAt, and Core did
 	// nothing.
 	AnswerExpired = 408
@@ -112,6 +134,10 @@ type EdgeAnswer struct {
 	Sentence string          `json:"sentence,omitempty"`
 	Body     json.RawMessage `json:"body,omitempty"`
 	Rows     []NodeBinsRow   `json:"rows,omitempty"`
+	// Act is set on the answer to an act of the station's log (acts.go): the act
+	// it answers, which is the envelope's CorID too, and the count for its seat.
+	// Absent on the answer to an ask. Additive: an older Edge writes no act.
+	Act *ActAnswer `json:"act,omitempty"`
 }
 
 // OK reports whether the act was done.
@@ -228,6 +254,20 @@ type LoaderRetrieveRequest struct {
 	SourceNode      string   `json:"source_node,omitempty"`
 	AnySource       bool     `json:"any_source,omitempty"`
 	SkipAutoConfirm bool     `json:"skip_auto_confirm,omitempty"`
+	// Seen is what the person's screen had drawn as they pressed, and makes the
+	// ask safe an hour late: the carriers ordered to the loader for the station
+	// since are subtracted from Count. Nil from an older Edge, and on an ask no
+	// person pressed: judged on what is coming when it arrives. Additive.
+	Seen *LoaderSeen `json:"seen,omitempty"`
+}
+
+// LoaderSeen is a loader as the screen had drawn it when a person asked for a
+// carrier there: the orders coming to the windows, by UUID (Orders), and the bin at
+// each window, 0 for none (Bins). A window the screen does not show is as its
+// station had it.
+type LoaderSeen struct {
+	Orders []string         `json:"orders,omitempty"`
+	Bins   map[string]int64 `json:"bins,omitempty"`
 }
 
 // LoaderRetrieveResponse is what Core did with the ask: how many it was asked
@@ -253,4 +293,88 @@ type LoaderRetrievePart struct {
 	Created     []string          `json:"created"`
 	HeldBy      map[string]string `json:"held_by,omitempty"`
 	Skipped     string            `json:"skipped,omitempty"`
+}
+
+// SpareKeepRequest is the AskSpareKeep body: Spot, the position kept, Line, the
+// line position that keeps it, and what a right bin there is: an empty
+// PayloadCode may ride (Empty), else a full of it. PayloadCode blank says no
+// line keeps the spot any more, and whatever stands there goes home. Fill says
+// a bin may be brought, fetched from Source; without it a wrong bin still goes
+// home and nothing is brought. OriginID is the line's open demand episode, ""
+// for none, with its class (OriginClass*).
+type SpareKeepRequest struct {
+	Spot        string `json:"spot"`
+	Line        string `json:"line"`
+	PayloadCode string `json:"payload_code,omitempty"`
+	Empty       bool   `json:"empty,omitempty"`
+	Fill        bool   `json:"fill,omitempty"`
+	Source      string `json:"source,omitempty"`
+	OriginID    string `json:"origin_id,omitempty"`
+	OriginClass string `json:"origin_class,omitempty"`
+}
+
+// SpareKeepResponse is what Core did: Made, the orders it made (their Edge
+// UUIDs; each reaches the station as a projection, and Core confirms it as it
+// lands), and Say, the operator's sentence for a spot that is not right and that
+// Core made nothing for. An answer with neither, for a spot no line keeps, says
+// no bin stands there and none is on its way.
+type SpareKeepResponse struct {
+	Made []string `json:"made"`
+	Say  string   `json:"say,omitempty"`
+}
+
+// StuckBin is a bin that stays on a position until a person moves it by hand:
+// which bin, where, and why. Core says it in one sentence (Say), in a
+// SpareKeepResponse's Say and in the queue reason of an order that waits for the
+// bin to go (QueueWaitingForOutside); the station reads the sentence back
+// (ReadStuckBin) and turns the line's tile red. The answer carries no other mark
+// of it, so Core should write such a sentence nowhere but here.
+// PIN: TestStuckBin_ReadsBackWhatCoreSays
+type StuckBin struct {
+	Label, Spot string
+	Why         StuckWhy
+}
+
+// StuckWhy is why Core has no move for a StuckBin, in its sentence's own words.
+type StuckWhy string
+
+const (
+	StuckLocked   StuckWhy = "is locked"
+	StuckOnHold   StuckWhy = "is on quality hold"
+	StuckNoHome   StuckWhy = "has nowhere to go"
+	StuckNotTaken StuckWhy = "was not taken off"
+)
+
+// moveByHand ends every StuckBin's sentence, and no other sentence of Core's.
+const moveByHand = ". Move it by hand."
+
+// Say is Core's sentence: "Bin B-7 on SPOT-1 is locked. Move it by hand."
+func (b StuckBin) Say() string {
+	if b.Why == StuckNotTaken {
+		return "Bin " + b.Label + " " + string(b.Why) + " " + b.Spot + moveByHand
+	}
+	return "Bin " + b.Label + " on " + b.Spot + " " + string(b.Why) + moveByHand
+}
+
+// ReadStuckBin reads Core's sentence back, false for one that is about anything
+// else. A sentence with the ending and none of the reasons above (a newer Core's)
+// is a stuck bin all the same: Why is then the sentence without its ending, and
+// Label and Spot are empty.
+func ReadStuckBin(say string) (StuckBin, bool) {
+	said, ok := strings.CutSuffix(say, moveByHand)
+	if !ok {
+		return StuckBin{}, false
+	}
+	about := strings.TrimPrefix(said, "Bin ")
+	if label, spot, ok := strings.Cut(about, " "+string(StuckNotTaken)+" "); ok {
+		return StuckBin{Label: label, Spot: spot, Why: StuckNotTaken}, true
+	}
+	for _, why := range []StuckWhy{StuckLocked, StuckOnHold, StuckNoHome} {
+		if at, ok := strings.CutSuffix(about, " "+string(why)); ok {
+			if i := strings.LastIndex(at, " on "); i > 0 {
+				return StuckBin{Label: at[:i], Spot: at[i+len(" on "):], Why: why}, true
+			}
+		}
+	}
+	return StuckBin{Why: StuckWhy(said)}, true
 }

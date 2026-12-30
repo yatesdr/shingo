@@ -12,6 +12,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"shingoedge/orders"
 	"shingoedge/plc"
 	"shingoedge/store"
+	"shingoedge/store/counters"
 	"shingoedge/store/processes"
 )
 
@@ -49,7 +51,7 @@ func openGreenChangeover(t *testing.T, eng *Engine, counterTag string) (processI
 	toID, err = db.CreateStyle("CO-TO", "", processID)
 	testutil.MustNoErr(t, err, "create to style")
 	testutil.MustNoErr(t, db.SetActiveStyle(processID, &fromID), "active style")
-	coID, err = eng.changeoverService.Create(processID, &fromID, toID, "test", "", nil, nil, nil, nil)
+	coID, err = eng.changeoverService.Create(processID, &fromID, toID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 	return processID, fromID, toID, coID
 }
@@ -241,14 +243,14 @@ func TestStart_RacingTheSwitchNeverInsertsAFromStyleNoLongerActive(t *testing.T)
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
 	pid, nodeID, from, to, _, _ := seedChangeoverScenario(t, db)
-	// A queued order at the changing node: the start cancels it after the
-	// planner has read the active style, and logs it before the insert.
+	// The start asks Core's act in its insert's transaction, after the
+	// planner has read the active style, and logs it.
 	seedOrderAt(t, db, nodeID, "CO-NODE", "uuid-race-queued", "PART-OLD", orders.StatusQueued)
 	switched := make(chan error, 1)
 	var once sync.Once
 	logFn := eng.logFn
 	eng.logFn = func(format string, args ...any) {
-		if strings.Contains(format, "pre-dispatch order(s) at start") {
+		if strings.Contains(format, "asking Core to act on the orders") {
 			once.Do(func() {
 				go func() { switched <- eng.SetProcessActiveStyle(pid, nil) }()
 				select {
@@ -409,23 +411,35 @@ func TestRestore_FlippedRowCompletesThroughTheDoor(t *testing.T) {
 	}
 }
 
-// TestFlip_AdminSwitchCreatesThePointInTheEngine: the admin switch syncs the
-// point inside the flip, not in the HTTP handler — a new process's first
-// "Mark as running" counts from the engine verb alone.
-func TestFlip_AdminSwitchCreatesThePointInTheEngine(t *testing.T) {
+// TestFlip_AFirstStyleStartsTheCount: a new process's counter is not read until
+// "Mark as running" gives it a first style; the switch alone, from the engine
+// verb, starts the count under that style and has WarLink publish the tag.
+func TestFlip_AFirstStyleStartsTheCount(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
-	eng.plcMgr = seedRigManager()
+	wl := &recordingWarlink{}
+	eng.plcMgr = plc.NewManager(nil, config.WarLinkConfig{}, 0, 0, nil, wl)
 	processID, err := db.CreateProcess("NEW-CELL", "", "plc", "MES_Cell.Prod_Counter_01", true)
 	testutil.MustNoErr(t, err, "create process")
 	styleID, err := db.CreateStyle("FIRST", "", processID)
 	testutil.MustNoErr(t, err, "create style")
+	polled := func() []counters.LineCounter {
+		t.Helper()
+		list, err := db.ListPolledLineCounters()
+		testutil.MustNoErr(t, err, "the poll's list")
+		return list
+	}
+	if got := polled(); len(got) != 0 {
+		t.Fatalf("with no style yet the poll reads %+v, want nothing", got)
+	}
 
 	testutil.MustNoErr(t, eng.SetProcessActiveStyle(processID, &styleID), "admin switch")
-	rp, err := db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
-	if err != nil || rp == nil || rp.StyleID != styleID {
-		t.Fatalf("reporting point = %+v (%v), want one on style %d", rp, err, styleID)
+	if got := polled(); len(got) != 1 || got[0].StyleID != styleID || got[0].TagName != "MES_Cell.Prod_Counter_01" {
+		t.Errorf("after the switch the poll reads %+v, want the counter under style %d", got, styleID)
+	}
+	if got := wl.toggles(); len(got) != 1 || got[0] != "on plc.MES_Cell.Prod_Counter_01" || !production(t, db, processID).WarlinkManaged {
+		t.Errorf("after the switch WarLink was told %v, managed %t; want the tag on, and shingo's", got, production(t, db, processID).WarlinkManaged)
 	}
 }
 
@@ -532,6 +546,30 @@ func TestAdminSwitch_ActiveStyleIsANoOp(t *testing.T) {
 	}
 	if co := changeoverRow(t, db, coID); co.State.IsTerminal() {
 		t.Errorf("the changeover ended: %s", co.State)
+	}
+	if p := mustProcess(t, db, processID); p.ActiveStyleID == nil || *p.ActiveStyleID != fromID {
+		t.Errorf("active style = %v, want %d", p.ActiveStyleID, fromID)
+	}
+}
+
+// TestAdminSwitch_ACancellingChangeoverIsRefused: with the changeover being
+// cancelled, "Mark as running" on either style is refused and changes
+// nothing: the cancel, once its own robots are clear, ends the changeover.
+func TestAdminSwitch_ACancellingChangeoverIsRefused(t *testing.T) {
+	t.Parallel()
+	eng, db, processID, fromID, toID, coID, _ := openRedChangeover(t)
+	_, err := db.Exec(`UPDATE process_changeovers SET state = ? WHERE id = ?`, domain.ChangeoverCancelling, coID)
+	testutil.MustNoErr(t, err, "the changeover, being cancelled")
+
+	for _, style := range []int64{fromID, toID} {
+		err := eng.SetProcessActiveStyle(processID, &style)
+		var refused *SwitchRefused
+		if !errors.As(err, &refused) || !strings.Contains(refused.Sentence, "is being cancelled") {
+			t.Errorf("switch to style %d = %v, want refused while the changeover is being cancelled", style, err)
+		}
+	}
+	if co := changeoverRow(t, db, coID); co.State != domain.ChangeoverCancelling {
+		t.Errorf("the changeover reads %s after the refused switches, want cancelling", co.State)
 	}
 	if p := mustProcess(t, db, processID); p.ActiveStyleID == nil || *p.ActiveStyleID != fromID {
 		t.Errorf("active style = %v, want %d", p.ActiveStyleID, fromID)
@@ -655,4 +693,54 @@ func TestForceDoor_ThreeCallers(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("CutoverForced callers = %v, want %v", got, want)
 	}
+}
+
+// TestForcedCutover_AsksCoresActBeforeTheFlip: a cutover forced past its red
+// gate queues Core's act for the changeover ahead of the flip (START's ask,
+// the changeover's own origin left alone) and waits for nothing. Core's
+// answer, after the flip, turns back an order still bringing the outgoing
+// part to the position and leaves the changeover's own legs running.
+func TestForcedCutover_AsksCoresActBeforeTheFlip(t *testing.T) {
+	t.Parallel()
+	eng, db, processID, _, toID, coID, task := openRedChangeover(t)
+	node, err := db.GetProcessNode(task.ProcessNodeID)
+	testutil.MustNoErr(t, err, "the position")
+	old := seedOrderAt(t, db, node.ID, node.CoreNodeName, "forced-old-part", "PART-OLD", orders.StatusInTransit)
+	core := coreFor(t, eng)
+	asked := len(core.taken())
+	actsQueued := func() int {
+		msgs, err := db.ListPendingOutbox(1000)
+		testutil.MustNoErr(t, err, "the outbox")
+		n := 0
+		for _, m := range msgs {
+			if m.MsgType == protocol.SubjectEdgeAsk && strings.Contains(string(m.Payload), protocol.AskChangeoverAct) {
+				n++
+			}
+		}
+		return n
+	}
+	atFlip := -1
+	eng.SetPlantClaimsFunc(func(int64) { atFlip = actsQueued() })
+
+	testutil.MustNoErr(t, eng.SetProcessActiveStyle(processID, &toID), "admin switch")
+	if atFlip != 1 {
+		t.Errorf("the outbox held %d changeover acts when the flip published the claims, want Core's act queued "+
+			"ahead of it (-1: the flip published nothing)", atFlip)
+	}
+	if n := len(core.taken()); n != asked {
+		t.Errorf("Core answered %d asks during the forced cutover, want none waited on", n-asked)
+	}
+
+	core.answer(t, eng)
+	asks := core.taken()[asked:]
+	if len(asks) != 1 || asks[0].kind != protocol.AskChangeoverAct || asks[0].ask.Changeover != coID ||
+		asks[0].ask.Origin == "" || asks[0].ask.Origin != eng.changeoverOrigin(coID).ID ||
+		!slices.Contains(asks[0].ask.Nodes, node.CoreNodeName) {
+		t.Fatalf("Core took %+v, want the act for changeover %d naming %s, its own origin left alone",
+			asks, coID, node.CoreNodeName)
+	}
+	if s := reloadStatus(t, db, old); s != orders.StatusCancelled {
+		t.Errorf("the order bringing the outgoing part reads %s after Core's act, want turned back", s)
+	}
+	assertLegsUntouched(t, db, task)
 }

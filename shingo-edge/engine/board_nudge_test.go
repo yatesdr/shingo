@@ -5,6 +5,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/plc"
 )
 
@@ -43,27 +44,30 @@ func TestBoardNudge_CoreLoadersAndCatalogApplied(t *testing.T) {
 	}
 }
 
-// TestBoardNudge_KeepStagedNoteOnChangeOnly: the keeper sets its sentence on
-// every sweep; only a sentence that changed is news to a board.
+// TestBoardNudge_KeepStagedNoteOnChangeOnly: the keeper sets its word on
+// every sweep; only a word that changed, its sentence or its hold, is news to
+// a board.
 func TestBoardNudge_KeepStagedNoteOnChangeOnly(t *testing.T) {
 	t.Parallel()
 	eng := testEngine(t, testEngineDB(t))
 	n := boardNudges(eng)
 
+	held := "Stopped by Pat"
 	steps := []struct {
-		note string
+		word domain.KeepStagedWord
 		want int
 	}{
-		{"Waiting for the refill", 1},
-		{"Waiting for the refill", 1},
-		{"Paused by a cancel", 2},
-		{"", 3},
-		{"", 3},
+		{domain.KeepStagedWord{Note: "Waiting for the refill"}, 1},
+		{domain.KeepStagedWord{Note: "Waiting for the refill"}, 1},
+		{domain.KeepStagedWord{Note: held, Hold: domain.HoldPerson, By: "Pat"}, 2},
+		{domain.KeepStagedWord{Note: held, Hold: domain.HoldRetry, By: "Pat"}, 3},
+		{domain.KeepStagedWord{}, 4},
+		{domain.KeepStagedWord{Hold: domain.HoldPerson}, 4},
 	}
 	for _, s := range steps {
-		eng.setKeepStagedNote("PLN_1", s.note)
+		eng.setKeepStagedNote("PLN_1", s.word)
 		if *n != s.want {
-			t.Fatalf("after note %q: %d board nudges, want %d", s.note, *n, s.want)
+			t.Fatalf("after word %+v: %d board nudges, want %d", s.word, *n, s.want)
 		}
 	}
 }

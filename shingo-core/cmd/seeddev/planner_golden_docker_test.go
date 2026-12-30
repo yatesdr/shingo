@@ -1256,7 +1256,7 @@ func TestPlannerGolden_Doors(t *testing.T) {
 				for _, m := range [][2]string{{"BIN-PEB-01", "PLN_005"}, {"BIN-PEB-02", "PLN_006"}, {"BIN-PEB-03", "SLN_010"}} {
 					g.exec(`UPDATE bins SET node_id = (SELECT id FROM nodes WHERE name = $2) WHERE label = $1`, m[0], m[1])
 				}
-				g.eng.KanbanKeeper().Tick()
+				g.eng.KanbanKeeper().Tick(t.Context())
 				g.eng.RunFulfillmentScan()
 			},
 		},

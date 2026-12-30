@@ -215,7 +215,7 @@ func deferred(h *relHarness, leg string) bool {
 	return err == nil && in != nil && !in.Sent()
 }
 
-// chipOf is the release chip the board shows for a leg: its release_held
+// chipOf is what the position's tile says of a leg's release: its release_held
 // sentence, cut at its first colon.
 func chipOf(h *relHarness, leg string) string {
 	h.t.Helper()
@@ -508,7 +508,7 @@ func releaseMatrixCells() []relCell {
 			}),
 			act: orderClick("evac", dispEmpty), probe: probes(pUOP)},
 		// The claim a release resets against is the one its offer is decided
-		// against (service.OfferClaimAt): at a Switch to a style that does not
+		// against (service.OfferClaim): at a Switch to a style that does not
 		// claim the node, the pointer's; at a fanned-out press position, the
 		// parent's; at a Core loader's window, the loader's.
 		{name: "d2/switch to a style not claiming the node",
@@ -985,19 +985,20 @@ func TestCharSP_U1FiresOnAProduceCaptureLinesideRelease(t *testing.T) {
 // the count alone. The finalize never clamps. stamp: renders each ingest since
 // the mark.
 
-// withTolerance sets pack_tolerance_pct on every live claim at the front node,
-// after the fixture is built.
+// withTolerance sets pack_tolerance_pct on every live claim at the harness's
+// node, after the fixture is built.
 func withTolerance(pct int, b func(h *relHarness)) func(h *relHarness) {
 	return func(h *relHarness) {
 		b(h)
-		_, err := h.db.DB.Exec(`UPDATE style_node_claims SET pack_tolerance_pct = ? WHERE core_node_name = ? AND retired_at IS NULL`, pct, fxPress)
+		_, err := h.db.DB.Exec(`UPDATE style_node_claims SET pack_tolerance_pct = ? WHERE retired_at IS NULL
+			AND core_node_name = (SELECT core_node_name FROM process_nodes WHERE id = ?)`, pct, h.nodeID)
 		testutil.MustNoErr(h.t, err, "pack_tolerance_pct")
 	}
 }
 
 // strictPackAt gives the node's parts a catalog pack (the claim's pack is
 // catalog-resolved) and, when on, sets strict_pack on every live claim at the
-// front node, after the fixture is built.
+// harness's node, after the fixture is built.
 func strictPackAt(pack int, on bool, b func(h *relHarness)) func(h *relHarness) {
 	return func(h *relHarness) {
 		b(h)
@@ -1008,7 +1009,8 @@ func strictPackAt(pack int, on bool, b func(h *relHarness)) func(h *relHarness) 
 		if on {
 			flag = 1
 		}
-		_, err := h.db.DB.Exec(`UPDATE style_node_claims SET strict_pack = ? WHERE core_node_name = ? AND retired_at IS NULL`, flag, fxPress)
+		_, err := h.db.DB.Exec(`UPDATE style_node_claims SET strict_pack = ? WHERE retired_at IS NULL
+			AND core_node_name = (SELECT core_node_name FROM process_nodes WHERE id = ?)`, flag, h.nodeID)
 		testutil.MustNoErr(h.t, err, "strict_pack")
 	}
 }
@@ -1048,6 +1050,26 @@ func atCount(n int, b func(h *relHarness)) func(h *relHarness) {
 	return func(h *relHarness) {
 		b(h)
 		testutil.MustNoErr(h.t, seatCount(h.db, h.nodeID, n), "count")
+	}
+}
+
+// atTheUnchanged is the harness at the position its changeover leaves as it is
+// (coSpec.neighbour), its steady pair staged: what is built over it and tapped
+// is that position's.
+func atTheUnchanged(h *relHarness) {
+	h.changeover(coSpec{mode: protocol.SwapModeTwoRobot, neighbour: true})
+	statuses(h, "nevac", protocol.StatusStaged, "nsupply", protocol.StatusStaged)
+	h.nodeID = h.partnerID
+}
+
+// offered runs b, then puts the answers the node's tile offers on a leg's own
+// RELEASE (NodeReleaseOffers) in the outcome.
+func offered(leg string, b func(h *relHarness)) func(h *relHarness) {
+	return func(h *relHarness) {
+		b(h)
+		_, offers, err := h.eng.stationService.NodeReleaseOffers(h.nodeID)
+		testutil.MustNoErr(h.t, err, "the node's offers")
+		h.extra = append(h.extra, fmt.Sprintf("offers=%v", offers[fmt.Sprint(h.leg(leg))].Buttons))
 	}
 }
 
@@ -1248,11 +1270,29 @@ func TestStrictPack_TheStampIsAStationsAlone(t *testing.T) {
 			want:  "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=0 capred=0 | stamp:none",
 			build: at(100, 0, 0), act: pairClick(dispFull), probe: pStamp},
 		{name: "d1/co RELEASE FULL on a changeover's evac ships its count",
-			want:  "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=1 capred=0 | stamp:q=42",
-			build: withTolerance(0, atCount(42, strict(coAt(co, "evac", S, "supply", S)))), act: pairClick(dispFull), probe: pStamp},
+			want:  "ok | evac=in_transit supply=in_transit | rel=evac,supply | ingest=1 capred=0 | offers=[release] | stamp:q=42",
+			build: offered("evac", withTolerance(0, atCount(42, strict(coAt(co, "evac", S, "supply", S))))), act: pairClick(dispFull), probe: pStamp},
 		{name: "d2/co RELEASE FULL on a changeover's evac ships its count",
 			want:  "ok | evac=in_transit supply=dispatched | rel=evac | ingest=1 capred=0 | stamp:q=42",
 			build: withTolerance(0, atCount(42, strict(coAt(co, "evac", S, "supply", D)))), act: orderClick("evac", dispFull), probe: pStamp},
+
+		// ── A position the open changeover does not change: as with none ───
+		// Its tile offers RELEASE FULL, and the release declares it.
+		{name: "d1/co unchanged position, RELEASE FULL declared",
+			want:  "ok | nevac=in_transit nsupply=in_transit evac=submitted supply=submitted | rel=nevac,nsupply | ingest=1 capred=0 | offers=[release_full] | stamp:q=42 declared=100 by=operator order=nevac",
+			build: offered("nevac", withTolerance(0, atCount(42, strict(atTheUnchanged)))), act: pairClick(dispFull), probe: pStamp},
+		{name: "d1/co unchanged position, within the tolerance declared",
+			want:  "ok | nevac=in_transit nsupply=in_transit evac=submitted supply=submitted | rel=nevac,nsupply | ingest=1 capred=0 | stamp:q=95 declared=100 by=operator order=nevac",
+			build: within(atTheUnchanged), act: pairClick(dispNone), probe: pStamp},
+		{name: "d1/co unchanged position, short of the tolerance ships its count",
+			want:  "ok | nevac=in_transit nsupply=in_transit evac=submitted supply=submitted | rel=nevac,nsupply | ingest=1 capred=0 | stamp:q=94",
+			build: withTolerance(5, atCount(94, strict(atTheUnchanged))), act: pairClick(dispNone), probe: pStamp},
+		{name: "d2/co unchanged position, RELEASE FULL declared",
+			want:  "ok | nevac=in_transit nsupply=staged evac=submitted supply=submitted | rel=nevac | ingest=1 capred=0 | offers=[release_full] | stamp:q=42 declared=100 by=operator order=nevac",
+			build: offered("nevac", withTolerance(0, atCount(42, strict(atTheUnchanged)))), act: orderClick("nevac", dispFull), probe: pStamp},
+		{name: "d2/co unchanged position, within the tolerance declared",
+			want:  "ok | nevac=in_transit nsupply=staged evac=submitted supply=submitted | rel=nevac | ingest=1 capred=0 | stamp:q=95 declared=100 by=operator order=nevac",
+			build: within(atTheUnchanged), act: orderClick("nevac", dispEmpty), probe: pStamp},
 
 		// ── Door 3 never finalizes ──────────────────────────────────────────
 		{name: "d3/material release of a strict bin within its tolerance",

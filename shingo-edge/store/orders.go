@@ -115,6 +115,12 @@ func (db *DB) UpdateOrderStepsJSON(id int64, stepsJSON string) error {
 	return orders.UpdateStepsJSON(db.DB, id, stepsJSON)
 }
 
+// MarkOrderSentHome records that Core's changeover act sent a live order home
+// (orders.MarkSentHome).
+func (db *DB) MarkOrderSentHome(uuid string) error {
+	return orders.MarkSentHome(db.DB, uuid)
+}
+
 // UpdateOrderStepsAndFacts stores an order's steps and their release facts.
 func (db *DB) UpdateOrderStepsAndFacts(id int64, stepsJSON, factsJSON string) error {
 	return orders.UpdateStepsAndFacts(db.DB, id, stepsJSON, factsJSON)
@@ -222,12 +228,6 @@ func (db *DB) ListActiveOrdersByProcessNodeAndType(processNodeID int64, orderTyp
 	return orders.ListActiveByProcessNodeAndType(db.DB, processNodeID, orderType)
 }
 
-// ListActiveOrdersByBinAndType returns non-terminal orders of one type that
-// carry the bin, wherever they are tracked; see orders.ListActiveByBinAndType.
-func (db *DB) ListActiveOrdersByBinAndType(binID int64, orderType protocol.OrderType) ([]orders.Order, error) {
-	return orders.ListActiveByBinAndType(db.DB, binID, orderType)
-}
-
 // ListActiveOrdersByProcessNode returns non-terminal orders for a
 // process node.
 func (db *DB) ListActiveOrdersByProcessNode(processNodeID int64) ([]orders.Order, error) {
@@ -241,10 +241,10 @@ func (db *DB) ListDeliveredRetrieveByDeliveryNode(deliveryNode string, retrieveE
 	return orders.ListDeliveredRetrieveByDeliveryNode(db.DB, deliveryNode, retrieveEmpty)
 }
 
-// LiveOrderPlacing reports, for each node, whether a live order is placing a
-// carrier there, in one statement. See orders.PlacingAt.
-func (db *DB) LiveOrderPlacing(nodes ...string) (map[string]orders.Placing, error) {
-	return orders.PlacingAt(db.DB, nodes...)
+// LiveOrderPlacing reports whether a live order is placing a carrier at node,
+// in one statement. See orders.PlacingAt.
+func (db *DB) LiveOrderPlacing(node string) (orders.Placing, error) {
+	return orders.PlacingAt(db.DB, node)
 }
 
 // ListActiveOrdersByDeliveryNodeSet returns non-terminal orders whose
@@ -252,14 +252,6 @@ func (db *DB) LiveOrderPlacing(nodes ...string) (map[string]orders.Placing, erro
 // loader's windows reads one snapshot (orders.ListActiveByDeliveryNodeSet).
 func (db *DB) ListActiveOrdersByDeliveryNodeSet(deliveryNodes []string) ([]orders.Order, error) {
 	return orders.ListActiveByDeliveryNodeSet(db.DB, deliveryNodes)
-}
-
-// ListActiveOrdersByProcessNodeOrSource returns non-terminal orders tracked at
-// the process node or sourcing from sourceNodeName, so Engine.outboundMoveInFlight
-// sees a move off a shared loader's slot tracked against a sibling process_node
-// row (orders.ListActiveByProcessNodeOrSource).
-func (db *DB) ListActiveOrdersByProcessNodeOrSource(processNodeID int64, sourceNodeName string) ([]orders.Order, error) {
-	return orders.ListActiveByProcessNodeOrSource(db.DB, processNodeID, sourceNodeName)
 }
 
 // ListOrderHistory returns the status history for one order, oldest
@@ -285,7 +277,7 @@ func (db *DB) MarkReleaseIntentUnsettled(id int64, sentAt string) (bool, error) 
 	return orders.MarkReleaseIntentUnsettled(db.DB, id, sentAt)
 }
 
-// SetOrderReleaseHeld writes the chip's sentence for an order's held release.
+// SetOrderReleaseHeld writes the panel's sentence for an order's held release.
 func (db *DB) SetOrderReleaseHeld(id int64, sentence string) error {
 	return orders.SetReleaseHeld(db.DB, id, sentence)
 }
@@ -300,45 +292,21 @@ func (db *DB) ListReleaseIntentOrders(nodeID int64) ([]int64, error) {
 	return orders.ListReleaseIntentOrders(db.DB, nodeID)
 }
 
-// SetOrderPendingIntent arms (or, with "", disarms) the order's future action.
-// See orders.SetPendingIntent.
-func (db *DB) SetOrderPendingIntent(id int64, intent string) error {
-	return orders.SetPendingIntent(db.DB, id, intent)
-}
-
-// GetOrderPendingIntent reads the order's armed intent ("" = none). See
-// orders.GetPendingIntent.
-func (db *DB) GetOrderPendingIntent(id int64) (string, error) {
-	return orders.GetPendingIntent(db.DB, id)
-}
-
-// TakeOrderPendingIntent clears the intent iff it still equals expected and
-// reports whether this call took it — the exactly-once gate. See
-// orders.TakePendingIntent.
-func (db *DB) TakeOrderPendingIntent(id int64, expected string) (bool, error) {
-	return orders.TakePendingIntent(db.DB, id, expected)
-}
-
 // ApplyCoreWord writes a word of Core's onto the order when its version is
-// newer than the last applied (orders.ApplyCoreWord). Reports whether it wrote.
-func (db *DB) ApplyCoreWord(id int64, w orders.CoreWordRow) (bool, error) {
+// newer than the last applied (orders.ApplyCoreWord). It returns the delivery
+// the row holds and reports whether it wrote.
+func (db *DB) ApplyCoreWord(id int64, w orders.CoreWordRow) (orders.Delivery, bool, error) {
 	return orders.ApplyCoreWord(db.DB, id, w)
+}
+
+// WriteDelivery writes what order.delivered says of the order's bin, once
+// (orders.WriteDelivery), and returns the order's status and whether it wrote.
+func (db *DB) WriteDelivery(id int64, binID *int64, dest string) (protocol.Status, bool, error) {
+	return orders.WriteDelivery(db.DB, id, binID, dest)
 }
 
 // NoteCoreVersion records a newer version read for an order whose status it
 // does not move (orders.NoteCoreVersion).
 func (db *DB) NoteCoreVersion(id, version int64) error {
 	return orders.NoteCoreVersion(db.DB, id, version)
-}
-
-// LiveMoveOffNode reports whether a live move already takes a carrier off
-// node (orders.LiveMoveOffNode).
-func (db *DB) LiveMoveOffNode(node string) (bool, error) {
-	return orders.LiveMoveOffNode(db.DB, node)
-}
-
-// CancelledAtAWaitWithNothingSince lists the cancels at a station wait whose
-// carrier may still be owed a send-back (orders.CancelledAtAWaitWithNothingSince).
-func (db *DB) CancelledAtAWaitWithNothingSince() ([]int64, error) {
-	return orders.CancelledAtAWaitWithNothingSince(db.DB)
 }

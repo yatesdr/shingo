@@ -1,7 +1,7 @@
 package dispatch
 
 import (
-	"encoding/json"
+	"cmp"
 	"fmt"
 	"log"
 	"slices"
@@ -36,33 +36,27 @@ func isUnfinished(payload string, count, capacity int) bool {
 }
 
 // carrierSetDown is the index of the dropoff that sets down for good the
-// carrier the pickup at index p lifts: the next dropoff, followed through any
-// later pickup at that same node (the same carrier lifted again). -1 when the
-// plan drops nothing after p.
-func carrierSetDown(steps []resolvedStep, p int) int {
-	at := p
-	for {
-		d := -1
-		for i := at + 1; i < len(steps); i++ {
-			if steps[i].Action == protocol.ActionDropoff {
-				d = i
-				break
-			}
+// carrier the pickup at index p lifts: the next dropoff, followed through each
+// lift of the plan's own bin there (protocol.TakesOwn). -1 when the plan drops
+// nothing after p. line is the order's, for a plan from before the word.
+// PIN: TestByContents_TheNextBinFromTheOldOnesMarketIsNotTheOldOne
+func carrierSetDown(steps []resolvedStep, p int, line string) int {
+	steps = plan.WithTakes(steps, line)
+	next := func(from int, is func(s resolvedStep) bool) int {
+		if i := slices.IndexFunc(steps[from:], is); i >= 0 {
+			return from + i
 		}
+		return -1
+	}
+	for {
+		d := next(p+1, func(s resolvedStep) bool { return s.Action == protocol.ActionDropoff })
 		if d < 0 {
 			return -1
 		}
-		again := -1
-		for i := d + 1; i < len(steps); i++ {
-			if steps[i].Action == protocol.ActionPickup && steps[i].Node == steps[d].Node {
-				again = i
-				break
-			}
-		}
-		if again < 0 {
+		p = next(d+1, func(s resolvedStep) bool { return s.Takes == protocol.TakesOwn && s.Node == steps[d].Node })
+		if p < 0 {
 			return d
 		}
-		at = again
 	}
 }
 
@@ -111,30 +105,35 @@ func liftOff(steps []resolvedStep, node string, from, to int) int {
 //     partial home), then the keeper arm (kanbanSlot: an empty off a line
 //     position to a kanban that takes it).
 //
-// "" keeps the planned drop, and nothing stalls for want of any of them. why
-// is the reason, for the door's log. count is the carrier's final count: the
-// bin's at a release, the operator's at a move that declares one. asked is the
-// planned drop as the order asked for it (authoredDrop): the group a slot was
-// resolved from, else current.
+// "" keeps the planned drop, and nothing stalls for want of any of them. why is
+// for the door's log. count is the carrier's final count: the bin's at a release,
+// the operator's at a move that declares one. asked is the planned drop as the
+// order asked for it (authoredDrop): the group a slot was resolved from, else
+// current. unread is the first read an arm failed on, whatever target is: a door
+// keeps its drop for it, and homeOffers says it when nothing else is home.
 func dropByContents(db *store.DB, pure *plan.Planner, order *orders.Order, b *bins.Bin, count int,
-	liftNode, current, asked string, stated binresolver.BinTypeStatement) (target, why string) {
+	liftNode, current, asked string, stated binresolver.BinTypeStatement) (target, why string, unread error) {
 	if b == nil || current == liftNode {
-		return "", ""
+		return "", "", nil
 	}
-	planned, plannedWhy := current, ""
-	if t, w := otherPartHome(db, pure, order, b, liftNode, asked, stated); t != "" {
-		planned, plannedWhy = t, w
+	planned, plannedWhy, unread := otherPartHome(db, pure, order, b, liftNode, asked, stated)
+	if planned == "" {
+		planned = current
 	}
-	if t := partialHome(db, pure, order, b, count, liftNode, planned, stated); t != "" {
-		return t, fmt.Sprintf("leaves %s unfinished (%d of %s) — to its partial home", liftNode, count, b.PayloadCode)
+	t, err := partialHome(db, pure, order, b, count, liftNode, planned, stated)
+	unread = cmp.Or(unread, err)
+	if t != "" {
+		return t, fmt.Sprintf("leaves %s unfinished (%d of %s) — to its partial home", liftNode, count, b.PayloadCode), unread
 	}
-	if t := kanbanSlot(db, pure, order, b, liftNode, planned); t != "" {
-		return t, fmt.Sprintf("leaves %s empty — to its kanban,", liftNode)
+	t, err = kanbanSlot(db, pure, order, b, liftNode, planned)
+	unread = cmp.Or(unread, err)
+	if t != "" {
+		return t, fmt.Sprintf("leaves %s empty — to its kanban,", liftNode), unread
 	}
 	if planned != current {
-		return planned, plannedWhy
+		return planned, plannedWhy, unread
 	}
-	return "", ""
+	return "", "", unread
 }
 
 // otherPartHome is the other-part arm: where a carrier aimed at another part's
@@ -147,18 +146,18 @@ func dropByContents(db *store.DB, pure *plan.Planner, order *orders.Order, b *bi
 // the drop is no other part's outbound; and, logged, when no claim names its
 // part, the claims disagree, or its home has no room.
 func otherPartHome(db *store.DB, pure *plan.Planner, order *orders.Order, b *bins.Bin, liftNode, asked string,
-	stated binresolver.BinTypeStatement) (target, why string) {
+	stated binresolver.BinTypeStatement) (target, why string, unread error) {
 	if b.PayloadCode == "" || asked == "" {
-		return "", ""
+		return "", "", nil
 	}
 	routes, err := db.ClaimOutboundsAt(liftNode)
 	if err != nil {
 		log.Printf("dispatch: claim outbounds at %s failed — order %d keeps its drop: %v", liftNode, order.ID, err)
-		return "", ""
+		return "", "", err
 	}
 	own := routes[b.PayloadCode]
 	if slices.Contains(own, asked) {
-		return "", ""
+		return "", "", nil
 	}
 	aimedFor := ""
 	for part, outs := range routes {
@@ -168,19 +167,19 @@ func otherPartHome(db *store.DB, pure *plan.Planner, order *orders.Order, b *bin
 		}
 	}
 	if aimedFor == "" {
-		return "", ""
+		return "", "", nil
 	}
 	switch len(own) {
 	case 0:
 		log.Printf("WARN: order %d lifts %s off %s, aimed at %s (the outbound for %s), and no claim at %s names %s "+
 			"— it keeps its drop", order.ID, b.PayloadCode, liftNode, asked, aimedFor, liftNode, b.PayloadCode)
-		return "", ""
+		return "", "", nil
 	case 1:
 	default:
 		log.Printf("WARN: order %d lifts %s off %s, aimed at %s (the outbound for %s), and the claims at %s disagree "+
 			"on where %s goes (%s) — it keeps its drop. Fix the claims: one node and part, one outbound.",
 			order.ID, b.PayloadCode, liftNode, asked, aimedFor, liftNode, b.PayloadCode, strings.Join(own, ", "))
-		return "", ""
+		return "", "", nil
 	}
 	home := own[0]
 	why = fmt.Sprintf("holds %s, not %s — to its own claim's outbound,", b.PayloadCode, aimedFor)
@@ -188,21 +187,21 @@ func otherPartHome(db *store.DB, pure *plan.Planner, order *orders.Order, b *bin
 	if err != nil || node == nil {
 		log.Printf("WARN: the outbound %q of %s at %s does not resolve to a node — order %d keeps its drop",
 			home, b.PayloadCode, liftNode, order.ID)
-		return "", ""
+		return "", "", readFailure(err)
 	}
 	if node.NodeTypeCode != protocol.NodeClassNGRP {
-		return node.Name, why
+		return node.Name, why, nil
 	}
 	if pure == nil {
-		return "", ""
+		return "", "", nil
 	}
 	res, err := pure.StoreDestination(node, b.PayloadCode, stated, digAskerFor(order))
 	if err != nil || res == nil || res.Node == nil {
 		log.Printf("dispatch: %s has no room for bin %d of %s — order %d keeps its drop: %v",
 			home, b.ID, b.PayloadCode, order.ID, err)
-		return "", ""
+		return "", "", plan.Unanswered(err)
 	}
-	return res.Node.Name, why
+	return res.Node.Name, why, nil
 }
 
 // partialHome is the partial arm: where an unfinished carrier of the claim at
@@ -212,13 +211,13 @@ func otherPartHome(db *store.DB, pure *plan.Planner, order *orders.Order, b *bin
 // says why: a partial home is a preference, and a line must not stop for want
 // of one).
 func partialHome(db *store.DB, pure *plan.Planner, order *orders.Order, b *bins.Bin, count int,
-	lineNode, current string, stated binresolver.BinTypeStatement) string {
+	lineNode, current string, stated binresolver.BinTypeStatement) (string, error) {
 	if b == nil || b.PayloadCode == "" {
-		return ""
+		return "", nil
 	}
 	pl, err := db.GetPayloadByCode(b.PayloadCode)
 	if err != nil || pl == nil || !isUnfinished(b.PayloadCode, count, pl.UOPCapacity) {
-		return ""
+		return "", readFailure(err)
 	}
 	// CONTAINMENT FIRST. Where the line's claim routes a contained part to
 	// containment, the carrier's drop is containment's (placeForContainment, at
@@ -230,45 +229,45 @@ func partialHome(db *store.DB, pure *plan.Planner, order *orders.Order, b *bins.
 			log.Printf("dispatch: containment read for %s/%s failed — order %d keeps its drop: %v",
 				lineNode, b.PayloadCode, order.ID, err)
 		}
-		return ""
+		return "", err
 	}
 	home, ambiguous, err := db.PartialHomeFor(lineNode, b.PayloadCode)
 	if err != nil {
 		log.Printf("dispatch: partial home read for %s/%s failed — order %d keeps its drop: %v",
 			lineNode, b.PayloadCode, order.ID, err)
-		return ""
+		return "", err
 	}
 	if ambiguous {
 		log.Printf("WARN: partial home for %s/%s is ambiguous (claims disagree) — order %d keeps its drop. "+
 			"Fix the claims: one node and part, one partial home.", lineNode, b.PayloadCode, order.ID)
-		return ""
+		return "", nil
 	}
 	if home == "" {
-		return ""
+		return "", nil
 	}
 	node, err := db.GetNodeByDotName(home)
 	if err != nil || node == nil {
 		log.Printf("WARN: partial home %q for %s/%s does not resolve to a node — order %d keeps its drop",
 			home, lineNode, b.PayloadCode, order.ID)
-		return ""
+		return "", readFailure(err)
 	}
 	if node.NodeTypeCode != protocol.NodeClassNGRP {
-		return node.Name
+		return node.Name, nil
 	}
 	// Already going there: a replay, or a release after the move's planning.
 	if cur, err := db.GetNodeByDotName(current); err == nil && cur != nil && cur.ParentID != nil && *cur.ParentID == node.ID {
-		return cur.Name
+		return cur.Name, nil
 	}
 	if pure == nil {
-		return ""
+		return "", nil
 	}
 	res, err := pure.StoreDestination(node, b.PayloadCode, stated, digAskerFor(order))
 	if err != nil || res == nil || res.Node == nil {
 		log.Printf("dispatch: partial home %s has no room for bin %d (%d of %s) — order %d keeps its drop: %v",
 			home, b.ID, b.UOPRemaining, b.PayloadCode, order.ID, err)
-		return ""
+		return "", plan.Unanswered(err)
 	}
-	return res.Node.Name
+	return res.Node.Name, nil
 }
 
 // kanbanSlot is the keeper arm: where an empty lifted off a line position goes
@@ -282,59 +281,72 @@ func partialHome(db *store.DB, pure *plan.Planner, order *orders.Order, b *bins.
 //
 // Kanbans are asked in KanbansSupporting's order. Reads happen only for an
 // empty off a line position.
-func kanbanSlot(db *store.DB, pure *plan.Planner, order *orders.Order, b *bins.Bin, liftNode, current string) string {
+func kanbanSlot(db *store.DB, pure *plan.Planner, order *orders.Order, b *bins.Bin, liftNode, current string) (string, error) {
 	if b == nil || pure == nil || liftNode == "" {
-		return ""
+		return "", nil
 	}
 	state := b.CarrierState()
 	tote := protocol.IsToteType(b.TotesPerLayer)
 	switch {
 	case state == protocol.CarrierLoaded, state == protocol.CarrierBare:
-		return ""
+		return "", nil
 	case tote && state != protocol.CarrierTopsAndBottoms && state != protocol.CarrierEmpty:
-		return "" // a leftover or an unverified cart: the card decides
+		return "", nil // a leftover or an unverified cart: the card decides
 	}
 	if line, err := db.IsLinePosition(liftNode); err != nil || !line {
 		if err != nil {
 			log.Printf("dispatch: is %s a line position — order %d keeps its drop: %v", liftNode, order.ID, err)
 		}
-		return ""
+		return "", err
 	}
 	if tote {
 		if outside, err := db.IsFedOutside(liftNode); err != nil || outside {
 			if err != nil {
 				log.Printf("dispatch: is %s a fed outside — order %d keeps its drop: %v", liftNode, order.ID, err)
 			}
-			return ""
+			return "", err
 		}
 	}
 	ids, err := db.KanbansSupporting(liftNode)
 	if err != nil {
 		log.Printf("dispatch: kanbans of %s — order %d keeps its drop: %v", liftNode, order.ID, err)
-		return ""
+		return "", err
 	}
 	if len(ids) == 0 {
-		return ""
+		return "", nil
 	}
 	cur, _ := db.GetNodeByDotName(current)
+	var unread error
 	for _, id := range ids {
 		// Already going there: a replay, or a release after the move's planning.
 		if cur != nil && cur.ParentID != nil && *cur.ParentID == id {
-			return cur.Name
+			return cur.Name, nil
 		}
 		c := pure.ChoosePush(plan.PushAsk{Group: &nodes.Node{ID: id, Name: "kanban " + strconv.FormatInt(id, 10)}, Source: liftNode,
 			Stated: binresolver.KnownCarrier(b), Asker: digAskerFor(order)})
-		if c.Applies && c.Slot != nil {
-			return c.Slot.Name
+		switch {
+		case c.Applies && c.Slot != nil:
+			return c.Slot.Name, nil
+		case c.Applies && !c.RoomOnly:
+			unread = cmp.Or(unread, c.Err)
 		}
 	}
-	return ""
+	return "", unread
+}
+
+// readFailure is a lookup's error when the read failed, nil when it found nothing.
+func readFailure(err error) error {
+	if plan.ReadFailed(err) {
+		return err
+	}
+	return nil
 }
 
 // containedAt reports whether payloadCode is contained and lineNode's claim
 // routes it to containment: the case where containment, not the partial home,
 // owns the carrier's drop. Two claims disagreeing about the route read as
 // routed (placeForContainment then leaves the leg alone and warns).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func containedAt(db *store.DB, lineNode, payloadCode string) (bool, error) {
 	active, err := db.PayloadContainmentActive(payloadCode)
 	if err != nil || !active {
@@ -364,7 +376,7 @@ func (d *Dispatcher) placeByContentsAtRelease(order *orders.Order, steps []resol
 	if p < 0 {
 		return false
 	}
-	f := carrierSetDown(steps, p)
+	f := carrierSetDown(steps, p, line)
 	if f < 0 {
 		return false
 	}
@@ -372,7 +384,7 @@ func (d *Dispatcher) placeByContentsAtRelease(order *orders.Order, steps []resol
 	if b == nil {
 		return false
 	}
-	target, why := dropByContents(d.db, d.planner.pure, order, b, b.UOPRemaining, line, steps[f].Node,
+	target, why, _ := dropByContents(d.db, d.planner.pure, order, b, b.UOPRemaining, line, steps[f].Node,
 		authoredDrop(steps[f]), d.carriedType(order, f))
 	if target == "" || target == steps[f].Node {
 		return false
@@ -391,13 +403,8 @@ func (d *Dispatcher) repointAtRelease(order *orders.Order, steps []resolvedStep,
 	if err != nil || tn == nil {
 		return false
 	}
-	if err := d.db.ReserveSlot(tn.ID, order.ID); err != nil {
-		log.Printf("dispatch: slot %s is held — order %d keeps its drop at %s: %v", target, order.ID, was, err)
-		return false
-	}
-	if err := d.db.ConfirmSlotClaim(tn.ID, order.ID, nil); err != nil {
-		d.giveBackSlot(tn, order.ID)
-		log.Printf("dispatch: slot %s refused the claim — order %d keeps its drop at %s: %v", target, order.ID, was, err)
+	if err := d.holdDrop(tn, order.ID); err != nil {
+		log.Printf("dispatch: order %d keeps its drop at %s: %v", order.ID, was, err)
 		return false
 	}
 	inside, err := d.laneAt(steps, from)
@@ -417,6 +424,20 @@ func (d *Dispatcher) repointAtRelease(order *orders.Order, steps []resolvedStep,
 	}
 	log.Printf("dispatch: order %d: bin %d %s %s instead of %s", order.ID, b.ID, why, target, was)
 	return true
+}
+
+// holdDrop holds n for the order's drop: the slot reserved, then claimed,
+// given back when the claim is refused. Its callers are the two doors that
+// move a drop after the splice, repointAtRelease and the redirect (holdHome).
+func (d *Dispatcher) holdDrop(n *nodes.Node, orderID int64) error {
+	if err := d.db.ReserveSlot(n.ID, orderID); err != nil {
+		return fmt.Errorf("slot %s is held: %w", n.Name, err)
+	}
+	if err := d.db.ConfirmSlotClaim(n.ID, orderID, nil); err != nil {
+		d.giveBackSlot(n, orderID)
+		return fmt.Errorf("slot %s refused the claim: %w", n.Name, err)
+	}
+	return nil
 }
 
 // giveBackSlot drops the hold a refused re-point took on n: the claim, and
@@ -463,7 +484,7 @@ func (d *Dispatcher) placeByContentsAtReserve(order *orders.Order, plan *Complex
 	if p < 0 || waitBefore(steps, p) {
 		return
 	}
-	f := carrierSetDown(steps, p)
+	f := carrierSetDown(steps, p, line)
 	if f < 0 {
 		return
 	}
@@ -481,7 +502,7 @@ func (d *Dispatcher) placeByContentsAtReserve(order *orders.Order, plan *Complex
 		return
 	}
 	from := steps[f].Node
-	target, why := dropByContents(d.db, d.planner.pure, order, b, b.UOPRemaining, line, from, authoredDrop(steps[f]),
+	target, why, _ := dropByContents(d.db, d.planner.pure, order, b, b.UOPRemaining, line, from, authoredDrop(steps[f]),
 		binresolver.KnownCarrier(b))
 	if target == "" || target == from {
 		return
@@ -505,18 +526,14 @@ func (d *Dispatcher) placeByContentsAtReserve(order *orders.Order, plan *Complex
 			order.ID, target, from, err)
 		return
 	}
-	plan.Reanchored = true
+	plan.Repointed = true
 	// The order's carts are written with the re-pointed plan: every cart this
 	// reserve holds, by its pickup.
 	claimedAt := make(map[int]int64, len(assigned))
 	for _, rp := range assigned {
 		claimedAt[rp.stepIndex] = rp.binID
 	}
-	planned := *order
-	if j, err := json.Marshal(steps); err == nil {
-		planned.StepsJSON = string(j)
-	}
-	rows := orders.CartRows(&planned, claimedAt)
+	rows := orders.CartRows(onPlan(order, steps), claimedAt)
 	if err := d.db.ReplaceOrderBins(order.ID, rows); err != nil {
 		log.Printf("dispatch: order %d: record its carts after the re-point of bin %d: %v", order.ID, b.ID, err)
 	} else {
@@ -567,7 +584,7 @@ func (s *PlanningService) placeByContentsMove(order *orders.Order, pick SourceRe
 	if order.RemainingUOP != nil {
 		count = *order.RemainingUOP
 	}
-	target, why := dropByContents(s.db, s.pure, order, b, count, order.SourceNode, order.DeliveryNode, order.DeliveryNode,
+	target, why, _ := dropByContents(s.db, s.pure, order, b, count, order.SourceNode, order.DeliveryNode, order.DeliveryNode,
 		binresolver.KnownCarrier(b))
 	if target == "" || target == order.DeliveryNode {
 		return nil
@@ -598,7 +615,7 @@ func (s *PlanningService) byContentsDrop(order *orders.Order, b *bins.Bin) (*nod
 	if order.RemainingUOP != nil {
 		count = *order.RemainingUOP
 	}
-	target, why := dropByContents(s.db, s.pure, order, b, count, order.SourceNode, order.DeliveryNode, order.DeliveryNode,
+	target, why, _ := dropByContents(s.db, s.pure, order, b, count, order.SourceNode, order.DeliveryNode, order.DeliveryNode,
 		binresolver.KnownCarrier(b))
 	if target == "" || target == order.DeliveryNode {
 		return nil, ""

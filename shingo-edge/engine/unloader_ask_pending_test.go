@@ -51,7 +51,7 @@ func releaseWithU1(t *testing.T, hold bool) *relHarness {
 func TestReleaseU1_AnUnansweredAskShowsPendingAndTheAnswerHealsIt(t *testing.T) {
 	t.Parallel()
 	h := releaseWithU1(t, true)
-	const pending = "A full of " + fxPart + " is asked of Core; no answer yet"
+	const pending = "Request sent: " + fxPart
 	if got := h.eng.UnloaderAskNote(charSPUnloaderNode); got != pending {
 		t.Errorf("window note while Core has not answered = %q, want %q", got, pending)
 	}
@@ -66,6 +66,24 @@ func TestReleaseU1_AnUnansweredAskShowsPendingAndTheAnswerHealsIt(t *testing.T) 
 	}
 	if n := inFlightFulls(t, h.db, []string{charSPUnloaderNode}); n != 1 {
 		t.Errorf("U1s after Core answers = %d, want 1", n)
+	}
+}
+
+// TestReleaseU1_ACoreThatDoesNotGetTheAskLeavesNoNote: where Core does not get
+// the U1's ask, not heard yet or older than the ask, nothing is sent, so the
+// window does not say that a request was.
+func TestReleaseU1_ACoreThatDoesNotGetTheAskLeavesNoNote(t *testing.T) {
+	t.Parallel()
+	for name, ack := range map[string]func(*Engine){
+		"not heard yet": beforeAnyAck,
+		"an older Core": func(e *Engine) { e.setAskKinds(kindsBut(protocol.AskLoaderRetrieve)) },
+	} {
+		h := armU1(t, true)
+		ack(h.eng)
+		wantReleased(h, pairClick(dispEmpty)(h))
+		if got := h.eng.UnloaderAskNote(charSPUnloaderNode); got != "" {
+			t.Errorf("%s: the window says %q with no ask sent, want nothing", name, got)
+		}
 	}
 }
 
@@ -118,11 +136,11 @@ func TestUnloaderAskNote_OneAskManyParts(t *testing.T) {
 	t.Parallel()
 	eng := testEngine(t, testEngineDB(t))
 	eng.setUnloaderAsk(unloaderAskKey{window: "W1", parts: "PART-A"}, true)
-	if got := eng.UnloaderAskNote("W1"); got != "A full of PART-A is asked of Core; no answer yet" {
+	if got := eng.UnloaderAskNote("W1"); got != "Request sent: PART-A" {
 		t.Errorf("one part: %q", got)
 	}
 	eng.setUnloaderAsk(unloaderAskKey{window: "W1", parts: "PART-A,PART-B,PART-C"}, true)
-	if got := eng.UnloaderAskNote("W1"); got != "Fulls of 3 parts are asked of Core; no answer yet" {
+	if got := eng.UnloaderAskNote("W1"); got != "Request sent: 3 parts" {
 		t.Errorf("several parts: %q", got)
 	}
 	if got := eng.UnloaderAskNote("W2"); got != "" {

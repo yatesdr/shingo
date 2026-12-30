@@ -11,34 +11,42 @@ import (
 	"shingocore/store/nodes"
 )
 
-// A STAGED SPARE IS NOT A SOURCE. A line that keeps a spare stands it on the
-// claim's inbound staging node, and the spare comes from the claim's inbound
-// source. A bin left on a robot by a cancelled order goes back where the claim
-// says the part is sourced from, never to staging.
-
-// The cancelled order was lifting the spare off its spot (a keep-staged
-// refill's or swap supply's pickup). The return goes to the claim's source
-// group, not back onto the spot it was lifted from.
-func TestCancelReturn_ASpareLiftedOffItsSpotGoesToTheSourceNotTheSpot(t *testing.T) {
+// A bin the cancelled order fetched goes back where the order first lifted it,
+// if it can drop there (dispatch.Dispatcher.BinHome). A staged spare's spot is
+// not a line position, so a spare the order was lifting off its spot (a
+// keep-staged refill's or swap supply's pickup) goes back onto the spot. With
+// the spot taken it goes by what it is: to the claim's inbound source.
+func TestCancelReturn_ASpareLiftedOffItsSpotGoesBackToTheSpot(t *testing.T) {
 	t.Parallel()
-	db := testdb.Open(t)
-	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
+	for _, taken := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the spot free", true: "the spot taken"}[taken], func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			eng := newTestEngine(t, db, testdb.NewTrackingBackend())
 
-	market, slot := storeGroupWithSlot(t, db, "KSS")
-	spot := &nodes.Node{Name: "KSS-SPOT", Enabled: true}
-	testutil.MustNoErr(t, db.CreateNode(spot), "the spot")
-	seedClaim(t, db, "PROC-KSS", "STY", "LINE-KSS", "KSS-P", market.Name, true)
-	bin, carrier := seedCancelledCarry(t, db, "AMR-KSS", "KSS-P", "LINE-KSS")
-	_, err := db.DB.Exec(`UPDATE orders SET source_node=$1 WHERE id=$2`, spot.Name, carrier.ID)
-	testutil.MustNoErr(t, err, "the cancelled order lifted the spare off the spot")
-	cacheRobot(eng, loadedDispatchable("AMR-KSS"))
+			market, slot := storeGroupWithSlot(t, db, "KSS")
+			spot := &nodes.Node{Name: "KSS-SPOT", Enabled: true}
+			testutil.MustNoErr(t, db.CreateNode(spot), "the spot")
+			seedClaim(t, db, "PROC-KSS", "STY", "LINE-KSS", "KSS-P", market.Name, true)
+			bin, carrier := seedCancelledCarry(t, db, "AMR-KSS", "KSS-P", "LINE-KSS")
+			_, err := db.DB.Exec(`UPDATE orders SET source_node=$1 WHERE id=$2`, spot.Name, carrier.ID)
+			testutil.MustNoErr(t, err, "the cancelled order lifted the spare off the spot")
+			if taken {
+				binAt(t, db, spot, "KSS-P")
+			}
+			cacheRobot(eng, loadedDispatchable("AMR-KSS"))
 
-	eng.sweepCarriedBins()
+			eng.sweepCarriedBins()
 
-	ret := theReturn(t, db, bin.ID)
-	if ret.DeliveryNode != slot.Name {
-		t.Errorf("the spare's return goes to %s, want %s in the claim's source %s, not the spot %s",
-			ret.DeliveryNode, slot.Name, market.Name, spot.Name)
+			want := spot.Name
+			if taken {
+				want = slot.Name
+			}
+			if ret := theReturn(t, db, bin.ID); ret.DeliveryNode != want {
+				t.Errorf("the spare's return goes to %s, want %s (spot %s, claim's source %s)",
+					ret.DeliveryNode, want, spot.Name, market.Name)
+			}
+		})
 	}
 }
 

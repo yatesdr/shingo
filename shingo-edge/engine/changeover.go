@@ -29,16 +29,12 @@ type ChangeoverNodeDiff struct {
 	Situation    ChangeoverSituation
 	FromClaim    *processes.NodeClaim // nil for "add" situations
 	ToClaim      *processes.NodeClaim // nil for "drop" situations
-	// NothingToTake marks a Drop planned Unchanged because the node holds no
-	// bin (ApplyNodeState): it orders nothing and is still a changing node, as
-	// AlreadyDone is (changesNode), so START waits for or cancels the leaving
-	// style's orders there.
-	NothingToTake bool
-	// AlreadyDone marks a node the claims say changes but which already holds
-	// the incoming style's part (ApplyNodeState): planned Unchanged, so it
-	// moves nothing, yet still a CHANGING node to the start's gates, so an
-	// order the outgoing style left at it is cancelled or blocks the start
-	// rather than delivering the old part onto a node the new style runs.
+	// AlreadyDone marks a node the claims say changes where what the entering
+	// style wants already stands (applyAlreadyDone, ApplySequentialReuseShortcut):
+	// the plan moves nothing there. It changes in every other way: START's act
+	// names it, so an order the leaving style left at it does not deliver the old
+	// part, and its task waits with the rest and is finished when the orders are
+	// made (Engine.planClearPositions), from the line as it stands then.
 	AlreadyDone bool
 }
 
@@ -98,16 +94,15 @@ const pressPositionSwapMode = domain.SwapModePressPosition
 // PlanPressPositions is the one pass that decides every press position either
 // style names (NodeClaim.Positions), outgoing or incoming, front or back, same
 // mode or cross mode: at most one diff each, by one rule over its two claims
-// (pressPosition), the situation domain.ChangeoverSituation's. A position both
-// styles use gets its tool-change treatment when marked, its own swap when the
-// carrier type changes (binTypesDiffer) or the bin is wrong for the entering
-// style (binsRight), else the index handles it; one only the leaving style
-// uses is a drop; one only the entering style uses is an add, or the
-// per-position swap when a bin is there (enteringOnlyBin). The rules, with
-// position-by-position planning (splitsPerPosition), are docs/changeover-rules.md, rules 1, 2 and 9.
-// PIN: TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions, TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped, TestPressPositions_ANewPositionReadsCoresRecord
-func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, state func(coreNode string) NodeState) []ChangeoverNodeDiff {
-	bin := func(n string) bool { return enteringOnlyBin(state, n) }
+// (pressPosition). A position both styles use gets its tool-change treatment
+// when marked, its own swap when the entering part may not ride the bin there
+// (ridesBinAt) or the bin is wrong for the entering style (binsRight), else
+// the index handles it; one only the leaving style uses is a drop; one only the
+// entering style uses is the per-position swap (incomingSwap), whatever stands
+// there. The rules, with position-by-position planning (shouldFanOutPressIndex), are
+// docs/changeover-rules.md, rules 1, 2 and 9.
+// PIN: TestChangeoverRules_9_TheIndexShiftsOnlyIntoAnIndexOnItsPositions, TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped, TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays
+func PlanPressPositions(diffs []ChangeoverNodeDiff, catalog []protocol.PayloadBinTypeInfo, state func(coreNode string) NodeState) []ChangeoverNodeDiff {
 	ownFrom, ownTo := ownClaims(diffs)
 	backFrom, backTo := pressBacks(diffs)
 	out := make([]ChangeoverNodeDiff, 0, len(diffs))
@@ -122,14 +117,14 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 			return
 		}
 		split[pos] = true
-		if pd, ok := pressPosition(pos, claimAt(ownFrom, from, pos), claimAt(ownTo, to, pos), true, binTypes, bin); ok {
+		if pd, ok := pressPosition(pos, claimAt(ownFrom, from, pos), claimAt(ownTo, to, pos), true, catalog, state); ok {
 			fromSplit[len(out)] = true
 			out = append(out, pd)
 		}
 	}
 	for _, d := range diffs {
 		switch {
-		case splitsPerPosition(d, binTypes, state):
+		case shouldFanOutPressIndex(d, catalog, state):
 			for _, pos := range cellPositions(d.FromClaim, d.ToClaim) {
 				decide(pos, d.FromClaim, d.ToClaim)
 			}
@@ -137,10 +132,10 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 			d.Situation == SituationAdd && d.FromClaim == nil && backFrom[d.CoreNodeName] != nil:
 			// The other style's press names this node as its back.
 			decide(d.CoreNodeName, backFrom[d.CoreNodeName], backTo[d.CoreNodeName])
-		case d.Situation == SituationAdd && d.FromClaim == nil && d.ToClaim.IsPressIndex() && bin(d.CoreNodeName):
+		case d.Situation == SituationAdd && d.FromClaim == nil && d.ToClaim.IsPressIndex():
 			// The incoming press's own front, which no outgoing claim stands
-			// on: DiffStyleClaims made it the Add, and a bin there makes it the
-			// swap, as at every incoming-only position.
+			// on: DiffStyleClaims made it the Add, and it is swapped, as every
+			// incoming-only position of a press is.
 			out = append(out, incomingSwap(d.ToClaim, d.CoreNodeName))
 		default:
 			out = append(out, d)
@@ -154,28 +149,7 @@ func PlanPressPositions(diffs []ChangeoverNodeDiff, binTypes map[string]string, 
 			kept = append(kept, d)
 		}
 	}
-	return append(kept, unplannedPositions(kept, diffs, binTypes, bin)...)
-}
-
-// enteringOnlyBin is the one answer to "is there a bin on this node" (binOnNode,
-// through state) at a position only the entering style uses: Core's record
-// reading a bin plans the per-position swap, reading none the plain delivery.
-// Where the Edge's copy of Core's record cannot answer, this one caller plans
-// what it planned before, from the seat: the swap only when a bin is bound
-// there, else the delivery. Every other asker reads "cannot answer" as a bin.
-// PIN: TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound, TestPressPositions_ANewPositionReadsCoresRecord
-func enteringOnlyBin(state func(string) NodeState, n string) bool {
-	if state == nil {
-		return false
-	}
-	st := state(n)
-	switch st.answer() {
-	case binThere:
-		return true
-	case binNone:
-		return false
-	}
-	return st.Seat == SeatBin
+	return append(kept, unplannedPositions(kept, diffs, catalog, state)...)
 }
 
 // pressBacks is, for each style, the press claim whose back each node is
@@ -222,108 +196,52 @@ func claimAt(own map[string]*processes.NodeClaim, cell *processes.NodeClaim, pos
 	return claimNaming(cell, pos)
 }
 
-// splitsPerPosition reports whether a diff's cell is planned position by
-// position rather than by the press's own swap (PlanPressPositions).
-func splitsPerPosition(d ChangeoverNodeDiff, binTypes map[string]string, state func(coreNode string) NodeState) bool {
-	return shouldFanOutPressIndex(d, binTypes) || pressHasVacantPosition(d, state)
+// ridesBinAt is the planner's one carrier question at a position whose bin a
+// changeover leaves for the entering claim: may its part ride the bin standing
+// at pos (ridesStanding, Core's rule over Core's catalog). The bin's type is the
+// one Core's record names there (NodeState.BinType), blank with no reader.
+// Every question the index and the parked side ask goes through it.
+func ridesBinAt(catalog []protocol.PayloadBinTypeInfo, state func(string) NodeState,
+	from, to *processes.NodeClaim, pos string) bool {
+	standing := ""
+	if state != nil {
+		standing = state(pos).BinType
+	}
+	return ridesStanding(catalog, from.PayloadCode, to.PayloadCode, standing)
 }
 
-// pressHasVacantPosition reports whether a press-index Swap's or tooling
-// Evacuate's outgoing positions include one that holds no bin by the one
-// answer to "is there a bin on this node" (NodeState.Empty, binOnNode: Core's
-// record and no landing just now), REQUEST's answer, never the seat's. Unsure
-// reads a bin, as it does on REQUEST.
-func pressHasVacantPosition(d ChangeoverNodeDiff, state func(coreNode string) NodeState) bool {
-	if state == nil || (d.Situation != SituationSwap && d.Situation != SituationEvacuate) ||
-		!d.FromClaim.IsPressIndex() || !d.ToClaim.IsPressIndex() {
-		return false
-	}
-	occupancy := map[string]bool{}
-	for _, n := range d.FromClaim.Positions() {
-		occupancy[n] = !state(n).Empty
-	}
-	lineVacant, paired := vacantPositions(d.FromClaim, occupancy)
-	return lineVacant || len(paired) > 0
-}
-
-// binTypesDiffer reports whether two claims' payloads resolve to different bin
-// type codes: the index can shift bins across positions only when the geometry
-// matches, so it decides whether a position rides the index or is evacuated
-// and refilled by itself. An unresolved code ("", no catalog row) is unknown,
-// read as same: a carrier that really changes keeps the old type at the index,
-// the exposure of reading bin types from the catalog. Both fan-out passes call
-// this one predicate.
-func binTypesDiffer(from, to *processes.NodeClaim, binTypes map[string]string) bool {
-	if from == nil || to == nil {
-		return false
-	}
-	fromBT, toBT := binTypes[from.PayloadCode], binTypes[to.PayloadCode]
-	if fromBT == "" || toBT == "" {
-		return false
-	}
-	return fromBT != toBT
-}
-
-// binTypesKnownSame is binTypesDiffer's positive twin: both codes resolved and
-// equal, from the same map. It is not !binTypesDiffer: the sequential reuse
-// skip acts on it by skipping a side, so it demands a positive answer (no
-// catalog, no skip); the degraded direction is a redundant swap.
-// PIN: TestSequentialReuseSkip_NoCatalogAnswerBuildsBothOrders
-func binTypesKnownSame(from, to *processes.NodeClaim, binTypes map[string]string) bool {
-	if from == nil || to == nil {
-		return false
-	}
-	fromBT, toBT := binTypes[from.PayloadCode], binTypes[to.PayloadCode]
-	if fromBT == "" || toBT == "" {
-		return false // no catalog answer — do not skip
-	}
-	return fromBT == toBT
-}
-
-// ApplySequentialReuseShortcut turns a produce sequential press's parked-side
-// Swap into Unchanged when the two styles ride the same carrier: the parked
-// side holds an empty of the running style's carrier, which is the empty the
-// entering style wants, so swapping it is a trip that moves nothing. Produce on
-// both sides only: a consume parked side holds the leaving style's material,
-// and an entering consume style wants a full. It keys on bin-type fit
-// (binTypesKnownSame), never on payload, since empties have no style.
-// PIN: TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide, TestSequentialReuseSkip_NeverSkipsConsume, TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide
-func ApplySequentialReuseShortcut(
-	diffs []ChangeoverNodeDiff, binTypes map[string]string, activePull map[string]bool,
-) []ChangeoverNodeDiff {
-	out := make([]ChangeoverNodeDiff, 0, len(diffs))
-	for _, d := range diffs {
-		if !sequentialParkedSideReuses(d, binTypes, activePull) {
-			out = append(out, d)
-			continue
+// ApplySequentialReuseShortcut marks AlreadyDone each side of a produce
+// Sequential A/B line that holds an empty the entering part may ride: swapping
+// it would trade an empty for an empty. It reads what stands there and never which
+// side the line pulls from, since a RELEASE moves the line off a side still
+// holding parts. Produce on both styles only: an entering consume style wants a
+// full, and a consume side holds the leaving style's material. Its caller runs
+// it only once Core's catalog has arrived (payloadBinTypesKnown).
+// PIN: TestSequentialReuseSkip_OnlyASideHoldingAnEmptyIsLeftOut, TestSequentialReuseSkip_NeverSkipsConsume, TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide
+func ApplySequentialReuseShortcut(diffs []ChangeoverNodeDiff, catalog []protocol.PayloadBinTypeInfo,
+	state func(string) NodeState) []ChangeoverNodeDiff {
+	out := slices.Clone(diffs)
+	for i := range out {
+		if sideHoldsAnEmpty(out[i], catalog, state) {
+			out[i].AlreadyDone = true
 		}
-		d.Situation = SituationUnchanged
-		out = append(out, d)
 	}
 	return out
 }
 
-// sequentialParkedSideReuses is the predicate above, as one readable question.
-func sequentialParkedSideReuses(
-	d ChangeoverNodeDiff, binTypes map[string]string, activePull map[string]bool,
-) bool {
-	if d.Situation != SituationSwap || d.FromClaim == nil || d.ToClaim == nil {
+// sideHoldsAnEmpty is the predicate above: a bin bound at the seat, no parts in
+// it by the station's count, and the same bin in Core's record, of a type the
+// entering part may ride. A copy that cannot answer, a count with no counter
+// behind it, or two records that name different bins is no evidence of an empty,
+// and the side is swapped.
+func sideHoldsAnEmpty(d ChangeoverNodeDiff, catalog []protocol.PayloadBinTypeInfo, state func(string) NodeState) bool {
+	if state == nil || d.Situation != SituationSwap || d.FromClaim == nil || d.ToClaim == nil ||
+		d.FromClaim.ABPartner() == "" ||
+		d.FromClaim.Role != protocol.ClaimRoleProduce || d.ToClaim.Role != protocol.ClaimRoleProduce {
 		return false
 	}
-	if d.FromClaim.ABPartner() == "" {
-		return false
-	}
-	if d.FromClaim.Role != protocol.ClaimRoleProduce || d.ToClaim.Role != protocol.ClaimRoleProduce {
-		// Consume always changes over; and the empty standing there is the one
-		// the entering style wants only when it too produces there
-		// (TestSequentialReuseSkip_ARoleChangeSwapsTheParkedSide).
-		return false
-	}
-	if !binTypesKnownSame(d.FromClaim, d.ToClaim, binTypes) {
-		return false
-	}
-	inactive, _ := resolveSequentialActivePull(d.FromClaim, activePull)
-	return inactive != "" && d.CoreNodeName == inactive
+	st := state(d.CoreNodeName)
+	return st.Shown && st.Drain == Drained && ridesBinAt(catalog, state, d.FromClaim, d.ToClaim, d.CoreNodeName)
 }
 
 // shouldFanOutPressIndex reports whether the diff is a press-index
@@ -332,7 +250,7 @@ func sequentialParkedSideReuses(
 // position). A tool change never indexes: each marked position is cleared on
 // its own and each unmarked one gets its own ordinary changeover, so the
 // whole-cell index pair is never built for a marked press.
-func shouldFanOutPressIndex(d ChangeoverNodeDiff, binTypes map[string]string) bool {
+func shouldFanOutPressIndex(d ChangeoverNodeDiff, catalog []protocol.PayloadBinTypeInfo, state func(string) NodeState) bool {
 	if d.Situation != SituationSwap && d.Situation != SituationEvacuate {
 		return false
 	}
@@ -342,26 +260,26 @@ func shouldFanOutPressIndex(d ChangeoverNodeDiff, binTypes map[string]string) bo
 	if !d.FromClaim.FeedsForward() {
 		return false
 	}
-	return !pressShifts(d.FromClaim, d.ToClaim, binTypes) || domain.StagedToolingChangeover(d.FromClaim)
+	return !pressShifts(d.FromClaim, d.ToClaim, catalog, state) || domain.StagedToolingChangeover(d.FromClaim)
 }
 
 // pressShifts is rule 9: an index press shifts at a changeover, as its own
 // swap does, only into an Index press on the same positions (the same front,
-// the diff's node, and the same back), on carrier types that fit
-// (binTypesDiffer), when the bins it moves forward are right for the entering
-// style (binsRight). In every other case there is no shift: every press
+// the diff's node, and the same back), when the bin it moves forward, the
+// back's, is right for the entering style (binsRight) and one its part may
+// ride (ridesBinAt). In every other case there is no shift: every press
 // position is planned by itself.
-func pressShifts(from, to *processes.NodeClaim, binTypes map[string]string) bool {
-	return to.IsPressIndex() && from.PairedCoreNode == to.PairedCoreNode && !binTypesDiffer(from, to, binTypes) &&
-		binsRight(from, to)
+func pressShifts(from, to *processes.NodeClaim, catalog []protocol.PayloadBinTypeInfo, state func(string) NodeState) bool {
+	return to.IsPressIndex() && from.PairedCoreNode == to.PairedCoreNode && binsRight(from, to) &&
+		ridesBinAt(catalog, state, from, to, from.PairedCoreNode)
 }
 
 // binsRight reports whether the bin a press claim's back holds in its steady
 // state is right for the entering claim: the same role, and an empty on a
 // produce press (an empty is no part's) or, on a consume press, a full of the
 // entering part. A consume press changing part holds a full of the leaving part
-// there, and moving it forward puts the old part at the line. Bin types are
-// binTypesDiffer's question.
+// there, and moving it forward puts the old part at the line. The bin's carrier
+// is ridesBinAt's question.
 func binsRight(from, to *processes.NodeClaim) bool {
 	return from.Role == to.Role && (from.Role == protocol.ClaimRoleProduce || from.PayloadCode == to.PayloadCode)
 }
@@ -410,8 +328,8 @@ func claimNaming(c *processes.NodeClaim, pos string) *processes.NodeClaim {
 // that does not, and split says the cell is planned position by position. ok
 // false plans nothing there: the index handles it, or, on a cell that is not
 // split, the claims leave it unchanged.
-func pressPosition(pos string, from, to *processes.NodeClaim, split bool, binTypes map[string]string,
-	bin func(string) bool) (ChangeoverNodeDiff, bool) {
+func pressPosition(pos string, from, to *processes.NodeClaim, split bool, catalog []protocol.PayloadBinTypeInfo,
+	state func(string) NodeState) (ChangeoverNodeDiff, bool) {
 	pf, pt := synthesizePressPositionClaim(from, pos), synthesizePressPositionClaim(to, pos)
 	var d ChangeoverNodeDiff
 	switch {
@@ -419,7 +337,7 @@ func pressPosition(pos string, from, to *processes.NodeClaim, split bool, binTyp
 		switch {
 		case split || domain.MarksNode(from, pos):
 			d = ChangeoverNodeDiff{CoreNodeName: pos, Situation: domain.ChangeoverSituation(pf, pt), FromClaim: pf, ToClaim: pt}
-		case binTypesDiffer(from, to, binTypes) || !binsRight(from, to):
+		case !binsRight(from, to) || !ridesBinAt(catalog, state, from, to, pos):
 			d = ChangeoverNodeDiff{CoreNodeName: pos, Situation: SituationSwap, FromClaim: pf, ToClaim: pt}
 		default:
 			return ChangeoverNodeDiff{}, false // the index handles it
@@ -427,10 +345,7 @@ func pressPosition(pos string, from, to *processes.NodeClaim, split bool, binTyp
 	case from != nil:
 		d = ChangeoverNodeDiff{CoreNodeName: pos, Situation: domain.ChangeoverSituation(pf, nil), FromClaim: pf}
 	case to != nil:
-		d = ChangeoverNodeDiff{CoreNodeName: pos, Situation: domain.ChangeoverSituation(nil, pt), ToClaim: pt}
-		if d.Situation == SituationAdd && bin(pos) {
-			d = incomingSwap(to, pos)
-		}
+		d = incomingSwap(to, pos)
 	default:
 		return ChangeoverNodeDiff{}, false
 	}
@@ -440,10 +355,10 @@ func pressPosition(pos string, from, to *processes.NodeClaim, split bool, binTyp
 	return d, true
 }
 
-// incomingSwap is the per-position swap at a position only the incoming style
-// uses, with a bin bound there: both claims the incoming claim's at pos
-// (buildPressIndexPerPositionSwap builds nothing for a nil from-claim), so the
-// bound carrier goes to the incoming claim's outbound and the new one comes.
+// incomingSwap is the per-position swap at a press position only the incoming
+// style uses: both claims the incoming claim's at pos
+// (buildPressIndexPerPositionSwap builds nothing for a nil from-claim), so a
+// bin standing there goes to the incoming claim's outbound and the new one comes.
 func incomingSwap(to *processes.NodeClaim, pos string) ChangeoverNodeDiff {
 	return ChangeoverNodeDiff{CoreNodeName: pos, Situation: SituationSwap,
 		FromClaim: synthesizePressPositionClaim(to, pos), ToClaim: synthesizePressPositionClaim(to, pos)}
@@ -464,7 +379,8 @@ func synthesizePressPositionClaim(parent *processes.NodeClaim, coreNodeName stri
 // back shared across a front that moves meet (a press changing to another
 // carrier type left both back positions unplanned before it). In name order,
 // so a plan built twice reads the same.
-func unplannedPositions(planned, diffs []ChangeoverNodeDiff, binTypes map[string]string, bin func(string) bool) []ChangeoverNodeDiff {
+func unplannedPositions(planned, diffs []ChangeoverNodeDiff, catalog []protocol.PayloadBinTypeInfo,
+	state func(string) NodeState) []ChangeoverNodeDiff {
 	covered := make(map[string]bool, len(planned))
 	for _, d := range planned {
 		covered[d.CoreNodeName] = true
@@ -493,7 +409,7 @@ func unplannedPositions(planned, diffs []ChangeoverNodeDiff, binTypes map[string
 		if covered[pos] {
 			continue
 		}
-		if d, ok := pressPosition(pos, from[pos], to[pos], false, binTypes, bin); ok {
+		if d, ok := pressPosition(pos, from[pos], to[pos], false, catalog, state); ok {
 			out = append(out, d)
 		}
 	}
@@ -522,79 +438,48 @@ const (
 // NodeState is what the changeover planner reads about a node before it
 // plans it: the seat (a bin bound, none, or unknown), the part the carrier on
 // it is (the lineside identity, written only through recordLinesideCarrier),
-// and the counter's word on whether that carrier is drained. One reader
-// (Engine.nodeStateAt) serves every rule below and the start gate's seat read.
+// the counter's word on whether that carrier is drained, and whether the line
+// pulls from it. One reader (Engine.nodeStateAt) serves every rule below and
+// the start gate's seat read.
 type NodeState struct {
 	Seat      Seat
 	Part      string
 	PartKnown bool
 	Drain     DrainState
-	// Empty is the one answer to "is there a bin on this node" (binOnNode)
-	// reading no bin: Core's bins record reads it holding none and this Edge
-	// recorded no landing there just now. False when unsure, and so in the zero
-	// NodeState. The empty rule reads it, never Seat.
+	// Pulls is the node's pull bit: which side of an A/B line runs.
+	Pulls bool
+	// Empty is Core's record, as the bins copy holds it, reading no bin there.
+	// False when the copy cannot answer, and so in the zero NodeState. It only
+	// ever stops the plan leaving work out (applyAlreadyDone, rule 12): what a
+	// lift at an empty place needs is Core's to say as it sends the robots.
 	Empty bool
-	// Answered is the one answer not being "cannot answer" (the Edge's copy of
-	// Core's record answered, or a landing just now): with Empty false, a bin.
-	// False in the zero NodeState.
-	Answered bool
+	// Shown is Core's record, as the bins copy holds it, showing at the node the
+	// very bin the seat binds: the two records agree on what stands there. False
+	// with no bin bound, and when the copy cannot answer.
+	Shown bool
+	// BinType is the bin type code Core's record names for the bin there, read
+	// where the copy holds a bin; blank when it names none or cannot answer.
+	// The carrier rule reads it (ridesBinAt).
+	BinType string
 }
 
-// answer is the one answer at the node, three ways (binAnswer): Empty reads
-// no bin; else Answered reads a bin; else the copy cannot answer. A NodeState
-// built with Empty alone reads no bin, and the zero NodeState cannot answer.
-func (s NodeState) answer() binAnswer {
-	switch {
-	case s.Empty:
-		return binNone
-	case s.Answered:
-		return binThere
-	}
-	return binUnanswered
-}
-
-// ApplyNodeState plans each changing node from what stands on it, in one pass
-// over one reader (docs/changeover-rules.md, "Reading the line"). A Swap whose
-// seat says its carrier has gone becomes Add, as does one press position's
-// tooling Evacuate: a lift at an empty node holds at Core. A Swap or Add whose
-// one-position consume node already holds the entering style's known, undrained
-// part, by the one answer (binOnNode), is planned Unchanged and AlreadyDone, so
-// a changeover planned again after a cancel does not swap a finished node.
-// Every other Evacuate is left as it is; a nil state changes nothing.
-// PIN: TestApplyNodeState, TestApplyNodeState_EmptyIsAdd_ThreeAnswers
-func ApplyNodeState(diffs []ChangeoverNodeDiff, state func(coreNodeName string) NodeState) []ChangeoverNodeDiff {
+// applyAlreadyDone marks AlreadyDone each one-position consume node that holds
+// the entering style's known, undrained part (holdsTheIncomingPart), so a
+// changeover planned again after a cancel does not swap a finished node. Every
+// other node but an A/B side holding an empty (ApplySequentialReuseShortcut) is
+// sent its whole swap whatever stands there (docs/changeover-rules.md, "Reading
+// the line"); a nil state changes nothing.
+// PIN: TestApplyAlreadyDone
+func applyAlreadyDone(diffs []ChangeoverNodeDiff, state func(coreNodeName string) NodeState) []ChangeoverNodeDiff {
 	if state == nil {
 		return diffs
 	}
 	for i := range diffs {
 		d := &diffs[i]
-		if d.Situation == SituationDrop {
-			// Nothing to take away: the drop orders nothing, and the node stays a
-			// changing one (NothingToTake), so START still waits for or cancels
-			// the leaving style's orders there.
-			if state(d.CoreNodeName).Empty {
-				d.Situation, d.NothingToTake = SituationUnchanged, true
-			}
+		if d.ToClaim == nil || (d.Situation != SituationSwap && d.Situation != SituationAdd) {
 			continue
 		}
-		if d.ToClaim == nil {
-			continue
-		}
-		// One position's tooling Evacuate (a split press's position, or a marked
-		// position of a one-position claim on any line) takes the empty rule and
-		// never the done rule. A whole press's Evacuate is left as it is.
-		positionEvacuate := d.Situation == SituationEvacuate &&
-			(d.ToClaim.SwapMode == pressPositionSwapMode || !d.ToClaim.WorksSecondPosition())
-		if d.Situation != SituationSwap && d.Situation != SituationAdd && !positionEvacuate {
-			continue
-		}
-		st := state(d.CoreNodeName)
-		if st.Empty && (d.Situation == SituationSwap || positionEvacuate) {
-			d.Situation = SituationAdd
-			continue
-		}
-		if !positionEvacuate && holdsTheIncomingPart(*d, st) {
-			d.Situation = SituationUnchanged
+		if holdsTheIncomingPart(*d, state(d.CoreNodeName)) {
 			d.AlreadyDone = true
 		}
 	}
@@ -608,8 +493,8 @@ func holdsTheIncomingPart(d ChangeoverNodeDiff, st NodeState) bool {
 	if !onePositionConsume(d.ToClaim) || (d.FromClaim != nil && !onePositionConsume(d.FromClaim)) {
 		return false
 	}
-	// A bin there is the one answer's (binOnNode); which part it is, the seat's
-	// alone (the part on the line, recorded while it binds a carrier).
+	// Which part it is, the seat says (the part on the line, recorded while it
+	// binds a carrier); Core's record reading no bin there means it has gone.
 	return !st.Empty && st.Seat == SeatBin && st.PartKnown && st.Part != "" &&
 		st.Part == d.ToClaim.PayloadCode && st.Drain != Drained
 }

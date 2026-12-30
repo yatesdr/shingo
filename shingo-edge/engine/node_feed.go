@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 
 	"shingo/protocol"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 )
 
@@ -16,29 +18,23 @@ import (
 // one held applies none of the values it covers: SetCoreNodes bumps the plant
 // generation and rebuilds every station view, SetCoreLoaders rewrites the
 // loader cache, and an identical list changes nothing they produce. A reply
-// with no digest (an older Core) applies whole. The scene applies on every
-// message: its names ride every reply, and the geometry store ignores a
-// revision it holds. The digest is held once the loader cache write succeeded,
+// with no digest (an older Core) applies whole. The scene is offered on every
+// message: a reply without the whole of one leaves the one held
+// (SetSceneGeometry). The digest is held once the loader cache write succeeded,
 // so a failed apply leaves the old one and Core sends again; an empty loader
 // set from a successful read is a value like any other.
 // PIN: TestFeedsPin_NodeListReplyApply, TestApplyNodeList_FailedLoaderWriteKeepsTheOldDigest
 func (e *Engine) ApplyNodeList(resp *protocol.NodeListResponse) {
-	if resp.Digest == "" || resp.Digest != e.heldDigest(protocol.FeedNodes) {
-		e.SetCoreNodes(resp.Nodes, resp.PlantWide)
+	if resp.Digest == "" || resp.Digest != e.copies.Digest(protocol.FeedNodes) {
+		e.takeNodeList(resp)
 		e.reportRefusedSetups()
-		loadersErr := e.SetCoreLoaders(resp.Loaders)
-		e.setBinTypeFamilies(resp.Family)
-		e.SetPayloadBinTypes(resp.PayloadBinTypes)
-		if loadersErr == nil && resp.Digest != "" {
-			e.holdFeed(protocol.FeedNodes, resp.Digest, "")
+		if e.SetCoreLoaders(resp.Loaders) == nil && resp.Digest != "" {
+			e.copies.Hold(protocol.FeedNodes, resp.Digest, nodeListBody(resp))
 		}
 	}
-	e.SetSceneGraph(resp.ScenePoints)
-	// The points again, with the edges, second consumer: replaced only when
-	// the response carries the whole scene with its revision.
 	e.SetSceneGeometry(resp.SceneRevision, resp.ScenePoints, resp.SceneEdges)
 	if resp.SceneRevision != "" {
-		e.holdFeed(protocol.FeedScene, e.SceneRevision(), "")
+		e.copies.Hold(protocol.FeedScene, e.SceneRevision(), "")
 	}
 	// The groups and loaders this reply carried may move the bins watch list;
 	// reading it rebuilds it, and a moved list is published at once, or, at a
@@ -48,22 +44,56 @@ func (e *Engine) ApplyNodeList(resp *protocol.NodeListResponse) {
 	}
 }
 
+// takeNodeList puts a node list's nodes, carrier lists and carrier families in
+// the copies the readers see: one Core sent, or the one a restart read back.
+func (e *Engine) takeNodeList(resp *protocol.NodeListResponse) {
+	e.SetCoreNodes(resp.Nodes, resp.PlantWide)
+	e.setBinTypeFamilies(resp.Family)
+	e.SetPayloadBinTypes(resp.PayloadBinTypes)
+}
+
+// nodeListBody is a node list as feed_copy keeps it: without its loaders and
+// its scene, which have tables of their own. "" is a list that could not be
+// encoded, which the next start drops as one it cannot read.
+func nodeListBody(resp *protocol.NodeListResponse) string {
+	kept := *resp
+	kept.Loaders, kept.ScenePoints, kept.SceneEdges, kept.SceneRevision = nil, nil, nil, ""
+	body, err := json.Marshal(kept)
+	if err != nil {
+		log.Printf("engine: encode the node list to keep: %v", err)
+	}
+	return string(body)
+}
+
+// restoreNodeList puts a kept node list back into the readers' copies
+// (corecopy Wiring.Restore). Its loaders are in the loader tables, written before it;
+// a stop between the two left it no digest to quote (store.ReplaceCoreLoaders).
+// PIN: TestNodeListCopy_SurvivesARestart, TestNodeListCopy_AStopAfterTheLoadersHasCoreSendAgain
+func restoreNodeList(e *Engine, body string) error {
+	resp, err := corecopy.KeptBody(body, func(r *protocol.NodeListResponse) string { return r.Digest })
+	if err != nil {
+		return err
+	}
+	e.takeNodeList(resp)
+	return nil
+}
+
 // ApplyCatalog applies one catalog message from Core and, when it carries a
 // digest and the rows landed, holds that digest. A digest equal to the one held
 // writes nothing, as ApplyNodeList's: the sync would still commit a
 // transaction, move the catalog generation (every reader reads again) and
-// redraw the boards; only the received time moves (holdFeed). A reply with no
-// digest (an older Core) applies whole. A held digest is rows this Edge has:
-// the one writer of catalog rows beside the feed, a new part's answer
-// (applyNewPart), holds none.
+// redraw the boards; only the received time moves (corecopy.Copies.Hold). A
+// reply with no digest (an older Core) applies whole. A held digest is rows
+// this Edge has: the one writer of catalog rows beside the feed, a new part's
+// answer (applyNewPart), holds none.
 // PIN: TestApplyCatalog_TheHeldDigestWritesNothing, TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts
 func (e *Engine) ApplyCatalog(resp *protocol.CatalogPayloadsResponse) {
-	if resp.Digest != "" && resp.Digest == e.heldDigest(protocol.FeedCatalog) {
-		e.holdFeed(protocol.FeedCatalog, resp.Digest, "")
+	if resp.Digest != "" && resp.Digest == e.copies.Digest(protocol.FeedCatalog) {
+		e.copies.Hold(protocol.FeedCatalog, resp.Digest, "")
 		return
 	}
 	if err := e.HandlePayloadCatalog(resp.Payloads); err == nil && resp.Digest != "" {
-		e.holdFeed(protocol.FeedCatalog, resp.Digest, "")
+		e.copies.Hold(protocol.FeedCatalog, resp.Digest, "")
 	}
 }
 

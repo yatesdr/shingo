@@ -1,32 +1,19 @@
 package store
 
-// containment.go — the quality-containment state (v100): the per-payload
-// containment flag and the per-bin hold marker, plus the reads dispatch and
-// the UIs consume.
+// containment.go: a part's containment flag and a bin's hold. The flag
+// (payload_containment.active) has the divert take the part's bins to containment
+// (dispatch's placeForContainment); Core's payloads page writes it, and clearing it
+// lets go of no bin.
 //
-// OWNERSHIP MAP, because this state is read from three places:
-//
-//	payload_containment.active  — dispatch's divert reads it at resolution
-//	                              time (placeForContainment); the Core
-//	                              payloads screen writes it (a quality alert
-//	                              on a part turns it on; clearing turns it
-//	                              off, which RELEASES NOTHING — held bins are
-//	                              individually verified).
-//	bins.quality_hold           — the station's "Send to Quality Hold" sets
-//	                              it in the containment move's birth
-//	                              transaction (OrderRequest.QualityHoldBy,
-//	                              HoldBinTx), or through the Core API's hold
-//	                              door for an Edge that predates that; the
-//	                              source finder refuses held bins so a held
-//	                              bin cannot be quietly sourced back into
-//	                              the ordinary flow while it waits.
-//
-// Every write stamps who and when. Containment nobody can attribute is
-// containment nobody can defend — these are not optional columns.
+// The hold (bins.quality_hold) keeps one bin from every finder, and is not only
+// containment's: HoldBinForCarrierRule sets it on a full stored on a carrier its
+// part may not ride. A person takes it off: UNHOLD (ClearSeenHold), or a station's
+// Verify Good (MarkHoldTx). Each write says who and when.
 
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -34,8 +21,10 @@ import (
 	"shingo/protocol"
 
 	"shingocore/domain"
+	"shingocore/store/internal/helpers"
 	"shingocore/store/internal/nodetree"
 	"shingocore/store/nodes"
+	"shingocore/store/reservations"
 )
 
 // PayloadContainmentRow is one payload's containment state as the UI reads it.
@@ -47,6 +36,7 @@ type PayloadContainmentRow = domain.PayloadContainmentRow
 // upserting the row and stamping the audit columns for THIS transition only —
 // activating clears the deactivation pair and vice versa, so the row always
 // names the most recent action on each side of its history.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) SetPayloadContainment(payloadCode, reason, by string, active bool) error {
 	if payloadCode == "" {
 		return fmt.Errorf("payload code is required")
@@ -74,6 +64,7 @@ func (db *DB) SetPayloadContainment(payloadCode, reason, by string, active bool)
 // PayloadContainmentActive reports whether containment is ACTIVE for a payload.
 // The dispatch divert reads this on the hot path; an unknown payload reads as
 // not-contained, which is the standing default.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) PayloadContainmentActive(payloadCode string) (bool, error) {
 	if payloadCode == "" {
 		return false, nil
@@ -94,6 +85,7 @@ func (db *DB) PayloadContainmentActive(payloadCode string) (bool, error) {
 // ListPayloadContainment returns every containment row, active first, then by
 // most recently touched. The payloads screen's containment section and the
 // containment admin page both read this.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ListPayloadContainment() ([]PayloadContainmentRow, error) {
 	rows, err := db.DB.Query(`SELECT payload_code, active, reason, activated_by, activated_at,
 		deactivated_by, deactivated_at FROM payload_containment
@@ -123,51 +115,169 @@ func (db *DB) ListPayloadContainment() ([]PayloadContainmentRow, error) {
 	return out, rows.Err()
 }
 
-// holdBinSQL is the hold marker's write, one spelling for both writers.
-const holdBinSQL = `UPDATE bins SET quality_hold = TRUE, hold_by = $2, hold_at = NOW(), updated_at = NOW()
+// markHoldSQL is the hold marker's write on its own: bin $1 held ($2) by $3, or
+// not held, by nobody.
+const markHoldSQL = `UPDATE bins SET quality_hold = $2, hold_by = CASE WHEN $2 THEN $3 ELSE '' END,
+			hold_at = CASE WHEN $2 THEN NOW() END, updated_at = NOW()
 			WHERE id = $1`
 
-// HoldBinTx sets a bin's hold marker inside the caller's transaction: the
-// station's containment move, whose birth carries the hold. by is required, as
-// SetBinQualityHold requires it.
-func HoldBinTx(tx *sql.Tx, binID int64, by string) error {
-	if by == "" {
+// HoldMark is what an order's birth writes on a bin's hold marker: Bin held,
+// attributed to By, or released (Release), while it stands on At (a node, plain
+// or PARENT.CHILD) and is what the person saw: Epoch the load it held and, on a
+// release, HoldAt when the hold on it was put on, nil for none. Epoch 0 is an
+// older station's, which says neither.
+type HoldMark struct {
+	Bin     int64
+	At      string
+	By      string
+	Release bool
+	Epoch   int64
+	HoldAt  *time.Time
+}
+
+// MarkHoldTx writes m inside the caller's transaction: the order that takes the
+// bin to containment or out of it is born with its hold or not at all. A hold
+// needs its By, as SetBinQualityHold's does. A release leaves on the row who
+// held the bin and since when, for holdAgainTx, until a robot lifts it
+// (helpers.ReleasedHoldEndsSQL). A bin that does not stand on m.At is
+// reservations.ErrNotTheNamedBin, one that is not what m saw is ErrLoadChanged
+// or ErrHoldChanged, and nothing is written.
+// PIN: TestQualityHold_TheMarkIsWrittenWhereTheBinStands, TestLateButtons_CoreRefusesWhatChangedSinceThePress
+func MarkHoldTx(tx *sql.Tx, m HoldMark) error {
+	if !m.Release && m.By == "" {
 		return fmt.Errorf("quality hold requires an attribution (station)")
 	}
-	_, err := tx.Exec(holdBinSQL, binID, by)
-	return err
+	res, err := tx.Exec(`UPDATE bins SET quality_hold = $2, hold_by = CASE WHEN $2 THEN $3 ELSE hold_by END,
+		hold_at = CASE WHEN $2 THEN NOW() ELSE hold_at END, updated_at = NOW()
+		WHERE id = $1 AND `+binAtSQL("$4::text")+` AND ($5 = 0 OR (delta_epoch = $5
+			AND ($2 OR NOT quality_hold OR hold_at IS NOT DISTINCT FROM $6::timestamptz)))`,
+		m.Bin, !m.Release, m.By, m.At, m.Epoch, m.HoldAt)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	var at, load bool
+	switch err := tx.QueryRow(`SELECT `+binAtSQL("$3::text")+`, delta_epoch = $2 FROM bins WHERE id = $1`,
+		m.Bin, m.Epoch, m.At).Scan(&at, &load); {
+	case errors.Is(err, sql.ErrNoRows) || (err == nil && !at):
+		return reservations.ErrNotTheNamedBin
+	case err != nil:
+		return err
+	case !load:
+		return ErrLoadChanged
+	}
+	return ErrHoldChanged
+}
+
+// binAtSQL reports, in a statement on bins, whether the bin stands on the node
+// arg names, plain or PARENT.CHILD.
+func binAtSQL(arg string) string {
+	return `EXISTS (SELECT 1 FROM nodes n WHERE n.id = bins.node_id AND ` + helpers.AtDotNameSQL("n", arg) + `)`
+}
+
+// releasedBinSQL is, in a statement on orders, the bin the order names while a
+// release has that bin off quality hold and no robot has lifted it since
+// (MarkHoldTx), 0 for none.
+const releasedBinSQL = `COALESCE((SELECT b.id FROM bins b
+	WHERE b.id = orders.named_bin_id AND NOT b.quality_hold AND b.hold_by <> ''), 0)`
+
+// holdAgainTx puts bin binID, which order orderID named and ended without
+// lifting, back on the quality hold a release took off it, by whom and since
+// when it was held. A live order that names the bin leaves it off: that one
+// carries the release on, and its own end decides. It reports whether the hold
+// came back.
+// PIN: TestQualityHold_AReleaseThatEndsBeforeItsLiftIsHeldAgain
+func holdAgainTx(tx *sql.Tx, binID, orderID int64) (bool, error) {
+	res, err := tx.Exec(`UPDATE bins SET quality_hold = TRUE, updated_at = NOW()
+		WHERE id = $1 AND NOT quality_hold AND hold_by <> ''
+		  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.named_bin_id = $1 AND o.id <> $2
+			AND o.status IN (`+protocol.NonTerminalStatusSQLList()+`))`, binID, orderID)
+	if err != nil {
+		return false, fmt.Errorf("put bin %d back on quality hold: %w", binID, err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // SetBinQualityHold sets or clears a bin's hold marker. `by` is station-level
 // attribution (the same convention every operator action keeps). Clearing
-// wipes the attribution with it — an unheld bin carries no stale hold history.
+// wipes the attribution with it, so no order's end puts the hold back
+// (holdAgainTx).
 //
 // An id no bin has wraps sql.ErrNoRows: the UPDATE matched nothing, so nothing
 // was held or cleared, and a caller must not report that as done. Read off the
-// write's own row count, so the check costs no statement.
-func (db *DB) SetBinQualityHold(binID int64, hold bool, by string) error {
+// write's own row count, so the check costs no statement. then is markHold's.
+func (db *DB) SetBinQualityHold(binID int64, hold bool, by string, then ...func(*sql.Tx) error) error {
 	if hold && by == "" {
 		return fmt.Errorf("quality hold requires an attribution (station)")
 	}
-	var res sql.Result
-	var err error
-	if hold {
-		res, err = db.DB.Exec(holdBinSQL, binID, by)
-	} else {
-		res, err = db.DB.Exec(`UPDATE bins SET quality_hold = FALSE, hold_by = '', hold_at = NULL, updated_at = NOW()
-		WHERE id = $1`, binID)
-	}
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
+	return db.markHold(func(tx *sql.Tx) error {
+		res, err := tx.Exec(markHoldSQL, binID, hold, by)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			return err
+		}
 		return fmt.Errorf("bin %d: %w", binID, sql.ErrNoRows)
+	}, then)
+}
+
+// markHold runs a hold marker's write, and then each of then, what its caller
+// commits with it, in one transaction: an error undoes all of it.
+// PIN: TestActs_BehindAnother (www)
+func (db *DB) markHold(write func(*sql.Tx) error, then []func(*sql.Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
 	}
-	return nil
+	defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
+	if err := write(tx); err != nil {
+		return err
+	}
+	for _, step := range then {
+		if err := step(tx); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ErrHoldChanged is the answer to a press on a bin that has been put on hold
+// again since the person saw it, or, from ClearSeenHold, that holds another load.
+var ErrHoldChanged = errors.New("the bin's hold is not the one that was seen")
+
+// ErrLoadChanged is MarkHoldTx's answer for a bin that was loaded or cleared
+// since the person saw it.
+var ErrLoadChanged = errors.New("the bin holds another load than the one that was seen")
+
+// ClearSeenHold takes off the hold put on bin binID at holdAt while the bin
+// still holds the load epoch, the hold and the load a person's screen showed.
+// Held again, loaded or cleared since, the bin keeps its hold (ErrHoldChanged).
+// A release's end does not put it back (holdAgainTx).
+// One that is not held any more is left as it is, with no error; an id no bin
+// has wraps sql.ErrNoRows, as from SetBinQualityHold. then is markHold's.
+// PIN: TestQualityHoldDoor_ACopyThatLandsAnHourLate
+func (db *DB) ClearSeenHold(binID, epoch int64, holdAt time.Time, then ...func(*sql.Tx) error) error {
+	return db.markHold(func(tx *sql.Tx) error {
+		res, err := tx.Exec(markHoldSQL+` AND delta_epoch = $4 AND hold_at = $5`, binID, false, "", epoch, holdAt)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			return err
+		}
+		var held bool
+		if err := tx.QueryRow(`SELECT quality_hold FROM bins WHERE id = $1`, binID).Scan(&held); err != nil {
+			return fmt.Errorf("bin %d: %w", binID, err)
+		}
+		if held {
+			return ErrHoldChanged
+		}
+		return nil
+	}, then)
 }
 
 // HoldBinForCarrierRule sets the hold marker on a full that is going into
@@ -206,12 +316,11 @@ func (db *DB) BinQualityHold(binID int64) (bool, string, error) {
 	return hold, by, nil
 }
 
-// ListHeldBins returns every bin carrying the hold marker, oldest hold first —
-// the containment screen's queue of bins an operator parked that have not yet
-// been picked up.
+// ListHeldBins returns every bin carrying the hold marker, whoever set it and
+// wherever the bin is, oldest hold first: the containment screen's held list.
 func (db *DB) ListHeldBins() ([]HeldBinRow, error) {
 	rows, err := db.DB.Query(`SELECT b.id, b.label, b.payload_code,
-		COALESCE(n.name, ''), b.hold_by, b.hold_at
+		COALESCE(n.name, ''), b.hold_by, b.hold_at, b.delta_epoch
 		FROM bins b LEFT JOIN nodes n ON n.id = b.node_id
 		WHERE b.quality_hold = TRUE ORDER BY b.hold_at ASC`)
 	if err != nil {
@@ -222,7 +331,7 @@ func (db *DB) ListHeldBins() ([]HeldBinRow, error) {
 	for rows.Next() {
 		var r HeldBinRow
 		var holdAt sql.NullTime
-		if err := rows.Scan(&r.BinID, &r.Label, &r.PayloadCode, &r.NodeName, &r.HoldBy, &holdAt); err != nil {
+		if err := rows.Scan(&r.BinID, &r.Label, &r.PayloadCode, &r.NodeName, &r.HoldBy, &holdAt, &r.Epoch); err != nil {
 			return nil, err
 		}
 		if holdAt.Valid {
@@ -276,10 +385,11 @@ WITH dests AS (
 	WHERE NOT EXISTS (SELECT 1 FROM children ch WHERE ch.dest = r.dest)
 )
 SELECT m.dest, m.member, m.is_child, b.id, COALESCE(b.label, ''), COALESCE(b.payload_code, ''),
-	COALESCE(b.uop_remaining, 0)
+	COALESCE(b.uop_remaining, 0), COALESCE(b.delta_epoch, 0), b.hold_at
 FROM members m
 LEFT JOIN LATERAL (
-	SELECT id, label, payload_code, uop_remaining FROM bins
+	SELECT id, label, payload_code, uop_remaining, delta_epoch,
+		CASE WHEN quality_hold THEN hold_at END AS hold_at FROM bins
 	WHERE node_id = m.id AND status <> 'retired'
 	ORDER BY id DESC LIMIT 1
 ) b ON TRUE
@@ -290,6 +400,7 @@ ORDER BY m.dest, m.member`
 // bins at it or at its children (containmentDestinationsSQL says how each part
 // is read). Children and Bins are never nil, so a destination with none sends
 // [] like every other empty list in the snapshot.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ListContainmentDestinations() ([]protocol.ContainmentDestination, error) {
 	rows, err := db.DB.Query(containmentDestinationsSQL)
 	if err != nil {
@@ -302,7 +413,9 @@ func (db *DB) ListContainmentDestinations() ([]protocol.ContainmentDestination, 
 		var isChild bool
 		var binID sql.NullInt64
 		var uop int
-		if err := rows.Scan(&dest, &member, &isChild, &binID, &label, &payload, &uop); err != nil {
+		var epoch int64
+		var holdAt *time.Time
+		if err := rows.Scan(&dest, &member, &isChild, &binID, &label, &payload, &uop, &epoch, &holdAt); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].Node != dest {
@@ -316,7 +429,7 @@ func (db *DB) ListContainmentDestinations() ([]protocol.ContainmentDestination, 
 		}
 		if binID.Valid {
 			d.Bins = append(d.Bins, protocol.ContainmentBin{
-				Node: member, BinID: binID.Int64, Label: label, PayloadCode: payload, UOP: uop,
+				Node: member, BinID: binID.Int64, Label: label, PayloadCode: payload, UOP: uop, Epoch: epoch, HoldAt: holdAt,
 			})
 		}
 	}
@@ -331,6 +444,7 @@ func (db *DB) ListContainmentDestinations() ([]protocol.ContainmentDestination, 
 // for this node (claims disagreeing about where containment is). The caller
 // refuses to divert on it: a wrong-parked bin is worse than an unparked one,
 // and the operator fixes the config.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ContainmentRouteForNode(coreNodeName string) (outbound, containment string, ambiguous bool, err error) {
 	if coreNodeName == "" {
 		return "", "", false, nil
@@ -361,6 +475,7 @@ func (db *DB) ContainmentRouteForNode(coreNodeName string) (outbound, containmen
 // ContainmentClaimsAt names, as "process / style", each claim at coreNodeName
 // whose containment destination is containment: the claims a person corrects
 // when that destination is wrong.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ContainmentClaimsAt(coreNodeName, containment string) ([]string, error) {
 	rows, err := db.DB.Query(`SELECT DISTINCT process_id || ' / ' || style_id FROM style_claims
 		WHERE core_node_name = $1 AND containment_destination = $2 ORDER BY 1`, coreNodeName, containment)
@@ -385,6 +500,7 @@ func (db *DB) ContainmentClaimsAt(coreNodeName, containment string) ([]string, e
 // route would silently do nothing — the FG deliveries would keep flowing —
 // and a containment toggle that does nothing is the worst kind, because the
 // floor believes the part is held. Zero → the caller refuses the toggle.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) CountContainmentRoutedPayloads(payloadCode string) (int, error) {
 	var n int
 	err := db.DB.QueryRow(`SELECT COUNT(*) FROM style_claims
@@ -408,6 +524,7 @@ type ProducerRoute struct {
 // hold on those processes) instead of a hole they discover by a shipped bin.
 //
 // One read of the produce claims serves the whole Payloads table.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ListProducersByPayload() (map[string][]ProducerRoute, error) {
 	rows, err := db.DB.Query(`SELECT process_id, payload_code, allowed_payload_codes, containment_destination
 		FROM style_claims WHERE role = 'produce'`)
@@ -463,6 +580,7 @@ func (db *DB) ListProducersByPayload() (map[string][]ProducerRoute, error) {
 // GetByDotName as the divert resolved them, so a child of a group destination
 // finds the group's claim. The flag is re-checked at arrival, and the stamp
 // leaves an existing hold alone. PIN: TestStampContainmentArrival
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) StampContainmentArrival(binID, landedNodeID int64, payloadCode, by string) (bool, error) {
 	if binID <= 0 || landedNodeID <= 0 || payloadCode == "" {
 		return false, nil

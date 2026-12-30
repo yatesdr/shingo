@@ -86,8 +86,8 @@ func binOr0(p *int64) int64 {
 // TestV70_UpDownUpKeepsEverySeatsClosedCart pins v70 on seats closed, open and
 // empty. Up writes one RELEASE row, for the closed seat the log has no row
 // for, starts the told stamp of both closed seats at 0, and drops the column,
-// which v67's post-condition then does not ask back; the store reads each
-// closed cart from the log. Down puts the column back set from the log, the
+// which v67's post-condition then does not ask back; v86 puts each closed cart the
+// log shows on its seat's row, where the store reads it. Down puts the column back set from the log, the
 // rows kept; up again writes no row.
 func TestV70_UpDownUpKeepsEverySeatsClosedCart(t *testing.T) {
 	t.Parallel()

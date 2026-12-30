@@ -40,7 +40,7 @@ func floorWaiterAtHeldLane(t *testing.T, prefix string) (*Dispatcher, *store.DB,
 		o.DeliveryNode = slots[1].Name
 		o.Status = protocol.StatusStaged
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(planJSON)), "persist the plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, order.ID, string(planJSON)), "persist the plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(order.ID, prefix+"-V1", "WAITING", "AMR-1"), "send it")
 	digger := testdb.CreateOrder(t, db, func(o *orders.Order) { o.EdgeUUID = prefix + "-digger" })
 	if !d.laneLock.TryLock(laneID, digger.ID) {

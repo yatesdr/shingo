@@ -368,6 +368,7 @@ func TestLoaderPlacementPicks(t *testing.T) {
 // TestContainmentPlacementPicks pins quality containment's divert: a concrete
 // containment node takes the leg when the capacity gate passes and parks it
 // when a bin stands there or another order is on its way there.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func TestContainmentPlacementPicks(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -469,9 +470,9 @@ func TestLoaderPlacement_NoClaimDoor_ReservedHomeIsNotTaken(t *testing.T) {
 	fx := newPickFixture(t, db)
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 
-	if needs := d.allocator.slotNeedsOver(d.db, []resolvedStep{vsDrop(fx.home.Name)}); len(needs) != 0 {
-		t.Fatalf("precondition: %s has a claim door (%d slot need(s)); this pin is about a node without one",
-			fx.home.Name, len(needs))
+	if needs, err := d.allocator.slotNeedsOver(d.db, []resolvedStep{vsDrop(fx.home.Name)}); len(needs) != 0 || err != nil {
+		t.Fatalf("precondition: %s has a claim door (%d slot need(s), %v); this pin is about a node without one",
+			fx.home.Name, len(needs), err)
 	}
 	holder := strangerOrder(t, db, "no-door-holder")
 	testutil.MustNoErr(t, db.ReserveSlot(fx.home.ID, holder.ID), "another order reserves the home")
@@ -594,8 +595,10 @@ func (w *parkWorld) put(t *testing.T, db *store.DB, role, payload, label string,
 // line, a cart on the index press's back position. A produce line's homes and
 // markets hold empties instead (an unloader's home holds the empty its last
 // full left), the line the cart it is filling, and the back position the empty
-// a produce index fills next. The buffers stand free.
-func (w *parkWorld) stock(t *testing.T, db *store.DB, role string) {
+// a produce index fills next. At a changeover a consume press's back holds the
+// entering part: the press is changed over as one swap only then. The buffers
+// stand free.
+func (w *parkWorld) stock(t *testing.T, db *store.DB, role, phase string) {
 	t.Helper()
 	if role == string(protocol.ClaimRoleProduce) {
 		w.put(t, db, "HOME", "", "pv-home-empty", 0)
@@ -611,7 +614,11 @@ func (w *parkWorld) stock(t *testing.T, db *store.DB, role string) {
 	w.put(t, db, "MARKET", "PART-X", "pv-market-full", 10)
 	w.put(t, db, "MARKET-B", "PART-Y", "pv-marketb-full", 10)
 	w.put(t, db, "LINE", "PART-X", "pv-line-old", 3)
-	w.put(t, db, "PAIR", "PART-X", "pv-pair-cart", 10)
+	back := "PART-X"
+	if phase == "changeover" {
+		back = "PART-Y"
+	}
+	w.put(t, db, "PAIR", back, "pv-pair-cart", 10)
 }
 
 // groupLoader stands the loader's positions (HOME, HOME-B, BUF, BUF2) in one
@@ -854,7 +861,7 @@ func TestLoaderPark_EveryBuilderLeg(t *testing.T) {
 					if world == parkWorldSPR {
 						w.marketBuffers(t, db)
 					}
-					w.stock(t, db, unit[0].Role)
+					w.stock(t, db, unit[0].Role, unit[0].Phase)
 					d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 					if grouped || world != "" {
 						d, _ = newTestDispatcherWithResolver(t, db)
@@ -964,7 +971,7 @@ func TestLoaderPark_AGroupedHomeTradeLeaves(t *testing.T) {
 					db := testDB(t)
 					w := newParkWorld(t, db)
 					w.groupLoader(t, db)
-					w.stock(t, db, a.Role)
+					w.stock(t, db, a.Role, a.Phase)
 					d, _ := newTestDispatcherWithResolver(t, db)
 					legs := []parkvectors.Case{a, b}
 					if returnFirst {
@@ -1024,7 +1031,7 @@ func TestLoaderPark_AStampedReturnIsSentOnTheLift(t *testing.T) {
 				t.Parallel()
 				db := testDB(t)
 				w := newParkWorld(t, db)
-				w.stock(t, db, a.Role)
+				w.stock(t, db, a.Role, a.Phase)
 				backend := testdb.NewTrackingBackend()
 				d, _ := newTestDispatcher(t, db, backend)
 				legs := []parkvectors.Case{a, b}
@@ -1307,7 +1314,7 @@ func TestLoaderGroup_TheTradeOnItsOwnHomeBeforeAFreeBuffer(t *testing.T) {
 				db := testDB(t)
 				w := newParkWorld(t, db)
 				w.groupLoader(t, db)
-				w.stock(t, db, string(protocol.ClaimRoleConsume))
+				w.stock(t, db, string(protocol.ClaimRoleConsume), "steady")
 				d, _ := newTestDispatcherWithResolver(t, db)
 				marshal := func(steps []protocol.ComplexOrderStep) json.RawMessage {
 					b, err := json.Marshal(steps)
@@ -1862,8 +1869,8 @@ var parkBuilderPins = map[string]string{
 	// is no trade (ClearAtStep's set-back-down rule): it takes a free buffer.
 	"group-home-staging/any/changeover/drop-release pn=LINE":                     "sent drops=BUF",
 	"group-home-staging/any/changeover/drop-release pn=none":                     "sent drops=BUF",
-	"group-home-staging/any/changeover/tooling pn=LINE":                          "sent drops=BUF,LINE",
-	"group-home-staging/any/changeover/tooling pn=none":                          "sent drops=BUF,LINE",
+	"group-home-staging/any/changeover/tooling pn=LINE":                          "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
+	"group-home-staging/any/changeover/tooling pn=none":                          "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
 	"group-home-staging/sequential/changeover/A pn=LINE":                         "sent drops=BUF,LINE",
 	"group-home-staging/sequential/changeover/A pn=none":                         "sent drops=BUF,LINE",
 	"group-home-staging/sequential/steady/A pn=LINE":                             "sent drops=BUF",
@@ -1892,8 +1899,8 @@ var parkBuilderPins = map[string]string{
 	"group-home-staging/two_robot_press_index/steady/B pn=none":                  "sent drops=LINE",
 	"produce-group-home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"produce-group-home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"produce-group-home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
-	"produce-group-home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
+	"produce-group-home-staging/any/changeover/tooling pn=LINE":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
+	"produce-group-home-staging/any/changeover/tooling pn=none":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
 	"produce-group-home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
 	"produce-group-home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",
 	"produce-group-home-staging/sequential/steady/A pn=LINE":                     "sent drops=BUF",
@@ -1984,10 +1991,10 @@ var parkBuilderPins = map[string]string{
 
 	"home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
-	"home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
-	"home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
-	"home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE", // the drop on the occupied HOME goes to a free buffer
+	"home-staging/any/changeover/tooling pn=LINE":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
+	"home-staging/any/changeover/tooling pn=none":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
+	"home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",                    // the drop on the occupied HOME goes to a free buffer
+	"home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",                    // the drop on the occupied HOME goes to a free buffer
 	"home-staging/sequential/steady/A pn=LINE":                     "sent drops=BUF",
 	"home-staging/sequential/steady/A pn=none":                     "sent drops=BUF",
 	"home-staging/sequential/steady/backfill pn=LINE":              "sent drops=LINE",             // a leg that fills its line is left to go there
@@ -2111,8 +2118,8 @@ var parkBuilderPins = map[string]string{
 
 	"produce-home-staging/any/changeover/drop-release pn=LINE":             "sent drops=BUF",
 	"produce-home-staging/any/changeover/drop-release pn=none":             "sent drops=BUF",
-	"produce-home-staging/any/changeover/tooling pn=LINE":                  "sent drops=BUF,LINE",
-	"produce-home-staging/any/changeover/tooling pn=none":                  "sent drops=BUF,LINE",
+	"produce-home-staging/any/changeover/tooling pn=LINE":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
+	"produce-home-staging/any/changeover/tooling pn=none":                  "queued:dropoff-occupied drops=BUF,LINE", // its robot is to hold at HOME, where a cart stands
 	"produce-home-staging/sequential/changeover/A pn=LINE":                 "sent drops=BUF,LINE",
 	"produce-home-staging/sequential/changeover/A pn=none":                 "sent drops=BUF,LINE",
 	"produce-home-staging/sequential/steady/A pn=LINE":                     "sent drops=BUF",
@@ -2318,7 +2325,7 @@ var parkBriefRows = []parkRow{
 	{name: "Sequential removal through its home, no buffer free",
 		legs:     []string{"staged/sequential/steady/A"},
 		world:    func(t *testing.T, db *store.DB, w *parkWorld) { w.fillBuffers(t, db) },
-		want:     []string{"pending:loader-park-no-slot drops=HOME"},
+		want:     []string{"queued:loader-park-no-slot drops=HOME"},
 		sentence: "Waiting for a slot at HOME — empty one of HOME, BUF, BUF2 and it goes"},
 	{name: "Sequential removal, two homes (the second bare), no buffer free",
 		legs: []string{"staged/sequential/steady/A"},
@@ -2334,7 +2341,7 @@ var parkBriefRows = []parkRow{
 			w.put(t, db, "HOME2", "PART-X", "pv-home2-full", 10)
 			w.fillBuffers(t, db)
 		},
-		want:     []string{"pending:loader-park-no-slot drops=HOME"},
+		want:     []string{"queued:loader-park-no-slot drops=HOME"},
 		sentence: "Waiting for a slot at HOME — empty one of HOME, BUF, BUF2, HOME2 and it goes"},
 	{name: "Sequential removal, two homes (the second bare), a buffer free",
 		legs:  []string{"staged/sequential/steady/A"},
@@ -2398,7 +2405,7 @@ func TestLoaderPark_TheBriefsRows(t *testing.T) {
 			}
 			db := testDB(t)
 			w := newParkWorld(t, db)
-			w.stock(t, db, string(protocol.ClaimRoleConsume))
+			w.stock(t, db, string(protocol.ClaimRoleConsume), "steady")
 			if row.world != nil {
 				row.world(t, db, w)
 			}
@@ -2452,7 +2459,7 @@ func TestLoaderPark_TheCartOfTheStep(t *testing.T) {
 	}
 	db := testDB(t)
 	w := newParkWorld(t, db)
-	w.stock(t, db, unit[0].Role)
+	w.stock(t, db, unit[0].Role, unit[0].Phase)
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 	logs := captureDispatchLog(t)
 	uuids := w.submitUnit(t, d, unit, true)

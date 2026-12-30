@@ -27,16 +27,28 @@ type Action struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-// RecordAction appends a recovery_actions row.
-func RecordAction(db *sql.DB, action, targetType string, targetID int64, detail, actor string) error {
+// RecordAction appends a recovery_actions row; db is the database or the
+// transaction the action was made in.
+func RecordAction(db interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}, action, targetType string, targetID int64, detail, actor string) error {
 	_, err := db.Exec(`INSERT INTO recovery_actions (action, target_type, target_id, detail, actor) VALUES ($1, $2, $3, $4, $5)`,
 		action, targetType, targetID, detail, actor)
 	return err
 }
 
-// ListActions returns recent recovery_actions rows.
+// ListActions returns recent recovery_actions rows, newest first.
 func ListActions(db *sql.DB, limit int) ([]*Action, error) {
-	rows, err := db.Query(`SELECT id, action, target_type, target_id, detail, actor, created_at FROM recovery_actions ORDER BY id DESC LIMIT $1`, limit)
+	return listActions(db, `ORDER BY id DESC LIMIT $1`, limit)
+}
+
+// ListOrderActions returns the rows of one action on an order, newest first.
+func ListOrderActions(db *sql.DB, action string, orderID int64) ([]*Action, error) {
+	return listActions(db, `WHERE action=$1 AND target_type='order' AND target_id=$2 ORDER BY id DESC`, action, orderID)
+}
+
+func listActions(db *sql.DB, which string, args ...any) ([]*Action, error) {
+	rows, err := db.Query(`SELECT id, action, target_type, target_id, detail, actor, created_at FROM recovery_actions `+which, args...)
 	if err != nil {
 		return nil, err
 	}

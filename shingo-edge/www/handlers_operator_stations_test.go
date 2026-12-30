@@ -2,7 +2,10 @@ package www
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -44,11 +47,13 @@ func newOperatorStationsRouter(t *testing.T) (*Handlers, *chi.Mux) {
 		r.Get("/operator-stations/{id}/scene", h.apiStationScene)
 
 		r.Post("/process-nodes/{id}/request", h.apiRequestNodeMaterial)
+		r.Post("/process-nodes/{id}/request/cancel", h.apiCancelRequest)
 		r.Post("/process-nodes/{id}/release-empty", h.apiReleaseNodeEmpty)
 		r.Post("/process-nodes/{id}/release-staged", h.apiReleaseNodeStagedOrders)
 		r.Post("/process-nodes/{id}/finalize", h.apiRequestProduceSwap)
 		r.Post("/process-nodes/{id}/load-bin", h.apiLoadBin)
 		r.Post("/process-nodes/{id}/clear-bin", h.apiClearBin)
+		r.Post("/process-nodes/{id}/push-bin", h.apiPushBin)
 		r.Post("/process-nodes/{id}/request-empty", h.apiRequestEmptyBin)
 		r.Post("/process-nodes/{id}/request-full", h.apiRequestFullBin)
 		r.Post("/process-nodes/{id}/clear-orders", h.apiClearNodeOrders)
@@ -344,6 +349,43 @@ func TestOperatorStations_GetOperatorStationView_Success(t *testing.T) {
 	testutil.MustNoErr(t, err, "GetOperatorStation after view")
 	if station.LastSeenAt != nil {
 		t.Errorf("last_seen_at set by a view request (%v): the stream touches, not the view", station.LastSeenAt)
+	}
+}
+
+// TestOperatorStations_TheViewSaysTheLastPressAtEachTile: each tile carries
+// what the station says of the last press at its node, and beside it of the last
+// request made there; a tile with neither out nor refused carries nothing.
+func TestOperatorStations_TheViewSaysTheLastPressAtEachTile(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	pid := seedProcess(t, db, "PressLine")
+	sid := seedOperatorStation(t, db, pid, "OS-PRESS-1", "PressStation")
+	for i, n := range []string{"PRESS-W1", "PRESS-W2", "PRESS-W3"} {
+		_, err := db.CreateProcessNode(processes.NodeInput{ProcessID: pid, OperatorStationID: &sid, CoreNodeName: n,
+			Code: n, Name: n, Sequence: i + 1, Enabled: true})
+		testutil.MustNoErr(t, err, "seed the window")
+	}
+	waits := &domain.TilePress{Text: "LOAD sent, waiting for Core since 10:42"}
+	refused := &domain.TilePress{Text: "CLEAR refused: the bin changed", Refused: true}
+	h.engine.(*stubEngine).nodeBins.Presses = map[string]*domain.TilePress{"PRESS-W1": waits, "PRESS-W2": refused, "requests at PRESS-W2": waits}
+
+	resp := doRequest(t, router, "GET", "/api/operator-stations/"+itoa(sid)+"/view", nil, nil)
+	assertStatus(t, resp, http.StatusOK)
+	var view store.OperatorStationView
+	decodeJSON(t, resp, &view)
+
+	want := map[string]*domain.TilePress{"PRESS-W1": waits, "PRESS-W2": refused, "PRESS-W3": nil}
+	if len(view.Nodes) != len(want) {
+		t.Fatalf("the view has %d tiles, want %d", len(view.Nodes), len(want))
+	}
+	for _, n := range view.Nodes {
+		if got := n.Press; !reflect.DeepEqual(got, want[n.Node.CoreNodeName]) {
+			t.Errorf("%s says %+v, want %+v", n.Node.CoreNodeName, got, want[n.Node.CoreNodeName])
+		}
+		if got := n.RequestPress; (n.Node.CoreNodeName == "PRESS-W2") != reflect.DeepEqual(got, waits) {
+			t.Errorf("%s says of a request %+v, want it at PRESS-W2 alone", n.Node.CoreNodeName, got)
+		}
 	}
 }
 
@@ -1313,6 +1355,8 @@ func TestOperatorStations_LoadBin_Success(t *testing.T) {
 	body := map[string]any{
 		"payload_code": "BIN-X",
 		"uop_count":    10,
+		"bin_id":       42,
+		"epoch":        3,
 	}
 	resp := doRequest(t, router, "POST", "/api/process-nodes/1/load-bin", body, nil)
 	assertStatus(t, resp, http.StatusOK)
@@ -1333,7 +1377,7 @@ func TestOperatorStations_RequestEmptyBin_Success(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
 
-	body := map[string]string{"payload_code": "BIN-E"}
+	body := map[string]any{"payload_code": "BIN-E", "seen": []any{}}
 	resp := doRequest(t, router, "POST", "/api/process-nodes/1/request-empty", body, nil)
 	assertStatus(t, resp, http.StatusOK)
 }
@@ -1342,7 +1386,7 @@ func TestOperatorStations_RequestFullBin_Success(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
 
-	body := map[string]string{"payload_code": "BIN-F"}
+	body := map[string]any{"payload_code": "BIN-F", "seen": []any{}}
 	resp := doRequest(t, router, "POST", "/api/process-nodes/1/request-full", body, nil)
 	assertStatus(t, resp, http.StatusOK)
 }
@@ -1351,7 +1395,7 @@ func TestOperatorStations_ClearBin_Success(t *testing.T) {
 	t.Parallel()
 	_, router := newOperatorStationsRouter(t)
 
-	resp := doRequest(t, router, "POST", "/api/process-nodes/1/clear-bin", nil, nil)
+	resp := doRequest(t, router, "POST", "/api/process-nodes/1/clear-bin", map[string]any{"bin_id": 42, "epoch": 3}, nil)
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
 }
@@ -1409,17 +1453,6 @@ func TestOperatorStations_CancelChangeover_Success(t *testing.T) {
 	assertJSONPath(t, resp, "status", "ok")
 }
 
-func TestOperatorStations_CancelChangeover_AsRedirect(t *testing.T) {
-	t.Parallel()
-	_, router := newOperatorStationsRouter(t)
-
-	nextStyle := int64(7)
-	body := map[string]any{"next_style_id": nextStyle}
-	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/cancel", body, nil)
-	assertStatus(t, resp, http.StatusOK)
-	assertJSONPath(t, resp, "action", "redirected")
-}
-
 // The CUTOVER door's three answers, on the real engine behind the HTTP door:
 // the engine's CUTOVER is a logged no-op with nothing to cut over
 // (engine/changeover_door_test.go), so only the door can say so to the caller.
@@ -1456,7 +1489,7 @@ func TestOperatorStations_CompleteProductionCutover_OpenChangeoverCutsOver(t *te
 	from := seedStyle(t, db, "CutoverOpen-From", pid)
 	to := seedStyle(t, db, "CutoverOpen-To", pid)
 	testutil.MustNoErr(t, db.SetActiveStyle(pid, &from), "SetActiveStyle")
-	coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+	coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 
 	resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cutover", nil, nil)
@@ -1498,6 +1531,16 @@ func (e cutoverRaceEngine) CompleteProcessProductionCutover(processID int64) err
 	return e.Engine.CompleteProcessProductionCutover(processID)
 }
 
+// cancelWithNothingOfItsOwn is CANCEL with none of the changeover's own orders
+// working the cell: the changeover is cancelled at once, Core's answer to its
+// act not waited for.
+func cancelWithNothingOfItsOwn(eng *engine.Engine, processID, _, _ int64) error {
+	if err := eng.CancelProcessChangeover(processID); err != nil {
+		return fmt.Errorf("CANCEL with nothing of its own working the cell = %v, want nil", err)
+	}
+	return nil
+}
+
 // TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused:
 // the changeover the door read ends before the engine reaches it, cancelled or
 // completed by another door. The engine returns nil having cut nothing over;
@@ -1507,12 +1550,11 @@ func TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused(
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
-		end   func(eng *engine.Engine, processID, toStyleID int64) error
+		end   func(eng *engine.Engine, processID, toStyleID, coID int64) error
 		ended string
 	}{
-		{"cancelled", func(eng *engine.Engine, pid, _ int64) error { return eng.CancelProcessChangeover(pid) },
-			"was cancelled before this CUTOVER reached it: nothing to cut over"},
-		{"marked as running", func(eng *engine.Engine, pid, to int64) error { return eng.SetProcessActiveStyle(pid, &to) },
+		{"cancelled", cancelWithNothingOfItsOwn, "was cancelled before this CUTOVER reached it: nothing to cut over"},
+		{"marked as running", func(eng *engine.Engine, pid, to, _ int64) error { return eng.SetProcessActiveStyle(pid, &to) },
 			"was completed (Mark as running) before this CUTOVER reached it: nothing to cut over"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1520,13 +1562,16 @@ func TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused(
 			h, router := newOperatorStationsRouter(t)
 			db := dbOf(h)
 			eng := engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+			// A Core that answers every ask kind: CANCEL goes through Core's act
+			// (cancelWithNothingOfItsOwn).
+			eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds()})
 			pid := seedProcess(t, db, "CutoverEnded")
 			from := seedStyle(t, db, "CutoverEnded-From", pid)
 			to := seedStyle(t, db, "CutoverEnded-To", pid)
 			testutil.MustNoErr(t, db.SetActiveStyle(pid, &from), "SetActiveStyle")
-			coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil, nil)
+			coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", nil, nil, nil)
 			testutil.MustNoErr(t, err, "create changeover")
-			h.orchestration = cutoverRaceEngine{eng, func(pid int64) error { return tc.end(eng, pid, to) }}
+			h.orchestration = cutoverRaceEngine{eng, func(pid int64) error { return tc.end(eng, pid, to, coID) }}
 
 			resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cutover", nil, nil)
 			assertStatus(t, resp, http.StatusBadRequest)
@@ -1535,6 +1580,65 @@ func TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused(
 				t.Errorf("broadcasts = %d, want none: this CUTOVER cut nothing over", n)
 			}
 		})
+	}
+}
+
+// TestOperatorStations_CancelChangeover_TheFinishTellsTheStations: a CANCEL
+// whose changeover's own order still works the cell at a position it changes
+// is 202 pending, the stations told it is cancelling; that order's end
+// finishes the cancel, and the stations are told as the door tells them of a
+// cancel finished in the tap: one changeover-update each, "cancelling" and
+// then "cancelled", for the process.
+func TestOperatorStations_CancelChangeover_TheFinishTellsTheStations(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	db := dbOf(h)
+	eng := engine.New(engine.Config{AppConfig: config.Defaults(), DB: db, LogFunc: t.Logf})
+	// Started, so an order's end reaches the engine as at the plant.
+	eng.Start()
+	t.Cleanup(eng.Stop)
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: protocol.AskKinds()})
+	h.orchestration = eng
+	h.eventHub.SetupEngineListeners(eng)
+	pid := seedProcess(t, db, "CancelFinish")
+	from := seedStyle(t, db, "CancelFinish-From", pid)
+	to := seedStyle(t, db, "CancelFinish-To", pid)
+	testutil.MustNoErr(t, db.SetActiveStyle(pid, &from), "SetActiveStyle")
+	nodeID := seedProcessNode(t, db, pid, 0, "CANCEL-FINISH-L1")
+	node, err := db.GetProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "read the node")
+	coID, err := eng.ChangeoverService().Create(pid, &from, to, "test", "", []processes.NodeTaskInput{{
+		ProcessID: pid, CoreNodeName: node.CoreNodeName, Situation: "swap", State: "staging_requested"}},
+		nil, []processes.Node{*node})
+	testutil.MustNoErr(t, err, "create changeover")
+	testutil.MustNoErr(t, db.SetChangeoverOriginID(coID, "co-finish-episode"), "its episode")
+	legID, err := db.CreateOrder("co-finish-leg", protocol.OrderTypeComplex, &nodeID, false, 1, node.CoreNodeName,
+		"", "", protocol.Height{}, true, "", "co-finish-episode", "")
+	testutil.MustNoErr(t, err, "its leg")
+	testutil.MustNoErr(t, db.UpdateOrderStatus(legID, string(protocol.StatusSubmitted)), "its leg submitted")
+
+	resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/changeover/cancel", map[string]any{"confirm": true}, nil)
+	assertStatus(t, resp, http.StatusAccepted)
+	testutil.MustNoErr(t, eng.OrderManager().HandleCancelledNotice(&protocol.OrderCancelled{OrderUUID: "co-finish-leg",
+		Reason: "changeover: no robot has it yet", Code: protocol.TermNotNeeded}), "Core's end of its leg")
+
+	if co, err := db.GetProcessChangeoverByID(coID); err != nil || co.State != domain.ChangeoverCancelled {
+		t.Fatalf("the changeover after its leg ended = %+v (%v), want cancelled", co, err)
+	}
+	var updates []map[string]any
+	for len(h.eventHub.broadcast) > 0 {
+		if evt := <-h.eventHub.broadcast; evt.Type == "changeover-update" {
+			data, err := json.Marshal(evt.Data)
+			testutil.MustNoErr(t, err, "the update's data")
+			var m map[string]any
+			testutil.MustNoErr(t, json.Unmarshal(data, &m), "the update's data, read back")
+			updates = append(updates, m)
+		}
+	}
+	if len(updates) != 2 || updates[0]["action"] != "cancelling" || updates[1]["action"] != "cancelled" ||
+		updates[0]["process_id"] != float64(pid) || updates[1]["process_id"] != float64(pid) {
+		t.Errorf("changeover-updates = %v, want cancelling at the CANCEL and cancelled at its leg's end, for "+
+			"process %d", updates, pid)
 	}
 }
 
@@ -1554,6 +1658,21 @@ func TestOperatorStations_SwitchOperatorStationToTarget_Success(t *testing.T) {
 	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/switch-station/2", nil, nil)
 	assertStatus(t, resp, http.StatusOK)
 	assertJSONPath(t, resp, "status", "ok")
+}
+
+// TestOperatorStations_SwitchOperatorStationToTarget_ARefusalIsTheAnswer: the
+// engine's refusal of Complete Station (a changeover being cancelled,
+// TestChangeoverCancel_NoReleaseAtAPositionItChanges) is what the page reads,
+// not "ok".
+func TestOperatorStations_SwitchOperatorStationToTarget_ARefusalIsTheAnswer(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	refusal := "the changeover is being cancelled, so the line stays on the running style"
+	h.orchestration.(*stubEngine).switchStationErr = errors.New(refusal)
+
+	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/switch-station/2", nil, nil)
+	assertStatus(t, resp, http.StatusBadRequest)
+	assertJSONPath(t, resp, "error", refusal)
 }
 
 func TestOperatorStations_SwitchOperatorStationToTarget_InvalidStationID(t *testing.T) {
@@ -1636,22 +1755,26 @@ func TestOperatorStations_PreviewChangeover_ActionsCarryCoreNodeName(t *testing.
 }
 
 // TestClearBin_PassesTheDeclaredLayers: the clear-bin door hands the engine
-// the height the panel's button posted, and none when the body carries none.
+// the height the panel's button posted, and none when the body carries none, and
+// whether it is a held partial's UNLOAD.
 func TestClearBin_PassesTheDeclaredLayers(t *testing.T) {
 	t.Parallel()
 	h, router := newTestHandlers(t)
 	router.Post("/api/process-nodes/{id}/clear-bin", h.apiClearBin)
 	stub := h.orchestration.(*stubEngine)
 	for _, tc := range []struct {
-		body any
-		want string
+		body   map[string]any
+		want   string
+		unload bool
 	}{
-		{map[string]any{"bin_type_code": "TOTE-1", "layers": 3}, "3"},
-		{map[string]any{"bin_type_code": "TOTE-1", "layers": 0}, "0"},
-		{map[string]any{"bin_type_code": "TOTE-1"}, "none"},
-		{nil, "none"},
+		{map[string]any{"bin_type_code": "TOTE-1", "layers": 3}, "3", false},
+		{map[string]any{"bin_type_code": "TOTE-1", "layers": 0}, "0", false},
+		{map[string]any{"bin_type_code": "TOTE-1"}, "none", false},
+		{map[string]any{"unload": true}, "none", true},
+		{map[string]any{}, "none", false},
 	} {
 		stub.lastClearBinLayers = nil
+		tc.body["bin_id"], tc.body["epoch"] = 42, 3
 		resp := doRequest(t, router, "POST", "/api/process-nodes/1/clear-bin", tc.body, nil)
 		assertStatus(t, resp, http.StatusOK)
 		got := "none"
@@ -1661,5 +1784,103 @@ func TestClearBin_PassesTheDeclaredLayers(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("body %v: the engine got layers %s, want %s", tc.body, got, tc.want)
 		}
+		if stub.lastClearBinUnload != tc.unload {
+			t.Errorf("body %v: the engine got unload %t, want %t", tc.body, stub.lastClearBinUnload, tc.unload)
+		}
+	}
+}
+
+// notRefused is an engine refusal that asks nothing of anyone: the thing asked
+// for is already under way (engine alreadySentError).
+type notRefused struct{ error }
+
+func (notRefused) Advisory() bool { return true }
+
+// A second press while Core has not taken the first answers as a notice, from
+// every request button and from its CANCEL: the first press is not lost, so
+// the station must not show an error.
+func TestOperatorStations_AlreadySentIsANoticeFromEveryButton(t *testing.T) {
+	t.Parallel()
+	sent := notRefused{errors.New("KS-LINE: request already sent")}
+	for path, set := range map[string]func(*stubEngine){
+		"/api/process-nodes/1/request":        func(s *stubEngine) { s.requestNodeMaterialErr = sent },
+		"/api/process-nodes/1/finalize":       func(s *stubEngine) { s.requestProduceSwapErr = sent },
+		"/api/process-nodes/1/request-empty":  func(s *stubEngine) { s.requestEmptyBinErr = sent },
+		"/api/process-nodes/1/request-full":   func(s *stubEngine) { s.requestFullBinErr = sent },
+		"/api/process-nodes/1/request/cancel": func(s *stubEngine) { s.cancelRequestErr = sent },
+	} {
+		h, router := newOperatorStationsRouter(t)
+		set(h.orchestration.(*stubEngine))
+		resp := doRequest(t, router, "POST", path, map[string]any{"seen": []any{}}, nil)
+		assertStatus(t, resp, http.StatusBadRequest)
+		var body struct {
+			Error  string `json:"error"`
+			Notice bool   `json:"notice"`
+		}
+		testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&body), "decode "+path)
+		resp.Body.Close()
+		if !body.Notice || body.Error != sent.Error() {
+			t.Errorf("%s answered notice %v %q, want a notice and %q", path, body.Notice, body.Error, sent.Error())
+		}
+	}
+}
+
+// TestWriteTap: a LOAD, a CLEAR or a PUSH Core did answers 200, and one whose bin
+// has no trip out carries the sentence, a warning where a person has something
+// to do about it. A refusal is a refusal.
+func TestWriteTap(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+		want map[string]any
+	}{
+		{"done, and Core sends it", nil, http.StatusOK, map[string]any{"status": "ok"}},
+		{"done, and it stays there", &engine.TripError{Done: "bin cleared", Why: "it stays at W-1"}, http.StatusOK,
+			map[string]any{"status": "ok", "message": "bin cleared, but it stays at W-1", "warn": false}},
+		{"done, and a person must move it", fmt.Errorf("clear bin: %w", &engine.TripError{Done: "bin cleared", Why: "Core is older", Warn: true}),
+			http.StatusOK, map[string]any{"status": "ok", "message": "bin cleared, but Core is older", "warn": true}},
+		{"refused", errors.New("a robot is coming for it"), http.StatusBadRequest, map[string]any{"error": "a robot is coming for it"}},
+		{"sent, and Core has not answered an ask", fmt.Errorf("push bin: %w", engine.ErrAskPending), http.StatusAccepted,
+			map[string]any{"status": "pending", "pending": true, "notice": askPendingNotice}},
+		{"sent, and kept until Core answers", &engine.PressOut{Says: "PUSH sent, waiting for Core since 10:42", Sent: true},
+			http.StatusAccepted, map[string]any{"status": "pending", "pending": true, "kept": true,
+				"notice": "PUSH sent, waiting for Core since 10:42"}},
+		{"not sent: the one before it is with Core", &engine.PressOut{Says: "LOAD sent, waiting for Core since 10:42"},
+			http.StatusBadRequest, map[string]any{"error": "LOAD sent, waiting for Core since 10:42", "notice": true, "kept": true}},
+	} {
+		h, router := newOperatorStationsRouter(t)
+		h.orchestration.(*stubEngine).pushBinErr = tc.err
+		resp := doRequest(t, router, "POST", "/api/process-nodes/1/push-bin", map[string]any{"bin_id": 42, "epoch": 3}, nil)
+		var got map[string]any
+		testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&got), "decode")
+		resp.Body.Close()
+		if resp.StatusCode != tc.code || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %d %v, want %d %v", tc.name, resp.StatusCode, got, tc.code, tc.want)
+		}
+	}
+}
+
+// A PUSH whose ask Core has not answered within the tap's wait answers as
+// every other ask's door does (writeAskPending): 202 pending with the sent
+// notice, which the station holds for its ask's life, not a refusal it may
+// send again at once.
+func TestOperatorStations_APendingPushBinIsHeldAsAnAsk(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	h.orchestration.(*stubEngine).pushBinErr = fmt.Errorf("push bin: %w", engine.ErrAskPending)
+	resp := doRequest(t, router, "POST", "/api/process-nodes/1/push-bin", map[string]any{"bin_id": 42, "epoch": 3}, nil)
+	defer resp.Body.Close()
+	assertStatus(t, resp, http.StatusAccepted)
+	var body struct {
+		Pending bool   `json:"pending"`
+		Held    bool   `json:"held"`
+		Notice  string `json:"notice"`
+	}
+	testutil.MustNoErr(t, json.NewDecoder(resp.Body).Decode(&body), "decode")
+	if !body.Pending || body.Held || body.Notice != askPendingNotice {
+		t.Errorf("a pending PUSH answered pending %v held %v notice %q, want pending, not held, and %q",
+			body.Pending, body.Held, body.Notice, askPendingNotice)
 	}
 }

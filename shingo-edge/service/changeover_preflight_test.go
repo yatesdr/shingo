@@ -43,9 +43,9 @@ func seedPreflightStyle(t *testing.T, db *store.DB) int64 {
 	testutil.MustNoErr(t, err, "insert style")
 	styleID, _ := res.LastInsertId()
 	for _, c := range []processes.NodeClaimInput{
-		{StyleID: styleID, CoreNodeName: "NODE-1", PayloadCode: "PART-A", Role: protocol.ClaimRoleConsume, SwapMode: "single_robot", InboundStaging: "ISTG-1", OutboundStaging: "OSTG-1", OutboundDestination: "DEST-1"},
-		{StyleID: styleID, CoreNodeName: "NODE-2", PayloadCode: "PART-Z", Role: protocol.ClaimRoleConsume, SwapMode: "single_robot", InboundStaging: "ISTG-2", OutboundStaging: "OSTG-2", OutboundDestination: "DEST-2"},
-		{StyleID: styleID, CoreNodeName: "NODE-3", PayloadCode: "__empty__", Role: protocol.ClaimRoleProduce, SwapMode: "single_robot", InboundStaging: "ISTG-3", OutboundStaging: "OSTG-3", OutboundDestination: "DEST-3"},
+		{StyleID: styleID, CoreNodeName: "NODE-1", PayloadCode: "PART-A", Role: protocol.ClaimRoleConsume, SwapMode: "single_robot", InboundStaging: "ISTG-1", OutboundStaging: "OSTG-1", InboundSource: "SRC-1", OutboundDestination: "DEST-1"},
+		{StyleID: styleID, CoreNodeName: "NODE-2", PayloadCode: "PART-Z", Role: protocol.ClaimRoleConsume, SwapMode: "single_robot", InboundStaging: "ISTG-2", OutboundStaging: "OSTG-2", InboundSource: "SRC-2", OutboundDestination: "DEST-2"},
+		{StyleID: styleID, CoreNodeName: "NODE-3", PayloadCode: "__empty__", Role: protocol.ClaimRoleProduce, SwapMode: "single_robot", InboundStaging: "ISTG-3", OutboundStaging: "OSTG-3", InboundSource: "SRC-3", OutboundDestination: "DEST-3"},
 	} {
 		if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, c); err != nil {
 			t.Fatalf("upsert claim %s: %v", c.CoreNodeName, err)

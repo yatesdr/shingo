@@ -12,10 +12,11 @@ import (
 // that moves the cart (station_log_verdicts: standing and charged-to rows)
 // among the rows that count (CountsSQL): a row of an era Core closed counts
 // on both sides of the close, as Core counted it, and a first count since a
-// close is flagged, so moves no cart. Computed beside the live count, not in
-// its place. It also counts the parts the flagged rows after the declaration
-// charged the cart on the Edge (Folded.Flagged), for /inventory's doubt line;
-// a catch-up's (RowCatchUp) is not among them: CatchUpBins names its bins.
+// close is flagged, so moves no cart. Fold only reads: a count declared at a row
+// is written as folded (service foldAtLogRowTx), and a seat is corrected to its
+// cart's fold (recountCarts). It also counts the parts the flagged rows after the
+// declaration charged the cart on the Edge (Folded.Flagged), for /inventory's
+// doubt line, but not a catch-up's (RowCatchUp): CatchUpBins names its bins.
 // PIN: TestFold_ACountAtCoreMidStayKeepsTheStrokesAfterIt
 // PIN: TestFold_AClosedErasRowsFoldAsCoreCountedThem
 // PIN: TestFold_StrictAfterAReplacementCapsTheCharge
@@ -94,18 +95,45 @@ func FoldCarts(q querier, carts []int64) (map[int64]Folded, error) {
 	if err != nil {
 		return nil, err
 	}
-	var (
-		ids, eras, anchors, stamps []int64
-		stations                   []string
-	)
 	for _, cart := range carts {
-		if _, seen := out[cart]; seen {
-			continue
-		}
 		var f Folded
 		f.From, f.Declared = latestOf(decls[cart])
 		f.Count = f.From.Count
 		out[cart] = f
+	}
+	return out, addAfter(q, out)
+}
+
+// PartsAfter is what cart holds of the strokes station's log has after its row
+// (era, id), as a clear made at the row leaves it (Fold): one that stands behind
+// a later count leaves 0, unless that count is itself 0. Two statements.
+// PIN: TestDeclaration_AnActsCountStandsAtItsRow (service)
+func PartsAfter(q querier, cart int64, station string, era, id int64) (int, error) {
+	decls, err := declarationsOf(q, []int64{cart})
+	if err != nil {
+		return 0, err
+	}
+	from, _ := latestOf(decls[cart])
+	if from.precedes(station, era, id+1, math.MaxInt64) {
+		// The latest stay there can be: the cart has not moved since the row.
+		from = Declaration{Station: station, Era: era, Anchor: id, Stamp: math.MaxInt64}
+	}
+	if from.Count != 0 {
+		return 0, nil
+	}
+	out := map[int64]Folded{cart: {Declared: true, From: from}}
+	err = addAfter(q, out)
+	return out[cart].Count, err
+}
+
+// addAfter adds to each cart's fold in out the verdicts after the declaration it
+// starts from. One statement.
+func addAfter(q querier, out map[int64]Folded) error {
+	var (
+		ids, eras, anchors, stamps []int64
+		stations                   []string
+	)
+	for cart, f := range out {
 		stamp := f.From.Stamp
 		if !f.Declared {
 			stamp = math.MinInt64
@@ -131,7 +159,7 @@ func FoldCarts(q querier, carts []int64) (map[int64]Folded, error) {
 		ids, stations, eras, anchors, stamps, []string{VerdictStands, VerdictChargedTo}, VerdictFlagged,
 		[]string{KindDraw, KindHoldCarried}, RowCatchUp)
 	if err != nil {
-		return nil, fmt.Errorf("fold %d carts: %w", len(carts), err)
+		return fmt.Errorf("fold %d carts: %w", len(out), err)
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -142,7 +170,7 @@ func FoldCarts(q querier, carts []int64) (map[int64]Folded, error) {
 			body          []byte
 		)
 		if err := rows.Scan(&cart, &kind, &verdict, &parts, &body); err != nil {
-			return nil, fmt.Errorf("fold %d carts: %w", len(carts), err)
+			return fmt.Errorf("fold %d carts: %w", len(out), err)
 		}
 		f := out[cart]
 		if verdict == VerdictFlagged {
@@ -153,7 +181,7 @@ func FoldCarts(q querier, carts []int64) (map[int64]Folded, error) {
 		}
 		out[cart] = f
 	}
-	return out, rows.Err()
+	return rows.Err()
 }
 
 // unplacedParts is the parts a flagged row of kind, its body from the log

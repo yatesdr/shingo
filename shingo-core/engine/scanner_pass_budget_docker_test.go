@@ -328,7 +328,7 @@ func TestBudget_C2cGroupGateEvent(t *testing.T) {
 			o.DeliveryNode = slots[i][1].Name
 			o.Status = protocol.StatusStaged
 		})
-		testutil.MustNoErr(t, db.UpdateOrderStepsJSON(w.ID, string(steps)), "persist a waiter's plan")
+		testutil.MustNoErr(t, testdb.SeedPlan(db, w.ID, string(steps)), "persist a waiter's plan")
 		testutil.MustNoErr(t, db.UpdateOrderVendor(w.ID, fmt.Sprintf("BUDG-V%d", i), "WAITING", "AMR-1"), "vendor")
 		testutil.MustNoErr(t, db.UpdateOrderWaitIndex(w.ID, 0, 1), "stand it at the spot")
 		testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, w.ID, slots[i][1].ID, "groupRoom"), "paper")
@@ -448,7 +448,7 @@ func c2cGateEventFixture(t *testing.T, prefix string, waiters int) c2cGateEvent 
 			o.DeliveryNode = slots[i][1].Name
 			o.Status = protocol.StatusStaged
 		})
-		testutil.MustNoErr(t, db.UpdateOrderStepsJSON(w.ID, string(steps)), "persist a waiter's plan")
+		testutil.MustNoErr(t, testdb.SeedPlan(db, w.ID, string(steps)), "persist a waiter's plan")
 		testutil.MustNoErr(t, db.UpdateOrderVendor(w.ID, fmt.Sprintf("%s-V%d", prefix, i), "WAITING", "AMR-1"), "vendor")
 		testutil.MustNoErr(t, db.UpdateOrderWaitIndex(w.ID, 0, 1), "stand it at the spot")
 		testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, w.ID, slots[i][1].ID, "groupRoom"), "paper")

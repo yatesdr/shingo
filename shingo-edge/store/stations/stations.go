@@ -170,9 +170,9 @@ func SetLoader(db *sql.DB, id int64, loaderKey string) error {
 }
 
 // Delete removes an operator_station and reports whether it moved positions.
-// THE ROW IS TOMBSTONED, NOT DELETED (Edge v64): changeover history names it
-// (changeover_station_tasks). Its code and its Core loader are freed and it is
-// disabled; lists leave it out (List) and its own doors answer it as not found
+// THE ROW IS TOMBSTONED, NOT DELETED (Edge v64, when changeover history named
+// it; since Edge v78 none does). Its code and its Core loader are freed and it
+// is disabled; lists leave it out (List) and its own doors answer it as not found
 // (GetLive).
 // Its positions stay the process's, on no screen: their pointer to it is
 // cleared in the same transaction, as the column's declared SET NULL would

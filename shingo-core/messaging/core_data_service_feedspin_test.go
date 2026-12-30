@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"sort"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,9 +29,18 @@ import (
 
 // feedsPinResponder records replyData AND sendData in one ordered trace. The
 // shared captureResponder drops sendData, and the heartbeat's register request
-// goes out on that seam, so the pins need a recorder that sees both.
+// goes out on that seam, so the pins need a recorder that sees both. Two
+// stations' pushes write at once (one send per station at a time, armPushes);
+// a test reads events with no push running (settleFeedPushes).
 type feedsPinResponder struct {
+	mu     sync.Mutex
 	events []feedsPinEvent
+}
+
+func (r *feedsPinResponder) record(ev feedsPinEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, ev)
 }
 
 type feedsPinEvent struct {
@@ -42,10 +52,10 @@ type feedsPinEvent struct {
 
 func (r *feedsPinResponder) dbg(format string, args ...any) {}
 func (r *feedsPinResponder) replyData(env *protocol.Envelope, subject string, payload any) {
-	r.events = append(r.events, feedsPinEvent{kind: "reply", subject: subject, payload: payload})
+	r.record(feedsPinEvent{kind: "reply", subject: subject, payload: payload})
 }
 func (r *feedsPinResponder) sendData(subject, stationID string, payload any) {
-	r.events = append(r.events, feedsPinEvent{kind: "send", subject: subject, station: stationID, payload: payload})
+	r.record(feedsPinEvent{kind: "send", subject: subject, station: stationID, payload: payload})
 }
 
 // trace renders the recorded calls as "reply <subject>" / "send <subject> -> <station>".
@@ -105,8 +115,8 @@ func hideTable(t *testing.T, db *store.DB, table string) {
 // register request (no request goes out on a row Core could not check).
 //
 // Every heartbeat here has no Feeds field, which is what an older Edge sends.
-// Its ack carries feeds as {} and no claims or bin_watch key; timezone is
-// there only when a plant zone is configured; display_name only when the
+// Its ack carries feeds as {} and no claims or bin_watch key; timezone only
+// when a plant zone is configured; display_name only when the
 // registry write found the station's row (EdgeHeartbeatAck.DisplayName); owned
 // is null, as to every Edge that sends no owned map.
 func TestFeedsPin_HandleEdgeHeartbeat(t *testing.T) {

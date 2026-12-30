@@ -131,9 +131,8 @@ func TestC2bPin_AComplexOrderSentToAGroupParksUnderNGRPResolve(t *testing.T) {
 
 // TestC2bPin_AnInteriorGroupDropWaitsForAFreeChild is the releaser for an
 // interior group drop, with the resolver production has. A swap's interior drop
-// names a group with no free child: intake keeps the group's name and parks it
-// (intake-resolve), each dispatch pass re-resolves every step still naming a
-// group (plan.ReComplexSteps) and parks it under ngrp-resolve holding nothing,
+// names a group with no free child: intake keeps the group's name, and each
+// dispatch pass re-resolves every step still naming a group (plan.ReComplexSteps) and parks it under ngrp-resolve holding nothing,
 // and the pass after a child frees binds the drop and sends the order. The same
 // capacity wait a final group drop has; no create ever carries the group's name.
 //
@@ -217,7 +216,7 @@ func TestC2bPin_ASwapNeverDropsInFrontOfItsOwnPickup(t *testing.T) {
 		o.DeliveryNode = press2.Name
 		o.Status = protocol.StatusStaged
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(swap.ID, string(planJSON)), "persist the plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, swap.ID, string(planJSON)), "persist the plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(swap.ID, "C2BSB2-V1", "WAITING", "AMR-1"), "set the vendor order")
 
 	atStation, err := db.GetOrder(swap.ID)
@@ -437,7 +436,7 @@ func midTripSwapAtMark(t *testing.T, db *store.DB, d *Dispatcher, prefix string,
 		o.DeliveryNode = press2.Name
 		o.Status = protocol.StatusStaged
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(swap.ID, string(planJSON)), "persist the plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, swap.ID, string(planJSON)), "persist the plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(swap.ID, prefix+"-V1", "WAITING", "AMR-1"), "set the vendor order")
 	atStation, err := db.GetOrder(swap.ID)
 	testutil.MustNoErr(t, err, "reload the swap")

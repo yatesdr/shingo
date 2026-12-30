@@ -67,9 +67,24 @@ type Process struct {
 	// switch (engine FlipAutoReorder from the station refuses without it). An
 	// engineer allows it in Processes; off on every process until then.
 	AutoReorderSwitchHMI bool `json:"auto_reorder_switch_hmi"`
+	// AutoReorderLastFlip is the line's newest auto-reorder flip
+	// (auto_reorder_flips), read with the row; nil when the line was never
+	// flipped. It is the line's switch (AutoReorderOff), and turning it on
+	// starts the idle rule's hour (engine/idle_cancel.go).
+	AutoReorderLastFlip *AutoReorderFlip `json:"-"`
 	// DeletedAt is set on a tombstone: a process the delete kept because
 	// history names it. Lists leave it out; a read by id sees it.
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+}
+
+// AutoReorderOff is the flip that switched the line's auto-reorder off, nil
+// when the line is on: a line never flipped is on. Both keepers read it beside
+// their rows (AutoReorderHeld, KeepStagedHeld); it writes nothing into them.
+func (p *Process) AutoReorderOff() *AutoReorderFlip {
+	if f := p.AutoReorderLastFlip; f != nil && !f.TurnedOn {
+		return f
+	}
+	return nil
 }
 
 // Changeover auto-arm modes for Process.ChangeoverAutoArm.
@@ -113,8 +128,8 @@ type Style struct {
 	// (Engine.guardCatidMismatch) and the auto-arm read that set.
 	ExpectedCATID string `json:"expected_catid"`
 	// DeletedAt marks a RETIRED style. Non-nil means the operator removed it;
-	// the row survives so that changeover history, hourly counts and reporting
-	// points keep resolving a name instead of rendering blank, and so the
+	// the row survives so that changeover history, hourly counts and
+	// the log's rows keep resolving a name instead of rendering blank, and so the
 	// removal can be undone. Pickers exclude these (see liveStyles in
 	// store/processes/styles.go); display joins deliberately do not.
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
@@ -197,7 +212,7 @@ type NodeInput struct {
 // keeps the cart as ClosedBinID until it leaves. Engine.binAtNode reads it,
 // not the order pointer. RemainingUOPCached is the durable local count for
 // that bin, not a cache of a Core value: PLC ticks move it
-// (Engine.handleCounterDelta), and each stroke reaches Core as the station
+// (Engine.countDelta), and each stroke reaches Core as the station
 // log's draw row.
 type RuntimeState struct {
 	ID            int64  `json:"id"`
@@ -251,9 +266,10 @@ type RuntimeState struct {
 	// ClosedBinID is the produce cart whose count a RELEASE closed and shipped
 	// (processes.Leave.Close) and that has not left the seat: no stroke is
 	// charged to it, and the seat reads as empty to every reader of
-	// ActiveBinID. Read from the log (stationlog.ClosedCartSQL): the RELEASE's
-	// row closes it; the seat's next bind, leave or seat row ends it, and so
-	// does a count Core made for it (processes.SetRuntimeClaimCountAndEpoch).
+	// ActiveBinID. The seat's closed_cart (stationlog.ClosedCartSQL), written
+	// with the seat's log rows (stationlog.AppendSeat): the RELEASE's row closes
+	// it; the seat's next bind or leave ends it, and so does a count Core made
+	// for it (processes.SetCountFromCore).
 	// Read only in engine carrier_left.go: by the verbs that end it and by the
 	// seat repair's view of the seat (seatSawOf). Not on the wire: the board
 	// shows the seat as the release left it.
@@ -278,26 +294,17 @@ type RuntimeState struct {
 	// lock; a Core lifecycle message does not clear it.
 	// PIN: TestHoldStopped_WhatLiftsTheStop.
 	HoldStopped bool `json:"hold_stopped,omitempty"`
-	// ReorderHold, ReorderHoldAt and ReorderHoldNote are the position's
-	// auto-reorder hold (reorder_hold.go): its kind, when it was set (the
-	// engine's clock; zero when never), and who or what set it, in the words
-	// the board shows. Written by store/processes.HoldReorder, whose WHERE
-	// refuses a kind ranked below the one held, and by a person's line-wide flip
-	// (processes.FlipAutoReorder). Read by AutoReorderHeld for
-	// the demand sweep and the station view. Not on the wire: the view sends the
-	// decided sentence (StationNodeView.AutoReorderNote).
-	ReorderHold     ReorderHold `json:"-"`
-	ReorderHoldAt   time.Time   `json:"-"`
-	ReorderHoldNote string      `json:"-"`
-	// ReorderGoAt is the position's last go (the engine's clock; zero when
-	// never): a REQUEST, or Processes turning the claim's auto-reorder on.
-	// Written by store/processes.GoReorder, the statement that also clears a
-	// pause or an off.
-	ReorderGoAt   time.Time `json:"-"`
-	ActiveOrderID *int64    `json:"active_order_id,omitempty"`
-	StagedOrderID *int64    `json:"staged_order_id,omitempty"`
-	ActivePull    bool      `json:"active_pull"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	// AutoReorder is the position's auto-reorder keeper row (keeper_states,
+	// domain.KeeperState), read with the runtime row in the same statement:
+	// running, or held with who, when and why, and the last restart. Read by
+	// AutoReorderHeld for the demand sweep and the station view, and by the
+	// idle rule (RestartedAt). The zero value is a keeper with no row: running.
+	// Not on the wire: the view sends the decided sentence.
+	AutoReorder   KeeperState `json:"-"`
+	ActiveOrderID *int64      `json:"active_order_id,omitempty"`
+	StagedOrderID *int64      `json:"staged_order_id,omitempty"`
+	ActivePull    bool        `json:"active_pull"`
+	UpdatedAt     time.Time   `json:"updated_at"`
 }
 
 // PartRecorded reports whether the seat records its cart's part: known (a
@@ -321,6 +328,64 @@ func (r *RuntimeState) SeatPart(claimPart string) string {
 		return claimPart
 	}
 	return string(r.LinesidePayloadCode)
+}
+
+// RecordsOtherPart reports whether the seat's bound carrier records a part
+// claim c does not take (NodeClaim.Takes): known, a known-empty carrier
+// included, or assumed at its bind, so a cart bound under the departing part
+// is none of the incoming claim's, before the flip and after it alike. A
+// carrier that records no part is taken as the claim's part. It is the
+// consume seat's other-part rule, which the count rule's consume arm
+// (protocol.Stroke) decides the same of a bound cart: a consume stroke does
+// not draw such a cart, and auto-reorder reads none of the claim's part on
+// hand there (ClaimPartOnHand).
+// PIN: TestPinNoCart_TheOtherPartRuleIsTheStrokes
+func (r *RuntimeState) RecordsOtherPart(c *NodeClaim) bool {
+	return r != nil && r.ActiveBinID != nil && r.PartRecorded() && !c.Takes(string(r.LinesidePayloadCode))
+}
+
+// HoldsAnotherPartsParts reports whether the seat's bound carrier holds parts
+// of a part claim c does not take: the seat records it by name as such a part
+// (RecordsOtherPart) and counts above 0. An empty carrier holds none: one
+// recorded as empty is filled with c's part, and one recorded as another part
+// (EmptyOfAnotherPart) is recorded as c's by the produce stroke that fills it.
+// It is the production position's other-part rule: auto-reorder asks at once
+// for such a position, as for a full one.
+// PIN: TestHoldsAnotherPartsParts, TestLevelSweep_AProductionPositionHoldingAnotherPartsParts
+func (r *RuntimeState) HoldsAnotherPartsParts(c *NodeClaim) bool {
+	return r.RecordsOtherPart(c) && r.LinesidePayloadCode != "" && r.RemainingUOPCached > 0
+}
+
+// EmptyOfAnotherPart reports whether the seat's bound carrier is an empty of a
+// part claim c does not take: recorded by name as such a part
+// (RecordsOtherPart) and counting 0 or below. A produce stroke that puts parts
+// into it records it as c's part (CarrierFromStroke), with the charge, so a
+// carrier of another part holds that part's parts only if it came with them
+// (HoldsAnotherPartsParts, which splits the count with it at 0).
+// PIN: TestHoldsAnotherPartsParts, TestProduceStroke_AnEmptyBinOfAnotherPartTakesTheClaimsPart
+func (r *RuntimeState) EmptyOfAnotherPart(c *NodeClaim) bool {
+	return r.RecordsOtherPart(c) && r.LinesidePayloadCode != "" && r.RemainingUOPCached <= 0
+}
+
+// ClaimPartOnHand is how much of claim c's part the seat holds: the count
+// auto-reorder decides on (its level and count check) and an ask's episode
+// opens at. The seat's count, or 0 where the carrier is another part's: at a
+// consume claim, a seat that records another part (RecordsOtherPart); at a
+// produce claim, a carrier that holds another part's parts
+// (HoldsAnotherPartsParts), as an empty carrier being filled holds the
+// claim's. A nil seat holds none.
+// PIN: TestClaimPartOnHand
+func (r *RuntimeState) ClaimPartOnHand(c *NodeClaim) int {
+	if r == nil {
+		return 0
+	}
+	if c != nil && c.Role == protocol.ClaimRoleConsume && r.RecordsOtherPart(c) {
+		return 0
+	}
+	if c != nil && c.Role == protocol.ClaimRoleProduce && r.HoldsAnotherPartsParts(c) {
+		return 0
+	}
+	return r.RemainingUOPCached
 }
 
 // NodeClaim is a per-Style binding to a process Node — declares the
@@ -497,10 +562,6 @@ type NodeClaim struct {
 	// asks nothing for it. A Core-owned loader window takes it from the loader
 	// (bin_loaders.auto_push) through Loader.SynthClaim.
 	AutoPush bool `json:"auto_push"`
-	// PulledDirectly is set by Loader.SynthClaim at a window of a two-stage
-	// unloader's stage 2 whose finished carts the process pulls straight off
-	// it: the CLEAR there sends the cart nowhere. Never stored on a claim.
-	PulledDirectly bool `json:"-"`
 	// TakesBare is set by Loader.SynthClaim at a window of a two-stage
 	// unloader's stage 2 (Loader.TakesBare): the window acts as an unloader's
 	// whatever the role (ActsAsUnloader), and nothing is asked into it. Never
@@ -753,6 +814,12 @@ func (c *NodeClaim) AllowedPayloads() []string {
 		return []string{c.PayloadCode}
 	}
 	return nil
+}
+
+// Takes reports whether a carrier of part is the claim's part: its primary or
+// an allowed alternate (AllowedPayloads). A nil claim takes none.
+func (c *NodeClaim) Takes(part string) bool {
+	return c != nil && (part == c.PayloadCode || slices.Contains(c.AllowedPayloads(), part))
 }
 
 // IsLoaderNode reports whether this claim describes a forklift-managed

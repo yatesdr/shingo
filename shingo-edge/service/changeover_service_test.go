@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +36,6 @@ func TestChangeover_CreateAtomic(t *testing.T) {
 
 	cid, err := svc.Create(
 		pid, &fromStyle, toStyle, "alice", "swap A",
-		[]int64{sid},
 		[]processes.NodeTaskInput{
 			{ProcessID: pid, CoreNodeName: "N-EXIST", Situation: "refill", State: "waiting"},
 			{ProcessID: pid, CoreNodeName: "N-NEW", Situation: "introduce", State: "waiting"},
@@ -58,12 +58,6 @@ func TestChangeover_CreateAtomic(t *testing.T) {
 	proc, _ := db.GetProcess(pid)
 	if proc.TargetStyleID == nil || *proc.TargetStyleID != toStyle {
 		t.Errorf("target style = %v, want %d", proc.TargetStyleID, toStyle)
-	}
-
-	// Station tasks created.
-	stTasks, _ := db.ListChangeoverStationTasks(cid)
-	if len(stTasks) != 1 || stTasks[0].OperatorStationID != sid || stTasks[0].State != domain.StationTaskWaiting {
-		t.Errorf("station tasks: %+v", stTasks)
 	}
 
 	// Node tasks: one reuses existing, one auto-creates.
@@ -109,11 +103,11 @@ func TestChangeover_ListingExclusionByCompletedState(t *testing.T) {
 	pid, fromStyle := testdb.SeedProcessStyle(t, db, "P", "F")
 	toStyle, _ := db.CreateStyle("T", "", pid)
 
-	cid, err := svc.Create(pid, &fromStyle, toStyle, "x", "", nil, nil, nil, nil)
+	cid, err := svc.Create(pid, &fromStyle, toStyle, "x", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create")
 
 	// Second changeover to test listing and exclusion-by-state.
-	cid2, _ := svc.Create(pid, &fromStyle, toStyle, "y", "", nil, nil, nil, nil)
+	cid2, _ := svc.Create(pid, &fromStyle, toStyle, "y", "", nil, nil, nil)
 	_ = cid2
 
 	list, _ := db.ListProcessChangeovers(pid)
@@ -155,9 +149,9 @@ func TestChangeover_ListingExclusionByCancelledState(t *testing.T) {
 	pid, fromStyle := testdb.SeedProcessStyle(t, db, "PC", "FC")
 	toStyle, _ := db.CreateStyle("TC", "", pid)
 
-	cid, err := svc.Create(pid, &fromStyle, toStyle, "x", "", nil, nil, nil, nil)
+	cid, err := svc.Create(pid, &fromStyle, toStyle, "x", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create")
-	cid2, _ := svc.Create(pid, &fromStyle, toStyle, "y", "", nil, nil, nil, nil)
+	cid2, _ := svc.Create(pid, &fromStyle, toStyle, "y", "", nil, nil, nil)
 	_ = cid2
 
 	// Mark first as cancelled — GetActive returns the remaining one only.
@@ -183,7 +177,7 @@ func TestChangeover_ListingExclusionByCancelledState(t *testing.T) {
 	}
 }
 
-func TestChangeover_NodeAndStationTaskMutations(t *testing.T) {
+func TestChangeover_NodeTaskMutations(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	svc := NewChangeoverService(db)
@@ -200,20 +194,10 @@ func TestChangeover_NodeAndStationTaskMutations(t *testing.T) {
 	existingNodes, _ := db.ListProcessNodesByProcess(pid)
 
 	cid, err := svc.Create(pid, &fromStyle, toStyle, "x", "",
-		[]int64{sid},
-		[]processes.NodeTaskInput{{ProcessID: pid, CoreNodeName: "N", Situation: "refill", State: "waiting"}},
+		[]processes.NodeTaskInput{{ProcessID: pid, CoreNodeName: "N", Situation: "refill", State: string(domain.NodeTaskSwapRequired)}},
 		nil,
 		existingNodes)
 	testutil.MustNoErr(t, err, "create")
-
-	// Station task lookup + update.
-	st, err := db.GetChangeoverStationTaskByStation(cid, sid)
-	testutil.MustNoErr(t, err, "get station task")
-	testutil.MustNoErr(t, db.UpdateChangeoverStationTaskState(st.ID, domain.StationTaskInProgress), "update station task")
-	st2, _ := db.GetChangeoverStationTaskByStation(cid, sid)
-	if st2.State != domain.StationTaskInProgress {
-		t.Errorf("station task state = %q", st2.State)
-	}
 
 	// Node task lookup + update + link orders.
 	nt, err := db.GetChangeoverNodeTaskByNode(cid, nid)
@@ -260,10 +244,10 @@ func TestChangeover_NodeAndStationTaskMutations(t *testing.T) {
 
 // TestChangeover_CreateMintsOnASwitchedOffLine: Create given a node task at a
 // node the process has no row for, on a line a person switched auto-reorder
-// off for. The row it mints takes the line's switch, as every new runtime
-// row does (processes.EnsureRuntimeRow), and is written as the seat door
-// writes a mint's row (processes.InsertSeat): a position on no screen, its
-// code the node's name.
+// off for. The row it mints is held by the line's switch, the line's setting,
+// with nothing copied onto it, and is written as the seat door writes a mint's
+// row (processes.InsertSeat): a position on no screen, its code the node's
+// name.
 //
 // Scar: Create's own insert started the minted row's runtime with no hold, so
 // a switched-off line's new position asked for material.
@@ -274,10 +258,9 @@ func TestChangeover_CreateMintsOnASwitchedOffLine(t *testing.T) {
 	pid, fromStyle := testdb.SeedProcessStyle(t, db, "SYN-P", "SYN-FROM")
 	toStyle, err := db.CreateStyle("SYN-TO", "", pid)
 	testutil.MustNoErr(t, err, "to style")
-	_, err = processes.FlipAutoReorder(db.DB, pid, false, "SYN-LEAD", "test", time.Now())
-	testutil.MustNoErr(t, err, "the line switched off")
+	testutil.MustNoErr(t, processes.FlipAutoReorder(db.DB, pid, false, "SYN-LEAD", "test", time.Now()), "the line switched off")
 
-	_, err = svc.Create(pid, &fromStyle, toStyle, "x", "", nil,
+	_, err = svc.Create(pid, &fromStyle, toStyle, "x", "",
 		[]processes.NodeTaskInput{{ProcessID: pid, CoreNodeName: "SYN-MINTED", Situation: "add", State: "waiting"}},
 		nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
@@ -289,8 +272,12 @@ func TestChangeover_CreateMintsOnASwitchedOffLine(t *testing.T) {
 	}
 	rt, err := db.GetProcessNodeRuntime(n.ID)
 	testutil.MustNoErr(t, err, "the minted row's runtime")
-	if rt.ReorderHold != domain.ReorderHoldPersonOff || rt.ReorderHoldNote != "SYN-LEAD" {
-		t.Errorf("the minted row on a switched-off line holds %q by %q, want the line's off by SYN-LEAD",
-			rt.ReorderHold, rt.ReorderHoldNote)
+	p, err := db.GetProcess(pid)
+	testutil.MustNoErr(t, err, "the process")
+	armed := &domain.NodeClaim{Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSingleRobot, AutoReorder: true}
+	if held := domain.AutoReorderHeld(armed, p.AutoReorderOff(), rt, time.Now()); held.Hold != domain.HoldLineOff ||
+		!strings.Contains(held.Sentence, "SYN-LEAD") || rt.AutoReorder.Held != domain.HoldNone {
+		t.Errorf("the minted row on a switched-off line is held %q (%q), its row %q; want the line's switch by "+
+			"SYN-LEAD and nothing on the row", held.Hold, held.Sentence, rt.AutoReorder.Held)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"shingo/protocol"
 	"shingoedge/config"
 	"shingoedge/domain"
+	ordermgr "shingoedge/orders"
 	"shingoedge/service"
 	"shingoedge/store/processes"
 )
@@ -80,38 +81,42 @@ func (op *simOperator) unloaderTapAt(node *processes.Node) string {
 
 // tapUnloader reads the window as the board shows it and taps.
 //
-// A cart whose empty-out is already filed is not touched: it is on its way, and
-// PUSH EMPTY would refuse it.
+// An empty whose trip out Core has made, or that owes none, is not touched.
 func (op *simOperator) tapUnloader(nodeID int64, coreNode, mode string) error {
 	held := op.e.LocalNodeBins()
 	row, ok := held.Rows[coreNode]
 	if !held.Held || !ok || !row.Occupied {
 		return fmt.Errorf("no bin at node %s", coreNode)
 	}
-	if !row.Stocked && op.emptyOutFiled(row.BinID) {
+	if !row.Stocked && !op.owesTrip(row) {
 		return nil
 	}
 	tap := chooseUnloaderTap(mode, row.Stocked, litChoice(service.AssignmentAt(held.Groups, coreNode)))
+	seen := ordermgr.SeenBin{ID: row.BinID, Epoch: row.Epoch}
 	if tap.pushEmpty {
-		return op.e.PushEmptyOut(nodeID)
+		return op.e.PushBin(nodeID, seen)
 	}
-	return op.e.ClearBin(nodeID, tap.binType, false, tap.layers)
+	return op.e.ClearBin(nodeID, seen, tap.binType, false, tap.layers)
 }
 
-// emptyOutFiled reports whether a move is already carrying this cart. A read that
-// could not say counts as filed, the direction emptyOutInFlight's callers take: a
-// duplicate sends two robots for one bin.
-func (op *simOperator) emptyOutFiled(binID int64) bool {
-	_, inFlight, err := op.e.emptyOutInFlight(binID)
-	return err != nil || inFlight
+// owesTrip is the tile's word that the cart owes a trip out and has none
+// (domain Loader.TripOwed), over the orders this station holds. A read that
+// could not say owes none: the next sweep looks again.
+func (op *simOperator) owesTrip(row protocol.NodeBinsRow) bool {
+	l, err := op.e.loaders().LoaderForNode(domain.NodeID(row.Node))
+	if err != nil || l == nil {
+		return false
+	}
+	live, err := op.e.db.ListActiveOrders()
+	return err == nil && l.TripOwed(domain.NodeID(row.Node), row, live)
 }
 
 // operatorTapsAt is the sweep's decision at a window with a tap setting: a person
 // works every cart standing there, empty or full, except a bare cart (its panel
-// is the stage 2's, not this one) and one whose empty-out is already filed.
+// is the stage 2's, not this one) and an empty that has its trip out.
 func (op *simOperator) operatorTapsAt(row protocol.NodeBinsRow) bool {
 	if row.BinID == 0 || row.Bare {
 		return false
 	}
-	return row.Stocked || !op.emptyOutFiled(row.BinID)
+	return row.Stocked || op.owesTrip(row)
 }

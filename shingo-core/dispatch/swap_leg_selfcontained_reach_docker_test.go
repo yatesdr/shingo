@@ -35,8 +35,8 @@ func selfContainedSteps(source, line, outDest string) []resolvedStep {
 // TestReserve_SelfContainedLegWithALineBinAlreadyParks pins the reachability of
 // reserveComplexPlan's moot arm (allocator.go), which fires on
 // `len(assigned) == 0 && !anyMissWithBins`. A self-contained leg's line pickup
-// is one of its needs (it precedes the line dropoff in every Edge builder, so
-// complexPickups never marks it potentialRelay), so with a bin on the line the
+// is one of its needs (it is for the line's old bin, never one the leg set down
+// there), so with a bin on the line the
 // leg reserves it and falls to reserveHolding on the missing source. The arm
 // is reachable for this shape only when the line and every other source are
 // empty, where the skip is right.

@@ -1,0 +1,8 @@
+{{/* What the containment page says of a press on it: that it waits for Core
+     (data-waits: the page reloads on an order's change while one does), or, in
+     amber, Core's refusal. containment-moves is one line for each bin. */}}
+{{define "containment-press"}}{{with .}}<span class="{{if .Refused}}chip-warn{{else}}text-muted-sm{{end}}"{{if not .Refused}} data-waits{{end}}>{{.Text}}</span>{{end}}{{end}}
+{{/* POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination. */ -}}
+{{define "containment-moves"}}{{range .}}
+<div class="text-muted-sm"><span class="mono">{{if .Label}}{{.Label}}{{else}}#{{.BinID}}{{end}}</span> at <span class="mono">{{.Node}}</span>: {{template "containment-press" .Press}}</div>
+{{end}}{{end}}

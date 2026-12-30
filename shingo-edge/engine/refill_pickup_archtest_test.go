@@ -85,14 +85,13 @@ func TestArch_SwapTypeComparisonsStayPut(t *testing.T) {
 		"domain/recipe_groups.go":            1,
 		"domain/recipe_spots.go":             2,
 		"domain/recipe_spots_grouped.go":     1,
-		"engine/changeover.go":               4,
+		"engine/changeover.go":               2,
 		"engine/changeover_planner.go":       2,
 		"engine/flow_steady.go":              1,
 		"engine/material_orders.go":          6,
 		"engine/operator_changeover_plan.go": 1,
 		"engine/sequential_backfill.go":      1,
 		"engine/swap_dispatch.go":            4,
-		"store/processes/claims.go":          2,
 		"store/station_views.go":             1,
 	}
 	cmp := regexp.MustCompile(`(==|!=) *(protocol\.|domain\.|flowspec\.)?SwapMode[A-Z]|case [^:]*SwapMode[A-Z]|` +

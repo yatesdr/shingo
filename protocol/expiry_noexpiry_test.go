@@ -214,9 +214,12 @@ var noExpiryWant = struct{ subjects, types []string }{
 	},
 	types: []string{
 		"order.cancel",
+		"order.complex_request",
 		"order.ingest",
 		"order.receipt",
 		"order.release",
+		"order.request",
+		"order.staged",
 	},
 }
 
@@ -265,7 +268,7 @@ func TestNoExpiry_ExactMembership(t *testing.T) {
 
 // TestMustArrive_EveryRowIsAMessageAndSaysWhy holds the must-arrive table's
 // rows to what the two derived lists rely on: each names a real subject or
-// type, once; it takes at least one of the two mechanisms; it says what a
+// type, or the outbox key of a press, once; it takes at least one of the two mechanisms; it says what a
 // lost copy costs and what makes a late one safe; and a data subject's sender
 // is the side its direction says (a subject Core handles is the Edge's, one the
 // Edge handles is Core's), which is what makes its outbox key the spelling that

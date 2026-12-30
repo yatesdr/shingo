@@ -184,7 +184,7 @@
         </td>
         <td>{{.BinTypeCode}}</td>
         <td data-sort-value="{{if .InTransit}}{{.TransitSource}} → {{.TransitDest}}{{else}}{{.NodeName}}{{end}}">
-          {{if .Stranded}}{{if .TransitOrderID}}<span title="The order this route came from is over; the bin is not moving">last order #{{.TransitOrderID}} ({{.TransitOrderStatus}}): {{.TransitSource}} &rarr; {{.TransitDest}}</span>{{else}}lost in transit{{end}}
+          {{if .Stranded}}{{if .TransitOrderID}}<span title="The last order that carried it; the bin is not moving">last order #{{.TransitOrderID}} ({{.TransitOrderStatus}}): {{.TransitSource}} &rarr; {{.TransitDest}}</span>{{else}}lost in transit{{end}}
           {{else if .InTransit}}<span title="In transit">{{if .TransitSource}}{{.TransitSource}} &rarr; {{.TransitDest}}{{else}}in transit{{end}}</span>
           {{else if .NodeName}}{{.NodeName}}{{else}}<span class="text-muted">-</span>{{end}}
           {{/* Where it actually is. A bin on a robot names the robot; a stranded
@@ -216,11 +216,14 @@
         <td class="bin-flags">
           {{/* Labelled chips, not glyphs: a flag whose meaning lived only in a
                hover title was unreadable on a touch screen and at a glance.
-               Twin: bins.js flagsHTML (the row refresh after an action). */}}
+               The anomaly stamp puts the count in doubt on a bin on the floor
+               alone: on one lost or on a robot it says the bin went missing,
+               which the location cell says. Twin: bins-row.js flagsHTML (the row
+               refresh). */}}
           {{if .Locked}}<span class="chip chip-muted" title="Locked by {{.LockedBy}}">locked</span>{{end}}
           {{if .ClaimedBy}}<span class="chip chip-muted" title="Claimed by order #{{deref .ClaimedBy}}">order #{{deref .ClaimedBy}}</span>{{end}}
           {{if not .ManifestConfirmed}}{{if .PayloadCode}}<span class="chip chip-warn" title="Manifest unconfirmed">unconfirmed</span>{{end}}{{end}}
-          {{if .AnomalyAt}}<span class="chip chip-err" title="Counts refused — payload mismatch (anomaly); reconcile this bin">counts refused</span>{{end}}
+          {{if and .AnomalyAt (not .InTransit)}}<span class="chip chip-err" title="Its count may be wrong: a line made another part into it while it still held parts, or its station counted parts that Core could not add. A count clears this.">needs a count</span>{{end}}
           {{if index $.BinHasNotes .ID}}<span class="chip chip-muted" title="Has notes">notes</span>{{end}}
           {{/* THE ONLY SURFACE THAT CAN SHOW THIS BUTTON. RecoverCarriedBin
                accepts exactly the bins on a carrier node, and the diagnostics

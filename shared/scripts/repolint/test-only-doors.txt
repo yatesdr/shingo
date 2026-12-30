@@ -19,6 +19,7 @@ door shingo-core/store/orders UpdateStatusFrom the store package's own tests rea
 door shingo-core/store DB.CheckOneLaneOneType the one-lane-one-type rule (a group whose only storage is one lane holds one bin type) on the stored state; neither group door calls it (the settings door asks CheckOneLaneOneTypeWith, the layout write OneLaneOneTypeTx), and the store's tests pin the rule's words through it (TestOneLaneOneType_TheRuleAndItsWords); the line goes when they ask OneLaneOneTypeTx instead
 door shingo-core/store DB.ConfirmSlotReservation docker tests confirm a slot an order already claims, directly and through dispatch's confirmDropoffSlot helper, which moved to a test file when it was found to have no product caller; a product order confirms its slot in its hand (acquireHand), at the gate release (ConfirmReleaseDrop) or at a release's re-point by contents (repointAtRelease, through ConfirmSlotClaim)
 door shingo-core/store DB.DueLogCorrections the due read alone; the sender (messaging.LogCorrectionSender) takes it inside its send, through DB.SendLogCorrections (stationlog.SendCorrections); its docker tests pin what a send gets: a disagreement due once, never a listed row, none at or above an era close
+door shingo-edge/store DB.CaptureLinesideBucket tests put parts at a position's lineside with it, with no RELEASE; the RELEASE's own captures go through DB.CaptureLinesideBuckets, which names the bin they came off
 door shingo-core/store DB.MarkLogCorrectionsSent the mark alone; the sender writes it inside its send, through DB.SendLogCorrections (stationlog.SendCorrections); its docker tests pin that a row marked is not due again, however its later draws move it, and that one moved between the read and the mark stays due
 
 # Test-only when the rule came in (2026-11-25), nothing more established.
@@ -65,7 +66,6 @@ door shingo-edge/store DB.CreateOrder UNAUDITED: 247 test reference(s), no produ
 door shingo-edge/store DB.DeleteStyleNodeClaim UNAUDITED: 13 test reference(s), no product caller, at the rule's start
 door shingo-edge/store DB.GetClaimBelowReorderSince UNAUDITED: 9 test reference(s), no product caller, at the rule's start
 door shingo-edge/store DB.GetSupplyRefusal UNAUDITED: 20 test reference(s), no product caller, at the rule's start
-door shingo-edge/store DB.ListUnsentOutboxByType UNAUDITED: 13 test reference(s), no product caller, at the rule's start
 door shingo-edge/store DB.SetProcessNodeActiveBinID UNAUDITED: 72 test reference(s), no product caller, at the rule's start
 door shingo-edge/store DB.SetProcessNodeRuntime UNAUDITED: 136 test reference(s), no product caller, at the rule's start
 door shingo-edge/store DB.SetProcessNodeRuntimeWithBin UNAUDITED: 97 test reference(s), no product caller, at the rule's start

@@ -193,9 +193,9 @@ func TestKanbanCounts_TheBatchedReadsAgreeWithTheSingleReads(t *testing.T) {
 	exec(`UPDATE orders SET status = $1, queue_cause = 'stale', created_at = $2 WHERE id = $3`,
 		string(protocol.StatusCancelled), long.Add(-time.Hour), gone.ID)
 
-	counts, err := db.ReadKanbanCounts(nil)
+	counts, err := db.ReadKanbanCounts(t.Context(), nil)
 	testutil.MustNoErr(t, err, "the batched counts")
-	scoped, err := db.ReadKanbanCounts([]int64{k2.ID})
+	scoped, err := db.ReadKanbanCounts(t.Context(), []int64{k2.ID})
 	testutil.MustNoErr(t, err, "the batched counts of one kanban")
 	open, err := db.ListOpenKeeperEpisodes()
 	testutil.MustNoErr(t, err, "the episodes")

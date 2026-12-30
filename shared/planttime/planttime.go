@@ -51,6 +51,17 @@ func Clock(t time.Time, loc *time.Location) string {
 	return t.In(loc).Format("15:04")
 }
 
+// InSentence writes a fixed instant inside a sentence for a person: its date and
+// clock in the plant's zone, with the zone, so a Core with no zone set says UTC
+// rather than passing for local time.
+// PIN: TestInSentence
+func InSentence(t time.Time, loc *time.Location) string {
+	if loc == nil {
+		loc = time.UTC
+	}
+	return t.In(loc).Format("Jan 2 at 15:04 MST")
+}
+
 // ClockSeconds is Clock with seconds, for log views where the ordering of
 // near-simultaneous lines is the point.
 func ClockSeconds(t time.Time, loc *time.Location) string {

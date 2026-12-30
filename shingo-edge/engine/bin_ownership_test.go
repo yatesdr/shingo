@@ -47,13 +47,10 @@ func TestBinOwnership_BinAtNodeReadsRuntimeActiveBinID(t *testing.T) {
 	sink := &fakeDeltaSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
-	eng.Events.Emit(Event{
-		Type: EventCounterDelta,
-		Payload: CounterDeltaEvent{
-			ProcessID: processID,
-			StyleID:   styleID,
-			Delta:     5,
-		},
+	countStrokes(eng, CounterDeltaEvent{
+		ProcessID: processID,
+		StyleID:   styleID,
+		Delta:     5,
 	})
 
 	if len(sink.binCalls) != 1 {
@@ -151,12 +148,12 @@ func TestBinOwnership_DeliveryThenTickThenPickup(t *testing.T) {
 		t.Fatalf("after delivery: ActiveBinID = %v, want %d", rt.ActiveBinID, binID)
 	}
 
-	// Phase 2: PLC tick emits a bin delta against the delivered bin.
-	// resolveStyleID via active claim → fire EventCounterDelta.
+	// Phase 2: a PLC tick writes a bin delta against the delivered bin, under
+	// the active claim's style.
 	claim, _ := db.GetStyleNodeClaim(*rt.ActiveClaimID)
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: claim.StyleID, Delta: 3,
-	}})
+	})
 
 	if len(sink.binCalls) != 1 {
 		t.Fatalf("post-delivery bin calls = %d, want 1: %+v", len(sink.binCalls), sink.binCalls)
@@ -177,9 +174,9 @@ func TestBinOwnership_DeliveryThenTickThenPickup(t *testing.T) {
 	// Phase 4: post-pickup tick — must NOT emit a bin delta. The slot
 	// is empty; attributing to the prior bin would be a false count.
 	preCount := len(sink.binCalls)
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: claim.StyleID, Delta: 7,
-	}})
+	})
 	if len(sink.binCalls) != preCount {
 		t.Errorf("post-pickup bin calls = %d, want %d (no bin → no delta): new=%+v",
 			len(sink.binCalls), preCount, sink.binCalls[preCount:])

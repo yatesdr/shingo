@@ -110,7 +110,7 @@ func TestScenario_V2_SameBinTypePressIndex_EndToEnd(t *testing.T) {
 	}
 
 	// ── Start ──
-	changeover, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "test", "V2 scenario")
+	changeover, err := startedThroughCore(answeringCore(t, edge), edge, processID, toStyleID, "V2 scenario")
 	testutil.MustNoErr(t, err, "start press-index changeover")
 
 	// (1) indexed_over rows exist, position owned by the press's task.

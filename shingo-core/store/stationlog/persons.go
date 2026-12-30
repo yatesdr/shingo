@@ -8,11 +8,12 @@ import (
 	"shingo/protocol"
 )
 
-// persons.go: a person's count a station's log carries. A count typed at the
-// Edge is a row of its log before Core hears of it any other way; on a page
-// the apply stores, it is declared for its cart at its row (declarePersons),
-// as a count door at Core declares a count that names its row, whatever
-// becomes of the move it rode on.
+// persons.go: a person's count a station's log carries. A count typed with the
+// Material page's RELEASE is a row of the log before Core hears of it any other
+// way; on a page the apply stores, it is declared for its cart at its row
+// (declarePersons), as a count door at Core declares a count that names its row,
+// whatever becomes of the move it rode on. Any other count typed at the Edge is
+// an ask, and its row is written from Core's answer (coresWord).
 
 // KindCount is the Edge's count row (shingo-edge stationlog.KindCount): a
 // count a person or Core gave a seat's cart.
@@ -23,10 +24,9 @@ const KindCount = "count"
 const KindRelease = "release"
 
 // coresWord are the reasons an Edge's count row names for a number Core made,
-// which Core declared before the Edge wrote it: the count door's reply
-// (processes.SetRuntimeClaimCountAndEpoch, "core_count"), a fenced count an
-// Edge wrote before the count fence went ("fenced") and Core's adjustment
-// (processes.SetCountFromCore, "core"). Declared again at the Edge's later
+// which Core declared before the Edge wrote it (processes.SetCountFromCore): the
+// count door's reply ("core_count") and Core's adjustment ("core"), and a fenced
+// count an Edge wrote before the count fence went ("fenced"). Declared again at the Edge's later
 // row, the strokes between the two rows would be taken back.
 var coresWord = []string{"core", "core_count", "fenced"}
 
@@ -61,18 +61,19 @@ type personsBody struct {
 // count of 0 or more, and a person (By not a lifecycle actor), for a number
 // the Edge did not take from Core (coresWord). The Edge's one writer of such
 // a row is the Material page's RELEASE (engine personsMaterialCount, reason
-// "material_page"); its seat's own count there names no one.
+// "material_page"); its seat's own count there names no one. err: a count row
+// whose body does not read.
 // PIN: TestPersonsCount_IsACountRowByAPersonNamingACartAndACount
-func personsCount(station string, era int64, r Row) (PersonsCount, bool) {
+func personsCount(station string, era int64, r Row) (c PersonsCount, ok bool, err error) {
 	if r.Kind != KindCount {
-		return PersonsCount{}, false
+		return PersonsCount{}, false, nil
 	}
 	var b personsBody
-	if json.Unmarshal(r.Body, &b) != nil || b.Cart <= 0 || b.Count == nil || *b.Count < 0 ||
+	if err := json.Unmarshal(r.Body, &b); err != nil || b.Cart <= 0 || b.Count == nil || *b.Count < 0 ||
 		protocol.IsLifecycleActor(b.By) || slices.Contains(coresWord, b.Reason) {
-		return PersonsCount{}, false
+		return PersonsCount{}, false, err
 	}
-	return PersonsCount{Station: station, Era: era, ID: r.ID, Cart: b.Cart, Count: *b.Count, By: b.By}, true
+	return PersonsCount{Station: station, Era: era, ID: r.ID, Cart: b.Cart, Count: *b.Count, By: b.By}, true, nil
 }
 
 // declarePersons declares, in log order, each person's count among a counted
@@ -84,14 +85,19 @@ func personsCount(station string, era int64, r Row) (PersonsCount, bool) {
 // declare's; none for a nil declare.
 // PIN: TestPersonsCount_ARowOfTheLogIsDeclaredAtItsRowOnce
 // PIN: TestPersonsCount_AClaimAndThePageDeclareTheCountOnce
-func declarePersons(tx *sql.Tx, station string, era int64, rows []Row, declare PersonsCountDeclarer) ([]Counted, error) {
+func declarePersons(tx *sql.Tx, station string, era int64, rows []Row, declare PersonsCountDeclarer,
+	s *rowSteps) ([]Counted, error) {
 	if declare == nil {
 		return nil, nil
 	}
 	var counts []PersonsCount
 	var carts []int64
 	for _, r := range rows {
-		if c, ok := personsCount(station, era, r); ok {
+		c, ok, err := personsCount(station, era, r)
+		if err != nil {
+			s.unread(era, r, err)
+		}
+		if ok {
 			counts, carts = append(counts, c), append(carts, c.Cart)
 		}
 	}
@@ -115,11 +121,18 @@ func declarePersons(tx *sql.Tx, station string, era int64, rows []Row, declare P
 			continue
 		}
 		c.Payload, c.Before = h.Payload, int(h.Count)
-		n, declared, err := declare(tx, c)
+		var (
+			n        int
+			declared bool
+		)
+		done, err := s.run(verdictKey{era, c.ID}, KindCount, atCount, func() (err error) {
+			n, declared, err = declare(tx, c)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
-		if !declared {
+		if !done || !declared {
 			continue
 		}
 		h.Count = int64(n)

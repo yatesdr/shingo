@@ -484,6 +484,8 @@ func TestEdgesRefusalShots(t *testing.T) {
 			rec := httptest.NewRecorder()
 			h.render(rec, r, "edges.html", map[string]any{"Page": "edges", "CoreSchemaVersion": 202, "Edges": edges,
 				"FeedFlags": flags, "Clocks": map[string]*edgeClock{}, "Versions": versions, "Logs": logs,
+				"NotHearingCore": map[string]*time.Time{}, "SetAside": map[string]stationlog.SetAsideRows{},
+				"Closes": map[string][]stationlog.EraClose{}, "SilentPresses": map[string]int{},
 				"EdgeFloor": protocol.FloorEdge, "FlushWindow": protocol.InventoryDeltaFlushWindow.String()})
 			for k, v := range rec.Header() {
 				w.Header()[k] = v

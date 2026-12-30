@@ -1,13 +1,17 @@
 package fulfillment
 
 import (
+	"time"
+
 	"shingo/protocol"
 	"shingocore/dispatch/plan"
 	"shingocore/domain"
 	"shingocore/store"
+	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
+	"shingocore/store/stationlog"
 )
 
 // Store is the DB surface the scanner depends on, declared consumer-side:
@@ -16,8 +20,7 @@ import (
 // scanner hands s.db whole to dispatch.CheckDropoffCapacity, which declares
 // each read's reason; of those the scanner calls only GetNodeByDotName itself.
 // The rest are what the scanner calls, or hands on to dispatch.WriteQueueDetail
-// (SetOrderQueueDetail), but for ReleaseReservation, which no scanner path
-// calls.
+// (SetOrderQueueDetail).
 type Store interface {
 	plan.CapacityDB
 
@@ -27,6 +30,12 @@ type Store interface {
 	GetOrder(id int64) (*orders.Order, error)
 	// GetOrderByUUID finds a pair leg's partner (orders.sibling_order_uuid).
 	GetOrderByUUID(uuid string) (*orders.Order, error)
+	// GetBin reads an order's own cart, for the lock that keeps it where it
+	// stands (waitsForItsLock).
+	GetBin(id int64) (*bins.Bin, error)
+	// HoldsTrip is the press in a station's log that a cart's trip out of a
+	// loader's window waits for (waitsForItsPress).
+	HoldsTrip(bin int64, up time.Duration) (*stationlog.TripHold, error)
 	// PlannedPickStands is how acquiring reads a birth pick (orders.plan): the
 	// planned bin's node while the pick stands for this asker, nil when it is
 	// stale and the scanner picks again.
@@ -44,7 +53,8 @@ type Store interface {
 	// Mutations performed on the order during fulfillment.
 	//
 	// ReleaseReservation releases the order's soft pending bin reservation only;
-	// no claimed_by is touched, none having been written.
+	// no claimed_by is touched, none having been written. The held-bin arm lets
+	// go with it of a bin no robot can lift.
 	ReleaseReservation(orderID, binID int64) error
 	// ForgetHeldCart forgets a plain order's stale held cart (its row) so the
 	// order re-finds.
@@ -53,7 +63,6 @@ type Store interface {
 	// it is retrying against still exists. Release DELETES the row, so any row
 	// returned here is a live hold.
 	ListReservationsByOrder(orderID int64) ([]reservations.Reservation, error)
-	UpdateOrderSourceNode(id int64, sourceNode string) error
 	// SetOrderQueueDetail records why an order is sitting queued — the generated
 	// sentence, its structured queue code, and the engineer-only cause — together.
 	// The code is typed so a caller cannot pass free text; the sentence comes from

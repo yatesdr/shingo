@@ -1362,14 +1362,9 @@ func (d *Dispatcher) rebindWaitLane(order *orders.Order, laneID, groupID int64) 
 			if groupID != 0 {
 				steps[i].WaitGroup = groupID
 			}
-			patched, mErr := json.Marshal(steps)
-			if mErr != nil {
-				return fmt.Errorf("rebind wait lane: marshal steps for order %d: %w", order.ID, mErr)
+			if err := storePlan(d.db, order, steps, planWrite{}); err != nil {
+				return fmt.Errorf("rebind wait lane: %w", err)
 			}
-			if uErr := d.db.UpdateOrderStepsJSON(order.ID, string(patched)); uErr != nil {
-				return fmt.Errorf("rebind wait lane: persist steps for order %d: %w", order.ID, uErr)
-			}
-			order.StepsJSON = string(patched)
 			return nil
 		}
 		seen++

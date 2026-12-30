@@ -131,6 +131,7 @@ export async function confirmDeleteForm(el, evt) {
 // surfaces as a red toast on the screen the operator is looking at, instead
 // of navigating the browser to a raw JSON error body. Success reloads the
 // page, which re-renders the payload's new containment state.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 export async function containmentForm(el, evt) {
   if (!el || !evt) return;
   evt.preventDefault();

@@ -27,7 +27,7 @@ func (f pinFamily) found() int { return f.slot + f.line + f.window + f.flight + 
 // pinFound reads the family's found, by place, off the kanban's one loop read.
 func pinFound(t *testing.T, db *store.DB, kanban int64, types ...string) pinFamily {
 	t.Helper()
-	counts, err := db.ReadKanbanCounts([]int64{kanban})
+	counts, err := db.ReadKanbanCounts(t.Context(), []int64{kanban})
 	testutil.MustNoErr(t, err, "the counts")
 	bt, err := db.GetBinTypeByCode(types[0])
 	testutil.MustNoErr(t, err, "the type")
@@ -337,7 +337,7 @@ func TestKanbanPin_ASwapsOldCartIsGoingToAWindow(t *testing.T) {
 	testdb.SeedCartRow(t, r.db, swap.ID, fresh, 2, 3)
 	_, err := r.db.Exec(`UPDATE bins SET node_id = $1, claimed_by = $2 WHERE id = $3`, r.transit.ID, swap.ID, fresh)
 	testutil.MustNoErr(t, err, "the fresh cart's lift")
-	carts, err := r.db.ListKanbanLoop([]int64{r.k})
+	carts, err := r.db.ListKanbanLoop(t.Context(), []int64{r.k})
 	testutil.MustNoErr(t, err, "the loop")
 	into := map[int64]string{}
 	for _, c := range carts {

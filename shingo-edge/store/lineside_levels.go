@@ -90,7 +90,7 @@ func (db *DB) ListLinesideLevels() ([]LinesideLevel, error) {
 		  ON sq.scope_kind = ? AND sq.scope_key = CAST(r.active_bin_id AS TEXT)
 		 AND sq.epoch = r.active_bin_epoch
 		LEFT JOIN (
-			SELECT era, id FROM station_log WHERE era > 0 ORDER BY era DESC, id DESC LIMIT 1
+			SELECT era, id FROM station_log ORDER BY era DESC, id DESC LIMIT 1
 		) hd ON 1 = 1
 		WHERE c.role = 'consume'
 		  AND pn.deleted_at IS NULL

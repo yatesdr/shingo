@@ -1,0 +1,51 @@
+[
+  {
+    "name": "a part with no rows rides anything",
+    "why": "payload_bin_types is filled sparsely: a part nobody described is refused nowhere, by Core's pickup or the Edge's plan.",
+    "carriers": null,
+    "carrier": "TOTE-1",
+    "rides": true
+  },
+  {
+    "name": "a part listed as carryable by nothing rides nothing",
+    "why": "An empty list is a statement, not an absence: it refuses every type. Core's store never builds one from rows; the Edge's catalog cannot say it, a part with no rows being absent from it.",
+    "carriers": [],
+    "carrier": "TOTE-1",
+    "rides": false
+  },
+  {
+    "name": "its one carrier",
+    "why": "The ordinary part: one carrier listed, a bin of that type.",
+    "carriers": ["TOTE-1"],
+    "carrier": "TOTE-1",
+    "rides": true
+  },
+  {
+    "name": "not its one carrier",
+    "why": "A bin of a type the part does not list is refused: Core's pickup will not lift it for the part.",
+    "carriers": ["TOTE-1"],
+    "carrier": "KD-1",
+    "rides": false
+  },
+  {
+    "name": "the first of two carriers",
+    "why": "A part may list several carriers (payload_bin_types is many to many); its lowest code is one of them.",
+    "carriers": ["KD-1", "TOTE-1"],
+    "carrier": "KD-1",
+    "rides": true
+  },
+  {
+    "name": "the second of two carriers",
+    "why": "The case a part's first carrier code answered wrong: the second listed carrier rides as well as the first.",
+    "carriers": ["KD-1", "TOTE-1"],
+    "carrier": "TOTE-1",
+    "rides": true
+  },
+  {
+    "name": "neither of two carriers",
+    "why": "Listing several carriers does not open the list to a third.",
+    "carriers": ["KD-1", "TOTE-1"],
+    "carrier": "RACK-1",
+    "rides": false
+  }
+]

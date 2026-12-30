@@ -45,6 +45,21 @@ func lifecycleErr(code, detail string, err error) *lifecycleError {
 	return &lifecycleError{Code: code, Detail: detail, Err: err}
 }
 
+// failedIn is the read or write of Core's that failed in err, what an order's
+// refusal wraps, and nil where err is what Core found: nothing by that name, a
+// window another order holds, a group whose setup has no place. A door answers
+// the one "could not" and the other its sentence.
+// PIN: TestDoors_AFaultIsNeverARefusal (www)
+func failedIn(err error) error {
+	if !plan.ReadFailed(err) || errors.Is(err, ErrWindowTaken) {
+		return nil
+	}
+	if class, _ := classifyResolutionError(err); class == ResolutionStructural {
+		return nil
+	}
+	return err
+}
+
 type LifecycleService struct {
 	db          *store.DB
 	backend     fleet.Backend
@@ -82,7 +97,49 @@ func (s *LifecycleService) dbg(format string, args ...any) {
 // CreateInboundOrder issues the order a station sent. decide is the planner's
 // question for this order, asked after the ref-checks and before the INSERT so
 // the pick rides the row (orders.plan; B3's first item); nil asks nothing.
-func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.OrderRequest, decide func(order *orders.Order, payloadCode string, cart *bins.Bin) plan.Plan) (*orders.Order, string, *lifecycleError) {
+func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.OrderRequest, decide decideFunc) (*orders.Order, string, *lifecycleError) {
+	// A move may name its one bin (createInbound).
+	var cart *bins.Bin
+	if p.OrderType == OrderTypeMove && p.BinID > 0 {
+		var err error
+		if cart, err = s.db.GetBin(p.BinID); err != nil {
+			return nil, "", lifecycleErr("internal_error", fmt.Sprintf("read bin %d: %v", p.BinID, err), err)
+		}
+		if cart == nil {
+			lerr := lifecycleErr(string(protocol.TermNoSourceBin),
+				(&NotAtSourceError{BinID: p.BinID, Source: p.SourceNode}).Error(), nil)
+			lerr.Touched = []string{p.SourceNode}
+			return nil, "", lerr
+		}
+		// A person's lock refuses the move. A window's hold does not: the cart
+		// is behind it only until the PUSH, and its move waits for that.
+		if cart.Locked && !cart.OnHold() {
+			return nil, "", lifecycleErr(string(protocol.TermNoSourceBin), fmt.Sprintf("bin %s is locked", cart.Label), nil)
+		}
+		// Loaded or cleared since the person pressed (protocol.OrderRequest.Epoch).
+		if cart.LoadEnded(p.Epoch) {
+			return nil, "", cartLifecycleErr(&BinChangedError{cart.ChangedSentence()}, p.SourceNode)
+		}
+	}
+	return s.createInbound(stationID, p, cart, decide, func(order *orders.Order, need Need, pl plan.Plan) (Taken, error) {
+		return s.issue(order, need, pl)
+	})
+}
+
+// decideFunc is the planner's question for an order about to be issued; cart is
+// the bin its door read for it, nil for none. With an error the order is not
+// issued: a read that failed, or a window's cart with no way out (tripPlan).
+type decideFunc func(order *orders.Order, payloadCode string, cart *bins.Bin) (plan.Plan, error)
+
+// writeFunc issues an admitted order in a transaction and leaves order as
+// written.
+type writeFunc func(order *orders.Order, need Need, p plan.Plan) (Taken, error)
+
+// createInbound is a station's plain order from its request to its projection.
+// cart is the bin it is for, as its door read it, nil for none; write is the
+// transaction it is issued in: its own, or that of the act it goes with
+// (Dispatcher.TapWindow).
+func (s *LifecycleService) createInbound(stationID string, p *protocol.OrderRequest, cart *bins.Bin, decide decideFunc, write writeFunc) (*orders.Order, string, *lifecycleError) {
 	payloadCode := p.PayloadCode
 	// Wire-protocol normalization: edge may send OrderTypeRetrieve + RetrieveEmpty=true.
 	// Promote that pair to the canonical OrderTypeRetrieveEmpty so downstream code
@@ -147,30 +204,18 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 	// (reservations.NamedBinSQL), so a parked move keeps its cart and the pick
 	// is that cart. A station's move is a person's act, so it takes a stranger's
 	// pending hold out loud. Another type's named bin is ignored.
-	var cart *bins.Bin
-	if orderType == OrderTypeMove && p.BinID > 0 {
-		b, err := s.db.GetBin(p.BinID)
-		if err != nil {
-			return nil, "", lifecycleErr("internal_error", fmt.Sprintf("read bin %d: %v", p.BinID, err), err)
-		}
-		if b == nil {
-			lerr := lifecycleErr(string(protocol.TermNoSourceBin),
-				(&NotAtSourceError{BinID: p.BinID, Source: p.SourceNode}).Error(), nil)
-			lerr.Touched = []string{p.SourceNode}
-			return nil, "", lerr
-		}
-		if b.Locked {
-			return nil, "", lifecycleErr(string(protocol.TermNoSourceBin), fmt.Sprintf("bin %s is locked", b.Label), nil)
-		}
-		cart = b
-		order.NamedBinID = &b.ID
+	named := cart != nil && p.BinID == cart.ID
+	if named {
+		order.NamedBinID = &cart.ID
 	}
-	// A station sending the bin to containment asks for its hold with the move
-	// (protocol.OrderRequest.QualityHoldBy): the issue sets the marker on the
-	// cart in its own transaction. Without a cart there is nothing to hold.
-	holdBy := ""
-	if cart != nil {
-		holdBy = p.QualityHoldBy
+	// A station sending the bin to containment asks for its quality hold with the
+	// move, and one sending a verified bin out of it asks for the hold's end
+	// (Need.Hold): the issue writes it on the cart in its own transaction.
+	// Without a cart there is nothing to hold.
+	var hold *store.HoldMark
+	if named && (p.QualityHoldBy != "" || p.QualityRelease) {
+		hold = &store.HoldMark{Bin: cart.ID, At: order.SourceNode, By: p.QualityHoldBy, Release: p.QualityHoldBy == "",
+			Epoch: p.Epoch, HoldAt: p.HoldAt}
 	}
 	// Issued once admission has checked. The need is what the station stated,
 	// with the delivery as admission resolved it; the plan is the pick, when the
@@ -179,7 +224,10 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 	if lerr := s.admit(order, cart, func() error {
 		var pl plan.Plan
 		if decide != nil {
-			pl = decide(order, payloadCode, cart)
+			var err error
+			if pl, err = decide(order, payloadCode, cart); err != nil {
+				return err
+			}
 		}
 		need := Need{
 			Type:            orderType,
@@ -197,29 +245,41 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 			Source:          order.SourceNode,
 			Delivery:        order.DeliveryNode,
 			SkipAutoConfirm: order.SkipAutoConfirm,
-			QualityHoldBy:   holdBy,
+			Hold:            hold,
 			By:              Person(stationID),
 			Want:            order.Want,
 		}
-		if cart != nil {
+		if named {
 			need.Cart = cart.ID
-			// And its drop, when the decision settled it on a position that takes
-			// one carrier at a time (OneCarrierAt): the move's window, held from
-			// its issue (Need.Window; holdWindow). The settled drop is pl.Dest, else
-			// the node the station named by its own name; a drop the gate held (no
-			// plan) or one named in dot notation holds nothing here.
+			// And its drop, when one carrier's at a time (OneCarrierAt): its window from
+			// its issue (Need.Window; holdWindow). The settled drop is pl.Dest, else the
+			// node the station named by its own name; one the gate held (no plan), named
+			// in dot notation or not read is held by its acquire (holdPosition).
 			drop := pl.Dest
+			var held bool
+			var err error
 			if drop == nil && pl.Outcome == plan.OutcomeFound {
-				if n, err := s.db.GetNodeByDotName(order.DeliveryNode); err == nil && n != nil && n.Name == order.DeliveryNode {
-					drop = n
+				if drop, err = s.db.GetNodeByDotName(order.DeliveryNode); err != nil || drop.Name != order.DeliveryNode {
+					drop = nil
 				}
 			}
-			if held, _ := OneCarrierAt(s.db, drop); held {
+			if err == nil {
+				held, err = OneCarrierAt(s.db, drop)
+			}
+			if err != nil {
+				log.Printf("dispatch: move %s holds no window at its issue: %v", order.EdgeUUID, err)
+			}
+			if held {
 				need.Window, need.Delivery = drop, ""
 			}
 		}
 		var err error
-		taken, err = s.issue(order, need, pl)
+		taken, err = write(order, need, pl)
+		if errors.Is(err, store.ErrLoadChanged) { // since the door read it: say what it holds now
+			if now, rerr := s.db.GetBin(cart.ID); rerr == nil && now != nil {
+				cart = now
+			}
+		}
 		return cartRefusal(err, cart, order.SourceNode)
 	}); lerr != nil {
 		return nil, "", lerr
@@ -231,10 +291,10 @@ func (s *LifecycleService) CreateInboundOrder(stationID string, p *protocol.Orde
 	// Core-born order has no sender. AdmitCoreAsk emits its own;
 	// TestCensus_OrderReceivedAtBirth states each door's answer.
 	s.emitter.EmitOrderReceived(order.ID, order.EdgeUUID, stationID, p.OrderType, payloadCode, p.DeliveryNode)
-	// The hold the issue set pushes the containment snapshot, as the hold door's
+	// The hold the issue wrote pushes the containment snapshot, as the hold door's
 	// write does (PayloadService.SetBinHold).
-	if holdBy != "" {
-		s.emitter.EmitBinHeld(*order.NamedBinID)
+	if hold != nil {
+		s.emitter.EmitBinHeld(hold.Bin)
 	}
 	// The sending Edge already has this row, and it is projected back anyway:
 	// real traffic on the projection path, where a bug shows as a redundant
@@ -280,19 +340,8 @@ func (s *LifecycleService) admit(order *orders.Order, cart *bins.Bin, write func
 		return lerr
 	}
 	if err := write(); err != nil {
-		// A move for a cart that is not on its source, or that a robot's order
-		// holds, is refused here with nothing written (cartRefusal), with the
-		// sentence the station shows and the source's row beside it.
-		var away *NotAtSourceError
-		if errors.As(err, &away) {
-			lerr := lifecycleErr(string(protocol.TermNoSourceBin), away.Error(), nil)
-			lerr.Touched = []string{away.Source}
-			return lerr
-		}
-		var held *CartHeldError
-		if errors.As(err, &held) {
-			lerr := lifecycleErr(string(protocol.TermClaimFailed), held.Error(), nil)
-			lerr.Touched = []string{order.SourceNode}
+		// A move its cart refuses is refused here with nothing written.
+		if lerr := cartLifecycleErr(err, order.SourceNode); lerr != nil {
 			return lerr
 		}
 		// A window the issue would hold (Need.Window) that another order holds:
@@ -333,15 +382,43 @@ func (s *LifecycleService) issue(order *orders.Order, need Need, p plan.Plan) (T
 	return taken, nil
 }
 
+// cartLifecycleErr is the refusal a station reads for an order its cart refused
+// (cartRefusal): the sentence it shows, with the source's row beside it. nil for
+// any other error.
+func cartLifecycleErr(err error, source string) *lifecycleError {
+	var away *NotAtSourceError
+	var held *CartHeldError
+	var changed *BinChangedError
+	code, detail := protocol.TermNoSourceBin, ""
+	switch {
+	case errors.As(err, &away):
+		detail = away.Error()
+	case errors.As(err, &changed):
+		detail = changed.Error()
+	case errors.As(err, &held):
+		code, detail = protocol.TermClaimFailed, held.Error()
+	default:
+		return nil
+	}
+	lerr := lifecycleErr(string(code), detail, nil)
+	lerr.Touched = []string{source}
+	return lerr
+}
+
 // cartRefusal is the station's sentence for an issue its cart refused: the bin
 // has left the source the station read (reservations.ErrNotTheNamedBin, the
-// hold statement's at-source test), or a robot's order holds it (a confirmed
-// hold, reservations.ErrReservationConflict). Any other error, and an order
-// for no cart, passes through.
+// hold statement's at-source test), it is not what the person saw
+// (store.MarkHoldTx), or a robot's order holds it (a confirmed hold,
+// reservations.ErrReservationConflict). Any other error, and an order for no
+// cart, passes through.
 func cartRefusal(err error, cart *bins.Bin, source string) error {
 	switch {
 	case cart == nil || err == nil:
 		return err
+	case errors.Is(err, store.ErrLoadChanged):
+		return &BinChangedError{cart.ChangedSentence()}
+	case errors.Is(err, store.ErrHoldChanged):
+		return &BinChangedError{cart.HeldAgainSentence()}
 	case errors.Is(err, reservations.ErrNotTheNamedBin):
 		return &NotAtSourceError{BinID: cart.ID, Label: cart.Label, Source: source}
 	case errors.Is(err, reservations.ErrReservationConflict):
@@ -386,10 +463,14 @@ func (s *LifecycleService) logWindowTaken(taken Taken, by *orders.Order) {
 // writes nothing, so any door may call it. It hands back the delivery node it
 // looked up, so a caller that resolves a synthetic destination does not query
 // twice. A blank delivery node is not an error (a complex order's last dropoff
-// may be deferred): nil with no error means nothing was named.
+// may be deferred): nil with no error means nothing was named, or that the read of
+// it failed. A failed read refuses nothing: the order is issued as it names things,
+// and its acquire asks again. PIN: TestDoor_AFailedStatementEndsNoNewOrder (engine)
 func (s *LifecycleService) checkOrderRefs(order *orders.Order) (*nodes.Node, *lifecycleError) {
 	if order.PayloadCode != "" {
-		if _, err := s.db.GetPayloadByCode(order.PayloadCode); err != nil {
+		if _, err := s.db.GetPayloadByCode(order.PayloadCode); readFailed(err) {
+			log.Printf("dispatch: order %s is taken with its payload %q unread: %v", order.EdgeUUID, order.PayloadCode, err)
+		} else if err != nil {
 			return nil, lifecycleErr("payload_error", fmt.Sprintf("payload %q not found", order.PayloadCode), err)
 		}
 	}
@@ -397,6 +478,10 @@ func (s *LifecycleService) checkOrderRefs(order *orders.Order) (*nodes.Node, *li
 		return nil, nil
 	}
 	destNode, err := s.db.GetNodeByDotName(order.DeliveryNode)
+	if readFailed(err) {
+		log.Printf("dispatch: order %s is taken with its destination %q unread: %v", order.EdgeUUID, order.DeliveryNode, err)
+		return nil, nil
+	}
 	if err != nil {
 		return nil, lifecycleErr("invalid_node", fmt.Sprintf("delivery node %q not found", order.DeliveryNode), err)
 	}
@@ -477,9 +562,14 @@ func (s *LifecycleService) resolveSyntheticDestination(order *orders.Order, dest
 	if err != nil {
 		// A full group (ResolutionCapacity) does not fail the operator's
 		// action: the synthetic destination stays, and the dropoff gate parks
-		// the order in `queued` until a slot frees. Structural or transient
-		// failures still fail, so a misconfiguration surfaces.
-		if class, _ := classifyResolutionError(err); class != ResolutionCapacity {
+		// the order in `queued` until a slot frees. So does one that did not read,
+		// which is not known to be full: no overflow. A misconfiguration fails.
+		class, _ := classifyResolutionError(err)
+		if class == ResolutionTransient {
+			log.Printf("dispatch: order %s is taken for group %s, which did not read: %v", order.EdgeUUID, requested, err)
+			return time.Time{}, nil
+		}
+		if class != ResolutionCapacity {
 			return time.Time{}, lifecycleErr("resolution_failed", fmt.Sprintf("cannot resolve synthetic node %s: %v", requested, err), err)
 		}
 

@@ -4,6 +4,7 @@ package dispatch
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"shingo/protocol"
@@ -17,9 +18,9 @@ import (
 // widen_supply_test.go — supply-pickup widening in DispatchPreparedComplex. A
 // supply-shaped pickup whose node-local pool is dry parks the order
 // (waiting_for_material) instead of failing terminal downstream; evac/removal
-// pickups and empty legs are untouched. An order with no ProcessNode reads
-// isRemovalPickup as never-removal, so all its pickups are widened, intended for
-// that supply-shaped population (pickup SMN → dropoff SLN → wait).
+// pickups and empty legs are untouched. An order with no ProcessNode has no line
+// whose old bin it lifts, so all its pickups are widened, intended for that
+// supply-shaped population (pickup SMN → dropoff SLN → wait).
 
 func widenNode(t *testing.T, db interface {
 	CreateNode(n *nodes.Node) error
@@ -148,11 +149,11 @@ func TestWidenSupplyPickups_ScopeMatrix(t *testing.T) {
 	widenNode(t, db, "WEV-SYN", true)
 
 	steps := []resolvedStep{
-		{Action: protocol.ActionPickup, Node: "WEV-LINE"},              // removal: pickup at the order's own line
-		{Action: protocol.ActionDropoff, Node: "WEV-AWAY"},             // not a pickup
-		{Action: protocol.ActionPickup, Node: "WEV-AWAY", Empty: true}, // empty leg
-		{Action: protocol.ActionPickup, Node: "WEV-SYN"},               // synthetic anchor
-		{Action: protocol.ActionPickup, Node: "WEV-GONE"},              // unknown anchor
+		{Action: protocol.ActionPickup, Takes: protocol.TakesOld, Node: "WEV-LINE"}, // removal: the line's old bin
+		{Action: protocol.ActionDropoff, Node: "WEV-AWAY"},                          // not a pickup
+		{Action: protocol.ActionPickup, Node: "WEV-AWAY", Empty: true},              // empty leg
+		{Action: protocol.ActionPickup, Node: "WEV-SYN"},                            // synthetic anchor
+		{Action: protocol.ActionPickup, Node: "WEV-GONE"},                           // unknown anchor
 	}
 	evacOrder := mkWidenOrder(t, db, "widen-scope-evac", "PART-EV", "WEV-LINE", "WEV-AWAY", "WEV-LINE", steps)
 
@@ -164,7 +165,7 @@ func TestWidenSupplyPickups_ScopeMatrix(t *testing.T) {
 		t.Fatal("changed = true, want false — the skip matrix must leave steps byte-identical")
 	}
 	for i := range steps {
-		if widened[i] != steps[i] {
+		if !reflect.DeepEqual(widened[i], steps[i]) {
 			t.Errorf("step %d mutated: %+v -> %+v", i, steps[i], widened[i])
 		}
 	}
@@ -208,8 +209,8 @@ func TestWidenSupplyPickups_StopsAtWait(t *testing.T) {
 		{Action: protocol.ActionPickup, Node: "WWAIT-LINE"},
 		{Action: protocol.ActionDropoff, Node: "WWAIT-SRC"},
 	}
-	// ProcessNode deliberately blank — the shape must be safe even where
-	// isRemovalPickup degrades to never-removal.
+	// ProcessNode deliberately blank — the shape must be safe even where no lift
+	// is a removal.
 	order := mkWidenOrder(t, db, "widen-wait", "PART-WW", "WWAIT-SRC", "WWAIT-LINE", "", steps)
 
 	widened, changed, hold := d.widenSupplyPickups(order, steps)
@@ -219,7 +220,7 @@ func TestWidenSupplyPickups_StopsAtWait(t *testing.T) {
 	if changed {
 		t.Fatal("changed = true, want false — pre-wait pickup already sits at its pool hit")
 	}
-	if widened[3] != steps[3] {
+	if !reflect.DeepEqual(widened[3], steps[3]) {
 		t.Errorf("post-wait pickup mutated: %+v", widened[3])
 	}
 }
@@ -255,7 +256,7 @@ func TestWidenSupplyPickups_OwnHoldSkipsFinder(t *testing.T) {
 	if changed {
 		t.Fatal("changed = true, want false — a held need is the reconcile's property")
 	}
-	if widened[0] != steps[0] {
+	if !reflect.DeepEqual(widened[0], steps[0]) {
 		t.Errorf("held step mutated: %+v", widened[0])
 	}
 

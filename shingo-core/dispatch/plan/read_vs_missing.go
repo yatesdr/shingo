@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"shingocore/dispatch/binresolver"
+	"shingocore/internal/fault"
 )
 
 // read_vs_missing.go: "that node does not exist" and "the database did not
@@ -26,6 +29,41 @@ import (
 // answer "there is nothing there", which is exactly the terminal case.
 func ReadFailed(err error) bool {
 	return err != nil && !errors.Is(err, sql.ErrNoRows)
+}
+
+// DatabaseFault reports whether err is the database not answering, asked of an error
+// that may as well be a refusal of the planner's own (a structural one, a full
+// group, a node that is not there): the connection's fault, the page's, a wait a
+// failed read made (ErrReadFailed), or a group found full with a child unread
+// (binresolver.Unread). ReadFailed asks one look-up's error, where everything but
+// "nothing there" is a failed read; this one asks a whole walk's. It reads the
+// error under the wraps, so a wrap on the way keeps it (%w).
+func DatabaseFault(err error) bool {
+	if errors.Is(err, ErrReadFailed) || binresolver.Unread(err) != nil {
+		return true
+	}
+	whose := fault.Of(err)
+	return whose == fault.Connection || whose == fault.Page
+}
+
+// ErrReadFailed marks an error as a read that failed, whatever went wrong with it
+// (NotRead), and stands for one where only the wait it made is at hand
+// (Cause.Unread).
+var ErrReadFailed = errors.New("the database did not answer")
+
+// NotRead is err, the failure of one read of what, as DatabaseFault reads it.
+func NotRead(what string, err error) error {
+	return fmt.Errorf("read %s: %w: %w", what, ErrReadFailed, err)
+}
+
+// nodeLookupFailure is the error for a node the plan names whose look-up answered
+// err or nothing: a read that failed keeps its error (DatabaseFault), and a node that
+// is not there says so.
+func nodeLookupFailure(name string, err error) error {
+	if ReadFailed(err) {
+		return NotRead(fmt.Sprintf("node %q", name), err)
+	}
+	return fmt.Errorf("node %q not found", name)
 }
 
 // ConfigFailure renders the operator-facing message for something Core was told

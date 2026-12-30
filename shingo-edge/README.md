@@ -1,6 +1,6 @@
 # Shingo Edge
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 Shop-floor client for the Shingo material tracking system. Runs at each production line to track PLC counters, manage material inventory, handle operator order workflows, and communicate with Shingo Core over Kafka.
 
@@ -138,6 +138,7 @@ regenerates it. Durations take Go duration strings (`5s`, `1h0m0s`).
 | `messaging.dispatch_topic` | string | `shingo.dispatch` | the topic Core publishes to edges on |
 | `messaging.ephemeral_topic` | string | `shingo.ephemeral` | the live robot feed's short-lived topic (protocol/ephemeral.go): used only while Core names this same topic; empty turns the feed off on this edge |
 | `messaging.kafka.brokers` | list of string | _(empty)_ | Kafka broker addresses, host:port |
+| `messaging.kafka.session_timeout` | duration | `10s` | SessionTimeout is how long the broker keeps this edge in its group after its heartbeats stop: what a restart after a crash waits out before Core's replies are read (about 30 s at kafka-go's default). 0 is DefaultSessionTimeout, as kafka-go reads 0 as its own; Load refuses any other value outside MinSessionTimeout to MaxSessionTimeout. No page sets it, so a save writes back the value loaded. PIN: TestLoad_TheSessionTimeoutIsInTheBrokersBand |
 | `messaging.orders_topic` | string | `shingo.orders` | the topic this edge publishes to Core on |
 | `messaging.outbox_drain_interval` | duration | `5s` | how often the outbox drainer publishes pending messages |
 | `messaging.signing_key` | string | _(unset)_ | optional HMAC-SHA256 shared secret for envelope signing |
@@ -236,9 +237,9 @@ See [UI Guide](docs/ui-guide.md) for what each page shows and the operator workf
 
 Shingo Edge reads PLC tags through the WarLink service (`warlink.*`), which either pushes each tag change or is
 polled on a timer (`warlink.mode`). Each process names one production counter, a PLC and a counter tag, in its
-Settings on `/processes`; the Edge keeps the reporting point that binds that tag to the process's active style.
+Settings on `/processes`; it counts under whichever style runs, and not while none does.
 A counter tick draws down the remaining UOP of a consume node's bin of the running part and fills a produce
-node's bin (`(*Engine).handleCounterDelta`). A tick decides nothing about replenishment.
+node's bin (`(*Engine).countDelta`). A tick decides nothing about replenishment.
 
 ### Orders
 

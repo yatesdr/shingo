@@ -101,11 +101,10 @@ type Loader struct {
 	// named as they stand. FALSE for every loader until a plant turns it on.
 	PulledDirectly bool `json:"pulled_directly"`
 
-	// HoldLoaded: a stage-2 loader's toggle - a bin loaded onto a carrier at
-	// one of its windows holds until the operator pushes it (or the dwell
-	// expires), so the load can finish before an order takes the cart away.
-	// FALSE is today's behavior: the load registers and the cart is
-	// sourceable at once.
+	// HoldLoaded: a produce loader's toggle - a bin loaded at one of its
+	// windows holds until the operator pushes it (or the dwell expires), so the
+	// load can finish before an order takes the cart away. FALSE holds nothing:
+	// the cart may go as soon as it is loaded.
 	HoldLoaded bool `json:"hold_loaded"`
 
 	// DwellMinutes is HoldLoaded's safety net: the minutes a loaded cart
@@ -517,6 +516,36 @@ func GetHomeByPositionNode(db *sql.DB, positionNodeID int64) (*Home, error) {
 		return nil, fmt.Errorf("get home by position node %d: %w", positionNodeID, err)
 	}
 	return &h, nil
+}
+
+// WindowRules is what a live loader's window asks of a cart that is loaded or
+// cleared there.
+type WindowRules struct {
+	Holds bool                  // the loader holds what it loads (hold_loaded)
+	Trip  protocol.LoaderWindow // what the cart's trip out is decided by
+}
+
+// Unloads reports whether the window is worked as an unloader's: its fulls are
+// cleared there (protocol.LoaderWindow.TripOut asks the same of it).
+func (w *WindowRules) Unloads() bool {
+	return w.Trip.TakesBare || w.Trip.Role == protocol.ClaimRoleConsume
+}
+
+// WindowRulesAt is the rules of the loader window at a node, in one read, nil
+// where no live loader has the node for a window.
+func WindowRulesAt(db *sql.DB, positionNodeID int64) (*WindowRules, error) {
+	var w WindowRules
+	err := db.QueryRow(`SELECT n.name, l.role, `+TakesBareSQL("l")+`, l.pulled_directly, l.layout = $2, l.outbound_dest, l.hold_loaded
+		FROM bin_loader_homes h JOIN bin_loaders l ON l.id = h.loader_id JOIN nodes n ON n.id = h.position_node_id
+		WHERE h.position_node_id=$1 AND l.archived_at IS NULL`, positionNodeID, LayoutDedicatedPositions).
+		Scan(&w.Trip.Name, &w.Trip.Role, &w.Trip.TakesBare, &w.Trip.PulledDirectly, &w.Trip.Home, &w.Trip.Outbound, &w.Holds)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the loader window at node %d: %w", positionNodeID, err)
+	}
+	return &w, nil
 }
 
 // GetHomeAndLayoutByPositionNode is GetHomeByPositionNode with its loader's

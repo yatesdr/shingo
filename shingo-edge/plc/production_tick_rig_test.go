@@ -11,15 +11,14 @@ import (
 	"shingoedge/store/counters"
 )
 
-// tickRig drives the real poll path — pollAllReportingPoints over a reporting
-// point stored in SQLite, with the PLC value served from the WarLink cache — so
-// the poll's pins exercise the counted read and the reporting point's write the
-// way a plant does, not a helper called beside them.
+// tickRig drives the real poll path — pollCounters over a production counter
+// stored in SQLite, with the PLC value served from the WarLink cache — so the
+// poll's pins exercise the counted read and the counter's write the way a plant
+// does, not a helper called beside them.
 type tickRig struct {
 	t    *testing.T
 	db   *store.DB
 	mgr  *Manager
-	rpID int64
 	proc int64
 	sty  int64
 
@@ -50,9 +49,9 @@ func newTickRigEmitting(t *testing.T, em EventEmitter) *tickRig {
 // before the manager is built: the manager takes it by value, so a test that
 // wants a faster loop must say so here, not write through a config afterwards.
 //
-// The reporting point has been read once, at 0: a pin about how the counter
-// moves starts from a point that is counting, not from first wiring, whose
-// read seeds and charges nothing (TestCounterSeed_*, newUnreadTickRig).
+// The counter has been read once, at 0: a pin about how it moves starts from
+// one that is counting, not from first wiring, whose read seeds and charges
+// nothing (TestCounterSeed_*, newUnreadTickRig).
 func newTickRigAt(t *testing.T, em EventEmitter, pollRate time.Duration) *tickRig {
 	t.Helper()
 	r := newUnreadTickRig(t, em, pollRate)
@@ -60,8 +59,8 @@ func newTickRigAt(t *testing.T, em EventEmitter, pollRate time.Duration) *tickRi
 	return r
 }
 
-// newUnreadTickRig is the rig with its reporting point as first wiring leaves
-// it: created, never read (last_poll_at NULL, last_count 0).
+// newUnreadTickRig is the rig with its production counter as first wiring
+// leaves it: created, never read (last_poll_at NULL, last_count 0).
 func newUnreadTickRig(t *testing.T, em EventEmitter, pollRate time.Duration) *tickRig {
 	t.Helper()
 	db := testdb.Open(t)
@@ -78,10 +77,9 @@ func newUnreadTickRig(t *testing.T, em EventEmitter, pollRate time.Duration) *ti
 	testutil.MustNoErr(t, err, "create process")
 	sty, err := db.CreateStyle("STYLE-A", "", proc)
 	testutil.MustNoErr(t, err, "create style")
-	rpID, err := db.CreateReportingPoint(rigPLC, rigTag, sty)
-	testutil.MustNoErr(t, err, "create reporting point")
+	testutil.MustNoErr(t, db.SetActiveStyle(proc, &sty), "the running style")
 	mgr.plcs[rigPLC] = &ManagedPLC{Name: rigPLC, Status: "Connected", Values: map[string]TagValue{}}
-	return &tickRig{t: t, db: db, mgr: mgr, rpID: rpID, proc: proc, sty: sty, cfg: cfg}
+	return &tickRig{t: t, db: db, mgr: mgr, proc: proc, sty: sty, cfg: cfg}
 }
 
 // setCount puts a counter value into the WarLink cache.
@@ -95,20 +93,19 @@ func (r *tickRig) setCount(v int64) {
 // pass runs one poll pass with the counter at v.
 func (r *tickRig) pass(v int64) {
 	r.setCount(v)
-	r.mgr.pollAllReportingPoints()
+	r.mgr.pollCounters()
 }
 
-// rp returns the stored reporting point as the poll pass reads it.
-func (r *tickRig) rp() counters.ReportingPoint {
-	rps, err := r.db.ListPolledReportingPoints()
-	if err != nil {
-		r.t.Fatalf("list reporting points: %v", err)
-	}
-	for _, rp := range rps {
-		if rp.ID == r.rpID {
-			return rp
+// made returns the process's production counter as the poll pass reads it.
+func (r *tickRig) made() counters.LineCounter {
+	r.t.Helper()
+	list, err := r.db.ListPolledLineCounters()
+	testutil.MustNoErr(r.t, err, "list the counters")
+	for _, c := range list {
+		if c.ProcessID == r.proc && c.Point != 0 {
+			return c
 		}
 	}
-	r.t.Fatalf("reporting point %d not found", r.rpID)
-	return counters.ReportingPoint{}
+	r.t.Fatalf("process %d's production counter is not polled", r.proc)
+	return counters.LineCounter{}
 }

@@ -31,15 +31,15 @@ func (e *Engine) AdminClearLinesideBucket(bucketID int64) error {
 
 	// The delete and the mark are one change to the seat for the lineside
 	// report (countMu); PilesChanged takes the flush lock inside it.
-	e.countMu.Lock()
-	err = e.db.DeleteLinesideBucket(bucketID)
-	if sink := e.deltaSink(); err == nil && sink != nil {
-		sink.PilesChanged(lineside.Key{
-			NodeID: bucket.NodeID, CoreNodeName: coreNodeName,
-			PayloadCode: bucket.PayloadCode, State: bucket.State,
-		})
-	}
-	e.countMu.Unlock()
+	underCount(e, func() {
+		err = e.db.DeleteLinesideBucket(bucketID)
+		if sink := e.deltaSink(); err == nil && sink != nil {
+			sink.PilesChanged(lineside.Key{
+				NodeID: bucket.NodeID, CoreNodeName: coreNodeName,
+				PayloadCode: bucket.PayloadCode, State: bucket.State,
+			})
+		}
+	})
 	if err != nil {
 		return fmt.Errorf("clear pile %d: %w", bucketID, err)
 	}

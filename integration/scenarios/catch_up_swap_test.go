@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -56,6 +57,7 @@ type swapRig struct {
 	station string
 	full    int
 	coreDB  *corestore.DB
+	core    *coreharness.Tables
 	bins    *coreservice.BinService
 	seatID  int64 // Core's node
 	a, b    int64
@@ -87,9 +89,9 @@ func newSwapRigOf(t *testing.T, station string, role protocol.ClaimRole, capacit
 	// Core takes the station's plant.claims), and the two carts, declared.
 	announce := coreservice.EpochAnnounce{Topic: "shingo.dispatch", CoreStation: "core.test"}
 	r.bins = coreservice.NewBinService(r.coreDB, coreservice.NewBinManifestService(r.coreDB, announce))
-	tables := coreharness.NewTables(t, r.coreDB, nil,
+	r.core = coreharness.NewTables(t, r.coreDB, nil,
 		coreharness.RoutesOnly(protocol.SubjectEdgeHeartbeat, protocol.SubjectLogPage))
-	tables.Data.SetLogCorrectionSender(coremessaging.NewLogCorrectionSender(r.coreDB, announce))
+	r.core.Data.SetLogCorrectionSender(coremessaging.NewLogCorrectionSender(r.coreDB, announce))
 	var storage int64
 	mustNil(t, r.coreDB.QueryRow(`INSERT INTO nodes (name) VALUES ($1) RETURNING id`, node).Scan(&r.seatID), "the seat")
 	mustNil(t, r.coreDB.QueryRow(`INSERT INTO nodes (name) VALUES ($1) RETURNING id`, node+"-STORE").Scan(&storage),
@@ -108,10 +110,9 @@ func newSwapRigOf(t *testing.T, station string, role protocol.ClaimRole, capacit
 	}
 	r.a, r.b = cart(node+"-A"), cart(node+"-B")
 
-	// The Edge: the process, its seat and claim, and its counter's reporting
-	// point, then the engine with the poll on a ticker the test passes.
-	r.edgeDB = edgeharness.OpenDB(t)
-	db := r.edgeDB
+	// The Edge: the process, its seat and claim, and its production
+	// counter, then the engine with the poll on a ticker the test passes.
+	db := edgeharness.OpenDB(t)
 	process, err := db.CreateProcess(node+"-PROC", "", "", "", false)
 	mustNil(t, err, "the process")
 	r.seat, err = db.CreateProcessNode(processes.NodeInput{ProcessID: process, CoreNodeName: node, Code: "S1",
@@ -121,13 +122,27 @@ func newSwapRigOf(t *testing.T, station string, role protocol.ClaimRole, capacit
 	mustNil(t, err, "the style")
 	mustNil(t, db.SetActiveStyle(process, &style), "the style active")
 	_, err = upsertClaimLegacySimple(db, processes.NodeClaimInput{StyleID: style, CoreNodeName: node, Role: role,
-		SwapMode: protocol.SwapModeSequential, PayloadCode: "PART-A", UOPCapacity: capacity})
+		SwapMode: protocol.SwapModeSequential, PayloadCode: "PART-A", UOPCapacity: capacity,
+		InboundSource: "SRC-GROUP", OutboundDestination: "DST-GROUP"})
 	mustNil(t, err, "the claim")
 	_, err = db.EnsureProcessNodeRuntime(r.seat)
 	mustNil(t, err, "the seat's runtime")
-	_, err = db.CreateReportingPoint(swapPLC, swapTag, style)
-	mustNil(t, err, "the counter's reporting point")
 	mustNil(t, db.SetProcessCounter(process, swapPLC, swapTag, true, "", true), "the counter")
+	r.startEdge(db)
+	r.read(100, "the first read, which seeds the counter")
+	return r
+}
+
+// startEdge starts an Edge engine and its shipper on db, as a station starts on
+// its file, with the poll on a ticker the test passes; the engine before it is
+// stopped.
+func (r *swapRig) startEdge(db *edgestore.DB) {
+	t, station := r.t, r.station
+	t.Helper()
+	if r.edge != nil {
+		r.edge.Engine.Stop()
+	}
+	r.edgeDB = db
 	clk := &w6LoopClock{}
 	eng := edgeengine.New(edgeengine.Config{DB: db, LogFunc: func(string, ...any) {}, PollClock: clk,
 		AppConfig: &config.Config{StationUID: station, Counter: config.CounterConfig{JumpThreshold: 100000}}})
@@ -148,7 +163,7 @@ func newSwapRigOf(t *testing.T, station string, role protocol.ClaimRole, capacit
 	}
 	r.ship = shipLog(t, eng, db, station)
 	r.bus = harness.NewBus(t, harness.EdgeSide{EdgeStore: db, EdgeIngestor: r.edge.Ingestor},
-		harness.CoreSide{CoreStore: r.coreDB, CoreIngestor: tables.Ingestor})
+		harness.CoreSide{CoreStore: r.coreDB, CoreIngestor: r.core.Ingestor})
 	mustNil(t, r.edge.Heartbeat(), "the heartbeat")
 	r.bus.PumpAll()
 	r.shipAll()
@@ -158,8 +173,6 @@ func newSwapRigOf(t *testing.T, station string, role protocol.ClaimRole, capacit
 		}
 	}
 	r.poll = clk.ticker()
-	r.read(100, "the first read, which seeds the point")
-	return r
 }
 
 // read puts v in the counter's place in the PLC cache and passes the poll.
@@ -257,6 +270,70 @@ func (r *swapRig) edgeCharged() int64 {
 	return cart
 }
 
+// TestScenario_CatchUp_TheFirstCountAfterAnUpdateCountsInARestoredEra: a
+// station restored from a backup is in the era Core opened for it, and Core
+// sets aside each counter's first count there, since the station knows less
+// than Core does. Then it takes the update to one table of counters (Edge v85)
+// while its line makes 5 parts. Their count comes in as a start's catch-up, and
+// Core counts it: the counter has counted in this era before, under the same
+// number.
+func TestScenario_CatchUp_TheFirstCountAfterAnUpdateCountsInARestoredEra(t *testing.T) {
+	t.Parallel()
+	r := newSwapRig(t, "edge.update-restored", protocol.ClaimRoleProduce)
+	core := func(when string, want int64) {
+		t.Helper()
+		if got := r.books().CoreA; got != want {
+			t.Fatalf("%s Core holds %d on the cart, want %d", when, got, want)
+		}
+	}
+	aside := func(when string, want int) {
+		t.Helper()
+		var got int
+		mustNil(t, r.coreDB.QueryRow(`SELECT COUNT(*) FROM station_log_first_since_close f
+			JOIN station_log l ON l.station_uid = f.station_uid AND l.era = f.era AND l.id = f.id
+			WHERE f.station_uid = $1 AND l.kind = 'reading'`, r.station).Scan(&got), "the counts set aside")
+		if got != want {
+			t.Fatalf("%s Core has set aside %d first counts, want %d", when, got, want)
+		}
+	}
+	start := func(file, when string) *edgestore.DB {
+		t.Helper()
+		db, err := edgestore.Open(file)
+		mustNil(t, err, "open the file "+when)
+		t.Cleanup(func() { db.Close() })
+		r.startEdge(db)
+		return db
+	}
+	r.land(r.a)
+	r.bus.PumpAll()
+	r.read(103, "three parts")
+	r.shipAll()
+	backup := filepath.Join(t.TempDir(), "backup.db")
+	_, err := r.edgeDB.Exec(`VACUUM INTO ?`, backup)
+	mustNil(t, err, "the backup")
+	r.read(110, "seven parts the backup does not hold")
+	r.shipAll()
+	core("before the restore", 10)
+
+	db := start(backup, "of the backup")
+	r.read(112, "the first count since the restore")
+	r.shipAll()
+	aside("after the restore", 1)
+	core("after the restore", 10)
+	r.read(114, "two parts")
+	r.shipAll()
+	core("with the era open", 12)
+
+	r.edge.Engine.Stop()
+	mustNil(t, db.Close(), "close the file")
+	edgeDownTo(t, backup, 84) // the file as the release before left it
+	start(backup, "after the update")
+	r.read(119, "the five parts made over the update")
+	r.shipAll()
+	aside("after the update", 1)
+	core("after the update", 17)
+}
+
 // TestScenario_CatchUp_ASwapDuringAStopEndsTheSameWhicheverArrivesFirst: a
 // seat holds cart a, landed by Core, and counts 3 parts on it. Its counter's
 // read fails; meanwhile Core lifts a and sets b down, and the read that comes
@@ -331,7 +408,7 @@ func (r *swapRig) release(count *int) {
 	own := rt.RemainingUOPCached
 	node, err := r.coreDB.GetNode(r.seatID)
 	mustNil(r.t, err, "Core's seat")
-	written, ref, landed, err := r.edgeDB.ReleaseCount(processes.CarrierOf(rt), count,
+	written, ref, landed, err := r.edgeDB.ReleaseCount(0, processes.CarrierOf(rt), count, nil,
 		edgestationlog.Release{Node: node.Name})
 	mustNil(r.t, err, "the Edge's release")
 	if !landed || rt.ActiveBinID == nil {

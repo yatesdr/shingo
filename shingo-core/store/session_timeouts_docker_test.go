@@ -21,7 +21,7 @@ import (
 // path. The Edge once ran for months with SQLite pragmas its driver ignored
 // while every DSN-string test passed.
 
-// TestSessionTimeouts_AreHonouredByPostgres reads the two timeouts back out of
+// TestSessionTimeouts_AreHonouredByPostgres reads the timeouts back out of
 // a real server. current_setting is what the backend will actually enforce.
 func TestSessionTimeouts_AreHonouredByPostgres(t *testing.T) {
 	t.Parallel()
@@ -30,6 +30,7 @@ func TestSessionTimeouts_AreHonouredByPostgres(t *testing.T) {
 	for _, tc := range []struct{ setting, want string }{
 		{"lock_timeout", "3s"},
 		{"statement_timeout", "30s"},
+		{"idle_in_transaction_session_timeout", "10s"},
 	} {
 		var got string
 		if err := db.QueryRow(`SELECT current_setting($1)`, tc.setting).Scan(&got); err != nil {
@@ -39,6 +40,18 @@ func TestSessionTimeouts_AreHonouredByPostgres(t *testing.T) {
 			t.Errorf("%s = %q, want %q — the DSN carries it but the session does not",
 				tc.setting, got, tc.want)
 		}
+	}
+}
+
+// TestSessionSettings_JITIsOff reads jit back out of a real server: off, so no
+// statement of Core's is compiled on a guessed cost (pgxConnConfig).
+func TestSessionSettings_JITIsOff(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	var got string
+	testutil.MustNoErr(t, db.QueryRow(`SELECT current_setting('jit')`).Scan(&got), "read jit")
+	if got != "off" {
+		t.Errorf("jit = %q, want off: pgxConnConfig sets it but the session does not", got)
 	}
 }
 

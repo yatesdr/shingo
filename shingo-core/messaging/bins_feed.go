@@ -233,9 +233,29 @@ func (b *binsFeed) startNow(station string) bool {
 	return true
 }
 
+// holdSends holds station's bins sends while its heartbeat's ack goes
+// (ackBinsInTurn), and reports false when one is running or its timer has
+// fired. An armed push goes after the hold (again), as does a change meanwhile;
+// pushDone ends it.
+func (b *binsFeed) holdSends(station string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.pending[station]
+	if b.pushing[station] || (t != nil && !t.Stop()) {
+		return false
+	}
+	if t != nil {
+		delete(b.pending, station)
+		b.again[station] = true
+	}
+	b.pushing[station] = true
+	b.running++
+	return true
+}
+
 // pushDone ends a send pushStarted or startNow began, whether or not it sent,
-// and arms the push a change or a send asked for while it ran. The end and the
-// arm are one step, so settled never reads between them.
+// or a hold (holdSends), and arms the push a change or a send asked for while it
+// ran. The end and the arm are one step, so settled never reads between them.
 func (b *binsFeed) pushDone(station string, push func(station string)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -430,8 +450,13 @@ func readWatch(q interface {
 	if err != nil {
 		return r, fmt.Errorf("bins: read orders inbound to watched places: %w", err)
 	}
+	last := map[int64]int64{} // the last order listed for each place: a plan may name one by both its names
 	for _, in := range inbound {
-		id := byName[in.DeliveryNode]
+		id := byName[in.Node]
+		if last[id] == in.OrderID {
+			continue
+		}
+		last[id] = in.OrderID
 		r.inbound[id] = append(r.inbound[id], protocol.NodeBinsInbound{OrderUUID: in.EdgeUUID})
 	}
 	atNodes, err := bins.ListByNodes(q, binsReadIDs(places, groups))
@@ -482,9 +507,10 @@ func (r watchRead) placeNodes(names []string) map[int64]*nodes.Node {
 	return out
 }
 
-// deliveryNames is every name an order's delivery_node may carry that resolves
-// to one of these nodes (as nodes.GetByDotName resolves it): the node's own
-// name, when it holds no dot, and "parent.name", when its parent's holds none.
+// deliveryNames is every name an order's delivery_node or step may carry that
+// resolves to one of these nodes (as nodes.GetByDotName resolves it): the
+// node's own name, when it holds no dot, and "parent.name", when its parent's
+// holds none.
 func deliveryNames(places map[int64]*nodes.Node) map[string]int64 {
 	out := make(map[string]int64, 2*len(places))
 	for id, n := range places {
@@ -628,7 +654,7 @@ func binRow(name string, b *bins.Bin) protocol.NodeBinsRow {
 	// The bin hold's marker reaches the tile as the lock's timestamp: the
 	// tile's countdown is locked_at + the loader's dwell. A person's lock
 	// (locked_by anything else) is not a hold and travels as nothing.
-	if b.LockedBy == "hold" && b.LockedAt != nil {
+	if b.OnHold() && b.LockedAt != nil {
 		row.LockedAt = b.LockedAt.UTC().Format(time.RFC3339)
 	}
 	return row

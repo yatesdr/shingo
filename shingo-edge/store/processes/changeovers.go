@@ -9,18 +9,20 @@ package processes
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingoedge/domain"
 	"shingoedge/store/internal/helpers"
 )
 
-// Changeover, StationTask, NodeTask and NodeTaskInput are aliases of the
-// domain changeover types.
+// Changeover, NodeTask and NodeTaskInput are aliases of the domain
+// changeover types.
 type (
 	Changeover    = domain.Changeover
-	StationTask   = domain.StationTask
 	NodeTask      = domain.NodeTask
 	NodeTaskInput = domain.NodeTaskInput
 )
@@ -110,6 +112,53 @@ func GetActiveChangeover(db DBTX, processID int64) (*Changeover, error) {
 	return &c, nil
 }
 
+// LatestChangeover is the process's open changeover, else the last one made,
+// in one read; nil when it has none.
+// PIN: TestLatestChangeover_TheOpenOneElseTheLastMade
+func LatestChangeover(db DBTX, processID int64) (*Changeover, error) {
+	c, err := scanChangeover(db.QueryRow(`SELECT `+changeoverSelect+`
+		FROM process_changeovers c
+		LEFT JOIN processes p ON p.id = c.process_id
+		LEFT JOIN styles fs ON fs.id = c.from_style_id
+		LEFT JOIN styles ts ON ts.id = c.to_style_id
+		WHERE c.id = (SELECT id FROM process_changeovers WHERE process_id = ?
+			ORDER BY state IN ('completed', 'cancelled'), id DESC LIMIT 1)`, processID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// LastCompletedChangeovers is each process's last completed changeover, by
+// process id: a cutover, or a switch that ran none. An open or a cancelled one
+// made since flipped nothing and is passed over. One statement, a few newest
+// rows of each process by idx_changeovers_process_started; a process none was
+// completed at is absent.
+func LastCompletedChangeovers(db DBTX) (map[int64]Changeover, error) {
+	rows, err := db.Query(`SELECT ` + changeoverSelect + `
+		FROM processes p
+		JOIN process_changeovers c ON c.id = (SELECT id FROM process_changeovers
+			WHERE process_id = p.id AND state = 'completed' AND completed_at IS NOT NULL ORDER BY started_at DESC, id DESC LIMIT 1)
+		LEFT JOIN styles fs ON fs.id = c.from_style_id
+		LEFT JOIN styles ts ON ts.id = c.to_style_id`)
+	if err != nil {
+		return nil, fmt.Errorf("each process's last completed changeover: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]Changeover{}
+	for rows.Next() {
+		c, err := scanChangeover(rows)
+		if err != nil {
+			return nil, fmt.Errorf("each process's last completed changeover: %w", err)
+		}
+		out[c.ProcessID] = c
+	}
+	return out, rows.Err()
+}
+
 // GetChangeoverByID returns one changeover, or nil when the row is gone.
 //
 // The demand reconciler needs the row BY ID rather than by process:
@@ -156,7 +205,7 @@ var ErrChangeoverEnded = errors.New("the changeover has already ended")
 // and triggered_by and a cancel cannot overwrite a completion.
 // PIN: TestUpdateChangeoverState_AnEndedRowStaysEnded
 // PIN: TestDoor_TerminalWriteLatchedForCompleteAndCancel
-func UpdateChangeoverStateWithTrigger(db *sql.DB, id int64, state domain.ChangeoverState, triggeredBy, notes string) error {
+func UpdateChangeoverStateWithTrigger(db DBTX, id int64, state domain.ChangeoverState, triggeredBy, notes string) error {
 	completedAt := sql.NullString{}
 	if state.IsTerminal() {
 		completedAt = sql.NullString{Valid: true, String: clock.Now().UTC().Format(helpers.TimeLayout)}
@@ -224,8 +273,12 @@ func SetChangeoverVerifyMismatch(db *sql.DB, changeoverID int64, liveCATID strin
 }
 
 // LatestFlaggedChangeover returns the most recent changeover for a process that
-// carries a post-cutover verification flag (verify_live_catid set), or
-// (nil, nil) when none is flagged.
+// carries a post-cutover verification flag (verify_live_catid set) no START has
+// acted on since, or (nil, nil) for none. A START made after it (its row has an
+// episode, which a switch's record has not) acts on the flag unless Core refused
+// it (domain.TriggeredStartRefused): that one was taken back, and the flag
+// stands with its one-tap start.
+// PIN: TestLatestFlagged_AStartActsOnItUnlessCoreRefusedIt
 func LatestFlaggedChangeover(db *sql.DB, processID int64) (*Changeover, error) {
 	c, err := scanChangeover(db.QueryRow(`SELECT `+changeoverSelect+`
 		FROM process_changeovers c
@@ -233,7 +286,9 @@ func LatestFlaggedChangeover(db *sql.DB, processID int64) (*Changeover, error) {
 		LEFT JOIN styles fs ON fs.id = c.from_style_id
 		LEFT JOIN styles ts ON ts.id = c.to_style_id
 		WHERE c.process_id = ? AND c.verify_live_catid != ''
-		ORDER BY c.id DESC LIMIT 1`, processID))
+		  AND NOT EXISTS (SELECT 1 FROM process_changeovers n WHERE n.process_id = c.process_id
+			AND n.id > c.id AND n.origin_id <> '' AND n.triggered_by <> ?)
+		ORDER BY c.id DESC LIMIT 1`, processID, domain.TriggeredStartRefused))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -241,60 +296,6 @@ func LatestFlaggedChangeover(db *sql.DB, processID int64) (*Changeover, error) {
 		return nil, err
 	}
 	return &c, nil
-}
-
-// --- station tasks ---
-
-// ListChangeoverStationTasks returns every changeover_station_task for
-// one changeover.
-func ListChangeoverStationTasks(db *sql.DB, changeoverID int64) ([]StationTask, error) {
-	rows, err := db.Query(`SELECT t.id, t.process_changeover_id, t.operator_station_id, t.state,
-		t.updated_at, COALESCE(s.name, '')
-		FROM changeover_station_tasks t
-		LEFT JOIN operator_stations s ON s.id = t.operator_station_id
-		WHERE t.process_changeover_id = ?
-		ORDER BY s.sequence, s.name`, changeoverID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []StationTask
-	for rows.Next() {
-		var t StationTask
-		var updatedAt string
-		if err := rows.Scan(&t.ID, &t.ProcessChangeoverID, &t.OperatorStationID, &t.State,
-			&updatedAt, &t.StationName); err != nil {
-			return nil, err
-		}
-		t.UpdatedAt = helpers.ScanTime(updatedAt)
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
-// UpdateChangeoverStationTaskState writes the state on a station task.
-func UpdateChangeoverStationTaskState(db *sql.DB, id int64, state domain.StationTaskState) error {
-	_, err := db.Exec(`UPDATE changeover_station_tasks SET state=?, updated_at=? WHERE id=?`,
-		state, clock.Now().UTC().Format(helpers.TimeLayout), id)
-	return err
-}
-
-// GetChangeoverStationTaskByStation returns the station task for one
-// (changeover, station) pair.
-func GetChangeoverStationTaskByStation(db *sql.DB, changeoverID, stationID int64) (*StationTask, error) {
-	row := db.QueryRow(`SELECT t.id, t.process_changeover_id, t.operator_station_id, t.state,
-		t.updated_at, COALESCE(s.name, '')
-		FROM changeover_station_tasks t
-		LEFT JOIN operator_stations s ON s.id = t.operator_station_id
-		WHERE t.process_changeover_id = ? AND t.operator_station_id = ? LIMIT 1`, changeoverID, stationID)
-	var t StationTask
-	var updatedAt string
-	if err := row.Scan(&t.ID, &t.ProcessChangeoverID, &t.OperatorStationID, &t.State,
-		&updatedAt, &t.StationName); err != nil {
-		return nil, err
-	}
-	t.UpdatedAt = helpers.ScanTime(updatedAt)
-	return &t, nil
 }
 
 // --- node tasks ---
@@ -425,9 +426,136 @@ func GetChangeoverNodeTaskByEvacOrderID(db *sql.DB, orderID int64) (*NodeTask, e
 	return &t, nil
 }
 
-// UpdateChangeoverNodeTaskState writes the state on a node task.
+// ErrNodeTaskMove is a node-task write the transition table refuses
+// (domain.NodeTaskState.CanMoveTo): nothing was written.
+var ErrNodeTaskMove = errors.New("the node task's state may not move there")
+
+// UpdateChangeoverNodeTaskState writes the state on a node task, guarded by
+// the transition table: the write lands only while the task is in a state that
+// may move to state (domain.NodeTaskStatesBefore), in the statement's own
+// condition, so a late writer cannot move a task another writer has moved on.
+// A refusal wraps ErrNodeTaskMove and names the state the task is in; a task
+// that does not exist is written nothing.
+// PIN: TestUpdateChangeoverNodeTaskState_RefusesAMoveTheTableDoesNotHold
 func UpdateChangeoverNodeTaskState(db *sql.DB, id int64, state domain.NodeTaskState) error {
-	_, err := db.Exec(`UPDATE changeover_node_tasks SET state=?, updated_at=? WHERE id=?`, state, clock.Now().UTC().Format(helpers.TimeLayout), id)
+	from := domain.NodeTaskStatesBefore(state)
+	args := []any{state, clock.Now().UTC().Format(helpers.TimeLayout), id}
+	for _, s := range from {
+		args = append(args, s)
+	}
+	res, err := db.Exec(`UPDATE changeover_node_tasks SET state=?, updated_at=? WHERE id=? AND state IN (`+
+		strings.TrimSuffix(strings.Repeat("?,", len(from)), ",")+`)`, args...)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	var was domain.NodeTaskState
+	if err := db.QueryRow(`SELECT state FROM changeover_node_tasks WHERE id=?`, id).Scan(&was); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("node task %d: %w", id, err)
+	}
+	return fmt.Errorf("node task %d is %s, not moved to %s: %w", id, was, state, ErrNodeTaskMove)
+}
+
+// MarkChangeoverCancellingIn marks the active changeover id cancelling inside
+// tx, CANCEL's mark beside its act: only from active, in the statement's own
+// condition. It reports whether this call marked it.
+// PIN: TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow
+func MarkChangeoverCancellingIn(tx *sql.Tx, id int64) (bool, error) {
+	return moveChangeoverState(tx, id, domain.ChangeoverActive, domain.ChangeoverCancelling)
+}
+
+// ReopenCancellingChangeover puts the changeover id back to active from
+// cancelling, Core's refusal of its CANCEL: only while it is cancelling, so a
+// cancel already finished stays cancelled. It reports whether it reopened it.
+// PIN: TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear
+func ReopenCancellingChangeover(db *sql.DB, id int64) (bool, error) {
+	return moveChangeoverState(db, id, domain.ChangeoverCancelling, domain.ChangeoverActive)
+}
+
+// MarkStartRefused begins the taking back of the changeover id, whose START
+// Core refused: it reads cancelling, with domain.TriggeredStartRefused and why
+// (the sentence, appended to the notes), only while it is active and every
+// position it changes still waits, so nothing of its own has been ordered; all
+// in the statement's own condition. CANCEL's writes end it from there
+// (engine cancelChangeoverWrites), at boot when the Edge stops in between. It
+// reports whether this call marked it.
+// PIN: TestMarkStartRefused_OnlyWhileEveryPositionWaits
+func MarkStartRefused(db *sql.DB, id int64, why string) (bool, error) {
+	res, err := db.Exec(`UPDATE process_changeovers SET state=?, triggered_by=?,
+		notes=CASE WHEN notes = '' THEN ? ELSE notes || '; ' || ? END, updated_at=?
+		WHERE id=? AND state=? AND completed_at IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM changeover_node_tasks t WHERE t.process_changeover_id = process_changeovers.id
+			AND t.situation <> ? AND t.state <> ?)`,
+		domain.ChangeoverCancelling, domain.TriggeredStartRefused, why, why,
+		clock.Now().UTC().Format(helpers.TimeLayout), id, domain.ChangeoverActive,
+		domain.SituationUnchanged, domain.NodeTaskWaiting)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// moveChangeoverState writes to on changeover id only while it is from.
+func moveChangeoverState(ex interface {
+	Exec(string, ...any) (sql.Result, error)
+}, id int64, from, to domain.ChangeoverState) (bool, error) {
+	res, err := ex.Exec(`UPDATE process_changeovers SET state=?, updated_at=? WHERE id=? AND state=? AND completed_at IS NULL`,
+		to, clock.Now().UTC().Format(helpers.TimeLayout), id, from)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// ClaimWaitingNodeTask moves a waiting node task to to for the one caller that
+// plans it: swap_required, its orders to be made, or unchanged, a position the
+// plan moves nothing at, which is finished. Its note goes with the same write,
+// whatever it says: it was why the position waited. Only while the task is
+// waiting and its changeover is active, in the statement's own condition (a move
+// the transition table holds, domain.NodeTaskState.CanMoveTo). It reports
+// whether this call moved it; false is a task another caller claimed, one no
+// longer waiting, or a changeover a CANCEL marked first.
+// PIN: TestClaimWaitingNodeTask_OnceAndOnlyWhileItsChangeoverIsActive
+func ClaimWaitingNodeTask(db *sql.DB, id int64, to domain.NodeTaskState) (bool, error) {
+	if (to != domain.NodeTaskSwapRequired && to != domain.NodeTaskUnchanged) || !domain.NodeTaskWaiting.CanMoveTo(to) {
+		return false, fmt.Errorf("node task %d not claimed to %s: %w", id, to, ErrNodeTaskMove)
+	}
+	res, err := db.Exec(`UPDATE changeover_node_tasks SET state=?, skip_note='', updated_at=? WHERE id=? AND state=?
+		AND EXISTS (SELECT 1 FROM process_changeovers c
+			WHERE c.id = changeover_node_tasks.process_changeover_id AND c.state=?)`,
+		to, clock.Now().UTC().Format(helpers.TimeLayout), id, domain.NodeTaskWaiting,
+		domain.ChangeoverActive)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// PutBackReleasedNodeTask writes was on a node task still at released, for
+// orderID's release that Core did not take, in one statement. It undoes only
+// that release's mark: a task anything has moved on since, or one released by
+// its other order's end (delivered, confirmed or skipped, as the completion
+// chain and the skip write it), is left as it stands. A was the transition
+// table does not allow out of released (CanPutBackTo) is refused with
+// ErrNodeTaskMove and writes nothing.
+func PutBackReleasedNodeTask(db *sql.DB, id, orderID int64, was domain.NodeTaskState) error {
+	if !domain.NodeTaskReleased.CanPutBackTo(was) {
+		return fmt.Errorf("node task %d not put back to %q: %w", id, was, ErrNodeTaskMove)
+	}
+	_, err := db.Exec(`UPDATE changeover_node_tasks SET state=?, updated_at=? WHERE id=? AND state=?
+		AND NOT EXISTS (SELECT 1 FROM orders o
+			WHERE o.id IN (changeover_node_tasks.next_material_order_id, changeover_node_tasks.old_material_release_order_id)
+			  AND o.id <> ? AND o.status IN (?, ?, ?))`,
+		was, clock.Now().UTC().Format(helpers.TimeLayout), id, domain.NodeTaskReleased,
+		orderID, protocol.StatusDelivered, protocol.StatusConfirmed, protocol.StatusSkipped)
 	return err
 }
 

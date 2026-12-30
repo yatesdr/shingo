@@ -65,6 +65,16 @@ func TestClockVariants(t *testing.T) {
 	}
 }
 
+func TestInSentence(t *testing.T) {
+	in := time.Date(2026, 12, 23, 7, 12, 0, 0, time.UTC)
+	if got := InSentence(in, chicago(t)); got != "Dec 23 at 01:12 CST" {
+		t.Errorf("InSentence = %q, want Dec 23 at 01:12 CST", got)
+	}
+	if got := InSentence(in, nil); got != "Dec 23 at 07:12 UTC" {
+		t.Errorf("InSentence with no zone = %q, want it to say UTC", got)
+	}
+}
+
 // TestDSTBoundary names the convention's known cost: across the US fall-back
 // transition one wall-clock hour occurs twice, and only displayLayout's zone
 // abbreviation ("01:30 CDT", "01:30 CST") tells the pair apart.

@@ -3,6 +3,7 @@
 package www
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,7 +12,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/debuglog"
 	"shingo/protocol/testutil"
 	"shingoedge/engine"
@@ -88,6 +91,77 @@ func shotsServer(t *testing.T, router http.Handler, mount func(mux *http.ServeMu
 		t.Fatal("no session cookie from /login — the desktop shots would photograph the login page")
 	}
 	return srv
+}
+
+// coreHeard is a shots harness's Core heard since the Edge started: a bins copy
+// held, with no bin in it, and an ack. Until then the station's sign reads
+// "Bins not known yet" and START is grey.
+func coreHeard(t *testing.T, eng *engine.Engine) {
+	t.Helper()
+	snap := protocol.NodeBinsSnapshot{Rows: []protocol.NodeBinsRow{}, Groups: []protocol.NodeBinsGroup{}}
+	var err error
+	if snap.Digest, err = protocol.NodeBinsDigest(snap); err != nil {
+		t.Fatalf("the bins copy's digest: %v", err)
+	}
+	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "Core's bins copy")
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: protocol.AskKinds()})
+}
+
+// shotsCore is a shots harness's Core for a changeover's two asks
+// (protocol.AskChangeoverLook, AskChangeoverAct): its ack names every ask
+// kind, and each such ask on eng's outbox is put to answer until the test
+// ends. A nil answer leaves the ask out, as a Core whose answer is still to
+// come, and it is put to answer again at the next poll.
+func shotsCore(t *testing.T, eng *engine.Engine, answer func(kind string, ask protocol.ChangeoverAsk) *protocol.EdgeAnswer) {
+	t.Helper()
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Asks: protocol.AskKinds()})
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+			msgs, err := eng.DB().ListPendingOutbox(100)
+			if err != nil {
+				continue
+			}
+			for _, m := range msgs {
+				var env protocol.Envelope
+				var data protocol.Data
+				var ask protocol.EdgeAsk
+				var body protocol.ChangeoverAsk
+				if m.MsgType != protocol.SubjectEdgeAsk || json.Unmarshal(m.Payload, &env) != nil ||
+					json.Unmarshal(env.Payload, &data) != nil || json.Unmarshal(data.Body, &ask) != nil ||
+					(ask.Kind != protocol.AskChangeoverLook && ask.Kind != protocol.AskChangeoverAct) ||
+					json.Unmarshal(ask.Body, &body) != nil {
+					continue
+				}
+				a := answer(ask.Kind, body)
+				if a == nil || eng.DB().AckOutbox(m.ID) != nil {
+					continue
+				}
+				eng.HandleEdgeAnswer(&protocol.Envelope{Type: protocol.TypeData, CorID: env.ID}, a)
+			}
+		}
+	}()
+	t.Cleanup(func() { close(stop); <-done })
+}
+
+// nothingComing is shotsCore's answer for a line no robot is bringing a bin
+// to: each look and act answered at once, naming no orders.
+func nothingComing(t *testing.T) func(kind string, ask protocol.ChangeoverAsk) *protocol.EdgeAnswer {
+	return func(kind string, ask protocol.ChangeoverAsk) *protocol.EdgeAnswer {
+		raw, err := json.Marshal(protocol.ChangeoverOrders{Process: ask.Process, Changeover: ask.Changeover,
+			OnlyOrigin: ask.OnlyOrigin})
+		if err != nil {
+			t.Errorf("encode Core's answer: %v", err)
+			return nil
+		}
+		return &protocol.EdgeAnswer{Kind: kind, Status: protocol.AnswerOK, Body: raw}
+	}
 }
 
 func chromeBinary() string {

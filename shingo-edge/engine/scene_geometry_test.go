@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"reflect"
 	"testing"
 
 	"shingo/protocol"
@@ -23,6 +24,8 @@ func completeScene() ([]protocol.ScenePointInfo, []protocol.SceneEdgeInfo) {
 func TestSceneGeometry_HotCopyFollowsTheCompleteOrNothingRule(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}
+	e.link = newCoreLink(e)
+	e.copies = newCoreCopies(e, "")
 	if e.SceneRevision() != "" || e.SceneGeometry() != nil {
 		t.Fatal("a fresh engine must hold no revision and no geometry")
 	}
@@ -61,15 +64,34 @@ func TestSceneGeometry_HotCopyFollowsTheCompleteOrNothingRule(t *testing.T) {
 	}
 }
 
-// TestSceneGeometry_NameSetStillComesFromSetSceneGraph: the validator's name
-// set keeps its own path and its own "nil means could not look" contract; the
-// geometry cache is a second consumer of the same points, not a replacement.
-func TestSceneGeometry_NameSetStillComesFromSetSceneGraph(t *testing.T) {
+// TestScenePointNames_AreTheHeldMaps: a key route is checked against the points
+// of the map held, a plain waypoint among them. With no map the set is nil,
+// "could not look": an empty one would refuse every key route. A reply that
+// brings the names alone changes none, and a restart has them before Core is
+// heard.
+func TestScenePointNames_AreTheHeldMaps(t *testing.T) {
 	t.Parallel()
-	e := &Engine{}
+	first := testEngine(t, testEngineDB(t))
+	if got := first.ScenePointNames(); got != nil {
+		t.Errorf("with no map held the points are %v, want nil", got)
+	}
 	pts, eds := completeScene()
-	e.SetSceneGeometry("rev-1", pts, eds)
-	if e.ScenePointNames() != nil {
-		t.Error("SetSceneGeometry populated the validator's name set — that is SetSceneGraph's job")
+	pts = append(pts, protocol.ScenePointInfo{InstanceName: "LM119", ClassName: "LocationMark", PosX: fp(-17.5), PosY: fp(58)},
+		protocol.ScenePointInfo{ClassName: "LocationMark", PosX: fp(1), PosY: fp(1)})
+	first.ApplyNodeList(&protocol.NodeListResponse{Digest: "n1", ScenePoints: pts, SceneEdges: eds, SceneRevision: "rev-1"})
+	want := map[string]bool{"PLN_01": true, "AP143": true, "LM119": true}
+	if got := first.ScenePointNames(); !reflect.DeepEqual(got, want) {
+		t.Errorf("the points of a map = %v, want %v", got, want)
+	}
+	np, ne := namesOnly()
+	first.ApplyNodeList(&protocol.NodeListResponse{Digest: "n1", ScenePoints: np, SceneEdges: ne, SceneRevision: "rev-1"})
+	if got := first.ScenePointNames(); !reflect.DeepEqual(got, want) {
+		t.Errorf("after a reply with the names alone the points are %v, want %v", got, want)
+	}
+
+	eng := restartedEdge(t, first)
+	eng.loadSceneGeometry()
+	if got := eng.ScenePointNames(); !reflect.DeepEqual(got, want) {
+		t.Errorf("after a restart the points are %v, want %v", got, want)
 	}
 }

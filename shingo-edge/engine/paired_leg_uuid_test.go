@@ -63,30 +63,18 @@ func assertMutuallyPaired(t *testing.T, reqs []protocol.ComplexOrderRequest) {
 	}
 }
 
-// THE PRODUCE PATH. Leg A (supply) is created first, so before this change it
+// THE REQUEST PATH. Leg A (supply) is created first, so before this change it
 // was the leg that could not name a sibling that did not exist yet.
-func TestApplyProducePlan_BothLegsGoOutPaired(t *testing.T) {
+func TestSendSwap_BothLegsGoOutPaired(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)
-	runtime, err := db.GetProcessNodeRuntime(nodeID)
-	testutil.MustNoErr(t, err, "get runtime")
 
-	plan := &ProducePlan{
-		Dispatch: &SwapDispatch{
-			ProcessNode: claim.CoreNodeName,
-			Orders: []SwapOrder{
-				{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: "MARKET"}, {Action: "dropoff", Node: "INDEX-B"}}, DeliveryNode: "INDEX-B"},
-				{Steps: []protocol.ComplexOrderStep{{Action: "pickup", Node: claim.CoreNodeName}, {Action: "dropoff", Node: "MARKET"}}},
-			},
-		},
-	}
-
-	_, err = eng.applyProducePlan(node, runtime, claim, plan, ordermgr.Attached("episode-pair"))
-	testutil.MustNoErr(t, err, "applyProducePlan")
+	_, err = eng.sendSwap(node, 1, pairSwapFor(claim), ordermgr.Attached("episode-pair"))
+	testutil.MustNoErr(t, err, "sendSwap")
 
 	assertMutuallyPaired(t, complexRequestsOnTheWire(t, db))
 	_ = nodeID

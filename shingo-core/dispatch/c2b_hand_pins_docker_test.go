@@ -28,7 +28,7 @@ func TestC2bPin_ADigLegIsBornHoldingNothing(t *testing.T) {
 
 	d, _ := newTestDispatcher(t, db, testdb.NewSuccessBackend())
 	demand := mkQueuedComplexParent(t, db, "uuid-c2b-leg-born", bp.Code)
-	d.handleComplexBuriedOnReplay(demand, &BuriedError{Bin: target, Slot: slots[2], LaneID: lane.ID})
+	d.handleComplexBurial(demand, &BuriedError{Bin: target, Slot: slots[2], LaneID: lane.ID})
 
 	legs, err := db.ListChildOrders(demand.ID)
 	testutil.MustNoErr(t, err, "list the dig's legs")

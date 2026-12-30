@@ -1,5 +1,5 @@
-// return_sources.go — where the plant DECLARES a bin is used from, for the
-// cancel-return policy (engine/cancel_return.go, its only caller).
+// return_sources.go — where the plant DECLARES a bin is used from, for the one
+// home chooser's walk (dispatch/bin_home.go, its only caller).
 //
 // A place this file names is a place the finder serves: claims' inbound sources
 // for fulls (dispatch.SourceFinder tiers 1/2), claims' declared empties places
@@ -12,27 +12,31 @@ package store
 import (
 	"fmt"
 
+	"shingocore/store/bins"
 	"shingocore/store/loaders"
 )
 
-// ReturnSourcesForPayload names the nodes the plant will source a full bin of
-// payload from the next time a line asks for it, best first, from two tables:
+// ReturnSourcesForPayload names the nodes a full bin of payload goes home to,
+// the places the plant sources it from or takes it to, best first, from two
+// tables:
 //
 //	style_claims  a line's CONSUME claim names where it draws its payload from
-//	              (inbound_source, v121) — the node the Edge stamps as the
+//	              (inbound_source, v121): the node the Edge stamps as the
 //	              order's SourceNode when the line asks again, and the scope
-//	              Core's finder resolves inside and never widens. Matched on the
-//	              claim's payload_code or its allowed set (a JSON array in TEXT).
+//	              Core's finder resolves inside and never widens. A PRODUCE
+//	              claim names where its finished fulls go (outbound_destination).
+//	              Matched on the claim's payload_code or its allowed set (a
+//	              JSON array in TEXT).
 //	bin_loaders   an UNLOADER's (role consume) inbound_source is where its fulls
 //	              come from, and its payloads are its bin_loader_payloads rows
 //	              (shared window) or its pinned homes (dedicated positions). The
 //	              Edge publisher never mirrors a loader's own claim into
 //	              style_claims, so this table is the only place Core holds it.
 //
-// Consume only: a produce claim's inbound_source is where a press draws its
-// empties. The order is the policy's walk: a claim at one of ownNodes first,
-// then claims under a style a process is running now (an unloader ranks after
-// them), then by name. Blank sources are dropped, as Core reads a blank leg as
+// A produce claim's inbound_source is where a line draws its empties, and is
+// not named. The order is the walk's: a claim at one of ownNodes first, then
+// claims under a style a process is running now (an unloader ranks after
+// them), then by name. Blank places are dropped, as Core reads a blank leg as
 // "unknown". One statement; idx_style_claims_payload serves the payload match.
 func (db *DB) ReturnSourcesForPayload(payload string, ownNodes []string) ([]string, error) {
 	if payload == "" {
@@ -50,6 +54,16 @@ func (db *DB) ReturnSourcesForPayload(payload string, ownNodes []string) ([]stri
 			  LEFT JOIN process_styles ps
 			    ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
 			 WHERE sc.role = 'consume' AND sc.inbound_source <> ''
+			   AND (sc.payload_code = $1
+			        OR (sc.allowed_payload_codes <> '[]' AND sc.allowed_payload_codes::jsonb ? $1))
+			UNION ALL
+			SELECT sc.outbound_destination,
+			       (sc.core_node_name = ANY($2)),
+			       COALESCE(ps.is_active, false)
+			  FROM style_claims sc
+			  LEFT JOIN process_styles ps
+			    ON ps.process_id = sc.process_id AND ps.style_id = sc.style_id
+			 WHERE sc.role = 'produce' AND sc.outbound_destination <> ''
 			   AND (sc.payload_code = $1
 			        OR (sc.allowed_payload_codes <> '[]' AND sc.allowed_payload_codes::jsonb ? $1))
 			UNION ALL
@@ -79,7 +93,7 @@ func (db *DB) ReturnSourcesForPayload(payload string, ownNodes []string) ([]stri
 // Not a kanban supporting a process or its overflow: neither says where this
 // line's empties go (the caller follows a named kanban's own overflow, one
 // hop). A claim counts for the type when its payload's carrier rule admits it
-// (helpers.PayloadBinTypeRuleArm), a loader when any payload does, and a claim
+// (bins.UndeclaredCarrierRuleSQL), a loader when any payload does, and a claim
 // with no payload counts.
 func (db *DB) EmptiesPlacesForBinType(binTypeID int64, ownNodes []string) ([]string, error) {
 	if ownNodes == nil {
@@ -87,11 +101,7 @@ func (db *DB) EmptiesPlacesForBinType(binTypeID int64, ownNodes []string) ([]str
 	}
 	unloader := loaders.ActsAsUnloaderSQL("l")
 	admits := func(payloadExpr string) string {
-		return `(` + payloadExpr + ` = ''
-		     OR EXISTS (SELECT 1 FROM payload_bin_types pbt JOIN payloads p ON p.id = pbt.payload_id
-		                 WHERE p.code = ` + payloadExpr + ` AND pbt.bin_type_id = $1)
-		     OR NOT EXISTS (SELECT 1 FROM payload_bin_types pbt JOIN payloads p ON p.id = pbt.payload_id
-		                     WHERE p.code = ` + payloadExpr + `))`
+		return `NOT ` + bins.UndeclaredCarrierRuleSQL(payloadExpr, "$1::bigint")
 	}
 	return db.declaredPlaces(`
 		WITH named AS (

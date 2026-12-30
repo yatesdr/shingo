@@ -15,7 +15,10 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+
 	"shingo/protocol"
+	"shingoedge/domain"
 	"shingoedge/engine"
 )
 
@@ -45,9 +48,8 @@ func writeMaterialRequestError(w http.ResponseWriter, nodeID int64, kind string,
 	// unchanged for every existing consumer; `notice` is additive and tells a
 	// client that knows about it to render this quietly rather than in the
 	// colour reserved for things that are broken.
-	var advisory interface{ Advisory() bool }
-	if errors.As(err, &advisory) && advisory.Advisory() {
-		writeAdvisoryRefusal(w, err.Error())
+	if advisory(err) {
+		writeAdvisoryRefusal(w, err)
 		return
 	}
 	writeError(w, http.StatusBadRequest, err.Error())
@@ -123,22 +125,22 @@ func (h *Handlers) apiReleaseNodeStagedOrders(w http.ResponseWriter, r *http.Req
 	}
 	disp := buildReleaseDisposition(req)
 	if err := h.orchestration.ReleaseStagedOrders(id, disp); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
 }
 
-// apiResumeKeepStaged is the board's RESUME on a line whose keep-staged keeper
-// a cancel paused. It re-arms the keeper and refills the spot; nothing is sent
-// to the line.
-func (h *Handlers) apiResumeKeepStaged(w http.ResponseWriter, r *http.Request) {
+// apiRestartKeeper is a held keeper's RESTART tapped on the board: a person
+// restarting that keeper at the position (engine.RestartKeeper). {keeper} is
+// auto_reorder or keep_staged. Nothing is sent to the line.
+func (h *Handlers) apiRestartKeeper(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid node id")
 		return
 	}
-	if err := h.orchestration.ResumeKeepStaged(id); err != nil {
+	if err := h.orchestration.RestartKeeper(id, domain.Keeper(chi.URLParam(r, "keeper"))); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -146,16 +148,24 @@ func (h *Handlers) apiResumeKeepStaged(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiSendBack is SEND BACK on a tote press: {id} is the press's core position's
-// process node, as every process-node route is keyed (engine.SendBack).
+// process node, as every process-node route is keyed (engine.SendBack). The body
+// carries the cart its line drew on the outside.
 func (h *Handlers) apiSendBack(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid node id")
 		return
 	}
-	result, err := h.orchestration.SendBack(id)
+	var body binSeen
+	_ = json.NewDecoder(r.Body).Decode(&body) // no body at all is an old page's
+	seen, err := body.drawn()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	result, err := h.orchestration.SendBack(id, seen)
+	if err != nil {
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, result, "refreshMaterial")
@@ -172,6 +182,23 @@ func (h *Handlers) apiCancelSendBack(w http.ResponseWriter, r *http.Request) {
 	n, err := h.orchestration.CancelSendBack(id)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSONWithTrigger(w, r, map[string]int{"cancelled": n}, "refreshMaterial")
+}
+
+// apiCancelRequest is the CANCEL on a line's card while its request waits for
+// Core to take it (engine.CancelRequest). A shop-floor door like REQUEST, so
+// it calls off only what the station can still call off itself.
+func (h *Handlers) apiCancelRequest(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r, "id")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid node id")
+		return
+	}
+	n, err := h.orchestration.CancelRequest(id)
+	if err != nil {
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]int{"cancelled": n}, "refreshMaterial")

@@ -1,7 +1,7 @@
 // Unit tests for operator-board-model.js: the board's layout from its tiles,
-// the parts a loader tile draws, coverage, the CLEAR panel's highlight, a
-// window's words, the board a station of loader tiles draws (boardModel) and
-// its fit (fitBoard), with the proofs that no part number or bin code clips.
+// the parts a loader tile draws, coverage, the CLEAR panel's highlight, the board
+// a station of loader tiles draws (boardModel) and its fit (fitBoard), with the
+// proofs that no part number or bin code clips.
 //
 // A case of TestJSUnits: the model is pure, so it runs as it ships in a vm
 // with its `export`s dropped.
@@ -60,7 +60,7 @@ function tile(role, o) {
 }
 const press = { node: { id: 9 }, active_claim: { role: 'produce' } };
 function row(part, have, o) {
-    return Object.assign({ cell: 'CELL', part: part, role: 'consume', carrier: '', have_uop: have,
+    return Object.assign({ cell: 'CELL', part: part, role: 'consume', have_uop: have,
         capacity_uop: 100, incoming: false, node: 'WLN', process_id: 2, process_node_id: 2,
         reorder_uop: 0, waiting: false }, o || {});
 }
@@ -136,43 +136,38 @@ eq(states({ nodes: [held], serves: [
 ] }), ['ASKED-0:out', 'ASKED-4:waiting', 'ASKED-UNSEEN:waiting', 'ASKED-OVERPACK:waiting', 'NOT-ASKED:exposed',
     'ASKED-OVERPACK-COVERED:unknown', 'ASKED-COVERED:covered'],
 'coverage: a running row that has asked reads waiting with some left or an unknown count, out with none');
-eq(M.coverage({ nodes: [], serves: [row('PART-P', 3, { role: 'produce', carrier: 'TOTE-1' })] }).map(c => c.state), ['exposed'],
+eq(M.coverage({ nodes: [], serves: [row('PART-P', 3, { role: 'produce', carriers: ['TOTE-1'], rides: ['TOTE-1'] })] }).map(c => c.state), ['exposed'],
     'a produce row on an unloader: ready from the empties, absent here');
-eq(M.coverage({ nodes: [], serves: [row('PART-P', 3, { role: 'produce', carrier: 'TOTE-1' })],
+eq(M.coverage({ nodes: [], serves: [row('PART-P', 3, { role: 'produce', carriers: ['TOTE-1'], rides: ['TOTE-1'] })],
     empties: { rows: [{ bin_type: 'TOTE-1', have: 2 }] } }).map(c => c.state), ['covered'],
 'a produce row on an unloader with an empty of its type: covered');
+// A part may ride several bin types (row.rides, Core's rule answered on the
+// server): an empty of any of them covers its row; with no rides (no catalog
+// yet) no empty does.
+eq(M.coverage({ nodes: [], serves: [row('PART-P', 3, { role: 'produce', carriers: ['KD-1', 'TOTE-1'], rides: ['KD-1', 'TOTE-1'] })],
+    empties: { rows: [{ bin_type: 'KD-1', have: 0 }, { bin_type: 'TOTE-1', have: 2 }] } }).map(c => c.state), ['covered'],
+'a produce row whose part rides two bin types, with an empty of the second: covered');
+eq(M.coverage({ nodes: [], serves: [row('PART-P', 3, { role: 'produce' })],
+    empties: { rows: [{ bin_type: 'TOTE-1', have: 2 }] } }).map(c => c.state), ['exposed'],
+'a produce row with no rides (no catalog yet): an empty does not cover it');
 eq(M.coverage({}), [], 'no serves: no coverage');
 
 // ── clearHighlight ──
 const cart = tile('consume', { bin: { occupied: true, payload_code: 'PART-A', bin_type_code: 'TOTE-1' } });
-eq(M.clearHighlight(Object.assign({ assignment: { bin_type: 'KD-1' } }, cart), [row('PART-A', 0, { role: 'produce', waiting: true, carrier: 'TOTE-2' })]),
+eq(M.clearHighlight(Object.assign({ assignment: { bin_type: 'KD-1' } }, cart), [row('PART-A', 0, { role: 'produce', waiting: true, carriers: ['TOTE-2'], rides: ['TOTE-2'] })]),
     { bin_type: 'KD-1' }, 'clearHighlight: the window\'s assignment first');
-eq(M.clearHighlight(cart, [row('PART-A', 0, { role: 'produce', waiting: true, carrier: 'TOTE-2' })]), { bin_type: 'TOTE-2' },
+eq(M.clearHighlight(cart, [row('PART-A', 0, { role: 'produce', waiting: true, carriers: ['TOTE-2'], rides: ['TOTE-2'] })]), { bin_type: 'TOTE-2' },
     'clearHighlight: else a waiting row\'s bin type');
-eq(M.clearHighlight(cart, [row('PART-A', 0, { role: 'produce', carrier: 'TOTE-2' })]), { bin_type: 'TOTE-1' },
+eq(M.clearHighlight(cart, [row('PART-A', 0, { role: 'produce', carriers: ['TOTE-2'], rides: ['TOTE-2'] })]), { bin_type: 'TOTE-1' },
     'clearHighlight: else like for like, the cart\'s own type');
 eq(M.clearHighlight(tile('consume', { bin: { occupied: false } }), []), null, 'clearHighlight: nothing grounds a choice');
+const ridesTwo = { role: 'produce', waiting: true, carriers: ['KD-1', 'TOTE-1'], rides: ['KD-1', 'TOTE-1'] };
+eq(M.clearHighlight(cart, [row('PART-A', 0, ridesTwo)]), { bin_type: 'TOTE-1' },
+    'clearHighlight: a cart of a type the waiting row\'s part rides goes back as it is, not as the part\'s first carrier');
+eq(M.clearHighlight(tile('consume', { bin: { occupied: true, bin_type_code: 'RACK-1' } }), [row('PART-A', 0, ridesTwo)]),
+    { bin_type: 'KD-1' }, 'clearHighlight: a cart of a type the waiting row\'s part does not ride: the part\'s first carrier');
 
-// ── windowWords ──
-const W = (t, active) => M.windowWords(t, 'FULL', !!active);
-eq(W(tile('consume', { bin: stocked('PART-A') }), true), 'PART-A', 'an unloader window holding a full: the part, a next full inbound or not');
-eq(W(tile('consume', { bin: { occupied: false } }), true), 'AWAITING FULL', 'a live order: AWAITING');
-eq(W(tile('produce', { bin: stocked('PART-A') })), 'PART-A', 'a bin with a part: the part');
-eq(W(tile('produce', { runtime: { remaining_uop_cached: 4 } })), 'LOADED', 'counted parts, no bin read: LOADED');
-eq(W(tile('produce', { bin: { occupied: true, payload_code: '' } })), 'EMPTY', 'an empty: EMPTY');
-eq(W(tile('produce', { bin: { occupied: false } })), 'NO BIN', 'nothing there: NO BIN');
-eq(W(tile('produce')), 'COULD NOT LOOK', 'no bin read at all: COULD NOT LOOK (fixed: it said NO BIN)');
-{
-    // A home whose clear runs with its empty still on it: CLEARING, not AWAITING
-    // (the node grid's tile; the board's card says the same job).
-    const home = Object.assign(tile('produce', { bin: { occupied: true, payload_code: '' } }), {
-        orders: [{ status: 'reshuffling', order_type: 'move', source_node: 'W1', delivery_node: 'W1', payload_code: 'PART-A' }] });
-    home.node.core_node_name = 'W1';
-    eq(W(home, true), 'CLEARING', 'a home whose clear runs with its empty on it: CLEARING (changed: AWAITING)');
-    eq(W(Object.assign({}, home, { bin_state: { occupied: false } }), true), 'AWAITING FULL', 'the empty lifted: AWAITING, as before');
-    eq(vm.runInContext('CLEAR_RUNNING', ctx), 'Robot on its way for the empty · partial follows', 'the job words, one spelling for board and grid');
-}
-
+eq(vm.runInContext('CLEAR_RUNNING', ctx), 'Robot on its way for the empty · partial follows', 'the clear\'s job words, one spelling for board and panel');
 
 // ═════════════════════════════════════════════════════════════════════════════
 // The board
@@ -206,10 +201,14 @@ function bt(id, name, o) {
     if (o.partialFrom) t.buffer_partial = { node: o.partialFrom };
     if (o.alarm) t.ask_pending = o.alarm;
     if (o.askPending) t.ask_pending = o.askPending;
+    if (o.press) t.press = o.press;
+    if (o.request) t.request_press = o.request;
     return t;
 }
-const FULLBIN = (part, type) => ({ occupied: true, payload_code: part, stocked: true, bin_type_code: type || 'TOTE-1' });
-const EMPTYBIN = type => ({ occupied: true, payload_code: '', stocked: false, bin_type_code: type || '' });
+const FULLBIN = (part, type) => ({ bin_id: 7, epoch: 3, occupied: true, payload_code: part, stocked: true, bin_type_code: type || 'TOTE-1' });
+const EMPTYBIN = type => ({ bin_id: 8, epoch: 4, occupied: true, payload_code: '', stocked: false, bin_type_code: type || '' });
+// The bin an act names, as the tile drew it: which bin, and which load of it.
+const SAW_FULL = { bin_id: 7, epoch: 3 }, SAW_EMPTY = { bin_id: 8, epoch: 4 };
 const NOBIN = { occupied: false };
 const ord = (id, status, o) => Object.assign({ id: id, status: status, order_type: 'retrieve', payload_code: '',
     source_node: '', delivery_node: '', created_at: '2026-10-14T08:00:00Z' }, o || {});
@@ -267,18 +266,18 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
         ['SMN_1', 'PART-T', 'plain', '', 'C1 has 451 left'],
         ['SMN_7', 'PART-Y', 'plain', '', 'C7 has 2,000 left'],
         ['SMN_5', 'PART-U', 'plain', '', 'C5 count unknown'],
-        ['SMN_6', 'PART-N', 'plain', '', 'No cell runs this part'],
+        ['SMN_6', 'PART-N', 'plain', '', 'No line runs this part'],
     ], 'Load: out (red, ties in the plant\'s order), a cell changing over to a part it has none of (the same red), ' +
         'waiting (amber; an order queued at a count the Edge cannot read is waiting too, after the counted ones), ' +
         'then the printed count fewest first, unknown, a part no cell runs; no card says changeover');
     eq(zone(b, 'load').cards[0].spotWords + ' ' + zone(b, 'load').cards[0].spotCode, 'holds an empty KD-1',
         'Load: the spot line says what the home holds');
-    eq(zone(b, 'load').cards[0].act, { kind: 'load', node: 4, codes: ['PART-O'] }, 'Load: the card opens the load modal for its part');
+    eq(zone(b, 'load').cards[0].act, { kind: 'load', node: 4, saw: SAW_EMPTY, codes: ['PART-O'] }, 'Load: the card opens the load modal for its part');
     eq(b.words.slice(0, 3), ['9 to load', 'C4 out', 'C6 out'], 'top line: the count to load, then each cell out');
     // The failed served read: every Load card plain, the cells row says so.
     const failed = B({ station: {}, nodes: homes.slice(0, 1) });
     eq([cardSay(zone(failed, 'load').cards[0]), failed.cells.failed, failed.words],
-        [['SMN_1', 'PART-T', 'plain', '', 'Cells could not look'], true, ['1 to load', 'Cells: could not look']],
+        [['SMN_1', 'PART-T', 'plain', '', 'Lines: could not look'], true, ['1 to load', 'Lines: could not look']],
         'a failed served read: Load cards plain, the cells row could not look');
     // Nothing to load: the section keeps its title.
     const quiet = B({ station: {}, nodes: [bt(1, 'SMN_1', { dedicated: true, bin: FULLBIN('PART-A') })], serves: [row('PART-A', 9)] });
@@ -341,7 +340,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     // order), and a loaded carrier leaving on its outbound move draws no card.
     const l1 = ord(310, 'delivered', { order_type: 'retrieve_empty', source_node: 'LDR.SUPER', delivery_node: 'SMN_H1', payload_code: 'PART-A' });
     const pull = B({ station: {}, nodes: [bt(1, 'SMN_H1', { dedicated: true, bin: EMPTYBIN('KD-1'), orders: [l1] })], serves: [row('PART-A', 3)] });
-    eq(zone(pull, 'load').cards.map(c => c.act), [{ kind: 'load', node: 1, codes: ['PART-A'] }],
+    eq(zone(pull, 'load').cards.map(c => c.act), [{ kind: 'load', node: 1, saw: SAW_EMPTY, codes: ['PART-A'] }],
         'a delivered pull empty: LOAD, as before');
     const l2 = ord(311, 'dispatched', { order_type: 'move', source_node: 'SMN_H1', delivery_node: 'LDR.OUT', payload_code: 'PART-A' });
     const out = B({ station: {}, nodes: [bt(1, 'SMN_H1', { dedicated: true, bin: FULLBIN('PART-A'), orders: [l2] })], serves: [row('PART-A', 3)] });
@@ -401,11 +400,11 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
         { when: iso => ({ T1: '06:15', T2: 'Monday' })[iso] });
     eq(zone(b, 'refused').cards.map(cardSay), [
         ['SMN_A34', 'PART-A', 'red', '', 'CELL-4 212 left · 06:15'],
-        ['SMN_A28', 'PART-B', 'plain', '', 'No cell runs it · Monday'],
+        ['SMN_A28', 'PART-B', 'plain', '', 'No line runs it · Monday'],
     ], 'No parts available: red where a cell runs the part, plain where none does; the cell, then when it was said; red first ' +
         '(changed: "Waiting on the plant", every card plain; the floor asked for the red the old boards drew, SPR 2026-10-28)');
     eq([zone(b, 'refused').title, zone(b, 'refused').tone], ['No parts available', 'red'], 'No parts available: the section is red with a red card');
-    eq(zone(b, 'refused').cards[0].act, { kind: 'load', node: 1, codes: ['PART-A'] },
+    eq(zone(b, 'refused').cards[0].act, { kind: 'load', node: 1, saw: SAW_EMPTY, codes: ['PART-A'] },
         'No parts available: the tap opens the load modal (Undo and LOAD are there)');
     eq(zone(b, 'load').cards, [], 'a refused part has no Load card');
     eq(b.words.slice(0, 2), ['0 to load', '2 no parts'], 'top line counts the refusals');
@@ -439,7 +438,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     eq([z.folded, z.cards.map(cardSay), z.cards[0].number, z.cards[0].spotWords],
         [false, [['SMN_H1', 'PART-A', 'plain', '', 'Take the full bin off · partial on SMN_B1 comes here']], 1, 'full'],
         'partials opened by a tap: the numbered card, the home\'s spot line, the part, where the partial comes from');
-    eq(z.cards[0].act, { kind: 'clear-home', node: 1, home: 'SMN_H1', spot: 'SMN_B1', partial: false },
+    eq(z.cards[0].act, { kind: 'clear-home', node: 1, saw: SAW_FULL, home: 'SMN_H1', spot: 'SMN_B1', partial: false },
         'a partial\'s tap is the home\'s clear, naming the home and the spot, and the spot by its Core name for the post');
     z = P(spots(['open', 'partial', 'open']), 'SMN_B2');
     eq([z.tone, z.word, z.reason, z.folded, z.openedByBoard, z.cards.map(c => c.tone)],
@@ -449,6 +448,16 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     eq([amberAll.all.map(c => [c.spot, c.tone, c.act.kind]), zone(amberAll, 'partials').cards[0].tone],
         [[['SMN_H1', 'amber', 'clear-home'], ['SMN_H2', 'plain', 'modal']], 'plain'],
         'Show all: a Bring partials home card carries its section\'s amber (no section there to colour it), its tap the clear');
+    const pressed = press => {
+        const nodes = homesWith(spots(['open', 'partial', 'open']), 'SMN_B2');
+        nodes[0].press = press;
+        const c = B({ station: {}, nodes, serves: [] }).all[0];
+        return [c.tone, c.reason, c.note || ''];
+    };
+    const WAITS = 'BRING PARTIAL HOME sent, waiting for Core since 10:42', REFUSED = 'BRING PARTIAL HOME refused: the bin changed';
+    eq([pressed({ text: WAITS }), pressed({ text: REFUSED, refused: true })],
+        [['plain', WAITS, ''], ['amber', 'Take the full bin off · partial on SMN_B2 comes here', REFUSED]],
+        'Show all: a home whose clear waits for Core carries no colour, one Core refused keeps its section\'s');
     z = P(spots(['partial', 'partial', 'partial']), 'SMN_B3');
     eq([z.tone, z.word, z.reason, z.cards.map(c => [c.tone, c.number])], ['red', 'NOW', 'Buffer full · clear one', [['plain', 3]]],
         'a buffer of partials with no empty and no open spot: red, any card clears it');
@@ -529,7 +538,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     const heldAll = [1, 2, 3, 4, 5, 6, 7].map(i => bt(i, 'H' + i, { dedicated: true, parts: ['P' + i], bin: FULLBIN('P' + i) }));
     const many = M.cellsRow({ nodes: heldAll, serves: [1, 2, 3, 4, 5, 6, 7].map(i => row('P' + i, 10, { cell: 'C' + i }))
         .concat([row('PX', 3, { cell: 'C8' })]) });
-    eq([many.tiles.map(t => t.cell), many.more], [['C8'], 7], 'cells: past six, the covered cells fold into "+N more cells"');
+    eq([many.tiles.map(t => t.cell), many.more], [['C8'], 7], 'cells: past six, the covered cells fold into "+N more lines"');
 }
 
 // ── a whole kanban's card: the source the lit choice is for, or nothing short ──
@@ -575,9 +584,9 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
         bt(4, 'SMN_B5', { role: 'consume', parts: ['PART-L'], bin: NOBIN, carriers: ['KD-1'] }),
     ];
     const serves = [
-        row('PART-K', 400, { cell: 'PRESS-1', node: 'PLN_A1', role: 'produce', carrier: 'TOTE-2', capacity_uop: 400, waiting: true }),
-        row('PART-K', 120, { cell: 'PRESS-1', node: 'PLN_A4', role: 'produce', carrier: 'TOTE-2', capacity_uop: 400 }),
-        row('PART-L', 85, { cell: 'PRESS-2', node: 'PLN_A9', role: 'produce', carrier: 'KD-1', capacity_uop: 300 }),
+        row('PART-K', 400, { cell: 'PRESS-1', node: 'PLN_A1', role: 'produce', carriers: ['TOTE-2'], rides: ['TOTE-2'], capacity_uop: 400, waiting: true }),
+        row('PART-K', 120, { cell: 'PRESS-1', node: 'PLN_A4', role: 'produce', carriers: ['TOTE-2'], rides: ['TOTE-2'], capacity_uop: 400 }),
+        row('PART-L', 85, { cell: 'PRESS-2', node: 'PLN_A9', role: 'produce', carriers: ['KD-1'], rides: ['KD-1'], capacity_uop: 300 }),
     ];
     const empties = { group: 'EMPTY-SUPER', rows: [{ bin_type: 'TOTE-2', have: 0, spots: 1 }, { bin_type: 'KD-1', have: 2, spots: 1 }] };
     const b = B({ station: { name: 'Unloader' }, nodes: windows, serves: serves, empties: empties });
@@ -605,7 +614,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     eq(b.words, ['2 arrived', '3 at the windows', 'PRESS-1 full'], 'top line: the fulls arrived, the carts, and the press that is full');
     eq(w.cards.map(c => c.act.kind), ['push-empty', 'unload', 'unload'],
         'unloader windows (the old slot grid): an empty opens the empty-cart panel, a full the CLEAR');
-    eq(w.cards[1].act, { kind: 'unload', node: 1, carriers: ['TOTE-2', 'KD-1'], discarding: 180, leavesBare: false, lit: { bin_type: 'TOTE-2' }, cart: 'TOTE-2' },
+    eq(w.cards[1].act, { kind: 'unload', node: 1, saw: SAW_FULL, carriers: ['TOTE-2', 'KD-1'], discarding: 180, leavesBare: false, lit: { bin_type: 'TOTE-2' }, cart: 'TOTE-2' },
         'a full\'s CLEAR: its carriers and its count, the waiting press\'s bin lit');
     // One bin type at the station: no "Send back" / "Send it".
     const one = B({ station: {}, nodes: [windows[1], windows[2]], serves: [serves[2]], empties: empties });
@@ -615,6 +624,27 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
     const extra = { group: 'EMPTY-SUPER', rows: empties.rows.concat([{ bin_type: 'TOTE-9', have: 6, spots: 1 }]) };
     eq(B({ station: {}, nodes: windows, serves: serves, empties: extra }).presses.empties.lines.map(l => l.bin), ['TOTE-2', 'KD-1'],
         'Empties: no line for a type no served press uses');
+    // A press whose part rides two bin types (row.rides): the tile names both,
+    // an empty of either is ready, the Empties tile has a line for each, and a
+    // cart of either goes back as it is.
+    const both = [row('PART-K', 400, { cell: 'PRESS-1', node: 'PLN_A1', role: 'produce', carriers: ['KD-1', 'TOTE-2'],
+        rides: ['KD-1', 'TOTE-2'], capacity_uop: 400, waiting: true })];
+    const secondReady = { group: 'EMPTY-SUPER', rows: [{ bin_type: 'TOTE-2', have: 1, spots: 1 }, { bin_type: 'KD-1', have: 0, spots: 1 }] };
+    const two = B({ station: {}, nodes: windows, serves: both, empties: secondReady });
+    eq(two.presses.tiles.map(p => [p.bin, p.ready]), [['KD-1 or TOTE-2', true]],
+        'presses: a part on two bin types names both, and an empty of the second is ready');
+    eq(two.presses.empties.lines, [{ bin: 'KD-1', words: 'none' }, { bin: 'TOTE-2', words: '1 ready' }],
+        'Empties: a line for each bin type a served press rides');
+    eq(zone(two, 'windows').cards.map(c => [c.spot, c.reason]).sort(), [['SMN_B2', 'Send back TOTE-2'],
+        ['SMN_B3', 'Send it'], ['SMN_B4', 'Send back KD-1']],
+        'a cart of either type the waiting press rides goes back as it is: no "Change to"');
+    // Stopped (full, no empty ready of either type): the first cart whose
+    // send-back bin it rides is its red, sent back as it is.
+    const noneReady = { group: 'EMPTY-SUPER', rows: [{ bin_type: 'TOTE-2', have: 0, spots: 1 }, { bin_type: 'KD-1', have: 0, spots: 1 }] };
+    const stopped = B({ station: {}, nodes: windows, serves: both, empties: noneReady });
+    eq([zone(stopped, 'windows').cards.filter(c => c.tone === 'red').map(c => [c.spot, c.word, c.reason]),
+        stopped.presses.tiles.map(p => p.red)], [[['SMN_B3', 'NOW', 'Send back KD-1']], [true]],
+        'a stopped press on two bin types: its red is the first cart of either, sent back as it is');
     // A stage-1 unloader: no Empties tile, no note.
     const st1 = B({ station: {}, nodes: [bt(1, 'ST1', { role: 'consume', bin: FULLBIN('PART-A'), leavesBare: true })], serves: [], empties: empties });
     eq([st1.presses.empties, zone(st1, 'windows').cards[0].reason, zone(st1, 'windows').cards[0].act.leavesBare], [null, '', true],
@@ -691,7 +721,7 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
         { payload_code: 'PART-K', stocked: true, bin_type_code: 'KD-1', totes_on_cart: null, totes_per_layer: null }),
     uop: 40, carriers: ['TOTE-1', 'KD-1'] }), { assignment: { bin_type: 'TOTE-1', layers: 3 } });
     const empty = bt(2, 'SMN_C2', { role: 'consume', parts: ['PART-K'], bin: T(26, 8), carriers: ['TOTE-1', 'KD-1'] });
-    const serves = [row('PART-K', 10, { cell: 'PRESS-1', node: 'PLN_1', role: 'produce', carrier: 'TOTE-1', capacity_uop: 100 })];
+    const serves = [row('PART-K', 10, { cell: 'PRESS-1', node: 'PLN_1', role: 'produce', carriers: ['TOTE-1'], rides: ['TOTE-1'], capacity_uop: 100 })];
     const b = B({ station: {}, nodes: [win, empty], serves: serves, empties: view.empties });
     const w = zone(b, 'windows');
     const byspot = {};
@@ -742,14 +772,14 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
 {
     const bar = nodes => B({ station: {}, nodes: nodes, serves: [] }).bar;
     eq(bar([bt(1, 'SMN_A1', { bin: NOBIN, outbound: 'FG' })]).buttons.map(x => [x.label, x.enabled, x.act]),
-        [['Request empty', true, { kind: 'request-empty', node: 1 }], ['Pull from market', true, { kind: 'pull-from-market', node: 1 }]],
-        'board bar: Request empty and Pull from market, sentence case');
+        [['Request empty', true, { kind: 'request-empty', node: 1, saw: [] }]],
+        'board bar: Request empty alone, sentence case, whatever outbound the loader has');
     eq(bar([bt(1, 'SMN_A1', { bin: EMPTYBIN('') })]).buttons.map(x => [x.label, x.enabled]), [['Request empty — bin at node', false]],
-        'board bar: greyed with a bin parked; no Pull from market without an outbound');
+        'board bar: greyed with a bin parked');
     eq(bar([bt(1, 'SMN_A1', { dedicated: true })]), null, 'board bar: not on a home board');
     eq(bar([bt(1, 'ULN_1', { role: 'consume' }), bt(2, 'ULN_2', { role: 'consume' })]), null, 'board bar: not on a shared unloader');
     eq(bar([bt(1, 'ULN_M1', { role: 'consume', parts: ['PART-B', 'PART-A'], bin: NOBIN, operator: true }),
-        bt(2, 'SMN_M2', { bin: NOBIN })]).buttons[0].act, { kind: 'request-full', node: 1, payload: 'PART-A' },
+        bt(2, 'SMN_M2', { bin: NOBIN })]).buttons[0].act, { kind: 'request-full', node: 1, payload: 'PART-A', saw: [] },
     'board bar: Request full with the first part the board lists');
 }
 
@@ -775,9 +805,52 @@ eq([NOBIN, FULLBIN('PART-A'), Object.assign(FULLBIN('PART-A'), { partial: true }
 // An unloader's full asked of Core and not answered: the server's sentence is
 // the window card's note, so the board never shows the ask as nothing at all.
 {
-    const PENDING = 'A full of PART-A is asked of Core; no answer yet';
+    const PENDING = 'Request sent: PART-A';
     const b = B({ station: {}, nodes: [bt(1, 'SMN_U1', { role: 'consume', parts: ['PART-A'], bin: NOBIN, askPending: PENDING })], serves: [] });
     eq(zone(b, 'windows').cards.map(c => c.note), [PENDING], 'a pending U1 ask is the window card note');
+}
+
+// The last press at a window, in the server's words. One that waits for Core is
+// its card's reason, and the card is not lit; Core's refusal is its note, in
+// amber, before a note it has already. A window with no card gets one.
+{
+    const waits = what => ({ text: what + ' sent, waiting for Core since 10:42' });
+    const REFUSED = { text: 'CLEAR refused: the bin changed', refused: true };
+    const said = c => [c.spot, c.tone, c.word, c.reason, c.note || '', !!c.warn, c.act.kind];
+    const load = B({ station: {}, nodes: [bt(1, 'SMN_1', { dedicated: true, parts: ['PART-B'], bin: EMPTYBIN(''), press: waits('LOAD') }),
+        bt(2, 'SMN_2', { dedicated: true, bin: FULLBIN('PART-A'), press: REFUSED, askPending: 'Request sent: PART-A' })], serves: [] });
+    eq(zone(load, 'load').cards.map(said), [
+        ['SMN_1', 'plain', '', waits('LOAD').text, '', false, 'load'],
+        ['SMN_2', 'plain', '', '', REFUSED.text + ' · Request sent: PART-A', true, 'modal'],
+    ], 'a press waiting for Core, and one Core refused beside another note');
+
+    const off = B({ station: {}, nodes: [bt(1, 'SMN_U1', { role: 'consume', parts: ['PART-A'], bin: FULLBIN('PART-A'), press: waits('CLEAR') }),
+        bt(2, 'SMN_U2', { role: 'consume', parts: ['PART-A'], bin: FULLBIN('PART-A'), press: REFUSED })], serves: [] });
+    eq(zone(off, 'windows').cards.map(c => said(c).concat(!!c.flash)), [
+        ['SMN_U1', 'plain', '', waits('CLEAR').text, '', false, 'unload', false],
+        ['SMN_U2', 'green', 'ARRIVED', '', REFUSED.text, true, 'unload', true],
+    ], 'at an unloader: a CLEAR out stops the card pulsing, a refused one leaves it lit');
+
+    const out = B({ station: {}, nodes: [bt(1, 'SMN_1', { dedicated: true, parts: ['PART-B'], bin: EMPTYBIN(''), press: waits('LOAD') })],
+        serves: [row('PART-B', 0, { cell: 'CELL-1' })] });
+    eq(zone(out, 'load').cards.map(said), [['SMN_1', 'red', 'NOW', 'CELL-1 out', waits('LOAD').text, false, 'load']],
+        'a red card keeps its reason, the press in its note');
+}
+
+// The last request made at a window, in the server's words. The bar says the one
+// made from it; a card's own state stands, the request in its note.
+{
+    const OUT = { text: 'REQUEST EMPTY sent, waiting for Core since 10:42' };
+    const NO = { text: 'REQUEST EMPTY refused: every window is spoken for', refused: true };
+    const said = c => [c.spot, c.tone, c.word, c.reason, c.note || '', !!c.warn, c.act.kind];
+    const shared = B({ station: {}, nodes: [bt(1, 'SMN_A1', { bin: NOBIN, operator: true, request: OUT }), bt(2, 'SMN_A2', { bin: EMPTYBIN(''), operator: true, request: NO })],
+        serves: [row('PART-A', 0, { cell: 'C1' })] });
+    eq([shared.bar.says, shared.bar.buttons[0].enabled], [OUT, true], 'the bar says the request made from it waits, and can be pressed');
+    eq(zone(shared, 'load').cards.map(said), [['SMN_A2', 'red', 'NOW', 'C1 out', NO.text, true, 'load']],
+        'a request refused at another window is in its card\'s note, and the card keeps its state and its tap');
+    const home = B({ station: {}, nodes: [bt(1, 'SMN_1', { dedicated: true, bin: EMPTYBIN(''), request: OUT })], serves: [row('PART-A', 0, { cell: 'C1' })] });
+    eq([home.bar, zone(home, 'load').cards.map(said)], [null, [['SMN_1', 'red', 'NOW', 'C1 out', OUT.text, false, 'load']]],
+        'with no bar the first window\'s request is in its card\'s note');
 }
 
 // ── Show all: every tile in the plant's order ──
@@ -1132,6 +1205,12 @@ WIDTHS.forEach(function (w) {
     eq(M.ratioFor(null, Object.assign({ bin_ratio: 2 }, tile), 'P-8'), 8, 'ratio: a pile of the claim\'s part');
     eq(M.ratioFor({ 'P-4': { items: [{ parts_per_cycle: 4 }] } }, tile, 'P-4'), 4, 'ratio: another part from the templates');
     eq(M.ratioFor(null, tile, 'P-X'), 1, 'ratio: a part the board does not know reads as it always did');
+    // tilePart: the part the tile names, what the bin holds when the view says
+    // it is another part than the claim's (bin_part), else the claim's.
+    eq(M.tilePart(tile), 'P-8', 'part: a bin of the claim\'s part, or none, names the claim\'s');
+    eq(M.tilePart(Object.assign({ bin_part: 'P-2' }, tile)), 'P-2 (needs P-8)',
+        'part: a bin of another part names what it holds, and the part the position needs');
+    eq(M.tilePart({ active_claim: {} }), '', 'part: a claim with no part names none');
 }
 
 // ── stageTwoBanner: the running banner's rows ──

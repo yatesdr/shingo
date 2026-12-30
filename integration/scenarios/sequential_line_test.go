@@ -369,14 +369,21 @@ func (c *ksrCell) lineHolds(label string, want ...string) {
 // it started with.
 func (c *ksrCell) lineHoldsOneNew(label string, bt *corebins.BinType) {
 	c.t.Helper()
+	c.lineHoldsOne(label, bt, "KSR-LINE-BIN")
+}
+
+// lineHoldsOne asserts the line holds one bin, of type bt, and not the one
+// labelled not.
+func (c *ksrCell) lineHoldsOne(label string, bt *corebins.BinType, not string) {
+	c.t.Helper()
 	on := c.binsAt(ksrLine)
-	if len(on) != 1 || on[0].Label == "KSR-LINE-BIN" || on[0].BinTypeID != bt.ID {
+	if len(on) != 1 || on[0].Label == not || on[0].BinTypeID != bt.ID {
 		var got []string
 		for _, b := range on {
 			got = append(got, fmt.Sprintf("%s (type %d)", b.Label, b.BinTypeID))
 		}
 		c.dump(label)
-		c.t.Errorf("%s: the line holds %v, want one new bin of %s", label, got, bt.Code)
+		c.t.Errorf("%s: the line holds %v, want one bin of %s and not %q", label, got, bt.Code, not)
 	}
 }
 

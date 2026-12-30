@@ -77,8 +77,7 @@ func (e *Engine) cellEpisodeOrigin(node *processes.Node, claim *processes.NodeCl
 	key := protocol.CellEpisodeKey(name, string(claim.PayloadCode), claim.Role)
 	originID, _, err := e.joinOpenCellEpisode(key, protocol.EpisodeTriggerAutoreorder)
 	if err != nil {
-		// Attribution never blocks transport. Log and create unattributed, which
-		// is exactly what happens today.
+		// The order goes out all the same, unattributed.
 		e.logFn("demand_episode: join %s episode for backfill at node=%s: %v", claim.Role, node.Name, err)
 		return ordermgr.Origin{}
 	}
@@ -163,8 +162,9 @@ func (e *Engine) openCellEpisode(
 	// well as changeovers and thresholds.
 	e.logFn("demand_episode: OPENED kind=%s origin=%s key=%s trigger=%s expected_orders=%d opened_total=%d discretionary=%v",
 		row.Kind, row.OriginID, key, trigger, expected, openedTotal, discretionary)
-	// Ignored deliberately — see emitOriginState. A lost OPEN self-heals: the
-	// row is durable and the close carries the whole episode.
+	// Ignored deliberately: an open the outbox refused is missing at Core only
+	// until the episode next changes, as each change sends the whole row
+	// (emitOriginState).
 	_ = e.emitOriginState(row, nil, "", "")
 	return row.OriginID, false, nil
 }
@@ -304,11 +304,12 @@ func (e *Engine) evaluateCellLevel(claim *processes.NodeClaim, remainingUOP int)
 // direction: a produce node fills toward its level, so the state that needs
 // attention is a high reading, and recovery is the count dropping after the
 // full bin leaves. The level is DemandLevel: the claim's reorder point when it
-// asks early, else capacity. It shares below_reorder_since with the consume
-// side: a claim has one role, so the column means "since this claim's level
-// was breached".
-// PIN: TestProduceEarlyAsk_BreachesAtTheReorderPointNotAtCapacity
-func (e *Engine) evaluateProduceLevel(claim *processes.NodeClaim, remainingUOP int) (breached bool, shouldClose bool) {
+// asks early, else capacity. A bin holding another part's parts
+// (holdsOtherParts) breaches it whatever it counts, and is never relieved. It
+// shares below_reorder_since with the consume side: a claim has one role, so
+// the column means "since this claim's level was breached".
+// PIN: TestProduceEarlyAsk_BreachesAtTheReorderPointNotAtCapacity, TestLevelSweep_AProductionPositionHoldingAnotherPartsParts
+func (e *Engine) evaluateProduceLevel(claim *processes.NodeClaim, remainingUOP int, holdsOtherParts bool) (breached bool, shouldClose bool) {
 	// Nil-safe through DemandLevel, exactly as evaluateCellLevel is: a nil
 	// claim answers 0 and leaves through the no-level door.
 	level := claim.DemandLevel()
@@ -318,7 +319,7 @@ func (e *Engine) evaluateProduceLevel(claim *processes.NodeClaim, remainingUOP i
 	margin := e.cfg.HysteresisMargin(level)
 
 	switch {
-	case remainingUOP >= level:
+	case holdsOtherParts || remainingUOP >= level:
 		if claim.BelowReorderSince == nil {
 			now := time.Now().UTC()
 			if err := e.db.SetClaimBelowReorderSince(claim.ID, &now); err != nil {

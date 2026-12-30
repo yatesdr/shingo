@@ -96,7 +96,7 @@ func TestCounterDelta_ChangeoverWindowDrainsThePile(t *testing.T) {
 	eng := testEngine(t, db)
 	sink := &fakeDeltaSink{}
 	eng.SetInventoryDeltaSink(sink)
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: processID, StyleID: fromStyleID, Delta: 3})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: processID, StyleID: fromStyleID, Delta: 3})
 
 	if p := pileRows(t, db, nodeID)["SYN-PART-1/active"]; p.Qty != 7 {
 		t.Errorf("pile = %+v, want active 7 (10 - 3): the from-style tick drains the pile", p)
@@ -131,7 +131,7 @@ func TestCounterDelta_ABFallthroughDrainsTheParkedSidesPileFirst(t *testing.T) {
 	eng := testEngine(t, db)
 	sink := &fakeDeltaSink{}
 	eng.SetInventoryDeltaSink(sink)
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 5})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 5})
 
 	if rows := pileRows(t, db, nodeA); len(rows) != 0 {
 		t.Errorf("piles at A = %+v, want none: 2 against a tick of 5 drains to zero and the row goes", rows)
@@ -164,7 +164,7 @@ func TestCounterDelta_UnboundTickDrainsPileAndLogsOnlyTheRemainder(t *testing.T)
 	eng := testEngine(t, db)
 	sink := &fakeDeltaSink{}
 	eng.SetInventoryDeltaSink(sink)
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 5})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 5})
 
 	if len(sink.bucketCalls) != 1 || sink.bucketCalls[0].Drained != 2 {
 		t.Errorf("bucket calls = %+v, want one mark carrying Drained 2: the pile drains regardless of the bin", sink.bucketCalls)
@@ -276,6 +276,9 @@ func (f *cutoverFixture) cutover(t *testing.T) {
 	tasks, err := f.db.ListChangeoverNodeTasks(co.ID)
 	testutil.MustNoErr(t, err, "list tasks")
 	for _, task := range tasks {
+		if task.State.IsTerminal(task.Situation) {
+			continue // an unchanged position has nothing to release
+		}
 		for _, orderID := range []*int64{task.NextMaterialOrderID, task.OldMaterialReleaseOrderID} {
 			if orderID == nil {
 				continue
@@ -335,7 +338,7 @@ func TestCompleteCutover_StrandsEveryPileAndSendsBothLevels(t *testing.T) {
 	}
 	f.assertStranded(t)
 
-	f.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.processID, StyleID: f.toStyle, Delta: 3})
+	countStrokes(f.eng, CounterDeltaEvent{ProcessID: f.processID, StyleID: f.toStyle, Delta: 3})
 	if got := pileRows(t, f.db, f.keep)["SYN-PART-3/stranded"]; got.Qty != 11 {
 		t.Errorf("KEEP pile after a to-style tick = %+v, want stranded 11: a stranded pile never drains", got)
 	}
@@ -368,7 +371,7 @@ func TestSetProcessActiveStyle_StrandsEveryPileAndNothingRevives(t *testing.T) {
 	if levels := levelsInOutbox(t, f.db); len(levels) != 0 {
 		t.Errorf("flipping back sent %+v, want nothing", levels)
 	}
-	f.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.processID, StyleID: f.fromStyle, Delta: 3})
+	countStrokes(f.eng, CounterDeltaEvent{ProcessID: f.processID, StyleID: f.fromStyle, Delta: 3})
 	if got := pileRows(t, f.db, f.swap)["SYN-PART-1/stranded"]; got.Qty != 10 {
 		t.Errorf("SWAP stranded pile after the style came back = %+v, want 10 undrained", got)
 	}

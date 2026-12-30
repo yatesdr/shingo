@@ -93,7 +93,7 @@ func (c sbCell) row(t *testing.T, id int64) *domain.Order {
 func TestSendBack_TheMoveAndThePullOnTheOutside(t *testing.T) {
 	t.Parallel()
 	c := seedSendBackPress(t, testEngineDB(t))
-	res, err := c.eng.SendBack(c.press)
+	res, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 	testutil.MustNoErr(t, err, "SEND BACK")
 	m, p := res.Move, res.Pull
 	if m.OrderType != protocol.OrderTypeMove || m.SourceNode != sbOut || m.DeliveryNode != sbUnload ||
@@ -145,7 +145,7 @@ func TestSendBack_TheMoveAndThePullOnTheOutside(t *testing.T) {
 func TestSendBack_BothOrdersNameThePress(t *testing.T) {
 	t.Parallel()
 	c := seedSendBackPress(t, testEngineDB(t))
-	res, err := c.eng.SendBack(c.press)
+	res, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 	testutil.MustNoErr(t, err, "SEND BACK")
 	msgs, err := c.db.ListPendingOutbox(100)
 	testutil.MustNoErr(t, err, "outbox")
@@ -174,7 +174,7 @@ func TestSendBack_BothOrdersNameThePress(t *testing.T) {
 func TestSendBack_ThePullIsAPlainEmptyStatingItsWant(t *testing.T) {
 	t.Parallel()
 	c := seedSendBackPress(t, testEngineDB(t))
-	res, err := c.eng.SendBack(c.press)
+	res, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 	testutil.MustNoErr(t, err, "SEND BACK")
 	msgs, err := c.db.ListPendingOutbox(100)
 	testutil.MustNoErr(t, err, "outbox")
@@ -207,7 +207,7 @@ func TestSendBack_ThePullIsAPlainEmptyStatingItsWant(t *testing.T) {
 	}
 }
 
-// TestSendBack_WhatRefusesIt: a second tap meets SEND BACK in flight; a swap
+// TestSendBack_WhatRefusesIt: a second tap meets SEND BACK in flight at Core; a swap
 // queued on the press disables it; tops & bottoms already outside leaves
 // nothing to send back; an outside with no process node row says so.
 func TestSendBack_WhatRefusesIt(t *testing.T) {
@@ -215,9 +215,10 @@ func TestSendBack_WhatRefusesIt(t *testing.T) {
 	t.Run("double tap", func(t *testing.T) {
 		t.Parallel()
 		c := seedSendBackPress(t, testEngineDB(t))
-		_, err := c.eng.SendBack(c.press)
+		sent, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 		testutil.MustNoErr(t, err, "first tap")
-		if _, err := c.eng.SendBack(c.press); err == nil || !strings.Contains(err.Error(), "already in progress") {
+		testutil.MustNoErr(t, c.db.UpdateOrderStatus(sent.Move.ID, string(protocol.StatusAcknowledged)), "Core takes the move")
+		if _, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside)); err == nil || !strings.Contains(err.Error(), "already in progress") {
 			t.Fatalf("second tap: %v, want refused as in progress", err)
 		}
 		live, err := c.db.ListActiveOrdersByProcessNode(c.outside)
@@ -234,7 +235,7 @@ func TestSendBack_WhatRefusesIt(t *testing.T) {
 			ordermgr.NoDemand())
 		testutil.MustNoErr(t, err, "a swap leg")
 		testutil.MustNoErr(t, c.db.UpdateProcessNodeRuntimeOrders(c.press, &leg.ID, nil), "the press's slot")
-		if _, err := c.eng.SendBack(c.press); err == nil || !strings.Contains(err.Error(), "swap is queued or in flight") {
+		if _, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside)); err == nil || !strings.Contains(err.Error(), "swap is queued or in flight") {
 			t.Fatalf("SEND BACK with a swap queued: %v", err)
 		}
 	})
@@ -242,7 +243,7 @@ func TestSendBack_WhatRefusesIt(t *testing.T) {
 		t.Parallel()
 		c := seedSendBackPress(t, testEngineDB(t))
 		c.hold(t, sbCart(sbOut, "SB-TB", 78, 0), sbCart(sbPress, "SB-FRONT", 76, 0))
-		if _, err := c.eng.SendBack(c.press); err == nil || !strings.Contains(err.Error(), "nothing to send back") {
+		if _, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside)); err == nil || !strings.Contains(err.Error(), "nothing to send back") {
 			t.Fatalf("SEND BACK with tops & bottoms outside: %v", err)
 		}
 	})
@@ -250,7 +251,7 @@ func TestSendBack_WhatRefusesIt(t *testing.T) {
 		t.Parallel()
 		c := seedSendBackPress(t, testEngineDB(t))
 		testutil.MustNoErr(t, c.db.DeleteProcessNode(c.outside), "drop the outside's row")
-		if _, err := c.eng.SendBack(c.press); err == nil || err.Error() != sbOut+" has no process node on SB-PROC" {
+		if _, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside)); err == nil || err.Error() != sbOut+" has no process node on SB-PROC" {
 			t.Fatalf("SEND BACK with no outside row: %v", err)
 		}
 	})
@@ -261,7 +262,7 @@ func TestSendBack_WhatRefusesIt(t *testing.T) {
 func TestCancelSendBack_AbortsOnlyTheUnmoved(t *testing.T) {
 	t.Parallel()
 	c := seedSendBackPress(t, testEngineDB(t))
-	res, err := c.eng.SendBack(c.press)
+	res, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 	testutil.MustNoErr(t, err, "SEND BACK")
 	testutil.MustNoErr(t, c.db.UpdateOrderStatus(res.Move.ID, string(protocol.StatusInTransit)), "the move lifts")
 	n, err := c.eng.CancelSendBack(c.press)
@@ -282,7 +283,7 @@ func TestCancelSendBack_AbortsOnlyTheUnmoved(t *testing.T) {
 func TestSendBack_ARequestDuringItQueues(t *testing.T) {
 	t.Parallel()
 	c := seedSendBackPress(t, testEngineDB(t))
-	_, err := c.eng.SendBack(c.press)
+	_, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 	testutil.MustNoErr(t, err, "SEND BACK")
 	testutil.MustNoErr(t, c.db.SetProcessNodeRuntime(c.press, &c.claimID, 30), "a count")
 	res, err := c.eng.RequestProduceSwap(c.press, 0)
@@ -332,7 +333,7 @@ func TestStationView_SendBackLine(t *testing.T) {
 	build(t, c)
 	fed := len(counter.Statements())
 
-	_, err := c.eng.SendBack(c.press)
+	_, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 	testutil.MustNoErr(t, err, "SEND BACK")
 	if tile = build(t, c); tile.SendBack == nil || tile.SendBack.State != domain.SendBackWaiting || !tile.SendBack.CanCancel {
 		t.Fatalf("the line after SEND BACK: %+v", tile.SendBack)
@@ -402,7 +403,7 @@ func TestSendBack_TheLineAndTheRouteReadOneChangeover(t *testing.T) {
 			k.state(t, c)
 			l := line(t, c)
 			enabled := l != nil && l.State == domain.SendBackEnabled
-			_, err := c.eng.SendBack(c.press)
+			_, err := c.eng.SendBack(c.press, drawn(c.eng, c.outside))
 			if enabled == k.armed || (err == nil) != enabled {
 				t.Errorf("line %+v, route %v: want the line enabled %v and the route acting with it", l, err, !k.armed)
 			}

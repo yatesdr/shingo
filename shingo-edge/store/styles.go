@@ -66,18 +66,21 @@ func (db *DB) CloneStyle(kinds domain.CoreNodeKinds, srcID int64, name, descript
 
 // ListClaimsByContainmentDest returns every live claim whose containment
 // destination is dest (the containment release path's claim lookup).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ListClaimsByContainmentDest(dest string) ([]processes.NodeClaim, error) {
 	return processes.ListClaimsByContainmentDest(db.DB, dest)
 }
 
 // ListContainmentClaimsForPayload returns every live claim bound to a payload
 // that declares a containment destination (the recall path's work list).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ListContainmentClaimsForPayload(payloadCode string) ([]processes.NodeClaim, error) {
 	return processes.ListContainmentClaimsForPayload(db.DB, payloadCode)
 }
 
 // ListAllContainmentClaims returns every live claim that declares a
 // containment destination (the containment screen's node grouping).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ListAllContainmentClaims() ([]processes.NodeClaim, error) {
 	return processes.ListAllContainmentClaims(db.DB)
 }
@@ -85,6 +88,7 @@ func (db *DB) ListAllContainmentClaims() ([]processes.NodeClaim, error) {
 // ListProduceContainmentDestinations returns, per process id, the first
 // containment destination its live styles' produce claims declare (the
 // settings toggle's derived read).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (db *DB) ListProduceContainmentDestinations() (map[int64]string, error) {
 	return processes.ListProduceContainmentDestinations(db.DB)
 }

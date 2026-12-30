@@ -3,40 +3,11 @@ package telemetry
 import (
 	"database/sql"
 	"fmt"
-	"log"
 	"time"
 
 	"shingo/protocol"
 	"shingocore/store/internal/helpers"
 )
-
-// queryNoJIT runs a query with JIT compilation disabled, handing the rows to
-// scan before the transaction closes. The concurrency queries are cheap to run
-// and expensive to plan: the generate_series x correlated-subquery shape crosses
-// jit_above_cost, and compiling took most of GetHourlyConcurrency's time at a
-// plant. SET LOCAL needs a transaction (a bare SET on a pooled connection leaks
-// to whatever runs next), and the callback keeps the read-only tx alive exactly
-// as long as the cursor; the deferred rollback is the close.
-func queryNoJIT(db *sql.DB, query string, args []any, scan func(*sql.Rows) error) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback() //nolint:errcheck // read-only; rollback is the close
-
-	if _, err := tx.Exec(`SET LOCAL jit = off`); err != nil {
-		// Not fatal: a Postgres built without JIT rejects this. Run the query
-		// anyway rather than failing the panel over a planner hint.
-		log.Printf("telemetry: SET LOCAL jit=off unavailable, running with JIT: %v", err)
-	}
-
-	rows, err := tx.Query(query, args...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	return scan(rows)
-}
 
 // openOrderCond is the WHERE body selecting open orders a robot is on; alias is
 // the orders table alias. A robot is busy from its assignment (assignmentExpr)
@@ -259,21 +230,20 @@ func GetHourlyConcurrency(db *sql.DB, dayStart, dayEnd, now time.Time, stationID
 			SELECT gs FROM generate_series($1::timestamptz, LEAST($2::timestamptz - interval '1 hour', $3::timestamptz), interval '1 hour') gs
 		)` + peakPerBucketCTEs + `
 		SELECT gs AS hour, peak AS concurrency FROM peaks ORDER BY gs`
-	var out []HourConcurrency
-	err := queryNoJIT(db, q, args, func(rows *sql.Rows) error {
-		for rows.Next() {
-			var h HourConcurrency
-			if err := rows.Scan(&h.Hour, &h.Concurrency); err != nil {
-				return err
-			}
-			out = append(out, h)
-		}
-		return rows.Err()
-	})
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	defer rows.Close()
+	var out []HourConcurrency
+	for rows.Next() {
+		var h HourConcurrency
+		if err := rows.Scan(&h.Hour, &h.Concurrency); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
 }
 
 // DayConcurrency is one day's fleet-concurrency rollup for the multi-day Fleet
@@ -329,19 +299,18 @@ func GetDailyConcurrency(db *sql.DB, since, until, now time.Time, tz, stationID 
 			COALESCE(SUM(b.busy_s) / NULLIF(SUM(b.elapsed_s), 0), 0)::float8 AS avg
 		FROM hours b JOIN peaks p ON p.gs = b.gs
 		GROUP BY 1 ORDER BY 1`
-	var out []DayConcurrency
-	err := queryNoJIT(db, q, args, func(rows *sql.Rows) error {
-		for rows.Next() {
-			var d DayConcurrency
-			if err := rows.Scan(&d.Day, &d.Peak, &d.Avg); err != nil {
-				return err
-			}
-			out = append(out, d)
-		}
-		return rows.Err()
-	})
+	rows, err := db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	defer rows.Close()
+	var out []DayConcurrency
+	for rows.Next() {
+		var d DayConcurrency
+		if err := rows.Scan(&d.Day, &d.Peak, &d.Avg); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }

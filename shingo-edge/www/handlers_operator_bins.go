@@ -1,8 +1,7 @@
 // handlers_operator_bins.go — operator-driven bin operations: load, request
-// empty/full, clear (a bin, a loader's home, a node's order pointers), the
-// market's bins and pull, push an empty out, record a count, the loader's
-// supply refusal and the cell's answer, and the payload-manifest read from the
-// Edge's catalog copy.
+// empty/full, clear (a bin, a loader's home, a node's order pointers), push a
+// window's bin on its way, record a count, the loader's supply refusal and the
+// line's answer, and the payload-manifest read from the Edge's catalog copy.
 
 package www
 
@@ -13,13 +12,66 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/engine"
+	"shingoedge/orders"
 )
+
+// binSeen is the bin a press was made on, in its body: the bin its tile drew
+// when the person opened the button, and which load of it; both 0 where the
+// tile drew none. A bin on hold adds when the hold its row drew was put on.
+type binSeen struct {
+	BinID  *int64     `json:"bin_id"`
+	Epoch  *int64     `json:"epoch"`
+	HoldAt *time.Time `json:"hold_at"`
+}
+
+// loaderRequest is a REQUEST EMPTY's or a REQUEST FULL's body: the part, and each
+// loader's tile as the screen drew it when the person opened the button, none on
+// a screen with no loader. A body without the list is an old page's.
+type loaderRequest struct {
+	PayloadCode string             `json:"payload_code"`
+	Seen        *[]domain.TileSeen `json:"seen"`
+}
+
+// loaderRequestOf reads a request's node and body; false has answered the page.
+func loaderRequestOf(w http.ResponseWriter, r *http.Request) (id int64, part string, tiles []domain.TileSeen, ok bool) {
+	var req loaderRequest
+	id, err := parseID(r, "id")
+	if err != nil {
+		err = errors.New("invalid node id")
+	} else if err = json.NewDecoder(r.Body).Decode(&req); err == nil && req.Seen == nil {
+		err = errOldPage
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return 0, "", nil, false
+	}
+	return id, req.PayloadCode, *req.Seen, true
+}
+
+// errOldPage refuses a press that does not say what its screen drew: which bin and
+// which load it is on, or what was coming to the loader it asks. It is from a page
+// loaded before the station was upgraded to ask. A station's page reloads when it
+// hears of a new build (sse.go, serverInstance), but a press can come first, a page
+// whose first stream is to the new station has no older build to tell it from, and
+// the Production page shows a banner and stays as it is.
+var errOldPage = errors.New("this page is older than the station: refresh the page, then press again")
+
+// drawn is the bin as the engine takes it, or errOldPage. Nothing is filled in
+// for a page that did not say.
+// PIN: TestBinPress_FromAPageBeforeTheUpgrade
+func (b binSeen) drawn() (orders.SeenBin, error) {
+	if b.BinID == nil || b.Epoch == nil {
+		return orders.SeenBin{}, errOldPage
+	}
+	return orders.SeenBin{ID: *b.BinID, Epoch: *b.Epoch, HoldAt: b.HoldAt}, nil
+}
 
 func (h *Handlers) apiLoadBin(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
@@ -28,6 +80,7 @@ func (h *Handlers) apiLoadBin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		binSeen
 		PayloadCode string                        `json:"payload_code"`
 		UOPCount    *int64                        `json:"uop_count"`
 		Manifest    []protocol.IngestManifestItem `json:"manifest"`
@@ -36,63 +89,67 @@ func (h *Handlers) apiLoadBin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.orchestration.LoadBin(id, req.PayloadCode, req.UOPCount, req.Manifest); err != nil {
-		if writeAskPending(w, r, err) {
-			return
-		}
+	seen, err := req.drawn()
+	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
+	writeTap(w, r, h.orchestration.LoadBin(id, seen, req.PayloadCode, req.UOPCount, req.Manifest))
+}
+
+// writeTap answers a LOAD, a CLEAR, a PUSH or a count: still out with Core
+// (writeAskPending), refused (writeRefusal), or done. A tap Core did while the
+// bin has no trip out (engine.TripError) is done, and its answer carries the
+// sentence, which the station shows beside the tap's own (operator-util.js
+// postAction): warn where a person has something to do about it.
+// PIN: TestWriteTap
+func writeTap(w http.ResponseWriter, r *http.Request, err error) {
+	if err != nil && writeAskPending(w, r, err) {
+		return
+	}
+	body := map[string]any{"status": "ok"}
+	var noTrip *engine.TripError
+	switch {
+	case errors.As(err, &noTrip):
+		body["message"], body["warn"] = noTrip.Error(), noTrip.Warn
+	case err != nil:
+		writeRefusal(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSONWithTrigger(w, r, body, "refreshMaterial")
 }
 
 func (h *Handlers) apiRequestEmptyBin(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
+	id, part, tiles, ok := loaderRequestOf(w, r)
+	if !ok {
 		return
 	}
-	var req struct {
-		PayloadCode string `json:"payload_code"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	_, err = h.orchestration.RequestEmptyBin(id, req.PayloadCode)
+	_, err := h.orchestration.RequestEmptyBin(id, part, tiles)
 	if err != nil {
 		// At a loader the empty is Core's to order (loader.retrieve): an answer
 		// still coming is "sent", not a refusal.
-		if writeAskPending(w, r, err) {
-			return
+		// A second press while the first waits for Core is a notice, as from the
+		// other request buttons (writeMaterialRequestError).
+		if !writeAskPending(w, r, err) {
+			writeRefusal(w, http.StatusBadRequest, err)
 		}
-		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeActionOK(w, r, "refreshMaterial")
 }
 
 func (h *Handlers) apiRequestFullBin(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
+	id, part, tiles, ok := loaderRequestOf(w, r)
+	if !ok {
 		return
 	}
-	var req struct {
-		PayloadCode string `json:"payload_code"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	_, err = h.orchestration.RequestFullBin(id, req.PayloadCode)
+	_, err := h.orchestration.RequestFullBin(id, part, tiles)
 	if err != nil {
 		// The full is Core's to order (loader.retrieve), as the empty is: an
-		// answer still coming is "sent", not a refusal.
-		if writeAskPending(w, r, err) {
-			return
+		// answer still coming is "sent", and a second press meanwhile a notice.
+		if !writeAskPending(w, r, err) {
+			writeRefusal(w, http.StatusBadRequest, err)
 		}
-		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeActionOK(w, r, "refreshMaterial")
@@ -103,16 +160,25 @@ func (h *Handlers) apiRequestFullBin(w http.ResponseWriter, r *http.Request) {
 // which makes the checks, records the zero and authors whatever moves the
 // partial home. Recorded, the answer is 200 with the board's one sentence for
 // what Core did (engine.HomeClearTrade when two robots trade the bins), the
-// board's success toast. Core's one-live-clear refusal is 409 with its sentence, shown
-// in place of the confirm's buttons; a node Core cannot clear is 400; any
-// other failure reaching Core is 502. It reads no body.
+// board's success toast. Core's 409 (engine.HomeClearRefused) is shown in place
+// of the confirm's buttons; a node Core cannot clear is 400; any other failure
+// reaching Core is 502. One pressed while an earlier press there waits for Core,
+// or before Core is heard, is a notice (writeRefusal). The body carries the bin
+// the home's tile drew.
 func (h *Handlers) apiClearLoaderHome(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid node id")
 		return
 	}
-	sentence, err := h.orchestration.ClearLoaderHome(id)
+	var body binSeen
+	_ = json.NewDecoder(r.Body).Decode(&body) // no body at all is an old page's
+	seen, err := body.drawn()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	sentence, err := h.orchestration.ClearLoaderHome(id, seen)
 	if err != nil {
 		if writeAskPending(w, r, err) {
 			return
@@ -127,50 +193,10 @@ func (h *Handlers) apiClearLoaderHome(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, invalid.Sentence)
 			return
 		}
-		writeError(w, http.StatusBadGateway, err.Error())
+		writeRefusal(w, http.StatusBadGateway, err)
 		return
 	}
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok", "message": sentence}, "refreshMaterial")
-}
-
-func (h *Handlers) apiGetMarketBins(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
-		return
-	}
-	bins, err := h.orchestration.FetchMarketBins(id)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if bins == nil {
-		bins = []engine.MarketBinInfo{}
-	}
-	writeJSON(w, bins)
-}
-
-func (h *Handlers) apiPullFromMarket(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
-		return
-	}
-	var req struct {
-		SourceCoreName string `json:"source_core_node"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if h.refusePicked(w, pickedNode{domain.RoutingRoleSource, req.SourceCoreName}) {
-		return
-	}
-	if err := h.orchestration.PullFromMarket(id, req.SourceCoreName); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
 }
 
 func (h *Handlers) apiClearBin(w http.ResponseWriter, r *http.Request) {
@@ -182,20 +208,19 @@ func (h *Handlers) apiClearBin(w http.ResponseWriter, r *http.Request) {
 	// layers is optional: the height the operator declared on the CLEAR panel
 	// ("<type> · N high"); absent, no height is declared.
 	var body struct {
+		binSeen
 		BinTypeCode string `json:"bin_type_code"`
 		// Unload is the second tap on a partial Core holds in its home.
 		Unload bool `json:"unload"`
 		Layers *int `json:"layers"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	if err := h.orchestration.ClearBin(id, body.BinTypeCode, body.Unload, body.Layers); err != nil {
-		if writeAskPending(w, r, err) {
-			return
-		}
+	_ = json.NewDecoder(r.Body).Decode(&body) // no body at all is an old page's
+	seen, err := body.drawn()
+	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
+	writeTap(w, r, h.orchestration.ClearBin(id, seen, body.BinTypeCode, body.Unload, body.Layers))
 }
 
 // apiRecordCount is the operator declaring the count on the carrier in front of
@@ -214,6 +239,7 @@ func (h *Handlers) apiRecordCount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		binSeen
 		ActualUOP int    `json:"actual_uop"`
 		Actor     string `json:"actor"`
 	}
@@ -221,31 +247,16 @@ func (h *Handlers) apiRecordCount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
+	seen, err := body.drawn()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	actor := body.Actor
 	if actor == "" {
 		actor = "operator"
 	}
-	if err := h.orchestration.RecordBinCount(id, body.ActualUOP, actor); err != nil {
-		if writeAskPending(w, r, err) {
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
-}
-
-func (h *Handlers) apiPushEmptyOut(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
-		return
-	}
-	if err := h.orchestration.PushEmptyOut(id); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
+	writeTap(w, r, h.orchestration.RecordBinCount(id, seen, body.ActualUOP, actor))
 }
 
 // apiPayloadManifest answers the Production and Orders pages' manifest reads,
@@ -389,29 +400,25 @@ func (h *Handlers) apiAckSupplyRefusal(w http.ResponseWriter, r *http.Request) {
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
 }
 
-// apiPushBin releases a held cart: the bin hold's push (bin.push). The
-// body carries the bin; the node in the path is the tile the tap came from -
-// the push is the bin's, but the redraw scope is the tile's.
+// apiPushBin sends a window's bin on its way: PUSH and PUSH EMPTY (bin.push).
+// The node in the path is the window, and the body carries the bin its tile
+// showed.
+// PIN: TestOperatorStations_APendingPushBinIsHeldAsAnAsk
 func (h *Handlers) apiPushBin(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r, "id")
 	if err != nil || id == 0 {
 		writeError(w, http.StatusBadRequest, "invalid node id")
 		return
 	}
-	var req struct {
-		BinID int64 `json:"bin_id"`
-	}
+	var req binSeen
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.BinID == 0 {
-		writeError(w, http.StatusBadRequest, "bin_id is required")
-		return
-	}
-	if err := h.orchestration.PushBin(req.BinID); err != nil {
+	seen, err := req.drawn()
+	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshMaterial")
+	writeTap(w, r, h.orchestration.PushBin(id, seen))
 }

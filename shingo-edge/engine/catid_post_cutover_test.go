@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/store"
 )
 
@@ -16,7 +17,7 @@ func seedChangeoverTo(t *testing.T, eng *Engine, db *store.DB, processID, toStyl
 	t.Helper()
 	fromID, err := db.CreateStyle("CO-FROM", "from", processID)
 	testutil.MustNoErr(t, err, "create from style")
-	coID, err := eng.changeoverService.Create(processID, &fromID, toStyleID, "test", "", nil, nil, nil, nil)
+	coID, err := eng.changeoverService.Create(processID, &fromID, toStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 	return coID
 }
@@ -89,9 +90,11 @@ func TestPostCutoverVerify_MismatchMapped(t *testing.T) {
 		}
 	}
 
-	// One-tap corrective changeover to the mapped style clears the flag (the flag
-	// clear is the first thing StartProcessChangeover does).
-	_, _ = eng.StartProcessChangeover(processID, styleB, "corrective", "")
+	// One-tap corrective changeover to the mapped style clears the flag once
+	// nothing refuses it: the verified changeover cut over first.
+	testutil.MustNoErr(t, db.UpdateProcessChangeoverState(coID, domain.ChangeoverCompleted), "cut over")
+	_, err = eng.StartProcessChangeover(processID, styleB, "corrective", "")
+	testutil.MustNoErr(t, err, "the corrective changeover")
 	co, err = db.LatestFlaggedChangeover(processID)
 	testutil.MustNoErr(t, err, "latest flagged after corrective")
 	if co != nil {
@@ -296,4 +299,44 @@ func verifySet(t *testing.T, eng *Engine, styleID int64) map[string]struct{} {
 	style, err := eng.db.GetStyle(styleID)
 	testutil.MustNoErr(t, err, "get style")
 	return eng.styleCATIDSet(style)
+}
+
+// TestPostCutoverVerify_OutlastsARestart: A -> B is cut over and the station
+// starts again inside the check's two minutes. The check runs out what is left
+// of them: it records the PLC's part on the changeover and flags one that is
+// not B's. A check that closed before the stop, or one whose two minutes had
+// passed by the start, is not opened again: end_catid is what a pin is
+// suggested from, and a part read later says nothing of the cutover.
+// cost: 4 leaves, each its own Edge and database, stopped and started, then the last 2 s of the check's
+// two minutes on the monitor's own clock: that the check still closes after a start is only in a real start.
+func TestPostCutoverVerify_OutlastsARestart(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		ago       string // when the cutover landed, before the start
+		closed    string // the check's own record before the stop, "" for none
+		on        string // the PLC's part from the start on
+		end, flag string
+	}{
+		"the PLC stays on A's part":     {ago: "-118 seconds", on: "1001", end: "1001", flag: "1001"},
+		"the PLC is on B's part":        {ago: "-60 seconds", on: "1002", end: "1002"},
+		"the check closed on B's part":  {ago: "-118 seconds", closed: "1002", on: "1001", end: "1002"},
+		"the two minutes passed before": {ago: "-125 seconds", on: "1001"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newStartedRig(t)
+			co := landOn(t, r.eng, r.pid, r.a, r.b)
+			r.eng.Stop()
+			_, err := r.db.Exec(`UPDATE process_changeovers SET end_catid = ?, completed_at = datetime('now', ?) WHERE id = ?`, c.closed, c.ago, co)
+			testutil.MustNoErr(t, err, "the cutover "+c.ago)
+			r.on = c.on
+			r.start()
+			time.Sleep(4 * time.Second) // past what is left of the two minutes, at every row but the second
+			row, err := r.db.GetProcessChangeoverByID(co)
+			testutil.MustNoErr(t, err, "the changeover")
+			if row.EndCATID != c.end || row.VerifyLiveCATID != c.flag {
+				t.Errorf("the changeover's end part %q and flagged part %q, want %q and %q", row.EndCATID, row.VerifyLiveCATID, c.end, c.flag)
+			}
+		})
+	}
 }

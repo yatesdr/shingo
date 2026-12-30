@@ -125,6 +125,13 @@ const (
 	// move it; any later source writes over it as over any other.
 	CarrierAssumed CarrierSource = "assumed"
 
+	// CarrierFromStroke: a production stroke put parts into a carrier the seat
+	// recorded by name as another part, empty (RuntimeState.EmptyOfAnotherPart):
+	// the carrier is the part the process filled it with, its claim's, as
+	// Core's first produce stroke binds it. Written with the charge
+	// (Engine.chargeNaming).
+	CarrierFromStroke CarrierSource = "stroke"
+
 	// CarrierNotSeen: no source has spoken; the column's default, what a seat
 	// that never saw a carrier reads. Written over a departure that no longer
 	// describes the seat: an unbound produce seat whose strokes passed a whole
@@ -136,4 +143,5 @@ const (
 // Cycle counting is not a carrier source: a count does not assert identity.
 // Core's bin-count answer carries the bin id, the counts and the epoch, and
 // no payload; the operator counted parts, not what the carrier is, so a
-// count routed here would invent an identity nobody gave.
+// count routed here would invent an identity nobody gave. A production stroke
+// differs: the process put its part into the carrier (CarrierFromStroke).

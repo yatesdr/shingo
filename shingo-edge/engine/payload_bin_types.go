@@ -2,9 +2,8 @@ package engine
 
 import "shingo/protocol"
 
-// SetPayloadBinTypes caches the payload→dunnage mapping delivered by Core on
-// each NodeListResponse, from ApplyNodeList beside SetCoreNodes. In memory
-// only: Core re-delivers it on every node-list sync.
+// SetPayloadBinTypes caches the payload→dunnage mapping of a node list, one
+// Core sent or the one a restart read back (takeNodeList).
 func (e *Engine) SetPayloadBinTypes(entries []protocol.PayloadBinTypeInfo) {
 	e.payloadBinTypesMu.Lock()
 	e.payloadBinTypes = entries
@@ -19,7 +18,8 @@ func (e *Engine) SetPayloadBinTypes(entries []protocol.PayloadBinTypeInfo) {
 // part's carrier rows (applyPartCreate), which the next node list carries too.
 // COPY-ON-WRITE, so a reader holding the old slice (PayloadBinTypes hands it
 // out unlocked) never sees it change. It leaves payloadBinTypesHeld as it was:
-// whether Core's catalog has arrived is the node list's to say, not one part's.
+// whether a catalog is held is the node list's to say, not one part's. Not
+// kept: a restart reads back the list as Core sent it.
 func (e *Engine) addPayloadBinTypes(rows []protocol.PayloadBinTypeInfo) {
 	e.payloadBinTypesMu.Lock()
 	defer e.payloadBinTypesMu.Unlock()
@@ -44,8 +44,8 @@ func (e *Engine) addPayloadBinTypes(rows []protocol.PayloadBinTypeInfo) {
 }
 
 // setBinTypeFamilies holds Core's carrier family per bin type (NodeListResponse.Family),
-// replaced whole with the catalog, which nudges the boards. In memory for the same
-// reason; none from an older Core leaves the CLEAR panels unfiltered.
+// replaced whole with the catalog, which nudges the boards. None from an older Core
+// leaves the CLEAR panels unfiltered.
 func (e *Engine) setBinTypeFamilies(families map[string]string) {
 	e.payloadBinTypesMu.Lock()
 	e.binTypeFamilies = families
@@ -60,8 +60,8 @@ func (e *Engine) BinTypeFamilies() map[string]string {
 	return e.binTypeFamilies
 }
 
-// payloadBinTypesKnown reports whether Core's catalog has arrived (with the
-// node list), an empty one included.
+// payloadBinTypesKnown reports whether Core's catalog is held (with the node
+// list, one a restart read back too), an empty one included.
 func (e *Engine) payloadBinTypesKnown() bool {
 	e.payloadBinTypesMu.RLock()
 	defer e.payloadBinTypesMu.RUnlock()
@@ -78,51 +78,67 @@ func (e *Engine) PayloadBinTypes() []protocol.PayloadBinTypeInfo {
 	return e.payloadBinTypes
 }
 
-// BinTypeForPayload resolves one payload code to its dunnage code from the
-// cached catalog, or "" when the catalog has no rule for it.
-//
-// "" IS "UNKNOWN", NOT "NONE", and every caller has to read it that way. The
-// catalog arrives with each node-list sync, so an Edge that has not heard from
-// Core yet answers "" for everything — and a consumer that treats that as a
-// fact rather than an absence is inventing plant configuration.
-func (e *Engine) BinTypeForPayload(payloadCode string) string {
-	if payloadCode == "" {
-		return ""
-	}
-	for _, row := range e.PayloadBinTypes() {
-		if row.PayloadCode == payloadCode {
-			return row.BinTypeCode
-		}
-	}
-	return ""
+// partCarriers is the carriers the held catalog lists for part (carriersOf:
+// the carrier rule's list) and whether Core's catalog is held, read
+// together. A station view asks the rule over it; with no catalog it says
+// nothing of the part's bins, which "rides anything" would.
+func (e *Engine) partCarriers(part string) ([]string, bool) {
+	e.payloadBinTypesMu.RLock()
+	catalog, held := e.payloadBinTypes, e.payloadBinTypesHeld
+	e.payloadBinTypesMu.RUnlock()
+	return carriersOf(catalog, part), held
 }
 
-// partPermitsCarrier is Core's carrier rule for a part, asked over the catalog
-// Core sends with the node list: may a carrier of this type hold the part. It
-// asks it the way Core's pickup does (domain.BinTypeRule.Permits):
+// partPermitsCarrier is Core's carrier rule for a part (protocol.MayRide, which
+// Core's pickup asks through domain.BinTypeRule.Permits), asked over the part's
+// carriers in the catalog Core sends with the node list: a part with carriers
+// listed rides only those, and may list several; a part with none listed rides
+// anything, as the table is sparsely filled.
 //
-//   - a part with carriers listed may ride only those, and a part may list
-//     several (payload_bin_types is many to many);
-//   - a part with none listed may ride anything. That is Core's reading: the
-//     table is sparsely filled, and an unlisted part is refused nowhere.
-//
-// No catalog (none heard since start, or Core's own read failed) and a carrier
+// No catalog (none held, or Core's own read failed) and a carrier
 // the read did not name both answer true, and Core still judges the pickup. An
 // empty kept that Core will not lift waits where a person sees it; an empty
 // sent back that Core would have taken is a robot trip the Edge invented.
+// PIN: TestCarrierVectors_TheEdgesRuleAgrees, TestPartPermitsCarrier
 func partPermitsCarrier(catalog []protocol.PayloadBinTypeInfo, part, carrier string) bool {
 	if carrier == "" {
 		return true
 	}
-	listed := false
+	return protocol.MayRide(carriersOf(catalog, part), carrier)
+}
+
+// carriersOf is the carriers the catalog lists for part, in its order: the
+// rule's list, nil when it lists none. The catalog cannot list a part as
+// carryable by nothing: such a part has no row, so it reads as one with none.
+func carriersOf(catalog []protocol.PayloadBinTypeInfo, part string) []string {
+	var out []string
 	for _, row := range catalog {
-		if row.PayloadCode != part {
-			continue
+		if row.PayloadCode == part {
+			out = append(out, row.BinTypeCode)
 		}
-		if row.BinTypeCode == carrier {
-			return true
-		}
-		listed = true
 	}
-	return !listed
+	return out
+}
+
+// ridesStanding is partPermitsCarrier asked of a bin a changeover leaves
+// standing for the entering part: may entering ride it. standing is the bin
+// type Core's record names there. Blank when it names none: the bin is then one
+// Core could have brought for the leaving part, so every carrier leaving may
+// ride must be one entering may ride, and a leaving part with no carrier rows
+// (it could stand on anything) is ridden only by a part with none.
+// PIN: TestChangeoverRules_9_AShiftAsksWhetherTheEnteringPartRidesTheBinStanding
+func ridesStanding(catalog []protocol.PayloadBinTypeInfo, leaving, entering, standing string) bool {
+	if standing != "" {
+		return partPermitsCarrier(catalog, entering, standing)
+	}
+	leavingRides := carriersOf(catalog, leaving)
+	if leavingRides == nil {
+		return carriersOf(catalog, entering) == nil
+	}
+	for _, carrier := range leavingRides {
+		if !partPermitsCarrier(catalog, entering, carrier) {
+			return false
+		}
+	}
+	return true
 }

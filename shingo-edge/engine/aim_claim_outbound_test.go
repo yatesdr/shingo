@@ -69,7 +69,6 @@ func TestRequest_AForeignCarrierIsAimedAtTheRequestedClaimsOutbound(t *testing.T
 	e := testEngine(t, db)
 	nodeID, oldClaimID, newClaimID := residentClaimFixture(t, db)
 	runIncomingWithOutgoingCarrier(t, e, db, nodeID, oldClaimID, newClaimID)
-	bridgeCore(t, e, occupiedStub(t).URL)
 
 	res, err := e.RequestNodeMaterial(nodeID, 1)
 	testutil.MustNoErr(t, err, "REQUEST")
@@ -84,6 +83,62 @@ func TestRequest_AForeignCarrierIsAimedAtTheRequestedClaimsOutbound(t *testing.T
 	}
 	if dest := finalDropoff(evac); dest != "HOME-NEW" {
 		t.Errorf("the evac leg is aimed at %q, want HOME-NEW, the requested claim's outbound", dest)
+	}
+}
+
+// TestRequest_AForeignCarrierIsSwappedForTheRequestedClaimsPart: a REQUEST on
+// a cell still holding the outgoing style's carrier is one swap: its supply
+// brings the requested claim's part to the cell, and its evac lifts the
+// carrier standing there.
+func TestRequest_AForeignCarrierIsSwappedForTheRequestedClaimsPart(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	e := testEngine(t, db)
+	nodeID, oldClaimID, newClaimID := residentClaimFixture(t, db)
+	runIncomingWithOutgoingCarrier(t, e, db, nodeID, oldClaimID, newClaimID)
+
+	res, err := e.RequestNodeMaterial(nodeID, 1)
+	testutil.MustNoErr(t, err, "REQUEST")
+	if res.OrderA == nil || res.OrderB == nil {
+		t.Fatalf("the REQUEST made no swap: %+v", res)
+	}
+	swapForPart(t, e, db, res.OrderB.ID, res.OrderA.ID, "PART-NEW", "TEST-NODE")
+}
+
+// swapForPart asserts that orders a and b are one swap at node, each on the
+// wire: a supply bringing part to node, and an evac whose first lift is the
+// carrier standing at node.
+func swapForPart(t *testing.T, e *Engine, db *store.DB, a, b int64, part, node string) {
+	t.Helper()
+	evacID, supplyID, ok := e.classifySwapLegsBySteps(node, a, b)
+	if !ok {
+		t.Fatalf("legs %d/%d are not a swap by their steps", a, b)
+	}
+	wire := map[string]protocol.ComplexOrderRequest{}
+	for _, r := range complexRequestsOnTheWire(t, db) {
+		wire[r.OrderUUID] = r
+	}
+	for _, leg := range []struct {
+		name       string
+		id         int64
+		part, drop string
+		lifts      bool
+	}{{"supply", supplyID, part, node, false}, {"evac", evacID, "", "", true}} {
+		o, err := db.GetOrder(leg.id)
+		testutil.MustNoErr(t, err, "the "+leg.name)
+		r, ok := wire[o.UUID]
+		switch {
+		case !ok:
+			t.Errorf("the %s is not on the wire", leg.name)
+		case leg.part != "" && r.PayloadCode != leg.part:
+			t.Errorf("the %s carries %q, want %s, the requested claim's part", leg.name, r.PayloadCode, leg.part)
+		case leg.drop != "" && finalDropoff(r.Steps) != leg.drop:
+			t.Errorf("the %s sets down at %q, want %s", leg.name, finalDropoff(r.Steps), leg.drop)
+		case leg.lifts:
+			if p, ok := firstPickup(r.Steps); !ok || p.Node != node {
+				t.Errorf("the %s first lifts at %+v, want %s, the carrier standing there", leg.name, p, node)
+			}
+		}
 	}
 }
 

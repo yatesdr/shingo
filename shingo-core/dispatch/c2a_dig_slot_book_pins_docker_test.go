@@ -47,7 +47,7 @@ func TestC2aPin_DigOneSlotShortParksUnderNoShuffleSlot(t *testing.T) {
 	testutil.MustNoErr(t, aErr, "occupy the sibling lane")
 
 	demand := mkQueuedComplexParent(t, db, "c2a1-demand", bp.Code)
-	d.planBuriedReshuffleAtIntake(demand, bp.Code, "line-1",
+	d.handleComplexBurial(demand,
 		&BuriedError{Bin: target, Slot: dugSlots[1], LaneID: dug.ID})
 
 	after, err := db.GetOrder(demand.ID)
@@ -147,7 +147,7 @@ func TestC2aPin_SixDigsFourParks_TheFifthParksOnPaper(t *testing.T) {
 	var demands []*orders.Order
 	for i, lane := range lanes {
 		demand := mkQueuedComplexParent(t, db, fmt.Sprintf("c2a3-demand-%d", i+1), bp.Code)
-		d.planBuriedReshuffleAtIntake(demand, bp.Code, "line-1",
+		d.handleComplexBurial(demand,
 			&BuriedError{Bin: targets[i].target, Slot: targets[i].slot, LaneID: lane.ID})
 		demands = append(demands, demand)
 	}

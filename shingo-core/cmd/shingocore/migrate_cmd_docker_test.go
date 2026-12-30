@@ -167,6 +167,41 @@ func TestMigrateDown_RunsOnlyTheNewest(t *testing.T) {
 	}
 }
 
+// TestMigrateUp_LeavesTheStartNothingToConvert: `migrate up` is the installer's
+// step before the start. It brings a database of an older version to this
+// build's and says both versions; a second one changes nothing. A step that
+// fails exits 1 with the reason and leaves the versions before it, so the
+// installer never starts Core on it; a refused database is refused here too.
+func TestMigrateUp_LeavesTheStartNothingToConvert(t *testing.T) {
+	db, cfg := testdb.OpenWithConfig(t)
+	target := store.LatestMigrationVersion()
+	path := configFor(t, cfg)
+	from := target - 1
+	testutil.MustNoErr(t, store.MigrateDown(cfg, target), "down to the version before")
+	for _, cur := range []int{from, target} {
+		want := fmt.Sprintf("database v%d -> v%d: done\n", cur, target)
+		if code, stdout, stderr := run(t, "-config", path, "up"); code != 0 || stdout != want || stderr != "" {
+			t.Errorf("up from v%d: exit %d stdout %q stderr %q, want 0 and %q", cur, code, stdout, stderr, want)
+		}
+	}
+
+	testutil.MustNoErr(t, store.MigrateDown(cfg, target), "down again")
+	_, err := db.Exec(`CREATE VIEW station_acts AS SELECT 1 AS in_the_way`) // the newest step makes a table of this name
+	testutil.MustNoErr(t, err, "a view in the newest step's way")
+	if code, stdout, stderr := run(t, "-config", path, "up"); code != 1 || stdout != "" || !strings.Contains(stderr, "station_acts") {
+		t.Errorf("a step that fails: exit %d stdout %q stderr %q, want 1 and the reason", code, stdout, stderr)
+	}
+	if code, stdout, _ := run(t, "-config", path, "check"); code != 0 || stdout != fmt.Sprintf("database v%d -> v%d\n", from, target) {
+		t.Errorf("check after the failure: exit %d stdout %q, want v%d, where it stood", code, stdout, from)
+	}
+
+	_, err = db.Exec(`DELETE FROM schema_migrations WHERE version = 72`)
+	testutil.MustNoErr(t, err, "a hole")
+	if code, stdout, stderr := run(t, "-config", path, "up"); code != 1 || stdout != "" || !strings.Contains(stderr, "missing v72") {
+		t.Errorf("a refused database: exit %d stdout %q stderr %q, want 1 and the refusal", code, stdout, stderr)
+	}
+}
+
 // TestMigrateCheck_ARestoreThatSkippedTablesIsRefusedByName: a database whose
 // schema_migrations is whole and whose shipped tables are not all there (a
 // pg_restore that skipped them: a dump from a fixed minor on an older one) is

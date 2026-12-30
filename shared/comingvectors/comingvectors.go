@@ -1,12 +1,11 @@
-// Package comingvectors holds the checked-in cases for "a carrier is coming to
-// X" across the wire: every leg shape the Edge's step builders write, and the
-// plain orders, each with its protocol.OrderPlacesBinAt answer at every node
-// it names. Two more say the type decides, not the steps: a plain order
-// carrying Core's persisted plan places at its delivery node alone, and a
-// complex row with no stored steps (projected down) places at every node.
-// The Edge writes the file from its builders and runs its readers over it;
-// Core runs orders.CarrierComingTo and its window readers over stored rows,
-// but the projected row, which it never holds. Steps stay as built JSON.
+// Package comingvectors holds the leg cases both modules read alike, written by
+// the Edge from its step builders. vectors.json: every leg shape and the plain
+// orders, with protocol.OrderPlacesBinAt at each node named (a plain order with
+// Core's plan places at its delivery node alone; a complex row with no stored
+// steps at every node); Core runs orders.CarrierComingTo and its window readers
+// over them as stored rows, all but the projected row. rest.json (rest.go): each
+// leg at every rest, with protocol.Arriving and Departed there. legs.json: legs
+// vectors.json lacks, read by path by the Edge's tests and Core's cancel census.
 //
 // PIN: TestComingVectors_AreTheBuildersShapes, TestComingVectors_TheEdgesReadersAgree, TestComingVectors_CoreAgreesOverStoredRows, TestComingVectors_TheWindowReadersAgree
 package comingvectors

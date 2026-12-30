@@ -7,6 +7,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
+	"shingoedge/corecopy"
 )
 
 // HandleSourcingState persists Core's sourceability feed (SubjectSourcingState)
@@ -15,9 +16,9 @@ import (
 // snapshot (report.Snapshot) replaces the whole cache, even with zero states,
 // so styles Core no longer reports drop out; a change delta upserts only the
 // styles whose verdict moved. Either is a copy of FeedSourcing arriving: once
-// stored, the cache's digest is held with the time it came (CurrentAt reads
-// it) and the heartbeat quotes it, so a lost delta shows as a difference and
-// Core's compare sends the snapshot.
+// stored, the cache's digest is held with the time it came (corecopy.CurrentAt
+// reads it) and the heartbeat quotes it, so a lost delta shows as a difference
+// and Core's compare sends the snapshot.
 func (e *Engine) HandleSourcingState(report protocol.SourcingStateReport) {
 	var err error
 	if report.Snapshot {
@@ -34,7 +35,7 @@ func (e *Engine) HandleSourcingState(report protocol.SourcingStateReport) {
 		return
 	}
 	if d, ok := e.sourcingDigest(); ok {
-		e.holdFeed(protocol.FeedSourcing, d, "")
+		e.copies.Hold(protocol.FeedSourcing, d, "")
 	}
 	// Every stored report is announced, the periodic full one included: a
 	// station rebuilds when it draws a named process (its own, or a served
@@ -69,21 +70,21 @@ func (e *Engine) sourcingDigest() (string, bool) {
 		e.logFn("feeds: digest the sourcing cache: %v — left out", err)
 		return "", false
 	}
-	e.noteHeld(protocol.FeedSourcing, d)
+	e.copies.Note(protocol.FeedSourcing, d)
 	return d, true
 }
 
 // SourcingStateForProcess returns the cached sourceability verdicts for a
 // process (keyed by its Name — the feed's process key) for the changeover
 // pickers and the start, and whether the copy they come from is current:
-// CurrentAt over the feed's arrival and Core's last confirmation, the rule
-// every screen applies to a held copy. A verdict from a copy that is not
+// corecopy.CurrentAt over the feed's arrival and Core's last confirmation, the
+// rule every screen applies to a held copy. A verdict from a copy that is not
 // current says nothing about stock now ("stock not checked"). A local SQLite
 // read (no Core round-trip). Degrades to nil on error so the picker still
 // renders — a missing verdict just shows no annotation.
 func (e *Engine) SourcingStateForProcess(process string) ([]protocol.SourcingState, bool) {
-	received, confirmed := e.FeedTimes(protocol.FeedSourcing)
-	_, old := CurrentAt(received, confirmed, e.feeds.clock())
+	received, confirmed, restored := e.FeedTimes(protocol.FeedSourcing)
+	_, old := corecopy.CurrentAt(received, confirmed, restored, e.feeds.clock())
 	states, err := e.db.ListSourcingStateForProcess(process)
 	if err != nil {
 		log.Printf("sourcing_state: read for process %q: %v", process, err)
@@ -99,7 +100,7 @@ func (e *Engine) SourcingStateForProcess(process string) ([]protocol.SourcingSta
 // door does (requestNodeFromClaim); a refusal dead-ends the operator with idle
 // robots. It reads the feed's held verdict for the to-style, with no round
 // trip, and logs the missing payloads as the advisory; no verdict, or a copy
-// past CurrentAt, is logged as "stock not checked", the pickers' words.
+// past corecopy.CurrentAt, is logged as "stock not checked", the pickers' words.
 // PIN: TestStartChangeover_TheStockGateReadsTheFeed
 func (e *Engine) changeoverStockAdvisory(processID, toStyleID int64) {
 	process, perr := e.db.GetProcess(processID)

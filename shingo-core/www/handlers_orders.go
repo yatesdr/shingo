@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -604,8 +605,8 @@ func (h *Handlers) apiGetOrderEnriched(w http.ResponseWriter, r *http.Request) {
 		Parent       *domain.Order            `json:"parent,omitempty"`
 		VendorDetail *fleet.VendorOrderDetail `json:"vendor_detail,omitempty"`
 		Robot        *fleet.RobotStatus       `json:"robot,omitempty"`
-		// RecoveredBy is the return order that carried this cancelled order's
-		// bin back off the robot's deck. The other direction needs no lookup:
+		// RecoveredBy is the return order that takes this order's bin home
+		// (store.GetOrderRecovering). The other direction needs no lookup:
 		// a return order carries recovers_order_id on its own row.
 		RecoveredBy *domain.Order `json:"recovered_by,omitempty"`
 		// CanCancel drives the manifest's Cancel Order button. Computed here
@@ -622,7 +623,8 @@ func (h *Handlers) apiGetOrderEnriched(w http.ResponseWriter, r *http.Request) {
 		CanReissueTerminate bool `json:"can_reissue_terminate"`
 		// Notes are the order's audit rows that record a decision its history
 		// does not (a half-swap, a re-sent terminate, the fleet going quiet
-		// about it), one short line each (orderNotes).
+		// about it), one short line each (orderNotes), and each move of its bins
+		// by a person at a robot's controls, in its record's own words.
 		Notes []orderNote `json:"notes,omitempty"`
 		// FaultLine is the rendered fault sentence with its live-clock spans,
 		// for a faulted order. Server-rendered for the same reason CanCancel is
@@ -654,6 +656,12 @@ func (h *Handlers) apiGetOrderEnriched(w http.ResponseWriter, r *http.Request) {
 	result.History, _ = svc.ListOrderHistory(id)
 	if entries, err := h.engine.AuditService().ListForEntity("order", id); err == nil {
 		result.Notes = orderNotes(entries)
+	}
+	if moves, err := h.engine.Reconciliation().OrderHandMoves(id); err == nil {
+		for _, m := range moves {
+			result.Notes = append(result.Notes, orderNote{At: m.CreatedAt, Text: m.Detail})
+		}
+		slices.SortStableFunc(result.Notes, func(a, b orderNote) int { return a.At.Compare(b.At) })
 	}
 
 	if order.Status == protocol.StatusFaulted {
@@ -876,14 +884,14 @@ func (h *Handlers) submitSpotComplexOrder(w http.ResponseWriter,
 		Priority:    priority,
 		OriginClass: protocol.OriginClassNoDemand,
 		Steps: []protocol.ComplexOrderStep{
-			{Action: "pickup", Node: sourceNode},
+			{Action: "pickup", Node: sourceNode, Takes: protocol.TakesNew},
 			// Declared exclusive: Core's role test cannot recognise a staging
 			// node, so undeclared it is reserved and checked by nothing. Here the
 			// request names it (staging_node, required above).
 			// PIN: TestStagedOrder_DeclaresTheStagingDropoffExclusive
 			{Action: "dropoff", Node: stagingNode, ExclusiveSlot: true},
 			{Action: "wait"},
-			{Action: "pickup", Node: stagingNode},
+			{Action: "pickup", Node: stagingNode, Takes: protocol.TakesOwn},
 			// Not declared: the delivery node is routinely a line node, and
 			// gating a line dropoff deadlocks. Same PIN.
 			{Action: "dropoff", Node: deliveryNode},

@@ -1,6 +1,6 @@
 # Order Status Lifecycle
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 **What this is:** the order lifecycle status vocabulary — every status × who
 writes it × who reads it × what the operator sees — then the swap modes that
@@ -109,7 +109,7 @@ derived, not hand-maintained): **confirmed, failed, cancelled, skipped**.
 | `acknowledged` | Edge-only (in practice) | no | defensive `Acknowledge` arm — never fires (`MapState` doesn't return it) | `ReplyAck` (Core's intake ACK, before the acquire) | yes (`order.ack`) | HMI: **"ACKNOWLEDGED"** — its own step, NOT "IN TRANSIT" |
 | `in_transit` | shared | no | `MarkInTransit`, `Release`, `MarkFaultedRecovered` | `ReplyWaybill` (waybill + ETA) + `ApplyCoreStatus` | yes (waybill + `order.update`) | "IN TRANSIT" + ETA pill |
 | `staged` | shared | no | `MarkStaged` | `ReplyStaged` (`order.staged` envelope) | yes (`order.staged`) | Release button + expiry countdown |
-| `delivered` | shared | no | `MarkDelivered` | `HandleDelivered` (`order.delivered` w/ the bin id) | yes (`order.delivered`) | Confirm button; HMI "DELIVERED" |
+| `delivered` | shared | no | `MarkDelivered` | Core's word (`order.update`); `HandleDeliveredNotice` keeps the bin id and where it rests (`order.delivered`) | yes (`order.delivered`) | Confirm button; HMI "DELIVERED" |
 | `confirmed` | shared | **yes** | `ConfirmReceipt`, `CompleteCompound` | operator confirm (`ConfirmDelivery`), or `ApplyCoreStatus` force (Core-side confirm) | yes (receipt Edge→Core) | disappears (done) |
 | `faulted` | shared | no | `MarkFaulted` (RDS FAILED, grace period) | **`ApplyCoreStatus`** (live push + snapshot) | yes (`order.update` + snapshot) | amber left-edge border on the orders list |
 | `failed` | shared | **yes** | `Fail` | `ReplyError` (`order.error`) | yes (`order.error`) | stays visible (retry/ack) |
@@ -236,13 +236,30 @@ Notes on the Core machine:
   across its issue, its apply and its one acquire (`dispatch/door.go`), and a
   periodic pass never acquires a half-applied row; the home clear's re-run
   takes the same lock (`RerunClearsFor`). A door whose row is whole at its
-  INSERT holds no lock: a bin move and a Core ask
-  take their one acquire through `AcquireOne`, and a carried-bin recovery, its
-  robot pinned in the row, dispatches in its own call. A door whose decision is
+  INSERT holds no lock to issue it: a Core ask takes the lock for its one
+  acquire (`AcquireStanding`, a resumed parent's too), a bin move acquires through the scanner's
+  `AcquireOne`, and a carried-bin recovery, its robot pinned in the row,
+  dispatches in its own call. A door whose decision is
   already a wait (dropoff gate, finder wait, unresolved group) parks the order
   itself (`ParkAndTell`). The station is not told `queued` for an order that
   never waited; a park sends one `order.update` `queued` with the reason, and a
   door asks for no scan pass of its own.
+- **Coming back.** From its start Core sends no robot until it has read what
+  waited on `shingo.orders` while it was away: a request's cancel may be behind
+  it. An order born then, or whose dig ends then, stays `pending`
+  (`messaging.Client.CatchingUp`, `Scanner.HoldWhile`). A home's clear read then
+  is recorded and chooses no arm. Then each press that waited gets one try
+  (`acts.Runner.CaughtUp`), so a LOAD made meanwhile is done before a pull can
+  take its bin as an empty; and then the pass Core asks for sends the orders, and
+  the clears' re-run chooses for the homes (`Engine.caughtUp`).
+  - A message Core had to hold, its database away (`Client.Hold`), starts the
+    same wait again, for what came meanwhile.
+  - It ends without the rest 90 s after the start with no message, 30 s after the
+    last with no other, and 30 s into the presses' tries, each said in the
+    journal. A first message alone ends it at once. Past two minutes the freeze
+    alarm says how long robots have waited.
+  - A cancel still in its station's own outbox is not on the topic: Core cannot
+    wait for it.
 
 ---
 
@@ -434,11 +451,12 @@ unrecoverable once the supply leg has shipped.
 positions, where bins index forward through the press rather than swapping in
 place. Requires `paired_core_node` (the back position) and an outbound
 destination. R1 `wait(A) → pickup(A) → dropoff(outbound) → pickup(source) →
-dropoff(B)`, R2 `wait(B) → pickup(B) → dropoff(A)`. Both robots
-fire on operator release; the fleet manager handles cross-leg sequencing on
-shared nodes (`BuildTwoRobotPressIndexSwapSteps`). The `refill_by` flip (Robot 2,
-`index_robot`) moves the supermarket trip from R1 to R2 without moving the press
-pickup or dropoff.
+dropoff(B)`, R2 `wait(B) → pickup(B) → dropoff(A)`
+(`BuildTwoRobotPressIndexSwapSteps`). The operator releases the pair once; a leg
+that sets a bin down where its partner has still to lift is held until that
+lift, unless Core says the two may go together (G7 of `release.PlanAct`). The
+`refill_by` flip (Robot 2, `index_robot`) moves the supermarket trip from R1 to
+R2 without moving the press pickup or dropoff.
 
 **Single Robot** (`single_robot`) — One robot executes a **nine**-step sequence
 using both staging nodes: pickup from inbound source → drop at inbound staging →
@@ -455,10 +473,9 @@ excludes it. Ask the loader question of the claim
 not of the mode field; `TestLoaderQuestionHasOneDerivationPoint` holds those
 two as the only readers.
 
-A sixth constant, `simple`, is not a configurable mode: `UpsertClaim` and
-`plantspec.Validate` reject it, and it is only a runtime descriptor for the
-node-empty downgrade, where a claim with an empty head collapses to a plain
-delivery move (`protocol.SwapModeSimple`). A **seventh** value,
+A sixth constant, `simple`, is retired: `UpsertClaim` and `plantspec.Validate`
+reject it, and a legacy row that carries it is read as a type with no swap of
+its own (`protocol.SwapModeSimple`, `noSwapOfItsOwn`). A **seventh** value,
 `press_position`, is the in-memory per-position fan-out marker and must never
 persist.
 
@@ -478,7 +495,7 @@ It holds a `protocol.SwapMode` value. The configured field on a claim is
 |---|---|---|
 | **Incoming bins** | Full (parts to use) | Empty (capacity to fill) |
 | **Outgoing bins** | Empty (spent) | Full (finished goods) |
-| **Inbound pickup** | a full bin of the claim's part | an empty carrier: the step is flagged `Empty` (`markInboundEmpty`) |
+| **Inbound pickup** | a full bin of the claim's part | an empty carrier: the step is flagged `Empty` (`refillPickup`) |
 
 The role is the claim's (`consume` or `produce`). Operators do not configure
 retrieval direction directly.
@@ -501,6 +518,8 @@ resolve the pair through `store.ResolveSwapPair`, so the button and the click na
 row's `StagedOrderID` and `ActiveOrderID`; else the node's two staged legs, linked to each other by
 `sibling_order_id`; else the changeover task's `OldMaterialReleaseOrderID`, with the missing half read off the found
 leg's sibling pointer. A node with no linked pair (a drop, a single leg) reads not ready, and the click is refused.
+So is a pair with a leg that is being ended: its cancel is sent, or a changeover waits on Core to clear it
+(`release.endingGate`).
 
 The resolver's names are positional: the staged slot is the evac and the active slot the supply. That is
 `two_robot`'s shape, and it is inverted for `two_robot_press_index`, where R1 (the first leg) clears the press and R2
@@ -517,21 +536,24 @@ Guards: `TestResolveSwapPair_FindsThePairFromTheDurableRecord`, `TestComputeSwap
 ### Node configuration
 
 Each swap mode reads a set of node assignments off the claim. Nodes can be
-configured as a specific node, a node group (Core resolves to a physical node),
-or left blank for Core's global fallback. What each mode makes of each field is
+configured as a specific node or a node group (Core resolves to a physical node).
+What each mode makes of each field is
 `claimrules.Steady` (`shared/claimrules`, which the Edge reads as `flowspec.Steady`
 in `shingo-edge/domain/flowspec`): a **required** field left
-blank is refused at save, on the field (`validateSwapModeRouting`: "*mode*
-requires *field*"); a **forbidden** one is cleared at save; a **used** one is
-saved as entered. `BuildSwapDispatch` refuses the staging, paired and
-destination blanks again at dispatch (`requireOutboundDestination`,
-`normalSwapNeeds`).
+blank is refused at save, on the field (`BlankRouting`: "*mode*
+requires *field*"), and by the copy and the restore of a style; a **forbidden**
+one is cleared by the editor, and refused at save where the server has a rule
+for the field (`StrictModes`); a **used** one is saved as entered. A row stored
+blank before the save asked still loads and starts: `BuildSwapDispatch` refuses
+the staging, paired, destination and source blanks again at dispatch
+(`requireOutboundDestination`, `requireInboundSource`, `normalSwapNeeds`), so its
+next swap waits at the station, which names the blank field.
 
 | Claim field | Sequential | Two Robot | 2-Robot Press Index | Single Robot |
 |---|---|---|---|---|
-| `inbound_source` | **required** | used | used | used |
+| `inbound_source` | **required** | **required** | **required** | **required** |
 | `inbound_staging` | used (a tool change) | used (blank: No staging, waits at the source) | used | used (both or neither: No staging, the direct trip) |
-| `outbound_staging` | forbidden | forbidden | used | used (both or neither) |
+| `outbound_staging` | used (a tool change's Out and back) | used (a tool change's Out and back) | used (a tool change's Out and back) | used (both or neither) |
 | `outbound_destination` | **required** | **required** | **required** | **required** |
 | `paired_core_node` | used (blank: one node) | forbidden | **required** (back position) | forbidden |
 | `payload_code` | **required** | **required** | **required** | **required** |
@@ -539,8 +561,8 @@ destination blanks again at dispatch (`requireOutboundDestination`,
 - **Inbound source**: where replacement bins come from (e.g. a supermarket node
   group). For a produce claim the inbound pickup is flagged Empty, so it pulls a
   fresh carrier rather than a full payload bin. A claim's `keep_staged_node`
-  (used in every swap mode) is fetched from instead, with a spare kept standing
-  on it.
+  (used in every swap mode) keeps a spare standing: Core takes that one, or
+  waits for one on its way there, and fetches from the source otherwise.
 - **Inbound staging**: new material stages here before delivery.
 - **Outbound staging**: old material parks here after removal (the single-robot
   shuffle's second hand).
@@ -604,7 +626,8 @@ Departure is a **conjunction of two facts**, and the second one is the part a
 positional rule cannot see:
 
 1. **The robot has left the cell's NODES.** The fleet has confirmed the last
-   step of the leg's `steps_json` whose node is in the claim's cell set —
+   pickup or dropoff of the leg's `steps_json` at a node of the claim's cell
+   set (`protocol.Departed` over the steps after it; a wait is neither) —
    `CoreNodeName`, both paired index positions, and both staging nodes (a leg
    still holding a staging slot has not left, however far its robot has driven).
    `orders.cell_left_at` records it.
@@ -625,9 +648,9 @@ OutboundStaging, and step 8 is the *last cell step*. So the leg leaves the
 cell's nodes one step AFTER it has placed and BEFORE that placement is on the
 books. A leg stamped departed in that window disappears from every admission
 reader while the position it just filled still reads empty to Core telemetry —
-the level sweep downgrades to a bare move, and the move arrives at a full
-position and holds forever. That is the double-supply race, re-entered from the
-other side, and closing it is what the conjunction is for.
+the level sweep asks again, and the second swap lifts the bin the first has just
+set down. That is the double-supply race, re-entered from the other side, and
+closing it is what the conjunction is for.
 
 **The placement witness is node-scoped**: the cell's runtime shows a bin at
 `claim.CoreNodeName` (`cellPlacementOutstanding`). That is unambiguous because
@@ -636,13 +659,21 @@ exactly one leg per cycle places at the line, which
 order-scoped witness would need `OrderUUID` on `protocol.UOPAdjustment`, a wire
 change no call site needs yet.
 
-**Three proof events**, not two:
+**Four proof events**, not two:
 
 | Fact | Event | Where |
 |---|---|---|
 | left the cell's nodes | `BinPickedUp` at the departure node | `stampDepartureIfLeftCell` |
 | left the cell's nodes | `IsTerminal` | a leg whose last cell step is its own final step never stamps; terminal covers it |
 | placement recorded | `transit.bin_landed` from Core's intermediate dropoff | `settleCellPlacement`, wired in the landing verb (`landCarrier`) |
+| both, for a plan that places nothing on the line | an `order.update` carrying new steps whose rest (`steps[done:]`) neither lifts nor sets down at a cell node | `planRowOf`, written in Core's word's one statement (`orders.ApplyCoreWord`) |
+
+The fourth is Core changing the plan (a supply redirected home): the new
+steps, their facts, the delivery node and the receipt rule replace the
+create's, and a rest that has left the cell departs the leg at once
+(`protocol.Departed`). A new plan that still sets a bin on the line departs
+by the first three, which wait for the placement's record. An order update
+with no steps changes none of it, so an older Core changes nothing.
 
 Whichever of the two facts arrives second completes the departure, so **arrival
 order does not matter**. In the ordinary case the bind lands first (the outbox
@@ -671,13 +702,18 @@ AND not departed). They must never disagree:
 |---|---|
 | `CanAcceptOrders` | the runtime slots |
 | `hasActiveSwap` | the runtime slots |
-| `positionWorkedBy` (the vacant-line gate, `gateLineRows`) | the durable rows at the node |
+| `binComing` (REQUEST: an order still to set a bin down here) | the live rows that name the line, from any process node |
 | `sweepNodeLevel` (auto-reorder) | the durable rows at the node |
-| Station card (`cellCardAction`) | the orders it lists, as `!o.departed` |
+| Station card (`cellCardAction`) | the orders it lists, as `!o.departed && !o.elsewhere` |
+| `clearTasks` (a changeover's waiting position, `planClearPositions`) | the process's live rows at the position's positions, the changeover's own left out |
+| `oldOrdersOf` (what a changeover still clears: no RELEASE, and the act asked again) | the process's live rows at the positions it changes, its own left out |
+| `finishCancelIfClear` (a cancelling changeover) | the process's live rows of the changeover's own origin, at the positions it changes |
 
-The two row readers excuse a keep-staged refill (`isSpotRefill`): a plain order
-bound for the claim's inbound staging that never touches the line and never
-departs.
+Auto-reorder and the card excuse an order for another of the line's positions
+(`worksTheCell`), and REQUEST passes it over, as it brings the line none: a bin coming to its keep-staged spot or to a position
+behind an index line's front, or a wrong bin going home off that spot. None
+touches the line or departs, and any may wait at Core for hours. The server marks
+them for the card (`Order.Elsewhere`).
 
 `cell_left_at` is NOT one of these. It is not an admission answer on its own —
 its only reader is `settleCellPlacement` — and a reader that asked it instead of
@@ -750,7 +786,8 @@ reconcile.
 **Edge → Core:**
 
 - Order submission (the envelope in Edge's outbox).
-- `order.cancel` (a cancel; it asks, `OrderCancel.Intent`, for an order Core has told), `order.redirect` (delivery-node change),
+- `order.cancel` (a cancel; it asks, `OrderCancel.Intent`, for an order Core has told, and it takes the order's
+  submission back off the outbox if that has not been sent), `order.redirect` (delivery-node change),
   `order.release` (release-from-staging), and the delivery receipt
   (`order.receipt`, confirmed with final count).
 

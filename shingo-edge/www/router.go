@@ -302,9 +302,11 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 
 			// Process node operations (material request, release, produce, bin ops)
 			r.Post("/process-nodes/{id}/request", h.apiRequestNodeMaterial)
+			// CANCEL on a line whose request Core has not taken (apiCancelRequest).
+			r.Post("/process-nodes/{id}/request/cancel", h.apiCancelRequest)
 			r.Post("/process-nodes/{id}/release-empty", h.apiReleaseNodeEmpty)
 			r.Post("/process-nodes/{id}/release-staged", h.apiReleaseNodeStagedOrders)
-			r.Post("/process-nodes/{id}/keep-staged/resume", h.apiResumeKeepStaged)
+			r.Post("/process-nodes/{id}/keepers/{keeper}/restart", h.apiRestartKeeper)
 			r.Post("/process-nodes/{id}/send-back", h.apiSendBack)
 			r.Post("/process-nodes/{id}/send-back/cancel", h.apiCancelSendBack)
 			r.Post("/process-nodes/{id}/finalize", h.apiRequestProduceSwap)
@@ -315,11 +317,6 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			// apiRecordCount).
 			r.Post("/process-nodes/{id}/record-count", h.apiRecordCount)
 			r.Post("/process-nodes/{id}/clear-loader-home", h.apiClearLoaderHome)
-			r.Get("/process-nodes/{id}/market-bins", h.apiGetMarketBins)
-			r.Post("/process-nodes/{id}/pull-from-market", h.apiPullFromMarket)
-			r.Post("/process-nodes/{id}/push-empty", h.apiPushEmptyOut)
-			// The bin hold's release: PUSH on a held cart's panel
-			// (apiPushBin).
 			r.Post("/process-nodes/{id}/push-bin", h.apiPushBin)
 			r.Post("/process-nodes/{id}/request-empty", h.apiRequestEmptyBin)
 			r.Post("/process-nodes/{id}/supply-refusal", h.apiRefuseSupply)
@@ -373,7 +370,6 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 			r.Post("/processes/{id}/changeover/switch-node/{nodeID}", h.apiSwitchNodeToTarget)
 			// A changeover node's Retry: START's plan for that one node.
 			r.Post("/processes/{id}/changeover/replan-node/{nodeID}", h.apiReplanChangeoverNode)
-			r.Post("/processes/{id}/changeover/abandon-node/{nodeID}", h.apiAbandonChangeoverNode)
 			// The changeover-wide release: the operator marking the setup
 			// finished, one click that moves every leg of the press in.
 			r.Post("/processes/{id}/changeover/release", h.apiReleaseChangeoverProcess)
@@ -412,7 +408,7 @@ func NewRouter(eng *engine.Engine, dbg *debuglog.Logger, backupSvc *backup.Servi
 
 				// Submit and cancel: the Orders page (orders.js) is their one
 				// caller; the station posts neither. Cancel writes a person's
-				// pause on its position's auto-reorder (CancelOrderByPerson),
+				// hold on the keeper the order was for (CancelOrderByPerson),
 				// so a person is signed in. /abort is cancel's old route, kept
 				// one release for a page open across the upgrade.
 				r.Post("/orders/{orderID}/submit", h.apiSubmitOrder)

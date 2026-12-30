@@ -17,6 +17,7 @@ import (
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
+	"shingocore/store/internal/helpers"
 	"shingocore/store/loaders"
 	"shingocore/store/nodes"
 	"shingocore/store/plantclaims"
@@ -2039,5 +2040,204 @@ func TestV217_UpAndDown(t *testing.T) {
 		if got := there(); got != want {
 			t.Errorf("boot %d: after up %s is %q, want %q", boot, index, got, want)
 		}
+	}
+}
+
+// TestV218_UpAndDown: at this build orders.recovers_order_id's comment is
+// v218's, naming the set-down return and the bins page's Return beside the
+// deck; down puts v185's text back, and up brings v218's back, twice without
+// error.
+func TestV218_UpAndDown(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	comment := func() string {
+		return rowsOf(t, db.DB, `SELECT COALESCE(col_description('public.orders'::regclass,
+			(SELECT attnum FROM pg_attribute WHERE attrelid = 'public.orders'::regclass AND attname = 'recovers_order_id')), '')`)[0]
+	}
+	const corrected, v185 = "or set down short of its last drop, or, on the bins page's Return", "left on a robot's deck by a cancel"
+	if got := comment(); !strings.Contains(got, corrected) || strings.Contains(got, v185) {
+		t.Fatalf("at this build orders.recovers_order_id's comment is %q, want v218's (%q)", got, corrected)
+	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 218), "down through 218")
+	if got := comment(); !strings.Contains(got, v185) {
+		t.Errorf("after down v218 orders.recovers_order_id's comment is %q, want v185's (%q)", got, v185)
+	}
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if got := comment(); !strings.Contains(got, corrected) {
+			t.Errorf("boot %d: after up orders.recovers_order_id's comment is %q, want v218's (%q)", boot, got, corrected)
+		}
+	}
+}
+
+// TestV219_UpAndDown: v219's index (idx_orders_home_clear, the live clears'
+// orders by delivery node) is there at this build, its predicate the clauses a
+// live clear's reads render (helpers.LiveClearOnNodeSQL), so the planner can use
+// it; down drops it and leaves orders' delivery_node index; up brings it back,
+// twice without error.
+func TestV219_UpAndDown(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	const index = "idx_orders_home_clear"
+	there := func() string {
+		return rowsOf(t, db.DB, `SELECT COALESCE((SELECT indexdef FROM pg_indexes WHERE indexname = '`+index+`'), '')`)[0]
+	}
+	const want = "CREATE INDEX " + index + " ON public.orders USING btree (delivery_node) " +
+		"WHERE ((edge_uuid ~~ 'core-clear-%'::text) AND (status <> ALL (ARRAY['cancelled'::text, " +
+		"'confirmed'::text, 'failed'::text, 'skipped'::text])))"
+	if got := there(); got != want {
+		t.Fatalf("at this build %s is %q, want %q", index, got, want)
+	}
+	for _, clause := range []string{"edge_uuid LIKE 'core-clear-%'", "status NOT IN ('cancelled','confirmed','failed','skipped')"} {
+		if !strings.Contains(helpers.LiveClearOnNodeSQL("n"), clause) {
+			t.Errorf("a live clear's reads no longer say %q, which %s is partial on, so the planner cannot "+
+				"use it: a new migration remakes the index on the clauses they say", clause, index)
+		}
+	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 219), "down through 219")
+	if got := there(); got != "" {
+		t.Errorf("after down %s is there: %q", index, got)
+	}
+	if !schema.IndexExists(db, "idx_orders_delivery_node") {
+		t.Errorf("down through 219 took idx_orders_delivery_node, which v219 did not add")
+	}
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if got := there(); got != want {
+			t.Errorf("boot %d: after up %s is %q, want %q", boot, index, got, want)
+		}
+	}
+}
+
+// TestV220_UpAndDown: v220's index (idx_station_log_person_count) is there at
+// this build, by station, seat and row and partial on a person's count, in the
+// words the readers' helper says (helpers.PersonCountSQL): a plan uses a
+// partial index only where the query says its predicate. Down drops it and
+// leaves the log's other indexes; up brings it back, twice without error.
+func TestV220_UpAndDown(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	const index = "idx_station_log_person_count"
+	there := func() string {
+		return rowsOf(t, db.DB, `SELECT COALESCE((SELECT indexdef FROM pg_indexes WHERE indexname = '`+index+`'), '')`)[0]
+	}
+	const want = "CREATE INDEX " + index + " ON public.station_log USING btree " +
+		"(station_uid, ((body -> 'seat'::text)), era, id) WHERE (((kind = 'count'::text) OR ((kind = 'bind'::text) " +
+		"AND ((body ->> 'reason'::text) = 'count'::text))) AND (COALESCE((body ->> 'by'::text), ''::text) <> ALL " +
+		"(ARRAY[''::text, 'core'::text])))"
+	if got := there(); got != want {
+		t.Fatalf("at this build %s is %q, want %q", index, got, want)
+	}
+	for _, clause := range []string{"(kind = 'count' OR kind = 'bind' AND body->>'reason' = 'count')",
+		"COALESCE(body->>'by', '') NOT IN ('', 'core')"} {
+		if !strings.Contains(helpers.PersonCountSQL, clause) {
+			t.Errorf("helpers.PersonCountSQL no longer says %q, which %s is partial on, so the planner cannot use it: "+
+				"a new migration remakes the index on the clauses it says", clause, index)
+		}
+	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 220), "down through 220")
+	if got := there(); got != "" {
+		t.Errorf("after down %s is there: %q", index, got)
+	}
+	if !schema.IndexExists(db, "idx_station_log_start") {
+		t.Errorf("down through 220 took idx_station_log_start, which v220 did not add")
+	}
+	for boot := 1; boot <= 2; boot++ {
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("up (boot %d): %v", boot, err)
+		}
+		up.Close()
+		if got := there(); got != want {
+			t.Errorf("boot %d: after up %s is %q, want %q", boot, index, got, want)
+		}
+	}
+}
+
+// TestV221_UpAndDown: v221's table (station_acts) is there at this build with
+// its columns, its key and its three indexes, a set-aside record says how many
+// rows of the log it stands for (1 where nobody says), and the exceptions'
+// comment says what a row there may be. Down drops the table and the count and
+// puts v200's comment back; up brings all of it again, twice without error. A
+// database an earlier build of v221 made, with neither column and the index on
+// the tries alone, is brought to the same shape by the next start.
+func TestV221_UpAndDown(t *testing.T) {
+	t.Parallel()
+	db, cfg := testdb.OpenWithConfig(t)
+	there := func() string {
+		return strings.Join(rowsOf(t, db.DB, `SELECT column_name || ' ' || data_type || CASE is_nullable WHEN 'NO' THEN ' not null' ELSE '' END
+			  FROM information_schema.columns WHERE table_name = 'station_acts' ORDER BY ordinal_position`), "\n") + "\n" +
+			strings.Join(rowsOf(t, db.DB, `SELECT column_name || ' ' || data_type || ' default ' || column_default FROM information_schema.columns
+			  WHERE table_name = 'station_acts' AND column_name = 'given_back'
+			     OR table_name = 'station_log_exceptions' AND column_name = 'rows' ORDER BY 1`), "\n") + "\n" +
+			strings.Join(rowsOf(t, db.DB, `SELECT indexdef FROM pg_indexes WHERE tablename = 'station_acts' ORDER BY indexname`), "\n")
+	}
+	const want = `station_uid text not null
+act text not null
+era bigint not null
+row_id bigint not null
+kind text not null
+bin_id bigint not null
+listed_at timestamp with time zone
+stored_at timestamp with time zone
+tries integer not null
+tried_at timestamp with time zone
+closed_at timestamp with time zone
+status integer
+sentence text not null
+answer jsonb
+epoch bigint
+given_back integer not null
+given_back integer default 0
+rows integer default 1
+CREATE INDEX idx_station_acts_bin ON public.station_acts USING btree (bin_id) WHERE (bin_id <> 0)
+CREATE INDEX idx_station_acts_given_up ON public.station_acts USING btree (closed_at) WHERE ((tries >= 3) OR (given_back >= 15))
+CREATE INDEX idx_station_acts_open ON public.station_acts USING btree (station_uid, era, row_id) WHERE (closed_at IS NULL)
+CREATE UNIQUE INDEX station_acts_pkey ON public.station_acts USING btree (station_uid, act)`
+	if got := there(); got != want {
+		t.Fatalf("at this build station_acts is\n%s\nwant\n%s", got, want)
+	}
+	aside := tableComment(t, db.DB, "station_log_exceptions")
+	if !strings.Contains(aside, "read, judge or count") {
+		t.Errorf("station_log_exceptions' comment says only what Core could not store: %q", aside)
+	}
+	testutil.MustNoErr(t, testdb.MigrateDownThrough(cfg, 221), "down through 221")
+	if schema.TableExists(db, "station_acts") || schema.ColumnExists(db, "station_log_exceptions", "rows") {
+		t.Error("after down station_acts or station_log_exceptions.rows is there")
+	}
+	if got := tableComment(t, db.DB, "station_log_exceptions"); !strings.Contains(got, "could not store in station_log (v200)") {
+		t.Errorf("after down station_log_exceptions' comment is %q, want v200's", got)
+	}
+	start := func(when string) {
+		t.Helper()
+		up, err := store.Open(cfg)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		up.Close()
+		if got := there(); got != want || tableComment(t, db.DB, "station_log_exceptions") != aside {
+			t.Errorf("%s: station_acts is\n%s\nwant\n%s", when, got, want)
+		}
+	}
+	start("the start after down")
+	start("the start after that")
+	for _, earlier := range [][]string{
+		{`ALTER TABLE station_acts DROP COLUMN given_back`,
+			`CREATE INDEX idx_station_acts_given_up ON station_acts (closed_at) WHERE tries >= 3`},
+		{`ALTER TABLE station_log_exceptions DROP COLUMN rows`},
+	} {
+		for _, q := range earlier {
+			_, err := db.Exec(q)
+			testutil.MustNoErr(t, err, q)
+		}
+		start("the start after " + earlier[0])
 	}
 }

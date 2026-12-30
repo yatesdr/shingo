@@ -19,6 +19,7 @@ import (
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
+	"shingocore/store/stationlog"
 )
 
 // These tests drive the scanner's control flow, the branches of Scanner.fulfill
@@ -109,6 +110,8 @@ type recordingDispatcher struct {
 
 	// skipCalls records each order the scanner ended as skipped.
 	skipCalls []int64
+	// skipDetails is what each was ended with.
+	skipDetails []string
 
 	// backToGroup names the group BackToGroupOnSlotBlock re-aims an order at, by
 	// id; an order not named stays parked. backCalls records each ask's cause.
@@ -150,6 +153,7 @@ type directCall struct {
 
 func (d *recordingDispatcher) SkipOrder(o *orders.Order, code, detail string) {
 	d.skipCalls = append(d.skipCalls, o.ID)
+	d.skipDetails = append(d.skipDetails, detail)
 }
 
 func (d *recordingDispatcher) DispatchDirect(o *orders.Order, src, dst *nodes.Node) (string, error) {
@@ -200,6 +204,8 @@ func (d *recordingDispatcher) DispatchHand(o *orders.Order, binID int64, src, ds
 	}
 	return d.DispatchDirect(o, src, dst)
 }
+
+func (d *recordingDispatcher) DropStoredPlan(*orders.Order) error { return nil }
 
 // AdmitLanesForOrder / ReleaseLanesForOrder: lane admission admits every lane at
 // dispatch (the gate owns the entry), so the fake admits. A mouth conflict is the
@@ -521,8 +527,8 @@ func TestScannerSimpleSoftReserveFailStaysQueued(t *testing.T) {
 }
 
 // TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired: the
-// destination is resolved before the bin is acquired (slot first), so an
-// unresolvable destination waits holding no bin, under waiting_for_slot with a
+// destination is settled before the bin is acquired (slot first), so one that
+// names no node waits holding no bin, under waiting_for_slot with a
 // sentence that names the destination. Status trail: none (it stays queued).
 //
 // Scar: this failure once parked under waiting_for_material only to refresh the
@@ -531,12 +537,12 @@ func TestScanner_TryFulfill_DestNodeLookupFails_RequeuesNoBinAcquired(t *testing
 	t.Parallel()
 	f := newFakeStore()
 	// dest-09 is intentionally NOT registered: the capacity gate treats the lookup
-	// miss as "not blocked" (passes), then the dest resolve fails and the scanner
+	// miss as "not blocked" (passes), then the settle refuses it and the scanner
 	// requeues BEFORE acquiring a bin.
 	order := &orders.Order{ID: 9, Status: protocol.StatusQueued, PayloadCode: "PN-123", DeliveryNode: "dest-09"}
 	f.queued = append(f.queued, order)
 	f.ordersByID[9] = order
-	dispatcher := &recordingDispatcher{}
+	dispatcher := &recordingDispatcher{reserveErr: dispatch.ErrNoSuchDrop}
 	s := newScannerWith(t, f, foundFinder(44, "src-09"), dispatcher, func(int64, string, string) {})
 
 	if got := s.RunOnce(); got != 0 {
@@ -754,6 +760,49 @@ func TestScannerCapacityGatePassesOrderID(t *testing.T) {
 		if id != order.ID {
 			t.Errorf("capacity gate excludeID = %d, want order.ID %d (A7: scanner must self-exclude)", id, order.ID)
 		}
+	}
+}
+
+// TestScanner_OnlyACartsTripOutWaitsForAPress: a trip out of a loader's window
+// whose cart a press names waits, its cause and sentence the press's, before it
+// asks the finder for anything; one whose presses cannot be read waits as well.
+// Any other order of the cart asks of no press.
+func TestScanner_OnlyACartsTripOutWaitsForAPress(t *testing.T) {
+	t.Parallel()
+	const trip = dispatch.SendOutEdgeUUIDPrefix + "1"
+	held := func(gaveUp bool, kind string) *stationlog.TripHold {
+		return &stationlog.TripHold{Kind: kind, Bin: "CART-7", GaveUp: gaveUp}
+	}
+	for _, c := range []struct {
+		name, uuid    string
+		hold          *stationlog.TripHold
+		err           error
+		cause, reason string // finder-test: the order went on to the finder
+	}{
+		{"a LOAD waits", trip, held(false, protocol.AskBinLoad), nil, "press-waits", "Bin CART-7 goes once Core has done its LOAD"},
+		{"a CLEAR waits", trip, held(false, protocol.AskBinClear), nil, "press-waits", "Bin CART-7 goes once Core has done the press on it"},
+		{"a LOAD given up", trip, held(true, protocol.AskBinLoad), nil, "press-waits", "Core could not load bin CART-7: press LOAD again"},
+		{"not read", trip, nil, errors.New("the database is away"), "read-failed", ""},
+		{"no press", trip, nil, nil, "finder-test", ""},
+		{"another order", "an-edge-order", held(false, protocol.AskBinLoad), nil, "finder-test", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFakeStore()
+			order := seedQueuedRetrieve(f, 56, "dest-56")
+			cart := int64(7)
+			order.EdgeUUID, order.NamedBinID = c.uuid, &cart
+			f.tripHold, f.errHoldsTrip = c.hold, c.err
+			s := newTestScanner(t, f)
+			s.finder = waitFinder(protocol.QueueWaitingForMaterial, dispatch.QueueParams{Payload: "PN-123"})
+			s.RunOnce()
+			if want := map[bool]int{true: 1}[c.uuid == trip]; len(f.tripsAsked) != want {
+				t.Errorf("a press was asked of %v, want %d ask", f.tripsAsked, want)
+			}
+			if w := f.queueReasons; len(w) != 1 || w[0].Cause != c.cause || c.reason != "" && w[0].Reason != c.reason {
+				t.Errorf("it waits under %+v, want one wait under %q, %q", w, c.cause, c.reason)
+			}
+		})
 	}
 }
 

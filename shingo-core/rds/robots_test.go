@@ -160,10 +160,7 @@ func TestReleaseControl(t *testing.T) {
 
 func TestReleaseControl_Disconnect(t *testing.T) {
 	t.Parallel()
-	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {})
-	srv.Close()
-
-	if err := client.ReleaseControl([]string{"AMB-7"}); err == nil {
+	if err := unreachable().ReleaseControl([]string{"AMB-7"}); err == nil {
 		t.Fatal("expected error when server is unreachable")
 	}
 }

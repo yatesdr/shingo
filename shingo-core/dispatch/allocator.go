@@ -2,11 +2,11 @@ package dispatch
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"shingocore/dispatch/binresolver"
+	"shingocore/dispatch/plan"
 	"shingocore/domain"
 	"slices"
 
@@ -104,9 +104,9 @@ const (
 	// cell depends on: a carrier is coming to the vacant position a pickup names
 	// (missPickup), or the carrier standing there is named by a live move taking
 	// it away (reservePickup while the move has not claimed it; missPickup once
-	// it has, or when Core's filter never returns the carrier). Rendered as
-	// waiting_for_outside, and never moot:
-	// it is demand, held for a carrier that is on its way.
+	// it has, or when Core's filter never returns the carrier), or is one the
+	// pair cannot take and Core asked to have taken home (askFedPosition).
+	// Rendered as waiting_for_outside, and never moot: it is demand.
 	reserveHoldingForOutside
 	// reserveMoot — the order reserved NOTHING and every missing need's node is
 	// genuinely empty (no bins). This is the old "no_source_bin" case (e.g. a swap
@@ -151,21 +151,26 @@ type slotNeed struct {
 // tell a staging station from a LINE node (one node type, the staging role
 // lives in the Edge cell config), and gating LINE nodes deadlocks (see
 // reserveComplexDestination). It asks r the storage question: a complex
-// attempt's read of its plan (attemptNodes).
+// attempt's read of its plan (attemptNodes); one that does not read is an error,
+// for a drop taken for no storage lets go of the slot the order holds there.
 // PIN: TestComplexDropOnAStandaloneStorNodeIsHeldAsAPlainDropThereIs
-func (a *Allocator) slotNeedsOver(r nodeReads, steps []resolvedStep) []slotNeed {
+func (a *Allocator) slotNeedsOver(r nodeReads, steps []resolvedStep) ([]slotNeed, error) {
 	var out []slotNeed
 	for i := range steps {
 		s := steps[i]
 		if s.Action != protocol.ActionDropoff || s.Node == "" {
 			continue
 		}
-		if !s.ExclusiveSlot && !isStorageDropoff(r, s.Node) {
-			continue
+		if !s.ExclusiveSlot {
+			if storage, err := isStorageDropoff(r, s.Node); err != nil {
+				return nil, err
+			} else if !storage {
+				continue
+			}
 		}
 		out = append(out, slotNeed{stepIndex: i, nodeName: s.Node, group: s.Group})
 	}
-	return out
+	return out, nil
 }
 
 // heldReservations is the order's own holds, resolved for matching to its needs.
@@ -174,7 +179,41 @@ func (a *Allocator) heldReservations(orderID int64) ([]*heldReservation, error) 
 	if err != nil {
 		return nil, fmt.Errorf("list reservations for order %d: %w", orderID, err)
 	}
-	return a.resolveHeldReservations(rows), nil
+	return a.resolveHeldReservations(rows)
+}
+
+// letGoOfStrays lets go of every bin the order holds that no pickup of steps
+// would take where it stands.
+func (a *Allocator) letGoOfStrays(order *orders.Order, steps []resolvedStep) error {
+	held, err := a.heldReservations(order.ID)
+	if err != nil {
+		return err
+	}
+	for _, pk := range complexPickups(steps) {
+		if hb := matchHeldToNeed(held, pk.step, pk.kind); hb != nil {
+			hb.used = true
+		}
+	}
+	a.letGoOf(order.ID, held)
+	return nil
+}
+
+// letGoOf releases the held bins no pickup used.
+func (a *Allocator) letGoOf(orderID int64, held []*heldReservation) {
+	for _, hb := range held {
+		if hb.used || hb.kind == reservations.KindSlot {
+			continue
+		}
+		if hb.confirmed {
+			// Claim + reservation together (a re-resolution abandoned a confirmed
+			// source before dispatch — rare, but keep them coupled).
+			if rerr := a.db.ReleaseClaimForBin(hb.binID, orderID); rerr != nil {
+				log.Printf("dispatch: reservation-release failed (reconcile stray bin-claim) order=%d bin=%d: %v", orderID, hb.binID, rerr)
+			}
+		} else if rerr := a.db.ReleaseReservation(orderID, hb.binID); rerr != nil {
+			log.Printf("dispatch: reservation-release failed (reconcile stray bin) order=%d bin=%d: %v", orderID, hb.binID, rerr)
+		}
+	}
 }
 
 // logReserveMiss names a reserve miss, which the caller's "holding N
@@ -200,7 +239,7 @@ func (a *Allocator) logReserveMiss(order *orders.Order, stepIndex int, node stri
 // not through the owner-blind BinUnavailableReason, since re-Acquiring an own
 // hold conflicts on its own row (reservations.Acquire). It takes no claim.
 func (a *Allocator) reserveComplexPlan(order *orders.Order, plan *ComplexPlan, r nodeReads) (assigned []reservedPickup, outcome reserveOutcome, err error) {
-	pickups := complexPickups(plan.ResolvedSteps, order.ProcessNode)
+	pickups := complexPickups(plan.ResolvedSteps)
 
 	held, err := a.heldReservations(order.ID)
 	if err != nil {
@@ -266,7 +305,14 @@ func (a *Allocator) reserveComplexPlan(order *orders.Order, plan *ComplexPlan, r
 		}
 		tally(pk, nodeHadBins, got, out)
 	}
-	// 4. Misses are answered after every find: a vacant position's fallback
+	// 4. Release held bins not matched to any current need, before the misses are
+	//    answered: one of them may be the bin an earlier run fetched for a bare
+	//    position, and the finder passes over a held bin, the order's own too.
+	//    Slot rows are reconciled (and released) by reserveComplexSlots.
+	//    PIN: TestElseFrom_ABareBackIsFetchedForOnEveryFloor
+	a.letGoOf(order.ID, held)
+
+	// 5. Misses are answered after every find: a vacant position's fallback
 	//    (reanchorVacantPickup) would otherwise take the carrier the leg's own
 	//    refill of that position is resolved to, and the pair holds for good.
 	for _, m := range misses {
@@ -279,23 +325,6 @@ func (a *Allocator) reserveComplexPlan(order *orders.Order, plan *ComplexPlan, r
 	// Back in step order, as the confirm reads them (recordClaimedBins writes the
 	// order's rows from them).
 	slices.SortFunc(assigned, func(x, y reservedPickup) int { return cmp.Compare(x.stepIndex, y.stepIndex) })
-
-	// Release held bins not matched to any current need. Slot rows are reconciled
-	// (and released) by reserveComplexSlots — skip them here.
-	for _, hb := range held {
-		if hb.used || hb.kind == reservations.KindSlot {
-			continue
-		}
-		if hb.confirmed {
-			// Claim + reservation together (a re-resolution abandoned a confirmed
-			// source before dispatch — rare, but keep them coupled).
-			if rerr := a.db.ReleaseClaimForBin(hb.binID, order.ID); rerr != nil {
-				log.Printf("dispatch: reservation-release failed (reconcile stray bin-claim) order=%d bin=%d: %v", order.ID, hb.binID, rerr)
-			}
-		} else if rerr := a.db.ReleaseReservation(order.ID, hb.binID); rerr != nil {
-			log.Printf("dispatch: reservation-release failed (reconcile stray bin) order=%d bin=%d: %v", order.ID, hb.binID, rerr)
-		}
-	}
 
 	switch {
 	case missing == 0:
@@ -310,16 +339,39 @@ func (a *Allocator) reserveComplexPlan(order *orders.Order, plan *ComplexPlan, r
 		// predicate, swap_peer.go). Skip releases the partials.
 		// PIN: TestReserve_EvacHoldingItsReplacementIsMootWhenTheLineBinIsGone
 		return assigned, reserveMoot, nil
-	case len(assigned) == 0 && !anyMissWithBins && !legPlacesLineBin(plan.ResolvedSteps, order.ProcessNode):
+	case len(assigned) == 0 && !anyMissWithBins:
 		// Reserved nothing and every missing need's node is empty: the work is
-		// moot. Except a leg that places a bin on the line (legPlacesLineBin):
-		// its source not yet staged is demand, which waits for material and is
-		// not deleted. A plain complex order with no ProcessNode keeps the skip.
+		// moot, except a leg that brings the line a bin. Its source not yet
+		// stocked is demand, which waits for material and is not deleted.
 		// PIN: TestReserveFillerLegWithEmptySourceHoldsNotMoot
+		brings, err := a.bringsLineBin(order, plan.ResolvedSteps, misses)
+		if err != nil || brings {
+			return assigned, reserveHolding, err
+		}
 		return assigned, reserveMoot, nil
 	default:
 		return assigned, reserveHolding, nil
 	}
+}
+
+// bringsLineBin reports whether a leg whose pickups missed brings its line a
+// bin: it sets one down on the line and lifts none there (legPlacesLineBin), or
+// a missed pickup's bin goes next to another of the line's positions, as an
+// index line's refill of its back does. False for an order with no ProcessNode.
+func (a *Allocator) bringsLineBin(order *orders.Order, steps []resolvedStep, misses []missedPickup) (bool, error) {
+	if order.ProcessNode == "" || legPlacesLineBin(steps, order.ProcessNode) {
+		return order.ProcessNode != "", nil
+	}
+	for _, m := range misses {
+		if m.pk.kind == pickupRemoval || m.pk.setDown == "" || m.pk.setDown == order.ProcessNode {
+			continue
+		}
+		at, err := a.db.IsLinePosition(m.pk.setDown)
+		if err != nil || at {
+			return at, err
+		}
+	}
+	return false, nil
 }
 
 // reservePickup reserves the bin findAvailableForNeed found for one pickup: the
@@ -358,17 +410,23 @@ func (a *Allocator) reservePickup(order *orders.Order, pk pickupNeed, bin *binss
 
 // missPickup answers a pickup that found no bin: a relay target skipped (not
 // a miss), a vacant dependent pickup held for the carrier coming to it or
-// re-anchored to its claim's inbound source (reserved there), or a miss,
+// re-anchored to where its step is fetched from (elseFrom; reserved there), or a miss,
 // logged. reserveComplete for a skip or a re-anchor, reserveHoldingForOutside
-// for a carrier coming, reserveHolding for a miss; the caller tallies the miss
-// against the node.
+// for a carrier coming, reserveHolding for a miss, with plan.InTheWay set when
+// a wrong carrier on a fed position is why; the caller tallies the miss against
+// the node.
+// PIN: TestFedPosition_AWrongBinGoesHomeAndThePairGoes (engine)
+// PIN: TestFedPosition_NoTakeHomeAnywhereElse (engine)
 func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickupNeed, nodeHadBins bool,
 	r nodeReads) (*reservedPickup, reserveOutcome, error) {
-	// Relay rule: a potential relay (an earlier dropoff at N) at a node empty
-	// at this step (binsAtStep, the question the destination gate and the slot
-	// claim ask) is the relay target, not a miss. A node with bins at this step
-	// whose find returned nothing is a genuine miss.
-	if pk.potentialRelay {
+	// Relay rule: the lift of a bin this plan sets down there itself, at a node
+	// empty at this step (binsAtStep, the question the destination gate and the
+	// slot claim ask), is no miss. A node with bins at this step whose find
+	// returned nothing is a genuine one, and so is a lift that names its bin: that
+	// one stood there already when the plan was fitted (plan.Floor.Aside).
+	// PIN: TestStagingRegrabsNotTreatedAsMissing
+	own := pk.step.Takes == protocol.TakesOwn && pk.step.BinID == 0
+	if own {
 		remaining, _, oerr := a.binsAtStep(r, order, plan.ResolvedSteps, pk.stepIndex, pk.step.Node)
 		if oerr != nil {
 			return nil, reserveHolding, oerr
@@ -377,14 +435,13 @@ func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickup
 			return nil, reserveComplete, nil
 		}
 	}
-	// A vacant dependent position is fetched from where its claim draws: a
-	// pickup that is not a removal or relay target, at a node holding no
-	// bins, naming no bin, asks dependentSource, and reanchorVacantPickup
-	// fetches for a steady leg. Nothing is read on a pass with no such pickup.
-	if !nodeHadBins && pk.kind != pickupRemoval && !pk.potentialRelay && pk.step.BinID == 0 {
-		if src, kind := a.dependentSource(order, pk.step); src != "" {
+	// A pickup at a node holding no bins, that is not a removal or relay
+	// target and names no bin, is fetched from where its step says (elseFrom).
+	// Nothing is read on a pass with no such pickup.
+	if !nodeHadBins && pk.kind != pickupRemoval && !own && pk.step.BinID == 0 {
+		if src, fetch := a.elseFrom(order, pk.step); src != "" {
 			// A CARRIER COMING TO THE POSITION IS WAITED FOR, not fetched a
-			// second time: a prime, a SEND BACK pull, a previous pair's refill
+			// second time: Robot 3's trip, a SEND BACK pull, a previous pair's refill
 			// still travelling (store CarrierComingTo, the one statement; the
 			// asking leg and its partner are not counted, so a pair never waits
 			// on its own refill).
@@ -396,24 +453,30 @@ func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickup
 				a.dbg("reserve: order %d pickup at %s holds: a carrier is coming to it", order.ID, pk.step.Node)
 				return nil, reserveHoldingForOutside, nil
 			}
-			if got := a.reanchorVacantPickup(order, plan, pk.stepIndex, src, kind); got != nil {
-				return got, reserveComplete, nil
+			if fetch {
+				if got := a.reanchorVacantPickup(order, plan, pk.stepIndex, src); got != nil {
+					return got, reserveComplete, nil
+				}
 			}
 		}
 	}
-	// A carrier being taken off a dependent position is waited for as outside
+	// A carrier being taken off such a pickup's node is waited for as outside
 	// material: the pair holds on waiting_for_outside from the move's issue to
-	// its lift. One statement, then dependentSource only when a named move
-	// lifts there.
-	if nodeHadBins && pk.kind != pickupRemoval && !pk.potentialRelay && pk.step.BinID == 0 {
-		lifting, err := a.db.LiveNamedMoveOff(pk.step.Node, order.ID)
-		if err != nil {
-			return nil, reserveHolding, err
-		}
-		if lifting {
-			if src, _ := a.dependentSource(order, pk.step); src != "" {
+	// its lift. With no such move the pickup is named, for the dispatcher to
+	// ask the bin's take-home (ComplexPlan.InTheWay).
+	if nodeHadBins && pk.kind != pickupRemoval && !own && pk.step.BinID == 0 {
+		if src, fetch := a.elseFrom(order, pk.step); src != "" {
+			lifting, err := a.db.LiveNamedMoveOff(pk.step.Node, order.ID)
+			if err != nil {
+				return nil, reserveHolding, err
+			}
+			if lifting {
 				a.say(order.ID, outsideWait, "reserve: order %d pickup at %s holds: the carrier there is being taken away", order.ID, pk.step.Node)
 				return nil, reserveHoldingForOutside, nil
+			}
+			if fetch {
+				plan.InTheWay = &pk
+				return nil, reserveHolding, nil
 			}
 		}
 	}
@@ -421,16 +484,36 @@ func (a *Allocator) missPickup(order *orders.Order, plan *ComplexPlan, pk pickup
 	return nil, reserveHolding, nil
 }
 
+// elseFrom is where a pickup's bin comes from when its own node holds none it
+// can take: what the step names (protocol.ComplexOrderStep.ElseFrom). fetch is
+// that Core may fetch it from there, and may take a wrong bin off the node.
+// Blank for a pickup that waits at its node.
+//
+// An Edge that does not send ElseFrom is answered from what its plant's claims
+// say of the line (dependentSource), and then only a steady swap's leg is
+// fetched for: an order with no origin, or a changeover's, waits as it did.
+// EXPIRY: when protocol.ComplexOrderStep.ElseFrom is gone
+func (a *Allocator) elseFrom(order *orders.Order, step resolvedStep) (src string, fetch bool) {
+	if a.finder == nil || step.ElseFrom == step.Node {
+		return "", false
+	}
+	if step.ElseFrom != "" {
+		return step.ElseFrom, true
+	}
+	src, kind := a.dependentSource(order, step)
+	return src, kind != "" && kind != protocol.EpisodeKindChangeover
+}
+
 // dependentSource is where a pickup's claim draws from, when the pickup's node
-// is the outside position of a fed claim active
-// at the order's process node, and the kind of the order's episode (store
-// FedInboundSource: the shape, the source and the kind in one statement, so a
-// sequential partner never qualifies). Blank for any other node, a claim that
-// names no source, a pickup already at its source, or a read that failed
-// (logged; the next pass asks again). The kind is blank for an order with no
-// origin or one whose episode Core does not hold.
+// is the outside position of a fed claim active at the order's process node, and
+// the kind of the order's episode (store FedInboundSource: the shape, the source
+// and the kind in one statement, so a sequential partner never qualifies). Blank
+// for any other node, a claim that names no source, a pickup already at its
+// source, or a read that failed (logged; the next pass asks again). The kind is
+// blank for an order with no origin or one whose episode Core does not hold. For
+// an Edge that names no ElseFrom alone.
 func (a *Allocator) dependentSource(order *orders.Order, step resolvedStep) (src, kind string) {
-	if a.finder == nil || order.ProcessNode == "" {
+	if order.ProcessNode == "" {
 		return "", ""
 	}
 	src, kind, err := a.db.FedInboundSource(order.StationUID, order.ProcessNode, step.Node, order.OriginID)
@@ -444,32 +527,31 @@ func (a *Allocator) dependentSource(order *orders.Order, step resolvedStep) (src
 	return src, kind
 }
 
-// reanchorVacantPickup fetches the carrier a vacant dependent pickup names from
-// src, its claim's inbound source (dependentSource): one pick, one reservation,
-// an empty for an Empty-flagged pickup, else a full of the step's part. On a
-// find the step moves to the carrier's node (ComplexPlan.Reanchored). A steady
-// leg's alone, by its episode's kind: a changeover plans its vacant position's
-// carrier itself, and a leg whose kind Core cannot say is left alone. Nil when
-// nothing is found or another order took the carrier.
+// reanchorVacantPickup fetches the carrier a vacant pickup names from src
+// (elseFrom): one pick, one reservation, an empty for an Empty-flagged pickup,
+// else a full of the step's part. On a find the step moves to the carrier's node
+// for this pass (plan.MoveLift): a pass that sends no robot leaves the order
+// stored as sent, so the next starts from the position again. Nil when nothing
+// is found or another order took the carrier.
 // PIN: TestVacantPickup_PickupsTheFallbackLeavesAlone
-// PIN: TestVacantPickup_AChangeoversLegWaitsForACarrierComing
-func (a *Allocator) reanchorVacantPickup(order *orders.Order, plan *ComplexPlan, stepIndex int, src, kind string) *reservedPickup {
-	step := plan.ResolvedSteps[stepIndex]
-	if kind == "" || kind == protocol.EpisodeKindChangeover {
-		a.dbg("reserve: order %d vacant pickup at %s: not fetched for a leg of episode kind %q", order.ID, step.Node, kind)
-		return nil
-	}
+// PIN: TestVacantPickup_ARefusedPairStartsFromTheBackAgain
+func (a *Allocator) reanchorVacantPickup(order *orders.Order, cp *ComplexPlan, stepIndex int, src string) *reservedPickup {
+	step := cp.ResolvedSteps[stepIndex]
 	intent := IntentFull
 	if step.Empty {
 		intent = IntentEmpty
 	}
+	// Asked for the order's dig and for no order's reservations: a bin this order
+	// already holds for its own refill is taken, as a stranger's is.
+	// PIN: TestVacantPickup_TheRefillFromTheSameSourceKeepsItsCarrier
+	asker := domain.DigAsker{LaneOwner: digAskerFor(order).LaneOwner}
 	res := a.finder.FindSourceForNeed(SourceNeed{
 		SourceNode:  src,
 		PayloadCode: resolvedStepPayload(step, order.PayloadCode),
 		ProcessNode: order.ProcessNode,
-		SetDownNode: nextDropoffResolved(plan.ResolvedSteps, stepIndex+1),
+		SetDownNode: nextDropoffResolved(cp.ResolvedSteps, stepIndex+1),
 		Intent:      intent,
-		Asker:       digAskerFor(order),
+		Asker:       asker,
 	})
 	if MapFinderOutcome(res) != OutcomeFound || res.Bin == nil || res.Node == nil {
 		a.dbg("reserve: order %d vacant pickup at %s: nothing at its inbound source %s", order.ID, step.Node, src)
@@ -483,8 +565,7 @@ func (a *Allocator) reanchorVacantPickup(order *orders.Order, plan *ComplexPlan,
 		order.ID, step.Node, res.Bin.ID, res.Node.Name, src)
 	a.db.AppendAudit("bin", res.Bin.ID, "reserved", "",
 		fmt.Sprintf("complex order %d reserve at %s (its position %s was vacant)", order.ID, res.Node.Name, step.Node), "system")
-	plan.ResolvedSteps[stepIndex].Node = res.Node.Name
-	plan.Reanchored = true
+	cp.ResolvedSteps = plan.MoveLift(cp.ResolvedSteps, stepIndex, res.Node.Name)
 	return &reservedPickup{stepIndex: stepIndex, nodeName: res.Node.Name, binID: res.Bin.ID}
 }
 
@@ -497,13 +578,14 @@ func (a *Allocator) reanchorVacantPickup(order *orders.Order, plan *ComplexPlan,
 // Held slots matching no need are released. reserveComplete iff every slot
 // need is reserved. r answers the steps' nodes (attemptNodes, or the store).
 func (a *Allocator) reserveComplexSlots(order *orders.Order, resolvedSteps []resolvedStep, r nodeReads) (reserveOutcome, error) {
-	needs := a.slotNeedsOver(r, resolvedSteps)
-
-	rows, err := a.db.ListReservationsByOrder(order.ID)
+	needs, err := a.slotNeedsOver(r, resolvedSteps)
 	if err != nil {
-		return reserveHolding, fmt.Errorf("list reservations (slots) for order %d: %w", order.ID, err)
+		return reserveHolding, err
 	}
-	held := a.resolveHeldReservations(rows)
+	held, err := a.heldReservations(order.ID)
+	if err != nil {
+		return reserveHolding, err
+	}
 
 	missing := 0
 	reverted := false
@@ -516,8 +598,11 @@ func (a *Allocator) reserveComplexSlots(order *orders.Order, resolvedSteps []res
 		}
 		// 2. Acquire a fresh slot reservation.
 		node, gerr := r.GetNodeByDotName(sn.nodeName)
+		if readFailed(gerr) {
+			return reserveHolding, notRead("slot "+sn.nodeName, gerr)
+		}
 		if gerr != nil || node == nil {
-			missing++ // node unresolvable → hold and retry
+			missing++ // no such node: the order holds what it has and says so
 			continue
 		}
 		// A group drop's row is paper: the same pending row, tagged groupRoom,
@@ -577,19 +662,14 @@ func (a *Allocator) reserveComplexSlots(order *orders.Order, resolvedSteps []res
 	}
 
 	// Persist the fungible reverts so the next tick re-resolves them. The
-	// carts' rows move back first (unspliceCarts), since resolvedSteps lacks the
-	// waits a refused create spliced in; a revert whose rows could not move is
-	// not written, and the order holds this pass.
+	// carts' rows move back with the plan (waitingPlan), since resolvedSteps
+	// lacks the waits a refused create spliced in. A revert that is not written
+	// (refused: the stored plan changed since the pass read it) is given up:
+	// the order holds this pass and the next one reads the plan again.
 	if reverted {
-		if uErr := unspliceCarts(a.db, a.dbg, order, resolvedSteps); uErr != nil {
-			log.Printf("dispatch: complex order %d: its rows could not leave the spliced plan: %v "+
-				"(the slot revert is not written this pass)", order.ID, uErr)
-		} else if j, mErr := json.Marshal(resolvedSteps); mErr == nil {
-			if uErr := a.db.UpdateOrderStepsJSON(order.ID, string(j)); uErr != nil {
-				log.Printf("dispatch: update steps_json after slot revert for order %d: %v", order.ID, uErr)
-			} else {
-				order.StepsJSON = string(j)
-			}
+		sent, rows := waitingPlan(order, resolvedSteps)
+		if uErr := storePlan(a.db, order, sent, planWrite{bins: rows}); uErr != nil {
+			log.Printf("dispatch: complex order %d: the slot revert is not written this pass: %v", order.ID, uErr)
 		}
 	}
 
@@ -601,16 +681,14 @@ func (a *Allocator) reserveComplexSlots(order *orders.Order, resolvedSteps []res
 
 // resolveHeldReservations loads each held reservation's bin and current node so
 // the reconcile can match by (node, empty-status). A bin sits at its source node
-// until the order dispatches; an unresolvable one is left with an empty node so it
-// matches nothing and gets released as a stray.
-func (a *Allocator) resolveHeldReservations(rows []reservations.Reservation) []*heldReservation {
+// until the order dispatches; one that is gone is left with an empty node, so it
+// matches nothing and is released as a stray, and one that did not read is an
+// error, so nothing is released on it.
+// PIN: TestReserve_AFailedReadLetsGoOfNothing
+func (a *Allocator) resolveHeldReservations(rows []reservations.Reservation) ([]*heldReservation, error) {
 	out := make([]*heldReservation, 0, len(rows))
 	for _, r := range rows {
 		hb := &heldReservation{kind: r.Kind, confirmed: r.State == reservations.StateConfirmed}
-		// A lookup error degrades the hold to a stray (empty nodeName → matches no
-		// need → released) rather than crashing the reconcile — but log it, so a
-		// transient DB blip that silently drops a held resource is diagnosable and
-		// not mistaken for a legitimate re-resolution.
 		switch r.Kind {
 		case reservations.KindSlot:
 			// A slot row matches a need by node directly. The node's name comes
@@ -621,9 +699,10 @@ func (a *Allocator) resolveHeldReservations(rows []reservations.Reservation) []*
 		default: // bin
 			hb.binID = r.BinID
 			b, err := a.db.GetBin(r.BinID)
-			if err != nil {
-				log.Printf("dispatch: resolveHeld bin=%d lookup failed: %v (degrading to stray)", r.BinID, err)
-			} else if b != nil {
+			if readFailed(err) {
+				return nil, notRead(fmt.Sprintf("held bin %d", r.BinID), err)
+			}
+			if err == nil && b != nil {
 				hb.empty = b.PayloadCode == ""
 				if b.NodeID != nil {
 					// nodeID is carried for bin rows too: the reachability re-check
@@ -651,7 +730,7 @@ func (a *Allocator) resolveHeldReservations(rows []reservations.Reservation) []*
 		}
 		seen[k] = true
 	}
-	return out
+	return out, nil
 }
 
 // matchHeldToNeed returns the unused held bin that satisfies the need: one at
@@ -674,6 +753,12 @@ func matchHeldToNeed(held []*heldReservation, step resolvedStep, kind pickupKind
 	var kept *heldReservation
 	for _, hb := range held {
 		if hb.used || hb.kind == reservations.KindSlot || hb.nodeName == "" || hb.nodeName != step.Node {
+			continue
+		}
+		if step.BinID != 0 { // the bin it names, or none
+			if hb.binID == step.BinID {
+				return hb
+			}
 			continue
 		}
 		if hb.empty == step.Empty {
@@ -701,28 +786,23 @@ func matchHeldSlot(held []*heldReservation, nodeName string) *heldReservation {
 	return nil
 }
 
-// isRemovalPickup reports whether a complex pickup is the evac of the order's
-// own line position: a pickup at its process node. It binds by node, not by
-// the order's payload tag, since the resident bin's style can differ from the
-// node's active style (a stale leftover). A pickup at any other node stays
-// payload-filtered.
-func isRemovalPickup(step resolvedStep, processNode string) bool {
-	return processNode != "" && step.Action == protocol.ActionPickup && step.Node == processNode
-}
-
 // findAvailableForNeed returns the first unreserved, claimable bin at the
 // need's node that answers what the step names: a removal binds any resident
-// bin; an empty leg an empty carrier of a type the step's part may ride; a
-// part supply stock of its part (binresolver.StockOnly). nil when none is
-// available yet. nodeHadBins reports whether the node held any bins before the
-// filter, which tells a moot empty node from bins present but taken. It reads
-// live occupancy, so the reserve must run under the scanner's scanMu
-// (Scanner.RunOnce); a call from an unserialized path could misclassify.
+// bin, whose part may not be the order's (a stale leftover); an empty leg an
+// empty carrier of a type the step's part may ride; a part supply stock of its
+// part (binresolver.StockOnly). nil when none is available yet. nodeHadBins
+// reports whether the node held any bins before the filter, which tells a moot
+// empty node from bins present but taken. It reads live occupancy, so the reserve
+// must run under the scanner's scanMu (Scanner.RunOnce); a call from an
+// unserialized path could misclassify.
 func (a *Allocator) findAvailableForNeed(pk pickupNeed, payloadCode string, r nodeReads) (bin *binsstore.Bin, nodeHadBins bool, err error) {
 	step := pk.step
 	node, err := r.GetNodeByDotName(step.Node)
+	if readFailed(err) {
+		return nil, false, notRead("pickup "+step.Node, err)
+	}
 	if err != nil || node == nil {
-		return nil, false, nil // node unresolvable → treat as empty (miss), retry next tick
+		return nil, false, nil // no such node holds no bin
 	}
 	bins, err := a.db.ListBinsByNode(node.ID)
 	if err != nil {
@@ -737,6 +817,14 @@ func (a *Allocator) findAvailableForNeed(pk pickupNeed, payloadCode string, r no
 	if !node.Enabled {
 		return nil, nodeHadBins, nil
 	}
+	bin, err = a.binForNeed(pk, payloadCode, bins)
+	return bin, nodeHadBins, err
+}
+
+// binForNeed is findAvailableForNeed's choice among the bins standing at the
+// need's node.
+func (a *Allocator) binForNeed(pk pickupNeed, payloadCode string, bins []*binsstore.Bin) (*binsstore.Bin, error) {
+	step := pk.step
 	candidates := bins
 	claimPayload := payloadCode
 	switch {
@@ -759,9 +847,9 @@ func (a *Allocator) findAvailableForNeed(pk pickupNeed, payloadCode string, r no
 		// this node as at the finder's (tier 2b), which may have sent the step
 		// here for it.
 		if pb, perr := a.partialToFinishAt(bins, payloadCode); perr != nil {
-			return nil, nodeHadBins, perr
+			return nil, perr
 		} else if pb != nil {
-			return pb, nodeHadBins, nil
+			return pb, nil
 		}
 		// Empty pickup leg: an empty carrier, tops & bottoms only where it may
 		// be bound (binresolver.BindableEmpties), of a type the step's own part
@@ -770,7 +858,7 @@ func (a *Allocator) findAvailableForNeed(pk pickupNeed, payloadCode string, r no
 		if binresolver.AnyTopsAndBottoms(candidates) {
 			at, berr := a.bindAt(pk, payloadCode)
 			if berr != nil {
-				return nil, nodeHadBins, berr
+				return nil, berr
 			}
 			candidates = binresolver.BindableEmpties(candidates, at)
 		}
@@ -787,7 +875,7 @@ func (a *Allocator) findAvailableForNeed(pk pickupNeed, payloadCode string, r no
 	if len(candidates) > 0 {
 		var err error
 		if binTypes, err = a.db.LoadBinTypeRule(claimPayload); err != nil {
-			return nil, nodeHadBins, fmt.Errorf("load bin-type rule for %q at %s: %w", claimPayload, step.Node, err)
+			return nil, fmt.Errorf("load bin-type rule for %q at %s: %w", claimPayload, step.Node, err)
 		}
 	}
 	for _, b := range candidates {
@@ -800,10 +888,10 @@ func (a *Allocator) findAvailableForNeed(pk pickupNeed, payloadCode string, r no
 			continue
 		}
 		if BinUnavailableReason(b, claimPayload, binTypes) == "" {
-			return b, nodeHadBins, nil
+			return b, nil
 		}
 	}
-	return nil, nodeHadBins, nil
+	return nil, nil
 }
 
 // bindAt is what the bind knows of where an empty pickup lifts, read only when
@@ -841,11 +929,7 @@ func (a *Allocator) recordClaimedBins(order *orders.Order, steps []resolvedStep,
 	for _, cb := range claimed {
 		claimedAt[cb.stepIndex] = cb.binID
 	}
-	planned := *order
-	if j, err := json.Marshal(steps); err == nil {
-		planned.StepsJSON = string(j)
-	}
-	rows := orders.CartRows(&planned, claimedAt)
+	rows := orders.CartRows(onPlan(order, steps), claimedAt)
 	if err := a.db.ReplaceOrderBins(order.ID, rows); err != nil {
 		return fmt.Errorf("record the carts of order %d: %w", order.ID, err)
 	}

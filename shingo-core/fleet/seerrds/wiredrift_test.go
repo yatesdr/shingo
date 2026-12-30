@@ -84,7 +84,7 @@ var notCarried = map[string]map[string]string{
 		"soft_emc":             "duplicate of emergency, already carried",
 		"steer":                "chassis articulation; vx/vy/w already carry motion",
 		"received_on":          "RDS receive timestamp, not a robot fact",
-		"lock_info":            "RDS resource bookkeeping",
+		"lock_info":            "duplicate of report[].lock_info, already carried",
 		"battery_extra":        "empty string at both plants",
 		"requestCurrent":       "charger handshake detail; charge current/voltage are carried",
 		"requestVoltage":       "charger handshake detail; see requestCurrent",

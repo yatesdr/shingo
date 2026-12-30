@@ -199,14 +199,17 @@ const (
 	TermUnknownType TermCode = "unknown_type"
 	// TermAbandoned: the system gave up on an order that waited past its
 	// window: the Edge's idle rule (OrderCancel.Actor = CancelActorEdge), which
-	// sends back robots parked at a line that has counted nothing for its hour.
+	// sends back robots parked at a line that has counted nothing for its hour;
+	// or Core, on a send home the fleet would not take (dispatch's
+	// redriveRedirectOrder).
 	TermAbandoned TermCode = "abandoned"
 	// TermOperatorCancelled: a human cancelled it. Deliberate, not a failure.
 	TermOperatorCancelled TermCode = "operator_cancelled"
 	// TermPeerTerminal: a swap sibling died and this leg was unwound with it.
 	TermPeerTerminal TermCode = "peer_terminal"
-	// TermNotNeeded: the work turned out to be unnecessary (the skip case —
-	// every pickup node was already empty).
+	// TermNotNeeded: the work turned out to be unnecessary: the skip case
+	// (every pickup node was already empty), and a changeover's act, which
+	// cancels the orders the changeover makes unnecessary (ChangeoverOrders).
 	TermNotNeeded TermCode = "not_needed"
 	// TermBinDugAway: a dig took the bin a hand-placed order was pointed at. It
 	// is not TermClaimFailed or TermStructural: nothing raced and nothing is
@@ -613,9 +616,9 @@ func (a ChangeoverStartAction) String() string {
 
 // ChangeoverStartActionFor classifies one status for changeover initiation:
 // an explicit switch over every status, so a new one falls to default,
-// unclassified, not into the pass set by accident. The block gate, the
-// cancel sweep, SEND BACK and START's SEND BACK step all call it (shingo-edge
-// domain.SendBackLine, engine CancelSendBack and sendBackAtStart). Submitted
+// unclassified, not into the pass set by accident. SEND BACK, its CANCEL and a
+// request's CANCEL read it (shingo-edge domain.SendBackLine, engine
+// CancelSendBack and coreWaitAt). Submitted
 // and acknowledged sit between pending and queued, before a robot holds a
 // bin, and are cancelled. So is reshuffling: the Edge's row reads it while
 // Core digs, the parent is pre-fleet for its own carrier, and Core's cancel

@@ -15,6 +15,7 @@ import (
 	"shingo/protocol/debuglog"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/engine"
 	"shingoedge/internal/testdb"
@@ -277,7 +278,8 @@ func jsonOf(t *testing.T, v any) string {
 func asksSent(t *testing.T, eng *engine.Engine) int {
 	t.Helper()
 	var n int
-	testutil.MustNoErr(t, eng.DB().QueryRow(`SELECT COUNT(*) FROM outbox WHERE msg_type = ?`, protocol.SubjectEdgeAsk).Scan(&n), "count asks")
+	testutil.MustNoErr(t, eng.DB().QueryRow(`SELECT COUNT(*) FROM outbox WHERE msg_type = ?`,
+		protocol.SubjectEdgeAsk).Scan(&n), "count asks")
 	return n
 }
 
@@ -400,6 +402,7 @@ func containmentRig(t *testing.T) *binsRig {
 		StyleID: styleID, CoreNodeName: "PLN-1", Role: "produce",
 		SwapMode: "two_robot_press_index", PayloadCode: "PART-S", UOPCapacity: 20,
 		PairedCoreNode: "PLN-1B", OutboundDestination: "ULN-X", ContainmentDestination: "HOLD-GRP",
+		InboundSource: "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert claim: %v", err)
 	}
@@ -477,6 +480,36 @@ func TestContainmentStamp_ReadsTheHeldCopyOnly(t *testing.T) {
 	}
 }
 
+// TestContainmentStamp_ATileSaysItsButtonWaits: a tile whose VERIFY GOOD Core has
+// not taken says since when it waits, in the presses' words, until Core has it.
+// serial: containmentRig writes binsRigRows, which every bins rig's Core stub reads
+func TestContainmentStamp_ATileSaysItsButtonWaits(t *testing.T) {
+	rig := containmentRig(t)
+	testutil.MustNoErr(t, rig.eng.ApplyContainmentSnapshot(protocol.ContainmentSnapshot{Digest: "c1",
+		Flags: []protocol.PayloadContainmentRow{}, HeldBins: []protocol.HeldBinRow{},
+		Destinations: []protocol.ContainmentDestination{{Node: "HOLD-GRP", Children: []string{"HOLD-GRP.H1"},
+			Bins: []protocol.ContainmentBin{}}}}), "apply containment")
+	node, err := rig.db.GetProcessNodeByCoreNodeName("H1")
+	testutil.MustNoErr(t, err, "the tile's node")
+	id, err := rig.db.CreateOrder("vg", protocol.OrderTypeMove, &node.ID, false, 1, "ULN-X", "", "H1", protocol.Height{}, false, "PART-S", "", "")
+	testutil.MustNoErr(t, err, "the order")
+	o, err := rig.db.GetOrder(id)
+	testutil.MustNoErr(t, err, "read back")
+	says := func() string {
+		press, _ := tileByNode(t, rig.view(t, "QA"), "H1")["press"].(map[string]any)
+		text, _ := press["text"].(string)
+		return text
+	}
+	if got, want := says(), domain.PressWaits("VERIFY GOOD", o.CreatedAt); got != want {
+		t.Errorf("the tile says %q, want %q", got, want)
+	}
+	_, err = rig.db.DB.Exec(`UPDATE orders SET core_version = 1 WHERE id = ?`, id)
+	testutil.MustNoErr(t, err, "Core has it")
+	if got := says(); got != "" {
+		t.Errorf("Core has it, and the tile still says %q", got)
+	}
+}
+
 // The engine's node-bins event reaches the station as the SSE `bins` event,
 // naming the nodes and groups that changed, on the durable queue.
 func TestSSE_NodeBinsEventIsSentAsBins(t *testing.T) {
@@ -496,6 +529,36 @@ func TestSSE_NodeBinsEventIsSentAsBins(t *testing.T) {
 		}
 	default:
 		t.Error("no SSE event for EventNodeBinsUpdated")
+	}
+}
+
+// saysBins is a station whose bins list reads as said.
+type saysBins struct {
+	ServiceAccess
+	said engine.NodeBinsState
+}
+
+func (s saysBins) LocalNodeBins() engine.NodeBinsState { return s.said }
+
+// TestStationView_ABinWhoseLoadWaitsOwesNoTrip: a window whose bin has no trip out says so
+// and offers PUSH, also while a PUSH there waits. While a LOAD there waits it does not:
+// Core sends the bin on as it answers that.
+func TestStationView_ABinWhoseLoadWaitsOwesNoTrip(t *testing.T) {
+	t.Parallel()
+	rig := newBinsRig(t)
+	for _, loading := range []bool{false, true} {
+		view, err := rig.eng.StationService().BuildView(t.Context(), rig.stations["UNL"])
+		testutil.MustNoErr(t, err, "the station's view")
+
+		stampStationBins(saysBins{rig.eng, engine.NodeBinsState{Held: true, Loading: map[string]bool{"ULN_1": loading},
+			Presses: map[string]*domain.TilePress{"ULN_1": {Text: "sent, waiting for Core"}},
+			Rows:    map[string]protocol.NodeBinsRow{"ULN_1": {Node: "ULN_1", State: protocol.BinsStateOccupied, Occupied: true, BinID: 7, BinTypeCode: "KD-1"}}}}, view)
+
+		for _, tile := range view.Nodes {
+			if tile.Node.CoreNodeName == "ULN_1" && tile.Loader.TripOwed == loading {
+				t.Errorf("a LOAD waits: %t; the window's bin owes a trip: %t, want %t", loading, tile.Loader.TripOwed, !loading)
+			}
+		}
 	}
 }
 
@@ -562,7 +625,9 @@ func TestStationView_BinsFromTheCopyOnly(t *testing.T) {
 	testutil.MustNoErr(t, rig.eng.ApplyNodeBinsSnapshot(snap), "apply")
 	v, calls = build()
 	h1 = tileByNode(t, v, "SMN_H1")
-	if len(calls) != 0 || jsonOf(t, v["bins"]) != `{"known":true}` {
+	// The snapshot answers no watch list, so the doors refuse on it
+	// (NotActableOtherList) and the sign waits on Core; the copy is drawn.
+	if len(calls) != 0 || jsonOf(t, v["bins"]) != `{"known":true,"waiting":true}` {
 		t.Errorf("copy held: calls %s bins %s", jsonOf(t, calls), jsonOf(t, v["bins"]))
 	}
 	if got := jsonOf(t, h1["bin_state"]); got != `{"bin_id":1,"bin_label":"BIN-1","bin_type_code":"KD-1","manifest_confirmed":false,"occupied":true,"payload_code":"PART-A","stocked":true}` {
@@ -577,7 +642,7 @@ func TestStationView_BinsFromTheCopyOnly(t *testing.T) {
 
 	rig.eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: d}})
 	v, calls = build()
-	if len(calls) != 0 || jsonOf(t, v["bins"]) != `{"known":true}` || tileByNode(t, v, "SMN_H1")["bin_state"] == nil {
+	if len(calls) != 0 || jsonOf(t, v["bins"]) != `{"known":true,"waiting":true}` || tileByNode(t, v, "SMN_H1")["bin_state"] == nil {
 		t.Errorf("Core rolled back: calls %s bins %s, want the held copy drawn, no call", jsonOf(t, calls), jsonOf(t, v["bins"]))
 	}
 	if len(published) != 1 {
@@ -585,14 +650,55 @@ func TestStationView_BinsFromTheCopyOnly(t *testing.T) {
 	}
 }
 
+// TestStationView_TheBinsSignBeforeThisEdgesFirstAck: the sign reads the
+// doors' rule (binsKnownOf over engine.NodeBinsState): known once a copy is
+// held, waiting on Core while the doors refuse on it, as they do before this
+// process's first ack, and live when they may decide. Through the view: Core's
+// snapshot for the watch list lands after the rig's ack (bridgeAsks), so the
+// doors may decide and the sign is live.
+func TestStationView_TheBinsSignBeforeThisEdgesFirstAck(t *testing.T) {
+	t.Parallel()
+	rig := newBinsRig(t)
+	own, err := protocol.BinWatchDigest(rig.eng.StationService().WatchedBinNodes())
+	testutil.MustNoErr(t, err, "watch list digest")
+	snap := protocol.NodeBinsSnapshot{ListDigest: own, Groups: []protocol.NodeBinsGroup{}, Rows: []protocol.NodeBinsRow{
+		{Node: "SMN_H1", Occupied: true, BinID: 1, State: protocol.BinsStateOccupied}}}
+	snap.Digest, err = protocol.NodeBinsDigest(snap)
+	testutil.MustNoErr(t, err, "digest")
+	testutil.MustNoErr(t, rig.eng.ApplyNodeBinsSnapshot(snap), "apply")
+	if ok, why := rig.eng.BinsActable(); !ok {
+		t.Fatalf("fixture: the snapshot after the rig's ack is not actable (%s)", why)
+	}
+	if got := jsonOf(t, rig.view(t, "LDR")["bins"]); got != `{"known":true}` {
+		t.Errorf("the doors may decide: bins %s, want known and live", got)
+	}
+	now := time.Now()
+	for _, c := range []struct {
+		name string
+		st   engine.NodeBinsState
+		want string
+	}{
+		{"held, no ack this process", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: corecopy.NotActableNoAck}, `{"known":true,"waiting":true}`},
+		{"held, list moved, no ack", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: corecopy.NotActableOtherList}, `{"known":true,"waiting":true}`},
+		{"the ack 100 s old", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: corecopy.NotActableAckOld}, `{"known":true,"waiting":true}`},
+		{"not confirmed", engine.NodeBinsState{Held: true, ReceivedAt: now, Why: corecopy.NotActableNotConfirmed}, `{"known":true,"waiting":true}`},
+		{"the doors may decide", engine.NodeBinsState{Held: true, ReceivedAt: now}, `{"known":true}`},
+		{"nothing held", engine.NodeBinsState{Why: corecopy.NotActableNothingHeld}, `{"known":false}`},
+	} {
+		if got := jsonOf(t, binsKnownOf(c.st, now)); got != c.want {
+			t.Errorf("%s: bins %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
 // TestBinsAsOf: a held copy is drawn whatever its age; as_of is set only when
 // it has not been current (arrived or confirmed) for longer than
-// engine.FeedAsOfAfter.
+// corecopy.FeedAsOfAfter.
 func TestBinsAsOf(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
-	old := now.Add(-engine.FeedAsOfAfter - time.Second)
-	fresh := now.Add(-engine.FeedAsOfAfter + time.Second)
+	old := now.Add(-corecopy.FeedAsOfAfter - time.Second)
+	fresh := now.Add(-corecopy.FeedAsOfAfter + time.Second)
 	cases := []struct {
 		name string
 		st   engine.NodeBinsState

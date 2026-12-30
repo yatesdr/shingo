@@ -1,8 +1,9 @@
-// operator_changeover_plan.go — read-only changeover planning.
+// operator_changeover_plan.go — changeover planning.
 //
 // Builds the changeoverPlan struct (consumed by StartProcessChangeover),
-// runs the diff post-processor pipeline, and answers preview queries.
-// Nothing in this file mutates DB state.
+// runs the diff post-processor pipeline, and answers preview queries. A plan
+// writes nothing; START makes a marked press's position rows only once it has
+// decided (seatPlan, through planNodes).
 
 package engine
 
@@ -10,13 +11,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 
 	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/engine/changeover"
 	"shingoedge/store/processes"
-	"shingoedge/store/stations"
 )
 
 // The two refusals a caller can act on by name. Their WORDS are the ones
@@ -34,13 +33,11 @@ var (
 // changeoverPlan holds all pre-computed data needed to start a changeover.
 // Built by planChangeover (read-only), consumed by StartProcessChangeover (mutations).
 type changeoverPlan struct {
-	process    *processes.Process
-	style      *processes.Style
-	stations   []stations.Station
-	stationIDs []int64
-	diffs      []ChangeoverNodeDiff
-	nodes      []processes.Node
-	nodeTasks  []processes.NodeTaskInput
+	process   *processes.Process
+	style     *processes.Style
+	diffs     []ChangeoverNodeDiff
+	nodes     []processes.Node
+	nodeTasks []processes.NodeTaskInput
 	// participants is the node set the changeover physically touches —
 	// superset of nodeTasks, frozen here at plan time.
 	participants []domain.ParticipantInput
@@ -59,35 +56,45 @@ type changeoverPlan struct {
 	// from them, not from the diffs, because a press's fan-out replaces its claim
 	// with per-position claims that keep no spot.
 	fromClaims, toClaims []processes.NodeClaim
+	// pulls is the running side of each A/B line (pullsOf), from the reading of
+	// the seats the diffs were made from.
+	pulls map[string]bool
 }
 
-// planChangeover builds everything a changeover needs before anything is
-// written (the diffs, the node tasks, the participants and the tool change's
-// facts), or returns the refusal of an invalid request, in changeover
-// words. It reads the two styles' claims and hands them to planChangeoverFrom,
-// the planner. materializePositions is the difference between its callers: a
-// marked press position has no process_nodes row until something creates one,
-// so Start passes true and the rows are written here, before planning, and the
-// first changeover plans like the second; Preview passes false and gets the
-// same positions as unsaved nodes, since a preview writes nothing.
+// planChangeover builds everything a changeover needs, writing nothing (the
+// diffs, the node tasks, the participants and the tool change's facts), or
+// returns the refusal of an invalid request, in changeover words. It reads
+// the two styles' claims and hands them to planChangeoverFrom, the planner. A
+// marked press position with no process_nodes row yet is planned as an
+// unsaved node; START makes its row once it has decided (seatPlan), so the
+// first changeover plans like the second.
 // PIN: TestToolingFirstChangeoverPreviewsEveryPosition, TestToolingFirstChangeoverGivesEveryPositionAnOrder
-func (e *Engine) planChangeover(processID, toStyleID int64, materializePositions bool) (*changeoverPlan, error) {
-	process, err := e.db.GetProcess(processID)
+func (e *Engine) planChangeover(processID, toStyleID int64) (*changeoverPlan, error) {
+	fromClaims, toClaims, err := e.startClaims(processID, toStyleID)
 	if err != nil {
 		return nil, err
 	}
-	var fromClaims, toClaims []processes.NodeClaim
+	return e.planChangeoverFrom(processID, toStyleID, fromClaims, toClaims)
+}
+
+// startClaims is the claims a START of processID onto toStyleID plans from:
+// the running style's (none with no style running) and the target's.
+func (e *Engine) startClaims(processID, toStyleID int64) (fromClaims, toClaims []processes.NodeClaim, err error) {
+	process, err := e.db.GetProcess(processID)
+	if err != nil {
+		return nil, nil, err
+	}
 	if process.ActiveStyleID != nil {
 		fromClaims, err = e.db.ListStyleNodeClaims(*process.ActiveStyleID)
 		if err != nil {
-			return nil, fmt.Errorf("list from-style claims: %w", err)
+			return nil, nil, fmt.Errorf("list from-style claims: %w", err)
 		}
 	}
 	toClaims, err = e.db.ListStyleNodeClaims(toStyleID)
 	if err != nil {
-		return nil, fmt.Errorf("list to-style claims: %w", err)
+		return nil, nil, fmt.Errorf("list to-style claims: %w", err)
 	}
-	return e.planChangeoverFrom(processID, toStyleID, fromClaims, toClaims, materializePositions)
+	return fromClaims, toClaims, nil
 }
 
 // planChangeoverFrom is the planner seam: everything planChangeover does, with
@@ -97,7 +104,7 @@ func (e *Engine) planChangeover(processID, toStyleID int64, materializePositions
 // fromClaims are the active style's claims (nil when no style runs); toClaims
 // are the target's.
 // PIN: TestPlanChangeoverFrom_AgreesWithPlanChangeover
-func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toClaims []processes.NodeClaim, materializePositions bool) (*changeoverPlan, error) {
+func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toClaims []processes.NodeClaim) (*changeoverPlan, error) {
 	process, err := e.db.GetProcess(processID)
 	if err != nil {
 		return nil, err
@@ -123,38 +130,25 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 		}
 	}
 
-	// Pre-fetch all data before opening transaction (SQLite deadlock prevention)
-	stations, err := e.db.ListOperatorStationsByProcess(processID)
-	if err != nil {
-		return nil, err
-	}
 	// The tool change's facts, from the original claims: BuildChangeoverPlan
 	// reads them at each position before the swap type. A tool change with no
 	// staging picked is not refused: each new bin waits at its source until
 	// Tooling done (toolChangeHoldAt).
-	tooling := planToolingChangeover(fromClaims, toClaims)
-	// One reading of the seats serves the diff pipeline and rule 12's reading
-	// of the line (withLine), so the two cannot disagree about a seat.
+
+	// One reading of the seats serves the tool change, the diff pipeline and
+	// rule 12's reading of the line (withLine), so they cannot disagree.
 	state := e.nodeStateAt(processID)
-	diffs, err := e.applyChangeoverDiffPostProcessorsAt(processID, state, DiffStyleClaims(fromClaims, toClaims))
-	if err != nil {
-		return nil, err
-	}
-	nodes, err := e.db.ListProcessNodesByProcess(processID)
+	tooling := planToolingChangeover(fromClaims, toClaims)
+	diffs, err := e.applyChangeoverDiffPostProcessorsAt(state, DiffStyleClaims(fromClaims, toClaims))
 	if err != nil {
 		return nil, err
 	}
 	// Participants first: they name every node the diffs touch, and resolving
 	// the plan's nodes needs that whole set — not just the ones a mark names.
 	participants := buildParticipants(diffs)
-	nodes, err = e.resolveToolingNodes(processID, tooling, participants, nodes, materializePositions)
+	nodes, unresolved, err := e.planNodes(processID, tooling, participants, false)
 	if err != nil {
 		return nil, err
-	}
-
-	stationIDs := make([]int64, len(stations))
-	for i := range stations {
-		stationIDs[i] = stations[i].ID
 	}
 
 	nodeTasks := make([]processes.NodeTaskInput, 0, len(diffs))
@@ -183,18 +177,15 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 		})
 	}
 
-	unresolved := assertParticipantsResolve(participants, nodes)
 	places := e.changeoverPlaces(fromClaims, toClaims).withLine(fromClaims, toClaims, state)
 	places.arriving = e.liveArrivals(places, diffs, toClaims)
 
 	return &changeoverPlan{
-		process:    process,
-		style:      style,
-		stations:   stations,
-		stationIDs: stationIDs,
-		diffs:      diffs,
-		nodes:      nodes,
-		nodeTasks:  nodeTasks,
+		process:   process,
+		style:     style,
+		diffs:     diffs,
+		nodes:     nodes,
+		nodeTasks: nodeTasks,
 
 		participants: participants,
 
@@ -203,50 +194,66 @@ func (e *Engine) planChangeoverFrom(processID, toStyleID int64, fromClaims, toCl
 		places:                 places,
 		fromClaims:             fromClaims,
 		toClaims:               toClaims,
+		pulls:                  pullsOf(fromClaims, state),
 	}, nil
 }
 
-// applyChangeoverDiffPostProcessors is the changeover diff pipeline: every
+// planNodes is the process's nodes with every node the changeover acts on
+// (resolveToolingNodes): one with no row is made one when materialize, else
+// planned as an unsaved node; and the indexed-over participants still without
+// a row (assertParticipantsResolve).
+func (e *Engine) planNodes(processID int64, tooling toolingChangeover, participants []domain.ParticipantInput,
+	materialize bool) ([]processes.Node, []string, error) {
+	nodes, err := e.db.ListProcessNodesByProcess(processID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if nodes, err = e.resolveToolingNodes(processID, tooling, participants, nodes, materialize); err != nil {
+		return nil, nil, err
+	}
+	return nodes, assertParticipantsResolve(participants, nodes), nil
+}
+
+// applyChangeoverDiffPostProcessorsAt is the changeover diff pipeline: every
 // post-processor that rewrites the raw diff list before node-task creation, in
 // an order that matters and is kept here:
 //
 //	1 the press-index Core-availability gate (refusePressIndexWhenCoreUnavailable)
 //	2 every press position either style names, by one rule each (PlanPressPositions)
-//	3 ApplyNodeState over the same node state as 2, after the positions so each is judged by its own seat;
-//	  then the sequential reuse shortcut, which must see an empty parked side already made Add
+//	3 what already stands there, over the same node state as 2, after the positions so each is judged by its
+//	  own seat: applyAlreadyDone, then, once Core's catalog has arrived, the sequential reuse shortcut
 //
 // Every Swap and Drop is aimed at its leaving claim's outbound; Core chooses
 // by contents at the lift. A new post-processor joins this list and says where
 // it sits. Tooling is no post-processor: the planner reads the tool change's
 // facts at each position before it asks the swap type (planNodeActionIn).
-func (e *Engine) applyChangeoverDiffPostProcessors(processID int64, diffs []ChangeoverNodeDiff) ([]ChangeoverNodeDiff, error) {
-	return e.applyChangeoverDiffPostProcessorsAt(processID, e.nodeStateAt(processID), diffs)
-}
-
-// applyChangeoverDiffPostProcessorsAt is the pipeline over a reading of the
-// seats the caller already holds (state, nodeStateAt's).
-func (e *Engine) applyChangeoverDiffPostProcessorsAt(processID int64, state func(string) NodeState, diffs []ChangeoverNodeDiff) ([]ChangeoverNodeDiff, error) {
+// state is the caller's one reading of the seats (nodeStateAt).
+func (e *Engine) applyChangeoverDiffPostProcessorsAt(state func(string) NodeState, diffs []ChangeoverNodeDiff) ([]ChangeoverNodeDiff, error) {
 	if err := e.refusePressIndexWhenCoreUnavailable(diffs); err != nil {
 		return nil, err
 	}
-	binTypes := e.binTypeSnapshot(diffs)
-	diffs = PlanPressPositions(diffs, binTypes, state)
-	diffs = ApplyNodeState(diffs, state)
-	// AFTER the snapshot, because it reads the same catalog map the press
-	// positions do — one lookup, one answer about what a style rides, so the two
-	// cannot disagree. After ApplyNodeState, so a parked side with no bin is
-	// brought one (Add) rather than skipped as a reusable empty; a sequential
-	// diff is not a press-index diff, so the press positions cannot see it.
-	diffs = ApplySequentialReuseShortcut(diffs, binTypes, e.activePullForDiffs(processID))
+	// One catalog, Core's, and one reading of the line for every carrier
+	// question the passes ask (ridesBinAt), so no two can disagree.
+	catalog := e.PayloadBinTypes()
+	diffs = PlanPressPositions(diffs, catalog, state)
+	diffs = applyAlreadyDone(diffs, state)
+	// A sequential diff is not a press-index diff, so the press positions cannot
+	// see it. Only with Core's
+	// catalog arrived: a skip acts on the answer, and before it every part reads
+	// as riding anything.
+	if e.payloadBinTypesKnown() {
+		diffs = ApplySequentialReuseShortcut(diffs, catalog, state)
+	}
 	return diffs, nil
 }
 
 // refusePressIndexWhenCoreUnavailable returns an operator-readable refusal
-// while Core's catalog has not arrived (payloadBinTypesKnown: no node list from
-// Core yet) and any diff that is not Unchanged touches a press-index claim on
-// either side: without the bin-type catalog the fan-out cannot tell a
-// different-bin-type changeover and would plan the wrong choreography.
-// PlanPressPositions reads bin types for positions on Drop and Add diffs too.
+// while no catalog of Core's is held (payloadBinTypesKnown: a station Core has
+// sent no node list) and any diff that is not Unchanged touches a press-index claim on
+// either side: without the catalog the press positions cannot tell whether the
+// entering part may ride the bins the index would leave it (ridesBinAt), and
+// would plan the wrong choreography. PlanPressPositions asks that at positions
+// of Drop and Add diffs too.
 func (e *Engine) refusePressIndexWhenCoreUnavailable(diffs []ChangeoverNodeDiff) error {
 	if e.payloadBinTypesKnown() {
 		return nil
@@ -266,106 +273,36 @@ func (e *Engine) refusePressIndexWhenCoreUnavailable(diffs []ChangeoverNodeDiff)
 
 // PreviewChangeoverPlan returns the order plan StartProcessChangeover would
 // execute, writing nothing, so the floor can see which orders fire on each node
-// before committing; a refusal is Start's, verbatim. The keep-staged spots are
-// read as Start reads them, so the legs shown are the legs Start builds (each
-// leg's claim by requestClaim, legDiffs); Start's pre-dispatch cancel never
-// touches a return off a spot, so the live rows here count the same spares.
+// before committing; a refusal is Start's, verbatim.
 func (e *Engine) PreviewChangeoverPlan(processID, toStyleID int64) (changeover.Plan, error) {
-	plan, err := e.planChangeover(processID, toStyleID, false)
+	plan, err := e.planChangeover(processID, toStyleID)
 	if err != nil {
 		return changeover.Plan{}, err
 	}
-	diffs, tooling, unknown, err := e.previewSpots(plan)
-	if err != nil {
-		return changeover.Plan{}, err
-	}
-	if len(unknown) > 0 {
-		return changeover.Plan{}, errUnknownSpots(unknown)
-	}
-	return BuildChangeoverPlan(diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places), nil
+	tooling := e.toolingWithCarryOuts(plan.tooling, plan.fromClaims, plan.toClaims, plan.nodes)
+	return BuildChangeoverPlan(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), plan.pulls, tooling, plan.places), nil
 }
 
-// previewSpots is plan's legs and tool change with every keep-staged spot
-// decided as START decides it (legDiffs, withSpots): from the bins table's
-// reads, less the spares orders already in flight take off a spot. Both
-// previews plan through it (PreviewChangeoverPlan, PreviewFlow), so the legs
-// they show are the legs START builds. unknown names the spots the table
-// cannot answer for, on which START refuses (errUnknownSpots); with any, the
-// plan's own legs and tool change come back undecided. A plan whose styles
-// keep no spot reads nothing.
-func (e *Engine) previewSpots(plan *changeoverPlan) ([]ChangeoverNodeDiff, toolingChangeover, []string, error) {
-	spots := changeoverSpots(plan.fromClaims, plan.toClaims, plan.nodes)
-	if len(spots) == 0 {
-		return plan.diffs, plan.tooling, nil, nil
+// toolingWithCarryOuts is the tool change with the kept spots its legs clear
+// first (withCarryOuts): for START, its previews, and a retry.
+func (e *Engine) toolingWithCarryOuts(t toolingChangeover, fromClaims, toClaims []processes.NodeClaim, nodes []processes.Node) toolingChangeover {
+	if !t.active() {
+		return t
 	}
-	reads := e.readSpots(spots)
-	if unknown := unknownSpots(spots, reads); len(unknown) > 0 {
-		return plan.diffs, plan.tooling, unknown, nil
-	}
-	live, err := e.db.ListActiveOrders()
-	if err != nil {
-		return nil, toolingChangeover{}, nil, err
-	}
-	less := readsLessLeaving(reads, live, spots, nil)
-	// As START decides them (withSpots): the spare a tool change takes, and
-	// the leaving spare its leg carries out before its hold.
-	return legDiffs(plan.diffs, less), plan.tooling.withSpots(less, spotReturns(spots, less)), nil, nil
+	return t.withCarryOuts(changeoverSpots(fromClaims, toClaims, nodes), e.stoppedByAPerson)
 }
 
-// binTypeSnapshot pre-resolves canonical bin type codes for every payload of
-// the diff's claims, for the press-index fan-out and the sequential reuse
-// shortcut. It reads the catalog Core sends with each node list
-// (BinTypeForPayload), so planning asks Core nothing; a payload with several
-// carriers resolves to its lowest code, Core's manifest endpoint's pick. ""
-// is unknown: binTypesDiffer reads it as same-bin-type, binTypesKnownSame as
-// not known same, and refusePressIndexWhenCoreUnavailable refuses a press-index
-// changeover until the catalog has arrived.
-// PIN: TestBinTypeSnapshot_ReadsSyncedCatalogNotCore
-func (e *Engine) binTypeSnapshot(diffs []ChangeoverNodeDiff) map[string]string {
-	out := make(map[string]string)
-	collect := func(claim *processes.NodeClaim) {
-		if claim == nil || claim.PayloadCode == "" {
-			return
+// pullsOf is the sides of the leaving claims' A/B lines that pull, by core node
+// name, from one reading of the seats (nodeStateAt): what the planner reads to
+// tell a line's running side from its parked one. A side whose runtime row is
+// missing or unreadable does not pull; with both or neither pulling the planner
+// takes its tie-break (resolveSequentialActivePull).
+func pullsOf(leaving []processes.NodeClaim, state func(string) NodeState) map[string]bool {
+	out := map[string]bool{}
+	for i := range leaving {
+		if side := leaving[i].CoreNodeName; leaving[i].ABPartner() != "" && state(side).Pulls {
+			out[side] = true
 		}
-		if _, seen := out[claim.PayloadCode]; seen {
-			return
-		}
-		out[claim.PayloadCode] = e.BinTypeForPayload(claim.PayloadCode)
-	}
-	for i := range diffs {
-		collect(diffs[i].FromClaim)
-		collect(diffs[i].ToClaim)
-	}
-	return out
-}
-
-// activePullForDiffs is activePullSnapshot for a caller that holds a process id
-// rather than the node slice. An unreadable node list yields an empty map, which
-// resolveSequentialActivePull reads as its tie-break — the same degraded answer
-// the planner already takes everywhere else.
-func (e *Engine) activePullForDiffs(processID int64) map[string]bool {
-	nodes, err := e.db.ListProcessNodesByProcess(processID)
-	if err != nil {
-		log.Printf("changeover: list process nodes for %d while reading active pull: %v", processID, err)
-		return nil
-	}
-	return e.activePullSnapshot(nodes)
-}
-
-// activePullSnapshot returns a CoreNodeName → bool map from the runtime
-// rows of every process node passed in. Used by the planner so
-// sequential changeover can decide which physical side is "active"
-// (line currently pulling from it) vs "inactive". Nodes whose runtime
-// row is missing or unreadable default to false; the planner's
-// resolveSequentialActivePull tie-break handles the both-false case.
-func (e *Engine) activePullSnapshot(nodes []processes.Node) map[string]bool {
-	out := make(map[string]bool, len(nodes))
-	for i := range nodes {
-		rt, err := e.db.GetProcessNodeRuntime(nodes[i].ID)
-		if err != nil || rt == nil {
-			continue
-		}
-		out[nodes[i].CoreNodeName] = rt.ActivePull
 	}
 	return out
 }

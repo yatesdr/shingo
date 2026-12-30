@@ -79,11 +79,10 @@ func TestListEvents_ReadsTheCopyAsTheTicks(t *testing.T) {
 		t.Errorf("ListEvents reads\n  %+v\nwhere the old statement reads\n  %+v", got, want)
 	}
 
-	// A live era's reading is the Edge's stationlog.Reading: a reporting
-	// point's (point) or a station counter's (counter), written on every
+	// A live era's reading is the Edge's stationlog.Reading: a production
+	// counter's (point) or a station counter's (counter), written on every
 	// counted read. Only a point's read that moved the count under a style is
-	// a tick, as the old stream shipped (the Edge's
-	// stationlog.HistoryShippable).
+	// a tick, as the old stream shipped.
 	row := func(era, id, value int64, shape string) {
 		at := since.Add(time.Duration(value) * time.Minute).Format(protocol.LogTimeLayout)
 		_, err := db.Exec(`INSERT INTO station_log (station_uid, era, id, kind, body) VALUES ('cells.logged', $1, $2,

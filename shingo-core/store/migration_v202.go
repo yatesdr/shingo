@@ -16,7 +16,7 @@ import (
 // purge (stationlog.PurgeOld) ages it out with its source. A reused snapshot
 // id's earlier readings are kept too (v202EarlierReadingsSQL); a key Core
 // holds is skipped, so a second run writes nothing. Then the copy's readers'
-// indexes. One transaction, no statement timeout. Down drops the indexes and
+// indexes. One transaction. Down drops the indexes and
 // deletes both history eras whole: up's rows and what was written there since.
 // PIN: TestV202_CopiesTheLastNinetyDaysOnceAndDownRemovesThem
 
@@ -92,7 +92,7 @@ var v202Indexes = []struct{ name, def string }{
 // v202Up is migration 202's apply function. A re-run on a database past v211,
 // which drops cell_part_events, copies no readings: the first run copied them.
 func v202Up(tx *sql.Tx) error {
-	steps := []string{`SET LOCAL statement_timeout = 0`}
+	var steps []string
 	if schema.TableExists(tx, "cell_part_events") {
 		steps = append(steps, v202ReadingsSQL, v202EarlierReadingsSQL)
 	}
@@ -121,7 +121,7 @@ func v202Verify(q schema.Querier) bool {
 // v202Down drops the indexes and deletes the history eras' rows, set aside
 // ones included.
 func v202Down(tx *sql.Tx) error {
-	steps := []string{`SET LOCAL statement_timeout = 0`}
+	var steps []string
 	for _, ix := range v202Indexes {
 		steps = append(steps, `DROP INDEX IF EXISTS `+ix.name)
 	}

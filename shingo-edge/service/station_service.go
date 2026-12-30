@@ -140,16 +140,32 @@ type StationService struct {
 	// loaders resolves a node's parent loader for the operator view
 	// (SetLoaderResolver). Optional: nil makes no tile a loader tile.
 	loaders LoaderResolver
-	// keepStaged resolves a line's keep-staged keeper sentence; nil leaves
+	// keepStaged resolves a line's keep-staged keeper word; nil leaves
 	// KeepStagedNote empty. The engine injects KeepStagedNote.
-	keepStaged func(coreNodeName string) string
+	keepStaged func(coreNodeName string) domain.KeepStagedWord
 	// unloaderAsk resolves an unloader window's pending U1 note (the engine's
 	// UnloaderAskNote); nil leaves AskPending empty.
 	unloaderAsk func(coreNodeName string) string
-	// binTypes resolves a payload code to its bin type, for a served row's
-	// carrier. Optional: unset leaves every carrier blank, which the board reads
-	// as unknown rather than guessing one.
-	binTypes func(payloadCode string) string
+	// coreWait reads a line's orders for one sent and not yet taken by Core
+	// (the engine's coreWaitAt); nil leaves CoreWait unset. Optional.
+	coreWait func(claim *processes.NodeClaim, nodeID int64, rows []domain.Order, task *processes.NodeTask) *domain.CoreWait
+	// worksLine answers whether a live order works its line or another of the
+	// claim's positions (the engine's worksTheCell); nil marks none Elsewhere.
+	worksLine func(o *domain.Order, claim *processes.NodeClaim) bool
+	// oldOrdersAt answers which orders a changeover is still clearing (the
+	// engine's OldOrdersAt); nil reads none.
+	oldOrdersAt func(co *processes.Changeover, live []orders.Order) (map[int64]string, error)
+	// partCarriers resolves a part to the carriers Core's catalog lists for it
+	// (the carrier rule's list, nil for none) and whether the catalog has
+	// arrived, for a served row's carriers and rides. Optional: unset leaves
+	// both empty, which the board reads as unknown rather than guessing.
+	partCarriers func(part string) ([]string, bool)
+	// binsRow is the bins copy's row for a Core node, for the part of the cart
+	// at a seat that records none (cartPart).
+	binsRow func(coreNode string) (protocol.NodeBinsRow, bool)
+	// pressed is a seat as the presses that wait there leave it, from memory: what
+	// its tile counts and what its RELEASE offers. Optional: unset reads the seat.
+	pressed func(*processes.RuntimeState) *processes.RuntimeState
 	// carrierCatalog is Core's payload-to-bin-type catalog, for an unloader
 	// tile's carriers. Optional: unset leaves carriers empty.
 	carrierCatalog func() []protocol.PayloadBinTypeInfo
@@ -277,9 +293,30 @@ func (s *StationService) tellSeatsMade(ids []int64) {
 	}
 }
 
-// SetBinTypeResolver injects the payload-to-bin-type lookup a served row's
-// carrier reads. Optional; unset leaves every carrier blank.
-func (s *StationService) SetBinTypeResolver(r func(payloadCode string) string) { s.binTypes = r }
+// SetPartCarriers injects the lookup of a part's carriers in Core's catalog
+// that a served row's carriers and rides read. Optional; unset leaves them
+// empty.
+func (s *StationService) SetPartCarriers(r func(part string) ([]string, bool)) { s.partCarriers = r }
+
+// SetBinsRowResolver injects the read of a node's row in the bins copy, from
+// memory. Optional; unset reads none.
+func (s *StationService) SetBinsRowResolver(r func(coreNode string) (protocol.NodeBinsRow, bool)) {
+	s.binsRow = r
+}
+
+// SetPressedResolver injects the read of a seat as the presses that wait there
+// leave it. Optional; unset reads the seat as it is.
+func (s *StationService) SetPressedResolver(r func(*processes.RuntimeState) *processes.RuntimeState) {
+	s.pressed = r
+}
+
+// asPressed is rt as the presses that wait at its seat leave it (SetPressedResolver).
+func (s *StationService) asPressed(rt *processes.RuntimeState) *processes.RuntimeState {
+	if s.pressed == nil {
+		return rt
+	}
+	return s.pressed(rt)
+}
 
 // SetCarrierCatalog injects Core's payload-to-bin-type catalog, which an
 // unloader tile's carriers are read from. Optional; unset leaves them empty.
@@ -696,25 +733,58 @@ func (s *StationService) loaderPick(key string) CoreLoaderPick {
 	return pick
 }
 
-// binTypeForPayload is the nil-safe read: "" is unknown, never a guess, and a
-// served row with an unknown carrier says so (ServedRow.Carrier).
-func (s *StationService) binTypeForPayload(payloadCode string) string {
-	if s.binTypes == nil {
-		return ""
+// carriersOf is the nil-safe read of a part's carriers: known is false with
+// no lookup or no catalog, and then nothing is said of the part's bins.
+func (s *StationService) carriersOf(part string) (carriers []string, known bool) {
+	if s.partCarriers == nil {
+		return nil, false
 	}
-	return s.binTypes(payloadCode)
+	return s.partCarriers(part)
 }
 
-// SetKeepStagedResolver injects the keep-staged keeper's sentence per line (the
+// SetKeepStagedResolver injects the keep-staged keeper's word per line (the
 // engine's KeepStagedNote) so BuildView can render its chip. Optional; unset
 // leaves KeepStagedNote empty.
-func (s *StationService) SetKeepStagedResolver(r func(coreNodeName string) string) { s.keepStaged = r }
+func (s *StationService) SetKeepStagedResolver(r func(coreNodeName string) domain.KeepStagedWord) {
+	s.keepStaged = r
+}
 
 // SetUnloaderAskResolver injects the pending U1 note per unloader window (the
 // engine's UnloaderAskNote) so BuildView can put it on the window's card.
 // Optional; unset leaves AskPending empty.
 func (s *StationService) SetUnloaderAskResolver(r func(coreNodeName string) string) {
 	s.unloaderAsk = r
+}
+
+// SetCoreWaitResolver injects the engine's reading of a line's orders for one
+// sent and not yet taken by Core (coreWaitAt), so the card, a second REQUEST
+// and CANCEL answer alike. Optional; unset leaves CoreWait nil.
+func (s *StationService) SetCoreWaitResolver(r func(*processes.NodeClaim, int64, []domain.Order, *processes.NodeTask) *domain.CoreWait) {
+	s.coreWait = r
+}
+
+// SetWorksLineResolver injects the engine's answer to whether an order works
+// its line (worksTheCell), so a card's button is held by the orders a REQUEST
+// is refused for and no others. Optional.
+func (s *StationService) SetWorksLineResolver(r func(*domain.Order, *processes.NodeClaim) bool) {
+	s.worksLine = r
+}
+
+// SetOldOrdersResolver injects the engine's answer to which of a process's live
+// orders a changeover is still clearing (OldOrdersAt), by which its RELEASE
+// doors refuse them. Optional.
+func (s *StationService) SetOldOrdersResolver(r func(co *processes.Changeover, live []orders.Order) (map[int64]string, error)) {
+	s.oldOrdersAt = r
+}
+
+// oldOrders is the orders among live that co, the process's open changeover or
+// its last, is still clearing, by id with their positions.
+// PIN: TestChangeoverStart_NoReleaseWhileCoreActs, TestChangeoverStart_ARefusedActOffersTheStagedRobotsReleaseAgain
+func (s *StationService) oldOrders(co *processes.Changeover, live []orders.Order) (map[int64]string, error) {
+	if s.oldOrdersAt == nil || co == nil || len(live) == 0 {
+		return nil, nil
+	}
+	return s.oldOrdersAt(co, live)
 }
 
 // ── Cross-aggregate orchestrations ──────────────────────────────────
@@ -1074,7 +1144,7 @@ func (s *StationService) BuildView(ctx context.Context, stationID int64) (*store
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	view, err := s.newStationView(stationID)
+	view, last, err := s.newStationView(stationID)
 	if err != nil {
 		return nil, err
 	}
@@ -1084,7 +1154,7 @@ func (s *StationService) BuildView(ctx context.Context, stationID int64) (*store
 	if err != nil {
 		return nil, err
 	}
-	b := s.prefetchBoardData(process, nodes, nodeTaskMap, view.ActiveChangeover)
+	b := s.prefetchBoardData(process, nodes, nodeTaskMap, last)
 	// The board's own node rows, for the curtain points: a paired position
 	// that is also on this board is read from here rather than from the
 	// plant-wide set.
@@ -1102,10 +1172,9 @@ func (s *StationService) BuildView(ctx context.Context, stationID int64) (*store
 	}
 
 	// The line's auto-reorder switch, where Processes shows it on the station:
-	// on unless a person has switched it off at one of this board's positions,
-	// read from the runtime rows the tiles already hold.
+	// the line's setting, read with the process row.
 	if process.AutoReorderSwitchHMI {
-		view.AutoReorderSwitch = &domain.StationAutoReorderSwitch{On: !domain.SwitchedOffOnTiles(view.Nodes)}
+		view.AutoReorderSwitch = &domain.StationAutoReorderSwitch{On: process.AutoReorderOff() == nil}
 	}
 	rows, claims := s.servedPass(view.Nodes)
 	view.Serves = rows
@@ -1113,7 +1182,7 @@ func (s *StationService) BuildView(ctx context.Context, stationID int64) (*store
 	view.Family = s.familiesForBoard(view.Nodes)
 	// After the served pass: it stamps a stage 2's partial and full parts.
 	view.LoadTemplates = s.loadTemplatesForBoard(view.Nodes)
-	s.stampBinRatios(view.Nodes)
+	s.stampBinParts(view.Nodes)
 
 	return view, nil
 }
@@ -1176,7 +1245,7 @@ func (s *StationService) loadTemplatesForBoard(tiles []store.StationNodeView) ma
 // (protocol.UOPRatio over its template lines), held between catalog writes
 // (heldLoadTemplates: no statement between them), and 0 when the copy has no
 // row for it, where the caller keeps the ratio it has. Readers: the engine's
-// seat draw (Engine.seatRatio) and the view's bin ratios (stampBinRatios).
+// seat draw (Engine.seatRatio) and the view's bin ratios (stampBinParts).
 func (s *StationService) PartRatio(code string) int {
 	t, ok := s.heldLoadTemplates()[code]
 	if !ok {
@@ -1187,20 +1256,27 @@ func (s *StationService) PartRatio(code string) int {
 
 // PartRatioOn is PartRatio with the catalog copy, when it must be read, read
 // on q: a count's transaction, which holds the database's one connection.
-func (s *StationService) PartRatioOn(q catalogQuerier, code string) int {
-	t, ok := s.heldLoadTemplatesOn(q)[code]
-	if !ok {
-		return 0
+// A copy that cannot be read is an error.
+func (s *StationService) PartRatioOn(q catalogQuerier, code string) (int, error) {
+	held, err := s.heldLoadTemplatesOn(q)
+	t, ok := held[code]
+	if err != nil || !ok {
+		return 0, err
 	}
-	return protocol.UOPRatio(t.Items)
+	return protocol.UOPRatio(t.Items), nil
 }
 
-// stampBinRatios sets a tile's BinRatio where the bin bound at it is not the
-// claim's part and its ratio differs from the claim's (RuntimeState.SeatPart,
-// PartRatio), so the board shows that bin at its own part's ratio. Every other
-// tile carries none, so a view whose bins are their claims' parts is what it
-// was. The catalog copy is read only for such a tile.
-func (s *StationService) stampBinRatios(tiles []store.StationNodeView) {
+// stampBinParts sets, where the bin bound at a tile (RuntimeState.SeatPart) is
+// a part the claim does not take (NodeClaim.Takes, the rule auto-reorder reads
+// through RuntimeState.RecordsOtherPart), its BinPart, so the board names what
+// the bin holds and the part the position needs (a loader tile's board reads
+// its bin_state); and, where the bin's part is not the claim's primary, an
+// allowed alternate included, its BinRatio when that part's ratio differs from
+// the claim's (PartRatio), so the board shows the bin at its own part's ratio.
+// Every other tile carries neither, so a view whose bins are their claims'
+// parts is what it was. The catalog copy is read only for such a tile.
+// PIN: TestStampBinRatios
+func (s *StationService) stampBinParts(tiles []store.StationNodeView) {
 	for i := range tiles {
 		c, rt := tiles[i].ActiveClaim, tiles[i].Runtime
 		if c == nil || rt == nil {
@@ -1209,6 +1285,9 @@ func (s *StationService) stampBinRatios(tiles []store.StationNodeView) {
 		part := rt.SeatPart(c.PayloadCode)
 		if part == "" || part == c.PayloadCode {
 			continue
+		}
+		if tiles[i].Loader == nil && !c.Takes(part) {
+			tiles[i].BinPart = part
 		}
 		if r := s.PartRatio(part); r > 0 && r != max(c.PiecesPerCycle, 1) {
 			tiles[i].BinRatio = r
@@ -1230,7 +1309,11 @@ type heldTemplates struct {
 // its manifest read) and the next build reads again. Two builds that find it
 // stale together both read; the later store wins, and both read the same rows.
 func (s *StationService) heldLoadTemplates() map[string]domain.LoadTemplate {
-	return s.heldLoadTemplatesOn(s.db.DB)
+	held, err := s.heldLoadTemplatesOn(s.db.DB)
+	if err != nil {
+		log.Printf("station view: %v", err)
+	}
+	return held
 }
 
 // catalogQuerier is the database or a transaction, for the catalog read.
@@ -1240,22 +1323,21 @@ type catalogQuerier interface {
 
 // heldLoadTemplatesOn is heldLoadTemplates reading the catalog on q when the
 // copy held is stale.
-func (s *StationService) heldLoadTemplatesOn(q catalogQuerier) map[string]domain.LoadTemplate {
+func (s *StationService) heldLoadTemplatesOn(q catalogQuerier) (map[string]domain.LoadTemplate, error) {
 	gen := catalog.Generation()
 	if held := s.loadTemplates.Load(); held != nil && held.gen == gen {
-		return held.byCode
+		return held.byCode, nil
 	}
 	rows, err := catalog.ListCatalog(q)
 	if err != nil {
-		log.Printf("station view: read the payload catalog for the load templates: %v", err)
-		return nil
+		return nil, fmt.Errorf("read the payload catalog for the load templates: %w", err)
 	}
 	byCode := make(map[string]domain.LoadTemplate, len(rows))
 	for _, r := range rows {
 		byCode[r.Code] = domain.LoadTemplate{UOPCapacity: r.UOPCapacity, Items: r.TemplateLines()}
 	}
 	s.loadTemplates.Store(&heldTemplates{gen: gen, byCode: byCode})
-	return byCode
+	return byCode, nil
 }
 
 // curtainKey names a process_node by what a claim's pairing names it by: the
@@ -1511,18 +1593,20 @@ func (s *StationService) GetNodeNames(stationID int64) ([]string, error) {
 // newStationView loads the station and its process and fills the board header:
 // the current and target styles, the style list, and the active changeover with
 // this station's task on it. The style and changeover reads are best-effort --
-// a board that renders without a style chip beats no board.
-func (s *StationService) newStationView(stationID int64) (*store.OperatorStationView, error) {
+// a board that renders without a style chip beats no board. last is the
+// process's open changeover, else its last one, for the tiles
+// (prefetchBoardData); nil for none, or when it cannot be read.
+func (s *StationService) newStationView(stationID int64) (view *store.OperatorStationView, last *processes.Changeover, err error) {
 	station, err := s.db.GetLiveOperatorStation(stationID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	process, err := s.db.GetProcess(station.ProcessID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	view := &store.OperatorStationView{
+	view = &store.OperatorStationView{
 		Station: *station,
 		Process: *process,
 	}
@@ -1561,13 +1645,11 @@ func (s *StationService) newStationView(stationID int64) (*store.OperatorStation
 		NodeGeneration: processes.NodeGeneration(), PlantGeneration: s.plantGen(),
 		Claims: flat,
 	})
-	if co, err := s.db.GetActiveProcessChangeover(process.ID); err == nil {
-		view.ActiveChangeover = co
-		if stationTask, err := s.db.GetChangeoverStationTaskByStation(co.ID, stationID); err == nil {
-			view.StationTask = stationTask
-		}
+	last, _ = s.db.LatestProcessChangeover(process.ID)
+	if last != nil && !last.State.IsTerminal() {
+		view.ActiveChangeover = last
 	}
-	return view, nil
+	return view, last, nil
 }
 
 // boardData is everything the tile loop needs, read once for the whole board
@@ -1594,6 +1676,12 @@ type boardData struct {
 	// changeoverLegs are the orders its tasks name (changeoverLegs): the
 	// release offers' changeover fact.
 	changeoverLegs map[int64]bool
+	// old is the board's orders that changeover, or the last one, is still
+	// clearing (oldOrders).
+	old map[int64]string
+	// startRefused is the sentence of a START Core refused, by the process
+	// nodes it would have changed (domain.Changeover.StartRefused).
+	startRefused map[int64]string
 	// storedBefore holds the steps of each board order stored before
 	// per-release facts (storedBeforeSteps), for its offer.
 	storedBefore map[int64]string
@@ -1601,12 +1689,16 @@ type boardData struct {
 
 // prefetchBoardData performs every board-wide read the tile loop depends on.
 // Each is fail-open on its own terms: a failed enrichment renders a board
-// missing that detail, never no board. changeover is the view's active
-// changeover, already read, carried for the tiles.
+// missing that detail, never no board. last is the process's open changeover,
+// else its last (newStationView).
 func (s *StationService) prefetchBoardData(
 	process *processes.Process, nodes []processes.Node, nodeTaskMap map[int64]processes.NodeTask,
-	changeover *processes.Changeover,
+	last *processes.Changeover,
 ) *boardData {
+	changeover := last
+	if last != nil && last.State.IsTerminal() {
+		changeover = nil
+	}
 	// One query each for the whole board. Claims index by core node name
 	// (claimsByCoreNode); a failed read leaves a nil map, and the tile reads
 	// "no claim".
@@ -1645,13 +1737,21 @@ func (s *StationService) prefetchBoardData(
 		boardOrders = nil
 	}
 	var storedBefore map[int64]string
+	var live []orders.Order
 	for _, legs := range boardOrders {
+		live = append(live, legs...)
 		for id, raw := range storedBeforeSteps(s.db.DB, legs) {
 			if storedBefore == nil {
 				storedBefore = map[int64]string{}
 			}
 			storedBefore[id] = raw
 		}
+	}
+	// A read that fails offers what the rows say; the doors read it again and
+	// refuse (release G4).
+	old, err := s.oldOrders(last, live)
+	if err != nil {
+		log.Printf("station view: process %d: read what its changeover still clears: %v", process.ID, err)
 	}
 	// Standing supply refusals, one read for the board, indexed loader node,
 	// payload, refusal: the table holds only what is open, so the whole-table
@@ -1705,8 +1805,33 @@ func (s *StationService) prefetchBoardData(
 		outsides:            outsides,
 		changeover:          changeover,
 		changeoverLegs:      changeoverLegs(nodeTaskMap),
+		old:                 old,
+		startRefused:        s.startRefusedAt(last),
 		storedBefore:        storedBefore,
 	}
+}
+
+// startRefusedAt is, by process node, the sentence of the START last, the
+// process's latest changeover, was before Core refused it: at each node it
+// would have changed, read off its tasks. Nil, and no read, unless one was
+// refused in the last minutes (domain.Changeover.StartRefused).
+// PIN: TestChangeoverStart_ARefusedStartIsSaidOnTheTiles
+func (s *StationService) startRefusedAt(last *processes.Changeover) map[int64]string {
+	why := last.StartRefused(clock.Now())
+	if why == "" {
+		return nil
+	}
+	tasks, err := s.db.ListChangeoverNodeTasks(last.ID)
+	if err != nil {
+		log.Printf("station view: changeover %d: read the positions of a refused START: %v", last.ID, err)
+	}
+	out := map[int64]string{}
+	for _, t := range tasks {
+		if t.Situation != string(domain.SituationUnchanged) {
+			out[t.ProcessNodeID] = why
+		}
+	}
+	return out
 }
 
 // adoptChangeoverParticipants returns the tiles this station's board shows,
@@ -1796,9 +1921,10 @@ func tileClaim(f OfferClaimFacts) *processes.NodeClaim {
 // NodeSwapReady is a tile's swap_ready for one node, for a reader with no
 // board (the sim operator): store.ComputeSwapReady against the tile's claim
 // and the node's task in its process's active changeover, read as BuildView
-// reads them (buildNodeTile). A row it cannot read is an error.
+// reads them (buildNodeTile), and false where an order at the node is being
+// ended, as the tile. A row it cannot read is an error.
 //
-// PIN: TestNodeSwapReady_AnswersAsTheTile
+// PIN: TestNodeSwapReady_AnswersAsTheTile, TestChangeoverStart_NoReleaseWhileCoreActs
 func (s *StationService) NodeSwapReady(nodeID int64) (bool, error) {
 	node, err := s.db.GetProcessNode(nodeID)
 	if err != nil {
@@ -1814,15 +1940,25 @@ func (s *StationService) NodeSwapReady(nodeID int64) (bool, error) {
 		return false, fmt.Errorf("node %d: read its runtime: %w", nodeID, err)
 	}
 	var task *processes.NodeTask
-	co, err := s.db.GetActiveProcessChangeover(process.ID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	co, err := s.db.LatestProcessChangeover(process.ID)
+	if err != nil {
 		return false, fmt.Errorf("node %d: read its process's changeover: %w", nodeID, err)
 	}
-	if co != nil {
+	rows := ReleaseOfferRows{NodeID: nodeID}
+	if rows.Legs, err = s.db.ListActiveOrdersByProcessNode(nodeID); err != nil {
+		return false, fmt.Errorf("node %d: read its orders: %w", nodeID, err)
+	}
+	if rows.Old, err = s.oldOrders(co, rows.Legs); err != nil {
+		return false, fmt.Errorf("node %d: read what its changeover still clears: %w", nodeID, err)
+	}
+	if co != nil && !co.State.IsTerminal() {
 		task, err = s.db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, fmt.Errorf("node %d: read its changeover task: %w", nodeID, err)
 		}
+	}
+	if rows.Cancelling = co.CancellingAt(task); !rows.presses() {
+		return false, nil // as the tile: its doors refuse a tap (release G10)
 	}
 	return store.ComputeSwapReady(s.db, s.nodeTileClaim(node, process, task), runtime, task), nil
 }
@@ -1851,6 +1987,59 @@ func (s *StationService) nodeTileClaim(node *processes.Node, process *processes.
 	return tileClaim(f)
 }
 
+// askedOfCore draws what this station has asked of Core and not had taken or
+// answered: a line's request (CoreWait) and an unloader window's ask
+// (AskPending), each by the engine's own reading.
+func (s *StationService) askedOfCore(nv *store.StationNodeView, node processes.Node) {
+	if s.coreWait != nil {
+		nv.CoreWait = s.coreWait(nv.ActiveClaim, node.ID, nv.Orders, nv.ChangeoverTask)
+	}
+	for i := range nv.Orders {
+		o := &nv.Orders[i]
+		o.Elsewhere = s.worksLine != nil && nv.ActiveClaim != nil && !o.Departed && !s.worksLine(o, nv.ActiveClaim)
+	}
+	if s.unloaderAsk != nil {
+		nv.AskPending = s.unloaderAsk(node.CoreNodeName)
+	}
+}
+
+// keepStagedTile draws the keep-staged keeper's word on a line's tile: its
+// reason, how it stands (domain.KeepStagedChip), and whether the panel offers
+// its restart (a hold a person may end); and the bin a person must move off the
+// line's spot (domain.BlockedSpot), in place of the keeper's word where that is
+// what it says.
+func (s *StationService) keepStagedTile(nv *store.StationNodeView, coreNode string, switchOnBoard bool) {
+	var w domain.KeepStagedWord
+	if s.keepStaged != nil {
+		w = s.keepStaged(coreNode)
+	}
+	nv.SpotBlocked = domain.BlockedSpot(w, nv.Orders)
+	if domain.BlockedSpot(w, nil) != nil {
+		return
+	}
+	nv.KeepStagedNote = w.Note
+	nv.KeepStagedChip = domain.KeepStagedChip(w, switchOnBoard)
+	nv.KeepStagedRestart = domain.KeeperHeld{Hold: w.Hold, Sentence: w.Note}.Restartable()
+}
+
+// autoReorderTile draws a held automatic ask on a position's tile: the sweep's
+// own decider (domain.AutoReorderHeld) on the claim, row and line switch in
+// hand, on the engine's clock, which stamped the hold; its reason and reorder
+// point for the panel, how it stands, and whether the panel offers its restart.
+// The line's switch puts no word on the tile where the header carries it
+// (KeeperChip); the panel still says it.
+// PIN: TestBuildView_AHeldTileCarriesItsChip
+func autoReorderTile(nv *store.StationNodeView, process *processes.Process, runtime *processes.RuntimeState) {
+	held := domain.AutoReorderHeld(nv.ActiveClaim, process.AutoReorderOff(), runtime, clock.Now())
+	if !held.Holds() {
+		return
+	}
+	nv.AutoReorderHold = held.Hold
+	nv.AutoReorderNote = held.Sentence + " " + domain.ReorderPointNote(nv.ActiveClaim)
+	nv.AutoReorderChip = domain.KeeperChip(held.Hold, process.AutoReorderSwitchHMI)
+	nv.AutoReorderRestart = held.Restartable()
+}
+
 // buildNodeTile assembles one tile: its claims, runtime, orders, swap-readiness,
 // lineside buckets, release error, stranded chip, refusals, and -- for a
 // loader window or position -- the loader as the board reads it.
@@ -1868,6 +2057,7 @@ func (s *StationService) buildNodeTile(
 		// makes it.
 		runtime, _ = s.db.EnsureProcessNodeRuntime(node.ID)
 	}
+	runtime = s.asPressed(runtime)
 	nodeView.Runtime = runtime
 	// Core's loader first: a Core loader's window or position reads as the
 	// loader's synthesized claim whatever stored claim sits there, through
@@ -1901,6 +2091,7 @@ func (s *StationService) buildNodeTile(
 	if nodeTask, ok := nodeTaskMap[node.ID]; ok {
 		taskCopy := nodeTask
 		nodeView.ChangeoverTask = &taskCopy
+		nodeView.ChangeoverDone = taskCopy.State.IsTerminal(taskCopy.Situation)
 	}
 	// A child tile is here because the node it extends is: it owns no task
 	// and no order, so the board draws no release button.
@@ -1910,49 +2101,43 @@ func (s *StationService) buildNodeTile(
 	// operator needs to see the demand (orders.ListActiveByNodeKeys).
 	// Scar: service-loader-tile-shows-sourced-orders
 	nodeView.Orders = b.boardOrders[node.ID]
-	nodeView.CanSkip = canSkipChangeoverStep(nodeView.ChangeoverTask, nodeView.Orders)
 	nodeView.SwapReady = store.ComputeSwapReady(s.db, nodeView.ActiveClaim, runtime, nodeView.ChangeoverTask)
 	nodeView.ReleasesAsPair = store.ReleasesAsPair(nodeView.ActiveClaim)
-	// The RELEASE button's word: the claim the tile already holds against the
-	// seat's count, no read of its own.
-	if runtime != nil {
-		nodeView.ReleaseShort = nodeView.ActiveClaim.ReleaseShort(runtime.RemainingUOPCached)
-	}
 	// Lineside piles, for the modal's active bar and count-anomaly chip;
 	// none means nothing pulled to the bench yet.
 	nodeView.LinesideActive = b.activeBuckets[node.ID]
 	nodeView.LinesideStranded = b.strandedBuckets[node.ID]
 	// The chip and the buttons: from the node's live orders, which the
 	// board's prefetch already holds (release_render.go).
-	nodeView.LastReleaseError = releaseHeld(nodeView.Orders)
-	// What each button offers is decided against OfferClaim's claim, the
-	// door's: the to-style's during a changeover, else the tile's own.
+	nodeView.ReleasePress = releasePress(nodeView.Orders)
+	// What each button offers is decided against the claims the door reads,
+	// from the rows in hand (OfferClaimsAt).
 	if b.changeover != nil {
 		claims.To = nodeView.TargetClaim
 	}
 	s.pointerClaim(&claims, runtime)
 	task := nodeView.ChangeoverTask
-	nodeView.ReleasePurposes, nodeView.ReleaseOffers = ReleaseOffers(ReleaseOfferRows{
-		NodeID: node.ID, CoreNode: node.CoreNodeName, Claim: OfferClaim(claims), Runtime: runtime,
+	rows := ReleaseOfferRows{
+		NodeID: node.ID, CoreNode: node.CoreNodeName, Seat: s.SeatOfferFacts(node.CoreNodeName, claims, runtime),
 		Legs: nodeView.Orders, Changeover: b.changeoverLegs, Steps: b.storedBefore,
 		TaskChanges: task != nil && task.Situation != string(domain.SituationUnchanged),
-	}, releasePurposes(nodeView.Orders))
-	if s.keepStaged != nil {
-		nodeView.KeepStagedNote = s.keepStaged(node.CoreNodeName)
+		Old:         b.old,
+		Cancelling:  b.changeover.CancellingAt(task),
 	}
-	if s.unloaderAsk != nil {
-		nodeView.AskPending = s.unloaderAsk(node.CoreNodeName)
+	// The RELEASE button's word is the fact its screen opens on.
+	nodeView.ReleaseShort = rows.Seat.Short
+	nodeView.ReleasePurposes, nodeView.ReleaseOffers = ReleaseOffers(rows, releasePurposes(nodeView.Orders))
+	if !rows.presses() {
+		// Its doors refuse a tap here (release G10): no pair RELEASE, and the
+		// card says why on a staged leg's.
+		nodeView.SwapReady = false
+		nodeView.ReleaseRefused = rows.positionRefusal()
 	}
+	nodeView.StartRefused = b.startRefused[node.ID]
+	s.keepStagedTile(&nodeView, node.CoreNodeName, process.AutoReorderSwitchHMI)
+	s.askedOfCore(&nodeView, node)
 	nodeView.CountWaits = countWaits(node.CoreNodeName, nodeView.ActiveClaim, runtime)
-	// The chip and the panel's sentence for a held automatic ask: the sweep's
-	// own decider on the claim and row in hand, on the engine's clock, which
-	// stamped the hold. A person's off draws no chip where the header carries
-	// the line's switch (ReorderHoldChip); the panel still says it.
-	if held := domain.AutoReorderHeld(nodeView.ActiveClaim, runtime, clock.Now()); held.Holds() {
-		nodeView.AutoReorderHold, nodeView.AutoReorderNote = held.Hold, held.Sentence
-		nodeView.AutoReorderChip = domain.ReorderHoldChip(nodeView.ActiveClaim, held.Hold,
-			runtime.ReorderHoldNote, process.AutoReorderSwitchHMI)
-	}
+	autoReorderTile(&nodeView, process, runtime)
 	// The customer's half: this node has a live order for a part a loader
 	// has refused. The supplier is not its own customer: a window's own
 	// orders are the calls it was asked to fill, so its own refusal (keyed
@@ -2005,9 +2190,6 @@ func (s *StationService) tileLoader(l *domain.Loader, coreNode string) *domain.T
 		parts = append(parts, domain.TileLoaderPart{Code: c})
 	}
 	tl := &domain.TileLoader{
-		// Name is the loader's own - the stage-2 banner matches the bins
-		// feed's group lines by it (the group is named after this loader).
-		Name:               l.Name(),
 		Role:               string(l.Role()),
 		Layout:             string(l.Layout()),
 		Replenishment:      string(l.Replenishment()),
@@ -2065,26 +2247,5 @@ func countWaits(coreNode string, claim *processes.NodeClaim, rt *processes.Runti
 	if rt == nil || !rt.ActivePull || rt.ActiveBinID != nil {
 		return ""
 	}
-	return fmt.Sprintf("The line is on %s; its parts are logged until %s's bin lands.", coreNode, coreNode)
-}
-
-// canSkipChangeoverStep is domain.AbandonRefusal over the orders the board
-// already holds for the node. An order the board does not list is not live,
-// which is how the abandon reads a terminal one: nothing left to cancel.
-func canSkipChangeoverStep(task *domain.NodeTask, nodeOrders []domain.Order) bool {
-	if task == nil {
-		return false
-	}
-	find := func(id *int64) *domain.Order {
-		if id == nil {
-			return nil
-		}
-		for i := range nodeOrders {
-			if nodeOrders[i].ID == *id {
-				return &nodeOrders[i]
-			}
-		}
-		return nil
-	}
-	return domain.AbandonRefusal(*task, find(task.NextMaterialOrderID), find(task.OldMaterialReleaseOrderID), false) == nil
+	return fmt.Sprintf("The line is on %s and no bin has landed.", coreNode)
 }

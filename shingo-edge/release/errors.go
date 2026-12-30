@@ -6,7 +6,7 @@ import (
 )
 
 // CurtainHeldError is the light curtain's refusal. Its text is the sentence
-// the operator sees: on the toast for a click, on the order's chip for an
+// the operator sees: on the toast for a click, in the position's panel for an
 // automatic release.
 type CurtainHeldError struct {
 	Node     string

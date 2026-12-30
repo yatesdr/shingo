@@ -42,6 +42,22 @@ func (a EpochAnnounce) SendTo(ex Execer, subject, station string, payload any) e
 	return EnqueueDataToEdge(ex, a.Topic, subject, a.CoreStation, station, payload)
 }
 
+// BuildDataReply builds a Core→Edge data-channel reply whose correlation id is
+// correlationID, and returns its encoded bytes plus the outbox msg_type: an
+// ask's answer, by the ask's envelope, and an act's, by the act.
+func BuildDataReply(subject, coreStation, edgeStation, correlationID string, payload any) ([]byte, string, error) {
+	env, err := protocol.NewDataReply(subject, protocol.Address{Role: protocol.RoleCore, Station: coreStation},
+		protocol.Address{Role: protocol.RoleEdge, Station: edgeStation}, correlationID, payload)
+	if err != nil {
+		return nil, "", fmt.Errorf("build the reply %s: %w", subject, err)
+	}
+	data, err := env.Encode()
+	if err != nil {
+		return nil, "", fmt.Errorf("encode the reply %s: %w", subject, err)
+	}
+	return data, "data.reply." + subject, nil
+}
+
 // BuildDataEnvelope builds a Core→Edge data-channel envelope and returns its
 // encoded bytes plus the outbox msg_type. Split out so the two enqueue paths
 // — the engine's plain send and the in-transaction send below — cannot drift

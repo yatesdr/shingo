@@ -14,7 +14,6 @@ import (
 	"shingoedge/domain"
 	"shingoedge/engine/changeover"
 	"shingoedge/orders"
-	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
 
@@ -24,16 +23,16 @@ import (
 // line swapped or added. Each row is one observation string:
 //
 //	legs=   the changeover's legs at the line, at the spot: lift, drop or -
-//	ret/ref the spot orders the start made: returns off it, refills to it
+//	ask     what Core is asked for the spot after the start (spotAsks), - for nothing
 //	exp     the episode's expected_orders; n the number of legs
 //	prev=   the legs Preview shows, at the spot
-//	cancel  the live spot orders after the changeover is cancelled at once
+//	cancel  what Core is asked for the spot once the changeover is cancelled at once
 //	paused  whether the keeper reads paused after the start and after cutover
 //
-// The legs are named by tokens (pinLegs): S takes the spare, D sets down on the
-// spot, R collects what it set down there, M fetches from the market. The keeper
-// is the spot's one refill owner (requestClaim the one leg door, an unknown spot
-// read refused at START). KS_PIN_PRINT=1 prints what the tree answers.
+// The legs are named by tokens (pinLegs): D sets down on the spot, R collects
+// what it set down there, M fetches from the market. They are the same whatever
+// stands on the spot: Core takes the spare as it sends the robots, and decides what
+// the spot needs. KS_PIN_PRINT=1 prints what the tree answers.
 
 const pinSpot = "SPOT"
 
@@ -185,15 +184,14 @@ func pinLegs(steps [][]protocol.ComplexOrderStep) string {
 	return strings.Join(out, "+")
 }
 
-type pinSpotOrders struct{ ret, ref int }
-
-func pinReadSpotOrders(t *testing.T, fx *coFixture) pinSpotOrders {
-	got := readSpotTraffic(t, fx, pinSpot)
-	n := 0
-	for _, v := range got.refills {
-		n += v
+// pinAsks is what Core is asked for the spot after a sweep, "-" for nothing.
+func pinAsks(t *testing.T, fx *coFixture) string {
+	t.Helper()
+	fx.eng.sweepCellLevels()
+	if asks := spotAsks(t, fx.eng, pinSpot); len(asks) != 0 {
+		return strings.Join(asks, ", ")
 	}
-	return pinSpotOrders{ret: len(got.returns), ref: n}
+	return "-"
 }
 
 // pinLegSteps is every live order of the changeover but the spot's own traffic:
@@ -206,7 +204,7 @@ func pinLegSteps(t *testing.T, fx *coFixture) [][]protocol.ComplexOrderStep {
 	for _, o := range live {
 		if o.OrderType != orders.TypeComplex {
 			if o.DeliveryNode == pinSpot || o.SourceNode == pinSpot {
-				continue // a refill or a return: counted by pinReadSpotOrders
+				continue // Core's order for the spot
 			}
 			out = append(out, []protocol.ComplexOrderStep{
 				{Action: protocol.ActionPickup, Node: o.SourceNode, PayloadCode: o.PayloadCode},
@@ -221,38 +219,26 @@ func pinLegSteps(t *testing.T, fx *coFixture) [][]protocol.ComplexOrderStep {
 	return out
 }
 
-func pinPaused(t *testing.T, fx *coFixture, styleID int64) bool {
+// pinPaused is whether the keep-staged keeper at L1 is held, as its pass reads
+// it (processes.KeepStagedState, domain.KeepStagedHeld).
+func pinPaused(t *testing.T, fx *coFixture) bool {
 	t.Helper()
-	claim, err := fx.db.GetStyleNodeClaimByNode(styleID, "L1")
-	testutil.MustNoErr(t, err, "claim")
-	rows, err := storeorders.ListKeptSpotRows(fx.db.DB, fx.nodeIDs["L1"], pinSpot, "L1")
-	testutil.MustNoErr(t, err, "rows")
-	resumed, err := processes.KeepStagedResumedAt(fx.db.DB, fx.nodeIDs["L1"])
-	testutil.MustNoErr(t, err, "resume stamp")
-	return spotPause(rows, claim, resumed) != ""
+	st, lineOff, err := processes.KeepStagedState(fx.db.DB, fx.nodeIDs["L1"])
+	testutil.MustNoErr(t, err, "the keep-staged row")
+	return domain.KeepStagedHeld(st, lineOff, fx.eng.reconcilerClock().Now()).Holds()
 }
 
-// queueKeeperRefill is the keeper's own refill, queued at the spot for the
-// outgoing claim when START is pressed.
-func queueKeeperRefill(t *testing.T, fx *coFixture) {
+// queueKeeperRefill is Core's refill of line's spot, asked for the outgoing claim
+// and queued when START is pressed.
+func queueKeeperRefill(t *testing.T, fx *coFixture, line string) {
 	t.Helper()
 	p, err := fx.db.GetProcess(fx.processID)
 	testutil.MustNoErr(t, err, "process")
-	claim, err := fx.db.GetStyleNodeClaimByNode(*p.ActiveStyleID, "L1")
+	claim, err := fx.db.GetStyleNodeClaimByNode(*p.ActiveStyleID, line)
 	testutil.MustNoErr(t, err, "outgoing claim")
-	node, err := fx.db.GetProcessNode(fx.nodeIDs["L1"])
-	testutil.MustNoErr(t, err, "node")
-	fx.eng.refillSpot(node, claim, 1, orders.NoDemand())
-}
-
-// sameSecondAsTheAbort stamps every order the start created with the second the
-// start's aborts were written in, as at the plant, where the legs land in the
-// abort's own second. The keeper's pause reads the order of those stamps.
-func sameSecondAsTheAbort(t *testing.T, fx *coFixture) {
-	t.Helper()
-	_, err := fx.db.DB.Exec(`UPDATE orders SET created_at = (SELECT MAX(updated_at) FROM orders WHERE status = ?)
-		WHERE status != ?`, orders.StatusCancelled, orders.StatusCancelled)
-	testutil.MustNoErr(t, err, "same second")
+	spotOrder(t, fx.eng, "core-refill-"+line, protocol.OrderProjection{RetrieveEmpty: carriesEmpty(claim),
+		SourceNode: claim.InboundSource, DeliveryNode: claim.KeepStagedNode, PayloadCode: claim.PayloadCode,
+		OriginClass: protocol.OriginClassNoDemand})
 }
 
 // cutOver finishes every task and leg and cuts over.
@@ -291,41 +277,38 @@ func (c pinCase) observe(t *testing.T) string {
 	// Start, then cutover.
 	fx := c.seed(t)
 	if c.queuedRef {
-		queueKeeperRefill(t, fx)
+		queueKeeperRefill(t, fx, "L1")
 	}
 	co, err := fx.eng.StartProcessChangeover(fx.processID, fx.toStyleID, "test", "pin")
 	if err != nil {
 		return "start refused | prev " + prev
 	}
-	if c.queuedRef {
-		sameSecondAsTheAbort(t, fx)
-	}
 	steps := pinLegSteps(t, fx)
-	spot := pinReadSpotOrders(t, fx)
+	asks := pinAsks(t, fx)
 	open, err := fx.db.GetOpenDemandOrigin(protocol.ChangeoverEpisodeKey(fx.eng.cfg.StationID(), co.ID))
 	testutil.MustNoErr(t, err, "episode")
 	exp := -1
 	if open != nil && open.ExpectedOrders != nil {
 		exp = *open.ExpectedOrders
 	}
-	pausedStart := pinPaused(t, fx, fx.toStyleID)
+	pausedStart := pinPaused(t, fx)
 	cutOver(t, fx, co.ID)
-	pausedCut := pinPaused(t, fx, fx.toStyleID)
+	pausedCut := pinPaused(t, fx)
 
 	// Start, then cancel at once.
 	cx := c.seed(t)
 	if c.queuedRef {
-		queueKeeperRefill(t, cx)
+		queueKeeperRefill(t, cx, "L1")
 	}
 	_, err = cx.eng.StartProcessChangeover(cx.processID, cx.toStyleID, "test", "pin")
 	testutil.MustNoErr(t, err, "start for the cancel")
+	takeSpareAsks(t, cx.eng, protocol.SpareKeepResponse{})
 	testutil.MustNoErr(t, cx.eng.CancelProcessChangeover(cx.processID), "cancel")
-	after := pinReadSpotOrders(t, cx)
+	after := pinAsks(t, cx)
 
 	yn := map[bool]string{true: "y", false: "n"}
-	return fmt.Sprintf("legs=%s ret=%d ref=%d exp=%d n=%d | prev %s | cancel ret=%d ref=%d | paused start=%s cut=%s",
-		pinLegs(steps), spot.ret, spot.ref, exp, len(steps), prev,
-		after.ret, after.ref, yn[pausedStart], yn[pausedCut])
+	return fmt.Sprintf("legs=%s ask=%s exp=%d n=%d | prev %s | cancel ask=%s | paused start=%s cut=%s",
+		pinLegs(steps), asks, exp, len(steps), prev, after, yn[pausedStart], yn[pausedCut])
 }
 
 // pinSpecSteps is a planned leg's steps, a plain retrieve as its pickup and
@@ -402,8 +385,8 @@ func pinExtraCases() []pinCase {
 	empty := protocol.NodeBinInfo{Occupied: true, BinID: 137}
 	out := []pinCase{
 		// SPR ALN_011: a consume incoming claim, an unstamped empty on the spot,
-		// which is the inbound staging. The spare is wrong for the claim: the start
-		// sends it back and the swap stages its own carrier on the spot (D+R+M).
+		// which is the inbound staging. The spare is wrong for the claim, so the spot
+		// is asked for, and the swap is the one every other spot gets (D+R+M).
 		{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, read: "empty-0831", staging: true, spotRow: &empty},
 	}
 	// A START that aborts the keeper's queued refill, every mode: is the keeper
@@ -417,105 +400,105 @@ func pinExtraCases() []pinCase {
 
 // keepStagedChangeoverPin is each case's row, by case name.
 var keepStagedChangeoverPin = map[string]string{
-	"consume/sequential/bare/spot!=staging/add":                           "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/sequential/bare/spot!=staging/swap":                          "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/sequential/right/spot!=staging/add":                          "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/sequential/right/spot!=staging/swap":                         "legs=S ret=0 ref=0 exp=1 n=1 | prev S | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/sequential/unknown/spot!=staging/add":                        "start refused | prev refused",
-	"consume/sequential/unknown/spot!=staging/swap":                       "start refused | prev refused",
-	"consume/sequential/wrong/spot!=staging/add":                          "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/sequential/wrong/spot!=staging/swap":                         "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/single_robot/bare/spot!=staging/add":                         "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/single_robot/bare/spot!=staging/swap":                        "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/single_robot/bare/spot==staging/add":                         "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/single_robot/bare/spot==staging/swap":                        "legs=D+R+M ret=0 ref=0 exp=1 n=1 | prev D+R+M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/single_robot/right/spot!=staging/add":                        "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/single_robot/right/spot!=staging/swap":                       "legs=S ret=0 ref=0 exp=1 n=1 | prev S | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/single_robot/right/spot==staging/add":                        "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/single_robot/right/spot==staging/swap":                       "legs=S ret=0 ref=0 exp=1 n=1 | prev S | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/single_robot/unknown/spot!=staging/add":                      "start refused | prev refused",
-	"consume/single_robot/unknown/spot!=staging/swap":                     "start refused | prev refused",
-	"consume/single_robot/unknown/spot==staging/add":                      "start refused | prev refused",
-	"consume/single_robot/unknown/spot==staging/swap":                     "start refused | prev refused",
-	"consume/single_robot/wrong/spot!=staging/add":                        "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/single_robot/wrong/spot!=staging/swap":                       "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/single_robot/wrong/spot==staging/add":                        "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/single_robot/wrong/spot==staging/swap":                       "legs=D+R+M ret=1 ref=0 exp=2 n=1 | prev D+R+M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/two_robot/bare/spot!=staging/add":                            "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/two_robot/bare/spot!=staging/swap":                           "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/two_robot/bare/spot==staging/add":                            "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/two_robot/bare/spot==staging/swap":                           "legs=D+R+M ret=0 ref=0 exp=2 n=2 | prev D+R+M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/two_robot/empty-0831/spot==staging/swap":                     "legs=D+R+M ret=1 ref=0 exp=3 n=2 | prev D+R+M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot/right/spot!=staging/add":                           "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot/right/spot!=staging/swap":                          "legs=S ret=0 ref=0 exp=2 n=2 | prev S | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot/right/spot==staging/add":                           "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot/right/spot==staging/swap":                          "legs=S ret=0 ref=0 exp=2 n=2 | prev S | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot/unknown/spot!=staging/add":                         "start refused | prev refused",
-	"consume/two_robot/unknown/spot!=staging/swap":                        "start refused | prev refused",
-	"consume/two_robot/unknown/spot==staging/add":                         "start refused | prev refused",
-	"consume/two_robot/unknown/spot==staging/swap":                        "start refused | prev refused",
-	"consume/two_robot/wrong/spot!=staging/add":                           "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot/wrong/spot!=staging/swap":                          "legs=M ret=1 ref=0 exp=3 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/two_robot/wrong/spot==staging/add":                           "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot/wrong/spot==staging/swap":                          "legs=D+R+M ret=1 ref=0 exp=3 n=2 | prev D+R+M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/two_robot_press_index/bare/spot!=staging/add":                "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/two_robot_press_index/bare/spot!=staging/swap":               "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"consume/two_robot_press_index/right/spot!=staging/add":               "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot_press_index/right/spot!=staging/swap":              "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot_press_index/unknown/spot!=staging/add":             "start refused | prev refused",
-	"consume/two_robot_press_index/unknown/spot!=staging/swap":            "start refused | prev refused",
-	"consume/two_robot_press_index/wrong/spot!=staging/add":               "legs=M ret=1 ref=0 exp=3 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"consume/two_robot_press_index/wrong/spot!=staging/swap":              "legs=M ret=1 ref=0 exp=3 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/sequential/bare/spot!=staging/add":                           "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/sequential/bare/spot!=staging/swap":                          "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/sequential/bare/spot!=staging/swap/queued-refill":            "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/sequential/right/spot!=staging/add":                          "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/sequential/right/spot!=staging/swap":                         "legs=S ret=0 ref=0 exp=1 n=1 | prev S | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/sequential/unknown/spot!=staging/add":                        "start refused | prev refused",
-	"produce/sequential/unknown/spot!=staging/swap":                       "start refused | prev refused",
-	"produce/sequential/wrong/spot!=staging/add":                          "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/sequential/wrong/spot!=staging/swap":                         "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/single_robot/bare/spot!=staging/add":                         "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/single_robot/bare/spot!=staging/swap":                        "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/single_robot/bare/spot==staging/add":                         "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/single_robot/bare/spot==staging/swap":                        "legs=D+R+M ret=0 ref=0 exp=1 n=1 | prev D+R+M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/single_robot/bare/spot==staging/swap/queued-refill":          "legs=D+R+M ret=0 ref=0 exp=1 n=1 | prev D+R+M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/single_robot/right/spot!=staging/add":                        "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/single_robot/right/spot!=staging/swap":                       "legs=S ret=0 ref=0 exp=1 n=1 | prev S | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/single_robot/right/spot==staging/add":                        "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/single_robot/right/spot==staging/swap":                       "legs=S ret=0 ref=0 exp=1 n=1 | prev S | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/single_robot/unknown/spot!=staging/add":                      "start refused | prev refused",
-	"produce/single_robot/unknown/spot!=staging/swap":                     "start refused | prev refused",
-	"produce/single_robot/unknown/spot==staging/add":                      "start refused | prev refused",
-	"produce/single_robot/unknown/spot==staging/swap":                     "start refused | prev refused",
-	"produce/single_robot/wrong/spot!=staging/add":                        "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/single_robot/wrong/spot!=staging/swap":                       "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/single_robot/wrong/spot==staging/add":                        "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/single_robot/wrong/spot==staging/swap":                       "legs=D+R+M ret=1 ref=0 exp=2 n=1 | prev D+R+M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/two_robot/bare/spot!=staging/add":                            "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot/bare/spot!=staging/swap":                           "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot/bare/spot==staging/add":                            "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot/bare/spot==staging/swap":                           "legs=D+R+M ret=0 ref=0 exp=2 n=2 | prev D+R+M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot/bare/spot==staging/swap/queued-refill":             "legs=D+R+M ret=0 ref=0 exp=2 n=2 | prev D+R+M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot/right/spot!=staging/add":                           "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/two_robot/right/spot!=staging/swap":                          "legs=S ret=0 ref=0 exp=2 n=2 | prev S | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot/right/spot==staging/add":                           "legs=M ret=0 ref=0 exp=1 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/two_robot/right/spot==staging/swap":                          "legs=S ret=0 ref=0 exp=2 n=2 | prev S | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot/unknown/spot!=staging/add":                         "start refused | prev refused",
-	"produce/two_robot/unknown/spot!=staging/swap":                        "start refused | prev refused",
-	"produce/two_robot/unknown/spot==staging/add":                         "start refused | prev refused",
-	"produce/two_robot/unknown/spot==staging/swap":                        "start refused | prev refused",
-	"produce/two_robot/wrong/spot!=staging/add":                           "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/two_robot/wrong/spot!=staging/swap":                          "legs=M ret=1 ref=0 exp=3 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/two_robot/wrong/spot==staging/add":                           "legs=M ret=1 ref=0 exp=2 n=1 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/two_robot/wrong/spot==staging/swap":                          "legs=D+R+M ret=1 ref=0 exp=3 n=2 | prev D+R+M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/two_robot_press_index/bare/spot!=staging/add":                "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot_press_index/bare/spot!=staging/swap":               "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot_press_index/bare/spot!=staging/swap/queued-refill": "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot_press_index/right/spot!=staging/add":               "legs=M ret=0 ref=0 exp=2 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/two_robot_press_index/right/spot!=staging/swap":              "legs=S ret=0 ref=0 exp=2 n=2 | prev S | cancel ret=0 ref=0 | paused start=n cut=n",
-	"produce/two_robot_press_index/unknown/spot!=staging/add":             "start refused | prev refused",
-	"produce/two_robot_press_index/unknown/spot!=staging/swap":            "start refused | prev refused",
-	"produce/two_robot_press_index/wrong/spot!=staging/add":               "legs=M ret=1 ref=0 exp=3 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
-	"produce/two_robot_press_index/wrong/spot!=staging/swap":              "legs=M ret=1 ref=0 exp=3 n=2 | prev M | cancel ret=1 ref=0 | paused start=n cut=n",
+	"consume/sequential/bare/spot!=staging/add":                           "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/sequential/bare/spot!=staging/swap":                          "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/sequential/right/spot!=staging/add":                          "legs=M ask=- exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/sequential/right/spot!=staging/swap":                         "legs=M ask=- exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/sequential/unknown/spot!=staging/add":                        "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/sequential/unknown/spot!=staging/swap":                       "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/sequential/wrong/spot!=staging/add":                          "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/sequential/wrong/spot!=staging/swap":                         "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=- | paused start=n cut=n",
+	"consume/single_robot/bare/spot!=staging/add":                         "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/single_robot/bare/spot!=staging/swap":                        "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/single_robot/bare/spot==staging/add":                         "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/single_robot/bare/spot==staging/swap":                        "legs=D+R+M ask=keep PART-NEW for L1 exp=1 n=1 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/single_robot/right/spot!=staging/add":                        "legs=M ask=- exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/single_robot/right/spot!=staging/swap":                       "legs=M ask=- exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/single_robot/right/spot==staging/add":                        "legs=M ask=- exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/single_robot/right/spot==staging/swap":                       "legs=D+R+M ask=- exp=1 n=1 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/single_robot/unknown/spot!=staging/add":                      "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/single_robot/unknown/spot!=staging/swap":                     "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/single_robot/unknown/spot==staging/add":                      "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/single_robot/unknown/spot==staging/swap":                     "legs=D+R+M ask=keep PART-NEW for L1 exp=1 n=1 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/single_robot/wrong/spot!=staging/add":                        "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/single_robot/wrong/spot!=staging/swap":                       "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=- | paused start=n cut=n",
+	"consume/single_robot/wrong/spot==staging/add":                        "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/single_robot/wrong/spot==staging/swap":                       "legs=D+R+M ask=keep PART-NEW for L1 exp=1 n=1 | prev D+R+M | cancel ask=- | paused start=n cut=n",
+	"consume/two_robot/bare/spot!=staging/add":                            "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot/bare/spot!=staging/swap":                           "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/two_robot/bare/spot==staging/add":                            "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot/bare/spot==staging/swap":                           "legs=D+R+M ask=keep PART-NEW for L1 exp=2 n=2 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/two_robot/empty-0831/spot==staging/swap":                     "legs=D+R+M ask=keep PART-NEW for L1 exp=2 n=2 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/two_robot/right/spot!=staging/add":                           "legs=M ask=- exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot/right/spot!=staging/swap":                          "legs=M ask=- exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/two_robot/right/spot==staging/add":                           "legs=M ask=- exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot/right/spot==staging/swap":                          "legs=D+R+M ask=- exp=2 n=2 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/two_robot/unknown/spot!=staging/add":                         "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot/unknown/spot!=staging/swap":                        "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/two_robot/unknown/spot==staging/add":                         "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot/unknown/spot==staging/swap":                        "legs=D+R+M ask=keep PART-NEW for L1 exp=2 n=2 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/two_robot/wrong/spot!=staging/add":                           "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot/wrong/spot!=staging/swap":                          "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=- | paused start=n cut=n",
+	"consume/two_robot/wrong/spot==staging/add":                           "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot/wrong/spot==staging/swap":                          "legs=D+R+M ask=keep PART-NEW for L1 exp=2 n=2 | prev D+R+M | cancel ask=- | paused start=n cut=n",
+	"consume/two_robot_press_index/bare/spot!=staging/add":                "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot_press_index/bare/spot!=staging/swap":               "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/two_robot_press_index/right/spot!=staging/add":               "legs=M ask=- exp=2 n=2 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot_press_index/right/spot!=staging/swap":              "legs=M ask=- exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/two_robot_press_index/unknown/spot!=staging/add":             "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot_press_index/unknown/spot!=staging/swap":            "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"consume/two_robot_press_index/wrong/spot!=staging/add":               "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"consume/two_robot_press_index/wrong/spot!=staging/swap":              "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=- | paused start=n cut=n",
+	"produce/sequential/bare/spot!=staging/add":                           "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/sequential/bare/spot!=staging/swap":                          "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/sequential/bare/spot!=staging/swap/queued-refill":            "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/sequential/right/spot!=staging/add":                          "legs=M ask=- exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/sequential/right/spot!=staging/swap":                         "legs=M ask=- exp=1 n=1 | prev M | cancel ask=- | paused start=n cut=n",
+	"produce/sequential/unknown/spot!=staging/add":                        "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/sequential/unknown/spot!=staging/swap":                       "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/sequential/wrong/spot!=staging/add":                          "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/sequential/wrong/spot!=staging/swap":                         "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/single_robot/bare/spot!=staging/add":                         "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/single_robot/bare/spot!=staging/swap":                        "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/single_robot/bare/spot==staging/add":                         "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/single_robot/bare/spot==staging/swap":                        "legs=D+R+M ask=keep PART-NEW for L1 exp=1 n=1 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/single_robot/bare/spot==staging/swap/queued-refill":          "legs=D+R+M ask=keep PART-NEW for L1 exp=1 n=1 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/single_robot/right/spot!=staging/add":                        "legs=M ask=- exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/single_robot/right/spot!=staging/swap":                       "legs=M ask=- exp=1 n=1 | prev M | cancel ask=- | paused start=n cut=n",
+	"produce/single_robot/right/spot==staging/add":                        "legs=M ask=- exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/single_robot/right/spot==staging/swap":                       "legs=D+R+M ask=- exp=1 n=1 | prev D+R+M | cancel ask=- | paused start=n cut=n",
+	"produce/single_robot/unknown/spot!=staging/add":                      "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/single_robot/unknown/spot!=staging/swap":                     "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/single_robot/unknown/spot==staging/add":                      "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/single_robot/unknown/spot==staging/swap":                     "legs=D+R+M ask=keep PART-NEW for L1 exp=1 n=1 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/single_robot/wrong/spot!=staging/add":                        "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/single_robot/wrong/spot!=staging/swap":                       "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/single_robot/wrong/spot==staging/add":                        "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/single_robot/wrong/spot==staging/swap":                       "legs=D+R+M ask=keep PART-NEW for L1 exp=1 n=1 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot/bare/spot!=staging/add":                            "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot/bare/spot!=staging/swap":                           "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot/bare/spot==staging/add":                            "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot/bare/spot==staging/swap":                           "legs=D+R+M ask=keep PART-NEW for L1 exp=2 n=2 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot/bare/spot==staging/swap/queued-refill":             "legs=D+R+M ask=keep PART-NEW for L1 exp=2 n=2 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot/right/spot!=staging/add":                           "legs=M ask=- exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot/right/spot!=staging/swap":                          "legs=M ask=- exp=2 n=2 | prev M | cancel ask=- | paused start=n cut=n",
+	"produce/two_robot/right/spot==staging/add":                           "legs=M ask=- exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot/right/spot==staging/swap":                          "legs=D+R+M ask=- exp=2 n=2 | prev D+R+M | cancel ask=- | paused start=n cut=n",
+	"produce/two_robot/unknown/spot!=staging/add":                         "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot/unknown/spot!=staging/swap":                        "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot/unknown/spot==staging/add":                         "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot/unknown/spot==staging/swap":                        "legs=D+R+M ask=keep PART-NEW for L1 exp=2 n=2 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot/wrong/spot!=staging/add":                           "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot/wrong/spot!=staging/swap":                          "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot/wrong/spot==staging/add":                           "legs=M ask=keep PART-NEW for L1 exp=1 n=1 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot/wrong/spot==staging/swap":                          "legs=D+R+M ask=keep PART-NEW for L1 exp=2 n=2 | prev D+R+M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot_press_index/bare/spot!=staging/add":                "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot_press_index/bare/spot!=staging/swap":               "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot_press_index/bare/spot!=staging/swap/queued-refill": "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot_press_index/right/spot!=staging/add":               "legs=M ask=- exp=2 n=2 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot_press_index/right/spot!=staging/swap":              "legs=M ask=- exp=2 n=2 | prev M | cancel ask=- | paused start=n cut=n",
+	"produce/two_robot_press_index/unknown/spot!=staging/add":             "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot_press_index/unknown/spot!=staging/swap":            "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
+	"produce/two_robot_press_index/wrong/spot!=staging/add":               "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=left by L1 | paused start=n cut=n",
+	"produce/two_robot_press_index/wrong/spot!=staging/swap":              "legs=M ask=keep PART-NEW for L1 exp=2 n=2 | prev M | cancel ask=keep PART-OLD for L1 | paused start=n cut=n",
 }

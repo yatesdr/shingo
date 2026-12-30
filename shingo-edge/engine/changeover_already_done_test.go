@@ -19,14 +19,15 @@ func onePosConsume(node, payload string) *processes.NodeClaim {
 	return &processes.NodeClaim{CoreNodeName: node, PayloadCode: payload, Role: protocol.ClaimRoleConsume}
 }
 
-// TestApplyNodeState: a changeover planned again plans each node from what
-// stands on it (ApplyNodeState): a consume node already holding the entering
-// part is planned done, and a changing position already empty is an Add.
+// TestApplyAlreadyDone: a consume node already holding the entering part is
+// planned done, so a changeover planned again after a cancel does not swap it
+// twice. Every other node keeps its whole swap or delivery, an empty one too:
+// what is not there to lift is Core's to leave out.
 //
 // Scar: at Springfield a changeover planned again after a cancel swapped again
 // a node the first attempt had finished, pulling a carrier delivered 42 minutes
-// before. A consume node already holding the entering part is planned done.
-func TestApplyNodeState(t *testing.T) {
+// before.
+func TestApplyAlreadyDone(t *testing.T) {
 	t.Parallel()
 	from, to := onePosConsume("N", "OLD"), onePosConsume("N", "NEW")
 	produceFrom := &processes.NodeClaim{CoreNodeName: "N", PayloadCode: "OLD", Role: protocol.ClaimRoleProduce}
@@ -34,47 +35,37 @@ func TestApplyNodeState(t *testing.T) {
 	pairedTo := onePosConsume("N", "NEW")
 	pairedTo.PairedCoreNode = "N_B"
 	holdsNew := NodeState{Seat: SeatBin, Part: "NEW", PartKnown: true, Drain: NotDrained}
-	// The empty rule per swap mode: a changing position already empty is an Add
-	// in single_robot and two_robot alike.
-	inMode := func(m protocol.SwapMode) (from, to *processes.NodeClaim) {
-		from, to = onePosConsume("N", "OLD"), onePosConsume("N", "NEW")
-		from.SwapMode, to.SwapMode = m, m
-		return from, to
-	}
-	srFrom, srTo := inMode(protocol.SwapModeSingleRobot)
-	trFrom, trTo := inMode(protocol.SwapModeTwoRobot)
-
 	for _, tc := range []struct {
 		name      string
 		situation ChangeoverSituation
 		from, to  *processes.NodeClaim
 		state     NodeState
-		want      ChangeoverSituation
 		done      bool
 	}{
-		{"swap, no bin: just deliver", SituationSwap, from, to, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
-		{"single_robot swap, no bin: just deliver", SituationSwap, srFrom, srTo, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
-		{"two_robot swap, no bin: just deliver", SituationSwap, trFrom, trTo, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
-		{"swap, a bin of the old part", SituationSwap, from, to, NodeState{Seat: SeatBin, Part: "OLD", PartKnown: true}, SituationSwap, false},
-		{"swap, unknown seat", SituationSwap, from, to, NodeState{}, SituationSwap, false},
-		{"swap, holds the new part: done", SituationSwap, from, to, holdsNew, SituationUnchanged, true},
+		{"swap, Core reads no bin: the whole swap", SituationSwap, from, to, NodeState{Seat: SeatEmpty, Empty: true}, false},
+		{"swap, the seat names the new part, Core reads no bin: it has gone", SituationSwap, from, to,
+			NodeState{Seat: SeatBin, Part: "NEW", PartKnown: true, Drain: NotDrained, Empty: true}, false},
+		{"swap, a bin of the old part", SituationSwap, from, to, NodeState{Seat: SeatBin, Part: "OLD", PartKnown: true}, false},
+		{"swap, unknown seat", SituationSwap, from, to, NodeState{}, false},
+		{"swap, holds the new part: done", SituationSwap, from, to, holdsNew, true},
 		{"swap, holds the new part, no counter to ask: done", SituationSwap, from, to,
-			NodeState{Seat: SeatBin, Part: "NEW", PartKnown: true, Drain: DrainUnknown}, SituationUnchanged, true},
+			NodeState{Seat: SeatBin, Part: "NEW", PartKnown: true, Drain: DrainUnknown}, true},
 		{"swap, the new part but drained: a starved line, swap", SituationSwap, from, to,
-			NodeState{Seat: SeatBin, Part: "NEW", PartKnown: true, Drain: Drained}, SituationSwap, false},
+			NodeState{Seat: SeatBin, Part: "NEW", PartKnown: true, Drain: Drained}, false},
 		{"swap, part not known: swap", SituationSwap, from, to,
-			NodeState{Seat: SeatBin, Part: "NEW", PartKnown: false}, SituationSwap, false},
-		{"produce: an empty says nothing, swap", SituationSwap, produceFrom, produceTo, holdsNew, SituationSwap, false},
-		{"paired positions: decided for the cell, swap", SituationSwap, from, pairedTo, holdsNew, SituationSwap, false},
-		{"add, already delivered: done", SituationAdd, nil, to, holdsNew, SituationUnchanged, true},
-		{"add, nothing there yet", SituationAdd, nil, to, NodeState{Seat: SeatEmpty, Empty: true}, SituationAdd, false},
-		{"evacuate is tooling's, untouched", SituationEvacuate, from, to, holdsNew, SituationEvacuate, false},
-		{"drop is untouched", SituationDrop, from, nil, holdsNew, SituationDrop, false},
+			NodeState{Seat: SeatBin, Part: "NEW", PartKnown: false}, false},
+		{"produce: an empty says nothing, swap", SituationSwap, produceFrom, produceTo, holdsNew, false},
+		{"paired positions: decided for the cell, swap", SituationSwap, from, pairedTo, holdsNew, false},
+		{"add, already delivered: done", SituationAdd, nil, to, holdsNew, true},
+		{"add, nothing there yet", SituationAdd, nil, to, NodeState{Seat: SeatEmpty, Empty: true}, false},
+		{"evacuate is tooling's, untouched", SituationEvacuate, from, to, holdsNew, false},
+		{"drop is untouched", SituationDrop, from, nil, holdsNew, false},
+		{"drop, Core reads no bin: still a drop", SituationDrop, from, nil, NodeState{Seat: SeatEmpty, Empty: true}, false},
 	} {
 		diffs := []ChangeoverNodeDiff{{CoreNodeName: "N", Situation: tc.situation, FromClaim: tc.from, ToClaim: tc.to}}
-		got := ApplyNodeState(diffs, func(string) NodeState { return tc.state })[0]
-		if got.Situation != tc.want || got.AlreadyDone != tc.done {
-			t.Errorf("%s: situation %s done %v, want %s done %v", tc.name, got.Situation, got.AlreadyDone, tc.want, tc.done)
+		got := applyAlreadyDone(diffs, func(string) NodeState { return tc.state })[0]
+		if got.Situation != tc.situation || got.AlreadyDone != tc.done {
+			t.Errorf("%s: situation %s done %v, want %s done %v", tc.name, got.Situation, got.AlreadyDone, tc.situation, tc.done)
 		}
 	}
 }
@@ -90,9 +81,10 @@ func holdPartAt(t *testing.T, eng *Engine, nodeID int64, coreNode, part string) 
 
 // TestChangeoverRestart_DoesNotSwapANodeAlreadyHoldingTheNewPart: the node
 // already holds the incoming style's part, so the restarted changeover moves
-// nothing there and still starts. An order the outgoing style left at that node
-// is cancelled — the node is still a changing node to the start's gates — so
-// it cannot deliver the old part onto a node the new style runs.
+// nothing there, still starts, and finishes the node once its old order ends. An
+// order the outgoing style left at that node is cancelled — the node is still a
+// changing node to the start's gates — so it cannot deliver the old part onto a
+// node the new style runs.
 func TestChangeoverRestart_DoesNotSwapANodeAlreadyHoldingTheNewPart(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -101,26 +93,26 @@ func TestChangeoverRestart_DoesNotSwapANodeAlreadyHoldingTheNewPart(t *testing.T
 	holdPartAt(t, eng, nodeID, "CO-NODE", "PART-NEW")
 	stale := seedLiftOnlyAt(t, db, nodeID, "CO-NODE", "uuid-stale-old-style", orders.StatusQueued)
 
-	plan, err := eng.planChangeover(processID, toStyleID, false)
+	plan, err := eng.planChangeover(processID, toStyleID)
 	testutil.MustNoErr(t, err, "plan")
 	d := findDiff(plan.diffs, "CO-NODE")
-	if d == nil || d.Situation != SituationUnchanged || !d.AlreadyDone {
-		t.Fatalf("CO-NODE diff = %+v, want Unchanged and AlreadyDone — it already holds PART-NEW", d)
+	if d == nil || d.Situation != SituationSwap || !d.AlreadyDone {
+		t.Fatalf("CO-NODE diff = %+v, want a swap AlreadyDone — it already holds PART-NEW", d)
 	}
 
 	co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
 	if err != nil {
 		t.Fatalf("START with every change already done: %v — the style still has to flip at cutover", err)
 	}
-	task, err := db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
-	testutil.MustNoErr(t, err, "node task")
-	if task.NextMaterialOrderID != nil || task.OldMaterialReleaseOrderID != nil {
-		t.Errorf("CO-NODE got orders (supply %v, evac %v); it already holds the new part",
-			task.NextMaterialOrderID, task.OldMaterialReleaseOrderID)
-	}
 	if got := reloadStatus(t, db, stale); got != orders.StatusCancelled {
 		t.Errorf("the outgoing style's order at CO-NODE = %s after START, want cancelled — left alive it "+
 			"lifts the new part off and brings the old one back", got)
+	}
+	eng.changeoverPoint(processID) // the order's end, as decideChangeoverAfter tells it
+	task, err := db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
+	testutil.MustNoErr(t, err, "node task")
+	if task.NextMaterialOrderID != nil || task.OldMaterialReleaseOrderID != nil || task.State != domain.NodeTaskUnchanged {
+		t.Errorf("CO-NODE reads %s; it already holds the new part, want it finished with no order", taskReads(task))
 	}
 }
 
@@ -143,7 +135,7 @@ func TestChangeoverPlan_AimsTheOldCarrierAtTheOutgoingClaimsOutbound(t *testing.
 	eng := testEngine(t, db)
 	holdPartAt(t, eng, nodeID, "CO-NODE", "PART-X")
 
-	plan, err := eng.planChangeover(processID, toStyleID, false)
+	plan, err := eng.planChangeover(processID, toStyleID)
 	testutil.MustNoErr(t, err, "plan")
 	d := findDiff(plan.diffs, "CO-NODE")
 	if d == nil || d.FromClaim == nil {

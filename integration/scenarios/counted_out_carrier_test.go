@@ -61,7 +61,7 @@ func (c *ksrCell) countOut(node string) *corebins.Bin {
 	if on == nil {
 		c.notReached("no bin on " + node + " to count out")
 	}
-	mustNil(c.t, c.edge.DB.SetProcessNodeActiveBinIDAndEpoch(c.nodeID, &on.ID, on.DeltaEpoch), "the seat holds the bin")
+	mustNil(c.t, c.edge.DB.SetProcessNodeRuntimeWithBinAndEpoch(c.nodeID, &c.claimA, &on.ID, on.DeltaEpoch, on.UOPRemaining), "the seat holds the bin")
 	tickN(c, c.processID, c.styleA, on.UOPRemaining)
 	c.settle()
 	out, err := coreDB.GetBin(on.ID)

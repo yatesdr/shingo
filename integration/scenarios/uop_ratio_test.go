@@ -32,9 +32,9 @@ import (
 	corestationlog "shingocore/store/stationlog"
 
 	"shingoedge/domain"
-	edgeengine "shingoedge/engine"
 	"shingoedge/store/catalog"
 	"shingoedge/store/processes"
+	edgeharness "shingoedge/testharness"
 	edgeuop "shingoedge/uop"
 )
 
@@ -114,8 +114,7 @@ func TestUOP_OwnersExample_StoresPartsReadsUOP(t *testing.T) {
 	empty, err := coreDB.GetBin(first)
 	mustNil(t, err, "the press's bin")
 	c.bus.PushBins()
-	mustNil(t, c.edge.DB.SetProcessNodeRuntime(c.nodeID, &c.claimA, 0), "the press's count")
-	mustNil(t, c.edge.DB.SetProcessNodeActiveBinIDAndEpoch(c.nodeID, &first, empty.DeltaEpoch), "the seat holds the bin")
+	mustNil(t, c.edge.DB.SetProcessNodeRuntimeWithBinAndEpoch(c.nodeID, &c.claimA, &first, empty.DeltaEpoch, 0), "the seat holds the bin")
 
 	// 3 (run first, so the oldest bin in the storeroom is this one). The press
 	// makes 404 and the operator pulls the bin: 404 parts in both books, read
@@ -159,21 +158,14 @@ func TestUOP_OwnersExample_StoresPartsReadsUOP(t *testing.T) {
 	w.flush()
 	u.hop("4 one cycle draws 8", assyNode, first, ksrPartA, 396, 49, 4, m, "-")
 
-	// 5. The operator counts 803 at the Edge's record-count door, an ask Core
+	// 5. The operator counts 803 at the Edge's record-count door, a press Core
 	// answers: Core takes it above the pack of 800 and notes so in the bin's
 	// ledger; 803 in both books, read 100 UOP + 3.
 	m = c.ppMark()
-	counted := make(chan error, 1)
-	go func() { counted <- c.edge.Engine.RecordBinCount(assyNode, 803, "uop-operator") }()
-	for waiting := true; waiting; {
-		select {
-		case err := <-counted:
-			mustNil(t, err, "the count of 803 at the line")
-			waiting = false
-		case <-time.After(10 * time.Millisecond):
-			c.bus.PumpAll()
-		}
-	}
+	mustNil(t, c.bus.Asking(func() error {
+		return c.edge.Engine.RecordBinCount(assyNode, drawnAt(c.edge.Engine, assyNode), 803, "uop-operator")
+	}),
+		"the count of 803 at the line")
 	c.settle()
 	u.hop("5 counted 803", assyNode, first, ksrPartA, 803, 100, 3, m, "-")
 	if got := u.ledgerOps(m, first); got != "cycle_count,cycle_count_over_capacity" {
@@ -368,20 +360,20 @@ func (u *uopCell) hop(name string, node, bin int64, code string, want, wantUOP, 
 
 // cms is what Core booked for CMS for bin since m, in the order written:
 // "<part><signed delta>@<storeroom>" per row, "-" for none.
-func (u *uopCell) cms(m ppMark, bin int64) string {
-	u.t.Helper()
-	rows, err := u.core.eng.DB().DB.Query(`SELECT cat_id, delta, storeroom FROM cms_transactions
+func (c *ksrCell) cms(m ppMark, bin int64) string {
+	c.t.Helper()
+	rows, err := c.core.eng.DB().DB.Query(`SELECT cat_id, delta, storeroom FROM cms_transactions
 		WHERE bin_id = $1 AND id > $2 ORDER BY id`, bin, m.cms)
-	mustNil(u.t, err, "cms rows")
+	mustNil(c.t, err, "cms rows")
 	defer rows.Close()
 	var out []string
 	for rows.Next() {
 		var part, room string
 		var delta int64
-		mustNil(u.t, rows.Scan(&part, &delta, &room), "cms row")
+		mustNil(c.t, rows.Scan(&part, &delta, &room), "cms row")
 		out = append(out, fmt.Sprintf("%s%+d@%s", part, delta, room))
 	}
-	mustNil(u.t, rows.Err(), "cms rows")
+	mustNil(c.t, rows.Err(), "cms rows")
 	if len(out) == 0 {
 		return "-"
 	}
@@ -522,23 +514,22 @@ func (u *uopCell) consumeLine(line, part string, pack int) (proc, node, style in
 	return proc, node, style
 }
 
-// deliver is the operator's REQUEST at an empty assembly: one plain delivery,
-// carried by the fleet and confirmed. It returns the bin the seat then holds.
+// deliver is the operator's REQUEST at an empty assembly: its swap, less the
+// take-away Core skips, carried by the fleet and confirmed. It returns the bin
+// the seat then holds.
 func (u *uopCell) deliver(label string, node int64) int64 {
 	u.t.Helper()
 	res, err := u.edge.Engine.RequestNodeMaterial(node, 1)
 	mustNil(u.t, err, label)
-	if res == nil || res.Order == nil {
+	if res == nil || res.OrderA == nil || res.OrderB == nil {
 		u.dump(label)
-		u.t.Fatalf("%s made no delivery: %+v", label, res)
+		u.t.Fatalf("%s made no swap: %+v", label, res)
 	}
-	d := *res.Order
-	u.driveUntil(label+": delivered and confirmed", func() bool {
-		u.fleetStep()
-		if u.edgeRow(d.ID).Status == protocol.StatusDelivered {
-			mustNil(u.t, u.edge.Engine.OrderManager().ConfirmDelivery(d.ID, 1), label+": confirm")
-		}
-		return protocol.IsTerminal(u.edgeRow(d.ID).Status) && protocol.IsTerminal(u.coreOf(d).Status)
+	supply := *res.OrderA
+	u.land(label, supply)
+	mustNil(u.t, u.edge.Engine.OrderManager().ConfirmDelivery(supply.ID, 1), label+": confirm")
+	u.driveUntil(label+": both orders ended", func() bool {
+		return protocol.IsTerminal(u.coreOf(supply).Status) && protocol.IsTerminal(u.edgeRow(res.OrderB.ID).Status)
 	})
 	if _, bin := u.seat(node); bin != 0 {
 		return bin
@@ -564,11 +555,9 @@ func routeFirst(in *protocol.Ingestor, subjects *router.SubjectRouter) {
 	}
 }
 
-// tickN is n strokes of 1 on a process's counter under its style, as the
-// counter's delta reaches the engine.
+// tickN is n strokes of 1 on a process's counter under its style, now.
 func tickN(c *ksrCell, process, style int64, n int) {
-	for i := 0; i < n; i++ {
-		c.edge.Engine.Events.Emit(edgeengine.Event{Type: edgeengine.EventCounterDelta,
-			Payload: edgeengine.CounterDeltaEvent{ProcessID: process, StyleID: style, Delta: 1}})
+	for range n {
+		edgeharness.CountStroke(c.edge.Engine, process, style, time.Now())
 	}
 }

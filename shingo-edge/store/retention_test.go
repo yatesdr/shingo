@@ -1,85 +1,36 @@
 package store
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
 	"shingo/protocol/testutil"
 )
 
-// TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt exercises both
-// arms of the threshold on a real file, and pins the one property that
-// makes the whole purge worth running on a Pi: with auto_vacuum NONE, a
-// DELETE alone does not give the disk back.
-//
-// MUTATION: VacuumIfFragmented returning (false, nil) fails "vacuum did not
-// run"; vacuuming whatever the threshold fails "vacuum ran on an unfragmented
-// file".
-func TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt(t *testing.T) {
+// TestPurge_TheRowsAfterItUseThePagesItFreed: a purge of the station's log leaves the
+// file as large as it was, and as many rows written after it fit in the pages it
+// freed. So the file does not grow with each purge, and nothing has to rebuild it.
+func TestPurge_TheRowsAfterItUseThePagesItFreed(t *testing.T) {
 	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "vac.db")
-	db, err := Open(dbPath)
+	db, err := Open(filepath.Join(t.TempDir(), "purge.db"))
 	testutil.MustNoErr(t, err, "open")
 	t.Cleanup(func() { db.Close() })
-
-	// auto_vacuum must be NONE for any of this to be the real behaviour.
-	var autoVacuum int
-	testutil.MustNoErr(t, db.QueryRow("PRAGMA auto_vacuum").Scan(&autoVacuum), "auto_vacuum")
-	if autoVacuum != 0 {
-		t.Fatalf("auto_vacuum = %d, want 0 (NONE) — the purge would not need a VACUUM at all", autoVacuum)
+	const rows = 5000
+	size := func(from int) (pages int) {
+		_, err := db.Exec(`WITH RECURSIVE n(id) AS (SELECT ? UNION ALL SELECT id + 1 FROM n WHERE id < ?)
+			INSERT INTO station_log (era, id, kind, body) SELECT 1, id, 'reading', json_object('value', id) FROM n`, from, from+rows-1)
+		testutil.MustNoErr(t, err, "a run of rows")
+		testutil.MustNoErr(t, db.QueryRow(`PRAGMA page_count`).Scan(&pages), "page_count")
+		return pages
 	}
-
-	// A freshly migrated database is not fragmented.
-	if ran, err := db.VacuumIfFragmented(VacuumFreeFraction); err != nil || ran {
-		t.Fatalf("vacuum ran on an unfragmented file: ran=%v err=%v", ran, err)
-	}
-
-	// The station log's rows, as a day's readings fill it, then deleted as
-	// its purge deletes them (logship.Shipper.Purge).
-	tx, err := db.Begin()
-	testutil.MustNoErr(t, err, "begin")
-	for i := 1; i <= 20000; i++ {
-		if _, err := tx.Exec(`INSERT INTO station_log (era, id, kind, body) VALUES (1, ?, 'reading', json_object('value', ?))`,
-			i, i); err != nil {
-			tx.Rollback()
-			t.Fatalf("insert %d: %v", i, err)
+	empty := size(1_000_000)
+	first := size(1_010_000)
+	for pass := 1; pass <= 3; pass++ {
+		_, err := db.Exec(`DELETE FROM station_log WHERE era = 1`)
+		testutil.MustNoErr(t, err, "the purge")
+		size(1_020_000 + 20_000*pass)
+		if after := size(1_030_000 + 20_000*pass); after > first+first/50 {
+			t.Fatalf("after purge %d and as many rows again the file is %d pages, was %d (one run of rows is %d)", pass, after, first, first-empty)
 		}
 	}
-	testutil.MustNoErr(t, tx.Commit(), "commit")
-	testutil.MustNoErr(t, db.CheckpointWAL(), "checkpoint")
-	grown := fileSize(t, dbPath)
-
-	if _, err := db.Exec(`DELETE FROM station_log WHERE era = 1`); err != nil {
-		t.Fatalf("purge: %v", err)
-	}
-	testutil.MustNoErr(t, db.CheckpointWAL(), "checkpoint after purge")
-
-	// The delete alone leaves the file the size it grew to.
-	if afterDelete := fileSize(t, dbPath); afterDelete < grown {
-		t.Errorf("file shrank from %d to %d on DELETE alone — auto_vacuum is not NONE after all", grown, afterDelete)
-	}
-
-	ran, err := db.VacuumIfFragmented(VacuumFreeFraction)
-	testutil.MustNoErr(t, err, "vacuum")
-	if !ran {
-		t.Fatalf("vacuum did not run after purging %d rows", 20000)
-	}
-	if afterVacuum := fileSize(t, dbPath); afterVacuum >= grown {
-		t.Errorf("file is %d bytes after VACUUM, was %d before the purge", afterVacuum, grown)
-	}
-
-	// And it stops firing: the rebuilt file has no freelist to reclaim.
-	if ran, err := db.VacuumIfFragmented(VacuumFreeFraction); err != nil || ran {
-		t.Errorf("vacuum ran a second time: ran=%v err=%v — the threshold is meant to be self-limiting", ran, err)
-	}
-}
-
-func fileSize(t *testing.T, path string) int64 {
-	t.Helper()
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat %s: %v", path, err)
-	}
-	return fi.Size()
 }

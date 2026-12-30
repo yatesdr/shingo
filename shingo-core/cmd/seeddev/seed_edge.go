@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -333,41 +334,23 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 		}
 	}
 
-	// Reporting points (style_id + plc/tag), and the counter the owning
-	// process declares: the poller reads reporting_points, the rest of the
-	// engine the process's counter columns (binDrainedAtCoreNode gates on
-	// them), so both are written. A point names a style, a style its process.
+	// The production counters: one line_counters row per process, with a point.
+	// The spec's reporting point names a style, and the style its process.
 	// PIN: TestSeedEdge_ProcessDeclaresItsCounter
 	type procCounter struct{ plc, tag, style string }
 	counterByProc := map[string]procCounter{}
 	var counterProcOrder []string
 	for _, rp := range p.ReportingPoints {
-		var sid int64
-		if rp.Style != "" {
-			id, ok := styleIDs[rp.Style]
-			if !ok {
-				return fmt.Errorf("reporting point %s/%s: style %q not seeded", rp.PLCName, rp.TagName, rp.Style)
-			}
-			sid = id
+		if _, ok := styleIDs[rp.Style]; rp.Style != "" && !ok {
+			return fmt.Errorf("reporting point %s/%s: style %q not seeded", rp.PLCName, rp.TagName, rp.Style)
 		}
-		if _, err := db.Exec(
-			`INSERT OR IGNORE INTO reporting_points(style_id, plc_name, tag_name, enabled) VALUES(?,?,?,1)`,
-			sid, rp.PLCName, rp.TagName); err != nil {
-			return fmt.Errorf("reporting point %s/%s: %w", rp.PLCName, rp.TagName, err)
-		}
-
 		proc := styleProc[rp.Style]
 		if proc == "" {
-			// A styleless point names no process, so there is nothing to declare
-			// it on. The poll reads only a point on its process's counter tag, so
-			// it never polls; the Edge logs it at boot as a point it skips.
-			continue
+			continue // a styleless point names no process to count for
 		}
-		// ONE PROCESS, ONE COUNTER. The three columns hold exactly one, so two
-		// different ones is a plant this seeder cannot honour — and picking
-		// either would make the process declare a counter it does not have.
-		// Refuse by name so the yaml line is findable. Two points naming the
-		// SAME counter (the -RUN/-ALT pair) is not a conflict and is normal.
+		// ONE PROCESS, ONE COUNTER, so two different ones is a plant this seeder
+		// cannot honour. Refuse by name so the yaml line is findable. Two points
+		// naming the SAME counter (the -RUN/-ALT pair) is no conflict.
 		if prev, ok := counterByProc[proc]; ok {
 			if prev.plc != rp.PLCName || prev.tag != rp.TagName {
 				return fmt.Errorf("process %s is given two different counters by its reporting points: "+
@@ -386,29 +369,33 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 			continue
 		}
 		cn := counterByProc[proc]
-		if _, err := db.Exec(
-			`UPDATE processes SET counter_plc_name=?, counter_tag_name=?, counter_enabled=1 WHERE id=?`,
-			cn.plc, cn.tag, pid); err != nil {
+		if _, err := db.Exec(`INSERT OR IGNORE INTO line_counters(process_id, plc_name, tag_name, point)
+			VALUES(?1,?2,?3,COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'line_counters'), 0) + 1)`, pid, cn.plc, cn.tag); err != nil {
+			return fmt.Errorf("process %s counter %s/%s: %w", proc, cn.plc, cn.tag, err)
+		}
+		if _, err := db.Exec(`UPDATE processes SET counter_enabled=1 WHERE id=?`, pid); err != nil {
 			return fmt.Errorf("process %s counter %s/%s: %w", proc, cn.plc, cn.tag, err)
 		}
 	}
-	// STATION COUNTERS read the process's own counter PLC, so a process with
-	// no production counter has none to read and is refused by name. The row
-	// is written unread (it seeds at its first poll); its positions are bound.
+	// STATION COUNTERS are read beside their process's production counter, so a
+	// process with none is refused by name. One reads the PLC it names, the
+	// production counter's when it names none. The row is written unread (it
+	// seeds at its first poll); its positions are bound.
 	for _, sc := range p.StationCounters {
 		cn, ok := counterByProc[sc.Process]
 		pid, pok := procIDs[sc.Process]
 		if !ok || !pok {
 			return fmt.Errorf("station counter %s: process %s declares no production counter to read it beside", sc.TagName, sc.Process)
 		}
+		plcName := cmp.Or(sc.PLCName, cn.plc)
 		if _, err := db.Exec(`INSERT OR IGNORE INTO line_counters(process_id, label, plc_name, tag_name) VALUES(?,?,?,?)`,
-			pid, sc.Label, cn.plc, sc.TagName); err != nil {
+			pid, sc.Label, plcName, sc.TagName); err != nil {
 			return fmt.Errorf("station counter %s: %w", sc.TagName, err)
 		}
 		for _, n := range sc.Nodes {
 			if _, err := db.Exec(`UPDATE process_nodes SET line_counter_id =
-				(SELECT id FROM line_counters WHERE plc_name = ? AND tag_name = ?)
-				WHERE process_id = ? AND core_node_name = ?`, cn.plc, sc.TagName, pid, n); err != nil {
+				(SELECT id FROM line_counters WHERE plc_name = ? AND tag_name = ? AND point IS NULL)
+				WHERE process_id = ? AND core_node_name = ?`, plcName, sc.TagName, pid, n); err != nil {
 				return fmt.Errorf("station counter %s: bind %s: %w", sc.TagName, n, err)
 			}
 		}
@@ -470,8 +457,8 @@ func seedEdgeDB(db sqlExec, p *plantspec.Plant, binIDByNode map[string]int64) er
 		runtimeSeeded++
 	}
 
-	log.Printf("edge: %d processes, %d styles, %d operator stations, %d claims, %d routing rows, %d part-set rows, %d reporting points, %d catalog payloads, %d runtime states",
-		len(procIDs), len(styleIDs), len(stationIDs), len(p.Claims), routingRows, routingParts, len(p.ReportingPoints), len(p.Payloads), runtimeSeeded)
+	log.Printf("edge: %d processes, %d styles, %d operator stations, %d claims, %d routing rows, %d part-set rows, %d production counters, %d catalog payloads, %d runtime states",
+		len(procIDs), len(styleIDs), len(stationIDs), len(p.Claims), routingRows, routingParts, len(counterByProc), len(p.Payloads), runtimeSeeded)
 	return nil
 }
 

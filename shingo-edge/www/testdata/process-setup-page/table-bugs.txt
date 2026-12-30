@@ -97,7 +97,6 @@ ok   the blank outbound chip is red, the save's refusal its title
 ok   the bar says it first and Save is off: "1 to fix 1‑Robot Swap requires outbound staging, or neither staging (No staging) · note: S"
 ok   No staging from the blank chip blanks both again: ["",""]
 ok   drawn open, the row reads "No staging", the open chip alone
-ok   with no inbound source, No staging is refused by name: "1 to fix 1‑Robot Swap requires an inbound source with No staging: one robot takes the old "
 
 ## F24 · R3 · the desktop's bar never says "Tap the position" or "use a preset"
 ok   a position with no swap mode: "1 to fix POS_A11 · how does it swap? — Pick its swap mode on its row. · note: STG_1 is staged at by 2 positions (POS_A3, POS_A5); STG_2 is staged at by 3 positions (POS_A4, POS_A5, POS_A6) No unsaved changes"

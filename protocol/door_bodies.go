@@ -11,6 +11,8 @@
 
 package protocol
 
+import "time"
+
 // NodeBinInfo describes the bin state at a single core node: the row of the
 // node-bins answer, whose door is gone. Nothing on the wire carries it and no
 // non-test code reads it; the Edge's test fixtures still speak it, and the
@@ -28,7 +30,7 @@ type NodeBinInfo struct {
 	UOPRemaining int    `json:"uop_remaining"`
 	// DeltaEpoch is Core's bins.delta_epoch, the carrier's generation: it
 	// moves at each load-lifecycle boundary (BinManifestService's
-	// SetForProduction and ClearForReuseTx). The live feed's field is
+	// SetForProduction and ClearForReuseAtTx). The live feed's field is
 	// NodeBinsRow.Epoch.
 	DeltaEpoch        int64   `json:"delta_epoch"`
 	Manifest          *string `json:"manifest,omitempty"`
@@ -104,6 +106,12 @@ type BinLoadRequest struct {
 	// refuses a LOAD of 0 (to mark a carrier empty, CLEAR it).
 	UOPCount *int64        `json:"uop_count,omitempty"`
 	Manifest []BinLoadItem `json:"manifest"`
+	// CoreSends says the station leaves the bin's trip out of the window to
+	// Core, which writes it in the LOAD's own commit, by its own setup
+	// (LoaderWindow.TripOut), and answers with it (SentOrder) or with why there
+	// is none (NoTrip). A tap that does not say it, an older station's, files
+	// its own move: Core ends none and writes none.
+	CoreSends bool `json:"core_sends,omitempty"`
 }
 
 // The values of BinLoadRequest.Expect.
@@ -125,18 +133,25 @@ const (
 // BinLoadResponse is Core's response after loading a bin.
 type BinLoadResponse struct {
 	// Fields in key order (the file header's byte shape).
-	BinID       int64  `json:"bin_id"`
-	BinLabel    string `json:"bin_label"`
-	DeltaEpoch  int64  `json:"delta_epoch"`
-	Detail      string `json:"detail,omitempty"`
-	Error       string `json:"error,omitempty"`
+	BinID      int64  `json:"bin_id"`
+	BinLabel   string `json:"bin_label"`
+	DeltaEpoch int64  `json:"delta_epoch"`
+	Detail     string `json:"detail,omitempty"`
+	Error      string `json:"error,omitempty"`
+	// NoTrip is why the bin has no trip out, on an accept that names none in
+	// SentOrder. An accept of a tap that said CoreSends with neither is an
+	// older Core's.
+	NoTrip      NoTrip `json:"no_trip,omitempty"`
 	PayloadCode string `json:"payload_code"`
 	// Rows is set on a refusal: Core's current bins rows for the node the LOAD
 	// named (NodeBinsRow), for the Edge to write into its bins copy before it
 	// shows the sentence. Absent on an accept.
-	Rows         []NodeBinsRow `json:"rows,omitempty"`
-	Status       string        `json:"status"`
-	UOPRemaining int           `json:"uop_remaining"`
+	Rows []NodeBinsRow `json:"rows,omitempty"`
+	// SentOrder is the uuid of the bin's trip out of the window, which Core
+	// wrote with the LOAD. Blank, and absent, where there is none.
+	SentOrder    string `json:"sent_order,omitempty"`
+	Status       string `json:"status"`
+	UOPRemaining int    `json:"uop_remaining"`
 }
 
 // BinCountRequest declares a count an operator made at the line against the
@@ -197,6 +212,10 @@ type BinClearRequest struct {
 	// BinID disambiguates when a node holds more than one bin; 0 means "the
 	// one bin", and the key is absent.
 	BinID int64 `json:"bin_id,omitempty"`
+	// Epoch is the bin's generation as the tile read it, as
+	// BinLoadRequest.Epoch: Core refuses a CLEAR of a load that has ended. 0
+	// asserts nothing, which is every older station's CLEAR.
+	Epoch int64 `json:"epoch,omitempty"`
 	// BinTypeCode re-stamps the carrier's bin_type_id atomically with the
 	// clear (dunnage floating); absent when empty.
 	BinTypeCode string `json:"bin_type_code,omitempty"`
@@ -211,6 +230,8 @@ type BinClearRequest struct {
 	// 0 declares tops & bottoms. nil declares nothing and the key is absent
 	// (TestBinClearRequest_Golden).
 	Layers *int `json:"layers,omitempty"`
+	// CoreSends leaves the empty's trip out to Core, as BinLoadRequest.CoreSends.
+	CoreSends bool `json:"core_sends,omitempty"`
 }
 
 // BinClearResponse is Core's reply to a bin clear. DeltaEpoch is the
@@ -225,9 +246,9 @@ type BinClearResponse struct {
 	BinID    int64  `json:"bin_id"`
 	BinLabel string `json:"bin_label"`
 	// ClearedBinTypeCode is the carrier's cart type as an operator knows it —
-	// the carrier, never a marker. Core reads it post-commit for the board's
-	// CLEAR line; ClearBin logs it and nothing decides on it. Blank from a
-	// Core that predates the field or could not read it.
+	// the carrier, never a marker. Core reads it in the clear, as it was
+	// stamped, for the station's log line of the CLEAR (afterClear), and nothing
+	// decides on it. Blank from an older Core.
 	ClearedBinTypeCode string `json:"cleared_bin_type_code"`
 	ClearedPayloadCode string `json:"cleared_payload_code"`
 	// ClearedUOP is the count the carrier held, which the clear zeroed: the
@@ -237,9 +258,28 @@ type BinClearResponse struct {
 	DeltaEpoch int64  `json:"delta_epoch"`
 	Detail     string `json:"detail,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// NoTrip is why the bin has no trip out, as BinLoadResponse.NoTrip.
+	NoTrip NoTrip `json:"no_trip,omitempty"`
 	// Rows is set on a refusal, as BinLoadResponse.Rows.
-	Rows   []NodeBinsRow `json:"rows,omitempty"`
-	Status string        `json:"status"`
+	Rows []NodeBinsRow `json:"rows,omitempty"`
+	// SentOrder is the uuid of the bin's trip out, as BinLoadResponse.SentOrder.
+	SentOrder string `json:"sent_order,omitempty"`
+	Status    string `json:"status"`
+}
+
+// QualityHoldRequest sets or takes off a bin's hold marker with no move (the
+// bin.quality_hold ask). A station takes one off (UNHOLD) and names what the
+// person saw held; only an older Edge sets one here.
+type QualityHoldRequest struct {
+	BinID int64  `json:"bin_id"`
+	By    string `json:"by"`
+	Hold  bool   `json:"hold"`
+	// Epoch and HoldAt are the held bin as its row showed it (HeldBinRow): the
+	// load it held and when the hold was put on. Core takes the hold off only
+	// while it is that one on that load. Absent from an older Edge, which acts on
+	// the bin as it stands.
+	Epoch  int64      `json:"epoch,omitempty"`
+	HoldAt *time.Time `json:"hold_at,omitempty"`
 }
 
 // ClearHomeRequest asks Core to clear a dedicated loader's home: declare the
@@ -253,13 +293,20 @@ type ClearHomeRequest struct {
 	// the first buffer spot, in the loader's order, holding a partial of the
 	// home's part — the spot the station's board names.
 	PartialNode string `json:"partial_node,omitempty"`
+	// BinID and Epoch are the bin the person took the full off, and its load, as
+	// the home's tile showed it: Core refuses the clear when another stands there
+	// or it has been loaded since. Absent from an older Edge, whose clear is of
+	// whatever stands there.
+	BinID int64 `json:"bin_id,omitempty"`
+	Epoch int64 `json:"epoch,omitempty"`
 }
 
 // ClearHomeResponse is Core's answer to a home clear. Status "ok" carries the
-// arm Core chose, and a refusal (the one-live-clear fence, or a request naming
+// arm Core chose, none while Core is still reading what waited for it (it
+// chooses after), and a refusal (the one-live-clear fence, or a request naming
 // no clearable home, or a trade that cannot be born) carries the sentence in
 // Error. BinID and DeltaEpoch name the home's carrier and its new generation
-// stamp whenever Core zeroed it — the Edge's carrierClearedInPlace takes them,
+// stamp whenever Core zeroed it — the Edge's applyHomeClear takes them,
 // on a refusal too — and are 0 when nothing was zeroed.
 type ClearHomeResponse struct {
 	// Fields in key order (the file header's byte shape).
@@ -380,14 +427,89 @@ type PartCreateResponse struct {
 	Repeat    bool                 `json:"repeat,omitempty"`
 }
 
-// BinPushRequest is the bin hold's release (the bin.push ask): the bin
-// to release. The operator pushed the cart; its hold goes and the demand
-// resolver finds it sourceable on the next pass.
+// BinPushRequest is the bin.push ask: send the bin on its way. Its window's
+// hold comes off, and where NodeName names the window Core gives a bin that has
+// no trip out of it one. A trip it has is kept as it is. A request that names no
+// window, an older station's, takes the hold off and nothing more.
 type BinPushRequest struct {
-	BinID int64 `json:"bin_id"`
+	BinID    int64  `json:"bin_id"`
+	NodeName string `json:"node_name,omitempty"`
+	// Epoch is BinClearRequest.Epoch: Core refuses a PUSH of a load that has
+	// ended.
+	Epoch int64 `json:"epoch,omitempty"`
 }
 
-// BinPushResponse is the push's answer.
+// BinPushResponse is the push's answer: the bin's trip out, or why it has none,
+// as BinLoadResponse's.
 type BinPushResponse struct {
-	Status string `json:"status"`
+	// Fields in key order (the file header's byte shape).
+	NoTrip    NoTrip `json:"no_trip,omitempty"`
+	SentOrder string `json:"sent_order,omitempty"`
+	Status    string `json:"status"`
 }
+
+// ChangeoverAsk is the body of a changeover's two asks, its look and its act:
+// the process changing, which Core names in its log and audit; the Edge's id
+// for the changeover (0 for a START's look, before its row), which Core only
+// echoes; the changeover's own episode origin when the act is asked again
+// once it has orders ("" before), whose orders Core leaves alone, or, with
+// OnlyOrigin (a changeover's CANCEL), the only orders Core takes; and one list
+// of node names, the process's changing positions and changing spots
+// together. Core is told nothing else: not which spot is kept, not the styles.
+// PIN: TestChangeoverOrders_EachOrderByWhatItsRobotHasDone
+type ChangeoverAsk struct {
+	Process    string   `json:"process"`
+	Changeover int64    `json:"changeover,omitempty"`
+	Origin     string   `json:"origin,omitempty"`
+	OnlyOrigin bool     `json:"only_origin,omitempty"`
+	Nodes      []string `json:"nodes"`
+}
+
+// ChangeoverOrders is the answer to both, echoing the ask's Changeover and
+// OnlyOrigin, which the Edge does not read: it applies an act's answer by its
+// orders alone, marking the ones sent home, and neither plans nor cancels on
+// it. Process names the process in the Edge's log line. Then each order Core
+// picked, the station's orders still the process's at one of Nodes (a step
+// still to run sets a bin there or lifts one), with what Core would do with it
+// (the look, which writes nothing) or did (the act). An order that has lifted
+// and whose rest only takes bins out finishes, and is not in it; nor is one
+// Core has already sent home.
+// PIN: TestChangeoverCancel_ThroughCoresAct
+type ChangeoverOrders struct {
+	Process    string            `json:"process"`
+	Changeover int64             `json:"changeover,omitempty"`
+	OnlyOrigin bool              `json:"only_origin,omitempty"`
+	Orders     []ChangeoverOrder `json:"orders"`
+}
+
+// ChangeoverOrder is one order Core picked: the Edge's UUID for it, the node
+// of the ask its rest sets a bin on, its robot ("" before one is assigned),
+// what Core would do or did with it (Verdict, one of the Changeover* verdicts),
+// and why, in a sentence.
+type ChangeoverOrder struct {
+	OrderUUID string `json:"order_uuid"`
+	Node      string `json:"node"`
+	Robot     string `json:"robot,omitempty"`
+	Verdict   string `json:"verdict"`
+	Why       string `json:"why,omitempty"`
+}
+
+// What Core does with an order a changeover picked, by what its robot has done.
+const (
+	// ChangeoverCancel: no robot yet, or its robot has lifted nothing: cancelled.
+	ChangeoverCancel = "cancel"
+	// ChangeoverRedirect: its robot waits at a station wait with a bin it set
+	// down or carries: sent home with its bins (Core's redirect home).
+	ChangeoverRedirect = "redirect"
+	// ChangeoverRecover: its robot is moving with a bin, or waits at Core's own
+	// wait with one: cancelled, and the recovery takes its bins home.
+	ChangeoverRecover = "recover"
+	// ChangeoverFaulted: its robot faulted: cancelled, and the recovery is
+	// tried; it is the team lead's from there, not the process's.
+	ChangeoverFaulted = "faulted"
+)
+
+// SendsHome reports whether the order's robot is sent home with a bin: every
+// verdict but a plain cancel. A changeover START asks the operator to confirm
+// only when one is.
+func (o ChangeoverOrder) SendsHome() bool { return o.Verdict != ChangeoverCancel }

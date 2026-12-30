@@ -114,17 +114,18 @@ func (db *DB) UpsertDemandOrigin(o DemandOrigin) error {
 	return nil
 }
 
-// SupersedeOpenEpisode closes any other episode still holding this place open:
-// the outbox drainer does not stop at a failed message, so episode B's open can
-// arrive at a key A's unpublished close still holds. Edge cannot mint B while A
-// is open (episode_key is demand_origins_open's primary key), so B proves A
-// ended. It does not bump the revision, so A's real close still wins when it
-// lands. A forecast at the key is promoted, not superseded: the same statement
-// re-keys it to the Edge's origin_id at revision 0, and the Edge's first message
-// (revision 1) then lands on it with signal_count kept; the re-key is skipped
-// when that origin_id already names a row. Returns the superseded count only.
+// SupersedeOpenEpisode closes any episode opened before this one still holding
+// this place open: the outbox steps past a message the broker keeps refusing
+// (outbox.Drainer), so B's open can arrive before A's close. The Edge cannot mint
+// B while A is open (episode_key is demand_origins_open's primary key), so B
+// proves A ended, and nothing about an episode opened after it (A's open read
+// again must not close B). The revision stays, so A's real close still wins. A
+// forecast at the key is promoted, not superseded: re-keyed to the Edge's
+// origin_id at revision 0, so the Edge's first message (revision 1) lands on it
+// with signal_count kept; not when that origin_id already names a row. Returns
+// the superseded count only.
 // PIN: TestSupersedeOpenEpisode_YieldsToTheRealClose
-// PIN: TestEdgeOpen_PromotesTheForecastNotSupersedes
+// PIN: TestEdgeOpen_PromotesTheForecastNotSupersedes, TestEdgeOpen_ALateOpenClosesNothingNewer
 func (db *DB) SupersedeOpenEpisode(episodeKey, newOriginID string, at time.Time) (int64, error) {
 	var n int64
 	err := db.QueryRow(`
@@ -140,6 +141,7 @@ func (db *DB) SupersedeOpenEpisode(episodeKey, newOriginID string, at time.Time)
 		       SET closed_at = $1, close_reason = $2
 		     WHERE episode_key = $3
 		       AND origin_id <> $4
+		       AND opened_at < $1
 		       AND `+helpers.DemandOpenSQL("")+`
 		    RETURNING 1
 		)

@@ -41,18 +41,22 @@
                     <th>Completed</th>
                     <th>Called By</th>
                     <th>Completed By</th>
+                    <th>Notes</th>
                 </tr>
             </thead>
             <tbody>
                 {{range .ChangeoverHistory}}
                 <tr>
-                    <td>{{.FromStyleName}}</td>
-                    <td>{{.ToStyleName}}</td>
+                    {{/* A style's name stays on one line (PIN: TestChangeoverConfirmShots, by hand). */}}
+                    <td style="white-space:nowrap">{{.FromStyleName}}</td>
+                    <td style="white-space:nowrap">{{.ToStyleName}}</td>
                     <td><span class="status-badge">{{.State}}</span></td>
                     <td>{{formatTime .StartedAt}}</td>
                     <td>{{formatTimePtr .CompletedAt}}</td>
                     <td>{{if .CalledBy}}{{.CalledBy}}{{else}}--{{end}}</td>
                     <td title="{{.TriggeredBy}}">{{triggeredByLabel .TriggeredBy}}</td>
+                    {{/* A cutover past its gate writes what it went past here ("forced past: ...", finalizeChangeoverRow). */}}
+                    <td>{{if .Notes}}{{.Notes}}{{else}}--{{end}}</td>
                 </tr>
                 {{end}}
             </tbody>

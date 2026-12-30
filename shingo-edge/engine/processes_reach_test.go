@@ -53,8 +53,10 @@ func TestFlipAutoReorder_WorksWhileAChangeoverIsOpen(t *testing.T) {
 		l.processID, l.styleID, time.Now().UTC().Format("2006-01-02 15:04:05"))
 	testutil.MustNoErr(t, err, "open a changeover")
 	testutil.MustNoErr(t, l.eng.FlipAutoReorder(l.processID, false, "Pat", domain.FlipFromProcesses), "switch off mid-changeover")
-	if got := l.hold(t); got != domain.ReorderHoldPersonOff {
-		t.Errorf("the position holds %q, want a person's off", got)
+	p, err := l.db.GetProcess(l.processID)
+	testutil.MustNoErr(t, err, "read the process")
+	if f := p.AutoReorderOff(); f == nil || f.By != "Pat" {
+		t.Errorf("the line's switch reads %+v, want off by Pat", f)
 	}
 	testutil.MustNoErr(t, l.eng.FlipAutoReorder(l.processID, true, "Pat", domain.FlipFromProcesses), "switch on mid-changeover")
 }

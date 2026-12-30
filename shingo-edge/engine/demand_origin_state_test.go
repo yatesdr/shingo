@@ -124,7 +124,7 @@ func TestOriginState_ChangeoverUsesTheSamePath(t *testing.T) {
 	testutil.MustNoErr(t, err, "create style")
 	to, err := db.CreateStyle("TO", "", procID)
 	testutil.MustNoErr(t, err, "create style")
-	coID, err := eng.changeoverService.Create(procID, &from, to, "op", "", nil, nil, nil, nil)
+	coID, err := eng.changeoverService.Create(procID, &from, to, "op", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 	co, err := db.GetActiveProcessChangeover(procID)
 	if err != nil || co == nil {

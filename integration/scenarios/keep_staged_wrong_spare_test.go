@@ -1,262 +1,254 @@
-// A wrong spare that lands on a keep-staged spot after the last decision, end
-// to end: the state it leaves, and the operator's way out of it.
-//
-// The call found the spot bare, so its swap fetches from the market and stages
-// its carrier on the spot. A wrong part then lands there by hand. Nothing on the
-// Edge moves it: the keeper orders nothing onto an occupied spot, and Core holds
-// the swap at its staging stop, as it holds any order whose staging node is
-// occupied. The exit is a person moving the wrong bin off the spot at Core; the
-// held swap then goes, fetching its carrier from the market.
+// A bin that is not the spare on a keep-staged spot, with the line's own swap
+// queued at Core for that spot, end to end. The call found the spot bare and
+// the market dry, so its swap fetches from the market and stages its carrier
+// on the spot; a bin of the other style then lands there, and Core holds the
+// swap queued at its staging stop (dropoff occupied). Running, the keeper takes
+// the bin home past the queued swap, Core sends the swap once the bin is
+// lifted, and the spare is ordered after it. Stopped by a person, nothing
+// moves, and the tile names the bin until the person restarts keep-staged.
 //
 //go:build docker
 
 package scenarios
 
 import (
-	"strings"
+	"context"
+	"slices"
 	"testing"
-	"time"
 
-	"shingo/integration/harness"
 	"shingo/protocol"
 
+	"shingocore/dispatch"
 	corebins "shingocore/store/bins"
-	corenodes "shingocore/store/nodes"
-	coreorders "shingocore/store/orders"
-	corepayloads "shingocore/store/payloads"
-	coreharness "shingocore/testharness"
 
 	"shingoedge/domain"
 	"shingoedge/store/processes"
-	edgeharness "shingoedge/testharness"
+	"shingoedge/store/stations"
 )
 
-func TestScenario_KeepStagedWrongSpare_APersonsMoveIsTheExit(t *testing.T) {
+// ksrWrongLabel is the label of the bin of B that lands on the spot.
+const ksrWrongLabel = "KSR-WRONG"
+
+// TestScenario_KeepStagedWrongSpare_TakenHomePastTheLinesQueuedSwap: keep-staged
+// running. The call found the spot bare and A's market dry, so its swap fetches
+// from the market and stages its carrier on the spot; then a bin of B lands on
+// the spot, then stock of A, and Core holds the swap queued at its staging stop
+// (dropoff-occupied). The keeper's next pass takes the bin home past the queued
+// swap; once it is lifted Core sends the swap, which runs to the end with
+// nothing ordered for the spot, and the spare is ordered after it.
+func TestScenario_KeepStagedWrongSpare_TakenHomePastTheLinesQueuedSwap(t *testing.T) {
 	t.Parallel()
-	core := startKeepStagedCore(t)
-	coreDB, sim := core.eng.DB(), core.sim
-	const (
-		line, spot, market, dest, aside = "KSW-LINE", "KSW-SPOT", "KSW-MKT", "KSW-DEST", "KSW-ASIDE"
-		partA, partC                    = "KSW-PA", "KSW-PC"
-	)
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, bareSpot: true,
+		dryA: true})
+	before := c.lastID()
+	c.operatorRequest()
+	c.tick()
+	legs := c.wrongBinUnderTheQueuedSwap(before)
+	c.sweep()
+	c.wrongBinGoesHomeThenTheSwap(legs)
+}
 
-	// ── Core: the cell, its spot, a market of one-bin slots, no stock of A yet ──
-	stor, err := coreDB.GetNodeTypeByCode("STOR")
-	if err != nil {
-		stor = &corenodes.NodeType{Code: "STOR", Name: "Storage Slot"}
-		mustNil(t, coreDB.CreateNodeType(stor), "STOR type")
-	}
-	ngrp, err := coreDB.GetNodeTypeByCode("NGRP")
-	mustNil(t, err, "NGRP type")
-	node := func(n *corenodes.Node) *corenodes.Node {
-		n.Enabled = true
-		mustNil(t, coreDB.CreateNode(n), "node "+n.Name)
-		return n
-	}
-	lineNode, spotNode := node(&corenodes.Node{Name: line}), node(&corenodes.Node{Name: spot})
-	node(&corenodes.Node{Name: dest})
-	node(&corenodes.Node{Name: aside})
-	mkt := node(&corenodes.Node{Name: market, IsSynthetic: true, NodeTypeID: &ngrp.ID})
-	var slots []*corenodes.Node
-	for i := 1; i <= 6; i++ {
-		slots = append(slots, node(&corenodes.Node{
-			Name: market + "-" + string(rune('0'+i)), ParentID: &mkt.ID, NodeTypeID: &stor.ID,
-		}))
-	}
-	tote := &corebins.BinType{Code: "KSW-TOTE"}
-	mustNil(t, coreDB.CreateBinType(tote), "bin type")
-	for _, code := range []string{partA, partC} {
-		pl := &corepayloads.Payload{Code: code, UOPCapacity: 40}
-		mustNil(t, coreDB.CreatePayload(pl), "payload "+code)
-		mustNil(t, coreDB.SetPayloadBinTypes(pl.ID, []int64{tote.ID}), "carrier rule "+code)
-	}
-	full := func(label, payload string, at *corenodes.Node) *corebins.Bin {
-		b := &corebins.Bin{BinTypeID: tote.ID, Label: label, NodeID: &at.ID, Status: "available"}
-		mustNil(t, coreDB.CreateBin(b), "bin "+label)
-		mustNil(t, coreDB.SetBinManifest(b.ID, `{"items":[]}`, payload, 40), "manifest "+label)
-		mustNil(t, coreDB.ConfirmBinManifest(b.ID, ""), "confirm "+label)
-		return b
-	}
-	full("KSW-LINE-BIN", partA, lineNode)
+// TestScenario_KeepStagedWrongSpare_APersonsStopHoldsItUntilTheRestart:
+// keep-staged stopped by a person at the spot (Pat cancelled its refill of the
+// bare spot). The line's own auto-reorder asks for its swap, which a person's
+// stop does not stop, and it ends queued behind a bin of B as in the running
+// case. Over the keeper's passes nothing moves: the bin stands, the swap stays
+// queued, and the line's tile names the bin and the spot and says to move it or
+// restart keep-staged. Pat's restart from the tile then runs it as running.
+func TestScenario_KeepStagedWrongSpare_APersonsStopHoldsItUntilTheRestart(t *testing.T) {
+	t.Parallel()
+	c := newKsrCell(t, ksrOpts{role: protocol.ClaimRoleConsume, mode: protocol.SwapModeTwoRobot, bareSpot: true,
+		dryA: true, nodeList: true})
+	screen, err := c.edge.DB.CreateOperatorStation(stations.Input{ProcessID: c.processID, Code: "KSR-SCREEN",
+		Name: "KSR-SCREEN", Enabled: true})
+	mustNil(t, err, "the line's screen")
+	_, err = c.edge.Engine.StationService().SetNodes(screen, []string{ksrLine})
+	mustNil(t, err, "the line on its screen")
 
-	// ── Edge: one keep-staged two-robot consume claim ──
-	edge := edgeharness.NewEdge(t, "edge.test")
-	processID, err := edge.DB.CreateProcess("KSW-PROC", "", "", "", false)
-	mustNil(t, err, "process")
-	nodeID, err := edge.DB.CreateProcessNode(processes.NodeInput{
-		ProcessID: processID, CoreNodeName: line, Code: "KSW1", Name: line, Sequence: 1, Enabled: true,
-	})
-	mustNil(t, err, "process node")
-	_, err = edge.DB.EnsureProcessNodeRuntime(nodeID)
-	mustNil(t, err, "runtime")
-	styleID, err := edge.DB.CreateStyle("KSW-A", "", processID)
-	mustNil(t, err, "style")
-	mustNil(t, edge.DB.SetActiveStyle(processID, &styleID), "active style")
-	claimID, err := edge.DB.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
-		StyleID: styleID, CoreNodeName: line, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
-		PayloadCode: partA, UOPCapacity: 40, InboundSource: market, InboundStaging: spot, OutboundDestination: dest,
-		KeepStagedNode: domain.Ptr(spot),
-	})
-	mustNil(t, err, "claim")
-	mustNil(t, edge.DB.SetProcessNodeRuntime(nodeID, &claimID, 30), "runtime claim")
-
-	// Core's tables as main builds them, less what this cell leaves out: every
-	// subject but the asks, the watch list and the heartbeat (its Edge also
-	// sends a demand origin, never routed here), and every hook but the bins
-	// feed's (FeedHooks): the Edge's bins come on Core's own feed.
-	coreSide := coreharness.NewCore(t, core.eng,
-		coreharness.RoutesOnly(protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel,
-			protocol.TypeOrderReceipt, protocol.TypeOrderRelease, protocol.SubjectEdgeAsk,
-			protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat),
-		coreharness.HooksOnly(coreharness.FeedHooks...))
-	bus := harness.NewBus(t,
-		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
-		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
-	)
-	harness.StartBinsFeed(t, bus, coreSide.Data, edge)
-	settle := func() {
-		for i := 0; i < 40; i++ {
-			if bus.PumpAll() == 0 {
-				time.Sleep(50 * time.Millisecond)
-				if bus.PumpAll() == 0 {
-					return
-				}
-			}
-		}
-	}
-	coreOf := func(o domain.Order) *coreorders.Order {
-		t.Helper()
-		c, err := coreDB.GetOrderByUUID(o.UUID)
-		mustNil(t, err, "core order for "+o.UUID)
-		return c
-	}
-	edgeRow := func(o domain.Order) *domain.Order {
-		t.Helper()
-		e, err := edge.DB.GetOrder(o.ID)
-		mustNil(t, err, "edge order")
-		return e
-	}
-	rows := func() (legs, refills, returns []domain.Order) {
-		all, err := edge.DB.ListOrdersByProcess(processID)
-		mustNil(t, err, "edge rows")
-		for _, o := range all {
-			if protocol.IsTerminal(o.Status) {
-				continue
-			}
-			switch {
-			case o.OrderType == protocol.OrderTypeComplex:
-				legs = append(legs, o)
-			case o.DeliveryNode == spot:
-				refills = append(refills, o)
-			case o.SourceNode == spot:
-				returns = append(returns, o)
-			}
-		}
-		return
-	}
-	// eventually polls Core's state, pumping the bus, up to a few seconds.
-	eventually := func(what string, ok func() bool) {
-		t.Helper()
-		for i := 0; i < 60; i++ {
-			settle()
-			if ok() {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		t.Fatalf("timed out waiting for: %s", what)
-	}
-	settle()
-
-	// ── the call, against a dry market: the swap fetches from the market, no refill ──
-	_, err = edge.Engine.RequestNodeMaterial(nodeID, 1)
-	mustNil(t, err, "call")
-	settle()
-	legs, refills, _ := rows()
-	if len(legs) != 2 || len(refills) != 0 {
-		t.Fatalf("call made legs=%d refills=%d, want 2 and 0 (a request orders nothing for the spot)", len(legs), len(refills))
-	}
-
-	// ── after that decision, a wrong part lands on the spot, then stock of A ──
-	wrongBin := full("KSW-WRONG", partC, spotNode)
-	full("KSW-A1", partA, slots[0])
-	full("KSW-A2", partA, slots[1])
-	core.eng.RunFulfillmentScan()
-	settle()
-
-	// THE STATE. What the station and Core's order page say about it.
-	for _, o := range legs {
-		c, e := coreOf(o), edgeRow(o)
-		t.Logf("WEDGE %s %s->%s %s | Core: status=%s cause=%q reason=%q | Edge: status=%s reason=%q code=%q",
-			o.OrderType, o.SourceNode, o.DeliveryNode, o.PayloadCode,
-			c.Status, c.QueueCause, c.QueueReason, e.Status, e.QueueReason, e.QueueCode)
-	}
-	for _, o := range legs {
-		if c := coreOf(o); c.VendorOrderID != "" {
-			t.Fatalf("Core sent %s %d to the fleet with a wrong bin on its staging spot", o.OrderType, o.ID)
-		}
-	}
-	// Nothing on the Edge moves the wrong bin or orders onto the spot it holds.
-	mustNil(t, edge.Engine.ResumeKeepStaged(nodeID), "run the keeper")
-	settle()
-	if _, refills, returns := rows(); len(refills) != 0 || len(returns) != 0 {
-		t.Fatalf("the keeper ordered refills=%d returns=%d with the wrong bin standing, want none", len(refills), len(returns))
-	}
-
-	// THE EXIT: a person moves the wrong bin off the spot at Core. The
-	// manual-order door builds this request and hands it to this intake.
-	moveReq := &protocol.OrderRequest{
-		OrderUUID: "ksw-person-move", OrderType: protocol.OrderTypeMove, SourceNode: spot, DeliveryNode: aside,
-		Quantity: 1, OriginClass: protocol.OriginClassNoDemand,
-	}
-	env, err := protocol.NewEnvelope(protocol.TypeOrderRequest,
-		protocol.Address{Role: protocol.RoleCore, Station: "core-operator"}, protocol.Address{Role: protocol.RoleCore}, moveReq)
-	mustNil(t, err, "envelope")
-	core.eng.Dispatcher().HandleOrderRequest(env, moveReq)
-	var move *coreorders.Order
-	eventually("the person's move to go to the fleet", func() bool {
-		m, err := coreDB.GetOrderByUUID("ksw-person-move")
-		if err != nil || m.VendorOrderID == "" {
-			return false
-		}
-		move = m
-		return true
-	})
-	if coreCart(move) == nil || *coreCart(move) != wrongBin.ID {
-		t.Fatalf("the person's move holds bin %v, want the wrong spare %d", coreCart(move), wrongBin.ID)
-	}
-	sim.DriveSimpleLifecycle(move.VendorOrderID)
-
-	// The held swap goes once the spot has cleared, its carrier from the market.
-	var supply *coreorders.Order
-	eventually("the held swap to go once the spot clears", func() bool {
-		core.eng.RunFulfillmentScan()
-		for _, l := range legs {
-			if c := coreOf(l); c.VendorOrderID != "" && strings.HasPrefix(c.SourceNode, market+"-") {
-				supply = c
+	// ── keep-staged stopped by a person: its refill of the bare spot, cancelled ──
+	c.sweep()
+	var refill domain.Order
+	c.eventually("the keeper's refill of the bare spot", func() bool {
+		for _, o := range c.live() {
+			if ksrIsRetrieve(o.OrderType) && o.DeliveryNode == ksrSpot {
+				refill = o
 				return true
 			}
 		}
 		return false
 	})
-	t.Logf("EXIT: move %d cleared %s, swap leg %d went from %s", move.ID, spot, supply.ID, supply.SourceNode)
+	mustNil(t, c.edge.Engine.OrderManager().CancelOrderByPerson(refill.ID, "Pat"), "Pat cancels the refill")
+	c.settle()
+	if st, _, err := processes.KeepStagedState(c.edge.DB.DB, c.nodeID); err != nil || st.Held != domain.HoldPerson {
+		t.Fatalf("keep-staged holds %+v (%v) after Pat's cancel, want a person's stop", st, err)
+	}
 
-	// THE END: the held swap's dispatch reaches the station. Core dispatches
-	// the legs on whichever scan passes first once the spot clears (the one the
-	// move's set-down starts on Core's own goroutine, triggerFulfillment, or the
-	// one the wait runs after its pump), so before this pump the Edge's last
-	// word on the legs is that race's.
-	settle()
-	reached := true
-	for _, o := range legs {
-		if c, e := coreOf(o), edgeRow(o); c.VendorOrderID == "" || c.Status != protocol.StatusDispatched ||
-			e.Status != protocol.StatusDispatched {
-			reached = false
-			t.Errorf("END: leg %d (%s %s->%s) reads %s at Core (vendor %q) and %s at Edge, want dispatched at both",
-				o.ID, o.OrderType, o.SourceNode, o.DeliveryNode, c.Status, c.VendorOrderID, e.Status)
+	// ── the line's auto-reorder asks: a person's REQUEST would restart keep-staged ──
+	before := c.lastID()
+	c.levelKeeper()
+	c.tick()
+	legs := c.wrongBinUnderTheQueuedSwap(before)
+
+	// ── THE HELD INTERVAL: the keeper's passes move nothing ──
+	want := "Bin " + ksrWrongLabel + " blocks " + ksrSpot + ". Move it, or restart."
+	c.sweep()
+	c.eventually("the line's tile to name the bin on the spot", func() bool {
+		return c.edge.Engine.KeepStagedNote(ksrLine).Note == want
+	})
+	for i := 0; i < 3; i++ {
+		c.sweep()
+		c.tick()
+	}
+	c.sweep() // returns once the pass before it has ended
+	for _, o := range c.rows() {
+		if o.OrderType == protocol.OrderTypeMove && o.SourceNode == ksrSpot {
+			c.dump("a take-home under the stop")
+			t.Fatalf("order %d takes a bin off %s while Pat's stop holds keep-staged", o.ID, ksrSpot)
 		}
 	}
-	if reached {
-		t.Logf("END: the held swap's dispatch reached the station: %d legs dispatched at Core and at Edge", len(legs))
+	if b := c.wrongBin(); c.nodeName(b.NodeID) != ksrSpot {
+		t.Fatalf("the wrong bin is at %q under the stop, want it still on %s", c.nodeName(b.NodeID), ksrSpot)
+	}
+	for _, l := range legs {
+		if co, e := c.coreOf(l), c.edgeRow(l.ID); co.VendorOrderID != "" || co.Status != protocol.StatusQueued ||
+			e.Status != protocol.StatusQueued {
+			t.Fatalf("leg %d reads %s at Core (vendor %q) and %s at Edge under the stop, want queued at both",
+				l.ID, co.Status, co.VendorOrderID, e.Status)
+		}
+	}
+	view, err := c.edge.Engine.StationService().BuildView(context.Background(), screen)
+	mustNil(t, err, "the line's screen")
+	tile := slices.IndexFunc(view.Nodes, func(nv domain.StationNodeView) bool { return nv.Node.CoreNodeName == ksrLine })
+	if tile < 0 {
+		t.Fatalf("the screen draws no tile for %s", ksrLine)
+	}
+	if nv := view.Nodes[tile]; nv.KeepStagedNote != want || !nv.KeepStagedRestart {
+		t.Fatalf("the tile's keep-staged note %q (restart offered %v), want %q with the restart offered",
+			nv.KeepStagedNote, nv.KeepStagedRestart, want)
+	}
+
+	// ── Pat's restart from the tile: as running ──
+	mustNil(t, c.edge.Engine.RestartKeeper(c.nodeID, domain.KeeperKeepStaged), "Pat restarts keep-staged")
+	c.wrongBinGoesHomeThenTheSwap(legs)
+}
+
+// wrongBinUnderTheQueuedSwap is the case both pins run: the line's swap the
+// Edge made since before, against a bare spot and a dry market, fetching from
+// the market and staging on the spot; then a full of B lands on the spot and
+// two fulls of A in A's market, written into Core's store and pushed to the
+// Edge's copy. Core's scan then holds the supply at its staging stop
+// (dropoff-occupied), and neither leg goes. It returns the legs.
+func (c *ksrCell) wrongBinUnderTheQueuedSwap(before int64) []domain.Order {
+	c.t.Helper()
+	var legs []domain.Order
+	for _, o := range c.newRows(before) {
+		switch {
+		case o.OrderType == protocol.OrderTypeComplex:
+			legs = append(legs, o)
+		case o.DeliveryNode == ksrSpot && !protocol.IsTerminal(o.Status):
+			c.t.Fatalf("the call ordered %d for the spot, want only the line's swap", o.ID)
+		}
+	}
+	if len(legs) != 2 {
+		c.dump("the call")
+		c.t.Fatalf("the call made %d swap legs, want 2", len(legs))
+	}
+	db := c.core.eng.DB()
+	full := func(label, part string, bt *corebins.BinType, at string) {
+		n, err := db.GetNodeByDotName(at)
+		mustNil(c.t, err, "node "+at)
+		b := &corebins.Bin{BinTypeID: bt.ID, Label: label, NodeID: &n.ID, Status: "available"}
+		mustNil(c.t, db.CreateBin(b), "bin "+label)
+		mustNil(c.t, db.SetBinManifest(b.ID, `{"items":[]}`, part, 40), "manifest "+label)
+		mustNil(c.t, db.ConfirmBinManifest(b.ID, ""), "confirm "+label)
+	}
+	full(ksrWrongLabel, ksrPartB, c.typeB, ksrSpot)
+	full("KSR-A1", ksrPartA, c.typeA, ksrMktA+"-1")
+	full("KSR-A2", ksrPartA, c.typeA, ksrMktA+"-2")
+	c.bus.PushBins()
+	c.tick()
+	held := false
+	for _, l := range legs {
+		co := c.coreOf(l)
+		if co.VendorOrderID != "" || co.Status != protocol.StatusQueued {
+			c.dump("the swap behind the wrong bin")
+			c.t.Fatalf("leg %d reads %s at Core (vendor %q) with a bin of B on its staging spot, want queued",
+				l.ID, co.Status, co.VendorOrderID)
+		}
+		held = held || co.QueueCause == string(dispatch.CauseDropoffOccupied)
+	}
+	if !held {
+		c.dump("the swap behind the wrong bin")
+		c.t.Fatalf("no leg is held at its staging stop (%s)", dispatch.CauseDropoffOccupied)
+	}
+	return legs
+}
+
+// wrongBin is the bin of B that landed on the spot, wherever it stands now.
+func (c *ksrCell) wrongBin() *corebins.Bin {
+	c.t.Helper()
+	bins, err := c.core.eng.DB().ListBins()
+	mustNil(c.t, err, "bins")
+	for _, b := range bins {
+		if b.Label == ksrWrongLabel {
+			return b
+		}
+	}
+	c.t.Fatalf("no bin %s", ksrWrongLabel)
+	return nil
+}
+
+// wrongBinGoesHomeThenTheSwap is the running end of both pins, from the
+// keeper's pass that takes the bin home: the take-home made while the swap is
+// queued, carried to B's market; the swap sent once the bin is lifted and run
+// to the end with nothing ordered for the spot meanwhile; then one refill,
+// which lands the spare.
+func (c *ksrCell) wrongBinGoesHomeThenTheSwap(legs []domain.Order) {
+	c.t.Helper()
+	var home domain.Order
+	c.eventually("the keeper's take-home of the wrong bin", func() bool {
+		for _, o := range c.live() {
+			if o.OrderType == protocol.OrderTypeMove && o.SourceNode == ksrSpot {
+				home = o
+				return true
+			}
+		}
+		return false
+	})
+	wrong := c.wrongBin()
+	if co := c.coreOf(home); coreCart(co) == nil || *coreCart(co) != wrong.ID {
+		c.dump("the take-home")
+		c.t.Fatalf("the take-home holds bin %v at Core, want the wrong bin %d", coreCart(co), wrong.ID)
+	}
+	c.driveUntil("the wrong bin taken home to B's market", func() bool {
+		c.fleetStep()
+		b := c.wrongBin()
+		return c.inB(b.NodeID)
+	})
+	refills := func() []domain.Order {
+		var out []domain.Order
+		for _, o := range c.rows() {
+			if ksrIsRetrieve(o.OrderType) && o.DeliveryNode == ksrSpot && o.Status != protocol.StatusCancelled {
+				out = append(out, o)
+			}
+		}
+		return out
+	}
+	none := func(stage string) {
+		c.t.Helper()
+		if r := refills(); len(r) != 0 {
+			c.dump("a refill under the swap")
+			c.t.Fatalf("%s: the keeper ordered %d refill(s) while the line's swap is live, want none", stage, len(r))
+		}
+	}
+	none("the bin lifted")
+	c.finishSwap("the swap that waited for the spot", legs, none)
+	c.driveUntil("the spare refilled after the swap", func() bool {
+		c.fleetStep()
+		return c.spareOnSpot() != nil
+	})
+	if r := refills(); len(r) != 1 {
+		c.dump("the refill after the swap")
+		c.t.Fatalf("the keeper ordered %d refill(s) after the swap, want 1", len(r))
 	}
 }

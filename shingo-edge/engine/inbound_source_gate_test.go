@@ -66,8 +66,10 @@ func TestTryCreateL1_NoInboundSkips(t *testing.T) {
 	seedCoreLoader(t, eng, blankInboundLoaderInfo("DL-NODE", "produce", "PART-DL"))
 
 	loader := resolveLoader(t, eng, "PART-DL") // produce-role resolve
-	if created, err := eng.stageOperatorEmpty(loader, "PART-DL", 1, "", orders.Origin{}); err != nil || created != 0 {
-		t.Errorf("blank-inbound loader: created=%d err=%v, want 0, nil", created, err)
+	eng.setAskKinds([]string{protocol.AskLoaderRetrieve})
+	eng.maybeStageLoaderEmpty(loader)
+	if n := eng.PendingAsks(); n != 0 {
+		t.Errorf("blank-inbound loader: %d asks sent, want none", n)
 	}
 	ords, _ := db.ListActiveOrdersByProcessNode(nodeID)
 	for _, o := range ords {
@@ -99,7 +101,7 @@ func TestRequestFullBin_PullsFromTheUnloadersInboundSource(t *testing.T) {
 	})
 	holdSweep(t, eng, nil)
 
-	order, err := eng.RequestFullBin(nodeID, "PART-A")
+	order, err := eng.RequestFullBin(nodeID, "PART-A", nil)
 	if err != nil || order == nil {
 		t.Fatalf("RequestFullBin = %+v, %v; want one full ordered", order, err)
 	}

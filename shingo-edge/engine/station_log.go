@@ -3,6 +3,7 @@ package engine
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"time"
 
 	"shingo/protocol"
@@ -41,24 +42,24 @@ func (e *Engine) writeStartRow() {
 func countStopKey(plcName, tagName string) string { return plcName + "\x00" + tagName }
 
 // noteCountStop keeps the seats' told stamps as the counter tag (plcName,
-// tagName) stops counting (a read that failed, the point's hold), unless its
-// stop is open: its catch-up's draws carry them (catchUpTolds). Not inside a
-// count.
-func (e *Engine) noteCountStop(plcName, tagName string) {
+// tagName) stops counting (a read or its count that failed, the point's hold),
+// unless its stop is open: its catch-up's draws carry them (catchUpTolds). Not
+// inside a count.
+func (e *Engine) noteCountStop(plcName, tagName string) error {
 	key := countStopKey(plcName, tagName)
 	if _, open := e.stopTold.Load(key); open {
-		return
+		return nil
 	}
 	tolds, err := processes.ToldStamps(e.db.DB)
 	if err != nil {
-		e.logFn("station log: the seats' told stamps as %s/%s stopped: %v", plcName, tagName, err)
-		return
+		return fmt.Errorf("station log: the seats' told stamps as %s/%s stopped: %w", plcName, tagName, err)
 	}
 	e.stopTold.LoadOrStore(key, tolds)
+	return nil
 }
 
 // endCountStop drops the told stamps kept for the counter tag (plcName,
-// tagName): its stop ended at a counted read (countRead, countLineRead) or a
+// tagName): its stop ended at a counted read (countRead) or a
 // seed (plcEmitter.EmitCounterSeeded), so a later stop keeps its own.
 // PIN: TestCountedPoll_ASeedEndsTheStopsToldStamps
 // PIN: TestCountedPoll_EveryCountedReadDropsItsStopsToldStamps

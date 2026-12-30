@@ -216,6 +216,7 @@ func TestUpsertStyleNodeClaim_ExplicitOptionalFieldsStillWrite(t *testing.T) {
 		OutboundDestination: "RT2-DEST",
 		Sequence:            domain.Ptr(3),
 		AutoReorder:         domain.Ptr(true),
+		InboundSource:       "SRC-GROUP",
 	}
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, base)
 	testutil.MustNoErr(t, err, "seed claim")
@@ -268,6 +269,7 @@ func TestUpsertStyleNodeClaim_EvacFieldsAreEditable(t *testing.T) {
 		OutboundDestination: "EV-MARKET",
 		PairedCoreNode:      "EV-PRESS-B",
 		ChangeoverEvacNodes: domain.Ptr([]string{"EV-PRESS"}),
+		InboundSource:       "SRC-GROUP",
 	}
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, base)
 	testutil.MustNoErr(t, err, "seed claim")
@@ -317,6 +319,7 @@ func TestUpsertStyleNodeClaim_ThePairedPickIsStoredAndRead(t *testing.T) {
 		SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "PART-PP", OutboundDestination: "PP-MARKET",
 		PairedCoreNode: "PP-PRESS-B", ChangeoverEvacNodes: domain.Ptr([]string{"PP-PRESS", "PP-PRESS-B"}),
 		ChangeoverPairedStaging: domain.Ptr("PP-STAGE"),
+		InboundSource:           "SRC-GROUP",
 	}
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, base)
 	testutil.MustNoErr(t, err, "seed claim")
@@ -374,6 +377,7 @@ func TestUpsertStyleNodeClaim_InsertDefaultsForAbsentOptionals(t *testing.T) {
 			InboundStaging:      "RT3-IN",
 			OutboundStaging:     "RT3-OUT",
 			OutboundDestination: "RT3-DEST",
+			InboundSource:       "SRC-GROUP",
 		})
 		testutil.MustNoErr(t, err, "create claim "+node)
 		return id

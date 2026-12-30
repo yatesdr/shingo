@@ -43,6 +43,13 @@ func PreDispatchSQL(alias string) string {
 	return fmt.Sprintf("(%sstatus IN (%s) AND %s%s = '')", q, protocol.PreDispatchStatusSQLList(), q, AskedCol)
 }
 
+// BeforeFleetYesSQL is true until the fleet's yes: pending or queued, with an ask
+// open or none. It is for reading what only the yes writes (SourceNodeSQL), never
+// for whether an order is spoken for.
+func BeforeFleetYesSQL(alias string) string {
+	return fmt.Sprintf("%sstatus IN (%s)", aliasDot(alias), protocol.PreDispatchStatusSQLList())
+}
+
 // PastPreDispatchSQL is PreDispatchSQL's complement: the order is spoken for.
 // Core is asking for it, or the fleet has it, or it has ended; a reader that
 // wants only live orders adds its own terminal clause.

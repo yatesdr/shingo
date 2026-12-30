@@ -6,6 +6,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
+	ordermgr "shingoedge/orders"
 	"shingoedge/store/processes"
 )
 
@@ -53,6 +54,7 @@ func TestFindActiveClaim_AddNodeChangeoverFallback(t *testing.T) {
 		OutboundDestination: "STG-DEST",
 		PayloadCode:         "PART-ADD",
 		UOPCapacity:         3600,
+		InboundSource:       "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "upsert to-style claim")
 
@@ -91,14 +93,16 @@ func TestFindActiveClaim_PrefersActiveOverTarget(t *testing.T) {
 		Sequence:     1,
 		Enabled:      true,
 	})
-	fromClaimID, _ := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+	fromClaimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: fromStyleID, CoreNodeName: "PREF-NODE", Role: protocol.ClaimRoleConsume,
-		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-OLD", UOPCapacity: 100, InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
+		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-OLD", UOPCapacity: 100, InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", InboundSource: "STG-SRC", OutboundDestination: "STG-DEST",
 	})
-	toClaimID, _ := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
+	testutil.MustNoErr(t, err, "from-style claim")
+	toClaimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "PREF-NODE", Role: protocol.ClaimRoleConsume,
-		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-NEW", UOPCapacity: 200, InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", OutboundDestination: "STG-DEST",
+		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-NEW", UOPCapacity: 200, InboundStaging: "STG-IN", OutboundStaging: "STG-OUT", InboundSource: "STG-SRC", OutboundDestination: "STG-DEST",
 	})
+	testutil.MustNoErr(t, err, "to-style claim")
 
 	node, _ := db.GetProcessNode(nodeID)
 	got := requestedClaimAtNode(db, node)
@@ -109,4 +113,45 @@ func TestFindActiveClaim_PrefersActiveOverTarget(t *testing.T) {
 		t.Errorf("requestedClaimAtNode returned claim %d (want from-style %d, to-style is %d) — fallback must NOT preempt active-style claim",
 			got.ID, fromClaimID, toClaimID)
 	}
+}
+
+// drawn is the bin a tile of the node draws, as its page sends it with a press:
+// the one standing there, else, at a line, its seat's.
+func drawn(e *Engine, nodeID int64) ordermgr.SeenBin {
+	node, err := e.db.GetProcessNode(nodeID)
+	if err != nil || node == nil {
+		return ordermgr.SeenBin{}
+	}
+	if row, ok := e.copies.BinsRow(node.CoreNodeName); ok && row.Occupied {
+		return ordermgr.SeenBin{ID: row.BinID, Epoch: row.Epoch}
+	}
+	if rt, err := e.db.GetProcessNodeRuntime(nodeID); err == nil && rt != nil && rt.ActiveBinID != nil {
+		return ordermgr.SeenBin{ID: *rt.ActiveBinID, Epoch: rt.ActiveBinEpoch}
+	}
+	return ordermgr.SeenBin{}
+}
+
+// heldBin is the bin the station's copy holds at a node, 0 for none.
+func heldBin(e *Engine, coreNode string) int64 {
+	row, _ := e.copies.BinsRow(coreNode)
+	return row.BinID
+}
+
+// drawnHeld is bin as the containment page draws it, as the page sends it with a
+// press: its load and its hold from its spot's row, else the held list's.
+func drawnHeld(e *Engine, bin int64) ordermgr.SeenBin {
+	seen := ordermgr.SeenBin{ID: bin}
+	if row, held, _ := e.copies.HeldBin(bin); held {
+		seen.Epoch, seen.HoldAt = row.Epoch, row.HoldAt
+	}
+	if snap := e.copies.Containment(); snap != nil {
+		for _, d := range snap.Destinations {
+			for _, b := range d.Bins {
+				if b.BinID == bin {
+					seen.Epoch, seen.HoldAt = b.Epoch, b.HoldAt
+				}
+			}
+		}
+	}
+	return seen
 }

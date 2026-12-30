@@ -2,29 +2,31 @@ package engine
 
 import (
 	"encoding/json"
+	"hash/fnv"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
 
-// THE REQUEST PATH, FOR A KEEP-STAGED CELL. A REQUEST asks only for the line.
-// Its swap takes the spare when Core says a right one stands on the spot (one
-// more name in the occupancy call the request already makes) and the market's
-// carrier when none does, as a line without a spot; it orders nothing for the
-// spot (the keeper refills it when it reads it bare). A wrong bin on a spot
-// the swap stages on does not refuse the request: the market swap is built,
-// and Core holds it until the spot clears. (At SPR ALN_011 a refill each
-// request created outlived the request's cancel and took the carrier the
-// cancel freed.) These drive RequestNodeMaterial / RequestProduceSwap end to
-// end against a Core stub and read what lands in the order table.
+// THE REQUEST PATH, FOR A KEEP-STAGED LINE. A REQUEST asks only for the line,
+// and always for the whole swap: its new bin from the market, the fetch naming
+// the spot. Core takes the spare standing there, waits for one on its way, or
+// fetches, as it sends the robots. The request orders nothing for the spot (the
+// keeper refills it). (At SPR ALN_011 a refill each request created outlived the
+// request's cancel and took the carrier the cancel freed.) These drive
+// RequestNodeMaterial / RequestProduceSwap end to end against a Core stub and
+// read what lands in the order table.
 
 const (
 	ksLine   = "KS-LINE"
@@ -34,6 +36,23 @@ const (
 	ksPart   = "PART-KS"
 	ksPair   = "KS-PAIR" // a press's back position
 )
+
+// namedSpotBins is rows with the bin on each of spots named, as Core names
+// every bin it holds (protocol.NodeBinsRow.BinID): an id read off what stands
+// there, so another bin reads as another id. A row's own id is kept; a test of
+// a bin Core does not name holds its row itself (holdActableBins).
+func namedSpotBins(rows map[string]protocol.NodeBinInfo, spots ...string) map[string]protocol.NodeBinInfo {
+	out := make(map[string]protocol.NodeBinInfo, len(rows))
+	for n, b := range rows {
+		if b.Occupied && b.BinID == 0 && slices.Contains(spots, n) {
+			h := fnv.New32a()
+			_, _ = h.Write([]byte(n + "|" + b.PayloadCode + "|" + b.BinTypeCode))
+			b.BinID = 1000 + int64(h.Sum32()%100000)
+		}
+		out[n] = b
+	}
+	return out
+}
 
 // ksNodeBinsStub answers node-bins from a table; a name not in it is answered
 // as an empty node Core has, which is what Core does for one it has.
@@ -111,9 +130,10 @@ func seedCell(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMode, kee
 	testutil.MustNoErr(t, db.SetProcessNodeRuntime(nodeID, &claimID, 30), "runtime claim")
 
 	bridgeCore(t, eng, ksNodeBinsStub(t, rows).URL)
+	coreKeepsSpots(eng)
 	// The same answer in the bins table, for the sites that read it, with an
 	// empty row for every place the claim names that rows leaves out.
-	holdCoreRows(t, eng, rows, ksLine, ksSpot, ksMarket, ksDest, "KS-OUT", ksPair)
+	holdCoreRows(t, eng, namedSpotBins(rows, ksSpot), ksLine, ksSpot, ksMarket, ksDest, "KS-OUT", ksPair)
 	node, err := db.GetProcessNode(nodeID)
 	testutil.MustNoErr(t, err, "re-read node")
 	claim := requestedClaimAtNode(db, node)
@@ -123,40 +143,8 @@ func seedCell(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMode, kee
 	return eng, db, nodeID, claim
 }
 
-// spotOrders is what the line's order table holds for the spot: refills bound
-// for it, and returns leaving it (a move from the spot to anywhere but the line;
-// the node-empty downgrade's move to the line is not a return).
-type spotOrders struct {
-	refills, returns int
-	returnPayloads   []string
-}
-
-func readSpotOrders(t *testing.T, db *store.DB, nodeID int64) spotOrders {
-	t.Helper()
-	rows, err := db.ListActiveOrdersByProcessNode(nodeID)
-	testutil.MustNoErr(t, err, "rows")
-	var got spotOrders
-	for _, o := range rows {
-		switch {
-		case o.OrderType == orders.TypeRetrieve && o.DeliveryNode == ksSpot:
-			got.refills++
-			if o.SourceNode != ksMarket || !o.AutoConfirm {
-				t.Errorf("refill %d: source %q autoConfirm %v, want %q and true", o.ID, o.SourceNode, o.AutoConfirm, ksMarket)
-			}
-		case o.OrderType == orders.TypeMove && o.SourceNode == ksSpot && o.DeliveryNode != ksLine:
-			got.returns++
-			got.returnPayloads = append(got.returnPayloads, o.PayloadCode)
-			if o.DeliveryNode != ksMarket {
-				t.Errorf("return %d goes to %q, want the inbound source %q", o.ID, o.DeliveryNode, ksMarket)
-			}
-		}
-	}
-	return got
-}
-
 // onDeckCarrier is the carrier a press's index carries off its on-deck for the
-// role: a full of the part for consume, an empty for produce. chainReadiness
-// judges any other carrier there wrong.
+// role: a full of the part for consume, an empty for produce.
 func onDeckCarrier(role protocol.ClaimRole) protocol.NodeBinInfo {
 	if role == protocol.ClaimRoleConsume {
 		return protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart, UOPRemaining: 40, UOPCapacity: 40}
@@ -164,171 +152,178 @@ func onDeckCarrier(role protocol.ClaimRole) protocol.NodeBinInfo {
 	return protocol.NodeBinInfo{Occupied: true}
 }
 
-func TestKeepStagedRequest_AsksOnlyForTheLine(t *testing.T) {
+// spotSays is one state of the kept spot, as the bins copy and the line's own
+// orders have it.
+type spotSays struct {
+	name string
+	bin  protocol.NodeBinInfo
+	then func(t *testing.T, eng *Engine, nodeID int64)
+}
+
+// TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot: whatever stands on the
+// spot, is coming to it or is leaving it, and with a copy that cannot say, a
+// kept line's REQUEST sends one and the same swap: its new bin from the market,
+// that fetch alone naming the spot. It orders nothing for the spot.
+//
+// Scar: the request read the spot from the copy and chose. Read bare just after a
+// restart, with a refill on its way there, its swap staged on the spot the refill
+// was coming to; each held the other and the line starved beside a full spare.
+func TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot(t *testing.T) {
 	t.Parallel()
-	occupiedLine := protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart}
-	cases := []struct {
-		name     string
-		role     protocol.ClaimRole
-		mode     protocol.SwapMode
-		spot     protocol.NodeBinInfo
-		wantFrom string // "spot" or "market"
-	}{
-		{"consume two_robot, spare right: the swap takes it", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
-			protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart}, "spot"},
-		{"consume two_robot, spot bare: the swap fetches from the market", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
-			protocol.NodeBinInfo{}, "market"},
-		{"consume two_robot, spare of another part on the staging spot: the market swap, held by Core", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
-			protocol.NodeBinInfo{Occupied: true, PayloadCode: "PART-OTHER"}, "market"},
-		{"produce two_robot, empty spare: the swap takes it", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot,
-			protocol.NodeBinInfo{Occupied: true}, "spot"},
-		{"produce two_robot, spot bare: the swap fetches an empty from the market", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot,
-			protocol.NodeBinInfo{}, "market"},
-		{"produce two_robot, a full on the staging spot: the market swap, held by Core", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobot,
-			protocol.NodeBinInfo{Occupied: true, PayloadCode: ksPart}, "market"},
-		// A press has no staging hop: a wrong bin on its spot is in nobody's way.
-		{"consume press, spare of another part: the refill leg fetches from the market", protocol.ClaimRoleConsume, protocol.SwapModeTwoRobotPressIndex,
-			protocol.NodeBinInfo{Occupied: true, PayloadCode: "PART-OTHER"}, "market"},
-		{"produce press, empty spare: the refill leg takes it", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobotPressIndex,
-			protocol.NodeBinInfo{Occupied: true}, "spot"},
-		{"produce press, spot bare: the refill leg fetches from the market", protocol.ClaimRoleProduce, protocol.SwapModeTwoRobotPressIndex,
-			protocol.NodeBinInfo{}, "market"},
+	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
+		spare := onDeckCarrier(role)
+		spots := []spotSays{
+			{"the spare standing", spare, nil},
+			{"bare", protocol.NodeBinInfo{}, nil},
+			{"another part's bin", protocol.NodeBinInfo{Occupied: true, PayloadCode: "PART-OTHER"}, nil},
+			{"the spare on its way", protocol.NodeBinInfo{}, spareComing},
+			{"the spare leaving", spare, func(t *testing.T, eng *Engine, nodeID int64) {
+				_, err := eng.orderMgr.CreateMoveOrderForBinServing("", &nodeID, ksSpot, ksMarket, spare.PayloadCode, orders.SeenBin{}, orders.NoDemand())
+				testutil.MustNoErr(t, err, "the spare's return")
+			}},
+			{"not known since a restart", spare, func(_ *testing.T, eng *Engine, _ int64) { forgetBins(eng) }},
+		}
+		for _, mode := range protocol.ConfigurableSwapModes() {
+			t.Run(string(role)+"/"+string(mode), func(t *testing.T) {
+				t.Parallel()
+				var want []string
+				for _, spot := range spots {
+					eng, db, nodeID, claim := keepStagedCell(t, role, mode,
+						map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksPair: onDeckCarrier(role), ksSpot: spot.bin})
+					if spot.then != nil {
+						spot.then(t, eng, nodeID)
+					}
+					before := ordersSent(t, db, nodeID)
+					door := doorMaterial
+					if role == protocol.ClaimRoleProduce {
+						door = doorProduce
+					}
+					testutil.MustNoErr(t, pressDoor(eng, nodeID, door), spot.name)
+					got := ordersSent(t, db, nodeID)[len(before):]
+					if want == nil {
+						want = got
+						assertFetchNamesTheSpot(t, eng, db, nodeID, claim)
+					}
+					if !slices.Equal(got, want) {
+						t.Errorf("%s: sent\n %v\nwant what it sends with the spare standing\n %v", spot.name, got, want)
+					}
+				}
+			})
+		}
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
+}
+
+// assertFetchNamesTheSpot says the line's live legs (and, for Sequential, the
+// second order its RELEASE makes) fetch once from the market, naming the spot,
+// and that no other step names one.
+func assertFetchNamesTheSpot(t *testing.T, eng *Engine, db *store.DB, nodeID int64, claim *processes.NodeClaim) {
+	t.Helper()
+	var steps []protocol.ComplexOrderStep
+	for _, id := range liveSwapLegs(t, db, nodeID) {
+		leg, err := eng.storedStepsOf(id)
+		testutil.MustNoErr(t, err, "steps")
+		steps = append(steps, leg...)
+	}
+	if claim.SwapMode == protocol.SwapModeSequential {
+		steps = append(steps, BuildSequentialBackfillSteps(claim)...)
+	}
+	fetches := 0
+	for _, s := range steps {
+		fetch := s.Action == protocol.ActionPickup && s.Node == ksMarket
+		if fetch {
+			fetches++
+		}
+		if named := s.SpareNode == ksSpot; named != fetch {
+			t.Errorf("step %+v names the spot %v, want only the fetch to", s, named)
+		}
+	}
+	if fetches != 1 {
+		t.Errorf("%d fetches from the market, want 1: %+v", fetches, steps)
+	}
+}
+
+// TestKeepStagedRequest_AutoReorderAsksWithTheSpotUnread: the level sweep asks
+// for its line on the count alone. With the bins not known (after a restart, or
+// Core not answering) and a refill on its way to the spot it sends one swap, and
+// the next pass adds nothing.
+//
+// Scar: the sweep's ask waited for the spot to be read, and a line below its
+// level starved while the copy could not answer.
+func TestKeepStagedRequest_AutoReorderAsksWithTheSpotUnread(t *testing.T) {
+	t.Parallel()
+	for name, unread := range map[string]func(*Engine){"after a restart": forgetBins, "Core not answering": coreSilent} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			eng, db, nodeID, _ := keepStagedCell(t, c.role, c.mode,
-				map[string]protocol.NodeBinInfo{ksLine: occupiedLine, ksPair: onDeckCarrier(c.role), ksSpot: c.spot})
-			var err error
-			if c.role == protocol.ClaimRoleProduce {
-				_, err = eng.RequestProduceSwap(nodeID, 0)
-			} else {
-				_, err = eng.RequestNodeMaterial(nodeID, 1)
+			eng, db, nodeID, claim := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
+				map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksSpot: {}})
+			armLevel(t, db, 35)
+			spareComing(t, eng, nodeID)
+			unread(eng)
+			eng.sweepCellLevels()
+			eng.sweepCellLevels()
+			if n := len(liveSwapLegs(t, db, nodeID)); n != 2 {
+				t.Fatalf("%d swap legs after two sweeps, want one swap (2 legs)", n)
 			}
-			testutil.MustNoErr(t, err, "request")
-			if got := swapFetchesFrom(t, eng, db, nodeID); got != c.wantFrom {
-				t.Errorf("the swap fetches from %q, want %q", got, c.wantFrom)
-			}
-			if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 0 {
-				t.Errorf("the request ordered refills=%d returns=%d for the spot, want none", got.refills, got.returns)
-			}
+			assertFetchNamesTheSpot(t, eng, db, nodeID, claim)
 		})
 	}
 }
 
-// swapFetchesFrom is where the line's swap legs fetch their carrier: "market"
-// when a leg picks up at the inbound source, else "spot" when one picks up at
-// the spot, "" when neither (a refused request creates no legs).
-func swapFetchesFrom(t *testing.T, eng *Engine, db *store.DB, nodeID int64) string {
+// forgetBins is an Edge restart as the bins copy sees it: no copy held and no
+// ack since start. readsAgain then brings the read back in Core's order: the
+// snapshot, which is not yet actable, then the ack that makes it so.
+func forgetBins(eng *Engine) {
+	eng.copies = newCoreCopies(eng, "")
+	kinds, keeps := kindsNow(eng), eng.link.ChecksLate()
+	beforeAnyAck(eng)
+	restoreWord(eng, kinds, keeps)
+}
+
+// binsNotBack is an Edge restart whose first ack has come and whose bins copy
+// has not.
+func binsNotBack(eng *Engine) {
+	forgetBins(eng)
+	ackHeld(eng)
+}
+
+// coreSilent is a Core that stopped answering: the last ack is older than
+// corecopy.ActableAckWithin on the feeds' clock.
+func coreSilent(eng *Engine) {
+	eng.feeds.now = func() time.Time { return time.Now().Add(corecopy.ActableAckWithin + time.Second) }
+}
+
+// readsAgain is the read arriving: Core's snapshot of cell, with the fixture's
+// empty rows, then the ack that makes it actable (holdCoreRows).
+func readsAgain(t *testing.T, eng *Engine, cell map[string]protocol.NodeBinInfo) {
+	t.Helper()
+	holdCoreRows(t, eng, namedSpotBins(cell, ksSpot), ksLine, ksSpot, ksMarket, ksDest, "KS-OUT", ksPair)
+}
+
+// armLevel switches the line's auto-reorder on at reorder point level.
+func armLevel(t *testing.T, db *store.DB, level int) {
+	t.Helper()
+	_, err := db.DB.Exec(`UPDATE style_node_claims SET auto_reorder = 1, reorder_point = ? WHERE core_node_name = ?`, level, ksLine)
+	testutil.MustNoErr(t, err, "arm the level keeper")
+}
+
+// spareComing is the keeper's refill of the spot, on its way.
+func spareComing(t *testing.T, eng *Engine, nodeID int64) {
+	t.Helper()
+	_, err := eng.orderMgr.CreateRetrieveOrder(orders.RetrieveSpec{Process: &nodeID, Quantity: 1,
+		Delivery: ksSpot, Source: ksMarket, Payload: ksPart, AutoConfirm: true, Origin: orders.Attached("coming")})
+	testutil.MustNoErr(t, err, "a refill on its way")
+}
+
+// liveSwapLegs is the line's live swap legs (its complex orders), by id.
+func liveSwapLegs(t *testing.T, db *store.DB, nodeID int64) []int64 {
 	t.Helper()
 	rows, err := db.ListActiveOrdersByProcessNode(nodeID)
 	testutil.MustNoErr(t, err, "rows")
-	from := ""
+	var ids []int64
 	for _, o := range rows {
-		if o.OrderType != orders.TypeComplex {
-			continue
-		}
-		steps, err := eng.storedStepsOf(o.ID)
-		testutil.MustNoErr(t, err, "steps")
-		for _, s := range steps {
-			if s.Action != protocol.ActionPickup {
-				continue
-			}
-			// A market swap that stages on the spot also lifts there (the relay),
-			// so a pickup at the market decides it.
-			switch s.Node {
-			case ksMarket:
-				from = "market"
-			case ksSpot:
-				if from == "" {
-					from = "spot"
-				}
-			}
+		if o.OrderType == orders.TypeComplex {
+			ids = append(ids, o.ID)
 		}
 	}
-	return from
-}
-
-// A refill already on its way to a spot the market swap would stage on: that
-// carrier and the refill could not both be set down there, so the swap takes
-// the spare that is coming (its pickup at the spot, which Core holds until the
-// refill lands) and nothing new is ordered. A press stages nowhere near its
-// spot, so it fetches from the market as usual.
-func TestKeepStagedRequest_ASpareOnItsWayIsWaitedFor(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		mode     protocol.SwapMode
-		wantFrom string
-	}{
-		{protocol.SwapModeTwoRobot, "spot"},
-		{protocol.SwapModeTwoRobotPressIndex, "market"},
-	} {
-		t.Run(string(c.mode), func(t *testing.T) {
-			t.Parallel()
-			eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, c.mode,
-				map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksPair: onDeckCarrier(protocol.ClaimRoleConsume), ksSpot: {}})
-			_, err := eng.orderMgr.CreateRetrieveOrder(orders.RetrieveSpec{Process: &nodeID, Quantity: 1,
-				Delivery: ksSpot, Source: ksMarket, Payload: ksPart, AutoConfirm: true,
-				Origin: orders.Attached("coming")})
-			testutil.MustNoErr(t, err, "a refill on its way")
-			_, err = eng.RequestNodeMaterial(nodeID, 1)
-			testutil.MustNoErr(t, err, "request")
-			if got := swapFetchesFrom(t, eng, db, nodeID); got != c.wantFrom {
-				t.Errorf("the swap fetches from %q, want %q", got, c.wantFrom)
-			}
-			if got := readSpotOrders(t, db, nodeID); got.refills != 1 || got.returns != 0 {
-				t.Errorf("refills=%d returns=%d, want only the one already coming", got.refills, got.returns)
-			}
-		})
-	}
-}
-
-// A spare with a live return is leaving: the request does not take it. Its swap
-// fetches from the market, staging on the spot the leaving spare still stands
-// on, and Core holds it until the return has lifted it.
-func TestKeepStagedRequest_ALeavingSpareIsNotTaken(t *testing.T) {
-	t.Parallel()
-	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
-		map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}, ksSpot: {Occupied: true, PayloadCode: ksPart}})
-	_, err := eng.orderMgr.CreateMoveOrderForBin(&nodeID, ksSpot, ksMarket, ksPart, 0, orders.NoDemand())
-	testutil.MustNoErr(t, err, "the spare's return")
-	_, err = eng.RequestNodeMaterial(nodeID, 1)
-	testutil.MustNoErr(t, err, "request")
-	if got := swapFetchesFrom(t, eng, db, nodeID); got != "market" {
-		t.Errorf("the swap fetches from %q, want the market", got)
-	}
-}
-
-// Nothing is decided on a spot Core did not answer for.
-func TestKeepStagedRequest_UnknownSpotOrdersNothing(t *testing.T) {
-	t.Parallel()
-	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
-		map[string]protocol.NodeBinInfo{ksLine: {Occupied: true, PayloadCode: ksPart}})
-	bridgeCore(t, eng, headOccupancyStub(t, true).URL) // answers every name
-	holdPlaces(t, eng, everyAs(true))
-	eng.coreNodesMu.Lock()
-	eng.coreNodes = map[string]protocol.NodeInfo{ksLine: {Name: ksLine}}
-	eng.coreNodesMu.Unlock()
-	_, err := eng.RequestNodeMaterial(nodeID, 1)
-	testutil.MustNoErr(t, err, "request")
-	if got := readSpotOrders(t, db, nodeID); got.refills != 0 || got.returns != 0 {
-		t.Fatalf("a spot Core does not have got orders (refills=%d returns=%d)", got.refills, got.returns)
-	}
-}
-
-// S4: the line reads empty and the spare stands there right, so the simple
-// delivery comes from the spot. The request orders nothing to replace it: the
-// keeper does, once the spare is lifted.
-func TestKeepStagedRequest_EmptyLineIsFedFromTheSpot(t *testing.T) {
-	t.Parallel()
-	eng, db, nodeID, _ := keepStagedCell(t, protocol.ClaimRoleConsume, protocol.SwapModeTwoRobot,
-		map[string]protocol.NodeBinInfo{ksLine: {}, ksSpot: {Occupied: true, PayloadCode: ksPart}})
-	res, err := eng.RequestNodeMaterial(nodeID, 1)
-	testutil.MustNoErr(t, err, "request")
-	if res.Order == nil || res.Order.SourceNode != ksSpot || res.Order.DeliveryNode != ksLine {
-		t.Fatalf("downgrade = %+v, want a move %s -> %s", res.Order, ksSpot, ksLine)
-	}
-	if got := readSpotOrders(t, db, nodeID); got.refills != 0 {
-		t.Errorf("refills = %d, want none from the request", got.refills)
-	}
+	return ids
 }

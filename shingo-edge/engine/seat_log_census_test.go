@@ -35,30 +35,22 @@ var seatWriteRE = regexp.MustCompile(`(?is)\b(?:update\s+(?:or\s+\w+\s+)?|insert
 // readers read of a seat (its cart, count, hold, stop or told stamp), or is
 // no door at all.
 var seatLogExempt = map[string]string{
-	// The order pointers, the reorder hold, the keep-staged resume: columns of
-	// the runtime row that hold no cart, count, hold, stop or stamp.
-	"store/processes/processes.go:SetRuntimeActiveOrder":       "the order pointer (active_order_id) only",
-	"store/processes/processes.go:SetRuntimeStagedOrder":       "the order pointer (staged_order_id) only",
-	"store/processes/processes.go:UpdateRuntimeOrders":         "the order pointers only",
-	"store/processes/processes.go:ClearRuntimeOrderRefs":       "the order pointers only",
-	"store/startup.go:clearEndedOrderPointers":                 "the order pointers of ended orders, at the start",
-	"store/processes/reorder_hold.go:HoldReorder":              "the reorder hold only",
-	"store/processes/reorder_hold.go:GoReorder":                "the reorder hold only",
-	"store/processes/reorder_hold.go:GoReorderAtCoreNode":      "the reorder hold only",
-	"store/processes/reorder_hold.go:ClearIdleOffAtProcess":    "the reorder hold only",
-	"store/processes/reorder_hold.go:ClearReorderOffAtProcess": "the reorder hold only",
-	"store/processes/auto_reorder_switch.go:FlipAutoReorder":   "the reorder hold only, by the line's switch",
-	"store/processes/seats.go:DemoteNode":                      "the reorder hold only, retaken from the line's switch",
-	"store/processes/keep_staged_resume.go:ResumeKeepStaged":   "the keep-staged resume mark only",
+	// The order pointers: columns of the runtime row that hold no cart,
+	// count, hold, stop or stamp.
+	"store/processes/processes.go:SetRuntimeActiveOrder": "the order pointer (active_order_id) only",
+	"store/processes/processes.go:SetRuntimeStagedOrder": "the order pointer (staged_order_id) only",
+	"store/processes/processes.go:UpdateRuntimeOrders":   "the order pointers only",
+	"store/processes/processes.go:ClearRuntimeOrderRefs": "the order pointers only",
+	"store/startup.go:clearEndedOrderPointers":           "the order pointers of ended orders, at the start",
 	// Columns no log reader reads of a seat (census 1f item 1): the claim the
 	// seat draws under, the generation alone, the A/B side bit, and the
 	// lineside identity written on its own (beside a bind or a leave it rides
 	// that row's transaction where the caller shares one).
-	"store/processes/processes.go:SetRuntimeClaim":      "the claim pointer (active_claim_id) only (W3)",
-	"store/claim_quarantine.go:QuarantineLoaderClaims":  "the claim pointer of a quarantined loader's claims only (W4)",
-	"store/processes/processes.go:RefreshEpoch":         "the generation (active_bin_epoch) alone, forward only (W7)",
-	"store/processes/processes.go:SetActivePull":        "the A/B side bit (active_pull) only (W24); a flip rides its RELEASE",
-	"store/processes/processes.go:writeRuntimeLineside": "the lineside identity (lineside_payload_*, lineside_source, lineside_at) only (W15)",
+	"store/processes/processes.go:SetRuntimeClaim":           "the claim pointer (active_claim_id) only (W3)",
+	"store/claim_quarantine.go:QuarantineLoaderClaims":       "the claim pointer of a quarantined loader's claims only (W4)",
+	"store/processes/processes.go:RefreshEpoch":              "the generation (active_bin_epoch) alone, forward only (W7)",
+	"store/processes/processes.go:SetActivePull":             "the A/B side bit (active_pull) only (W24); a flip rides its RELEASE",
+	"store/processes/processes.go:SetRuntimeLinesidePayload": "the lineside identity (lineside_payload_*, lineside_source, lineside_at) only (W15)",
 	// A hold set to none beside its drops: the caller's transaction writes each
 	// drop's hold_dropped row (engine writeSeatAndDropsIn), which is the hold's
 	// end; a hold kept, or one with no drop, is SetSeatHold's own row.
@@ -71,8 +63,12 @@ var seatLogExempt = map[string]string{
 		"told stamps before it, so each row's seat after carries the stamp",
 	"store/migration_v70.go:v70Down": "a migration's way back: sets closed_bin_id from the log for the release before; " +
 		"this build reads no column",
-	"store/migration_v73.go:rebuildRuntime": "v73's and v74's migration: copies every seat's row into the rebuilt table, " +
-		"each kept column's value as it was, so no seat's state changes",
+	"store/migration_v73.go:rebuildRuntime": "v73's, v74's and v75's migration: copies every seat's row into the rebuilt " +
+		"table, each kept column's value as it was, so no seat's state changes",
+	"store/migration_v75.go:v75Down": "a migration's way back: puts the keeper holds back into the runtime row's " +
+		"hold columns, which this build reads no column of",
+	"store/migration_v86.go:v86Up": "a migration: sets each seat's closed cart (closed_cart) to what the log's rows " +
+		"already say it is",
 }
 
 // seatLogTestOnly are writers no production code calls: the test fixtures
@@ -325,6 +321,117 @@ func TestSeatLog_EveryWriterOfASeatWritesItsRow(t *testing.T) {
 	for key := range seatLogTestOnly {
 		if !reached[key] {
 			t.Errorf("%s is listed as a test fixture's writer but no seat write reaches it: delete the line", key)
+		}
+	}
+}
+
+// keeperRowWriteRE is a statement that writes a keeper row (keeper_states).
+var keeperRowWriteRE = regexp.MustCompile(`(?is)\b(?:update\s+(?:or\s+\w+\s+)?|insert\s+(?:or\s+\w+\s+)?into\s+|delete\s+from\s+)` +
+	`keeper_states\b`)
+
+// keeperRowDoors is every function that writes a keeper row, every store
+// function that calls one, and the first function outside the store that
+// calls either: each hold, restart and end of a keeper, named with what it
+// is. A new one fails TestKeeperRows_EveryWriterAndRestartIsNamed until it is
+// named here.
+var keeperRowDoors = map[string]string{
+	// The statements.
+	"store/processes/keeper_state.go:HoldKeeper":          "a hold, never below the kind held",
+	"store/processes/keeper_state.go:SettleCancelHold":    "Core's word on who cancelled, applied to the retry the order's end wrote",
+	"store/processes/keeper_state.go:restartKeepers":      "every restart's one statement",
+	"store/processes/keeper_state.go:EndIdleHolds":        "the idle rule's holds ended by a counted part",
+	"store/processes/keeper_state.go:dropKeepers":         "a position retired or demoted: its rows go, but for one naming a spot its line left",
+	"store/processes/keep_staged_spots.go:LeaveSpot":      "a spot no line keeps now, on the row of the line that left it",
+	"store/processes/keep_staged_spots.go:ForgetLeftSpot": "a left spot done with, and a retired position's row with its last",
+	"store/migration_v75.go:v75MoveAutoReorder":           "v75: the auto-reorder holds moved into the rows",
+	"store/migration_v75.go:v75MoveKeepStaged":            "v75: the keep-staged stops moved into the rows",
+	// The store's doors to them.
+	"store/processes/keeper_state.go:RestartKeepers":               "a person's restart at one position",
+	"store/processes/keeper_state.go:RestartAutoReorderAtCoreNode": "auto-reorder restarted at a core node's positions",
+	"store/processes/keeper_state.go:RestartChangedPositions":      "both keepers restarted where a changeover changed",
+	"store/process_nodes.go:DeleteProcessNode":                     "processes.DeleteNode",
+	"store/processes/processes.go:DeleteNode":                      "dropKeepers, a position retired",
+	"store/processes/seats.go:DemoteNode":                          "dropKeepers, a position kept as a seat",
+	"store/processes/keep_staged_spots.go:leaveMoved":              "LeaveSpot for each spot a claim save left",
+	"store/processes/keep_staged_spots.go:CheckKeepStagedSpots":    "leaveMoved, last in a claim save",
+	"store/processes/claims.go:UpsertClaimChecked":                 "a claim saved: CheckKeepStagedSpots",
+	"store/processes/claims.go:DeleteClaimChecked":                 "a claim dropped: CheckKeepStagedSpots",
+	"store/processes/styles.go:CloneStyle":                         "a style copied: CheckKeepStagedSpots, leaving none",
+	"store/style_node_claims.go:UpsertStyleNodeClaim":              "processes.UpsertClaimChecked",
+	"store/style_node_claims.go:DeleteStyleNodeClaim":              "processes.DeleteClaimChecked",
+	"store/styles.go:CloneStyle":                                   "processes.CloneStyle",
+	// The holds.
+	"orders/keeper_hold.go:holdKeeperAt": "an order's end: a person's cancel, a failure, a skip of a " +
+		"keep-staged order, Core's own cancel",
+	"orders/keeper_hold.go:settleCancelHold": "order.cancelled: an admin's cancel a person's hold; a partner's or a " +
+		"recovery's none",
+	"engine/idle_cancel.go:sendBackParked": "the idle rule's hold as it sends the waiting robots back",
+	// The restarts: a person's word, or a changeover where it changed.
+	"engine/reorder_go.go:restartAtRequest":      "a person's REQUEST: both keepers",
+	"engine/keep_staged_keeper.go:RestartKeeper": "the tile's chip: one keeper",
+	"engine/flow_compose.go:saveFlowTx": "Processes turning a claim's auto-reorder on, and the keep-staged spots " +
+		"the save left",
+	"engine/operator_changeover_cutover.go:finalizeChangeoverRow": "a cutover: the positions it changed",
+	"engine/idle_cancel.go:endIdleOffs":                           "the idle rule's holds ended by a part",
+	"service/process_service.go:DeleteNode":                       "a position's retire (Engine.RetireNode)",
+	"service/station_seats.go:retireNode":                         "the station editor's take-off",
+	"service/station_service.go:releaseRemovedPositions":          "the station editor's save: kept as a seat or retired",
+	// The keep-staged spots left with no line.
+	"engine/keep_staged_changeover.go:leaveSpots": "a START's and a CANCEL's",
+	"engine/keep_staged_keeper.go:forgetLeftSpot": "one Core cleared, a line keeps again, or a person's stop leaves",
+	"service/style_service.go:UpsertClaim":        "a claim saved",
+	"service/style_service.go:DeleteClaim":        "a claim dropped",
+	"service/style_service.go:Clone":              "a style copied, leaving none",
+}
+
+// TestKeeperRows_EveryWriterAndRestartIsNamed: see keeperRowDoors. The walk
+// goes up from each writer through the functions that call it, by name, while
+// they are in the store, and stops at the first caller outside it, and at a
+// migration, which only the migration chain runs.
+func TestKeeperRows_EveryWriterAndRestartIsNamed(t *testing.T) {
+	t.Parallel()
+	fns, _ := moduleFuncs(t)
+	found := map[string]bool{}
+	var walk func(fn *fnSite)
+	walk = func(fn *fnSite) {
+		if found[fn.key] {
+			return
+		}
+		found[fn.key] = true
+		if !strings.HasPrefix(fn.key, "store/") || strings.HasPrefix(fn.key, "store/migration_") {
+			return
+		}
+		for _, c := range fns {
+			if c != fn && c.refers(fn) {
+				walk(c)
+			}
+		}
+	}
+	writers := 0
+	for _, fn := range fns {
+		if keeperRowWriteRE.MatchString(fn.src) {
+			writers++
+			walk(fn)
+		}
+	}
+	if writers < 8 {
+		t.Fatalf("the census found %d writers of a keeper row: its needle stopped matching (it counted 8)", writers)
+	}
+	var keys []string
+	for key := range found {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if _, ok := keeperRowDoors[key]; !ok {
+			t.Errorf("%s writes a keeper row, or holds, restarts or ends a keeper through one, and keeperRowDoors does not "+
+				"name it: name it there with what it does", key)
+		}
+	}
+	for key, what := range keeperRowDoors {
+		if !found[key] {
+			t.Errorf("%s is named in keeperRowDoors (%s) but writes no keeper row and calls no writer: delete the line",
+				key, what)
 		}
 	}
 }

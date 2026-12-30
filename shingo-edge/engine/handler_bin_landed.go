@@ -55,9 +55,11 @@ func (e *Engine) HandleBinLanded(l protocol.BinLanded) {
 	if l.OrderUUID != "" {
 		by += " " + l.OrderUUID
 	}
-	e.landCarrier(node, processes.LandingBind{
+	if e.landCarrier(node, processes.LandingBind{
 		BinID: l.BinID, Epoch: l.Epoch, Count: l.Count, PlacedSeq: &seq, By: by,
-	}, carrier, src, by, e.strangerBy(order, l.CoreNodeName))
+	}, carrier, src, by, e.strangerBy(order, l.CoreNodeName)) {
+		e.asks.forgetRefused(requestsAt(node.CoreNodeName)) // the line has its bin, whatever became of its request
+	}
 }
 
 // landRepair binds a seat repair's landing (BinLanded.Repair, no order, and
@@ -68,14 +70,14 @@ func (e *Engine) HandleBinLanded(l protocol.BinLanded) {
 // move Core stamped after the placement still outranks it. The part is Core's,
 // unknown when Core does not know it. The cart is ours when an order of ours
 // delivered it (repairsDelivery), keeping the seat's pile, else a stranger's
-// (strangerBy), whose bind over another carrier drops it (bindEndingHold). A
+// (strangerBy), whose bind over another carrier drops it (writeEndingHold). A
 // repair for an ask this Edge does not hold binds nothing.
 // PIN: TestRepairLanding_NeverOutranksAMove, TestRepairLanding_BindsOnlyOverWhatTheAskSaw
-// PIN: TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart
+// PIN: TestRepairLanding_AnEmptySeatIsReboundAtItsOwnStamp
 // PIN: TestRepairLanding_TheCartOurOrderDeliveredKeepsThePile
 // PIN: TestRepairLanding_AnAskNamingNoOrderCarriesOnlyTheSeatsLatestDelivery
 func (e *Engine) landRepair(l protocol.BinLanded) {
-	seat := e.heldSeatRepair(l.CoreNodeName, *l.Repair)
+	seat := e.asks.heldSeatRepair(l.CoreNodeName, *l.Repair)
 	if seat == nil {
 		log.Printf("bin_landed: a seat repair of bin %d at %s for an ask this Edge does not hold; nothing written",
 			l.BinID, l.CoreNodeName)
@@ -221,61 +223,12 @@ const (
 	holdDropByManualLoad = "edge:manual-load"
 )
 
-// bindEndingHold runs a bind at the seat with what it ends, in the bind's own
-// transaction (writeSeatWithDrops; none when it ends nothing). Caller holds
-// countMu. bind is the bind statement on ex for binID (nil: none) and reports
-// whether it landed; one that does not land writes nothing, and a re-landing
-// of the bin already bound ends nothing:
-//
-//   - a bind of another carrier than the one bound, by a stranger (by names
-//     the actor; "" for a cart an order of this Edge's delivered), drops the
-//     seat's standing hold (processes.DropSeatHold) with one hold_dropped
-//     (no_carrier) row naming by;
-//   - with liftStop, a stopped seat's stop is lifted in the same transaction,
-//     its row naming liftBy (a hand load, whatever cart it names, and a
-//     person's staged bind). A landing passes false: its statement lifts the
-//     stop for another cart and keeps it for a re-landing of the cart bound.
-//
-// seat is the caller's read under the lock (landCarrier's), or one just
-// before it that shows no pile and no stop, so a pile's quantity is the
-// seat's; nil reads it here under the lock.
-// PIN: TestLanding_TheHoldLandsOnlyOnACartAnOrderOfOursDelivered
-func (e *Engine) bindEndingHold(node *processes.Node, seat *processes.RuntimeState, binID *int64, by, liftBy string,
-	liftStop bool, bind func(processes.DBTX) (bool, error)) (bool, error) {
-	rt := seat
-	if rt == nil {
-		var err error
-		if rt, err = processes.GetRuntime(e.countDB(), node.ID); err != nil {
-			rt = nil
-		}
-	}
-	another := rt == nil || rt.ActiveBinID == nil || binID == nil || *rt.ActiveBinID != *binID
-	var rows []protocol.HoldDropped
-	var pile int64
-	if another && by != "" && rt != nil && rt.PendingUOPDelta != 0 {
-		pile = rt.PendingUOPDelta
-		rows = append(rows, protocol.HoldDropped{PayloadCode: rt.PendingUOPPayload, Qty: pile,
-			Reason: protocol.HoldDropNoCarrier, CalledBy: by})
-	}
-	lift := liftStop && rt != nil && rt.HoldStopped
-	ok, err := e.writeEndingHold(node, rows, lift, liftBy, func(ex processes.DBTX) (bool, error) {
-		if ok, err := bind(ex); err != nil || !ok || pile == 0 {
-			return ok, err
-		}
-		return processes.DropSeatHold(ex, node.ID, pile, stationlog.KindHoldDropped, by)
-	})
-	if err == nil && ok && pile != 0 {
-		e.endUnheldEpisode(node.ID)
-	}
-	return ok, err
-}
-
 // landCarrier is the landing verb's engine half, one transaction (inWord): the
 // stamp told (tellSeats), the bind (uop.Mutator.Land, whose refusals are its
 // WHERE) and, when it landed, the identity (recordBoundCarrierIn); then the
 // relight of a dark sequential pair and the placement's settle (whichever of
 // the pickup and the placement lands second completes a leg's departure:
-// leg_departure.go). by is strangerBy's answer for the cart (bindEndingHold).
+// leg_departure.go). by is strangerBy's answer for the cart (writeEndingHold).
 // Its callers: HandleBinLanded and landRepair, the second with what its ask
 // saw; the word is a landing or a repair (stationlog.WordLanding, WordRepair).
 // Reports whether it landed.
@@ -293,46 +246,45 @@ func (e *Engine) landCarrier(node *processes.Node, l processes.LandingBind, carr
 	// Under countMu, as every write of a seat's count: a tick that read the
 	// seat before the bind is refused by its own WHERE and re-applied to the
 	// carrier that landed (applyHoldAndReplay).
-	e.countMu.Lock()
-	// One read of the seat under the lock, before the word's transaction, for
-	// the told stamp and the bind's ending (bindEndingHold).
-	rt, err := e.db.GetProcessNodeRuntime(node.ID)
-	if err != nil {
-		rt = nil
-	}
-	// The told stamp before this word tells its own: the keep-or-take for the
-	// cart the seat holds reads it (processes.LandingBind.Told). Every writer
-	// of it holds countMu (tellSeats), so the read is the word's start.
-	if rt != nil {
-		l.Told = rt.ToldSeq
-	}
-	word := stationlog.WordLanding
-	if l.Repair != nil {
-		word = stationlog.WordRepair
-	}
 	var landed, activePull bool
-	err = e.inWord(word, func() error {
-		// The landing's stamp is told to every seat at the node, whether the
-		// bind lands or not, so a stroke that reads the cart it binds reads
-		// the stamp too; the identity rides the bind.
-		if l.PlacedSeq != nil {
-			e.tellSeats(node.CoreNodeName, *l.PlacedSeq, word, l.BinID)
+	var err error
+	underCount(e, func() {
+		// One read of the seat under the lock, before the word's transaction, for
+		// the told stamp and the bind's ending (writeEndingHold).
+		var rt *processes.RuntimeState
+		if rt, err = e.db.GetProcessNodeRuntime(node.ID); err != nil {
+			return
 		}
-		var err error
-		landed, err = e.bindEndingHold(node, rt, &l.BinID, by, holdDropByLanding, false, func(ex processes.DBTX) (bool, error) {
-			landed, ap, err := sink.Land(ex, node.ID, l)
-			activePull = ap
-			return landed, err
+		// The told stamp before this word tells its own: the keep-or-take for the
+		// cart the seat holds reads it (processes.LandingBind.Told). Every writer
+		// of it holds countMu (tellSeats), so the read is the word's start.
+		l.Told = rt.ToldSeq
+		word := stationlog.WordLanding
+		if l.Repair != nil {
+			word = stationlog.WordRepair
+		}
+		err = e.inWord(word, func() error {
+			// The landing's stamp is told to every seat at the node, whether the
+			// bind lands or not, so a stroke that reads the cart it binds reads
+			// the stamp too; the identity rides the bind.
+			if l.PlacedSeq != nil {
+				e.tellSeats(node.CoreNodeName, *l.PlacedSeq, word, l.BinID)
+			}
+			var err error
+			landed, err = e.writeEndingHold(node, rt, l.BinID, holdEnd{by: by}, func(ex processes.DBTX) (bool, error) {
+				landed, ap, err := sink.Land(ex, node.ID, l)
+				activePull = ap
+				return landed, err
+			})
+			if err != nil || !landed {
+				return err
+			}
+			return e.recordBoundCarrierIn(node.ID, rt, carrier, src)
 		})
-		if err != nil || !landed {
-			return err
+		if err == nil && landed && !activePull {
+			e.lightDarkSequentialPair(node)
 		}
-		return e.recordBoundCarrierIn(node.ID, rt, carrier, src)
 	})
-	if err == nil && landed && !activePull {
-		e.lightDarkSequentialPair(node)
-	}
-	e.countMu.Unlock()
 	if err != nil {
 		log.Printf("bin_landed: bind bin %d at %s (%s): %v", l.BinID, node.CoreNodeName, why, err)
 		return false

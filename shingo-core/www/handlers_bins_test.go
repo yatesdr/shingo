@@ -38,8 +38,13 @@ import (
 // use the real Engine behind it by choice, not for want of a seam.
 func testHandlers(t *testing.T) (*Handlers, *store.DB) {
 	t.Helper()
-
 	db := testdb.Open(t)
+	return handlersOver(t, db), db
+}
+
+// handlersOver is testHandlers over a store the test opened.
+func handlersOver(t *testing.T, db *store.DB) *Handlers {
+	t.Helper()
 	sim := simulator.New()
 
 	cfg := config.Defaults()
@@ -88,7 +93,7 @@ func testHandlers(t *testing.T) (*Handlers, *store.DB) {
 		eventHub:      hub,
 		debugLog:      dbgLog,
 	}
-	return h, db
+	return h
 }
 
 // setupBinForAction creates standard data and a bin at the storage node.

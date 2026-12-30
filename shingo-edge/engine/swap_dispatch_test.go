@@ -242,7 +242,7 @@ func TestBuildSwapDispatch_TwoRobotPressIndex_MissingFields(t *testing.T) {
 // buildStep emit a node-less dropoff, which Core cannot reject: it is the
 // deferred-destination form for dedicated-loader placement
 // (resolveComplexSteps). The one-order modes refuse it in the same words
-// (TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination).
+// (TestBuildSwapDispatch_EveryModeRefusesABlankRoutingEnd).
 //
 // Scar: at Springfield an evac leg built as [wait ALN_001, pickup ALN_001,
 // dropoff <no node>] never reached Core while its supply did: the Edge's

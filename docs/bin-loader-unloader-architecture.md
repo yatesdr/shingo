@@ -1,6 +1,6 @@
 # Bin Loader / Unloader
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 This document covers the bin loader and unloader: the forklift-worked staging points where material enters and
 leaves the AMR system. Loaders bring material in (an operator fills empties); unloaders take it out (an operator
@@ -60,9 +60,23 @@ its claim says so (`NodeClaim.IsLoaderNode`); `Loader.SynthClaim` builds the in-
 | Name | What it is | Who makes it |
 |---|---|---|
 | **L1** | a loader's empty-in: a `retrieve_empty` to a loader window | Core, by the loader decision |
-| **L2** | the loaded full's move out to the loader's `outbound_dest` | the Edge, filed by the operator's LOAD (`loadedSendOut`) |
+| **L2** | the loaded full's trip out to the loader's `outbound_dest` | Core, in the LOAD's own transaction (`Dispatcher.TapWindow`) |
 | **U1** | an unloader's full-in: a `retrieve` of a full to an unloader window | Core, by the loader decision |
-| **U2** | the cleared empty's move out | the Edge, filed by the operator's CLEAR (`createUnloaderEmptyOut`) |
+| **U2** | the cleared empty's trip out | Core, in the CLEAR's own transaction (`Dispatcher.TapWindow`) |
+
+**A cart on a window has at most one trip out of it, and only Core makes one.** Whether it owes one, and to where, is
+one rule both sides ask (`protocol.LoaderWindow.TripOut`): Core writes by it, and the station's tile says "no trip"
+and offers PUSH by it. A LOAD and a CLEAR change what the cart holds, so they end the trip that waited, whoever made
+it, as skipped (`not_needed`), and write the one the cart owes now; a CLEAR at a loader ends it and writes none. PUSH
+changes nothing on the cart: it takes the window's hold off and answers the trip, or makes it if there is none. The
+answer names the order (`sent_order`) or why there is none (`no_trip`). An order that cannot go yet is written and
+waits under its cause: no room at the outbound, the window's hold, a person's lock; behind a lock it holds nothing at
+its drop. Once a robot has the trip, a LOAD and a CLEAR are refused with nothing written. Core finds the trip by its
+cart (`orders.LockTripsOutTx`), so nothing is remembered on either side; a Clear on Core's own bins page ends a
+waiting trip and makes none (`Engine.ClearOnPage`).
+
+A station older than this files the move itself and does not say `core_sends`: for its LOAD and CLEAR Core ends no
+trip and writes none. A station that is told neither a trip nor a reason says Core is older.
 
 ### A multi-order queue
 
@@ -80,8 +94,9 @@ not hold the others.
 (`Engine.LoadBin`). The Edge refuses a part outside the loader's loadable set (`loadablePayloads`), a load on a
 paired or on-deck position (which holds only an empty carrier), and a load on a window whose bin is not empty; the
 bin it checked is the bin the request names. Core writes the manifest and the count (the operator's, or the
-payload's standard pack when none was declared) and answers; the follow-up (`afterLoad`) confirms the L1, seats
-Core's count on the node, and files the L2.
+payload's standard pack when none was declared), writes the L2 with it and answers; the follow-up (`afterLoad`)
+seats Core's count on the node and shows the L2 as the window's next order, or why there is none. The tap itself is the L1's receipt, sent
+ahead of the ask. The bin leaves whether or not the answer reaches the Edge.
 
 **The load modal needs no request until LOAD.** The station view carries, for each part the board's load modal
 can open on (a loader tile's parts, a stage 2's partial and full parts), the part's load template from the Edge's
@@ -94,8 +109,8 @@ for. A request that carries a manifest (the Production page, whose counts a pers
 modal falls back to `GET /api/payload/{code}/manifest` only for a part the view did not carry.
 
 **Unloader.** A robot delivers a full to a window (a U1, sent with `SkipAutoConfirm` so Core does not confirm it on
-arrival). The operator CLEARs it — the `bin.clear` ask (`Engine.ClearBin`) — and Core clears the manifest; the U2
-takes the empty out. With no outbound destination the clear still commits, and the operator is told the carrier is
+arrival). The operator CLEARs it — the `bin.clear` ask (`Engine.ClearBin`) — and Core clears the manifest and
+orders the U2, which takes the empty out. With no outbound destination the clear still commits, and the operator is told the carrier is
 staying.
 
 A loader node's claim always auto-confirms its deliveries (`NodeClaim.IsLoaderNode` forces it; `Loader.SynthClaim`
@@ -161,11 +176,16 @@ offline; Core decides what, if anything, to order.
 ### The dropoff gate
 
 Before dispatching, the scanner's dropoff gate (`dispatch.CheckDropoffCapacity`, `plan.DropoffCapacity`) refuses a
-node that is not physically free: a bin standing there (the operator has not cleared it yet), or another order
-delivering there that holds a claimed bin (`orders.InFlightForDropoffSQL` — a holder, not a status). An order counts
-from the moment it claims its bin, and the gate runs again before every re-dispatch, so two orders that were both
-parked — both refused by the fleet and demoted, for instance — cannot both go
-(`TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes`). A read it cannot make blocks.
+node that is not physically free: a bin standing there (the operator has not cleared it yet), or another order that
+holds a claimed bin (`orders.InFlightForDropoffSQL` — a holder, not a status) and takes the node
+(`orders.takingSpotSQL`). It takes the node if it will set the bin down there, at its last drop or at a drop on the way
+still ahead of it: a swap staging at the node counts until that drop is done
+(`TestASwapStagingAtTheSpotAndARefillOfIt_OnlyOneIsSent`). It also takes a node its robot will stand at with the bin on
+it, until the station releases it: a tool change's trip holding at a staging spot
+(`TestHold_TheRobotAndARefillTakeTurnsAtTheSpot`). An order counts from the moment it claims its
+bin, and the gate runs again before every re-dispatch, so two orders that were both parked — both refused by the fleet
+and demoted, for instance — cannot both go (`TestFleetRecovery_TwoDemotedOrdersToOneLineOnlyOneGoes`). A read it
+cannot make blocks.
 
 ---
 
@@ -175,7 +195,7 @@ Every carrier a loader or unloader is asked to take — a loader's empty-in (an 
 
 How it works:
 
-- **A stated origin.** `ReplenishRequest.Origin` is `threshold`, `operator` or `side_cycle`, never defaulted; a request without one is refused. A threshold ask is sized from the reading (`BinsToReachThreshold`) and is refused at an operator-driven loader; a person's ask (`operator`) is sized as asked. Both subtract the demand episode's own live orders. A release's full-in (`side_cycle`) has no episode, so each part subtracts its own live orders across every window of the unloader, and stops for a full of the part already standing on a target window (`orders.ReadPartAtLoader`, one statement).
+- **A stated origin.** `ReplenishRequest.Origin` is `threshold`, `operator` or `side_cycle`, never defaulted; a request without one is refused. A threshold ask is sized from the reading (`BinsToReachThreshold`) and is refused at an operator-driven loader; a person's ask (`operator`) is sized as asked. A threshold ask subtracts the demand episode's own live orders. A person's ask does not: a loader's windows do not wait for each other, nor an unloader's, so it counts only what stands at or is coming to the windows it could go to, and a bin not yet loaded or cleared at one window does not stop a REQUEST EMPTY or a REQUEST FULL at another. A release's full-in (`side_cycle`) has no episode, so each part subtracts its own live orders across every window of the unloader, and stops for a full of the part already standing on a target window (`orders.ReadPartAtLoader`, one statement).
 - **One decision at a time per loader.** What is coming is read, the windows are chosen and the orders are inserted under one per-loader lock (`loaderLock`, `lockorder.LoaderBudget`), so a second ask for the same loader reads the first one's orders. Two different loaders never block each other. The acquires (which may dispatch) run after the lock is let go.
 - **The window choice is the planner's.** `plan.LoaderWindows` walks the loader's delivery targets (`loaders.DeliveryTargets`: a spreading shared loader gives every window and a budget of the window count; a funnelling shared loader and a dedicated position give one node and a budget of 1) and orders one carrier per window it chooses. It holds a window, and names why in `HeldBy`, when the capacity verdict refuses it (a carrier standing, or an order holding a bin on its way), when another order's slot reservation speaks for it (`window-reserved`), when a carrier of the ask's own kind is already asked for there by an order holding no row on it yet, an Edge order before its acquire (`window-order-open`), or when a read fails (`window-check-failed`). A live Core ask holds its window's slot row from its issue (`Need.Window`), so another ask at that window, of either kind, is held `window-reserved`, and an ask whose window was taken since the choice read it is no order: the loop asks at its next window.
 - **Multi-window delivery is per loader.** The Core `bin_loaders.funnel_windows` field alone decides it. Spreading, a demand of N at an N-window loader orders exactly N, one per free window, never two at the same window; funnelling, the loader takes its first window only, budget 1. An Edge config that still carries the retired `loaders_multi_window` key loads and ignores it.
@@ -186,8 +206,8 @@ An order a claim sends straight to a loader window (a changeover's retrieve, a c
 
 **What the Edge does.** The Edge says *when* to ask, from triggers only it sees, and decides nothing about a loader's windows. It sends `loader.retrieve` (`protocol/ask.go`: `LoaderRetrieveRequest`, `LoaderRetrieveResponse`) with an origin, and the orders Core makes reach it as projections. It holds no loader lock and no transaction around them, because it creates none of them. The askers (`shingo-edge/engine/loader_retrieve_ask.go`):
 
-- **Loader side:** `RequestEmptyBin` at a loader window, and the window-free push (`maybeStageLoaderEmpty` → `stageOperatorEmpty`, from `rePushOwnLoader` on a produce CLEAR or an L2's landing, and `SweepPushLoaders` at startup), both through `askLoaderEmpties`, origin `operator`.
-- **A person's full:** `RequestFullBin` at a consume window, origin `operator`.
+- **Loader side:** `RequestEmptyBin` at a loader window, and the window-free push (`maybeStageLoaderEmpty`, from `rePushOwnLoader` on a produce CLEAR or an L2's landing, and `SweepPushLoaders` at startup), both with `loaderAsk`, origin `operator`. The push does not wait for the answer: a landing calls it on the thread that reads Core's messages, the answer's included.
+- **A person's full:** `RequestFullBin` at a consume window, origin `operator`, by the same road as the empty (`requestAtLoader`).
 - **The manual retrieve:** `CreateRetrieveForAPI` forwards a retrieve to a node a loader or unloader owns (`loaderOwning`) as a person's ask; when Core makes nothing, the caller gets Core's sentence as a 409 (`LoaderRetrieveRefused`). A destination no loader owns is created directly (`createRetrieveDirect`).
 - **The unloader's U1:** `offerUnloaderFulls` sends one ask per unloader, naming the parts it serves in order, origin `side_cycle`, and does not wait; until Core answers, the unloader's first window on this Edge carries a pending note on the board. Its triggers are a produce release carrying `capture_lineside` (`MaybeCreateUnloaderFullIn`, from the release commit), the auto_push re-pull of the node's own unloader (`rePushOwnUnloader` / `rePushOwnUnloaderIfUncovered`: CLEAR, PUSH EMPTY, the U2's pickup, and the U2's landing as a fallback), and the startup sweep (`SweepPushUnloaders`). An unloader with no inbound source, or with no window on this Edge (`ownWindow`), is not asked for.
 
@@ -227,8 +247,8 @@ At a member, set-down *i*:
 **The last branch is a wait.** A set-down with nowhere to go queues the order (`CauseLoaderParkNoSlot`), and the
 scanner places it again every pass until a home or buffer frees
 (`TestPlaceForDedicatedLoader_ForeignCarrier_BufferFull_Waits`). Dispatching onto an occupied home would evict the
-occupant's record, or leave the robot standing at the home holding its bin. No code in dispatch reads
-`bin_loaders.outbound_dest`: fulls leave by order.
+occupant's record, or leave the robot standing at the home holding its bin. A set-down
+never reads `bin_loaders.outbound_dest`: fulls leave by order, a trip out of their window.
 
 **A swap's supply picks knowing where the return lands.** A supply that lifts the incoming part's oldest cart from
 its pinned home leaves a return of another part nowhere to go once the return's own home and every buffer are full,
@@ -292,7 +312,7 @@ reads Core's own loader row, not this copy.
   `node.list_response` carries `Loaders []LoaderInfo` alongside the topology, and the Edge swaps it into its cache
   and its `aggregateLoaderStore` snapshot atomically with the node list.
 - **The asks** are `loader.retrieve` (carriers for a loader or unloader), `bin.load` (LOAD) and `bin.clear`
-  (CLEAR), in `protocol/ask.go`.
+  (CLEAR), in `protocol/ask.go`. A person's are [presses](terminology.md#press-of-a-button), kept until Core answers.
 - **Orders** are ordinary `OrderRequest`s; `RetrieveEmpty` says whether a retrieve wants an empty carrier.
 
 ---
@@ -309,6 +329,11 @@ unloader's carriers to catch demand that arrived while the Edge was offline.
 
 **Concurrent asks:** Core's per-loader lock in `ReplenishLoader` serializes the read and the insert, so concurrent
 asks for one loader order once. Core's `UNIQUE(edge_uuid)` catches any remaining duplicate.
+
+**A request that lands late:** a person's request names what the station saw (`LoaderSeen`), and Core takes off it every
+carrier ordered to the loader for that station since, still on its way or landed. With none left to order, it orders
+nothing and says "an empty was ordered to W-1 after this was pressed; press again for another"
+(`TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate`).
 
 **No bins ever available:** the order stays queued. The operator sees it waiting and can cancel.
 

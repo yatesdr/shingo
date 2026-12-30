@@ -41,8 +41,8 @@ func TestOperatorStationView_CarriesCurtainState(t *testing.T) {
 	// station; an ordinary FG node with its own curtain; a node with neither.
 	// Both claims are flagged curtain-required: the state is drawn only for
 	// a claim that asks for it.
-	claim(processes.NodeClaimInput{CoreNodeName: "SYN-CV-PLN-1", SwapMode: protocol.SwapModeTwoRobotPressIndex, PairedCoreNode: "SYN-CV-PLN-2", CurtainRequired: true})
-	claim(processes.NodeClaimInput{CoreNodeName: "SYN-CV-PLN-3", SwapMode: protocol.SwapModeTwoRobot, InboundStaging: "SYN-STG-1", CurtainRequired: true})
+	claim(processes.NodeClaimInput{CoreNodeName: "SYN-CV-PLN-1", SwapMode: protocol.SwapModeTwoRobotPressIndex, PairedCoreNode: "SYN-CV-PLN-2", CurtainRequired: true, InboundSource: "SRC-GROUP"})
+	claim(processes.NodeClaimInput{CoreNodeName: "SYN-CV-PLN-3", SwapMode: protocol.SwapModeTwoRobot, InboundStaging: "SYN-STG-1", CurtainRequired: true, InboundSource: "SRC-GROUP"})
 	front := seedProcessNode(t, db, pid, sid, "SYN-CV-PLN-1")
 	back := seedProcessNode(t, db, pid, 0, "SYN-CV-PLN-2")
 	own := seedProcessNode(t, db, pid, sid, "SYN-CV-PLN-3")

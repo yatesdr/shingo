@@ -38,15 +38,12 @@ func TestResolveReportedPoints_ResolvesAnActionPointThroughTheSceneAlias(t *test
 	dest := mustNode(t, db, "SMN_007", true)
 	testdb.SeedScenePoint(t, db, "Area-01", "SMN_007", "GeneralLocation", "AP102")
 
-	node, point, ok := ResolveReportedPoints(svc, "AP102", "")
-	if !ok || node == nil {
+	node := ResolveReportedPoint(svc, "AP102")
+	if node == nil {
 		t.Fatalf("AP102 did not resolve; the alias row says it is SMN_007's action point")
 	}
 	if node.ID != dest.ID {
 		t.Errorf("AP102 resolved to %s, want SMN_007", node.Name)
-	}
-	if point != "AP102" {
-		t.Errorf("resolved point = %q, want the name the robot reported", point)
 	}
 }
 
@@ -62,11 +59,11 @@ func TestResolveReportedPoints_BareActionPointIsNotAStation(t *testing.T) {
 	testdb.SeedScenePoint(t, db, "Area-01", "SMN_007", "GeneralLocation", "AP102")
 	testdb.SeedScenePoint(t, db, "Area-01", "AP350", "ActionPoint", "")
 
-	if _, _, ok := ResolveReportedPoints(svc, "AP350", ""); ok {
+	if ResolveReportedPoint(svc, "AP350") != nil {
 		t.Fatal("AP350 resolved — it is an ActionPoint with no station bound to it, and " +
 			"any rule that reads it as a station is keying on the AP prefix")
 	}
-	why := DescribeUnresolvedPoints(svc, "AP350", "")
+	why := DescribeUnresolvedPoint(svc, "AP350")
 	if !strings.Contains(why, "action point") {
 		t.Errorf("the refusal must say what AP350 is: %q", why)
 	}
@@ -91,34 +88,12 @@ func TestResolveReportedPoints_NonStationClassesDeclineByName(t *testing.T) {
 		"PP95":  "park point",
 		"LM100": "location mark",
 	} {
-		if _, _, ok := ResolveReportedPoints(svc, point, ""); ok {
+		if ResolveReportedPoint(svc, point) != nil {
 			t.Errorf("%s resolved to a station", point)
 		}
-		if why := DescribeUnresolvedPoints(svc, point, ""); !strings.Contains(why, want) {
+		if why := DescribeUnresolvedPoint(svc, point); !strings.Contains(why, want) {
 			t.Errorf("refusal for %s = %q, must name it as a %s", point, why, want)
 		}
-	}
-}
-
-// PER NAME, NOT PER STAGE. CurrentStation is the newer reading, so a
-// CurrentStation only the alias can read must beat a LastStation that happens to
-// resolve by identity — the two names describe different moments.
-func TestResolveReportedPoints_CurrentStationWinsEvenWhenOnlyTheAliasReadsIt(t *testing.T) {
-	t.Parallel()
-	db := testdb.Open(t)
-	svc := NewNodeService(db)
-
-	current := mustNode(t, db, "SMN_007", true)
-	mustNode(t, db, "DROP-EARLIER", true)
-	testdb.SeedScenePoint(t, db, "Area-01", "SMN_007", "GeneralLocation", "AP102")
-
-	node, _, ok := ResolveReportedPoints(svc, "AP102", "DROP-EARLIER")
-	if !ok {
-		t.Fatal("nothing resolved")
-	}
-	if node.ID != current.ID {
-		t.Errorf("resolved to %s — LastStation beat CurrentStation because identity was "+
-			"tried for every name before the alias was tried for any", node.Name)
 	}
 }
 
@@ -135,10 +110,10 @@ func TestResolveReportedPoints_AmbiguousAcrossAreasDeclinesNamingBoth(t *testing
 	testdb.SeedScenePoint(t, db, "Area-01", "SMN_007", "GeneralLocation", "AP102")
 	testdb.SeedScenePoint(t, db, "Area-02", "SMN_112", "GeneralLocation", "AP102")
 
-	if _, _, ok := ResolveReportedPoints(svc, "AP102", ""); ok {
+	if ResolveReportedPoint(svc, "AP102") != nil {
 		t.Fatal("an AP102 that names two stations resolved to one of them")
 	}
-	why := DescribeUnresolvedPoints(svc, "AP102", "")
+	why := DescribeUnresolvedPoint(svc, "AP102")
 	for _, want := range []string{"SMN_007", "SMN_112", "more than one area"} {
 		if !strings.Contains(why, want) {
 			t.Errorf("the refusal must name every candidate: %q missing %q", why, want)
@@ -156,10 +131,10 @@ func TestResolveReportedPoints_RefusesADisabledNode(t *testing.T) {
 	mustNode(t, db, "SMN_001", false)
 	testdb.SeedScenePoint(t, db, "Area-01", "SMN_001", "GeneralLocation", "AP51")
 
-	if _, _, ok := ResolveReportedPoints(svc, "AP51", ""); ok {
+	if ResolveReportedPoint(svc, "AP51") != nil {
 		t.Fatal("AP51 resolved onto a disabled node")
 	}
-	if why := DescribeUnresolvedPoints(svc, "AP51", ""); !strings.Contains(why, "disabled") {
+	if why := DescribeUnresolvedPoint(svc, "AP51"); !strings.Contains(why, "disabled") {
 		t.Errorf("the refusal must say the node is disabled: %q", why)
 	}
 }
@@ -176,10 +151,10 @@ func TestResolveReportedPoints_RefusesASyntheticNodeThroughTheAlias(t *testing.T
 	testutil.MustNoErr(t, db.CreateNode(group), "create synthetic node")
 	testdb.SeedScenePoint(t, db, "Area-01", "SNF2 Lineside Market", "GeneralLocation", "AP900")
 
-	if _, _, ok := ResolveReportedPoints(svc, "AP900", ""); ok {
+	if ResolveReportedPoint(svc, "AP900") != nil {
 		t.Fatal("the alias placed a station onto a synthetic node")
 	}
-	if why := DescribeUnresolvedPoints(svc, "AP900", ""); !strings.Contains(why, "bookkeeping") {
+	if why := DescribeUnresolvedPoint(svc, "AP900"); !strings.Contains(why, "bookkeeping") {
 		t.Errorf("the refusal must say why a synthetic node is not a place: %q", why)
 	}
 }
@@ -193,10 +168,10 @@ func TestDescribeUnresolvedPoints_NeverSyncedSaysSo(t *testing.T) {
 	db := testdb.Open(t)
 	svc := NewNodeService(db)
 
-	if _, _, ok := ResolveReportedPoints(svc, "AP102", ""); ok {
+	if ResolveReportedPoint(svc, "AP102") != nil {
 		t.Fatal("AP102 resolved with no scene at all")
 	}
-	why := DescribeUnresolvedPoints(svc, "AP102", "")
+	why := DescribeUnresolvedPoint(svc, "AP102")
 	if !strings.Contains(why, "never synced") {
 		t.Errorf("refusal = %q, want the never-synced reason rather than "+
 			"'not a bin location', which would blame the map for Core's gap", why)
@@ -218,7 +193,7 @@ func TestDescribeUnresolvedPoints_CarriesNoDistanceFigure(t *testing.T) {
 	testdb.SeedScenePoint(t, db, "Area-01", "SMN_007", "GeneralLocation", "AP102")
 	testdb.SeedScenePoint(t, db, "Area-01", "CP37", "ChargePoint", "")
 
-	why := DescribeUnresolvedPoints(svc, "CP37", "")
+	why := DescribeUnresolvedPoint(svc, "CP37")
 	for _, banned := range []string{" m from", "metres", "meters", "nearest"} {
 		if strings.Contains(strings.ToLower(why), strings.ToLower(banned)) {
 			t.Errorf("refusal %q contains %q — no nearest-station math, here or anywhere", why, banned)

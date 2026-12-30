@@ -5,10 +5,10 @@ package engine
 import (
 	"encoding/json"
 	"net/http"
-	"shingo/protocol"
 	"testing"
 
 	"shingo/protocol/testutil"
+	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
@@ -151,7 +151,7 @@ func TestCMSClearEndToEnd_TheDepartureReachesTheMiddleware(t *testing.T) {
 // The row write is made to fail with a CHECK constraint on this test's own
 // database, the one way to reach that branch from the door: every other input
 // that could break the write is caught in the build. Booking and clearing in
-// two transactions (db.CreateCMSTransactions, then binManifest.ClearForReuse)
+// two transactions (db.CreateCMSTransactions, then the manifest's clear)
 // fails it: the bin comes back empty with the ledger silent.
 func TestCMSClearEndToEnd_AFailedBookingRefusesTheClear(t *testing.T) {
 	t.Parallel()
@@ -217,7 +217,7 @@ func TestCMSReplace_TheOldToteLeavesAndTheNewLoads(t *testing.T) {
 		const code = "E2E-REPLACE-PAYLOAD"
 		bin, nodeID := clearBoundaryBin(t, db, code, 24, 10)
 		full := int64(24)
-		if _, uop, err := eng.ReplaceAndBookDeparture(bin.ID, nodeID, manifest(code), code, &full); err != nil || uop != 24 {
+		if _, uop, err := eng.ReplaceAndBookDeparture(bin.ID, nodeID, manifest(code), code, &full, service.Beside{}); err != nil || uop != 24 {
 			t.Fatalf("ReplaceAndBookDeparture = uop %d, %v; want 24, nil", uop, err)
 		}
 		after, err := db.GetBin(bin.ID)
@@ -244,7 +244,7 @@ func TestCMSReplace_TheOldToteLeavesAndTheNewLoads(t *testing.T) {
 			t.Fatalf("install the refusing constraint: %v", err)
 		}
 		full := int64(24)
-		if _, _, err := eng.ReplaceAndBookDeparture(bin.ID, nodeID, manifest(code), code, &full); err == nil {
+		if _, _, err := eng.ReplaceAndBookDeparture(bin.ID, nodeID, manifest(code), code, &full, service.Beside{}); err == nil {
 			t.Fatal("the replace SUCCEEDED while the old tote's departure could not be written")
 		}
 		after, err := db.GetBin(bin.ID)
@@ -309,8 +309,8 @@ func TestCMSClearEndToEnd_UntaggedClearPostsNothingAndStillClears(t *testing.T) 
 // TestCMSClearEndToEnd_TheServiceClearStaysSilent pins the SPLIT between the two
 // clear doors, so it is deliberate rather than incidental.
 //
-// BinManifestService.ClearForReuse is what www/bin_actions.go's binClear calls —
-// the UI admin door, which an operator reaches for to REPAIR a wrong record.
+// ClearOnPage is what the bins page's Clear calls, the UI admin door, which an
+// operator reaches for to REPAIR a wrong record.
 // Booking a repair as an inventory movement writes fiction into a ledger, so that
 // door books nothing, and the obvious "helpful" refactor is to move the booking
 // down into the service where both doors would inherit it. This test is what
@@ -325,8 +325,8 @@ func TestCMSClearEndToEnd_TheServiceClearStaysSilent(t *testing.T) {
 	// used. Under the engine's door this exact fixture posts 10.
 	bin, _ := clearBoundaryBin(t, db, "E2E-UIDOOR-PAYLOAD", 24, 10)
 
-	if _, err := eng.BinManifest().ClearForReuse(bin.ID, nil, protocol.DeclaredByLifecycle); err != nil {
-		t.Fatalf("service ClearForReuse: %v", err)
+	if err := eng.ClearOnPage(bin); err != nil {
+		t.Fatalf("the bins page's Clear: %v", err)
 	}
 
 	txns, err := db.ListAllCMSTransactions(50, 0)

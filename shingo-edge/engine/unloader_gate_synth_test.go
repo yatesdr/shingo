@@ -76,7 +76,7 @@ func TestUnloaderGate_SynthClaimAutoPush_ClearAndPushEmpty(t *testing.T) {
 		f := newSynthUGFixture(t, "SGC", true)
 		f.core.set(f.nCore, true, "PART-UG")
 		before := f.core.nodeBinReads()
-		testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin")
+		testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin")
 		f.checkGate(t, "CLEAR", f.core.nodeBinReads()-before, 0, 1, 0) // the gate reads the table; the clear answers hadBin
 	})
 	t.Run("push_empty", func(t *testing.T) {
@@ -84,8 +84,8 @@ func TestUnloaderGate_SynthClaimAutoPush_ClearAndPushEmpty(t *testing.T) {
 		f := newSynthUGFixture(t, "SGP", true)
 		f.core.set(f.nCore, true, "")
 		before := f.core.nodeBinReads()
-		testutil.MustNoErr(t, f.eng.PushEmptyOut(f.n), "PushEmptyOut")
-		f.checkGate(t, "PUSH EMPTY", f.core.nodeBinReads()-before, 0, 1, 0) // the gate; the tap reads the table
+		testutil.MustNoErr(t, f.eng.PushBin(f.n, drawn(f.eng, f.n)), "PushBin")
+		f.checkGate(t, "PUSH EMPTY", f.core.nodeBinReads()-before, 0, 1, 0) // the gate reads the table; the tap reads nothing
 	})
 }
 
@@ -96,12 +96,7 @@ func TestUnloaderGate_SynthClaimAutoPush_U2Landed(t *testing.T) {
 	t.Parallel()
 	f := newSynthUGFixture(t, "SGL", true)
 	f.core.set(f.nCore, true, "")
-	nNode, err := f.db.GetProcessNode(f.n)
-	testutil.MustNoErr(t, err, "read N")
-	_, _, claim, err := f.eng.loadActiveNode(f.n)
-	testutil.MustNoErr(t, err, "load N")
-	_, u2Err := f.eng.createUnloaderEmptyOut(nNode, claim, 0)
-	testutil.MustNoErr(t, u2Err, "the U2")
+	f.core.sendOut(f.nCore) // with no tap, so without the tap's own gate
 	moves := scMovesFrom(t, f.db, f.nCore)
 	if len(moves) != 1 {
 		t.Fatalf("fixture: U2s leaving %s = %d, want 1", f.nCore, len(moves))
@@ -128,6 +123,6 @@ func TestUnloaderGate_SynthClaimAutoPushOff_FiresNothing(t *testing.T) {
 	f := newSynthUGFixture(t, "SGO", false)
 	f.core.set(f.nCore, true, "PART-UG")
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin")
 	f.checkGate(t, "CLEAR (auto_push off)", f.core.nodeBinReads()-before, 0, 0, 0)
 }

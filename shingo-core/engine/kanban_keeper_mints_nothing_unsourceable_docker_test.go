@@ -28,7 +28,7 @@ func TestKanbanKeeper_MintsNoAskForATypeNothingOutsideCanSource(t *testing.T) {
 	mntFixture(t, db, "MNA-GRP", 3, "MNA-TOTE-1", 3) // no MNA-TOTE-1 empty anywhere
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "MNA-GRP", "MNA-TOTE-1")
 
 	if st.Gap != 3 {

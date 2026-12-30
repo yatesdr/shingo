@@ -3,11 +3,9 @@
 // same fields: a changeover is the target style differing from the active
 // one, the running part is current_style ("Running <style>", "Changing over",
 // "No part running"). An empty grid says why: no positions, or none running.
-// A staged leg's tile pill says what its release is doing. operator-render.js
-// isn't DOM-free, so (as in operator-render-drain.test.js) its ES imports are
-// stripped, its imported helpers and element lookups stubbed with tiny fake
-// elements, and renderHeader, renderFooter, renderGrid and appendETAPills
-// driven against a view. A case of TestJSUnits.
+// operator-render.js isn't DOM-free, so its ES imports are stripped, its imported
+// helpers and element lookups stubbed with tiny fake elements, and renderHeader,
+// renderFooter and renderGrid driven against a view. A case of TestJSUnits.
 
 'use strict';
 
@@ -76,8 +74,7 @@ const ctx = vm.createContext({
 // (operator-board-model.js): pure, so it runs as it ships.
 vm.runInContext(fs.readFileSync(path.join(SRC_DIR, 'operator-board-model.js'), 'utf8')
     .replace(/^import\s[^;]*;/gm, '').replace(/^export\s+/gm, ''), ctx);
-vm.runInContext(src + '\nthis.renderHeader = renderHeader; this.renderFooter = renderFooter; this.renderGrid = renderGrid;' +
-    ' this.appendETAPills = appendETAPills;', ctx);
+vm.runInContext(src + '\nthis.renderHeader = renderHeader; this.renderFooter = renderFooter; this.renderGrid = renderGrid;', ctx);
 
 function findChip(root) {
     for (const c of root.children) {
@@ -130,6 +127,22 @@ eq(r.badge, 'Changing over', 'changing: footer badge');
 eq(r.header, 'Press 4 - Changing over PIA15 → PIA16', 'changing: header line leads with the badge words');
 eq(r.chip, 'PIA15 → PIA16', 'changing: style chip shows from and to');
 
+// ── The footer's count: done is the server's changeover_done ──
+// A released and an unchanged position are done though neither reads
+// switched; a position still ordering is not.
+r = render(Object.assign({}, base, {
+    process: { name: 'Press 4', active_style_id: 7, target_style_id: 9 },
+    current_style: { name: 'PIA15' },
+    target_style: { name: 'PIA16' },
+    active_changeover: { from_style_name: 'PIA15', to_style_name: 'PIA16' },
+    nodes: [
+        { node: { id: 1 }, changeover_task: { state: 'released', situation: 'swap' }, changeover_done: true },
+        { node: { id: 2 }, changeover_task: { state: 'unchanged', situation: 'unchanged' }, changeover_done: true },
+        { node: { id: 3 }, changeover_task: { state: 'staging_requested', situation: 'swap' } },
+    ],
+}));
+eq(r.status, 'PIA15 \u2192 PIA16 [2/3 nodes]', 'changing: the footer counts the positions the server says are done');
+
 // ── No part running: no current style ──
 r = render(Object.assign({}, base, {
     process: { name: 'Press 4' },
@@ -154,19 +167,6 @@ eq(gridEmpty(Object.assign({}, base, {
     process: { name: 'Press 4' }, current_style: null,
     nodes: [{ name: 'PLN_01', active_claim: null }],
 })), 'No part running — start a changeover to pick one', 'empty grid with positions and no part running');
-
-// ── A staged leg's pill: what its release is doing ──
-function pills(o) {
-    const btn = fakeEl();
-    ctx.appendETAPills(btn, [o], null);
-    return btn.children.length ? btn.children[0].children.map(c => c.textContent) : [];
-}
-eq(JSON.stringify(pills({ status: 'staged' })), '["Arrived"]', 'a staged leg not released: Arrived');
-eq(JSON.stringify(pills({ status: 'staged', release_sent: true })), '["Released · sent"]',
-    'a staged leg released here: Released · sent');
-eq(JSON.stringify(pills({ status: 'staged', release_sent: true, release_unsettled: true })),
-    '["Released, waiting on the robot system"]',
-    'a release Core holds until the robot system says whether it took it: waiting on the robot system');
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }
 console.log('operator-render state words: ' + passed + ' passed');

@@ -691,7 +691,8 @@ body.pd-body .pd-sheet { flex: 1 1 auto; min-height: 0; overflow: auto; --setpic
 /* A field's own refusal (a taken name): one line under its control, on its own row of the value box. */
 .pd-ferr { flex: 1 0 100%; margin: 2px 0 0; color: var(--chip-ink-below); font-size: 12.5px; line-height: 1.35; }
 /* .pd-inp moved to shared/components.css (U1), grouped with .set-inp; .wide went with it. */
-.pd-inp.dflt { color: var(--text-muted); }
+.pd-inp.dflt, .pd-inp:disabled { color: var(--text-muted); }
+.pd-inp:disabled { background: transparent; }
 /* .pd-note (both definitions, in order) and .pd-chk moved to shared/components.css (U1),
    grouped with .set-note and .set-chk. */
 /* .pd-chip (the plain chip) moved to shared/components.css (U1), grouped with
@@ -959,7 +960,7 @@ body.pd-body .pd-sheet { flex: 1 1 auto; min-height: 0; overflow: auto; --setpic
 .pd-scl-head { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
 .pd-scl-head b, .pd-scl-head .pd-dimlink { flex: none; white-space: nowrap; }
 .pd-scl-head .pd-dimlink { margin-left: 0; }
-.pd-scl-head .pd-dim { min-width: 0; overflow-wrap: anywhere; }
+.pd-scl-line > span { min-width: 0; overflow-wrap: anywhere; }
 
 /* ── Setup: the short path (owner, 2026-11-15) ─────────────────────────────
    The steps on the left, the line so far and what can wait on the right, the

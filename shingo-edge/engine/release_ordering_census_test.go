@@ -40,9 +40,9 @@ var releaseSurfacesWithoutGates = map[string]string{
 	"ReleaseChangeoverWaitForNode": "validates, then releases; no side effect precedes a refusal",
 	"ReleaseChangeoverWaitFor":     "the same act as ReleaseChangeoverWaitForNode, its purpose named",
 	// Quality containment's Verify Good: claim lookup, ambiguity and
-	// bin-still-standing refusals all precede the move creation; the hold
-	// marker clear follows the move as a best-effort audit write.
-	"ReleaseFromContainment": "validates, then creates the release move; the hold clear follows it",
+	// bin-still-standing refusals all precede the move creation, and the end of
+	// the hold rides the move.
+	"ReleaseFromContainment": "validates, then creates the release move, which carries the end of the hold",
 }
 
 var engineReleaseFunc = regexp.MustCompile(`func \(e \*Engine\) (Release\w+|FinalizeProduce\w+)\(`)

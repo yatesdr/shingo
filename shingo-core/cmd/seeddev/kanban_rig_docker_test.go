@@ -53,15 +53,18 @@ const (
 	rigKeeperTickSteady = 3
 	rigSnapshotBuild    = 10
 	rigIntakeDoor       = 8
-	rigParkedArm        = 8
+	// rigParkedArm reads the parked push's cart for its lock before it asks for a
+	// drop (Scanner.waitsForItsLock), one statement: was 8.
+	rigParkedArm = 9
 	// rigClearStatements is the CLEAR door's statement count on this plant.
 	// The clear's transaction also releases the bin hold (UnlockHoldTx, the
 	// emptied cart must not sit unsourced), one UPDATE: was 22. And it records
 	// the count it declares (bin_declarations, where stationlog.Fold starts),
 	// one statement: was 23. And it reads the stations that count anchors at
 	// before the cart (audit.LockAnchorsTx), one statement where no station
-	// claims the window: was 24.
-	rigClearStatements = 25
+	// claims the window: was 24. And it reads who claims the cart once the clear
+	// has its row (dispatch.RefuseRobotComingTx), one statement: was 25.
+	rigClearStatements = 26
 )
 
 // rigSide is one side of the two-off press: a claim's front and back, and its part.
@@ -143,7 +146,7 @@ func rigEnvelope(station string) *protocol.Envelope {
 }
 
 // tick is one keeper tick, and the snapshot it leaves is what card reads.
-func (r *kanbanRig) tick() { r.eng.KanbanKeeper().Tick() }
+func (r *kanbanRig) tick() { r.eng.KanbanKeeper().Tick(r.t.Context()) }
 
 // card is a kanban's line of a type, as of the last tick.
 func (r *kanbanRig) card(group, binType string) engine.KanbanLineState {
@@ -338,9 +341,9 @@ func (r *kanbanRig) clear(window, as string) int64 {
 	return cart
 }
 
-// tap is the operator at a window: the CLEAR, then the empty-out the Edge sends off it
-// (Engine.sendCartOut), a move at the unloader's outbound naming no part. The door chooses
-// where it lands.
+// tap is the operator at a window of a station older than core_sends: the CLEAR, then the
+// empty-out that station files itself, a move at the unloader's outbound naming no part. The
+// door chooses where it lands.
 func (r *kanbanRig) tap(window, outbound, as string) *orders.Order {
 	r.t.Helper()
 	return r.move(window, outbound, r.clear(window, as))

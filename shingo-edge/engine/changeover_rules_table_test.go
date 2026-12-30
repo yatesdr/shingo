@@ -295,7 +295,7 @@ const (
 // crossed only with the swap types whose rule reads it, so the golden grows by
 // rows and not by a factor:
 //   - role-change: the entering style has the other role. Read by a
-//     Sequential A/B pair's parked side (sequentialParkedSideReuses) and an
+//     Sequential A/B pair's side holding an empty (sideHoldsAnEmpty) and an
 //     Index press's reuse and shift (rules 2 and 9): those two leaving types
 //     into every entering type, on the same positions, both staged.
 //   - source: the entering style's source is one spot by Core's node list
@@ -319,9 +319,10 @@ const (
 //     Sequential: such a claim leaving into every entering
 //     type, the entering style staged or not (leave); and entering from every
 //     leaving type that marks its positions, both staged (enter).
-//   - seat: every position's carrier departed (empty). Read by the seat rules
-//     (ApplyNodeState): every leaving type into every entering type, the same
-//     positions and apart (a swap and a drop), both staged.
+//   - seat: every position's carrier departed (empty). The plan is the one for a
+//     full line (Core leaves out what the floor has done): every leaving type
+//     into every entering type, the same positions and apart (a swap and a
+//     drop), both staged.
 //   - marks: the leaving style marks every position it may for a tool change.
 //     Read by the tool change (planClearingAction): every leaving type
 //     into every entering type, the same positions, both staged.
@@ -476,8 +477,10 @@ func (r rulesRow) rowSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeC
 			continue
 		}
 		// Its spare stands there: a full of its part on a consume line, an
-		// empty on a produce one, on the bin type its part rides.
-		spare := protocol.NodeBinsRow{Node: c.KeepStagedNode, Occupied: true, BinTypeCode: "TOTE"}
+		// empty on a produce one, on the bin type its part rides, named as
+		// Core names every bin it holds.
+		spare := protocol.NodeBinsRow{Node: c.KeepStagedNode, Occupied: true, BinTypeCode: "TOTE",
+			BinID: int64(900 + len(spots))}
 		if c.Role == protocol.ClaimRoleConsume {
 			spare.PayloadCode = c.PayloadCode
 		}
@@ -514,10 +517,10 @@ func (r rulesRow) rowSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeC
 	testutil.MustNoErr(t, err, r.key()+": the row's bins record")
 	state := eng.nodeStateAt(1)
 	for _, row := range line {
-		answer, why := coreRecordAt(held, row.Node)
-		if why != "" || (answer == binThere) != row.Occupied || state(row.Node).answer() != answer {
-			t.Fatalf("%s: %s reads %v (%q), %v by the one answer; the row seats a bin there: %v",
-				r.key(), row.Node, answer, why, state(row.Node).answer(), row.Occupied)
+		answer := coreRecordAt(held, row.Node)
+		if answer == binUnanswered || (answer == binThere) != row.Occupied || state(row.Node).Empty != (answer == binNone) {
+			t.Fatalf("%s: %s reads %v, empty %v at START; the row seats a bin there: %v",
+				r.key(), row.Node, answer, state(row.Node).Empty, row.Occupied)
 		}
 	}
 	seated := map[string]bool{}
@@ -537,8 +540,9 @@ func (r rulesRow) rowSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeC
 }
 
 // rulesLineRecord is Core's bins record of the line as rulesTableSeed seats it:
-// each position either style names once, in name order, holding a bin when it
-// is a leaving style's position and the row seats the line (seated), else none.
+// each position either style names once, in name order, holding the bin the
+// seed binds there when it is a leaving style's position and the row seats the
+// line (seated), else none.
 func rulesLineRecord(leave, enter []domain.NodeClaim, seated bool) []protocol.NodeBinsRow {
 	bound := map[string]bool{}
 	for _, c := range leave {
@@ -558,8 +562,12 @@ func rulesLineRecord(leave, enter []domain.NodeClaim, seated bool) []protocol.No
 	}
 	sort.Strings(names)
 	rows := make([]protocol.NodeBinsRow, 0, len(names))
-	for _, p := range names {
-		rows = append(rows, protocol.NodeBinsRow{Node: p, Occupied: bound[p]})
+	for i, p := range names {
+		row := protocol.NodeBinsRow{Node: p, Occupied: bound[p]}
+		if row.Occupied {
+			row.BinID = int64(900001 + i) // the seed's node ids, in name order from 1
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -652,7 +660,7 @@ func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 			}
 		}
 	}
-	end := rulesEnd(plan, err, leave, enter, places, rulesActivePull(t, eng))
+	end := rulesEnd(plan, err, leave, enter, places, rulesActivePull(eng, leave))
 	if held := rulesHeldAtOnce(plan, err, leave, enter, places); held != "" {
 		if end == "ok" {
 			end = held
@@ -667,7 +675,9 @@ func (r rulesRow) line(t *testing.T, eng *Engine) (string, []string) {
 
 // rulesTableSeed makes the Edge hold one process (1) with the leaving style
 // (1) running and the entering style (2), the claims given, a node row for
-// every position either names, and each leaving position seated with a bin.
+// every position either names, and each leaving position seated with a bin: with
+// parts in it by a wired counter, but on the lower name of a produce Sequential
+// pair, the parked one with neither pulling, which holds an empty.
 // Whatever the previous row seeded is deleted first: one Edge serves every
 // row, as the preview writes nothing. The seed is one transaction, so a row
 // pays one commit, not one per statement.
@@ -682,10 +692,11 @@ func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, 
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
-	for _, tb := range []string{"process_node_runtime_states", "style_node_claims", "process_nodes", "styles", "processes"} {
+	for _, tb := range []string{"process_node_runtime_states", "style_node_claims", "process_nodes", "styles", "line_counters", "processes"} {
 		mustExec(`DELETE FROM ` + tb)
 	}
-	mustExec(`INSERT INTO processes (id, name, active_style_id) VALUES (1, 'TABLE', 1)`)
+	mustExec(`INSERT INTO processes (id, name, active_style_id, counter_enabled) VALUES (1, 'TABLE', 1, 1)`)
+	mustExec(`INSERT INTO line_counters (process_id, point, plc_name, tag_name) VALUES (1, 1, 'PLC', 'CNT')`)
 	mustExec(`INSERT INTO styles (id, process_id, name) VALUES (1, 1, 'LEAVE'), (2, 1, 'ENTER')`)
 	nodes := map[string]bool{}
 	for _, c := range append(append([]domain.NodeClaim{}, leave...), enter...) {
@@ -709,16 +720,26 @@ func rulesTableSeed(t *testing.T, eng *Engine, leave, enter []domain.NodeClaim, 
 	}
 	for _, c := range leave {
 		for _, p := range c.Positions() {
-			mustExec(`UPDATE process_node_runtime_states SET active_bin_id=900000+process_node_id, lineside_source=''
-				WHERE process_node_id IN (SELECT id FROM process_nodes WHERE core_node_name=?)`, p)
+			parts := 10
+			if partner := c.ABPartner(); partner != "" && c.Role == protocol.ClaimRoleProduce && p == min(c.CoreNodeName, partner) {
+				parts = 0
+			}
+			mustExec(`UPDATE process_node_runtime_states SET active_bin_id=900000+process_node_id, lineside_source='',
+				remaining_uop_cached=? WHERE process_node_id IN (SELECT id FROM process_nodes WHERE core_node_name=?)`, parts, p)
 		}
 	}
 	testutil.MustNoErr(t, tx.Commit(), "commit the seed")
+	eng.SetPayloadBinTypes(rulesCatalog(binTypes))
+}
+
+// rulesCatalog is Core's catalog from part, carrier pairs: a part is listed
+// once for each carrier it rides.
+func rulesCatalog(pairs [][2]string) []protocol.PayloadBinTypeInfo {
 	var pbt []protocol.PayloadBinTypeInfo
-	for _, p := range binTypes {
+	for _, p := range pairs {
 		pbt = append(pbt, protocol.PayloadBinTypeInfo{PayloadCode: p[0], BinTypeCode: p[1]})
 	}
-	eng.SetPayloadBinTypes(pbt)
+	return pbt
 }
 
 // rulesInsertClaim writes one claim row as the table gives it, bypassing the
@@ -1200,7 +1221,8 @@ func rulesHeldAtOnce(plan changeover.Plan, err error, leave, enter []domain.Node
 				switch st.Action {
 				case protocol.ActionPickup:
 					onDeck = true
-					lifted[st.Node] = true
+					// Core lifts the spare standing on the spot the fetch names.
+					lifted[st.Node], lifted[st.SpareNode] = true, true
 				case protocol.ActionDropoff:
 					onDeck = false
 				case protocol.ActionWait:
@@ -1279,7 +1301,9 @@ func rulesStartBins(leave []domain.NodeClaim, places changeoverPlaces, activePul
 //     resolves the claim target style first, orders.Manager.resolveClaimForNode):
 //     the entering claim's at the action's position, else the leaving claim's.
 //     A lift at a node the same order set a bin down on earlier is that bin (a
-//     park, a relay through staging). A lift at a line position is the bin
+//     park, a relay through staging). A bin in the way (TakesClear) is none of
+//     these: Core takes it home, wherever its set-down says. A lift at a line
+//     position is the bin
 //     that stood there at START (start), whatever the step's flags: a flag
 //     filters the lift, it does not fill the bin. So every lift at a line
 //     position is read as coming before any other order's set-down there, the
@@ -1329,8 +1353,11 @@ func rulesEndBins(plan changeover.Plan, start map[string]rulesBin, line map[stri
 			case spec.Complex != nil:
 				var held rulesBin
 				parked := map[string][]rulesBin{} // this order's set-downs not lifted again, by node
+				clears := false                   // the bin in hand is one Core takes home
 				for _, st := range spec.Complex.Steps {
 					switch here := parked[st.Node]; {
+					case st.Takes == protocol.TakesClear || (clears && st.Action == protocol.ActionDropoff):
+						clears = st.Takes == protocol.TakesClear
 					case st.Action == protocol.ActionDropoff:
 						parked[st.Node] = append(here, held)
 						held = rulesBin{}
@@ -1379,15 +1406,12 @@ func rulesEndBins(plan changeover.Plan, start map[string]rulesBin, line map[stri
 	return out
 }
 
-// rulesActivePull is the active-pull snapshot the preview reads
-// (activePullSnapshot over the process's nodes). The table seeds none, so no
-// side reads as pulling and resolveSequentialActivePull takes its tie-break,
-// the lower name parked.
-func rulesActivePull(t *testing.T, eng *Engine) map[string]bool {
-	t.Helper()
-	nodes, err := eng.db.ListProcessNodesByProcess(1)
-	testutil.MustNoErr(t, err, "the process's nodes")
-	return eng.activePullSnapshot(nodes)
+// rulesActivePull is the running side of each A/B line the preview reads
+// (pullsOf over the leaving claims). The table's rows pull on both sides, a new
+// row's default, so resolveSequentialActivePull takes its tie-break, the lower
+// name parked.
+func rulesActivePull(eng *Engine, leave []processes.NodeClaim) map[string]bool {
+	return pullsOf(leave, eng.nodeStateAt(1))
 }
 
 // ── The rules, one pin each (docs/changeover-rules.md) ─────────────────────
@@ -1421,6 +1445,32 @@ func rulesActionAt(t *testing.T, plan changeover.Plan, node string) changeover.N
 	}
 	t.Fatalf("no action at %s in %s", node, rulesRender(plan, nil))
 	return changeover.NodeAction{}
+}
+
+// rulesActionNodes is the nodes the plan acts at, in name order.
+func rulesActionNodes(plan changeover.Plan) string {
+	var out []string
+	for _, a := range plan.Actions {
+		out = append(out, a.CoreNodeName)
+	}
+	sort.Strings(out)
+	return strings.Join(out, " ")
+}
+
+// rulesStanding makes Core's bins record on the table's Edge read a bin on
+// each node named, of the bin type given (blank: the record names none), as a
+// plant's copy answers; the planner reads the type through nodeStateAt.
+func rulesStanding(t *testing.T, eng *Engine, types map[string]string) {
+	t.Helper()
+	rows := make([]protocol.NodeBinsRow, 0, len(types))
+	for n, bt := range types {
+		rows = append(rows, protocol.NodeBinsRow{Node: n, Occupied: true, BinTypeCode: bt})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Node < rows[j].Node })
+	eng.SetCoreNodes(nil, false)
+	eng.binWatchSource = eng.stationService.WatchedBinNodes
+	eng.stationService.InvalidateBinNodes() // this seed's claims, not the last one's
+	testutil.MustNoErr(t, pushBins(eng, rows...), "Core's bins record")
 }
 
 // rulesExpectLegs fails unless the action plans and its legs render as want
@@ -1756,7 +1806,7 @@ func TestChangeoverRules_9_TheIndexShiftsIntoAnIndexOnItsPositions(t *testing.T)
 	leave := rulesClaimsOn(1, idx, protocol.ClaimRoleProduce, "LINE", "PART-L", false)
 	enter := rulesClaimsOn(2, idx, protocol.ClaimRoleProduce, "LINE", "PART-E", false)
 	rulesExpectLegs(t, rulesActionAt(t, rulesPlan(t, eng, leave, enter), "LINE"), "rule 9",
-		"[wait@LINE_B(ready) pickup@LINE_B+empty dropoff@LINE]",
+		"[wait@LINE_B(ready) pickup@LINE_B+empty{PART-E} dropoff@LINE]",
 		"[wait@LINE(ready) pickup@LINE dropoff@DST_PART-L pickup@SRC_PART-E+empty{PART-E} dropoff@LINE_B]")
 }
 
@@ -1823,6 +1873,79 @@ func TestChangeoverRules_2_APressBackTheOtherStyleUsesIsSwapped(t *testing.T) {
 	}
 }
 
+// TestChangeoverRules_9_AShiftAsksWhetherTheEnteringPartRidesTheBinStanding:
+// an Index Swap into an Index Swap on the same two positions, a produce press
+// with an empty on each. The press shifts only when the entering part may ride
+// the empty the shift moves forward, the back's, by Core's rule over Core's
+// catalog (ridesStanding): of the type Core's record names there, or, where it
+// names none, of every carrier the leaving part rides. A part with no carrier
+// rows rides anything. Else each position is swapped by itself.
+func TestChangeoverRules_9_AShiftAsksWhetherTheEnteringPartRidesTheBinStanding(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	idx := rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}
+	leave := rulesClaimsOn(1, idx, protocol.ClaimRoleProduce, "LINE", "PART-L", false)
+	enter := rulesClaimsOn(2, idx, protocol.ClaimRoleProduce, "LINE", "PART-E", false)
+	const shifts, split = "LINE", "LINE LINE_B"
+	twoForTheEntering := [][2]string{{"PART-L", "TOTE"}, {"PART-E", "RACK"}, {"PART-E", "TOTE"}}
+	twoForTheLeaving := [][2]string{{"PART-L", "RACK"}, {"PART-L", "TOTE"}, {"PART-E", "RACK"}}
+	for _, c := range []struct {
+		name        string
+		catalog     [][2]string
+		front, back string // the types Core's record names on the positions; blank names none
+		want        string
+	}{
+		{"the entering part rides two carriers, the back's its second", twoForTheEntering, "TOTE", "TOTE", shifts},
+		{"the leaving part rides two, the back's one the entering part does not", twoForTheLeaving, "TOTE", "TOTE", split},
+		{"the leaving part rides two, the back's one the entering part rides too", twoForTheLeaving, "TOTE", "RACK", shifts},
+		{"one carrier each, the same, a bin of another at the back", [][2]string{{"PART-L", "TOTE"}, {"PART-E", "TOTE"}},
+			"TOTE", "RACK", split},
+		{"the leaving part has no carrier rows, the entering part may not ride the back's",
+			[][2]string{{"PART-E", "RACK"}}, "RACK", "TOTE", split},
+		{"no type named: the entering part rides every carrier the leaving part does", twoForTheEntering, "", "", shifts},
+		{"no type named: the leaving part rides one the entering part does not", twoForTheLeaving, "", "", split},
+		{"no type named, and neither part has carrier rows", nil, "", "", shifts},
+	} {
+		rulesTableSeed(t, eng, leave, enter, c.catalog)
+		rulesStanding(t, eng, map[string]string{"LINE": c.front, "LINE_B": c.back})
+		plan, err := eng.PreviewChangeoverPlan(1, 2)
+		testutil.MustNoErr(t, err, c.name)
+		if got := rulesActionNodes(plan); got != c.want {
+			t.Errorf("rule 9, %s: actions at %q, want %q: %s", c.name, got, c.want, rulesRender(plan, nil))
+		}
+	}
+}
+
+// TestChangeoverRules_2_ASharedBackStaysOnlyWhenTheEnteringPartRidesItsBin: an
+// Index Swap into an Index Swap whose front moves on (LINE to LINE_C) and
+// whose back (LINE_B) both use, a produce press. The back's empty, which Core's
+// record names TOTE (the leaving part's carrier), stays when the entering part
+// may ride it by Core's rule (ridesStanding); else it is swapped.
+func TestChangeoverRules_2_ASharedBackStaysOnlyWhenTheEnteringPartRidesItsBin(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	idx := rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}
+	leave := rulesClaimsOn(1, idx, protocol.ClaimRoleProduce, "LINE", "PART-L", false)
+	enter := rulesClaimsOn(2, idx, protocol.ClaimRoleProduce, "LINE", "PART-E", false)
+	enter[0].CoreNodeName = "LINE_C"
+	for _, c := range []struct {
+		name   string
+		enters [][2]string
+		want   string
+	}{
+		{"the entering part rides TOTE among two", [][2]string{{"PART-E", "RACK"}, {"PART-E", "TOTE"}}, "LINE LINE_C"},
+		{"the entering part rides RACK alone", [][2]string{{"PART-E", "RACK"}}, "LINE LINE_B LINE_C"},
+	} {
+		rulesTableSeed(t, eng, leave, enter, append([][2]string{{"PART-L", "TOTE"}}, c.enters...))
+		rulesStanding(t, eng, map[string]string{"LINE": "TOTE", "LINE_B": "TOTE"})
+		plan, err := eng.PreviewChangeoverPlan(1, 2)
+		testutil.MustNoErr(t, err, c.name)
+		if got := rulesActionNodes(plan); got != c.want {
+			t.Errorf("rule 2, %s: actions at %q, want %q: %s", c.name, got, c.want, rulesRender(plan, nil))
+		}
+	}
+}
+
 // TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused: rule 12's
 // omissions, each over a plan of hand-built diffs the planner would not make
 // today (it plans every position either style names; the table holds that):
@@ -1851,7 +1974,7 @@ func TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused(t *testing.T)
 		{"bare and handled by no action", nil, []processes.NodeClaim{n2}, nil, "N2", "left bare"},
 	} {
 		places := placesFor(c.from, c.to, domain.CoreNodeKinds{})
-		// N2 is bare by the one answer (binOnNode); N1 is unsure, so a bin.
+		// N2 is bare by Core's record; N1 is unsure, so a bin.
 		bare := func(n string) NodeState { return NodeState{Empty: n == "N2"} }
 		plan := BuildChangeoverPlan(c.diffs, nodes, false, nil, toolingChangeover{}, places.withLine(c.from, c.to, bare))
 		refused := false
@@ -1918,9 +2041,8 @@ type rulesNormalRow struct {
 //     with no staging: where the new bin waits reads the source when no
 //     staging answers, and Core's node list says whether it is one spot, a
 //     group (a place to wait) or a lane (none);
-//   - kept:spot, every type, and kept:staging where it is staged: the spare
-//     standing on the spot, which REQUEST takes (requestClaim); with none
-//     standing it plans the claim without its spot, the row with no axis;
+//   - kept:spot, every type, and kept:staging where it is staged: a spare
+//     standing on the spot, which changes nothing REQUEST sends;
 //   - refill:flip and refill:robot3, the Index Swap: who brings the refill;
 //   - equal-stagings:own, a staged 1-Robot Swap whose two stagings are one node;
 //   - destination:blank, every type staged, and partner:blank, the Index Swap:

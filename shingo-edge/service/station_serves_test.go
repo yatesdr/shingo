@@ -63,6 +63,7 @@ func cellClaimOn(t *testing.T, db *store.DB, styleID int64, coreNode string, rol
 		StyleID: styleID, CoreNodeName: coreNode, Role: role,
 		SwapMode: protocol.SwapModeSequential, OutboundDestination: "MARKET",
 		PayloadCode: payloads[0], AllowedPayloadCodes: payloads, UOPCapacity: 100,
+		InboundSource: "SRC-GROUP",
 	})
 	if err != nil {
 		t.Fatalf("create %s claim on %s: %v", role, coreNode, err)
@@ -516,10 +517,12 @@ func TestLoadTemplatesForBoard(t *testing.T) {
 	}
 }
 
-// TestStampBinRatios: a tile whose bound bin is another part than the claim's,
-// at another ratio, carries that bin's ratio (bin_ratio); a tile whose bin is
-// its claim's part, or another part at the same ratio, or with no bin, carries
-// none, so its JSON is what it was.
+// TestStampBinRatios: a tile whose bound bin is another part than the claim's
+// names that part (bin_part, Part), and at another ratio carries that bin's
+// ratio (bin_ratio); a tile whose bin is its claim's part, with no bin, a bin
+// whose part nobody established, or a known empty, carries neither, so its
+// JSON is what it was, and names the claim's part. A loader tile's board
+// reads its bin_state: no bin_part.
 func TestStampBinRatios(t *testing.T) {
 	db, _ := countingDB(t)
 	for _, e := range []*catalog.CatalogEntry{
@@ -542,11 +545,22 @@ func TestStampBinRatios(t *testing.T) {
 		{ActiveClaim: claim(), Runtime: seat("Q-8")},
 		{ActiveClaim: claim(), Runtime: &domain.RuntimeState{}},
 		{ActiveClaim: claim(), Runtime: seat("")},
+		{ActiveClaim: claim(), Runtime: &domain.RuntimeState{ActiveBinID: &bin, LinesidePayloadKnown: true}},
+		{ActiveClaim: claim(), Runtime: seat("Q-8"), Loader: &domain.TileLoader{}},
+		// An allowed alternate is the claim's own part (NodeClaim.Takes): its bin
+		// takes its part's ratio but is not named as another part needing P-8.
+		{ActiveClaim: &domain.NodeClaim{PayloadCode: "P-8", PiecesPerCycle: 8, AllowedPayloadCodes: []string{"P-8", "P-2"}},
+			Runtime: seat("P-2")},
 	}
-	NewStationService(db).stampBinRatios(tiles)
-	for i, want := range []int{2, 0, 0, 0, 0} {
-		if tiles[i].BinRatio != want {
-			t.Errorf("tile %d: bin_ratio %d, want %d", i, tiles[i].BinRatio, want)
+	NewStationService(db).stampBinParts(tiles)
+	for i, want := range []struct {
+		ratio       int
+		binPart, is string
+	}{{2, "P-2", "P-2"}, {0, "", "P-8"}, {0, "Q-8", "Q-8"}, {0, "", "P-8"}, {0, "", "P-8"}, {0, "", "P-8"}, {0, "", "P-8"},
+		{2, "", "P-8"}} {
+		if tiles[i].BinRatio != want.ratio || tiles[i].BinPart != want.binPart || tiles[i].Part() != want.is {
+			t.Errorf("tile %d: bin_ratio %d, bin_part %q, names %q; want %d, %q, %q", i, tiles[i].BinRatio,
+				tiles[i].BinPart, tiles[i].Part(), want.ratio, want.binPart, want.is)
 		}
 	}
 	if tiles[0].UOPRatio() != 2 || tiles[1].UOPRatio() != 8 {

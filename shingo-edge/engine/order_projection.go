@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"shingo/protocol"
+	"shingoedge/domain"
 	ordermgr "shingoedge/orders"
 	"shingoedge/store/orders"
 )
@@ -86,32 +87,72 @@ func (e *Engine) applyOrderProjection(p protocol.OrderProjection, reconcile bool
 	return created, nil
 }
 
-// resolveProjectionNode turns Core's delivery node name into this Edge's own
-// process_node id, which the operator board joins on, or nil. It fills the node
-// of an order this Edge first hears of from Core, never overriding one: for an
-// order the Edge created the row names the node that asked, and
-// UpsertProjection keeps it (the delivery node is where the bin goes, not who
-// owns the order). The id is Edge-local, so the resolution is here and may
-// fail: a manual move to storage, or another station's node, gets nil, as a
-// manually created order to the same place does, and the row still lands.
+// resolveProjectionNode is this Edge's own process_node id for an order Core
+// made, which the operator board joins on, or nil. It fills the node of an order
+// this Edge first hears of from Core, never overriding one (UpsertProjection).
+// It may fail: a manual move to storage, or another station's node, gets nil,
+// and the row still lands. An order Core made for a keep-staged spot is the
+// line's that keeps it, whether it brings a bin there or takes one home: the
+// line's CANCEL and its chip hang on the row naming it. A move that takes a bin
+// out of a loader's window is the window's (windowSentFrom).
 // PIN: TestEcho_KeepsTheEdgesOwnProcessNode, TestProjection_UnresolvableDeliveryNodeStillLandsTheRow
+// PIN: TestProjection_AKeptSpotsOrderIsItsLines, TestProjection_AMoveOutOfALoaderWindowIsTheWindows
 func (e *Engine) resolveProjectionNode(p protocol.OrderProjection) *int64 {
-	if p.DeliveryNode == "" {
-		return nil
+	if id := e.spotLine(p.DeliveryNode); id != nil {
+		return id
 	}
-	node, err := e.db.GetProcessNodeByCoreNodeNameForOrder(p.DeliveryNode, p.OrderUUID)
-	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
+	if p.DeliveryNode != "" {
+		node, err := e.db.GetProcessNodeByCoreNodeNameForOrder(p.DeliveryNode, p.OrderUUID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			// A real read failure, not a miss. Worth a line: it means the row is
 			// about to land unbound for a reason that is not "no such node here".
 			e.debugFn.Log("order projection %s: resolving delivery node %q failed: %v",
 				p.OrderUUID, p.DeliveryNode, err)
 		}
+		if err == nil && node != nil {
+			return &node.ID
+		}
+	}
+	if id := e.spotLine(p.SourceNode); id != nil {
+		return id
+	}
+	return e.windowSentFrom(p)
+}
+
+// windowSentFrom is the process node of the loader window a Core-made move
+// takes its bin out of, nil for any other order. The window's tile shows the
+// move, and its landing asks for the window's next bin (applyManualSwap). A
+// window whose loader names no outbound, or itself, as a loader's home, sends
+// nothing out: a home clear's empty leg names no node.
+func (e *Engine) windowSentFrom(p protocol.OrderProjection) *int64 {
+	if p.OrderType != protocol.OrderTypeMove || p.SourceNode == "" {
 		return nil
 	}
-	if node == nil {
+	l, err := e.loaders().LoaderForNode(domain.NodeID(p.SourceNode))
+	if err != nil || l == nil || l.OutboundDest() == "" || l.OutboundDest() == p.SourceNode {
 		return nil
 	}
-	id := node.ID
-	return &id
+	node, err := e.db.GetProcessNodeByCoreNodeNameForOrder(p.SourceNode, p.OrderUUID)
+	if err != nil || node == nil {
+		return nil
+	}
+	return &node.ID
+}
+
+// spotLine is the process node of the line that keeps spot, or kept it last
+// and has not had it cleared (processes.LeaveSpot); nil for a node that is no
+// kept spot.
+func (e *Engine) spotLine(spot string) *int64 {
+	node, _, leftBy, err := e.spotKeeper(spot)
+	if err != nil {
+		e.debugFn.Log("order projection: read who keeps %q: %v", spot, err)
+		return nil
+	}
+	if node != nil {
+		return &node.ID
+	}
+	if leftBy != 0 {
+		return &leftBy
+	}
+	return nil
 }

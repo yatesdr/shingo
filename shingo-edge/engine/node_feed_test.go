@@ -2,11 +2,13 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/service"
 	"shingoedge/store/stations"
 )
 
@@ -51,7 +53,7 @@ func TestApplyNodeList_HoldsTheDigestItApplied(t *testing.T) {
 			t.Parallel()
 			e := testEngine(t, testEngineDB(t))
 			e.ApplyNodeList(&c.resp)
-			if got := e.heldDigest(protocol.FeedNodes); got != c.wantHeld {
+			if got := e.copies.Digest(protocol.FeedNodes); got != c.wantHeld {
 				t.Errorf("held nodes digest = %q, want %q", got, c.wantHeld)
 			}
 			if len(e.CoreNodes()) != 2 {
@@ -72,8 +74,80 @@ func TestApplyNodeList_FailedLoaderWriteKeepsTheOldDigest(t *testing.T) {
 	testutil.MustNoErr(t, err, "hide core_loaders")
 
 	e.ApplyNodeList(&protocol.NodeListResponse{Nodes: feedspinNodes(), Loaders: feedspinLoaders(), Digest: "n2"})
-	if got := e.heldDigest(protocol.FeedNodes); got != "n1" {
+	if got := e.copies.Digest(protocol.FeedNodes); got != "n1" {
 		t.Errorf("held nodes digest after a failed loader write = %q, want the old n1", got)
+	}
+}
+
+// TestNodeListCopy_SurvivesARestart: a restarted Edge has Core's node list,
+// carrier lists and carrier families before it hears Core. It checks a screen's
+// positions against the list, knows what each part rides, and quotes the
+// digest, so Core sends none of it again; the list Core answers the boot's
+// request with, the same one, applies nothing.
+func TestNodeListCopy_SurvivesARestart(t *testing.T) {
+	t.Parallel()
+	first := testEngine(t, testEngineDB(t))
+	list := &protocol.NodeListResponse{Digest: "n1", PlantWide: true, Loaders: feedspinLoaders(),
+		Nodes:           append(feedspinNodes(), protocol.NodeInfo{Name: "GRP-1", NodeType: protocol.NodeClassNGRP}),
+		PayloadBinTypes: feedspinBinTypes(), Family: map[string]string{"TOTE-1": "tote"}}
+	first.ApplyNodeList(list)
+
+	eng := restartedEdge(t, first)
+	eng.stationService.SetCoreNodeResolver(eng.coreNodeNameSet)
+	if got, want := eng.CoreNodes(), first.CoreNodes(); len(want) != 3 || !reflect.DeepEqual(got, want) {
+		t.Errorf("after a restart the nodes are %v, want %v", got, want)
+	}
+	if got, want := eng.CoreNodeKinds(), first.CoreNodeKinds(); !reflect.DeepEqual(got, want) {
+		t.Errorf("after a restart the kinds are %+v, want %+v", got, want)
+	}
+	if got, known := eng.partCarriers("PART-A"); !known || !reflect.DeepEqual(got, []string{"TOTE-1"}) {
+		t.Errorf("after a restart PART-A rides %v (Core's lists known: %v), want TOTE-1", got, known)
+	}
+	if got := eng.BinTypeFamilies()["TOTE-1"]; got != "tote" {
+		t.Errorf("after a restart TOTE-1's family is %q, want tote", got)
+	}
+	pid, err := eng.db.CreateProcess("SYN-LINE", "", "", "", false)
+	testutil.MustNoErr(t, err, "process")
+	screen, err := eng.db.CreateOperatorStation(stations.Input{ProcessID: pid, Name: "SYN screen"})
+	testutil.MustNoErr(t, err, "screen")
+	if _, err := eng.stationService.SetNodes(screen, []string{"LN-9"}); !errors.Is(err, service.ErrUnknownCoreNodes) {
+		t.Errorf("a position Core's list does not hold, saved before Core is heard: %v, want it refused", err)
+	}
+	if got := eng.FeedDigests()[protocol.FeedNodes]; got != "n1" {
+		t.Errorf("after a restart the heartbeat quotes %q for the node list, want n1", got)
+	}
+	generation, written := eng.PlantGeneration(), totalChanges(t, eng.db)
+	eng.ApplyNodeList(list)
+	if eng.PlantGeneration() != generation || totalChanges(t, eng.db) != written {
+		t.Error("the list the restart kept, sent again, applied again")
+	}
+}
+
+// TestNodeListCopy_AStopAfterTheLoadersHasCoreSendAgain: the loaders of a new
+// list are written, then the row with its nodes and digest. An Edge stopped
+// between the two starts on the old nodes beside the new loaders and quotes
+// neither list, so Core sends the whole of its own, were it even the old one
+// again.
+func TestNodeListCopy_AStopAfterTheLoadersHasCoreSendAgain(t *testing.T) {
+	t.Parallel()
+	first := testEngine(t, testEngineDB(t))
+	first.ApplyNodeList(&protocol.NodeListResponse{Digest: "n1", Nodes: feedspinNodes(), Loaders: feedspinLoaders()})
+	_, err := first.db.Exec(`CREATE TRIGGER stops BEFORE UPDATE OF body ON feed_copy BEGIN SELECT RAISE(FAIL, 'stopped'); END`)
+	testutil.MustNoErr(t, err, "the stop")
+	first.ApplyNodeList(&protocol.NodeListResponse{Digest: "n2", Nodes: []protocol.NodeInfo{{Name: "LN-3"}},
+		Loaders: []protocol.LoaderInfo{sharedLoaderInfo("LD-2", "produce", "operator", "PART-B", 0, 0)}})
+
+	eng := restartedEdge(t, first)
+	loaders, err := eng.db.ListCoreLoaders()
+	testutil.MustNoErr(t, err, "loaders")
+	if len(loaders) != 1 || loaders[0].LoaderKey != "loader:LD-2" {
+		t.Fatalf("fixture: the loaders after the stop are %+v, want the new list's", loaders)
+	}
+	if _, old := eng.CoreNodes()["LN-1"]; !old {
+		t.Errorf("after the stop the nodes are %v, want the list kept before it", eng.CoreNodes())
+	}
+	if got := eng.FeedDigests()[protocol.FeedNodes]; got != "" {
+		t.Errorf("after the stop the heartbeat quotes %q for the node list, want none", got)
 	}
 }
 
@@ -84,11 +158,11 @@ func TestApplyCatalog_HoldsTheDigest(t *testing.T) {
 	e := testEngine(t, testEngineDB(t))
 	entries := []protocol.CatalogPayloadInfo{{ID: 1, Name: "Part A", Code: "PART-A", UOPCapacity: 24}}
 	e.ApplyCatalog(&protocol.CatalogPayloadsResponse{Payloads: entries})
-	if got := e.heldDigest(protocol.FeedCatalog); got != "" {
+	if got := e.copies.Digest(protocol.FeedCatalog); got != "" {
 		t.Errorf("older Core's reply held %q, want nothing", got)
 	}
 	e.ApplyCatalog(&protocol.CatalogPayloadsResponse{Payloads: entries, Digest: "c1"})
-	if got := e.heldDigest(protocol.FeedCatalog); got != "c1" {
+	if got := e.copies.Digest(protocol.FeedCatalog); got != "c1" {
 		t.Errorf("held catalog digest = %q, want c1", got)
 	}
 }
@@ -103,7 +177,7 @@ func TestApplyCatalog_TheHeldDigestWritesNothing(t *testing.T) {
 	e := testEngine(t, db)
 	e.ApplyCatalog(&protocol.CatalogPayloadsResponse{Digest: "c1",
 		Payloads: []protocol.CatalogPayloadInfo{{ID: 1, Name: "PART-A", Code: "PART-A", UOPCapacity: 24}}})
-	first, _ := e.FeedTimes(protocol.FeedCatalog)
+	first, _, _ := e.FeedTimes(protocol.FeedCatalog)
 	capacity := func() int {
 		t.Helper()
 		row, err := db.GetPayloadCatalogByCode("PART-A")
@@ -116,10 +190,10 @@ func TestApplyCatalog_TheHeldDigestWritesNothing(t *testing.T) {
 	if got := capacity(); got != 24 {
 		t.Errorf("PART-A capacity after the held digest = %d, want 24: the rows were written", got)
 	}
-	if got := e.heldDigest(protocol.FeedCatalog); got != "c1" {
+	if got := e.copies.Digest(protocol.FeedCatalog); got != "c1" {
 		t.Errorf("held catalog digest = %q, want c1", got)
 	}
-	if again, _ := e.FeedTimes(protocol.FeedCatalog); first.IsZero() || again.Before(first) {
+	if again, _, _ := e.FeedTimes(protocol.FeedCatalog); first.IsZero() || again.Before(first) {
 		t.Errorf("received time %v after %v: the held digest must still be received (the screens' as-of)", again, first)
 	}
 

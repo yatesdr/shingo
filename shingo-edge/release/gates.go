@@ -10,19 +10,24 @@
 // PIN: TestReleaseIsPure
 package release
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // Gate ids.
 const (
-	G1 = "G1" // heading to the right wait
-	G2 = "G2" // the wait's owner
-	G3 = "G3" // the point fresh
-	G4 = "G4" // configuration readable
-	G5 = "G5" // the line's pull (sequential A/B)
-	G6 = "G6" // the light curtain
-	G7 = "G7" // the lift dependency
-	G8 = "G8" // one robot per bin
-	G9 = "G9" // a pull the release does not offer (g9Name)
+	G1  = "G1"  // heading to the right wait
+	G2  = "G2"  // the wait's owner
+	G3  = "G3"  // the point fresh
+	G4  = "G4"  // configuration readable
+	G5  = "G5"  // the line's pull (sequential A/B)
+	G6  = "G6"  // the light curtain
+	G7  = "G7"  // the lift dependency
+	G8  = "G8"  // one robot per bin
+	G9  = "G9"  // a pull the release does not offer (g9Name)
+	G10 = "G10" // an order that is being ended
+	G11 = "G11" // a release pressed already
 )
 
 // g9Name is G9's row name, and the opening of its refusal.
@@ -36,6 +41,44 @@ const g9Name = "this release pulls no parts"
 // errors.Is, never the words.
 // PIN: TestPlanGolden
 var ErrPullsNoParts = errors.New(g9Name + ": release without PULL PARTS")
+
+// ErrChangeoverCancelling is G10's refusal: a press at a position a changeover
+// being cancelled changes (PlanAct), or of that changeover's own release
+// (PlanChangeover). Its legs are Core's to end or send home. A refused press
+// records nothing, so nothing of it goes when the cancel ends.
+// PIN: TestChangeoverCancel_NoReleaseAtAPositionItChanges, TestChangeoverCancel_ACancellingChangeoverIsReadOffItsRow
+var ErrChangeoverCancelling = errors.New("the changeover is being cancelled, so nothing is released where it changes the line")
+
+// ErrCancelSent is G10's refusal of a press on a leg whose own cancel has been
+// sent and not answered: Core may be ending it.
+// PIN: TestRelease_NotOnceTheOrdersCancelIsSent
+var ErrCancelSent = errors.New("RELEASE is not offered: its cancel has been sent and Core has not answered, nothing was done")
+
+// OldOrderAt is G10's refusal of a press on an order an open changeover is
+// still clearing from node (ActFacts.OldAt), and the tile's sentence there: the
+// order is the leaving style's, and its RELEASE would read the entering one.
+// PIN: TestChangeoverStart_NoReleaseWhileCoreActs, TestChangeoverStart_TheOldRobotsReleaseIsNeverTheEnteringStyles
+func OldOrderAt(node string) error {
+	return fmt.Errorf("RELEASE is not offered at %s: the changeover waits on Core to clear the robots already in process "+
+		"there, nothing was done", node)
+}
+
+// NotOrderedAt is the refusal of a changeover's own RELEASE (doors 5 and 6) at
+// a position it has not ordered for yet (Task.Waiting).
+// PIN: TestChangeoverStart_NoReleaseWhileCoreActs
+func NotOrderedAt(node string) error {
+	return fmt.Errorf("RELEASE is not offered at %s: the changeover has not ordered its robots there yet, nothing was done", node)
+}
+
+// G10's holds of a re-evaluated intent, a press made before: the node's next
+// wake plans it again, once the cancel has ended, the robots are gone or the
+// START was taken back, or Core has answered the leg's cancel.
+// PIN: TestChangeoverStart_ARememberedReleaseWaitsForItsAct
+const (
+	cancellingHold = "waiting for the changeover's cancel to end"
+	oldOrderHold   = "waiting for Core to clear the robots already in process for the changeover"
+	cancelSentHold = "waiting for Core's answer to its cancel"
+)
 
 // Gate is one row of the table.
 type Gate struct {
@@ -74,7 +117,7 @@ var Gates = []Gate{
 		[]string{"refuse:pull", "refuse:outgoing-carrier"}},
 	{G6, "the light curtain",
 		"every curtained node the leg's next segment picks up or drops at (Core's point)",
-		"not safe holds: the press is remembered, the chip says release the light curtain, the robot goes when it clears (Q8)",
+		"not safe holds: the press is remembered, the panel says release the light curtain, the robot goes when it clears (Q8)",
 		[]string{"hold:curtain", "refuse:curtain"}},
 	{G7, "the lift dependency",
 		"a leg with AwaitsLift on Core's point",
@@ -88,4 +131,13 @@ var Gates = []Gate{
 		"a pull on a release whose offer (OfferFor) makes none: every release of a leg an active changeover's task names (any situation but unchanged), under either pointer, on every swap type and at every door, and a produce release, which offers no pull (no page sends one); a press that sends a leg no disposition of its own (the pair's supply, the changeover act's legs that carry no count) is asked with the press's pull",
 		"a press that books parts to the bench refuses, whatever the release lifts: a bench pile drains only until the cutover, which strands what is left of it then, counted by nothing after; offer facts that cannot be read refuse the press (G4)",
 		[]string{"refuse:pulls-no-parts"}},
+	{G10, "an order that is being ended",
+		"every leg of an act, at every door, when a leg is at a position a changeover being cancelled changes (its task in any situation but unchanged), is an order a changeover still clears from a position it changes (engine oldOrdersOf), or has a cancel of its own sent and not answered; the changeover's own release (doors 5 and 6) whole while it is being cancelled, and at a position it has not ordered for",
+		"a press refuses, recording nothing (ErrChangeoverCancelling, OldOrderAt, ErrCancelSent, NotOrderedAt); a sweep leaves out the press with the cancelled leg instead; a re-evaluated intent holds until the cancel ends or is answered, or the changeover has cleared or taken back; a changeover row that cannot be read refuses the press (G4)",
+		[]string{"refuse:cancelling", "hold:cancelling", "refuse:old-robots", "hold:old-robots", "refuse:cancel-sent", "hold:cancel-sent",
+			"out:cancel-sent", "refuse:not-ordered"}},
+	{G11, "a release pressed already",
+		"every leg a press covers, at doors 1, 2, 5 and 6, when a person's release of it is remembered and has not gone (Intent.KeptAt)",
+		"the leg keeps the first press's answer: this one declares, moves and records nothing for it, and wakes the first; a press with no other leg to release answers when the first was made and what it waits on",
+		[]string{"hold:pressed"}},
 }

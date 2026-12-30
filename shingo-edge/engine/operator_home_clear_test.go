@@ -3,14 +3,19 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
-	"shingoedge/internal/testdb"
+	"shingoedge/domain"
+	"shingoedge/store"
+	"shingoedge/store/processes"
+	"shingoedge/uop"
 )
 
 // homeClearCore is a Core that answers the home clear with status and body,
@@ -37,6 +42,18 @@ func homeClearCore(t *testing.T, status int, body protocol.ClearHomeResponse) (*
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &clears, &others, got
+}
+
+// seedHome is a process with one position, the home.
+func seedHome(t *testing.T, db *store.DB, proc, coreNode string) int64 {
+	t.Helper()
+	procID, err := db.CreateProcess(proc, "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	nodeID, err := db.CreateProcessNode(processes.NodeInput{
+		ProcessID: procID, CoreNodeName: coreNode, Code: coreNode, Name: coreNode, Sequence: 1, Enabled: true,
+	})
+	testutil.MustNoErr(t, err, "create process node")
+	return nodeID
 }
 
 // TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing: the Edge
@@ -74,18 +91,17 @@ func TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing(t *testing.T)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			db := openIntentDB(t, testdb.Path(t))
-			defer db.Close()
-			nodeID := seedIntentNode(t, db, "CLH-PROC", "CLH-HOME")
+			db := testEngineDB(t)
+			nodeID := seedHome(t, db, "CLH-PROC", "CLH-HOME")
 			binID := int64(41)
 			_, err := db.EnsureProcessNodeRuntime(nodeID)
 			testutil.MustNoErr(t, err, "runtime")
 			testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, &binID, 3, 12), "the home's full carrier")
 			srv, clears, others, req := homeClearCore(t, c.status, c.body)
-			eng := newIntentEngine(t, db)
+			eng := testEngine(t, db)
 			bridgeCore(t, eng, srv.URL)
 
-			said, err := eng.ClearLoaderHome(nodeID)
+			said, err := eng.ClearLoaderHome(nodeID, drawn(eng, nodeID))
 			var refused *HomeClearRefused
 			var invalid *HomeClearInvalid
 			switch {
@@ -108,9 +124,10 @@ func TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing(t *testing.T)
 			}
 			rt, err := db.GetProcessNodeRuntime(nodeID)
 			testutil.MustNoErr(t, err, "read runtime")
-			if c.zeroed && (rt.RemainingUOPCached != 0 || rt.ActiveBinEpoch != 7 || !rt.LinesidePayloadKnown || rt.LinesidePayloadCode != "") {
-				t.Errorf("the zero was not recorded: uop=%d epoch=%d known=%v code=%q", rt.RemainingUOPCached, rt.ActiveBinEpoch,
-					rt.LinesidePayloadKnown, rt.LinesidePayloadCode)
+			if c.zeroed && (rt.RemainingUOPCached != 0 || rt.ActiveBinEpoch != 7 || !rt.LinesidePayloadKnown ||
+				rt.LinesidePayloadCode != "" || rt.LinesideSource != "operator") {
+				t.Errorf("the zero was not recorded: uop=%d epoch=%d known=%v code=%q said by %q", rt.RemainingUOPCached, rt.ActiveBinEpoch,
+					rt.LinesidePayloadKnown, rt.LinesidePayloadCode, rt.LinesideSource)
 			}
 			if !c.zeroed && (rt.RemainingUOPCached != 12 || rt.ActiveBinEpoch != 3) {
 				t.Errorf("a refusal before the zero changed the home: uop=%d epoch=%d", rt.RemainingUOPCached, rt.ActiveBinEpoch)
@@ -132,23 +149,134 @@ func TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing(t *testing.T)
 // refusal's sentence returns.
 func TestClearLoaderHome_ARefusalRedrawsTheHomeFromCoresRow(t *testing.T) {
 	t.Parallel()
-	db := openIntentDB(t, testdb.Path(t))
-	defer db.Close()
-	nodeID := seedIntentNode(t, db, "CLR-PROC", "CLR-HOME")
+	db := testEngineDB(t)
+	nodeID := seedHome(t, db, "CLR-PROC", "CLR-HOME")
 	cores := protocol.NodeBinsRow{Node: "CLR-HOME", State: protocol.BinsStateOccupied, Occupied: true, BinID: 52, Epoch: 4}
 	srv, _, _, _ := homeClearCore(t, http.StatusConflict, protocol.ClearHomeResponse{Status: "error",
 		Error: "CLR-HOME is already being cleared", Rows: []protocol.NodeBinsRow{cores}})
-	eng := newIntentEngine(t, db)
+	eng := testEngine(t, db)
 	bridgeCore(t, eng, srv.URL)
 	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(protocol.NodeBinsSnapshot{Digest: "d-home",
 		Rows: []protocol.NodeBinsRow{{Node: "CLR-HOME", State: protocol.BinsStateOccupied, Occupied: true, BinID: 41, Epoch: 3}}}), "hold the copy")
 
-	_, err := eng.ClearLoaderHome(nodeID)
+	_, err := eng.ClearLoaderHome(nodeID, drawn(eng, nodeID))
 	var refused *HomeClearRefused
 	if !errors.As(err, &refused) {
 		t.Fatalf("ClearLoaderHome = %v, want the refusal", err)
 	}
 	if got := eng.LocalNodeBins().Rows["CLR-HOME"]; got.BinID != 52 || got.Epoch != 4 {
 		t.Errorf("the home's row = %+v, want Core's (bin 52, epoch 4)", got)
+	}
+}
+
+// TestHomeClear_IsKeptUntilCoreAnswers: a home's clear pressed while Core is
+// silent is a row of the log, naming the bin and the load the tile showed, and the
+// tile says it waits; pressed again it is the same press. Core's answer does here what
+// it does for a tap that waits, before a restart and after one: the seat takes the
+// zero, and the tile shows a refusal. A seat that has moved on to a later load takes
+// nothing.
+func TestHomeClear_IsKeptUntilCoreAnswers(t *testing.T) {
+	t.Parallel()
+	zeroed := protocol.ClearHomeResponse{Status: "ok", Arm: protocol.ClearArmSpot, BinID: 41, DeltaEpoch: 7}
+	for _, c := range []struct {
+		name     string
+		status   int
+		body     protocol.ClearHomeResponse
+		sentence string
+		later    bool // the home was loaded again before the answer came
+		uop      int
+		epoch    int64
+	}{
+		{name: "yes", status: http.StatusOK, body: zeroed, uop: 0, epoch: 7},
+		{name: "yes, and loaded since", status: http.StatusOK, body: zeroed, later: true, uop: 20, epoch: 9},
+		{name: "no", status: http.StatusConflict, body: protocol.ClearHomeResponse{Status: "error"}, sentence: "the bin changed",
+			uop: 12, epoch: 3},
+	} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restarted %v", c.name, restart), func(t *testing.T) {
+				t.Parallel()
+				eng, home := homeAtASilentCore(t, true)
+
+				_, err := eng.ClearLoaderHome(home, drawn(eng, home))
+				s := onePressOut(t, eng)
+				waits := domain.PressWaits("BRING PARTIAL HOME", s.env.Timestamp)
+				var out *PressOut
+				if !errors.Is(err, ErrAskPending) || !errors.As(err, &out) || err.Error() != waits || tileSays(eng, "HC-HOME") != waits {
+					t.Fatalf("pressed = %v and the tile says %q, want %q in both", err, tileSays(eng, "HC-HOME"), waits)
+				}
+				if s.key != inLog || s.BinID != 41 || s.Epoch != 3 {
+					t.Errorf("it is an %s naming bin %d load %d; want a row of the log, bin 41 load 3", s.key, s.BinID, s.Epoch)
+				}
+				if _, err := eng.ClearLoaderHome(home, drawn(eng, home)); !errors.As(err, &out) || err.Error() != waits || len(pressesOut(t, eng)) != 1 {
+					t.Errorf("pressed again = %v with %d waiting, want it to be the first: %q", err, len(pressesOut(t, eng)), waits)
+				}
+				if c.later {
+					bin := int64(41)
+					testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(home, nil, &bin, 9, 20), "loaded again")
+				}
+				if restart {
+					db := eng.db
+					eng = testEngine(t, db)
+					eng.SetInventoryDeltaSink(uop.New(db, "test.station", db, db))
+					adoptActs(eng)
+					if got := tileSays(eng, "HC-HOME"); got != waits {
+						t.Errorf("after the restart the tile says %q, want %q", got, waits)
+					}
+				}
+
+				answerPress(t, eng, s, c.status, c.body, c.sentence)
+
+				rt, err := eng.db.GetProcessNodeRuntime(home)
+				testutil.MustNoErr(t, err, "the seat")
+				says := ""
+				if c.sentence != "" {
+					says = refusedSays(s, "BRING PARTIAL HOME", "41", c.sentence)
+				}
+				if got := tileSays(eng, "HC-HOME"); got != says || rt.RemainingUOPCached != c.uop || rt.ActiveBinEpoch != c.epoch || len(pressesOut(t, eng)) != 0 {
+					t.Errorf("answered, the tile says %q, the seat holds %d of load %d and %d presses are out; want %q, %d, %d and none",
+						got, rt.RemainingUOPCached, rt.ActiveBinEpoch, len(pressesOut(t, eng)), says, c.uop, c.epoch)
+				}
+			})
+		}
+	}
+}
+
+// homeAtASilentCore is a home whose tile shows bin 41 under its third load, 12
+// parts on it, at a Core that takes presses from the log (or not) and answers none.
+func homeAtASilentCore(t *testing.T, keeps bool) (*Engine, int64) {
+	t.Helper()
+	db := testEngineDB(t)
+	eng, home, bin := testEngine(t, db), seedHome(t, db, "HC-PROC", "HC-HOME"), int64(41)
+	eng.SetInventoryDeltaSink(uop.New(db, "test.station", db, db))
+	_, err := db.EnsureProcessNodeRuntime(home)
+	testutil.MustNoErr(t, err, "the seat")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(home, nil, &bin, 3, 12), "the home's full")
+	holdActableBins(t, eng, protocol.NodeBinsRow{Node: "HC-HOME", Occupied: true, BinID: bin, Epoch: 3})
+	eng.setAskKinds(protocol.AskKinds())
+	eng.asks.mu.Lock()
+	eng.asks.waitClock = waitRunOut{clock.Real()}
+	eng.asks.mu.Unlock()
+	coreTakesPresses(eng, keeps)
+	return eng, home
+}
+
+// TestHomeClear_AnOlderCoreGetsAQuestion: a Core that takes no press from the log is
+// asked for AskTTL, as before, and the tile says nothing of it. Its refusal past the
+// zero it made has the seat take the zero.
+func TestHomeClear_AnOlderCoreGetsAQuestion(t *testing.T) {
+	t.Parallel()
+	eng, home := homeAtASilentCore(t, false)
+	_, err := eng.ClearLoaderHome(home, drawn(eng, home))
+	s := onePressOut(t, eng)
+	var out *PressOut
+	if !errors.Is(err, ErrAskPending) || errors.As(err, &out) || s.key != protocol.SubjectEdgeAsk ||
+		s.env.ExpiresAt.Sub(s.env.Timestamp) != protocol.AskTTL || tileSays(eng, "HC-HOME") != "" {
+		t.Errorf("asked = %v, under %s until %v, and the tile says %q; want a question", err, s.key, s.env.ExpiresAt, tileSays(eng, "HC-HOME"))
+	}
+	answerPress(t, eng, s, http.StatusInternalServerError, protocol.ClearHomeResponse{Status: "error", BinID: 41, DeltaEpoch: 7}, "the clear could not choose")
+	rt, err := eng.db.GetProcessNodeRuntime(home)
+	testutil.MustNoErr(t, err, "the seat")
+	if rt.RemainingUOPCached != 0 || rt.ActiveBinEpoch != 7 {
+		t.Errorf("after a refusal past the zero the seat holds %d of load %d, want 0 of load 7", rt.RemainingUOPCached, rt.ActiveBinEpoch)
 	}
 }

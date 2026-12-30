@@ -8,26 +8,18 @@ import (
 	"shingocore/store/orders"
 )
 
-// One burial handler, two entry points: a complex order's bin can be found
-// buried at intake and again on the scanner's re-resolve. They differ in where
-// the payload code comes from (handed in at intake, read off the order on
-// replay) and in who parks (intake parks the demand itself; the replay is the
-// scanner's, which parks what it could not dispatch). Everything else is one
-// body (handleComplexBurial), so a fix lands at both or neither.
-// PIN: TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles
-// PIN: TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles
-
 // handleComplexBurial records why a complex demand is waiting and hands it its
 // own excavation: the demand is re-parented, wears `reshuffling`, and comes
-// back through `pending` and its one acquire. announce may be nil. exchanged:
-// a dig refused by a hard claim was answered by a claim exchange instead
-// (claim_exchange.go); nothing was parked and the demand is acquired again.
-func (d *Dispatcher) handleComplexBurial(order *orders.Order, payloadCode string, buried *BuriedError, announce func()) (exchanged bool) {
+// back through `pending` and its one acquire. The demand is acquiring, so
+// writing the cause is the retry: the scanner parks what it could not dispatch
+// and tells the station. exchanged: a dig refused by a hard claim was answered
+// by a claim exchange instead (claim_exchange.go); nothing was parked and the
+// demand is acquired again.
+// PIN: TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles
+func (d *Dispatcher) handleComplexBurial(order *orders.Order, buried *BuriedError) (exchanged bool) {
+	payloadCode := order.PayloadCode
 	park := func(code protocol.QueueCode, cause QueueCause, params QueueParams) {
 		d.setQueueReason(order, code, cause, buriedIn(d.db, params))
-		if announce != nil {
-			announce()
-		}
 	}
 
 	// A READ THAT FAILED IS NOT A LANE THAT IS MISSING — see read_vs_missing.go.
@@ -35,8 +27,7 @@ func (d *Dispatcher) handleComplexBurial(order *orders.Order, payloadCode string
 	// acquiring set, so the fulfillment scanner's ordinary retry brings it back.
 	lane, err := d.db.GetNode(buried.LaneID)
 	if readFailed(err) {
-		d.dbg("complex: could not read buried lane %d for demand %d (%v) — holding", buried.LaneID, order.ID, err)
-		park(protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{Payload: payloadCode})
+		d.parkUnread(order, protocol.QueueWaitingForSlot, fmt.Errorf("read buried lane %d: %w", buried.LaneID, err))
 		return false
 	}
 	if err != nil || lane == nil {
@@ -135,9 +126,7 @@ func (d *Dispatcher) handleComplexBurial(order *orders.Order, payloadCode string
 
 	case laneClearReadFailed:
 		// A failed read is not a fact about the lane: hold and retry.
-		d.dbg("complex: could not read %s while planning a dig for demand %d (%v) — holding",
-			lane.Name, order.ID, res.err)
-		park(protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{Payload: payloadCode})
+		d.parkUnread(order, protocol.QueueWaitingForSlot, fmt.Errorf("read %s while planning a dig: %w", lane.Name, res.err))
 
 	case laneClearNoGroup:
 		d.failOrderInternal(order, codeInvalidNode, fmt.Sprintf(
@@ -150,17 +139,4 @@ func (d *Dispatcher) handleComplexBurial(order *orders.Order, payloadCode string
 			fmt.Sprintf("cannot plan reshuffle: %v", res.err))
 	}
 	return false
-}
-
-// planBuriedReshuffleAtIntake is the intake entry: the station is waiting on an
-// answer to the request it just made, so every park is announced.
-func (d *Dispatcher) planBuriedReshuffleAtIntake(order *orders.Order, payloadCode, stationID string, buried *BuriedError) {
-	d.handleComplexBurial(order, payloadCode, buried, func() { d.parkBorn(order) })
-}
-
-// handleComplexBuriedOnReplay is the scanner entry: the demand is already
-// acquiring, so writing the cause IS the retry (the scanner parks it) and there
-// is nothing new to announce.
-func (d *Dispatcher) handleComplexBuriedOnReplay(order *orders.Order, buried *BuriedError) bool {
-	return d.handleComplexBurial(order, order.PayloadCode, buried, nil)
 }

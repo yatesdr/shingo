@@ -1,6 +1,6 @@
 // wiring_concurrent_tick_test.go: the state machine while ticks run. Multi-bin
 // choreography (swap, release, flip) while the cell keeps cycling: each test
-// sets up a multi-bin scenario, fires the event, fires EventCounterDelta at
+// sets up a multi-bin scenario, fires the event, counts strokes at
 // chosen points, and asserts per-tick attribution to the right bucket or bin
 // and the final runtime state.
 package engine
@@ -42,13 +42,10 @@ func TestRegression_MultiBinAtPairedNodes_TicksAttributeCorrectly(t *testing.T) 
 	sink := &fakeDeltaSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
-	eng.Events.Emit(Event{
-		Type: EventCounterDelta,
-		Payload: CounterDeltaEvent{
-			ProcessID: processID,
-			StyleID:   styleID,
-			Delta:     7,
-		},
+	countStrokes(eng, CounterDeltaEvent{
+		ProcessID: processID,
+		StyleID:   styleID,
+		Delta:     7,
 	})
 
 	if len(sink.binCalls) != 1 {
@@ -91,9 +88,9 @@ func TestRegression_TickDuringABFlip(t *testing.T) {
 	eng.SetInventoryDeltaSink(sink)
 
 	// Pre-flip tick → A's bin.
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 3,
-	}})
+	})
 
 	// Release A → the line moves to B. releaseFlipPartner flushes before
 	// swapping active-pull; the flush ensures any pre-flip deltas are
@@ -103,9 +100,9 @@ func TestRegression_TickDuringABFlip(t *testing.T) {
 	testutil.MustNoErr(t, eng.releaseFlipPartner(nodeA), "releaseFlipPartner")
 
 	// Post-flip tick → B's bin.
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 4,
-	}})
+	})
 
 	if len(sink.binCalls) != 2 {
 		t.Fatalf("bin calls = %d, want 2 (one per side): %+v",
@@ -171,9 +168,9 @@ func TestRegression_TickDuringPullPartsLinesideWindow(t *testing.T) {
 	// pickup window. First 20 should drain the bucket; the rest
 	// (clamped to 0 minimum) hit the bin.
 	for i := 0; i < 8; i++ {
-		eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 5,
-		}})
+		})
 	}
 
 	bucketDrained := 0
@@ -228,9 +225,9 @@ func TestRegression_TickDuringPartialBackPickupWindow(t *testing.T) {
 
 	// During-window: 3 ticks, all attribute to the released bin.
 	for i := 0; i < 3; i++ {
-		eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 2,
-		}})
+		})
 	}
 	preCount := len(sink.binCalls)
 	for _, c := range sink.binCalls {
@@ -246,9 +243,9 @@ func TestRegression_TickDuringPartialBackPickupWindow(t *testing.T) {
 	eng.HandleBinPickedUp(orderUUID, binID, "PB-PICKUP-NODE")
 
 	// Post-pickup tick must not attribute to the released bin.
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 2,
-	}})
+	})
 	for _, c := range sink.binCalls[preCount:] {
 		if c.BinID == binID {
 			t.Errorf("post-pickup tick attributed to released bin=%d (must not — pickup cleared ActiveOrderID)",
@@ -292,17 +289,17 @@ func TestRegression_TickDuringChangeoverRunout(t *testing.T) {
 
 	// Fire ticks under from-style — these are pre-release runout ticks.
 	for i := 0; i < 3; i++ {
-		eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: fromStyleID, Delta: 5,
-		}})
+		})
 	}
 
 	// to-style ticks before cutover: the to-style claims the node too, so
 	// they are charged under its claim — to the bin still bound there.
 	for i := 0; i < 2; i++ {
-		eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: toStyleID, Delta: 5,
-		}})
+		})
 	}
 
 	// All 5 ticks land on the from-style bin, still bound.
@@ -371,9 +368,9 @@ func TestRegression_TickDuringTwoRobotSwap(t *testing.T) {
 	// Ticks during the swap (R1 enroute, hasn't picked up yet) attribute
 	// to evac bin.
 	for i := 0; i < 4; i++ {
-		eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 3,
-		}})
+		})
 	}
 
 	for _, c := range sink.binCalls {
@@ -398,8 +395,7 @@ func TestRegression_TickDuringTwoRobotSwap(t *testing.T) {
 // back to X must not leave Y's runtime UOP polluting X's tracking.
 // Each tick resolves the node's claim under its own style
 // (store.ExactStyle) and is charged to the bin bound at the node: after
-// the pivot to Y, an X-style tick (one stamped before the flip reached the
-// reporting point) still finds X's claim and is charged to the Y bin,
+// the pivot to Y, an X-style tick (one read before the flip) still finds X's claim and is charged to the Y bin,
 // and Y-style ticks decrement Y's runtime. Pivot back to X with a fresh
 // bin: ticks resume against the new X bin, and the runtime starts from
 // the new bin's count, not Y's residue or X's prior session.
@@ -422,9 +418,9 @@ func TestRegression_ChangeoverDoesNotCarryUOPAcrossStyles(t *testing.T) {
 	eng.SetInventoryDeltaSink(sink)
 
 	// 30 units consumed under X.
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleX, Delta: 30,
-	}})
+	})
 	rt, _ := db.GetProcessNodeRuntime(nodeID)
 	if rt.RemainingUOPCached != 170 {
 		t.Errorf("after X tick: runtime=%d, want 170 (200-30)", rt.RemainingUOPCached)
@@ -444,18 +440,18 @@ func TestRegression_ChangeoverDoesNotCarryUOPAcrossStyles(t *testing.T) {
 	// X-style tick: X claims the node, so it is charged to the bin bound
 	// there, Y's: 150 → 145.
 	sink.binCalls = nil
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleX, Delta: 5,
-	}})
+	})
 	if len(sink.binCalls) != 1 || sink.binCalls[0].BinID != binY {
 		t.Errorf("post-pivot X tick attribution: %+v (want one call to the bound bin %d)", sink.binCalls, binY)
 	}
 
 	// Y-style tick: decrements Y's bin from 145 → 125.
 	sink.binCalls = nil
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleY, Delta: 20,
-	}})
+	})
 	rt, _ = db.GetProcessNodeRuntime(nodeID)
 	if rt.RemainingUOPCached != 125 {
 		t.Errorf("after Y tick: runtime=%d, want 125 (150-5-20, NOT 170-20=150 from X residue)",
@@ -474,9 +470,9 @@ func TestRegression_ChangeoverDoesNotCarryUOPAcrossStyles(t *testing.T) {
 	db.SetProcessNodeRuntimeWithBin(nodeID, &claimX, &bidX2, 200) // fresh X capacity
 
 	sink.binCalls = nil
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleX, Delta: 10,
-	}})
+	})
 	rt, _ = db.GetProcessNodeRuntime(nodeID)
 	if rt.RemainingUOPCached != 190 {
 		t.Errorf("post-Y→X fresh runtime=%d, want 190 (200-10, NOT 130-10=120 from Y residue or 170-10=160 from prior X)",

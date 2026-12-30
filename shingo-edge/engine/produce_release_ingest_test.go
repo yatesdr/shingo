@@ -15,7 +15,6 @@ import (
 	"shingoedge/logship"
 	"shingoedge/store"
 	"shingoedge/store/catalog"
-	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 )
 
@@ -545,7 +544,6 @@ func TestProduceRelease_EveryReaderReadsTheSeatAsEmpty(t *testing.T) {
 	testutil.MustNoErr(t, err, "the supply leg's steps")
 	steps, err := decodeSteps(stepsJSON)
 	testutil.MustNoErr(t, err, "decode the supply leg's steps")
-	now := time.Now()
 	for _, r := range []struct {
 		reader, want string
 		answer       func() string
@@ -555,7 +553,7 @@ func TestProduceRelease_EveryReaderReadsTheSeatAsEmpty(t *testing.T) {
 			hold, past := betweenBins(rt, fxPart, holdCap(claim), 1)
 			return fmt.Sprint(hold, past)
 		}},
-		{"recordedOtherPart", "false", func() string { return fmt.Sprint(recordedOtherPart(rt, claim)) }},
+		{"RecordsOtherPart", "false", func() string { return fmt.Sprint(rt.RecordsOtherPart(claim)) }},
 		{"binAtNode", `0 "" 0`, func() string {
 			bin, part, epoch := h.eng.binAtNode(rt, claim)
 			return fmt.Sprintf("%d %q %d", bin, part, epoch)
@@ -563,15 +561,10 @@ func TestProduceRelease_EveryReaderReadsTheSeatAsEmpty(t *testing.T) {
 		{"SeatPart", `""`, func() string { return fmt.Sprintf("%q", rt.SeatPart(fxPart)) }},
 		{"seatRatio", fmt.Sprint(claim.PiecesPerCycle), func() string { return fmt.Sprint(h.eng.seatRatio(rt, claim)) }},
 		{"cartOfThePart", "false", func() string { return fmt.Sprint(cartOfThePart(rt, claim)) }},
-		{"seatEpoch", "0", func() string { return fmt.Sprint(seatEpoch(rt, fxBin)) }},
 		{"drainOf", fmt.Sprint(DrainUnknown), func() string { return fmt.Sprint(drainOf(rt, true)) }},
-		{"nodeStateOf", fmt.Sprint(SeatEmpty, DrainUnknown, false, false), func() string {
-			st := nodeStateOf(rt, true, map[string]binAnswer{}, fxPress, now)
-			return fmt.Sprint(st.Seat, st.Drain, st.Empty, st.Answered)
-		}},
-		{"landedHere", "false", func() string { return fmt.Sprint(landedHere(rt, now)) }},
-		{"binOnNode", fmt.Sprint(binUnanswered), func() string {
-			return fmt.Sprint(binOnNode(map[string]binAnswer{}, fxPress, rt, now))
+		{"nodeStateOf", fmt.Sprint(SeatEmpty, DrainUnknown), func() string {
+			st := nodeStateOf(rt, true)
+			return fmt.Sprint(st.Seat, st.Drain)
 		}},
 		{"cellPlacementOutstanding", "true", func() string {
 			return fmt.Sprint(h.eng.cellPlacementOutstanding(node, claim, steps))
@@ -680,24 +673,18 @@ func TestProduceRelease_TheSeatKeepsTheClosedCartUntilItLeaves(t *testing.T) {
 				Epoch: releasedEpoch + 1, Actor: "operator"})
 		}},
 		{"a count Core made for it (Record Count's, CLEAR's)", "open none, closed none", func(t *testing.T, h *relHarness, _ int64) {
-			rt := runtimeOf(t, h.eng, h.nodeID)
-			landed, err := h.eng.setSeatCountLocked(processes.CarrierOf(rt), rt.ActiveClaimID, 40, fxBin, releasedEpoch+1, "")
+			landed, _, err := h.eng.countAtRow(atSeat(h.eng, h.nodeID, answered(fxBin, releasedEpoch+1, 40)))
 			testutil.MustNoErr(t, err, "the count")
 			if !landed {
 				t.Error("the count did not land on the empty seat")
 			}
 		}},
 		{"a count Core made for another cart", closedCart, func(t *testing.T, h *relHarness, _ int64) {
-			rt := runtimeOf(t, h.eng, h.nodeID)
-			_, err := h.eng.setSeatCountLocked(processes.CarrierOf(rt), rt.ActiveClaimID, 40, other, 1, "")
+			_, _, err := h.eng.countAtRow(atSeat(h.eng, h.nodeID, answered(other, 1, 40)))
 			testutil.MustNoErr(t, err, "the count")
 		}},
-		{"a LOAD", fmt.Sprintf("open %d, closed none", next), func(t *testing.T, h *relHarness, _ int64) {
-			node, err := h.db.GetProcessNode(h.nodeID)
-			testutil.MustNoErr(t, err, "read the node")
-			rt := runtimeOf(t, h.eng, h.nodeID)
-			bin := next
-			h.eng.seatManuallyLoadedBin(node, rt, rt.ActiveClaimID, &bin, 1, 10, fxPart)
+		{"a LOAD", fmt.Sprintf("open %d, closed none", next), func(_ *testing.T, h *relHarness, _ int64) {
+			h.eng.seatPressed(atSeat(h.eng, h.nodeID, loadCount(next, 1, 10)), fxPart)
 		}},
 		{"Core's lifecycle count and generation refresh", closedCart, func(_ *testing.T, h *relHarness, _ int64) {
 			h.eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: fxBin, CoreNodeName: fxPress, NewRemaining: 0,
@@ -791,5 +778,42 @@ func TestFinalize_TheIngestIsAnchoredAtTheRowThatClosedTheSeat(t *testing.T) {
 	testutil.MustNoErr(t, rows.Err(), "the draws")
 	if len(below) != before || len(above) != after {
 		t.Errorf("draws at or below the ingest's row %v, above it %v: want %d and %d", below, above, before, after)
+	}
+}
+
+// TestProduceRelease_ABinTheStrokesFilledShipsAsTheClaimsPart: bin 77,
+// recorded as PART-OLD at 0, is filled to the level, asked for and released.
+// Every draw that filled it names PART-NEW, the part Core binds the bin to at
+// its first stroke (the first draw records the seat it read: PART-OLD), and
+// the release's ingest names PART-NEW, bin 77 and its count of 40.
+func TestProduceRelease_ABinTheStrokesFilledShipsAsTheClaimsPart(t *testing.T) {
+	t.Parallel()
+	e, db, f := otherPartsProduction(t, "PART-OLD", 0)
+	nodeID := f.node(t, "PROD")
+	charges := []int{1, 39}
+	for _, n := range charges {
+		countStrokes(e, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: int64(n)})
+	}
+	draws := drawsAt(t, db, nodeID)
+	if len(draws) != len(charges) || draws[0].In.CartPart != "PART-OLD" {
+		t.Fatalf("draws %+v, want %d, the first reading the bin as PART-OLD", draws, len(charges))
+	}
+	for i, d := range draws {
+		if d.In.Part != "PART-NEW" || d.In.Role != protocol.ClaimRoleProduce || d.Out.Charge != charges[i] {
+			t.Errorf("draw %d: part %q, role %q, charge %d, want PART-NEW, produce, %d", i, d.In.Part, d.In.Role,
+				d.Out.Charge, charges[i])
+		}
+	}
+	e.sweepCellLevels()
+	live, err := db.ListActiveOrdersByProcessNode(nodeID)
+	testutil.MustNoErr(t, err, "the position's orders")
+	if len(live) != 1 {
+		t.Fatalf("at the level the keeper made %d order(s), want 1", len(live))
+	}
+	markStaged(t, db, live[0].ID)
+	testutil.MustNoErr(t, e.ReleaseOrderWithLineside(live[0].ID, ReleaseDisposition{CalledBy: "Pat"}), "RELEASE")
+	ingests, _ := listIngests(t, db)
+	if len(ingests) != 1 || ingests[0].PayloadCode != "PART-NEW" || ingests[0].BinID != 77 || ingests[0].Quantity != 40 {
+		t.Errorf("the release shipped %+v, want one ingest of PART-NEW, bin 77, 40", ingests)
 	}
 }

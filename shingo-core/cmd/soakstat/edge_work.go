@@ -30,7 +30,7 @@ import (
 //     tag, no path, and each statement named by the first table in its text.
 //   - PLC ticks: the reading rows of the Edge's station log with a positive
 //     delta, one per counted read of a reporting point or a station counter
-//     (the Edge's Engine.countRead and countLineRead), in every era: the
+//     (the Edge's Engine.countRead), in every era: the
 //     readings history its v71 made from counter_snapshots, and the live eras.
 //     The log keeps them longer than any run (logship.Keep). The "counter
 //     delta" log line is a debug line the log gate can switch off, so it is

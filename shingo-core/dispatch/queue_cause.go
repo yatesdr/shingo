@@ -1,5 +1,7 @@
 package dispatch
 
+import "shingocore/dispatch/plan"
+
 // QueueCause is the engineer-facing tag that lands on orders.queue_cause:
 // where in the pipeline a wait arose, beside protocol.QueueCode, which says
 // why in words an operator reads. Every cause a Core wait can carry is a
@@ -57,7 +59,7 @@ const (
 	CauseLaneOccupied QueueCause = "lane-occupied"
 	// CauseLaneLocked — the reshuffle planner found the lane already dug by another.
 	CauseLaneLocked QueueCause = "lane-locked"
-	// CauseIntakeBuried — the target was buried at intake; the arms after it
+	// CauseIntakeBuried — a complex order's target is buried; the arms after it
 	// narrow to a more specific cause when they can.
 	CauseIntakeBuried QueueCause = "intake-buried"
 	// CauseDugLaneHeld — the order's dig is done and the lane it opened is still
@@ -132,6 +134,14 @@ const (
 	// sentence names the taking order (TakenByOrderID) and the order's history
 	// keeps the take after the cause is overwritten.
 	CauseBinTaken QueueCause = "bin-taken"
+	// CauseCartLocked — the order's own cart is locked where it stands: by its
+	// window's hold until the PUSH or the dwell, or by a person. The order takes
+	// nothing at its drop while it waits.
+	CauseCartLocked QueueCause = "cart-locked"
+	// CausePressWaits — a cart's trip out of a loader's window, while a person's
+	// press that names the cart waits in its station's log, or is a LOAD Core gave
+	// up: the robot would take the cart away before Core knows what is in it.
+	CausePressWaits QueueCause = "press-waits"
 	// CauseSlotTaken — a dig whose demand outranks this order took the slot this
 	// order had only promised itself (the older demand wins; a reshuffle carries
 	// its demand's rank; the loser drops the hold and records who took it). The
@@ -279,12 +289,11 @@ const (
 	// admission declined to answer and the caller held the move. Without it a
 	// compound leg held on an unreadable lane carries a blank row.
 	CauseAdmissionError QueueCause = "admission-error"
-	// CauseReadFailed — a read Core needed to make a decision did not answer, so
-	// the order is holding until it does. NOT lane-busy, and the separation is
-	// the point: during a database outage dozens of orders park at once, and an
-	// operator surface that renders that as congestion sends someone to look at
-	// lanes. This says "the system could not read", which is a different
-	// investigation and a different fix.
+	// CauseReadFailed — a read or a write of Core's own did not go through, so the
+	// order holds until the database answers (ParkUnread). It is no lane-busy: in a
+	// database outage dozens of orders park at once, and a wait that read as
+	// congestion would send someone to look at lanes. The row's sentence is
+	// databaseSilent's, as for every cause of a failed read (Unread).
 	CauseReadFailed QueueCause = "read-failed"
 	// CauseLoaderSourceUnreadable — the dedicated-loader pool could not be read
 	// (the source node, the loader home, the loader, its members, or the bins on
@@ -340,8 +349,9 @@ const (
 	CauseReserveHolding QueueCause = "reserve-holding"
 	// CauseHoldingForOutside — the complex reserve holds a pickup at a position
 	// its cell depends on, for the carrier there: one is coming to the vacant
-	// position, or the one standing there is named by a live move taking it
-	// away (reserveHoldingForOutside). Rendered as waiting_for_outside.
+	// position, the one standing there is named by a live move taking it away,
+	// or the leg cannot take it and Core has said why it stays
+	// (reserveHoldingForOutside). Rendered as waiting_for_outside.
 	CauseHoldingForOutside QueueCause = "holding-for-outside"
 	// CauseComplexSlotReserve — the multi-slot reserve did not complete. Its
 	// value moved from "slot-reserve", one character from
@@ -462,12 +472,6 @@ const (
 	// or the pull is cancelled.
 	CauseFinderNoToteCarrier QueueCause = "finder-no-tote-carrier"
 
-	// ── Intake ────────────────────────────────────────────────────────────
-
-	// CauseIntakeResolve — a complex order's steps could not be resolved at
-	// intake; it queues and the scanner re-resolves.
-	CauseIntakeResolve QueueCause = "intake-resolve"
-
 	// ── Dropoff capacity (capacity.go) ────────────────────────────────────
 	// CapacityBlock.Cause carries one of these.
 
@@ -480,6 +484,17 @@ const (
 	// CauseCapacityCheckFailed — the capacity read failed; undetermined, not full.
 	CauseCapacityCheckFailed QueueCause = "capacity-check-failed"
 )
+
+// Unread reports whether c says no fact about the plant: a read or a write of
+// Core's own failed, and the wait ends when the database answers. One sentence
+// says it for all of them (waitSentence); the cause still names what was not read.
+func (c QueueCause) Unread() bool {
+	switch c {
+	case CauseLaneHeldUnreadable, CauseLaneAcquireError, CauseAdmissionError:
+		return true
+	}
+	return plan.Cause(c).Unread()
+}
 
 // waitsOnOthersCarts reports whether c is a dig refused because the carts in
 // front of its target are other orders' to collect: hard-claimed by an order

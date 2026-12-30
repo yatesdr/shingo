@@ -74,7 +74,7 @@ func TestAutoPushCycle_SingleWindow_RefillsAtThePickup(t *testing.T) {
 	f.deliveredFullAt(t, f.n, f.nCore, "PART-AC")
 
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin")
 	if reads := f.core.nodeBinReads() - before; reads != 0 {
 		t.Errorf("CLEAR: node-bins reads = %d, want 0 (the clear answers hadBin; the gate is covered locally)", reads)
 	}
@@ -110,7 +110,7 @@ func TestAutoPushLanding_PullsWhenNoPickupWasReported(t *testing.T) {
 		t.Parallel()
 		f := newCycleUnloader(t, "ACN")
 		f.deliveredFullAt(t, f.n, f.nCore, "PART-AC")
-		testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin")
+		testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin")
 		u2 := f.onlyU2(t)
 		f.core.set(f.nCore, false, "") // Core freed the window; the Edge was not told
 		before := f.core.nodeBinReads()
@@ -126,7 +126,7 @@ func TestAutoPushLanding_PullsWhenNoPickupWasReported(t *testing.T) {
 		t.Parallel()
 		f := newCycleUnloader(t, "ACF")
 		f.deliveredFullAt(t, f.n, f.nCore, "PART-AC")
-		testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin")
+		testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin")
 		u2 := f.onlyU2(t)
 		f.asks.hold.Store(true) // Core does not answer the pickup's ask yet
 		f.pickUp(t, u2)
@@ -183,7 +183,7 @@ func TestPinAutoPushGate_ClearIsTheOnlyTriggerWhileAPeerFullIsUnconfirmed(t *tes
 	}
 
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin at N")
+	testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin at N")
 	if reads := f.core.nodeBinReads() - before; reads != 0 {
 		t.Errorf("CLEAR at N: node-bins reads = %d, want 0 (the gate reads the bins table)", reads)
 	}
@@ -207,9 +207,9 @@ func TestPinAutoPushGate_PushEmptyFillsASiblingNothingElseTriggered(t *testing.T
 	f.core.set(f.nCore, true, "")
 
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.PushEmptyOut(f.n), "PushEmptyOut at N")
+	testutil.MustNoErr(t, f.eng.PushBin(f.n, drawn(f.eng, f.n)), "PUSH EMPTY at N")
 	if reads := f.core.nodeBinReads() - before; reads != 0 {
-		t.Errorf("PUSH EMPTY at N: node-bins reads = %d, want 0 (the gate and the tap read the table)", reads)
+		t.Errorf("PUSH EMPTY at N: node-bins reads = %d, want 0 (the gate reads the table)", reads)
 	}
 	if got := f.fulls(t, f.n2Core); got != 1 {
 		t.Errorf("PUSH EMPTY at N: U1s to N2 = %d, want 1", got)
@@ -230,7 +230,7 @@ func TestAutoPushLanding_MultiPayloadWindowCountCovers(t *testing.T) {
 		Payloads:  []protocol.LoaderPayloadInfo{{PayloadCode: "PART-AC"}, {PayloadCode: "PART-AD"}}, AutoPush: true,
 	})
 	f.deliveredFullAt(t, f.n, f.nCore, "PART-AC")
-	testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin")
 	u2 := f.onlyU2(t)
 	f.pickUp(t, u2)
 	if got := f.fulls(t, f.nCore); got != 1 {

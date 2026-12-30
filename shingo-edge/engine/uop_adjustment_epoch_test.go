@@ -115,7 +115,7 @@ func TestUOPAdjustment_CoresCountBindsNothing(t *testing.T) {
 			if c.change != nil {
 				c.change(t, eng, nodeID)
 			}
-			eng.writeCoreCount(node, read, protocol.UOPAdjustment{BinID: a, CoreNodeName: "CORE-COUNT", NewRemaining: 9, Epoch: 4, Actor: c.actor})
+			eng.takeCount(node, read, protocol.UOPAdjustment{BinID: a, CoreNodeName: "CORE-COUNT", NewRemaining: 9, Epoch: 4, Actor: c.actor})
 			rt := runtimeOf(t, eng, nodeID)
 			var bin int64
 			if rt.ActiveBinID != nil {
@@ -142,11 +142,10 @@ func TestUOPAdjustment_AStagedBindDisplacesNoCart(t *testing.T) {
 	for _, c := range []struct {
 		name      string
 		landB     bool
-		wantBound bool
 		wantBin   int64
 		wantCount int
 	}{
-		{name: "control: the seat still empty", wantBound: true, wantBin: counted, wantCount: 9},
+		{name: "control: the seat still empty", wantBin: counted, wantCount: 9},
 		{name: "B landed since the read", landB: true, wantBin: b, wantCount: 40},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -159,17 +158,15 @@ func TestUOPAdjustment_AStagedBindDisplacesNoCart(t *testing.T) {
 			if c.landB {
 				testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, binPtr(b), 1, 40), "B lands")
 			}
-			bound, err := eng.bindStagedByCount(node, read, protocol.UOPAdjustment{
+			eng.takeCount(node, read, protocol.UOPAdjustment{
 				BinID: counted, CoreNodeName: "STAGED-BIND", NewRemaining: 9, Epoch: 2, Actor: "op"})
-			testutil.MustNoErr(t, err, "the staged bind")
 			rt := runtimeOf(t, eng, nodeID)
 			var bin int64
 			if rt.ActiveBinID != nil {
 				bin = *rt.ActiveBinID
 			}
-			if bound != c.wantBound || bin != c.wantBin || rt.RemainingUOPCached != c.wantCount {
-				t.Errorf("bound=%t, the seat holds bin %d at %d; want bound=%t, bin %d at %d",
-					bound, bin, rt.RemainingUOPCached, c.wantBound, c.wantBin, c.wantCount)
+			if bin != c.wantBin || rt.RemainingUOPCached != c.wantCount {
+				t.Errorf("the seat holds bin %d at %d; want bin %d at %d", bin, rt.RemainingUOPCached, c.wantBin, c.wantCount)
 			}
 		})
 	}

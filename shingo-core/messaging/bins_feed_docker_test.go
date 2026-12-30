@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -539,6 +540,125 @@ func TestBinsFeed_ALostSnapshotIsResentByTheHeartbeat(t *testing.T) {
 	}
 }
 
+// The ack names the bins the heartbeat itself sent. A restarted Edge's watch
+// list has Core build its snapshot; a bin then changed by a writer that tells
+// the feed nothing is in the copy the heartbeat sends, which reads afresh, and
+// not in the build it was compared by. Named the older build, the Edge would
+// hold Core's newest bins as not confirmed, and decide nothing from them, until
+// its next heartbeat.
+func TestBinsFeed_TheAckNamesTheBinsItsHeartbeatSent(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	f := newBinsFixture(t, db)
+	_, err := db.EnrollEdge("edge.a", "")
+	testutil.MustNoErr(t, err, "enroll")
+	resp := &feedsPinResponder{}
+	svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+	svc.HandleBinWatch(feedsPinEnv("edge.a"), binsWatchList(t, binsFixtureNames...))
+	first := resp.events[0].payload.(*protocol.NodeBinsSnapshot).Digest
+
+	placeAt(t, db, 903, f.full, "hand_move", f.a1, f.a2)
+	resp.events = nil
+	ack := heartbeatAck(t, svc, resp, map[string]string{protocol.FeedBins: ""})
+	var sent []string
+	for _, ev := range resp.events {
+		if snap, ok := ev.payload.(*protocol.NodeBinsSnapshot); ok {
+			sent = append(sent, snap.Digest)
+		}
+	}
+	if len(sent) != 1 || sent[0] == first {
+		t.Fatalf("fixture: the heartbeat sent %v after %s, want one newer copy", sent, first)
+	}
+	if got := ack.Feeds[protocol.FeedBins]; got != sent[0] {
+		t.Errorf("the heartbeat sent bins %s and its ack names %s", sent[0], got)
+	}
+}
+
+// sentBesideAck records the bins digests sent and the one the ack names, in the
+// order they go. beside runs as the ack is about to go.
+type sentBesideAck struct {
+	mu     sync.Mutex
+	went   []string
+	beside func()
+}
+
+func (r *sentBesideAck) dbg(string, ...any) {}
+func (r *sentBesideAck) sendData(_, _ string, v any) {
+	if snap, ok := v.(*protocol.NodeBinsSnapshot); ok {
+		r.note("bins " + snap.Digest)
+	}
+}
+func (r *sentBesideAck) replyData(_ *protocol.Envelope, _ string, v any) {
+	r.beside()
+	r.note("ack " + v.(*protocol.EdgeHeartbeatAck).Feeds[protocol.FeedBins])
+}
+func (r *sentBesideAck) note(what string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.went = append(r.went, what)
+}
+func (r *sentBesideAck) all() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.went)
+}
+
+// TestBinsFeed_NoPushGoesBetweenWhatTheAckNamesAndTheAck: newer bins pushed as a
+// heartbeat's ack goes are sent after it, or sent again after it. Sent only
+// between what the ack names and the ack, they would leave the Edge holding bins
+// the ack does not name, and deciding nothing from them until its next
+// heartbeat.
+func TestBinsFeed_NoPushGoesBetweenWhatTheAckNamesAndTheAck(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// before runs before the heartbeat, beside as its ack is about to go.
+		before, beside func(svc *CoreDataService, resp *sentBesideAck, f binsFixture)
+	}{
+		{"a change arms the push", nil, func(svc *CoreDataService, resp *sentBesideAck, f binsFixture) {
+			svc.BinsChanged(f.full, f.a1, f.a2)
+			for deadline := time.Now().Add(300 * time.Millisecond); len(resp.all()) < 2 && time.Now().Before(deadline); {
+				time.Sleep(time.Millisecond)
+			}
+		}},
+		{"the push has begun", func(svc *CoreDataService, _ *sentBesideAck, _ binsFixture) {
+			svc.bins.pushStarted("edge.a")
+		}, func(svc *CoreDataService, _ *sentBesideAck, _ binsFixture) {
+			svc.sendBins("edge.a", false)
+			svc.bins.pushDone("edge.a", svc.pushBins)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			f := newBinsFixture(t, db)
+			_, err := db.EnrollEdge("edge.a", "")
+			testutil.MustNoErr(t, err, "enroll")
+			resp := &sentBesideAck{}
+			svc := NewCoreDataService(db, resp, service.EpochAnnounce{})
+			svc.bins.delay = time.Millisecond
+			resp.beside = func() { tc.beside(svc, resp, f) }
+			svc.HandleBinWatch(feedsPinEnv("edge.a"), binsWatchList(t, binsFixtureNames...))
+			held := strings.TrimPrefix(resp.all()[0], "bins ")
+
+			placeAt(t, db, 903, f.full, "hand_move", f.a1, f.a2)
+			if tc.before != nil {
+				tc.before(svc, resp, f)
+			}
+			svc.HandleEdgeHeartbeat(feedsPinEnv("edge.a"), &protocol.EdgeHeartbeat{Feeds: map[string]string{protocol.FeedBins: held}})
+			settle(t, svc)
+			got := resp.all()
+			ack := slices.Index(got, "ack "+held)
+			if ack < 0 {
+				t.Fatalf("fixture: Core sent %q, want an ack naming the bins the Edge holds, %s", got, held)
+			}
+			if ack == len(got)-1 || got[len(got)-1] == got[0] {
+				t.Errorf("Core sent %q; want the newer bins after the ack that names the older", got)
+			}
+		})
+	}
+}
+
 // syncSends counts bins snapshots sent per station, safe to read while push
 // timers run.
 type syncSends struct {
@@ -959,8 +1079,9 @@ func TestBuildNodeBins_AWatchedGroupsMembers(t *testing.T) {
 
 // A row carries the live orders the dropoff gate counts as on their way to its
 // node, whichever name the order gives it (bare or "parent.child"), in order
-// id order; an order holding no claimed bin is not on its way. Such an order
-// starting moves the digest, so its push goes out.
+// id order, each once; one that sets its bin down there on its way elsewhere is
+// on its way there too, and an order holding no claimed bin is not. Such an
+// order starting moves the digest, so its push goes out.
 func TestBuildNodeBins_InboundOrders(t *testing.T) {
 	t.Parallel()
 	svc, resp, _, _ := pushFixture(t)
@@ -993,6 +1114,11 @@ func TestBuildNodeBins_InboundOrders(t *testing.T) {
 	order("ord-bare", "SLOT-1", true)
 	order("ord-dotted", "LANE-1.SLOT-1", true)
 	order("ord-unclaimed", "SMN_A2", false)
+	through := order("ord-through", "SMN_A2", true)
+	_, err = db.DB.Exec(`UPDATE orders SET steps_json = $2 WHERE id = $1`, through, `[{"action":"pickup","node":"STORE-1"},`+
+		`{"action":"dropoff","node":"SLOT-1"},{"action":"pickup","node":"SLOT-1"},`+
+		`{"action":"dropoff","node":"LANE-1.SLOT-1"},{"action":"dropoff","node":"SMN_A2"}]`)
+	testutil.MustNoErr(t, err, "its plan, naming the slot both ways")
 
 	snap, _, err := svc.buildNodeBins("edge.a")
 	testutil.MustNoErr(t, err, "build")
@@ -1004,8 +1130,8 @@ func TestBuildNodeBins_InboundOrders(t *testing.T) {
 	}
 	in := func(uuid string) protocol.NodeBinsInbound { return protocol.NodeBinsInbound{OrderUUID: uuid} }
 	want := map[string][]protocol.NodeBinsInbound{
-		"SMN_A2":        {in("ord-a2")},
-		"LANE-1.SLOT-1": {in("ord-bare"), in("ord-dotted")},
+		"SMN_A2":        {in("ord-a2"), in("ord-through")},
+		"LANE-1.SLOT-1": {in("ord-bare"), in("ord-dotted"), in("ord-through")},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("inbound by row = %+v\nwant %+v", got, want)

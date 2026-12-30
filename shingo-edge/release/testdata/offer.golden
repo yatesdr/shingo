@@ -313,8 +313,28 @@ steady swap, per-order RELEASE, consume, count 30, two payloads
     before: asks steady pull=SYN-PART,SYN-PART-B keypad buttons=release_partial,bin_empty
     after:  asks steady pull=SYN-PART,SYN-PART-B keypad buttons=release_partial,bin_empty
 
+steady swap, per-order RELEASE, consume, count 30 of 300
+    before: asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+    after:  asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+
+steady swap, per-order RELEASE, consume, count 31 of 300
+    before: asks steady pull=SYN-PART keypad buttons=release_partial,bin_empty
+    after:  asks steady pull=SYN-PART(asks first) keypad buttons=release_partial,bin_empty  (moved)
+
+steady swap, per-order RELEASE, consume, count 0 of 300
+    before: asks steady pull=SYN-PART buttons=release_empty
+    after:  asks steady pull=SYN-PART buttons=release_empty
+
+steady swap, per-order RELEASE, consume, count unknown, of 300
+    before: asks steady pull=SYN-PART buttons=release_empty
+    after:  asks steady pull=SYN-PART buttons=release_empty
+
+part change, tile RELEASE: READY, consume, count 300 of 300
+    before: asks returns keypad buttons=release_partial,bin_empty
+    after:  asks returns keypad buttons=release_partial,bin_empty
+
 part change, tile RELEASE: READY, consume, count 30, two payloads
     before: asks returns keypad buttons=release_partial,bin_empty
     after:  asks returns keypad buttons=release_partial,bin_empty
 
-# 79 rows, 26 moved
+# 84 rows, 27 moved

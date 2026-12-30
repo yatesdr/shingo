@@ -56,6 +56,17 @@ func TestFeedsPin_HeartbeatBodyBytes(t *testing.T) {
 			want: `{"feeds":null,"owned":null}`,
 		},
 		{
+			// Its clock less Core's, 0 included: it was measured.
+			name: "its clock",
+			wire: func(h *Heartbeater) { h.ClockOffsetFn = func() *int64 { return new(int64) } },
+			want: `{"feeds":null,"owned":null,"clock_offset_ms":0}`,
+		},
+		{
+			name: "its clock not measured",
+			wire: func(h *Heartbeater) { h.ClockOffsetFn = func() *int64 { return nil } },
+			want: `{"feeds":null,"owned":null}`,
+		},
+		{
 			// The station log as the shipper names it (logship.Shipper.Beat).
 			name: "the log",
 			wire: func(h *Heartbeater) {

@@ -41,6 +41,46 @@ func PlacesBinAt(steps []ComplexOrderStep, node string) bool {
 	return placed
 }
 
+// Arriving reports whether an order whose steps are rest is arriving at a
+// process whose nodes are nodes: a step of rest sets a bin on one of them that
+// no later step of rest takes off (PlacesBinAt, node by node). It is the
+// order-level word for PlacesBinAt over a set of nodes: over the steps still
+// to run, an order that has set its bin down there is no longer arriving; over
+// a whole plan, it is whether the order comes to rest there at all (the Edge's
+// cutover gate, orderGatesCutover, and its redirected-leg read,
+// redirectedOffItsTask). A wait is neither a set nor a lift.
+// PIN: TestArrivingAndDeparted
+func Arriving(rest []ComplexOrderStep, nodes ...string) bool {
+	for _, n := range nodes {
+		if PlacesBinAt(rest, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// Departed reports whether an order whose steps still to run are rest has
+// departed a process whose nodes are nodes: no step of rest sets a bin on one
+// of them or lifts one from it. Until then the order is the process's: an evac
+// waiting to lift the line's bin is the process's and not arriving; once it has
+// lifted, its rest only takes the bin away and it has departed. An order with
+// nothing left to run has departed. A blank node is never one of the process's.
+// Core and the Edge both read it, each over the nodes it knows the process by.
+// PIN: TestArrivingAndDeparted
+func Departed(rest []ComplexOrderStep, nodes ...string) bool {
+	for _, s := range rest {
+		if s.Action != ActionPickup && s.Action != ActionDropoff {
+			continue
+		}
+		for _, n := range nodes {
+			if n != "" && s.Node == n {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // OrderPlacesBinAt reports whether a live order leaves a bin at node: a complex
 // order by PlacesBinAt over its steps, any other type by its delivery node.
 //

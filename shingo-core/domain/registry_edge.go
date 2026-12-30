@@ -69,12 +69,11 @@ type RegistryEdge struct {
 	// from the wire, never by a human.
 	SchemaVersion *int `json:"schema_version"`
 
-	// ClockOffsetMS is this edge's clock minus Core's, as its last heartbeat
-	// implied it: the envelope's ts minus Core's clock on receipt, so the
-	// broker's delay is in it and reads as the edge being behind. Nil until a
-	// heartbeat carried a ts. The Edges page flags one above the flush window
-	// (protocol.InventoryDeltaFlushWindow), the bound the deleted delta
-	// applier's lift time rule read.
+	// ClockOffsetMS is this edge's clock minus Core's, as the edge last measured
+	// it (protocol.EdgeHeartbeat.ClockOffsetMS), or a later heartbeat's ts
+	// showed it further ahead. Nil until a heartbeat carried a reading. The Edges
+	// page flags one above the flush window (protocol.InventoryDeltaFlushWindow),
+	// the bound the deleted delta applier's lift time rule read.
 	ClockOffsetMS *int64 `json:"clock_offset_ms"`
 
 	// LogEra and LogHead are the era and head of the station's log as its last
@@ -91,7 +90,13 @@ type RegistryEdge struct {
 	LogApplied *int64 `json:"log_applied"`
 	// LogStoodAcks is how many acks running the station's oldest unapplied row
 	// has stood (registry.UpdateHeartbeat); 0 with nothing unapplied, and on
-	// the old stream. Its reader should be the rows-not-arriving list, which
-	// lists a station at 3; until it is built nothing reads it.
+	// the old stream. The Core Health strip names a station at 3.
 	LogStoodAcks int `json:"log_stood_acks"`
+}
+
+// LogPageFault is why Core cannot apply the next page of a station's log, and
+// since when this Core has not (store.DB.ApplyLogPage).
+type LogPageFault struct {
+	Since  time.Time
+	Reason string
 }

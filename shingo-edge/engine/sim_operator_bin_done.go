@@ -33,7 +33,7 @@ func (op *simOperator) binNotDone(nodeID, orderID int64) string {
 		// A cart recorded as a part the claim does not take is never drawn (the
 		// walk holds the seat's strokes for a cart of the claim's part), so it
 		// never runs down: a person sends it back on the parked-ticks notice.
-		if recordedOtherPart(rt, claim) {
+		if rt.RecordsOtherPart(claim) {
 			return ""
 		}
 		// The count consumeDisposition will declare from: the parts a person

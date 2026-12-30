@@ -167,24 +167,14 @@ func TestScenario_FloorNewPart_SubmitMintStartChangeover(t *testing.T) {
 	req := protocol.PartCreateRequest{PartNumber: newPart, StandardPack: 40, BinTypeCode: cart}
 	submit := func() (*protocol.PartCreateResponse, error) {
 		t.Helper()
-		type answer struct {
-			res *protocol.PartCreateResponse
-			err error
-		}
-		done := make(chan answer, 1)
-		go func() {
-			res, err := edge.Engine.CreatePart(processID, req)
-			done <- answer{res, err}
-		}()
-		for {
-			select {
-			case a := <-done:
-				settle()
-				return a.res, a.err
-			case <-time.After(10 * time.Millisecond):
-				bus.PumpAll()
-			}
-		}
+		var res *protocol.PartCreateResponse
+		err := bus.Asking(func() error {
+			var err error
+			res, err = edge.Engine.CreatePart(processID, req)
+			return err
+		})
+		settle()
+		return res, err
 	}
 	settle()
 
@@ -261,11 +251,19 @@ func TestScenario_FloorNewPart_SubmitMintStartChangeover(t *testing.T) {
 	if n := onProcess(); n != 1 {
 		t.Errorf("the process's part set names %s %d times, want once", newPart, n)
 	}
-	if got := edge.Engine.BinTypeForPayload(newPart); got != cart {
-		t.Errorf("the Edge's carrier rule for %s = %q, want %s", newPart, got, cart)
+	lists := func(part string) bool {
+		for _, row := range edge.Engine.PayloadBinTypes() {
+			if row.PayloadCode == part && row.BinTypeCode == cart {
+				return true
+			}
+		}
+		return false
 	}
-	if got := edge.Engine.BinTypeForPayload(running); got != cart {
-		t.Errorf("the carrier rule lost the running part's row: %q, want %s", got, cart)
+	if !lists(newPart) {
+		t.Errorf("the Edge's catalog lists no %s carrier for %s: %+v", cart, newPart, edge.Engine.PayloadBinTypes())
+	}
+	if !lists(running) {
+		t.Errorf("the catalog lost the running part's row: no %s carrier for %s", cart, running)
 	}
 
 	// ── MINT: the recipe with the new part, from the station ──
@@ -283,9 +281,11 @@ func TestScenario_FloorNewPart_SubmitMintStartChangeover(t *testing.T) {
 		t.Fatalf("the minted style's claims = %+v, want %s on %s", claims, newPart, line)
 	}
 
-	// ── START the changeover to it ──
-	_, err = edge.Engine.StartProcessChangeover(processID, minted.StyleID, operator, "")
-	mustNil(t, err, "the changeover's start")
+	// ── START the changeover to it: Core acts on what is coming to the line ──
+	mustNil(t, bus.Asking(func() error {
+		_, err := edge.Engine.StartProcessChangeover(processID, minted.StyleID, operator, "")
+		return err
+	}), "the changeover's start")
 	open, err := edge.DB.GetActiveProcessChangeover(processID)
 	mustNil(t, err, "the open changeover")
 	if open.FromStyleID == nil || *open.FromStyleID != runningStyle || open.ToStyleID != minted.StyleID {

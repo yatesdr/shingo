@@ -18,8 +18,7 @@ import (
 // the notification sites close promptly, and this closes eventually. It is the
 // Edge half because the preconditions live in the Edge's claims and
 // process_changeovers; Core sweeps its threshold episodes and the ownerless
-// cases. Its cost is bounded by the open-episode count, one per place that
-// needs material. See docs/sweeps-and-monitors.md, "Edge — background loops".
+// cases. See docs/sweeps-and-monitors.md, "Edge — background loops".
 
 // demandReconcileInterval is how long an episode can stay open after its
 // precondition stops holding. Not a hot path — this is the floor under the
@@ -57,32 +56,36 @@ func (e *Engine) runDemandReconciler() {
 	}
 }
 
-// reconcileDemand is one pass of both halves, in the order that makes the
-// second half correct. sweepCellLevels refreshes below_reorder_since from the
-// live count; reconcileDemandEpisodes reads that column to decide what to
-// close. Run the other way round, every close would be deciding on a flag one
-// period stale. Between idle-cancel and the levels, the floor under the
-// cancel's carrier send-back (returnCarriersLeftWaiting): a carrier a cancel
-// left on staging goes before the level sweep can order the line's next swap,
-// whose drop it would block.
+// reconcileDemand is the minute pass: the idle rule, the changeovers
+// (sweepChangeovers), so the level reads what they ordered, then both halves
+// of the level work, in the order that makes the second half correct.
+// sweepCellLevels refreshes below_reorder_since from the live count;
+// reconcileDemandEpisodes reads that column to decide what to close. Run the
+// other way round, every close would be deciding on a flag one period stale.
+// Last, every few minutes, Core is asked about the live orders.
 func (e *Engine) reconcileDemand() {
 	e.idleCancelLines()
-	e.returnCarriersLeftWaiting()
+	e.sweepChangeovers()
 	e.sweepCellLevels()
 	e.reconcileDemandEpisodes()
+	e.coreSync.askAboutLiveOrders(clock.Now())
 }
 
 // The level keeper. A level read only on its data path goes blind when that
 // path stops: a consume cell that has run out produces no ticks (the PLC stops
 // a machine with an empty input), and a press at capacity stops pressing. So
 // the level is walked here, beside the close pass, and the tick is an
-// accumulator. The ask is derived from the count (remaining_uop_cached, written
-// by the tick and the delivery handler), never from below_reorder_since, which
+// accumulator. The ask is derived from the claim's part on hand
+// (RuntimeState.ClaimPartOnHand, of remaining_uop_cached, which the tick and
+// the delivery handler write) and, at a production position, from whether its
+// bin holds another part's parts, never from below_reorder_since, which
 // records where the level was when something last looked. One pass over the
 // node table per period.
 
 // sweepCellLevels evaluates every cell's level and asks for the ones that are
-// breached with nothing already coming.
+// breached with nothing already coming. It keeps the keep-staged spots on the
+// way, and asks again for each spot left with no line to keep it
+// (processes.LeftSpots).
 func (e *Engine) sweepCellLevels() {
 	procs, err := e.db.ListProcesses()
 	if err != nil {
@@ -92,6 +95,11 @@ func (e *Engine) sweepCellLevels() {
 	for i := range procs {
 		e.sweepProcessLevels(&procs[i])
 	}
+	left, err := processes.LeftSpots(e.db.DB)
+	if err != nil {
+		e.logFn("demand_sweep: %v — the next pass asks for them", err)
+	}
+	e.keepSpotsAt(left...)
 }
 
 func (e *Engine) sweepProcessLevels(process *processes.Process) {
@@ -132,15 +140,14 @@ func (e *Engine) sweepProcessLevels(process *processes.Process) {
 		if runtime == nil {
 			continue
 		}
-		// THE KEEP-STAGED KEEPER, ahead of the level: a spot is kept whether or
-		// not the line auto-reorders, whether or not a swap is in flight, and
-		// through a changeover, for the claim the line is changing to (keptFor).
-		// The claim resolved above is the active style's, which would judge the
-		// incoming spare wrong, so the spot's claim is resolved on its own.
+		// The keep-staged keeper: a spot is kept with or without auto-reorder or
+		// a swap in flight, and through a changeover for the incoming claim
+		// (keptFor), resolved on its own: the active claim above would judge the
+		// incoming spare wrong.
 		if kept := sweptSpotClaim(process, node, claim, claims); spotNode(kept) != "" {
-			e.keepSpot(node, kept, keeperSweep)
+			e.keepSpot(node, kept)
 		}
-		e.sweepNodeLevel(node, runtime, claim)
+		e.sweepNodeLevel(node, runtime, claim, process.AutoReorderOff())
 	}
 }
 
@@ -172,23 +179,32 @@ func nodeIDsOf(nodes []processes.Node) []int64 {
 }
 
 // sweepNodeLevel is the whole decision for one claim: record where the level
-// is, then ask if it is breached and nothing is already on its way. Every arm
+// is, then ask if it is breached and nothing is already on its way. lineOff is
+// the line's switch (Process.AutoReorderOff), read with the process. Every arm
 // fails to inaction: a check that cannot see its input asks for nothing and
 // closes nothing, and the next pass re-decides. A parked A/B side is not
 // skipped: a side drained before the flip is asked for on the same terms as
-// any node, the reorder_point opt-out honoured and a bin inbound seen.
-func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) {
+// any node, the reorder_point opt-out honoured and a bin inbound seen. Another
+// part's bin breaches a consume level, and its parts a production one, except
+// at a position a changeover is changing, which its gate holds.
+// PIN: TestLevelSweep_APositionHoldingAnotherPartsBin, TestLevelSweep_AProductionPositionHoldingAnotherPartsParts, TestChangeoverCancel_APositionItChangesAsksNothing
+func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim, lineOff *domain.AutoReorderFlip) {
 	if node == nil || runtime == nil || claim == nil {
 		return
 	}
 	// manual_swap nodes (loaders, unloaders) have no PLC tag on their
 	// contents, so their count is a declaration, not a measurement; loader
-	// replenishment is Core's. The guard sits with the decision, which has
-	// two callers.
-	if claim.IsLoaderNode() {
+	// replenishment is Core's, and Core's loaders are asked too: one drawn over
+	// a position leaves the claim stored there (synthLoaderClaim).
+	// PIN: TestLevelSweep_AWindowOfCoresLoadersIsNotAskedFor
+	if claim.IsLoaderNode() || e.synthLoaderClaim(node.CoreNodeName) != nil {
 		return
 	}
-	remaining := runtime.RemainingUOPCached
+	// The claim's part on hand (RuntimeState.ClaimPartOnHand): none where a
+	// consume seat records another part, so its level breaches and the ask
+	// below, REQUEST's own swap, lifts that bin; none where a production
+	// position's bin holds another part's parts, breached below.
+	remaining := runtime.ClaimPartOnHand(claim)
 
 	// The evaluators stamp and clear below_reorder_since, reached only from
 	// here, and run whatever auto_reorder says: the flag governs whether the
@@ -205,8 +221,12 @@ func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.Runtime
 		e.evaluateCellLevel(claim, remaining)
 		breached = remaining <= level
 	case protocol.ClaimRoleProduce:
-		e.evaluateProduceLevel(claim, remaining)
-		breached = remaining >= level
+		// A bin holding another part's parts is breached as a full one is: the
+		// process cannot fill it with its claim's part, so REQUEST's
+		// production swap below lifts it now.
+		other := runtime.HoldsAnotherPartsParts(claim)
+		e.evaluateProduceLevel(claim, remaining, other)
+		breached = remaining >= level || other
 	default:
 		return
 	}
@@ -219,11 +239,12 @@ func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.Runtime
 	if !breached || !claim.AutoReorder {
 		return
 	}
-	// A HOLD AT THE POSITION — a pause after a cancel, a line gone idle, a
-	// person's off — decided by the one decider the station view reads too,
-	// from the runtime row this pass already read: no statement, and the
-	// dedup read below is not made for a held position.
-	if held := domain.AutoReorderHeld(claim, runtime, e.reconcilerClock().Now()); held.Holds() {
+	// A HOLD AT THE POSITION — a retry after a failure, a line gone idle, a
+	// person's cancel — or the line switched off, decided by the one decider
+	// the station view reads too, from the keeper row the runtime read carried
+	// and the process row: no statement, and the dedup read below is not made
+	// for a held position.
+	if held := domain.AutoReorderHeld(claim, lineOff, runtime, e.reconcilerClock().Now()); held.Holds() {
 		e.debugFn("demand_sweep: node %s below its level, but its auto-reorder is held: %s", node.Name, held.Sentence)
 		return
 	}
@@ -245,7 +266,7 @@ func (e *Engine) sweepNodeLevel(node *processes.Node, runtime *processes.Runtime
 	// sweep here and the guards downstream never get asked. See leg_departure.go.
 	for _, o := range rows {
 		// A carrier coming to another of the claim's positions (a keep-staged
-		// refill, a prime to an index press's back) does not work the cell
+		// refill, a bin sent to an index line's back) does not work the cell
 		// (comingToAnotherPosition): read as working it, every such trip would
 		// silence the keeper, and a dry market would silence it for good.
 		if !worksTheCell(&o, claim) {
@@ -398,10 +419,20 @@ func (e *Engine) changeoverPreconditionGone(ep *store.OpenOrigin) (string, bool,
 // makes nothing possible that the next pass would not do anyway, so a caller
 // that forgets it costs a minute and never correctness.
 func (e *Engine) sweepNodeLevelNow(nodeID int64) {
-	node, runtime, claim, err := loadActiveNode(e.db, nodeID)
+	node, err := e.db.GetProcessNode(nodeID)
 	if err != nil {
 		e.logFn("demand_sweep: immediate level check for node %d: %v", nodeID, err)
 		return
 	}
-	e.sweepNodeLevel(node, runtime, claim)
+	runtime, err := e.db.EnsureProcessNodeRuntime(nodeID)
+	if err != nil {
+		e.logFn("demand_sweep: immediate level check for node %d: %v", nodeID, err)
+		return
+	}
+	process, err := e.db.GetProcess(node.ProcessID)
+	if err != nil {
+		e.logFn("demand_sweep: immediate level check for node %d: %v", nodeID, err)
+		return
+	}
+	e.sweepNodeLevel(node, runtime, requestedClaimForProcess(e.db, process, node), process.AutoReorderOff())
 }

@@ -44,9 +44,9 @@ func TestCounterDelta_UnattributedTickIsLoud(t *testing.T) {
 	buf := captureLog(t)
 
 	// A style that is not the claim's. The node is walked and declines.
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID + 999, Delta: 7,
-	}})
+	})
 
 	logged := buf.String()
 	if !strings.Contains(logged, "unattributed") {
@@ -74,9 +74,9 @@ func TestCounterDelta_AttributedTickIsQuiet(t *testing.T) {
 	eng.wireEventHandlers()
 	buf := captureLog(t)
 
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 7,
-	}})
+	})
 
 	if logged := buf.String(); strings.Contains(logged, "unattributed") {
 		t.Errorf("a tick the produce node took was reported unattributed:\n%s", logged)
@@ -94,9 +94,9 @@ func TestCounterDelta_UnattributedNamesManualSwapSkip(t *testing.T) {
 	eng.wireEventHandlers()
 	buf := captureLog(t)
 
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 3,
-	}})
+	})
 
 	logged := buf.String()
 	if !strings.Contains(logged, "manual_swap=1") {
@@ -105,7 +105,7 @@ func TestCounterDelta_UnattributedNamesManualSwapSkip(t *testing.T) {
 }
 
 // A tick for a process with no nodes at all is the emptiest case and the
-// one most likely to be a wiring mistake — a reporting point pointed at a
+// one most likely to be a wiring mistake — a counter given to a
 // process that has none.
 func TestCounterDelta_UnattributedNamesEmptyProcess(t *testing.T) {
 	db := testEngineDB(t)
@@ -116,9 +116,9 @@ func TestCounterDelta_UnattributedNamesEmptyProcess(t *testing.T) {
 	eng.wireEventHandlers()
 	buf := captureLog(t)
 
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: 1, Delta: 5,
-	}})
+	})
 
 	logged := buf.String()
 	if !strings.Contains(logged, "nodes=0") || !strings.Contains(logged, "process has no nodes") {
@@ -135,9 +135,9 @@ func TestCounterDelta_MalformedTickIsLoud(t *testing.T) {
 	eng.wireEventHandlers()
 	buf := captureLog(t)
 
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: 0, StyleID: 4, Delta: 2,
-	}})
+	})
 
 	if logged := buf.String(); !strings.Contains(logged, "malformed") {
 		t.Errorf("a malformed tick was dropped silently.\nGot:\n%s", logged)

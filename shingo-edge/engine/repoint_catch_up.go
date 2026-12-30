@@ -17,7 +17,9 @@ import (
 
 	"shingo/protocol/clock"
 	"shingoedge/domain"
+	"shingoedge/store/counters"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // catchUpWait is how long a seeded point waits for the monitor's first read
@@ -66,17 +68,17 @@ func (e *Engine) beginCatchUp(old *processes.Process, edit domain.ProcessCounter
 // the re-point left it unread; a point already reading the tag keeps its
 // read. Reports whether it seeded.
 func (e *Engine) seedCatchUp(plcName, tagName string, s slotState) bool {
-	rp, err := e.db.GetReportingPointByTag(plcName, tagName)
-	if err != nil || rp == nil || rp.LastPollAt != nil {
+	c, err := e.db.LineCounterByTag(plcName, tagName)
+	if err != nil || c == nil || c.LastPollAt != nil {
 		return false
 	}
-	if wrote, err := e.db.UpdateReportingPointCounter(rp.ID, plcName, tagName, s.base); err != nil || !wrote {
-		log.Printf("reporting point %d (%s/%s): seed at %d: written=%t %v — it seeds at its first read", rp.ID, plcName,
+	if wrote, err := counters.UpdateLineCounterRead(e.db.DB, c.ID, plcName, tagName, false, s.base, clock.Now(), false, stationlog.Ref{}); err != nil || !wrote {
+		log.Printf("production counter %d (%s/%s): seed at %d: written=%t %v — it seeds at its first read", c.Point, plcName,
 			tagName, s.base, wrote, err)
 		return false
 	}
-	log.Printf("reporting point %d (%s/%s): seeded at %d, its count when the PLC moved the count there (read %s); its next read counts the strokes since",
-		rp.ID, plcName, tagName, s.base, s.baseAt.Format(time.RFC3339))
+	log.Printf("production counter %d (%s/%s): seeded at %d, its count when the PLC moved the count there (read %s); its next read counts the strokes since",
+		c.Point, plcName, tagName, s.base, s.baseAt.Format(time.RFC3339))
 	return true
 }
 
@@ -97,11 +99,13 @@ func (e *Engine) catchUpHeld(plcName, tagName string) bool {
 		return false
 	}
 	if clock.Now().Before(c.until) {
-		e.noteCountStop(plcName, tagName)
+		if err := e.noteCountStop(plcName, tagName); err != nil {
+			e.logFn("%v", err)
+		}
 		return true
 	}
 	if e.catchUps.CompareAndDelete(key, v) {
-		log.Printf("reporting point %s/%s: no read of %s in %v: the strokes since the PLC moved count with no part identity",
+		log.Printf("production counter %s/%s: no read of %s in %v: the strokes since the PLC moved count with no part identity",
 			plcName, tagName, c.identityTag, catchUpWait)
 	}
 	return false
@@ -120,9 +124,9 @@ func (e *Engine) identityReadOn(processID int64, tag string) bool {
 }
 
 // lastCountedAt is when the process's latest counted read was read, zero
-// when it has none or the read failed: the log's point readings, the
-// readings history included (store.DB.LastCountedAt). CATID health's slot
-// item and the slot watch read it too.
+// when it has none or the read failed: the log's point readings
+// (store.DB.LastCountedAt). CATID health's slot item and the slot watch read
+// it too.
 func (e *Engine) lastCountedAt(processID int64) time.Time {
 	t, err := e.db.LastCountedAt(processID)
 	if err != nil {

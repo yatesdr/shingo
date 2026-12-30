@@ -1,6 +1,6 @@
 ## Code organization
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 ### The shared module
 
@@ -34,7 +34,8 @@ What it holds, by kind:
   plant clock), `clockglobals` (the page globals `clock.js` needs),
   `windoworder` (the order of a loader's windows).
 - **Cross-module fixtures** pinning Core against Edge: `loadervectors`,
-  `comingvectors`, `parkvectors`, `fedshape`, `scenefixtures`, `saverules`.
+  `comingvectors`, `parkvectors`, `carriervectors`, `fitvectors`, `fedshape`,
+  `scenefixtures`, `saverules`.
 - **Repo tooling** under `scripts/` (Go, not shipped).
 
 The binaries embed the shared assets at build time; nothing reads `shared/` at

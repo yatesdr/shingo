@@ -73,10 +73,6 @@ function pairRefusal(c, spot) {
         return { field: 'inbound_staging', message: word + ' requires a staging spot here: this line fetches its bin from ' +
             'its keep-staged spot ' + spot + ', and a kept spot needs a staging node' };
     }
-    if (!x.source) {
-        return { field: 'inbound_source', message: word + ' requires an inbound source with No staging: one robot takes ' +
-            'the old bin out, then fetches the new one from it' };
-    }
     return null;
 }
 
@@ -92,9 +88,9 @@ function pickNote(c, key, sourceIs) {
     const x = c || {};
     if ((key === 'staging' || key === 'parkOld') && stagingPair(x.mode)) {
         const r = pairRefusal(x, '');
-        if (r && (r.field === 'inbound_source' || !x[key])) return r.message;
+        if (r && !x[key]) return r.message;
         return x.staging || x.parkOld ? '' : NO_STAGING + ': one robot takes the old bin out first, then brings the new ' +
-            'one from ' + x.source + ', so the line stands empty longer.';
+            'one from ' + (x.source || 'its source') + ', so the line stands empty longer.';
     }
     if (key === 'staging' && x.mode === 'two_robot') {
         if (!x.staging && sourceIs) {

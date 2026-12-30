@@ -8,7 +8,7 @@ import (
 	"shingo/protocol"
 
 	"shingocore/material"
-	"shingocore/store/audit"
+	"shingocore/service"
 	"shingocore/store/bins"
 	"shingocore/store/cms"
 )
@@ -17,9 +17,9 @@ import (
 // boundary walk and transaction builders are pure. This file persists what they
 // return (e.db.CreateCMSTransactions) and emits EventCMSTransaction. Callers:
 // wiring.go's CMS transaction logging subscription (RecordMovementTransactions);
-// www/handlers_telemetry.go's binClear, the bin.clear ask
-// (ClearForReuseStampAndBookDeparture); its binLoad with expect=replace
-// (ReplaceAndBookDeparture). There is no Engine wrapper for
+// ClearAtWindow, a person's CLEAR, and a home's clear (issueClear), by
+// ClearForReuseStampAndBookDeparture; LoadAtWindow's LOAD that replaces a tote,
+// by ReplaceAndBookDeparture. There is no Engine wrapper for
 // material.FindCMSBoundary: one that turned a store error into "no boundary"
 // emitted zero transactions on a transient failure. Call it and handle the error.
 
@@ -82,141 +82,109 @@ func (e *Engine) RecordMovementTransactions(ev BinUpdatedEvent) {
 // ClearForReuseAndBookDeparture clears a bin's manifest and, when its node
 // resolves to a CMS boundary, books the departure of its contents in the same
 // database transaction; it returns the new delta_epoch, as
-// BinManifestService.ClearForReuse does. It is the unloader's door: the clear
+// BinManifestService.ClearForReuseResolved does. It is the unloader's door: the clear
 // is the departure, so without it the storeroom climbs forever. One
 // transaction because the clear destroys the quantities the rows derive from:
-// rows written after it cannot be rebuilt, rows committed before it become a
-// departure the plant never made if the clear fails. Not the UI's binClear
-// (www/bin_actions.go), the admin repair door, which books nothing.
+// rows it could not write cannot be rebuilt, rows committed before it become a
+// departure the plant never made if the clear fails. Not the bins page's Clear
+// (ClearOnPage), the admin repair door, which books nothing.
 // PIN: TestCMSClearEndToEnd_AFailedBookingRefusesTheClear
 // PIN: TestCMSClearEndToEnd_TheServiceClearStaysSilent
 func (e *Engine) ClearForReuseAndBookDeparture(binID, nodeID int64, binTypeID *int64) (int64, error) {
-	return e.ClearForReuseStampAndBookDeparture(binID, nodeID, binTypeID, bins.StampNone, nil)
+	return e.ClearForReuseStampAndBookDeparture(binID, nodeID, binTypeID, bins.StampNone, nil, service.Beside{})
 }
 
 // ClearForReuseStampAndBookDeparture is ClearForReuseAndBookDeparture with the
 // two-stage stamp: under StampMarker or StampCarrier the type written is
 // resolved inside the clear's own transaction (bins.ResolveBareStampTx) and
-// binTypeID is ignored; under StampNone it is the explicit binTypeID, exactly
-// as before.
+// binTypeID is ignored; under StampNone it is the explicit binTypeID.
 //
 // layers is the height a person declared with the CLEAR (BinClearRequest
-// .Layers), nil when none was. It is written after the clear and the stamp, in
-// the same transaction, as layers × the cart's own totes per layer
-// (BinManifestService.DeclareTotesTx). nil adds no statement.
-func (e *Engine) ClearForReuseStampAndBookDeparture(binID, nodeID int64, binTypeID *int64, stamp bins.BareStamp, layers *int) (int64, error) {
-	resolve := func(tx *sql.Tx) (*int64, error) {
+// .Layers), nil when none was: written after the clear and the stamp, as layers
+// × the cart's own totes per layer (BinManifestService.DeclareTotesTx). beside
+// is what the caller commits with the clear, after its departure (departing).
+func (e *Engine) ClearForReuseStampAndBookDeparture(binID, nodeID int64, binTypeID *int64, stamp bins.BareStamp, layers *int, beside service.Beside) (int64, error) {
+	beside, booked := e.departing(binID, nodeID, "clear", beside)
+	epoch, err := e.binManifest.ClearForReuseResolved(binID, func(tx *sql.Tx) (*int64, error) {
 		if stamp == bins.StampNone {
 			return binTypeID, nil
 		}
 		return bins.ResolveBareStampTx(tx, binID, stamp)
-	}
-	txns := e.buildClearDeparture(binID, nodeID)
-	if len(txns) == 0 {
-		// Nothing is owed to CMS, so the clear owns its own transaction: the
-		// node resolves to no boundary (an untagged clear is invisible to CMS),
-		// the bin is drained or bare, or the build failed, which
-		// buildClearDeparture has already counted and named.
-		epoch, err := e.binManifest.ClearForReuseResolved(binID, resolve, protocol.DeclaredByLifecycle, layers)
-		if err == nil {
-			e.notifyBinChanged(binID)
-		}
-		return epoch, err
-	}
-
-	tx, err := e.db.Begin()
-	if err != nil {
-		return 0, fmt.Errorf("begin clear-and-book tx for bin %d: %w", binID, err)
-	}
-	defer tx.Rollback()
-	// The clear declares a count: the stations it anchors at are locked before
-	// resolve or the clear holds the bin, the house order (audit.LockAnchorsTx).
-	// PIN: TestDeclaration_EveryClearWaitsForTheStationBeforeItHoldsTheCart
-	if err := audit.LockAnchorsTx(tx, binID); err != nil {
-		return 0, err
-	}
-	if err := cms.CreateInTx(tx, txns); err != nil {
-		return 0, fmt.Errorf("book cms departure of bin %d: %w — the clear is REFUSED with it, "+
-			"because clearing the bin destroys the counts these rows carry", binID, err)
-	}
-	stamped, err := resolve(tx)
+	}, protocol.DeclaredByLifecycle, layers, beside)
 	if err != nil {
 		return 0, err
 	}
-	epoch, err := e.binManifest.ClearForReuseTx(tx, binID, stamped, audit.OpClearForReuse,
-		"engine/cms_transactions.go:ClearForReuseAndBookDeparture", protocol.DeclaredByLifecycle)
-	if err != nil {
-		return 0, err
-	}
-	if layers != nil {
-		if err := e.binManifest.DeclareTotesTx(tx, binID, *layers,
-			"engine/cms_transactions.go:ClearForReuseAndBookDeparture"); err != nil {
-			return 0, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit clear-and-book for bin %d: %w", binID, err)
-	}
-
-	// AFTER THE COMMIT, never before. The event is what turns these rows into a
-	// posting, and a posting for rows a rollback removed would send CMS a
-	// departure that did not happen.
-	e.Events.Emit(Event{Type: EventCMSTransaction, Payload: CMSTransactionEvent{Transactions: txns}})
+	booked()
 	e.notifyBinChanged(binID)
 	return epoch, nil
 }
 
-// ReplaceAndBookDeparture is the LOAD that replaces a tote
-// (BinManifestService.ReplaceAtLine) with the departure the old tote owes CMS
-// booked in its transaction, as ClearForReuseStampAndBookDeparture books a
-// CLEAR's: the old tote left the spot, so where the spot is a CMS boundary its
-// count leaves the ledger. A departure whose rows cannot be written refuses
-// the replace with them; a build that fails is counted and logged by
-// buildClearDeparture and does not block it, as at the CLEAR. The event goes
-// after the commit. Returns the final epoch and the count written.
-func (e *Engine) ReplaceAndBookDeparture(binID, nodeID int64, manifestJSON, payloadCode string, declared *int64) (int64, int, error) {
-	txns := e.buildClearDeparture(binID, nodeID)
-	var book func(*sql.Tx) error
-	if len(txns) > 0 {
-		book = func(tx *sql.Tx) error {
+// departing is beside for act, a clear or a replace of bin binID at node nodeID,
+// with what the bin's old contents owe CMS there booked on act's transaction, at
+// the count act took (service.Written.Gone), before beside.Then. What the bin held is
+// read here, since act destroys it. booked is for after the commit: its event
+// turns the rows into a posting, and one for rows a rollback removed would send
+// CMS a departure that did not happen.
+func (e *Engine) departing(binID, nodeID int64, act string, beside service.Beside) (with service.Beside, booked func()) {
+	var txns []*cms.Transaction
+	left, then := e.readDeparture(binID, nodeID), beside.Then
+	beside.Then = func(tx *sql.Tx, w service.Written) error {
+		if txns = e.departureRows(binID, left, w.Gone); len(txns) > 0 {
 			if err := cms.CreateInTx(tx, txns); err != nil {
-				return fmt.Errorf("book cms departure of bin %d: %w — the replace is REFUSED with it, "+
-					"because clearing the bin destroys the counts these rows carry", binID, err)
+				return fmt.Errorf("book cms departure of bin %d: %w — the %s is REFUSED with it, "+
+					"because clearing the bin destroys the counts these rows carry", binID, err, act)
 			}
+		}
+		if then == nil {
 			return nil
 		}
+		return then(tx, w)
 	}
-	epoch, uop, err := e.binManifest.ReplaceAtLine(binID, manifestJSON, payloadCode, declared, book)
+	return beside, func() {
+		if len(txns) > 0 {
+			e.Events.Emit(Event{Type: EventCMSTransaction, Payload: CMSTransactionEvent{Transactions: txns}})
+		}
+	}
+}
+
+// ReplaceAndBookDeparture is the LOAD that replaces a tote
+// (BinManifestService.ReplaceAtLine) with the departure the old tote owes CMS
+// booked in its transaction, as a CLEAR's is (departing): the old tote left the
+// spot, so where the spot is a CMS boundary its count leaves the ledger. beside
+// is ReplaceAtLine's. Returns the final epoch and the count written.
+func (e *Engine) ReplaceAndBookDeparture(binID, nodeID int64, manifestJSON, payloadCode string, declared *int64, beside service.Beside) (int64, int, error) {
+	beside, booked := e.departing(binID, nodeID, "replace", beside)
+	epoch, uop, err := e.binManifest.ReplaceAtLine(binID, manifestJSON, payloadCode, declared, beside)
 	if err != nil {
 		return 0, 0, err
 	}
-	if len(txns) > 0 {
-		e.Events.Emit(Event{Type: EventCMSTransaction, Payload: CMSTransactionEvent{Transactions: txns}})
-	}
+	booked()
 	return epoch, uop, nil
 }
 
-// buildClearDeparture returns the rows a clear owes CMS, and is the loud half:
-// it refuses nothing, and counts and names everything it drops. A build
-// failure (an unparseable manifest, a template line naming no part, a cycle
-// in the node tree) does not block the clear, or the bin would become
-// permanently unclearable and the operator's repair path would go: a broken
-// inventory feed must not brake the plant. The loss is counted into
-// cmsBuildFailures, which ranks first on the health verdict, and the log line
-// names the payload and uop_remaining while the clear is about to destroy them.
-func (e *Engine) buildClearDeparture(binID, nodeID int64) []*cms.Transaction {
-	txns, uncounted, err := material.BuildClearTransactions(e.db, material.ClearEvent{
-		BinID:  binID,
-		NodeID: nodeID,
-	})
+// readDeparture is what a clear at a node owes CMS (material.ReadDeparture), and
+// with departureRows the loud half: they refuse nothing, and count and name
+// everything they drop. A build failure (an unparseable manifest, a template
+// line naming no part, a cycle in the node tree) does not block the clear, or
+// the bin would become permanently unclearable: a broken inventory feed must not
+// brake the plant. The loss is counted into cmsBuildFailures, which ranks first
+// on the health verdict, and the log line names the payload and uop_remaining
+// while the clear is about to destroy them.
+func (e *Engine) readDeparture(binID, nodeID int64) *material.Departure {
+	left, err := material.ReadDeparture(e.db, binID, nodeID)
 	if err != nil {
 		e.cmsBuildFailures.Add(1)
 		e.logFn("engine: cms clear build for bin %d at node %d: %v — "+
 			"this departure will NOT reach the CMS ledger, and the clear DESTROYS "+
 			"what it would have been counted from (%s)",
 			binID, nodeID, err, e.binContentsForLog(binID))
-		return nil
 	}
+	return left
+}
+
+// departureRows is the rows of left for a clear that took gone from the bin.
+func (e *Engine) departureRows(binID int64, left *material.Departure, gone int) []*cms.Transaction {
+	txns, uncounted := left.Rows(gone)
 	if uncounted != nil {
 		// The same loss by the quietest door: parts with no ratio are booked
 		// nowhere. A manifest line must name a part the template lists, and a

@@ -179,7 +179,7 @@ func applyUnseededPaired(p *plantspec.Plant, list string) error {
 // noClaimsEnv names the processes, comma-separated, the Edge seed gives no
 // claims for this run: no style_node_claims, so none of the process_nodes,
 // runtime states or operator stations a claim makes, while the process, its
-// styles and its reporting points are seeded: a line counting with no seat.
+// styles and its production counter are seeded: a line counting with no seat.
 // Core is seeded as always, carts included. The compose file passes it to both
 // seed services from the shell that runs them.
 const noClaimsEnv = "SHINGO_SEED_NO_CLAIMS"

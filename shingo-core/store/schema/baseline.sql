@@ -1,4 +1,4 @@
--- Core's schema at v217 with its seed rows: GENERATED, never edited by hand.
+-- Core's schema at v221 with its seed rows: GENERATED, never edited by hand.
 -- cmd/schemabaseline boots v0.17.1's chain (v1..v184) on an empty database, runs this
 -- tree's migrations above it (which apply store/schema/comments.sql), and dumps the result with
 -- pg_dump --inserts. Regenerate: make schema-baseline (go run ./cmd/schemabaseline).
@@ -1132,7 +1132,7 @@ COMMENT ON COLUMN public.orders.orphan_aged_at IS 'When an order was judged an o
 
 COMMENT ON COLUMN public.orders.destination_resolved_at IS 'When the store-slot selector chose this order''s destination, at intake. Written only by admission (admit), only when resolveSyntheticDestination rewrote a group into a concrete slot; NULL means the destination was not chosen at intake (named concretely by the sender, or the group was full and planMove resolves it at dispatch). It exists for one reader, the burial shadow''s tripwire (service/burial_shadow.go), which has to tell a placement that skipped the guard from a guard consulted before the world moved, and so has to know when the guard looked: intake resolves before the order row exists, and the fleet commit can follow minutes later when the order queues behind capacity. Nullable, and the fallback is the old behaviour: an order without a stamp is judged against fleet commit.';
 
-COMMENT ON COLUMN public.orders.recovers_order_id IS 'The cancelled order whose bin this order returns (v140). Set only on a Core-minted return for a bin left on a robot''s deck by a cancel; NULL on every other order.';
+COMMENT ON COLUMN public.orders.recovers_order_id IS 'The order whose bin this Core-minted return takes home (v140): a cancelled or failed order whose bin was left on a robot''s deck or set down short of its last drop, or, on the bins page''s Return, the bin''s last order once that order is over. Written once, at issue; NULL on every other order.';
 
 COMMENT ON COLUMN public.orders.named_bin_id IS 'The one bin a move is for, named by the station that sent it (a keep-staged spare''s return; v141). The bin hold and claim statements take that bin and no other, and only while it stands on the source node. NULL on every other order. No foreign key: a bin row deleted under a waiting move must read as the bin has left, not turn the move into one that names nothing.';
 
@@ -1741,6 +1741,39 @@ CREATE SEQUENCE public.sourceability_events_id_seq
 
 ALTER SEQUENCE public.sourceability_events_id_seq OWNED BY public.sourceability_events.id;
 
+CREATE TABLE public.station_acts (
+    station_uid text NOT NULL,
+    act text NOT NULL,
+    era bigint NOT NULL,
+    row_id bigint NOT NULL,
+    kind text NOT NULL,
+    bin_id bigint DEFAULT 0 NOT NULL,
+    listed_at timestamp with time zone,
+    stored_at timestamp with time zone,
+    tries integer DEFAULT 0 NOT NULL,
+    tried_at timestamp with time zone,
+    closed_at timestamp with time zone,
+    status integer,
+    sentence text DEFAULT ''::text NOT NULL,
+    answer jsonb,
+    epoch bigint,
+    given_back integer DEFAULT 0 NOT NULL
+);
+
+COMMENT ON TABLE public.station_acts IS 'Each act of a station''s log (v221): a person''s LOAD, CLEAR, PUSH, count, hold taken off, home''s clear or request, one row an act by its uuid, with the log row it is at (era, row_id) and the bin it names (0 for none). The request itself is the log row''s body. Core runs an act once it is stored and listed and no act before it that it waits for is open, and closes it once.';
+
+COMMENT ON COLUMN public.station_acts.listed_at IS 'When the station named the act as waiting for its answer; NULL where a page has opened it at this row and no list since has named it. Core runs no act the station does not name.';
+
+COMMENT ON COLUMN public.station_acts.stored_at IS 'When a page brought the act''s own row; NULL while only a list has named it, and for good where Core could not read the row.';
+
+COMMENT ON COLUMN public.station_acts.status IS 'What the act was closed with, as an ask is answered: 200 taken, 4xx refused, 500 Core could not. NULL while it is open, and where it was closed because the station named it no more.';
+
+COMMENT ON COLUMN public.station_acts.answer IS 'What the answer carried beside its status and sentence: the ask''s response body and the number told to the seat. The bins'' rows of a refusal are read when it is sent.';
+
+COMMENT ON COLUMN public.station_acts.epoch IS 'The load (bins.delta_epoch) the act''s bin was on when Core closed it as one it could not do; NULL else. A bin''s trip out waits while a LOAD Core could not do holds it on that load.';
+
+COMMENT ON COLUMN public.station_acts.given_back IS 'How often a try the connection failed was taken back off tries: the connection failed it, not the act. The act is given up at the fifteenth.';
+
 CREATE TABLE public.station_log (
     station_uid text NOT NULL,
     era bigint NOT NULL,
@@ -1815,10 +1848,13 @@ CREATE TABLE public.station_log_exceptions (
     kind text NOT NULL,
     raw bytea NOT NULL,
     reason text NOT NULL,
-    set_aside_at timestamp with time zone DEFAULT now() NOT NULL
+    set_aside_at timestamp with time zone DEFAULT now() NOT NULL,
+    rows integer DEFAULT 1 NOT NULL
 );
 
-COMMENT ON TABLE public.station_log_exceptions IS 'The rows of a station''s log page that Core could not store in station_log (v200): one per row, keyed by its station, era and place in the page, with the kind it named ('''' when unreadable), the bytes received (raw) and the reason. The page''s other rows apply, and its applied row counts these.';
+COMMENT ON TABLE public.station_log_exceptions IS 'The rows of a station''s log Core set aside (v200): a row it could not store in station_log, and one it stored and could not read, judge or count, whose effect is left out. One per row, or for a run of rows that never came (rows), keyed by its station, era and place in the log, with the kind it named ('''' when unreadable), the bytes received (raw) and the reason. The page''s other rows apply, and its applied row counts these.';
+
+COMMENT ON COLUMN public.station_log_exceptions.rows IS 'How many rows of the log the record stands for, from id on: 1, or a run of rows the station no longer held and Core never had.';
 
 CREATE TABLE public.station_log_first_since_close (
     station_uid text NOT NULL,
@@ -2266,6 +2302,10 @@ INSERT INTO public.schema_migrations VALUES (214, now());
 INSERT INTO public.schema_migrations VALUES (215, now());
 INSERT INTO public.schema_migrations VALUES (216, now());
 INSERT INTO public.schema_migrations VALUES (217, now());
+INSERT INTO public.schema_migrations VALUES (218, now());
+INSERT INTO public.schema_migrations VALUES (219, now());
+INSERT INTO public.schema_migrations VALUES (220, now());
+INSERT INTO public.schema_migrations VALUES (221, now());
 
 SELECT pg_catalog.setval('public.admin_users_id_seq', 1, false);
 
@@ -2645,6 +2685,9 @@ ALTER TABLE ONLY public.schema_migrations
 ALTER TABLE ONLY public.sourceability_events
     ADD CONSTRAINT sourceability_events_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY public.station_acts
+    ADD CONSTRAINT station_acts_pkey PRIMARY KEY (station_uid, act);
+
 ALTER TABLE ONLY public.station_log_applied
     ADD CONSTRAINT station_log_applied_pkey PRIMARY KEY (station_uid);
 
@@ -2779,6 +2822,8 @@ CREATE INDEX idx_order_history_ref_payload ON public.order_history USING btree (
 
 CREATE INDEX idx_orders_delivery_node ON public.orders USING btree (delivery_node);
 
+CREATE INDEX idx_orders_home_clear ON public.orders USING btree (delivery_node) WHERE ((edge_uuid ~~ 'core-clear-%'::text) AND (status <> ALL (ARRAY['cancelled'::text, 'confirmed'::text, 'failed'::text, 'skipped'::text])));
+
 CREATE INDEX idx_orders_origin_id ON public.orders USING btree (origin_id) WHERE (origin_id IS NOT NULL);
 
 COMMENT ON INDEX public.idx_orders_origin_id IS 'The child lookup. cost_ratio is COUNT(*) WHERE origin_id = X, the central query of the demand surface. Partial because most orders are structurally originless and indexing their NULLs buys nothing.';
@@ -2851,6 +2896,12 @@ CREATE INDEX idx_sourceability_events_key_time ON public.sourceability_events US
 
 CREATE INDEX idx_sourceability_events_payload_time ON public.sourceability_events USING btree (missing_payload, observed_at DESC) WHERE (missing_payload <> ''::text);
 
+CREATE INDEX idx_station_acts_bin ON public.station_acts USING btree (bin_id) WHERE (bin_id <> 0);
+
+CREATE INDEX idx_station_acts_given_up ON public.station_acts USING btree (closed_at) WHERE ((tries >= 3) OR (given_back >= 15));
+
+CREATE INDEX idx_station_acts_open ON public.station_acts USING btree (station_uid, era, row_id) WHERE (closed_at IS NULL);
+
 CREATE INDEX idx_station_log_applied_at ON public.station_log USING btree (applied_at);
 
 CREATE INDEX idx_station_log_core_link ON public.station_log USING btree (station_uid, era, id) WHERE (kind = ANY (ARRAY['core_heard'::text, 'core_not_heard'::text]));
@@ -2864,6 +2915,8 @@ CREATE INDEX idx_station_log_cutover ON public.station_log USING btree (station_
 CREATE INDEX idx_station_log_draw_cart ON public.station_log USING btree (((body ->> 'cart'::text)), applied_at) WHERE (kind = 'draw'::text);
 
 CREATE INDEX idx_station_log_exceptions_set_aside_at ON public.station_log_exceptions USING btree (set_aside_at);
+
+CREATE INDEX idx_station_log_person_count ON public.station_log USING btree (station_uid, ((body -> 'seat'::text)), era, id) WHERE (((kind = 'count'::text) OR ((kind = 'bind'::text) AND ((body ->> 'reason'::text) = 'count'::text))) AND (COALESCE((body ->> 'by'::text), ''::text) <> ALL (ARRAY[''::text, 'core'::text])));
 
 CREATE INDEX idx_station_log_reading_at ON public.station_log USING btree (station_uid, ((body ->> 'at'::text))) WHERE (kind = 'reading'::text);
 

@@ -6,6 +6,8 @@
 package scenarios
 
 import (
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	coreconfig "shingocore/config"
 	coreengine "shingocore/engine"
 	"shingocore/fleet/simulator"
+	corestore "shingocore/store"
 	corebins "shingocore/store/bins"
 	corenodes "shingocore/store/nodes"
 	coreorders "shingocore/store/orders"
@@ -22,6 +25,8 @@ import (
 	coreharness "shingocore/testharness"
 
 	"shingoedge/domain"
+	edgeengine "shingoedge/engine"
+	edgemessaging "shingoedge/messaging"
 	"shingoedge/store/processes"
 	"shingoedge/store/stations"
 	edgeharness "shingoedge/testharness"
@@ -45,8 +50,13 @@ type kscCore struct {
 // database, stopped at the test's end.
 func startKeepStagedCore(t *testing.T) kscCore {
 	t.Helper()
-	db := coreharness.OpenDB(t)
-	sim := simulator.New()
+	return startCoreOn(t, coreharness.OpenDB(t), simulator.New())
+}
+
+// startCoreOn starts Core's engine on db and the fleet sim, which a Core started
+// again on them finds as the last one left them.
+func startCoreOn(t *testing.T, db *corestore.DB, sim *simulator.SimulatorBackend) kscCore {
+	t.Helper()
 	cfg := coreconfig.Defaults()
 	cfg.Messaging.StationID = "core"
 	eng := coreengine.New(coreengine.Config{
@@ -62,8 +72,9 @@ func startKeepStagedCore(t *testing.T) kscCore {
 // Edge the spot it reads on each decision. The Edge engine's tests count what
 // each decision creates; this asserts Core takes each for what it is: the short
 // swap's spot pickup lifts the spare, a return is a plain order, the
-// changeover's market swap waits behind the return, the cancel reaches what
-// has not flown, and the keeper refills the spot when the flown return lands.
+// changeover's market swap waits behind the return, and the cancel's act at
+// Core ends every order whose robot has lifted nothing, the return's too, so
+// the spare stays on the spot for the staying part and nothing is ordered.
 func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 	t.Parallel()
 	core := startKeepStagedCore(t)
@@ -151,20 +162,22 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 	}
 	mustNil(t, edge.DB.SetProcessNodeRuntime(nodeID, &claimA, 30), "runtime claim")
 
-	// Core's tables as main builds them, less what this cell leaves out: every
-	// subject but the asks, the watch list and the heartbeat (its Edge also
-	// sends demand origins, never routed here), and every hook but the bins
-	// feed's (FeedHooks): the Edge's bins come on Core's own feed.
+	// Core's tables as main builds them, less what this cell leaves out (demand
+	// origins are never routed here), and every hook but the bins feed's
+	// (FeedHooks). The claims reach Core's mirror as at the plant: Core reads
+	// there the home of a bin taken off the spot (dispatch.Dispatcher.TakeHome).
 	coreSide := coreharness.NewCore(t, core.eng,
 		coreharness.RoutesOnly(protocol.TypeOrderRequest, protocol.TypeComplexOrderRequest, protocol.TypeOrderCancel,
 			protocol.TypeOrderReceipt, protocol.TypeOrderRelease, protocol.SubjectEdgeAsk,
-			protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat),
+			protocol.SubjectBinsWatch, protocol.SubjectEdgeHeartbeat, protocol.SubjectPlantClaims),
 		coreharness.HooksOnly(coreharness.FeedHooks...))
 	bus := harness.NewBus(t,
 		harness.EdgeSide{EdgeStore: edge.DB, EdgeIngestor: edge.Ingestor},
 		harness.CoreSide{CoreStore: coreDB, CoreIngestor: coreSide.Ingestor},
 	)
 	harness.StartBinsFeed(t, bus, coreSide.Data, edge)
+	mustNil(t, edgemessaging.NewPlantClaimsPublisher(edge.DB, "edge.test", 0).PublishChanged(processID),
+		"publish plant claims")
 	settle := func() {
 		for i := 0; i < 20; i++ {
 			if bus.PumpAll() == 0 {
@@ -218,6 +231,10 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 		e, err := edge.DB.GetOrder(o.ID)
 		mustNil(t, err, "edge order")
 		return e.Status
+	}
+	inGroup := func(name string, group *corenodes.Node) bool {
+		n, err := coreDB.GetNodeByDotName(name)
+		return err == nil && (n.ID == group.ID || (n.ParentID != nil && *n.ParentID == group.ID))
 	}
 	holds := func(c *coreorders.Order) int64 {
 		if coreCart(c) == nil {
@@ -278,11 +295,14 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 		t.Fatalf("changeover made legs=%d refills=%d returns=%d, want 2, 0, 1",
 			len(co.legs), len(co.refills), len(co.returns))
 	}
+	// The return is Core's take-home (dispatch.Dispatcher.KeepSpare), to the
+	// market its part comes from, and the station holds it as Core made it.
 	ret := co.returns[0]
-	if c := coreOf(ret); holds(c) != spare.ID || c.VendorOrderID == "" || ret.DeliveryNode != kscMarket ||
-		ret.PayloadCode != kscPartA {
-		t.Fatalf("return: Core holds bin %d vendor %q, Edge to %q carrying %q; want the spare %d with the fleet, "+
-			"to %s carrying %s", holds(c), c.VendorOrderID, ret.DeliveryNode, ret.PayloadCode, spare.ID, kscMarket, kscPartA)
+	if c := coreOf(ret); holds(c) != spare.ID || c.VendorOrderID == "" || ret.DeliveryNode != c.DeliveryNode ||
+		ret.PayloadCode != kscPartA || !inGroup(c.DeliveryNode, market) {
+		t.Fatalf("return: Core holds bin %d vendor %q to %q, Edge to %q carrying %q; want the spare %d with the "+
+			"fleet, to one slot of %s at both, carrying %s", holds(c), c.VendorOrderID, c.DeliveryNode,
+			ret.DeliveryNode, ret.PayloadCode, spare.ID, kscMarket, kscPartA)
 	}
 	for _, leg := range co.legs {
 		if c := coreOf(leg); c.VendorOrderID != "" || holds(c) == spare.ID {
@@ -290,45 +310,49 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 				"for the spot, never take the spare", leg.UUID, holds(c))
 		}
 	}
-	// A robot takes the return. Edge learns an order is with the fleet at its
-	// waybill; until then a cancel withdraws a vendor order nothing is driving.
+	// A robot takes the return and has lifted nothing yet. Edge learns an
+	// order is with the fleet at its waybill.
 	sim.DriveStateWithRobot(coreOf(ret).VendorOrderID, "RUNNING", "KSC-AMR")
 	settle()
 	if s := edgeStatus(ret); protocol.ChangeoverStartActionFor(s) == protocol.ChangeoverStartCancel {
-		t.Fatalf("the return reads %q at Edge with a robot on it, want a status a cancel leaves alone", s)
+		t.Fatalf("the return reads %q at Edge with a robot on it, want it with the fleet", s)
 	}
 
-	// ── 3. The cancel: what had not flown is cancelled at Core, the flown
-	// return lands, and the keeper refills the spot for the staying part. ──
-	mustNil(t, edge.Engine.CancelProcessChangeover(processID), "cancel")
+	// ── 3. The cancel: Core's act ends every order whose robot has lifted
+	// nothing, the return's too. The spare stays on the spot, the staying
+	// part's, and neither the cancel nor the keeper orders anything. ──
+	mustNil(t, cancelSent(bus.Asking(func() error { return edge.Engine.CancelProcessChangeover(processID) })), "cancel")
 	settle()
-	for _, o := range co.legs {
+	wantNoChangeover(t, edge, processID)
+	for _, o := range append(co.legs, ret) {
 		if c := coreOf(o); c.Status != protocol.StatusCancelled {
 			t.Errorf("after cancel, %s %d reads %q at Core, want cancelled", o.OrderType, o.ID, c.Status)
 		}
 	}
-	if c := coreOf(ret); protocol.IsTerminal(c.Status) {
-		t.Errorf("the flown return reads %q at Core after the cancel, want it still landing", c.Status)
+	if b, err := coreDB.GetBin(spare.ID); err != nil || b.NodeID == nil || *b.NodeID != spot.ID {
+		t.Errorf("the spare is not on %s after the cancel ended its return (%v)", kscSpot, err)
 	}
-	// Core still has the spare on the spot and it is the staying part, but its
-	// return is already with the fleet: the spare is leaving. The cancel decides
-	// the spot as bare, so it sends nothing back a second time, and it orders
-	// nothing: the spot is the keeper's.
 	if after := step(); len(after.legs) != 0 || len(after.returns) != 0 || len(after.refills) != 0 {
-		t.Fatalf("the cancel made legs=%d refills=%d returns=%d, want nothing: the spare on the spot is leaving "+
-			"and the keeper refills the spot", len(after.legs), len(after.refills), len(after.returns))
+		t.Fatalf("the cancel made legs=%d refills=%d returns=%d, want nothing: the spare stays on the spot",
+			len(after.legs), len(after.refills), len(after.returns))
 	}
+}
 
-	// The return lands. Its end is a decision point of the keeper, which now
-	// keeps the spot for the staying part and finds it bare.
-	sim.DriveStateWithRobot(coreOf(ret).VendorOrderID, "FINISHED", "KSC-AMR")
-	settle()
-	kept := step()
-	if len(kept.legs) != 0 || len(kept.returns) != 0 || len(kept.refills) != 1 {
-		t.Fatalf("after the return landed: legs=%d refills=%d returns=%d, want the keeper's one refill",
-			len(kept.legs), len(kept.refills), len(kept.returns))
+// cancelSent is what a CANCEL answered, nil also for the notice that it is not
+// finished yet: a tap waits two real seconds for Core (engine.AskWait), which a
+// busy machine outlasts, and the changeover is then cancelled by itself when
+// Core's answer is in. The caller lets that come and asks wantNoChangeover.
+func cancelSent(err error) error {
+	if errors.Is(err, edgeengine.ErrCancelAwaitsCore) {
+		return nil
 	}
-	if r := kept.refills[0]; r.PayloadCode != kscPartA {
-		t.Errorf("the keeper's refill carries %q, want the staying part %s", r.PayloadCode, kscPartA)
+	return err
+}
+
+// wantNoChangeover fails unless the process has no changeover open.
+func wantNoChangeover(t *testing.T, edge *edgeharness.Edge, processID int64) {
+	t.Helper()
+	if co, err := edge.DB.GetActiveProcessChangeover(processID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("after CANCEL the process has changeover %+v open (%v), want none", co, err)
 	}
 }

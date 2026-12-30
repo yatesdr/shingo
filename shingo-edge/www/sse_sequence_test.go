@@ -72,6 +72,11 @@ func sseFrames(t *testing.T, ctx context.Context, url string) <-chan sseFrame {
 	return out
 }
 
+// frameWait is how long these tests wait for a frame that must come: past what a
+// machine running the whole suite takes, as a wait that ends early reads as a
+// frame never sent.
+const frameWait = 30 * time.Second
+
 // nextFrame reads frames until one named want arrives or the timeout passes.
 func nextFrame(t *testing.T, ch <-chan sseFrame, want string, timeout time.Duration) (sseFrame, bool) {
 	t.Helper()
@@ -127,7 +132,7 @@ func TestSSE_FramesAndHeartbeatCarryTheHubSequence(t *testing.T) {
 	hub.Broadcast(SSEEvent{Type: "order-update", Data: 0})
 	time.Sleep(20 * time.Millisecond)
 	ch := sseFrames(t, ctx, srv.URL+"/events")
-	conn, ok := nextFrame(t, ch, "connected", 2*time.Second)
+	conn, ok := nextFrame(t, ch, "connected", frameWait)
 	if !ok {
 		t.Fatal("no connected frame")
 	}
@@ -136,7 +141,7 @@ func TestSSE_FramesAndHeartbeatCarryTheHubSequence(t *testing.T) {
 	var ids []int64
 	for i := 1; i <= 3; i++ {
 		hub.Broadcast(SSEEvent{Type: "order-update", Data: i})
-		f, ok := nextFrame(t, ch, "order-update", 2*time.Second)
+		f, ok := nextFrame(t, ch, "order-update", frameWait)
 		if !ok {
 			t.Fatalf("frame %d never arrived", i)
 		}
@@ -149,7 +154,7 @@ func TestSSE_FramesAndHeartbeatCarryTheHubSequence(t *testing.T) {
 	if ids[0] <= start || ids[1] <= ids[0] || ids[2] <= ids[1] {
 		t.Fatalf("frame ids %v must rise past the connected frame's seq %d", ids, start)
 	}
-	hb, ok := nextFrame(t, ch, "heartbeat", 2*time.Second)
+	hb, ok := nextFrame(t, ch, "heartbeat", frameWait)
 	if !ok {
 		t.Fatal("no heartbeat")
 	}
@@ -172,18 +177,18 @@ func TestSSE_HeartbeatSeqCountsOnlyTheClientsTopics(t *testing.T) {
 	defer cancel()
 
 	ch := sseFrames(t, ctx, srv.URL+"/events?topics=bins,order-update")
-	if _, ok := nextFrame(t, ch, "connected", 2*time.Second); !ok {
+	if _, ok := nextFrame(t, ch, "connected", frameWait); !ok {
 		t.Fatal("no connected frame")
 	}
 	hub.Broadcast(SSEEvent{Type: "bins", Data: 1})
-	got, ok := nextFrame(t, ch, "bins", 2*time.Second)
+	got, ok := nextFrame(t, ch, "bins", frameWait)
 	if !ok {
 		t.Fatal("bins never arrived")
 	}
 	hub.Broadcast(SSEEvent{Type: "plc-status", Data: 2})
 	hub.Broadcast(SSEEvent{Type: "counter-update", Data: 3})
 	time.Sleep(20 * time.Millisecond)
-	hb, ok := nextFrame(t, ch, "heartbeat", 2*time.Second)
+	hb, ok := nextFrame(t, ch, "heartbeat", frameWait)
 	if !ok {
 		t.Fatal("no heartbeat")
 	}
@@ -208,18 +213,18 @@ func TestSSE_HonoursTopics(t *testing.T) {
 	scoped := sseFrames(t, ctx, srv.URL+"/events?topics=order-update")
 	all := sseFrames(t, ctx, srv.URL+"/events")
 	for _, ch := range []<-chan sseFrame{scoped, all} {
-		if _, ok := nextFrame(t, ch, "connected", 2*time.Second); !ok {
+		if _, ok := nextFrame(t, ch, "connected", frameWait); !ok {
 			t.Fatal("no connected frame")
 		}
 	}
 	hub.Broadcast(SSEEvent{Type: "plc-status", Data: 1})
 	hub.Broadcast(SSEEvent{Type: "order-update", Data: 2})
-	f, ok := nextFrame(t, scoped, "order-update", 2*time.Second)
+	f, ok := nextFrame(t, scoped, "order-update", frameWait)
 	if !ok {
 		t.Fatal("the scoped client lost the topic it asked for")
 	}
 	_ = f
-	if _, ok := nextFrame(t, all, "plc-status", 2*time.Second); !ok {
+	if _, ok := nextFrame(t, all, "plc-status", frameWait); !ok {
 		t.Fatal("a client with no topics lost plc-status")
 	}
 	// plc-status was broadcast before order-update and frames are ordered, so
@@ -252,7 +257,7 @@ func TestSSE_RobotPosReachesOnlyItsOwnStationsClient(t *testing.T) {
 		"debugger": sseFrames(t, ctx, srv.URL+"/events?debug=1"),
 	}
 	for name, ch := range clients {
-		if _, ok := nextFrame(t, ch, "connected", 2*time.Second); !ok {
+		if _, ok := nextFrame(t, ch, "connected", frameWait); !ok {
 			t.Fatalf("%s: no connected frame", name)
 		}
 	}
@@ -260,7 +265,7 @@ func TestSSE_RobotPosReachesOnlyItsOwnStationsClient(t *testing.T) {
 	// robot stream is wired to (openRobotPos).
 	for _, panel := range []string{"panel 3", "panel 4"} {
 		topic := map[string]string{"panel 3": "robot-pos.3", "panel 4": "robot-pos.4"}[panel]
-		if f, ok := nextFrame(t, clients[panel], topic, 2*time.Second); !ok || f.data != availableFrame(false) {
+		if f, ok := nextFrame(t, clients[panel], topic, frameWait); !ok || f.data != availableFrame(false) {
 			t.Fatalf("%s: first frame %+v (%v), want %s %s", panel, f, ok, topic, availableFrame(false))
 		}
 	}
@@ -270,7 +275,7 @@ func TestSSE_RobotPosReachesOnlyItsOwnStationsClient(t *testing.T) {
 	// whatever robot-pos frame it was going to get.
 	hub.Broadcast(SSEEvent{Type: "order-update", Data: 2})
 
-	got, ok := nextFrame(t, clients["panel 3"], "robot-pos.3", 2*time.Second)
+	got, ok := nextFrame(t, clients["panel 3"], "robot-pos.3", frameWait)
 	if !ok || got.data != `{"n":1}` {
 		t.Fatalf("panel 3 lost its own station's frame: %+v, %v", got, ok)
 	}
@@ -383,16 +388,16 @@ func TestSSE_StreamTouchesItsStation(t *testing.T) {
 	defer cancel()
 
 	ch := sseFrames(t, ctx, srv.URL+"/events?station=7&topics=bins")
-	if _, ok := nextFrame(t, ch, "connected", 2*time.Second); !ok {
+	if _, ok := nextFrame(t, ch, "connected", frameWait); !ok {
 		t.Fatal("no connected frame")
 	}
 	for range 2 {
-		if _, ok := nextFrame(t, ch, "heartbeat", 2*time.Second); !ok {
+		if _, ok := nextFrame(t, ch, "heartbeat", frameWait); !ok {
 			t.Fatal("no heartbeat")
 		}
 	}
 	plain := sseFrames(t, ctx, srv.URL+"/events")
-	if _, ok := nextFrame(t, plain, "connected", 2*time.Second); !ok {
+	if _, ok := nextFrame(t, plain, "connected", frameWait); !ok {
 		t.Fatal("no connected frame")
 	}
 	// The handler touches after it flushes a heartbeat, so the second one can

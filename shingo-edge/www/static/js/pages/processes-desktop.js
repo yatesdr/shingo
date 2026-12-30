@@ -27,6 +27,7 @@ import { openLayer, closeLayer, layerDepth, openSheet, showModal, confirm as lay
 // is the lost-connection banner's to say. A 401 goes on the notice whatever
 // the call asked. A read the page draws no reason for keeps the notice.
 import { send } from '/static/shared/http.js';
+import { layerUI, startChangeover } from '/static/js/changeover-start.js';
 import { toast } from '/static/shared/notice.js';
 // The pickers are the shared adapters' (docs/ui-style-guide/34-picker.md):
 // every node and part picker on this page draws from the page's one node list
@@ -232,6 +233,7 @@ function boot() {
     setInterval(() => {
         void refreshRail();
         if (!S.processID) void refreshCatidHealth();
+        else void relightStart();
     }, 10000);
     if (S.processID) openProcess(S.processID);
     else {
@@ -377,6 +379,17 @@ async function refreshCatidHealth() {
     }
 }
 
+// relightStart reads the open Settings tab's items again while one's START is
+// greyed until Core is heard (CatidHealth.startWaits), and draws the tab once
+// none is. The page's 10 s timer calls it.
+async function relightStart() {
+    const waits = () => S.processID && S.tab === 'settings' && window.CatidHealth &&
+        window.CatidHealth.startWaits(S.catidItems || []);
+    if (!waits()) return;
+    await loadCatidItems();
+    if (S.processID && S.tab === 'settings' && !waits()) drawSettings();
+}
+
 // healthCount is one list row's count, from the last summary read ('' before
 // the first, and for a process with no red or amber item).
 function healthCount(pid) {
@@ -435,8 +448,11 @@ async function afterRepoint() {
 // that runs the part. The tap starts it through the start verb, as the
 // changeover page does. A refusal is shown in the sheet, by name.
 async function catidStartChangeover(pid, styleID, name) {
-    const out = await send('POST', '/api/processes/' + pid + '/changeover/start',
-        { to_style_id: Number(styleID), called_by: 'engineer', notes: 'from the health strip: the PLC is on its part' }, NO_NOTICE);
+    const url = '/api/processes/' + pid + '/changeover/start';
+    const out = await startChangeover((body) => send('POST', url, body, NO_NOTICE),
+        { to_style_id: Number(styleID), called_by: 'engineer', notes: 'from the health strip: the PLC is on its part' },
+        layerUI({ confirm: layerConfirm, openSheet }));
+    if (out.cancelled) return;
     if (!out.ok) {
         pageSheet('The changeover to ' + (name || 'style ' + styleID) + ' did not start', said(out), '', 'Close', closeSheet);
         return;
@@ -5460,10 +5476,9 @@ function onSetNumber(e) {
 // when it asks for a swap, as the Edge's request-time builders make them
 // (BuildSwapDispatch's pair, BuildSequentialBackfillSteps' Order B,
 // carrierSpec's carrier). Nothing here decides a step: it draws the server's,
-// one robot per order, in the server's order, as Robot 1, 2, 3. What a
-// request can change is not drawn: an empty line's clear and prime, an index
-// press's backs being primed, a keep-staged spot with no spare, a partial
-// held for the line.
+// one robot per order, in the server's order, as Robot 1, 2, 3. What Core
+// leaves out or changes as it sends the robots is not drawn (an empty line, a
+// keep-staged spot with no spare), nor a partial held for the line.
 
 // WORK_STEP is a step's glyph and verb, by the action Core receives.
 const WORK_STEP = { pickup: ['↑', 'Pick up'], dropoff: ['↓', 'Drop'], wait: ['‖', 'Wait'] };
@@ -6784,15 +6799,14 @@ async function loadCountingSlots() {
     S.countingSlots = res.ok ? ((res.body || {}).slots || []) : [];
 }
 
-// loadAutoReorder reads the line's auto-reorder switch: how many positions a
-// person has switched off, of how many, and the last flip. Whether the station
-// shows it is the process row's (auto_reorder_switch_hmi).
+// loadAutoReorder reads the line's auto-reorder switch: the setting and the
+// last flip. Whether the station shows it is the process row's
+// (auto_reorder_switch_hmi).
 async function loadAutoReorder() {
     const res = await send('GET', '/api/processes/' + S.processID + '/auto-reorder', undefined, NO_NOTICE);
     S.autoReorder = res.ok ? res.body : null;
-    // The draft's switch starts where the line is: on unless a person has
-    // switched a position off.
-    S.arLine = S.autoReorder ? !(S.autoReorder.switched_off > 0) : null;
+    // The draft's switch starts where the line is.
+    S.arLine = S.autoReorder ? !!S.autoReorder.on : null;
 }
 
 // loadStationCounters reads the process's station counters ([] on a failed read).
@@ -6801,27 +6815,37 @@ async function loadStationCounters() {
     S.stationCounters = res.ok ? res.body || [] : [];
 }
 
-// openStationCounter is the station counter's editor: its label, its tag and
-// an optional second tag (the process's counter PLC; the counter counts the
-// two tags' sum), with the rule. bindNode, when given, is the Counted at row
-// whose draft counts at the new counter once it is made.
+// openStationCounter is the station counter's editor: its label, its PLC (the
+// production counter's until another is picked; fixed once the counter is
+// made), its tag there and an optional second one (the counter counts the two
+// tags' sum), with the rule. bindNode, when given, is the Counted at row whose
+// draft counts at the new counter once it is made.
 function openStationCounter(id, bindNode) {
     const p = process() || {};
-    const c = (S.stationCounters || []).find(x => x.id === id) || { label: '', tag_name: '', tag_name_2: '' };
+    const c = (S.stationCounters || []).find(x => x.id === id) ||
+        { label: '', plc_name: p.counter_plc_name || '', tag_name: '', tag_name_2: '' };
     // The station kind: each station struct's count member by the family's
     // convention. Not the counter kind, which leads with the MES slots a
     // station counter may not read (stationTagFree).
     const tagBox = (inputID, value) =>
-        '<span class="pd-combo" data-combo="tag" data-suggest="station" data-plcname="' + esc(p.counter_plc_name || '') + '">' +
+        '<span class="pd-combo" data-combo="tag" data-suggest="station" data-plcsel="#sc-plc">' +
         '<input class="pd-inp wide" id="' + inputID + '" value="' + esc(value) + '" autocomplete="off" spellcheck="false">' +
         '<div class="pd-pop pd-combo-list" data-combolist hidden></div></span>';
+    const lbl = (inputID, words) => '<div><label class="pd-lbl" for="' + inputID + '">' + words + '</label></div>';
     pageSheet(id ? 'Edit station counter' : 'New station counter', window.StationCard.RULE,
-        '<label class="pd-lbl">Label</label><input class="pd-inp wide" id="sc-label" value="' + esc(c.label) + '">' +
-        '<label class="pd-lbl">Tag on ' + esc(p.counter_plc_name || '') + '</label>' + tagBox('sc-tag', c.tag_name) +
-        '<label class="pd-lbl">Second tag (optional)</label>' + tagBox('sc-tag2', c.tag_name_2 || '') +
+        lbl('sc-label', 'Label') + '<input class="pd-inp wide" id="sc-label" value="' + esc(c.label) + '">' +
+        lbl('sc-plc', 'PLC') + '<span class="pd-combo" data-combo="plc">' +
+        '<input class="pd-inp wide" id="sc-plc" value="' + esc(c.plc_name || '') + '" autocomplete="off" spellcheck="false"' +
+        (id ? ' disabled' : '') + '><div class="pd-pop pd-combo-list" data-combolist hidden></div></span>' +
+        (id ? '<p class="pd-note">A counter stays on its PLC. To count on another, remove this one and add one there.</p>' : '') +
+        lbl('sc-tag', 'Tag') + tagBox('sc-tag', c.tag_name) +
+        lbl('sc-tag2', 'Second tag (optional)') + tagBox('sc-tag2', c.tag_name_2 || '') +
         '<p class="pd-note">' + esc(window.StationCard.SECOND_TAG) + '</p>',
         'Save', async () => {
-            const body = { label: $('sc-label').value, tag_name: $('sc-tag').value, tag_name_2: $('sc-tag2').value };
+            const body = {
+                label: $('sc-label').value, plc_name: $('sc-plc').value,
+                tag_name: $('sc-tag').value, tag_name_2: $('sc-tag2').value,
+            };
             const url = id ? '/api/station-counters/' + id : '/api/processes/' + S.processID + '/station-counters';
             const out = await send(id ? 'PUT' : 'POST', url, body, NO_NOTICE);
             if (!out.ok) { sheetStatus(said(out), true); return; }
@@ -7111,17 +7135,20 @@ function openPLCPick(btn) {
     }, { selected: cur || '-', placeholder: 'find a PLC' });
 }
 
-// loadPLCs reads WarLink's PLCs once per page for the PLC pick; a failed read
-// is not cached (null: the typed box, and the next open asks again).
+// loadPLCs reads WarLink's PLCs once per page for the PLC pick and the PLC
+// boxes; a failed read is not cached (null: the typed box, and the next open
+// asks again).
 async function loadPLCs() {
     if (Array.isArray(S._plcList)) return;
     const res = await send('GET', '/api/plcs');
     S._plcList = res.ok && Array.isArray(res.body) ? res.body : null;
 }
 
-// autoReorderSection is the line's auto-reorder switch. Off is a person's off
-// at every position: nothing asks on its own until someone turns it back on,
-// here or on the station where it is shown. On needs the line's counter,
+// autoReorderSection is the line's auto-reorder switch. Off stops both
+// keepers (auto-reorder and keep-staged) at every position: nothing asks on
+// its own until someone turns it back on, here or on the station where it is
+// shown. A position a person's cancel stopped stays stopped when the line is
+// turned on, until someone restarts it there. On needs the line's counter,
 // configured and reading; the server refuses it otherwise and says why. The
 // switch is in the page's draft, written by the one Save
 // (SETTINGS_SECTIONS.lineReorder); the server records who, where and when,
@@ -7134,11 +7161,8 @@ function autoReorderSection() {
     const a = S.autoReorder;
     if (!a) return head + '<p class="pd-note">This line’s switch could not be read. Reload the page to switch it.</p>' + station;
     const on = !!S.arLine;
-    const stored = !(a.switched_off > 0);
-    const partial = a.switched_off > 0 && a.switched_off < a.positions;
     const mean = on ? 'On · positions armed on their style rows ask on their own'
-        : on === stored && partial ? 'Off at ' + a.switched_off + ' of ' + a.positions + ' positions'
-            : 'Off · no position asks on its own';
+        : 'Off · no position asks on its own, and no spare is kept staged';
     const when = at => { const d = new Date(at); return isNaN(d) ? '' : d.toLocaleString(); };
     const last = a.last_flip;
     const said = last
@@ -7447,16 +7471,13 @@ function bindCombos(container) {
         const load = async () => {
             const kind = wrap.dataset.combo;
             if (kind === 'plc') {
-                if (!S._plcList) {
-                    const res = await send('GET', '/api/plcs');
-                    S._plcList = res.ok ? res.body || [] : [];
-                }
+                await loadPLCs();
                 return (S._plcList || []).map(p => ({
                     name: p.name, note: p.connected ? 'connected' : 'not connected',
                 })).sort((a, b) => a.name.localeCompare(b.name));
             }
             // The PLC is a sibling field's (plcsel: the curtain's own PLC input,
-            // the counter's) or a fixed one (plcname: the process's counter PLC).
+            // the production counter's, a station counter's) or a fixed one (plcname).
             const src = wrap.dataset.plcsel ? document.querySelector(wrap.dataset.plcsel) : null;
             const plcName = (wrap.dataset.plcname || (src ? src.value : '') || '').trim();
             if (!plcName) return [{ name: '', note: 'pick a PLC first' }];
@@ -7473,7 +7494,10 @@ function bindCombos(container) {
                     .sort((a, b) => a.name.localeCompare(b.name));
         };
         const render = items => {
-            const q = (input.value || '').trim().toLowerCase();
+            // A PLC box that names a PLC lists them all: it opens filled in, and
+            // the others are what it is opened to find.
+            const typed = (input.value || '').trim();
+            const q = wrap.dataset.combo === 'plc' && items.some(o => o.name === typed) ? '' : typed.toLowerCase();
             // Closest first; among equally close, the options' own order (the
             // suggestions' ranking, else name order where they load).
             const matches = items
@@ -7502,12 +7526,14 @@ function bindCombos(container) {
         // survives the close.
         list.addEventListener('mousedown', ev => {
             const b = ev.target.closest('[data-comboopt]');
+            if (b && b.dataset.comboopt) {
+                ev.preventDefault();
+                input.value = b.dataset.comboopt;
+                // Through the input's own binding, as a keystroke goes; the
+                // list it draws again would cover the field below.
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
             closeLayer(list);
-            if (!b || !b.dataset.comboopt) return;
-            ev.preventDefault();
-            input.value = b.dataset.comboopt;
-            // Through the input's own binding, as a keystroke goes.
-            input.dispatchEvent(new Event('input', { bubbles: true }));
         });
     }
 }
@@ -9072,6 +9098,7 @@ async function openScreenSheet(stationID) {
 // picks, is greyed with why (the stamp writes a claim leg, and no leg names
 // one: legExclusion); "-- None --" is the blank that means no route yet, and
 // the save refuses the switch on with none picked.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 async function openContainmentPicker(btn) {
     // loadCoreNodes does not reject: a failed read leaves S.coreNodes null,
     // and the page says so rather than opening on "-- None --" alone.
@@ -9120,10 +9147,12 @@ function openGroupPicker(btn, onPick) {
 }
 
 // deleteGoes is what a process's delete takes with it: a Core loader's
-// process has its screens and positions, and nothing of the rest.
+// process has its screens and positions, and nothing of the rest. Each
+// position's keeper rows go with it (processes.DeleteNode), so an auto-reorder
+// or keep-staged stop a person put on one is gone too.
 function deleteGoes() {
     return coreBoards(process()) ? 'its screens and positions go with it'
-        : 'its styles, flows, routing set and screens go with it';
+        : 'its styles, flows, routing set and screens go with it, and every auto-reorder and keep-staged stop on its positions';
 }
 
 function openDeleteProcess() {

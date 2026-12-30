@@ -2,10 +2,10 @@
 // at a node are the coordinated pair (swapPair, operator-modal.js). The
 // node's active-order list is every non-terminal order at the node, which is
 // not the swap's two legs: `delivered` is not terminal, so an order Core
-// finished that the Edge never heard about stays in it. The blocker label
-// and the >=2 count that decides whether the disabled WAITING button shows
-// read the pair, not the list, so when one leg dies the count drops to 1 and
-// the survivor's branch offers a working button. The shipping swapPair runs
+// finished that the Edge never heard about stays in it. The pair's wait
+// (pairWaitAction) and the >=2 count that decides whether it shows read the
+// pair, not the list, so when one leg dies the count drops to 1 and the
+// survivor's branch offers a working button. The shipping swapPair runs
 // in a vm.
 //
 // Scar: a finished order lingered in a Springfield node's active list (a
@@ -30,9 +30,8 @@ function eq(got, want, label) {
     console.error('FAIL: ' + label + '\n   got:  ' + JSON.stringify(got) + '\n   want: ' + JSON.stringify(want));
 }
 
-// Same brace-matching extractor as operator-modal-waiting.test.js: modal.js
-// touches the DOM at module scope and can't be loaded wholesale, but swapPair is
-// pure.
+// Brace matching: operator-modal.js touches the DOM at module scope and can't be
+// loaded wholesale, but swapPair is pure.
 function extractFn(src, name) {
     const start = src.indexOf('function ' + name + '(');
     if (start < 0) throw new Error('function ' + name + ' not found');
@@ -86,7 +85,7 @@ eq(blocker && blocker.queue_reason, undefined, 'blocker carries no stale reason 
 
 // ── The recovery surface ───────────────────────────────────────────────
 // One leg cancelled/failed drops out of the active list. The pair must NOT
-// resolve, so the >=2 guard fails, the disabled WAITING arm steps aside, and the
+// resolve, so the >=2 guard fails, the pair's disabled wait steps aside, and the
 // survivor's own branch renders a usable button. A ghost must not prop it up.
 eq(swapPair([evac]).length, 0, 'half a pair does not resolve — recovery surface opens');
 eq(swapPair([ghost, evac]).length, 0, 'a ghost cannot stand in for the dead leg');

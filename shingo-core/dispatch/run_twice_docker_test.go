@@ -68,8 +68,8 @@ func (e *cutEmitter) EmitOrderDispatched(orderID int64, vendorOrderID, sourceNod
 	e.at("dispatched", orderID)
 }
 
-func (e *cutEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, recovers *int64) {
-	e.mockEmitter.EmitOrderCancelled(orderID, edgeUUID, stationID, reason, previousStatus, recovers)
+func (e *cutEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, code protocol.TermCode, byPerson bool, recovers *int64) {
+	e.mockEmitter.EmitOrderCancelled(orderID, edgeUUID, stationID, reason, previousStatus, code, byPerson, recovers)
 	e.cancelledFrom = append(e.cancelledFrom, previousStatus)
 	e.at("cancelled", orderID)
 }
@@ -99,7 +99,12 @@ type twiceRig struct {
 
 func newTwiceRig(t *testing.T) twiceRig {
 	t.Helper()
-	db := testDB(t)
+	return newTwiceRigOn(t, testDB(t))
+}
+
+// newTwiceRigOn is newTwiceRig on a database of the caller's.
+func newTwiceRigOn(t *testing.T, db *store.DB) twiceRig {
+	t.Helper()
 	tellToStations(db)
 	backend := testdb.NewSuccessBackend()
 	e := &cutEmitter{mockEmitter: &mockEmitter{}}
@@ -939,6 +944,40 @@ func TestRunTwice_Cancel(t *testing.T) {
 	}
 }
 
+// TestHandleOrderCancel_AnOrderCoreNeverHad: a station's CANCEL takes its
+// unsent REQUEST back off its outbox, so Core reads the cancel of an order it
+// never had. It answers the station that it holds no such order, and leaves no
+// row in any table.
+func TestHandleOrderCancel_AnOrderCoreNeverHad(t *testing.T) {
+	t.Parallel()
+	for _, intent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("asks %t", intent), func(t *testing.T) {
+			t.Parallel()
+			r := newTwiceRig(t)
+			rows := func() string {
+				t.Helper()
+				var counts string
+				testutil.MustNoErr(t, r.db.QueryRow(`SELECT string_agg(table_name || ' ' ||
+					(xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', table_name), false, true, '')))[1]::text,
+					', ' ORDER BY table_name)
+					FROM information_schema.tables
+					WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'outbox'`).Scan(&counts), "count every table")
+				return counts
+			}
+			mark, before := outboxMark(t, r.db), rows()
+			r.d.HandleOrderCancel(testEnvelope(), &protocol.OrderCancel{OrderUUID: "never-had", Reason: "cancelled by operator", Intent: intent})
+			assertTold(t, "Core's answer", toldSince(t, r.db, mark), []string{
+				`order.error to line-1: {"detail":"order not found or access denied","error_code":"not_found","order_uuid":"never-had"}`})
+			if after := rows(); after != before {
+				t.Errorf("rows in Core's tables after the cancel:\n %s\nbefore it:\n %s", after, before)
+			}
+			if got := r.backend.CancelRequests(); len(got) != 0 {
+				t.Errorf("fleet stops %v, want none", got)
+			}
+		})
+	}
+}
+
 // ── receipt and release: safe run twice today, characterised ────────────────
 
 // TestRunTwice_Receipt: a delivered order confirmed by its station. A repeat
@@ -1009,5 +1048,35 @@ func TestRunTwice_Release(t *testing.T) {
 	if again.Status != first.Status || again.WaitIndex != first.WaitIndex {
 		t.Errorf("the repeat moved the leg: %s at wait %d -> %s at wait %d",
 			first.Status, first.WaitIndex, again.Status, again.WaitIndex)
+	}
+}
+
+// TestLifecycle_ConfirmReceipt_IsOneCommit: a receipt whose completed_at cannot
+// be written leaves the order delivered, and a second receipt confirms it.
+// Confirmed with no completed_at, no receipt would finish it.
+func TestLifecycle_ConfirmReceipt_IsOneCommit(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	lc, emitter := newLifecycleForTest(t, db)
+	ord := makeOrderAt(t, db, "confirm-one-commit", StatusDelivered)
+	_, err := db.Exec(`ALTER TABLE orders ADD CONSTRAINT never_completed CHECK (completed_at IS NULL)`)
+	testutil.MustNoErr(t, err, "a completed_at that cannot be written")
+
+	_, err = lc.ConfirmReceipt(ord, "edge.test", "confirmed", 5)
+	persisted, readErr := db.GetOrder(ord.ID)
+	testutil.MustNoErr(t, readErr, "read the order")
+	if err == nil || persisted.Status != StatusDelivered || ord.Status != StatusDelivered || len(emitter.completed) != 0 {
+		t.Errorf("answered %v with the order %s (the caller's %s) and %d completions told, want an error and it delivered as before",
+			err, persisted.Status, ord.Status, len(emitter.completed))
+	}
+
+	_, err = db.Exec(`ALTER TABLE orders DROP CONSTRAINT never_completed`)
+	testutil.MustNoErr(t, err, "it can be written again")
+	ok, err := lc.ConfirmReceipt(persisted, "edge.test", "confirmed", 5)
+	testutil.MustNoErr(t, err, "the second receipt")
+	persisted, err = db.GetOrder(ord.ID)
+	testutil.MustNoErr(t, err, "read the order")
+	if !ok || persisted.Status != StatusConfirmed || persisted.CompletedAt == nil {
+		t.Errorf("the second receipt answered %t and left it %s, completed %v, want it confirmed and completed", ok, persisted.Status, persisted.CompletedAt)
 	}
 }

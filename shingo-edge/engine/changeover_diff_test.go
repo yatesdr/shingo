@@ -368,7 +368,7 @@ func TestFanOutPressIndexDifferentBinType_Emits2Diffs(t *testing.T) {
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T2"}
-	out := PlanPressPositions(diffs, binTypes, nil)
+	out := PlanPressPositions(diffs, ksCatalog(binTypes), nil)
 
 	if len(out) != 2 {
 		t.Fatalf("expected 2 per-position diffs, got %d", len(out))
@@ -415,7 +415,7 @@ func TestFanOutPressIndexDifferentBinType_SameBinType_NoFanOut(t *testing.T) {
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T1"} // same bin type
-	out := PlanPressPositions(diffs, binTypes, nil)
+	out := PlanPressPositions(diffs, ksCatalog(binTypes), nil)
 
 	if len(out) != 1 {
 		t.Fatalf("same bin type → no fan-out, expected 1 diff, got %d", len(out))
@@ -425,26 +425,27 @@ func TestFanOutPressIndexDifferentBinType_SameBinType_NoFanOut(t *testing.T) {
 	}
 }
 
-// Missing bin-type entries (catalog wasn't pre-resolved, or one payload
-// has no rule) → fall through to no-fan-out (the conservative
-// "treat as same-bin-type" fallback).
-func TestFanOutPressIndexDifferentBinType_MissingEntries_NoFanOut(t *testing.T) {
+// A part with no carrier rows rides anything, as on Core (ridesStanding), and
+// with no reading of the line the bin standing is one the leaving part rides.
+// The entering part with none rides it: no fan-out. A leaving part with none
+// could stand on any carrier, so an entering part that lists one does not.
+func TestFanOutPressIndexDifferentBinType_APartWithNoCarrierRowsRidesAnything(t *testing.T) {
 	t.Parallel()
 	from := pressIndexFanOutClaim("PART-A", "FRONT", "BACK")
 	to := pressIndexFanOutClaim("PART-B", "FRONT", "BACK")
 	diffs := []ChangeoverNodeDiff{
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
-	cases := []map[string]string{
-		nil,
-		{},
-		{"PART-A": "T1"},
-		{"PART-A": "T1", "PART-B": ""},
-	}
-	for i, m := range cases {
-		out := PlanPressPositions(diffs, m, nil)
-		if len(out) != 1 {
-			t.Errorf("case %d: missing entries should not fan out, got %d diffs", i, len(out))
+	for _, c := range []struct {
+		rides map[string]string
+		want  int
+	}{
+		{nil, 1},
+		{map[string]string{"PART-A": "T1"}, 1},
+		{map[string]string{"PART-B": "T1"}, 2},
+	} {
+		if out := PlanPressPositions(diffs, ksCatalog(c.rides), nil); len(out) != c.want {
+			t.Errorf("carriers %v: %d diffs, want %d", c.rides, len(out), c.want)
 		}
 	}
 }
@@ -463,7 +464,7 @@ func TestFanOutPressIndexDifferentBinType_NonPressIndexUnchanged(t *testing.T) {
 		{CoreNodeName: "N1", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T2"}
-	out := PlanPressPositions(diffs, binTypes, nil)
+	out := PlanPressPositions(diffs, ksCatalog(binTypes), nil)
 
 	if len(out) != 1 || out[0].FromClaim.SwapMode != "single_robot" {
 		t.Errorf("non-press-index must pass through unchanged; got %d diffs, first SwapMode=%q",
@@ -483,7 +484,7 @@ func TestFanOutPressIndexDifferentBinType_SynthesizedClaimRetainsParentID(t *tes
 		{CoreNodeName: "FRONT", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T2"}
-	out := PlanPressPositions(diffs, binTypes, nil)
+	out := PlanPressPositions(diffs, ksCatalog(binTypes), nil)
 
 	for _, d := range out {
 		if d.FromClaim != nil && d.FromClaim.ID != 42 {
@@ -612,23 +613,16 @@ func TestFanOutCrossMode_SingleRobotToPressIndex_PlansTheBackFromItsSeat(t *test
 		return out[1]
 	}
 
-	d := plan(SeatBin)
-	if d.Situation != SituationSwap || d.FromClaim == nil || d.ToClaim == nil {
-		t.Fatalf("a bin on BACK: %q from %v to %v, want the Swap with both claims the incoming claim's", d.Situation, d.FromClaim, d.ToClaim)
-	}
-	if d.FromClaim.PayloadCode != "PART-B" || d.FromClaim.OutboundDestination != "DEST" || d.ToClaim.InboundSource != "MARKET" {
-		t.Errorf("BACK: from %+v to %+v, want both the incoming claim's", d.FromClaim, d.ToClaim)
-	}
-	if disp := BuildSwapChangeoverSteps(d.FromClaim, d.ToClaim, "", ""); disp.supply == nil && disp.evac == nil {
-		t.Errorf("BACK: the per-position Swap builds nothing")
-	}
-	for _, seat := range []Seat{SeatEmpty, SeatUnknown} {
-		// A synthesized claim clears InboundStaging so the Add routes through
-		// the direct-Retrieve fallback (delivery to the position node) rather
-		// than a stage order.
-		if d := plan(seat); d.Situation != SituationAdd || d.FromClaim != nil || d.ToClaim == nil || d.ToClaim.InboundStaging != "" {
-			t.Errorf("BACK %v: %q from %v to %+v, want the Add of the incoming claim alone with no inbound staging",
-				seat, d.Situation, d.FromClaim, d.ToClaim)
+	for _, seat := range []Seat{SeatBin, SeatEmpty, SeatUnknown} {
+		d := plan(seat)
+		if d.Situation != SituationSwap || d.FromClaim == nil || d.ToClaim == nil {
+			t.Fatalf("BACK %v: %q from %v to %v, want the Swap with both claims the incoming claim's", seat, d.Situation, d.FromClaim, d.ToClaim)
+		}
+		if d.FromClaim.PayloadCode != "PART-B" || d.FromClaim.OutboundDestination != "DEST" || d.ToClaim.InboundSource != "MARKET" {
+			t.Errorf("BACK: from %+v to %+v, want both the incoming claim's", d.FromClaim, d.ToClaim)
+		}
+		if disp := BuildSwapChangeoverSteps(d.FromClaim, d.ToClaim, "", ""); disp.supply == nil && disp.evac == nil {
+			t.Errorf("BACK: the per-position Swap builds nothing")
 		}
 	}
 }
@@ -690,7 +684,7 @@ func TestFanOutCrossMode_AfterSameModeFanOut_NoOverlap(t *testing.T) {
 	}
 	binTypes := map[string]string{"PART-A": "T1", "PART-B": "T2"}
 	// Same-mode fan-out expands into 2 per-position diffs.
-	diffs = PlanPressPositions(diffs, binTypes, nil)
+	diffs = PlanPressPositions(diffs, ksCatalog(binTypes), nil)
 	if len(diffs) != 2 {
 		t.Fatalf("same-mode fan-out setup: expected 2 per-position diffs, got %d", len(diffs))
 	}
@@ -763,8 +757,9 @@ func TestFanOutCrossMode_SynthesizedClaimRetainsParentID(t *testing.T) {
 // paired to PLN_02; style 6 (knockdowns) claims PLN_03 paired to the SAME
 // PLN_02. The front node MOVES, so no CoreNodeName is shared and
 // DiffStyleClaims emits Drop + Add — never a Swap. The same-mode fan-out needs
-// Swap/Evacuate with both claims on one diff, so it cannot fire. posMap in the
-// cross-mode pass is the only place PLN_02's two sides meet.
+// Swap/Evacuate with both claims on one diff, so it cannot fire. The walk of
+// positions no diff stands on (unplannedPositions) is the only place PLN_02's
+// two sides meet.
 func hkFrontMoveDiffs(fromPayload, toPayload string) ([]ChangeoverNodeDiff, *processes.NodeClaim, *processes.NodeClaim) {
 	from := pressIndexFanOutClaim(fromPayload, "PLN_01", "PLN_02")
 	to := pressIndexFanOutClaim(toPayload, "PLN_03", "PLN_02")
@@ -781,7 +776,7 @@ func TestFanOutCrossMode_FrontNodeMoves_SharedBackPosition_DifferentBinType_Synt
 	diffs, _, _ := hkFrontMoveDiffs("LK41", "PC3C")
 	binTypes := map[string]string{"LK41": "TOTE-2415", "PC3C": "45x48 KD"}
 
-	got := findDiff(PlanPressPositions(diffs, binTypes, nil), "PLN_02")
+	got := findDiff(PlanPressPositions(diffs, ksCatalog(binTypes), nil), "PLN_02")
 	if got == nil {
 		t.Fatal("PLN_02 got no diff — the back position strands with no order and no error (HK #27)")
 	}
@@ -819,22 +814,21 @@ func TestFanOutCrossMode_FrontNodeMoves_SharedBackPosition_SameBinType_NoFanOut(
 	diffs, _, _ := hkFrontMoveDiffs("LK41", "LK42")
 	binTypes := map[string]string{"LK41": "TOTE-2415", "LK42": "TOTE-2415"}
 
-	if d := findDiff(PlanPressPositions(diffs, binTypes, nil), "PLN_02"); d != nil {
+	if d := findDiff(PlanPressPositions(diffs, ksCatalog(binTypes), nil), "PLN_02"); d != nil {
 		t.Fatalf("same bin type must not fan out the shared back position, got %+v", d)
 	}
 }
 
-// An unresolved bin type is an UNKNOWN signal, not a mismatch — leave the
-// position alone rather than route a same-bin-type press through evac+refill.
-// refusePressIndexWhenCoreUnavailable keeps this out of prod only when no Core
-// is configured; with one, a payload missing from the catalog reaches it.
-func TestFanOutCrossMode_FrontNodeMoves_SharedBackPosition_UnknownBinType_NoFanOut(t *testing.T) {
+// An entering part with no carrier rows rides anything, as on Core
+// (ridesStanding): the shared back keeps its bin. Before Core's catalog has
+// arrived at all, refusePressIndexWhenCoreUnavailable refuses the changeover.
+func TestFanOutCrossMode_FrontNodeMoves_SharedBackPosition_EnteringPartWithNoCarrierRows_NoFanOut(t *testing.T) {
 	t.Parallel()
 	diffs, _, _ := hkFrontMoveDiffs("LK41", "PC3C")
-	binTypes := map[string]string{"LK41": "TOTE-2415"} // PC3C unresolved
+	binTypes := map[string]string{"LK41": "TOTE-2415"} // PC3C has no carrier rows
 
-	if d := findDiff(PlanPressPositions(diffs, binTypes, nil), "PLN_02"); d != nil {
-		t.Fatalf("unknown bin type must not fan out the shared back position, got %+v", d)
+	if d := findDiff(PlanPressPositions(diffs, ksCatalog(binTypes), nil), "PLN_02"); d != nil {
+		t.Fatalf("a part with no carrier rows must not fan out the shared back position, got %+v", d)
 	}
 }
 
@@ -851,8 +845,8 @@ func TestFanOutCrossMode_SharedFrontNode_DifferentBinType_NoDoubleEmit(t *testin
 		{CoreNodeName: "PLN_01", Situation: SituationSwap, FromClaim: &from, ToClaim: &to},
 	}
 
-	once := PlanPressPositions(diffs, binTypes, nil)
-	for name, out := range map[string][]ChangeoverNodeDiff{"once": once, "twice": PlanPressPositions(once, binTypes, nil)} {
+	once := PlanPressPositions(diffs, ksCatalog(binTypes), nil)
+	for name, out := range map[string][]ChangeoverNodeDiff{"once": once, "twice": PlanPressPositions(once, ksCatalog(binTypes), nil)} {
 		var n int
 		for _, d := range out {
 			if d.CoreNodeName == "PLN_02" {

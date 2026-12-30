@@ -9,6 +9,7 @@ import "shingo/protocol"
 // on the containment snapshot; this alias keeps the containment handlers' name
 // (www may not import store) and makes the snapshot's rows and the page's one
 // type. store keeps the name through an alias of this alias.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 type PayloadContainmentRow = protocol.PayloadContainmentRow
 
 // HeldBinRow is one held bin as the containment screens read it. The bin's

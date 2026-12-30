@@ -21,10 +21,10 @@ func TestProduceEarlyAsk_BreachesAtTheReorderPointNotAtCapacity(t *testing.T) {
 	t.Parallel()
 	eng, _, _, claim := demandLevelFixture(t, "EARLY", protocol.ClaimRoleProduce, 100, 80)
 
-	if breached, _ := eng.evaluateProduceLevel(claim, 79); breached {
+	if breached, _ := eng.evaluateProduceLevel(claim, 79, false); breached {
 		t.Error("79 against a reorder point of 80 is not yet the level")
 	}
-	if breached, _ := eng.evaluateProduceLevel(claim, 80); !breached {
+	if breached, _ := eng.evaluateProduceLevel(claim, 80, false); !breached {
 		t.Error("a produce claim with reorder point 80 on a bin that holds 100 must breach at 80. " +
 			"Judged at capacity it cannot ask until 100, which is the press asking for its empty " +
 			"at the one moment it can no longer use the bin it has, and then waiting out the whole " +
@@ -43,15 +43,15 @@ func TestProduceEarlyAsk_RelievesBelowTheReorderPointMinusItsOwnMargin(t *testin
 	t.Parallel()
 	eng, _, _, claim := demandLevelFixture(t, "EARLYREL", protocol.ClaimRoleProduce, 100, 80)
 
-	if breached, _ := eng.evaluateProduceLevel(claim, 80); !breached {
+	if breached, _ := eng.evaluateProduceLevel(claim, 80, false); !breached {
 		t.Fatal("the claim must breach at 80 before its relief edge can be asked about")
 	}
 
 	margin := eng.cfg.HysteresisMargin(80)
-	if _, shouldClose := eng.evaluateProduceLevel(claim, 80-margin); shouldClose {
+	if _, shouldClose := eng.evaluateProduceLevel(claim, 80-margin, false); shouldClose {
 		t.Errorf("relieved at exactly level-margin (%d) — that point is inside the band", 80-margin)
 	}
-	if _, shouldClose := eng.evaluateProduceLevel(claim, 80-margin-1); !shouldClose {
+	if _, shouldClose := eng.evaluateProduceLevel(claim, 80-margin-1, false); !shouldClose {
 		t.Errorf("not relieved at %d, which is clear of level 80 minus its own margin %d. A band "+
 			"measured off capacity instead would hold the episode open until the count fell below "+
 			"%d, above the level the episode opened at", 80-margin-1, margin,

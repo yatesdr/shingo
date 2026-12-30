@@ -1,19 +1,21 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
 
 // TestFlipAutoReorder_ALineSwitchedOffCoversPositionsAddedLater: the line's
-// switch is the line's. A position added to a switched-off line, or one that
-// had no runtime row when the line was switched off, is off from its first
-// runtime row, with the flip's who and when; after the line is switched on, a
-// new position starts on.
+// switch is the line's setting. A position added to a switched-off line, or
+// one that had no runtime row when the line was switched off, is held by it
+// from its first runtime row, in the flip's who, with nothing written into
+// its row; after the line is switched on, a new position starts on.
 func TestFlipAutoReorder_ALineSwitchedOffCoversPositionsAddedLater(t *testing.T) {
 	t.Parallel()
 	l := newIdleLine(t, time.Minute)
@@ -27,11 +29,19 @@ func TestFlipAutoReorder_ALineSwitchedOffCoversPositionsAddedLater(t *testing.T)
 		ProcessID: l.processID, CoreNodeName: "ALN_IDLE_N", Code: "IN", Name: "ALN_IDLE_N", Sequence: 3, Enabled: true,
 	})
 	testutil.MustNoErr(t, err, "a position added after the switch off")
+	armed := &domain.NodeClaim{Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSingleRobot, AutoReorder: true}
+	held := func(rt *domain.RuntimeState) domain.KeeperHeld {
+		t.Helper()
+		p, err := l.db.GetProcess(l.processID)
+		testutil.MustNoErr(t, err, "read the process")
+		return domain.AutoReorderHeld(armed, p.AutoReorderOff(), rt, time.Now())
+	}
 	for name, id := range map[string]int64{"added after": added, "no row at the flip": rowless} {
 		rt, err := l.db.EnsureProcessNodeRuntime(id)
 		testutil.MustNoErr(t, err, "its first runtime row")
-		if rt.ReorderHold != domain.ReorderHoldPersonOff || rt.ReorderHoldNote != "Pat" || rt.ReorderHoldAt.IsZero() {
-			t.Errorf("position %s: %q by %q at %v, want person_off by Pat, stamped", name, rt.ReorderHold, rt.ReorderHoldNote, rt.ReorderHoldAt)
+		if h := held(rt); h.Hold != domain.HoldLineOff || !strings.Contains(h.Sentence, "Pat") || rt.AutoReorder.Held != "" {
+			t.Errorf("position %s: held %q (%q), its row %q; want the line's switch by Pat, nothing on the row",
+				name, h.Hold, h.Sentence, rt.AutoReorder.Held)
 		}
 	}
 
@@ -42,7 +52,7 @@ func TestFlipAutoReorder_ALineSwitchedOffCoversPositionsAddedLater(t *testing.T)
 	testutil.MustNoErr(t, err, "a position added after the switch on")
 	rt, err := l.db.EnsureProcessNodeRuntime(later)
 	testutil.MustNoErr(t, err, "its first runtime row")
-	if rt.ReorderHold != domain.ReorderHoldNone {
-		t.Errorf("a position added to a line switched on holds %q, want nothing", rt.ReorderHold)
+	if h := held(rt); h.Holds() {
+		t.Errorf("a position added to a line switched on is held %q, want nothing", h.Hold)
 	}
 }

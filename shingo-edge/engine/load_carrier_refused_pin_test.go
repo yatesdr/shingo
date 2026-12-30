@@ -22,7 +22,7 @@ func TestLoadBin_CoreRefusalReachesTheOperator(t *testing.T) {
 	core.refuseLoad = refusal
 	core.mu.Unlock()
 
-	err := eng.LoadBin(nodeID, "", nil, scManifest)
+	err := eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest)
 	if err == nil {
 		t.Fatal("LoadBin succeeded against Core's refusal")
 	}

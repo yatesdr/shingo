@@ -36,19 +36,20 @@ func (s *CoreDataService) SetLogCorrectionSender(sender *LogCorrectionSender) {
 
 // HandleLogPage applies one page of the envelope's station's log
 // (protocol.SubjectLogPage) in one transaction (store.DB.ApplyLogPage), its
-// draws counted into their carts with the count applier's effects beside
-// each change (stationlog.Page.Effects). The station is the envelope's. A
-// refused page writes nothing and is logged; the Edge should send again from
-// the applied row the heartbeat ack names. A repeat is a debug line; a row set
-// aside is logged. After the commit, each tick the page stored that counts
-// pulses the cells pages (emitStoredTicks), each change to a cart's count
-// fires its bin row and threshold check (emitCounted), and a stored page
-// sends the corrections due (sendLogCorrections).
+// draws counted into their carts with the count applier's effects beside each
+// change (stationlog.Page.Effects). A refused page writes nothing and is logged:
+// the Edge should send again from the applied row the heartbeat ack names. After
+// the commit, each stored tick that counts pulses the cells pages, each change to
+// a cart's count fires its bin row and threshold check, and a stored page sends
+// the corrections due. Last, the page's list of the acts that wait is taken
+// (takeActs), a repeat's too: Core may have stopped between the commit and the
+// list.
 // PIN: TestHandleLogPage_TheStationIsTheEnvelopes
 // PIN: TestHandleLogPage_AStoredTickPulsesTheCells
 // PIN: TestHandleLogPage_ACountedDrawFiresTheThresholdAndTheBinCountOnce
 // PIN: TestHandleLogPage_AClearedCartPushesTheBinsFeed
 // PIN: TestLogCorrections_AStoredPageAndAHeartbeatSendWhatIsDue
+// PIN: TestActs_APagesListIsTakenOnceItsRowsAreIn
 func (s *CoreDataService) HandleLogPage(env *protocol.Envelope, p *protocol.LogPage) {
 	station := env.Src.Station
 	page := stationlog.DecodePage(station, *p)
@@ -72,6 +73,7 @@ func (s *CoreDataService) HandleLogPage(env *protocol.Envelope, p *protocol.LogP
 	case res.Outcome == stationlog.Repeat || res.Outcome == stationlog.Empty:
 		s.resp.dbg("log page station=%s era=%d first=%d rows=%d: %s (applied era=%d row=%d)",
 			station, p.Era, p.First, len(p.Rows), res.Outcome, res.Era, res.Applied)
+		s.takeActs(station, p.Acts, false)
 		return
 	case res.Outcome == stationlog.Refused:
 		log.Printf("core_handler: log page station=%s era=%d first=%d rows=%d refused: Core has applied era %d to row %d",
@@ -79,7 +81,8 @@ func (s *CoreDataService) HandleLogPage(env *protocol.Envelope, p *protocol.LogP
 		return
 	}
 	for _, a := range res.Aside {
-		log.Printf("core_handler: log row set aside station=%s era=%d id=%d kind=%q: %s", station, p.Era, a.ID, a.Kind, a.Reason)
+		log.Printf("core_handler: log row set aside station=%s era=%d id=%d rows=%d kind=%q: %s", station, a.Era, a.ID,
+			max(a.Rows, 1), a.Kind, a.Reason)
 	}
 	s.resp.dbg("log page station=%s era=%d first=%d rows=%d %s (%d set aside, %d counts moved)", station, p.Era,
 		p.First, len(p.Rows), res.Outcome, len(res.Aside), len(res.Counted))
@@ -89,6 +92,37 @@ func (s *CoreDataService) HandleLogPage(env *protocol.Envelope, p *protocol.LogP
 	if res.Outcome == stationlog.Stored {
 		s.sendLogCorrections(station)
 	}
+	s.takeActs(station, p.Acts, false)
+}
+
+// ActRunner runs the acts of the stations' logs (acts.Runner).
+type ActRunner interface {
+	// Kinds is every kind of act this Core takes, none while it takes none.
+	Kinds() []string
+	// Take takes a station's list of the acts that wait and runs none itself;
+	// beat is whether a heartbeat brought it.
+	Take(station string, l *protocol.LogActs, beat bool)
+}
+
+// SetActs installs the runner of the stations' acts, whose kinds every heartbeat
+// ack names and which each list on a page or a heartbeat goes to. Set before
+// Core reads its first message; nil, the default, names none and takes no list.
+func (s *CoreDataService) SetActs(r ActRunner) { s.acts = r }
+
+// takeActs hands station's list to the runner, beat for a heartbeat's; nil, a
+// station that sent none, is not a list.
+func (s *CoreDataService) takeActs(station string, l *protocol.LogActs, beat bool) {
+	if s.acts != nil && l != nil {
+		s.acts.Take(station, l, beat)
+	}
+}
+
+// actKinds is the ack's Acts.
+func (s *CoreDataService) actKinds() []string {
+	if s.acts == nil {
+		return nil
+	}
+	return s.acts.Kinds()
 }
 
 // sendLogCorrections sends station the corrections due to it
@@ -127,10 +161,6 @@ func logCutover(station string, cut *stationlog.Cutover) {
 			applied++
 			added += c.Add
 		}
-	}
-	if cut.Unread != "" {
-		log.Printf("core_handler: station %s's cutover row %d/%d: its body could not be read, nothing carried: %s",
-			station, cut.Era, cut.ID, cut.Unread)
 	}
 	log.Printf("core_handler: station %s counts from its log above row %d/%d: %d carries, %d applied (%+d parts), "+
 		"%d listed; %d carts declared %v", station, cut.Era, cut.ID, len(cut.Carried), applied, added, listed,

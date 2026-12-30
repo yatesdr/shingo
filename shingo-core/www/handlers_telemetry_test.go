@@ -382,13 +382,14 @@ func TestApiBinClear_BinIDNotAtNode_Returns409(t *testing.T) {
 	h, db := testHandlers(t)
 	sd := testdb.SetupStandardData(t, db)
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.StorageNode.ID, "BIN-ONLY")
+	elsewhere := testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.LineNode.ID, "BIN-ELSEWHERE")
 
 	rec := postJSON(t, h.apiBinClear, "/api/telemetry/bin-clear",
-		map[string]any{"node_name": sd.StorageNode.Name, "bin_id": 999999})
+		map[string]any{"node_name": sd.StorageNode.Name, "bin_id": elsewhere.ID})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status: got %d, want 409; body=%s", rec.Code, rec.Body.String())
 	}
-	assertJSONError(t, rec.Body.Bytes(), "not at node")
+	assertJSONError(t, rec.Body.Bytes(), "Core has bin BIN-ELSEWHERE at "+sd.LineNode.Name+".")
 }
 
 // --- apiEMaintRobotTelemetry (+ download) -----------------------------------
@@ -657,14 +658,12 @@ func TestBinClearDoor_Arms(t *testing.T) {
 			answer: func(t *testing.T, f *doorFix) (int, string) {
 				return refusalAt(t, f, storage(f), http.StatusBadRequest, "no bin at node "+storage(f))
 			}},
-		{name: "a bin_id not at the node is refused",
+		{name: "a bin_id Core has no bin by is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "CL-FOREIGNID")
 				return clearBody(f, map[string]any{"bin_id": 987654321}), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusConflict, "bin 987654321 is not at node "+storage(f))
-			}},
+			answer: refusedAt(storage, http.StatusNotFound, "the bin is not known to Core — nothing was done")},
 		{name: "two bins and no bin_id is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				a, b := onStorage(t, f, "CL-AMB-1"), onStorage(t, f, "CL-AMB-2")
@@ -681,7 +680,7 @@ func TestBinClearDoor_Arms(t *testing.T) {
 			answer: refusedAt(storage, http.StatusConflict, "bin CL-HELD holds 7 of CL-PPH, unfinished and held here to be called "+
 				"back to its line; UNLOAD to clear it anyway")},
 		// A cart a robot is coming for is not cleared: its claimant is an order
-		// the fleet holds whose plan lifts it here (robotComingRefusal), one
+		// the fleet holds whose plan lifts it here (dispatch.RefuseRobotComingTx), one
 		// sentence for a robot staged at the node, one for on its way. These
 		// clear: a cart set down here and not lifted again, a claim the fleet
 		// has not taken, a reservation, an ended order's claim, an unreadable one.
@@ -796,16 +795,13 @@ func TestBinClearDoor_Arms(t *testing.T) {
 				return clearBody(f, map[string]any{"bin_type_code": "CL-NOPE"}), []int64{b.ID}
 			},
 			answer: refusedAt(storage, http.StatusBadRequest, `unknown bin type code "CL-NOPE"`)},
-		{name: "a write the database refuses is a server failure",
+		{name: "a write the database refuses is a could not",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "CL-FAULT")
 				failBinWrites(t, f.db, b.ID, "payload_code")
 				return clearBody(f, nil), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusInternalServerError, fmt.Sprintf("clear manifest bin %d: ERROR: door fault (SQLSTATE P0001)",
-					binIDOf(f, "CL-FAULT")))
-			}},
+			answer: refusedAt(storage, http.StatusInternalServerError, "Core could not clear CL-FAULT. Press again.")},
 		{name: "a clear empties the one bin",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "CL-OK")

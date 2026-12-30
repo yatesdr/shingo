@@ -48,6 +48,18 @@ func edgeMigrations() []migrate.Migration {
 		{Version: 72, Name: "station_log_cutover", Fn: v72Up, Down: v72Down},
 		{Version: 73, Name: "drop_the_old_stream", Fn: v73Up, Verify: v73Verify, Down: v73Down},
 		{Version: 74, Name: "drop_the_count_fence", Fn: v74Up, Verify: v74Verify, Down: v74Down},
+		{Version: 75, Name: "keeper_states", Fn: v75Up, Verify: v75Verify, Down: v75Down},
+		{Version: 76, Name: "bin_returns_per_bin", Fn: v76Up, Verify: v76Verify, Down: v76Down},
+		{Version: 77, Name: "orders_delivery_node_comment", Fn: v77Up, Verify: v77Verify, Down: v77Down},
+		{Version: 78, Name: "drop_changeover_station_tasks", Fn: v78Up, Verify: v78Verify, Down: v78Down},
+		{Version: 79, Name: "no_awaiting_material", Fn: v79Up, Verify: v79Verify, Down: v79Down},
+		{Version: 80, Name: "drop_pending_intent", Fn: v80Up, Verify: v80Verify, Down: v80Down},
+		{Version: 81, Name: "keeper_states_left_spots", Fn: v81Up, Verify: v81Verify, Down: v81Down},
+		{Version: 82, Name: "line_counters_deepest_run_out", Fn: v82Up, Verify: v82Verify, Down: v82Down},
+		{Version: 83, Name: "drop_the_history_and_unread_columns", Fn: v83Up, Verify: v83Verify, Down: v83Down},
+		{Version: 84, Name: "station_log_acts_index", Fn: v84Up, Verify: v84Verify, Down: v84Down},
+		{Version: 85, Name: "one_table_of_counters", Fn: v85Up, Verify: v85Verify, Down: v85Down},
+		{Version: 86, Name: "closed_cart_on_the_seat", Fn: v86Up, Verify: v86Verify, Down: v86Down},
 	}
 }
 
@@ -121,9 +133,10 @@ func MigrateDown(path string, version int) error {
 }
 
 // Migrate brings the file at path to this build's versions and does nothing
-// else a start does: no schema verification, no startup step. It is the
-// baseline generator's door (internal/schemadump.GenerateBaseline), which
-// runs before the baseline it would be verified against exists.
+// else a start does: no schema verification, no startup step. It is the door
+// of `shingoedge migrate up`, which the installer runs before the start, and of
+// the baseline generator (internal/schemadump.GenerateBaseline), which runs
+// before the baseline it would be verified against exists.
 func Migrate(path string) error {
 	cur, err := checkFile(path, connectSQLite)
 	if err != nil {

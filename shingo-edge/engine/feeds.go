@@ -9,31 +9,21 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/lockcheck"
 	"shingo/protocol/resend"
+	"shingoedge/corecopy"
+	"shingoedge/corelink"
 	"shingoedge/internal/lockorder"
-	"shingoedge/store"
+	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 )
 
 // feeds.go — the Edge's half of the feed digests (protocol/feeds.go has the rule).
 //
 // No goroutine and no timer. The heartbeat asks FeedDigests what this Edge holds;
-// the ack handler calls OnCoreAck with Core's answer. A feed's copy is replaced
-// only by the data Core sends, and its digest is recorded only after that data
-// applied cleanly, so a failed apply leaves the old digest and Core sends again.
-//
-// NOTHING IS BLANKED FOR BEING OLD. Readers get the last value Core sent and the
-// time Core last confirmed it; a screen shows that time when it is old. There is
-// no second, direct read of Core behind it.
+// the ack handler calls OnCoreAck with Core's answer. What this Edge holds of
+// Core's feeds is in corecopy, and what Core said of itself in corelink; the
+// resend guard for what this Edge owns is here.
 
 const (
-	// FeedAsOfAfter is how old a confirmation may be before a screen says
-	// "as of" beside the value: two missed heartbeats and a half.
-	FeedAsOfAfter = 150 * time.Second
-	// feedConfirmPersistEvery bounds how often a confirmation alone is
-	// written to feed_copy. The time only matters after a restart with Core
-	// unreachable, where an "as of" a few minutes early is honest and a write
-	// per row per heartbeat would be 1,440 a day each.
-	feedConfirmPersistEvery = 5 * time.Minute
 	// feedAckGap is the silence after which the next ack reconciles orders.
 	// Core's order projections live 5 minutes on the wire and Core calls a
 	// station stale only after 15, so a projection pushed during a 5-15
@@ -42,23 +32,10 @@ const (
 	feedAckGap = 4 * time.Minute
 )
 
-// feedHold is what this Edge holds of one Core feed.
-type feedHold struct {
-	digest      string
-	body        string
-	receivedAt  time.Time
-	confirmedAt time.Time
-	// persistedAt is when this row was last written to feed_copy.
-	persistedAt time.Time
-}
-
-// feedBook is every held feed plus what the last ack said about Core.
+// feedBook is what this Edge owns and Core holds a copy of, and what this process
+// sent Core.
 type feedBook struct {
-	mu   lockcheck.Mutex[lockorder.Feeds]
-	held map[string]*feedHold
-	// coreSpeaksFeeds is true once an ack carried a Feeds map. Until then,
-	// and whenever an older Core answers, the Edge keeps its own timers.
-	coreSpeaksFeeds bool
+	mu lockcheck.Mutex[lockorder.Feeds]
 	// owned is the cache of every Edge-owned family (owned.go): what this Edge
 	// holds, what the last heartbeat quoted and what Core held at the last ack.
 	// ownedSeq orders its builds; ownedFloorAt is when every family was last
@@ -66,13 +43,9 @@ type feedBook struct {
 	owned        map[string]*ownedHeld
 	ownedSeq     uint64
 	ownedFloorAt time.Time
-	// lastAck is the local (monotonic) time of the last ack; lastServerTS is
-	// Core's stamp on it.
-	lastAck      time.Time
-	lastServerTS time.Time
-	// linkLogged is the Core link as the station log last said it: 0 nothing
-	// said this run, 1 heard, -1 not heard (linkChangeLocked).
-	linkLogged int8
+	// ours is the heartbeats and registers this process sent Core, which
+	// TakeCoreAnswer matches Core's answers against (answer_gate.go).
+	ours coreAsks
 	// sent and flags are the Edge's side of the resend guard, for the data
 	// this Edge owns and sends to Core (owned.go: its plant claims, its bins
 	// watch list, its cell catalog): the same rule Core applies to its feeds
@@ -87,205 +60,74 @@ type feedBook struct {
 	// so a test can run the Edge's clock ahead of or behind Core's — the rig
 	// cannot shift one container's wall clock.
 	now func() time.Time
-	// stale is, per aged feed (feedRow.aged), whether the copy was past
-	// FeedAsOfAfter when last looked at (crossingsLocked).
-	stale map[string]bool
+	// sign is the bins sign as the boards were last told it (lookAtSign).
+	sign signSaid
 	// ackObserver is told after every ack (SetCoreAckObserver); nil for none.
 	ackObserver func()
 }
 
-// feedAged is who is told when a held copy's age crosses FeedAsOfAfter:
-// nobody (no screen shows its age), the boards (the station view's "Bins as
-// of", "Catalog as of": www station_bins.go, station_catalog.go), or the
-// containment page (www handlers_containment.go, which reloads on
-// EventContainmentUpdated).
-type feedAged int
-
-const (
-	notAged feedAged = iota
-	agedOnBoard
-	agedOnContainment
-)
-
-// feedRow is everything the Edge says about one Core feed, in one place, so
-// the Core-link page and the screens read one list and one as-of rule.
-// TestFeedRows_CoverAllFeeds fails when a key of protocol.AllFeeds has no row.
-type feedRow struct {
-	key string
-	// quote is the digest the heartbeat names for the feed; ok false leaves
-	// the key out of the heartbeat (FeedDigests).
-	quote func(e *Engine, key string) (digest string, ok bool)
-	// persistDigest: the digest and body are written to feed_copy, only where
-	// the data they name survives a restart too. The node list is memory-only,
-	// so a persisted nodes digest would quote a copy the Edge no longer has and
-	// Core would never resend it; the scene revision and the refusal digest are
-	// recomputed from their own stores.
-	persistDigest bool
-	// keepRow: the feed has a feed_copy row at all (its times). The node-bins
-	// copy has none: it changes with every delivery, a row would be a SQLite
-	// write per bin movement, and after a restart the Edge quotes "" and Core
-	// sends it again. PIN: TestNodeBins_NoSQLiteWrite.
-	keepRow bool
-	// aged is who a crossing of FeedAsOfAfter is announced to.
-	aged feedAged
+// newCoreCopies is what this Edge holds of Core's feeds. The refusals, the scene
+// and the sourcing verdicts have stores of their own, whose digest is read at each
+// heartbeat; the node list and Core's word on itself are read back by who holds
+// them.
+func newCoreCopies(e *Engine, build string) *corecopy.Copies {
+	return corecopy.New(corecopy.Wiring{
+		DB:    e.db,
+		Build: build,
+		Now:   e.feeds.clock,
+		Logf:  func(format string, args ...any) { e.logFn(format, args...) },
+		Quote: map[string]func() (string, bool){
+			protocol.FeedRefusals: e.refusalsDigest,
+			protocol.FeedScene: func() (string, bool) {
+				rev := e.SceneRevision()
+				e.copies.Note(protocol.FeedScene, rev) // so the ack can confirm it
+				return rev, true
+			},
+			protocol.FeedSourcing: e.sourcingDigest,
+		},
+		Restore: map[string]func(string) error{
+			protocol.FeedNodes: func(body string) error { return restoreNodeList(e, body) },
+			corelink.Key:       func(body string) error { return e.link.Restore(body) },
+		},
+		Aged: e.announceCrossings,
+	})
 }
 
-// feedRows has one row per Core feed. The row order is the Core-link order:
-// the order /status and Diagnostics list the feeds in (FeedKeys), and the
-// order FeedDigests quotes them in.
-var feedRows = [...]feedRow{
-	{key: protocol.FeedContainment, quote: quoteHeld, persistDigest: true, keepRow: true, aged: agedOnContainment},
-	{key: protocol.FeedRefusals, quote: quoteRefusals, keepRow: true},
-	{key: protocol.FeedNodes, quote: quoteHeld, keepRow: true},
-	{key: protocol.FeedScene, quote: quoteScene, keepRow: true},
-	{key: protocol.FeedCatalog, quote: quoteHeld, persistDigest: true, keepRow: true, aged: agedOnBoard},
-	// Always quoted, "" while nothing is held, so Core answers the feed on
-	// every beat.
-	{key: protocol.FeedBins, quote: quoteHeld, aged: agedOnBoard},
-	// Quoted from the cache itself (quoteSourcing), so its digest needs no
-	// persisting and a delta that never arrived shows as a different digest.
-	{key: protocol.FeedSourcing, quote: quoteSourcing, keepRow: true},
+// newCoreLink is this Edge's link to Core, on its feed clock.
+func newCoreLink(e *Engine) *corelink.Link {
+	return corelink.New(e.feeds.clock, e.db.SaveFeedCopy, func() bool { return e.copies.HeldBinNamesLoad() })
 }
 
-// feedRowOf is the row for a feed key; the zero row (nothing persisted, no
-// feed_copy row, not aged) for a key that has none.
-func feedRowOf(key string) feedRow {
-	for _, f := range feedRows {
-		if f.key == key {
-			return f
-		}
-	}
-	return feedRow{}
-}
-
-// FeedKeys is every Core feed, in the order the Core-link page lists them.
-func FeedKeys() []string {
-	out := make([]string, len(feedRows))
-	for i, f := range feedRows {
-		out[i] = f.key
-	}
-	return out
-}
-
-// quoteHeld quotes the digest that arrived with the copy, "" when none.
-func quoteHeld(e *Engine, key string) (string, bool) { return e.heldDigest(key), true }
-
-// quoteRefusals quotes the digest of this Edge's own open refusal table
-// (refusalsDigest), left out when it could not be read or the last ack came
-// from a Core that does not answer feeds.
-func quoteRefusals(e *Engine, _ string) (string, bool) { return e.refusalsDigest() }
-
-// quoteSourcing quotes the digest of this Edge's sourcing cache (sourcingDigest).
-func quoteSourcing(e *Engine, _ string) (string, bool) { return e.sourcingDigest() }
-
-// quoteScene quotes the scene revision, which lives with the geometry, and
-// notes it so the ack can confirm it.
-func quoteScene(e *Engine, key string) (string, bool) {
-	rev := e.SceneRevision()
-	e.noteHeld(key, rev)
-	return rev, true
-}
-
-// CurrentAt is the display rule every screen applies to a held copy: it is
-// current as of the later of its arrival and Core's last confirmation (a copy
-// that has just arrived is as fresh as a confirmed one), and old when that is
-// longer ago than FeedAsOfAfter. at is zero when neither time is set, and then
-// old is true; each caller says what "nothing held" means on its screen.
-func CurrentAt(received, confirmed, now time.Time) (at time.Time, old bool) {
-	at = confirmed
-	if received.After(at) {
-		at = received
-	}
-	return at, now.Sub(at) > FeedAsOfAfter
-}
-
-// crossingsLocked compares each aged feed's age now with what it was when last
-// looked at, and reports a crossing of FeedAsOfAfter either way: for a feed a
-// station shows (board) and for containment, whose page reloads on its own
-// event. The age is CurrentAt's; nothing held is never stale (the screens say
-// "not known" for that, from other facts). Memory only, three compares:
-// called on every heartbeat tick (FeedDigests), confirmation (OnCoreAck) and
-// arrival (holdFeed), because the board does not poll and the crossing writes
-// nothing anyone would announce.
-func (b *feedBook) crossingsLocked(now time.Time) (board, containment bool) {
-	if b.stale == nil {
-		b.stale = map[string]bool{}
-	}
-	for _, f := range feedRows {
-		if f.aged == notAged {
-			continue
-		}
-		stale := false
-		if h := b.held[f.key]; h != nil && !(h.receivedAt.IsZero() && h.confirmedAt.IsZero()) {
-			_, stale = CurrentAt(h.receivedAt, h.confirmedAt, now)
-		}
-		if b.stale[f.key] == stale {
-			continue
-		}
-		b.stale[f.key] = stale
-		if f.aged == agedOnContainment {
-			containment = true
-		} else {
-			board = true
-		}
-	}
-	return board, containment
-}
-
-// announceCrossings says what crossingsLocked found, outside the lock: one
-// board nudge for the station feeds, and the containment event (whose page
-// reloads on it; every station takes it too).
+// announceCrossings says that a held copy became old, or stopped being it
+// (corecopy Wiring.Aged): one board nudge for the station feeds, and the
+// containment event (whose page reloads on it; every station takes it too).
 func (e *Engine) announceCrossings(board, containment bool) {
 	if board {
 		e.nudgeBoards()
 	}
 	if containment {
 		e.Events.Emit(Event{Type: EventContainmentUpdated, Timestamp: time.Now(),
-			Payload: ContainmentUpdatedEvent{Digest: e.heldDigest(protocol.FeedContainment)}})
+			Payload: ContainmentUpdatedEvent{Digest: e.copies.Digest(protocol.FeedContainment)}})
 	}
 }
 
-// ageFeeds is the heartbeat tick's look at the aged feeds, and at the Core
-// link: an ack older than FeedAsOfAfter after one was heard is Core not heard.
+// ageFeeds is the heartbeat tick's look at the held copies, and at the Core
+// link: an ack older than corecopy.FeedAsOfAfter after one was heard is Core not
+// heard.
 func (e *Engine) ageFeeds() {
-	e.feeds.mu.Lock()
 	now := e.feeds.clock()
-	board, containment := e.feeds.crossingsLocked(now)
-	link := e.feeds.linkChangeLocked(-1, now, !e.feeds.lastAck.IsZero() && now.Sub(e.feeds.lastAck) > FeedAsOfAfter)
-	e.feeds.mu.Unlock()
-	e.announceCrossings(board, containment)
-	e.logLink(link)
+	turn := e.link.Unheard(now, corecopy.FeedAsOfAfter)
+	e.copies.Age(now)
+	e.logLink(turn)
 }
 
-// linkChange is a Core link row to write: its kind and body; kind "" for none.
-type linkChange struct {
-	kind stationlog.Kind
-	body stationlog.Link
-}
-
-// linkChangeLocked is the row for the link becoming state (1 heard, -1 not
-// heard) when it is (now) and the log last said otherwise: once per change. A
-// run's first word is an ack's (heard); not heard follows only a heard.
-func (b *feedBook) linkChangeLocked(state int8, now time.Time, is bool) linkChange {
-	if !is || b.linkLogged == state || (state == -1 && b.linkLogged == 0) {
-		return linkChange{}
-	}
-	b.linkLogged = state
-	c := linkChange{kind: stationlog.KindCoreHeard, body: stationlog.Link{At: stationlog.Stamp(now)}}
-	if state == -1 {
-		c.kind = stationlog.KindCoreNotHeard
-		c.body.LastAck = stationlog.Stamp(b.lastAck)
-	}
-	return c
-}
-
-// logLink writes a Core link row (linkChangeLocked), outside the book's lock.
-func (e *Engine) logLink(c linkChange) {
-	if c.kind == "" {
+// logLink writes the Core link's turn to the station log.
+func (e *Engine) logLink(t corelink.Turn) {
+	if t.Kind == "" {
 		return
 	}
-	if _, err := stationlog.Append(e.db.DB, c.kind, c.body); err != nil {
-		e.logFn("station log: %s: %v", c.kind, err)
+	if _, err := stationlog.Append(e.db.DB, t.Kind, t.Body); err != nil {
+		e.logFn("station log: %s: %v", t.Kind, err)
 	}
 }
 
@@ -384,12 +226,9 @@ func (e *Engine) FeedFlags() []string {
 }
 
 // LastCoreAck returns the local time of the last heartbeat ack and Core's
-// server stamp on it; zero times before the first ack.
-func (e *Engine) LastCoreAck() (local, server time.Time) {
-	e.feeds.mu.Lock()
-	defer e.feeds.mu.Unlock()
-	return e.feeds.lastAck, e.feeds.lastServerTS
-}
+// server stamp on it; zero times before the first ack. In production only an ack
+// TakeCoreAnswer took reaches OnCoreAck, so it is this process's.
+func (e *Engine) LastCoreAck() (local, server time.Time) { return e.link.LastAck() }
 
 // SetCoreAckObserver installs fn, called after every heartbeat ack is taken
 // (OnCoreAck): after LastCoreAck has moved, outside the book's lock, on the
@@ -401,16 +240,6 @@ func (e *Engine) SetCoreAckObserver(fn func()) {
 	e.feeds.mu.Lock()
 	e.feeds.ackObserver = fn
 	e.feeds.mu.Unlock()
-}
-
-// persistedRow is the feed_copy row for a hold, with the digest and body left
-// out where they do not persist.
-func persistedRow(key string, h *feedHold) store.FeedCopy {
-	row := store.FeedCopy{Feed: key, ReceivedAt: h.receivedAt, ConfirmedAt: h.confirmedAt}
-	if feedRowOf(key).persistDigest {
-		row.Digest, row.Body = h.digest, h.body
-	}
-	return row
 }
 
 // sentLocked is the send record of one Edge-owned key, made when there is none.
@@ -426,179 +255,83 @@ func (b *feedBook) sentLocked(key string) *resend.Record {
 	return rec
 }
 
-func (b *feedBook) holdLocked(key string) *feedHold {
-	if b.held == nil {
-		b.held = map[string]*feedHold{}
-	}
-	h := b.held[key]
-	if h == nil {
-		h = &feedHold{}
-		b.held[key] = h
-	}
-	return h
-}
-
-// loadFeedCopies reads feed_copy into the book at boot, so the digests and
-// times survive a restart. A failed read starts empty: every feed then reads
-// as never received and Core sends it on the first heartbeat.
-func (e *Engine) loadFeedCopies() {
-	rows, err := e.db.ListFeedCopies()
-	if err != nil {
-		e.logFn("feeds: load held copies: %v — starting with none", err)
-		return
-	}
-	e.feeds.mu.Lock()
-	defer e.feeds.mu.Unlock()
-	for _, r := range rows {
-		h := e.feeds.holdLocked(r.Feed)
-		if feedRowOf(r.Feed).persistDigest {
-			h.digest, h.body = r.Digest, r.Body
-		}
-		h.receivedAt, h.confirmedAt, h.persistedAt = r.ReceivedAt, r.ConfirmedAt, r.ConfirmedAt
-	}
-}
-
 // FeedDigests is the heartbeat's Feeds map: per Core feed, the digest this
 // Edge holds ("" when it holds nothing yet). Never nil, so Core can tell this
 // Edge from one that predates feeds.
 func (e *Engine) FeedDigests() map[string]string {
 	// The heartbeat's tick is the Edge's clock for the screens' "as of".
 	e.ageFeeds()
-	out := map[string]string{}
-	for _, f := range feedRows {
-		if d, ok := f.quote(e, f.key); ok {
-			out[f.key] = d
-		}
-	}
-	return out
+	return e.copies.Digests()
 }
 
-// noteHeld records the digest a heartbeat is about to quote for a feed whose
-// digest is computed rather than received (the scene revision, the refusal
-// table), so the ack that answers it can confirm it.
-func (e *Engine) noteHeld(key, digest string) {
-	e.feeds.mu.Lock()
-	e.feeds.holdLocked(key).digest = digest
-	e.feeds.mu.Unlock()
-}
-
-// heldDigest is the digest this Edge holds for a feed, "" when none.
-func (e *Engine) heldDigest(key string) string {
-	e.feeds.mu.Lock()
-	defer e.feeds.mu.Unlock()
-	if h := e.feeds.held[key]; h != nil {
-		return h.digest
-	}
-	return ""
-}
-
-// holdFeed records a feed Core sent, AFTER its apply returned nil. body is the
-// encoded copy for a feed whose data lives only here (containment), else "".
-// The row is written when the digest changed, for every feed that keeps one
-// (feedRow.keepRow); an identical re-send only moves the received time in memory.
-func (e *Engine) holdFeed(key, digest, body string) {
-	now := time.Now()
-	e.feeds.mu.Lock()
-	h := e.feeds.holdLocked(key)
-	changed := h.digest != digest || h.receivedAt.IsZero()
-	h.digest, h.body, h.receivedAt = digest, body, now
-	var row store.FeedCopy
-	if changed {
-		h.persistedAt = now
-		row = persistedRow(key, h)
-	}
-	board, containment := e.feeds.crossingsLocked(e.feeds.clock())
-	e.feeds.mu.Unlock()
-	e.announceCrossings(board, containment)
-	if changed && feedRowOf(key).keepRow {
-		if err := e.db.SaveFeedCopy(row); err != nil {
-			e.logFn("feeds: save %s: %v", key, err)
-		}
-	}
-}
-
-// FeedTimes returns when a feed's current copy arrived and when Core last
-// confirmed it; zero times when it was never received or never confirmed.
-func (e *Engine) FeedTimes(key string) (receivedAt, confirmedAt time.Time) {
-	e.feeds.mu.Lock()
-	defer e.feeds.mu.Unlock()
-	if h := e.feeds.held[key]; h != nil {
-		return h.receivedAt, h.confirmedAt
-	}
-	return time.Time{}, time.Time{}
+// FeedTimes is when a feed's current copy arrived, when Core last confirmed it,
+// and whether it is a restart's (corecopy.Copies.Times): what corecopy.CurrentAt
+// reads.
+func (e *Engine) FeedTimes(key string) (receivedAt, confirmedAt time.Time, restored bool) {
+	return e.copies.Times(key)
 }
 
 // CoreSpeaksFeeds reports whether the last ack came from a Core that answers
 // feed digests. False before the first ack, so an Edge that has not yet heard
 // from Core keeps its own re-asks running.
-func (e *Engine) CoreSpeaksFeeds() bool {
-	e.feeds.mu.Lock()
-	defer e.feeds.mu.Unlock()
-	return e.feeds.coreSpeaksFeeds
-}
+func (e *Engine) CoreSpeaksFeeds() bool { return e.link.SpeaksFeeds() }
 
-// OnCoreAck takes Core's answer to a heartbeat: whether Core speaks feeds,
-// for each feed whose digest equals the one held, the confirmation (the bins
-// copy's counted on each seat repair difference: confirmSeatWatches; a bins
-// digest other than the held one is owed to the next snapshot:
-// ackSeatWatches), Core's
-// answer for each family this Edge owns (answerOwned: its plant claims, its
-// bins watch list, its cell catalog), the ask kinds, the ephemeral topic Core
-// names and the station's name; then it tells the ack observer
-// (SetCoreAckObserver).
+// ClockOffsetMS is this Edge's clock less Core's as this run last measured it,
+// nil where it has not: the heartbeat's (protocol.EdgeHeartbeat.ClockOffsetMS).
+func (e *Engine) ClockOffsetMS() *int64 { return e.link.ClockOffsetMS() }
+
+// CoreAnswers reports whether an ask of kind will be answered (corelink.Link.Takes).
+func (e *Engine) CoreAnswers(kind string) bool { return e.link.Takes(kind) == nil }
+
+// OnCoreAck takes Core's answer to a heartbeat: what it says of Core
+// (corelink.Link.Ack), before anyone is woken; the acts of the station's log, where
+// they have not been read yet (adoptActs); the acts Core takes no more
+// (answerUntaken); the feeds it confirms
+// (corecopy.Copies.Confirm; the bins copy's is counted on each seat repair
+// difference: confirmSeatWatches, and the seats compared with a copy a restart
+// read back, which no snapshot brings; a bins digest other than the held one is
+// owed to the next snapshot: ackSeatWatches); the bins sign (lookAtSign); Core's
+// answer for each family this Edge owns (answerOwned); the ephemeral topic Core
+// names; then the ack observer (SetCoreAckObserver).
 func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	if ack == nil {
 		return
 	}
 	now := e.feeds.clock()
-	var persist []store.FeedCopy
+	var asked time.Time
 	e.feeds.mu.Lock()
-	// Monotonic: a wall-clock step on the Pi must not fake or hide a gap. No
-	// previous ack since boot is not a gap; boot runs its own reconcile.
-	gap := !e.feeds.lastAck.IsZero() && now.Sub(e.feeds.lastAck) > feedAckGap
-	link := e.feeds.linkChangeLocked(1, now, true)
-	if link.kind != "" && !e.feeds.lastAck.IsZero() {
-		link.body.LastAck = stationlog.Stamp(e.feeds.lastAck)
+	if beat, ok := e.feeds.ours.answered(protocol.SubjectEdgeHeartbeat); ok {
+		asked = beat.at
 	}
-	reconcile := e.feeds.reconcile
-	e.feeds.coreSpeaksFeeds = ack.Feeds != nil
-	e.feeds.lastAck, e.feeds.lastServerTS = now, ack.ServerTS
-	binsConfirmed, binsMovedOn := false, false
-	for key, d := range ack.Feeds {
-		h := e.feeds.held[key]
-		if h == nil || h.digest != d {
-			binsMovedOn = binsMovedOn || (h != nil && key == protocol.FeedBins)
-			continue
-		}
-		h.confirmedAt = now
-		binsConfirmed = binsConfirmed || key == protocol.FeedBins
-		if feedRowOf(key).keepRow && now.Sub(h.persistedAt) >= feedConfirmPersistEvery {
-			h.persistedAt = now
-			persist = append(persist, persistedRow(key, h))
-		}
-	}
-	board, containment := e.feeds.crossingsLocked(now)
-	observer := e.feeds.ackObserver
+	reconcile, observer := e.feeds.reconcile, e.feeds.ackObserver
 	e.feeds.mu.Unlock()
-	e.logLink(link)
-	e.announceCrossings(board, containment)
-	for _, row := range persist {
-		if err := e.db.SaveFeedCopy(row); err != nil {
-			e.logFn("feeds: save %s confirmation: %v", row.Feed, err)
-		}
+	// Before anything below wakes a waiter: whoever is woken may ask Core.
+	// PIN: TestOnCoreAck_TheAskKindsAreSetBeforeAnyoneIsWoken
+	turn, silent := e.link.Ack(ack, now, asked)
+	held := e.copies.Confirm(now, ack.Feeds)
+	asksOnAck(e)
+	if adoptActs(e) {
+		e.announceCrossings(true, true)
 	}
-	if binsConfirmed {
+	answerUntaken(e, ack)
+	e.logLink(turn)
+	e.copies.Settle(held)
+	if held.Bins {
 		e.confirmSeatWatches()
-	} else if binsMovedOn {
+	} else if held.BinsMovedOn {
 		e.ackSeatWatches()
 	}
+	if held.BinsRestored {
+		e.recordSeats(func(*processes.Node) bool { return true })
+	}
+	e.lookAtSign()
 	e.answerOwned(ack)
-	e.setAskKinds(ack.Asks)
 	// Core's verified ephemeral topic, or none (an older Core, or one that
 	// could not verify it), which closes the live robot feed (robot_watch.go).
 	e.OfferEphemeralTopic(ack.EphemeralTopic)
-	// The station's name for people, held in memory (takeStationName).
-	e.takeStationName(ack.DisplayName)
+	if err := e.link.Keep(); err != nil {
+		e.logFn("feeds: keep what Core says of itself: %v", err)
+	}
 	// The log's answer: the row Core applied, or a re-key (logship).
 	if sh := e.logShipper.Load(); sh != nil {
 		sh.TakeAnswer(ack.Log)
@@ -606,7 +339,7 @@ func (e *Engine) OnCoreAck(ack *protocol.EdgeHeartbeatAck) {
 	if observer != nil {
 		observer()
 	}
-	if gap {
+	if silent > feedAckGap {
 		e.reconcileAfterGap(reconcile)
 	}
 }
@@ -625,47 +358,4 @@ func (e *Engine) reconcileAfterGap(reconcile func() error) {
 	if err := reconcile(); err != nil {
 		e.logFn("feeds: reconcile after an ack gap: %v", err)
 	}
-}
-
-// ActableAckWithin is how recent the last heartbeat ack must be for a held copy
-// to be decided from: one heartbeat (messaging.Heartbeater's 60 s) plus slack.
-const ActableAckWithin = 75 * time.Second
-
-// Why a held copy is not actable (Actable's reason). Each is a state the
-// copy's reader can name; none of them is a guess at what Core holds.
-const (
-	NotActableNothingHeld  = "nothing held"           // no snapshot since this Edge started
-	NotActableOtherList    = "built for another list" // the snapshot answers a watch list this Edge no longer has
-	NotActableNoAck        = "no ack from Core"       // no heartbeat ack since this Edge started
-	NotActableAckOld       = "Core has not answered"  // the last ack is older than ActableAckWithin
-	NotActableNotConfirmed = "not confirmed by Core"  // the last ack quoted a different digest
-)
-
-// Actable is the decision rule, beside CurrentAt's display rule: a held copy
-// may be decided from only when all of these hold —
-//   - a snapshot is held;
-//   - it answers the list this Edge watches now (its list digest is ours);
-//   - the last heartbeat ack confirmed this copy's digest, or arrived before
-//     the copy did (the copy is newer than anything Core said about it);
-//   - that ack is younger than ActableAckWithin.
-//
-// One positive test, so a Core restart (the ack stops confirming), an Edge
-// restart (nothing held) and Core unreachable (the ack ages out) all read not
-// actable, and no absence reads as an answer. confirmed is the copy's last
-// confirmation and lastAck the last ack's time, both on the feed book's clock:
-// the copy was confirmed by the last ack exactly when the two are equal.
-func Actable(held bool, copyList, ownList string, received, confirmed, lastAck, now time.Time) (ok bool, why string) {
-	switch {
-	case !held:
-		return false, NotActableNothingHeld
-	case copyList != ownList:
-		return false, NotActableOtherList
-	case lastAck.IsZero():
-		return false, NotActableNoAck
-	case now.Sub(lastAck) > ActableAckWithin:
-		return false, NotActableAckOld
-	case !confirmed.Equal(lastAck) && !received.After(lastAck):
-		return false, NotActableNotConfirmed
-	}
-	return true, ""
 }

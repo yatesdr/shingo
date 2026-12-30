@@ -373,10 +373,6 @@ func TestPreviewFlow_SteadyIsTheRequestBuilders(t *testing.T) {
 		legs      []leg
 		followOns int
 		err       string
-		// unsent is a swap not complete the builders do not refuse: a field
-		// flowspec requires is blank, so a step they make names no node. The
-		// preview sends no legs for it, and its error names the field.
-		unsent string
 	}{
 		{name: "sequential", mode: protocol.SwapModeSequential,
 			legs: []leg{a, {SteadyLegFollowOn, "FLOW-SWAP", SteadyKindComplex}}, followOns: 1},
@@ -390,11 +386,9 @@ func TestPreviewFlow_SteadyIsTheRequestBuilders(t *testing.T) {
 			legs: []leg{a, b, {SteadyLegFollowOn, "FLOW-BACK", SteadyKindRetrieve}}, followOns: 1},
 		{name: "two_robot/no_destination", mode: protocol.SwapModeTwoRobot, noDest: true, err: "outbound destination"},
 		{name: "sequential/no_destination", mode: protocol.SwapModeSequential, noDest: true, err: "outbound destination"},
-		{name: "sequential/no_source", mode: protocol.SwapModeSequential, noSource: true, unsent: "inbound_source"},
+		{name: "sequential/no_source", mode: protocol.SwapModeSequential, noSource: true, err: "inbound source"},
 		{name: "single_robot/no_destination", mode: protocol.SwapModeSingleRobot, noDest: true, err: "outbound destination"},
-		// A blank source flowspec does not require is a swap Core sources
-		// (its pickup names no node, and Core picks the bin): drawn as built.
-		{name: "two_robot/no_source", mode: protocol.SwapModeTwoRobot, noSource: true, legs: []leg{a, b}},
+		{name: "two_robot/no_source", mode: protocol.SwapModeTwoRobot, noSource: true, err: "inbound source"},
 	}
 	for _, row := range rows {
 		for _, role := range []protocol.ClaimRole{protocol.ClaimRoleConsume, protocol.ClaimRoleProduce} {
@@ -457,25 +451,7 @@ func TestPreviewFlow_SteadyIsTheRequestBuilders(t *testing.T) {
 			if derr != nil || d == nil {
 				t.Fatalf("%s: BuildSwapDispatch refused the row's own draft: %v", name, derr)
 			}
-			if row.unsent != "" {
-				// The builders take it, and a step they make names no node:
-				// what the preview does not draw.
-				built := append(append([]protocol.ComplexOrderStep{}, d.steps(0)...), d.steps(1)...)
-				if row.mode == protocol.SwapModeSequential {
-					built = append(built, BuildSequentialBackfillSteps(&claim)...)
-				}
-				nodeless := false
-				for _, s := range built {
-					nodeless = nodeless || (s.Node == "" && (s.Action == protocol.ActionPickup || s.Action == protocol.ActionDropoff))
-				}
-				if !nodeless {
-					t.Errorf("%s: the builders' steps all name a node; the row pins nothing", name)
-				}
-				if !strings.Contains(got.Error, row.unsent) || got.Legs == nil || len(got.Legs) != 0 || got.FollowOns != 0 {
-					t.Errorf("%s: error %q legs %+v follow_ons %d, want the swap not complete (%s) and no legs", name, got.Error, got.Legs, got.FollowOns, row.unsent)
-				}
-				continue
-			}
+
 			var want []SteadyLeg
 			for _, l := range row.legs {
 				w := SteadyLeg{Leg: l.leg, Position: l.position, Kind: l.kind}
@@ -572,11 +548,12 @@ func TestPreviewFlow_SteadyRidesTheRunningStyleAndTheNoOrdersRefusal(t *testing.
 // check reports what the planner answers for the running style into the
 // draft, and nothing else. A staged 1-Robot Swap into a one-node Sequential
 // A/B with no staging plans (rule 6 borrows the leaving style's staging), so
-// it has no finding; a 2-Robot Swap with No staging into an Index Swap with no
-// staging and no source cannot be planned, so it has one, naming the position,
-// the entering style and its inbound source, marked FindingStartCheck: START
-// refuses on it and SaveFlow does not, so the desktop's Save does not wait on
-// it (cold-start.js pinStylesSaveWaitsOnTheSave).
+// it has no finding; a running style stored with no destination has nowhere to
+// send its bin, so it has one, naming the position, the leaving style and its
+// outbound destination, marked FindingStartCheck: START refuses on it and
+// SaveFlow does not, so the desktop's Save does not wait on it (cold-start.js
+// pinStylesSaveWaitsOnTheSave). A blank in the draft itself is the save's
+// refusal, said once and without the mark.
 func TestPreviewFlow_TheReadinessCheckAsksThePlanner(t *testing.T) {
 	t.Parallel()
 	consume := protocol.ClaimRoleConsume
@@ -587,12 +564,18 @@ func TestPreviewFlow_TheReadinessCheckAsksThePlanner(t *testing.T) {
 	}{
 		{"plans", rulesClaimsOn(1, rulesVariant{protocol.SwapModeSingleRobot, 1}, consume, "LINE", "PART-L", true),
 			rulesClaimsOn(2, rulesVariant{protocol.SwapModeSequential, 1}, consume, "LINE", "PART-E", false), ""},
-		{"cannot plan", rulesClaimsOn(1, rulesVariant{protocol.SwapModeTwoRobot, 1}, consume, "LINE", "PART-L", false),
+		{"cannot plan", func() []domain.NodeClaim {
+			c := rulesClaimsOn(1, rulesVariant{protocol.SwapModeTwoRobot, 1}, consume, "LINE", "PART-L", true)
+			c[0].OutboundDestination = ""
+			return c
+		}(), rulesClaimsOn(2, rulesVariant{protocol.SwapModeTwoRobot, 1}, consume, "LINE", "PART-E", true),
+			"LINE/from/outbound_destination/start"},
+		{"the save refuses it", rulesClaimsOn(1, rulesVariant{protocol.SwapModeTwoRobot, 1}, consume, "LINE", "PART-L", false),
 			func() []domain.NodeClaim {
 				c := rulesClaimsOn(2, rulesVariant{protocol.SwapModeTwoRobotPressIndex, 2}, consume, "LINE", "PART-E", false)
 				c[0].InboundSource = ""
 				return c
-			}(), "LINE/to/inbound_source/start"},
+			}(), "LINE/to/inbound_source/"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

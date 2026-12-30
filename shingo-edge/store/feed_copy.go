@@ -2,18 +2,21 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
 // feed_copy.go — what this Edge holds of each Core feed, across a restart.
 //
 // One row per Core feed key (protocol.FeedContainment, ...). The digest is kept
-// where the data is kept (the engine's persistDigest): containment carries its
-// body here, the catalog's rows live in payload_catalog. The node list is
-// memory-only and the scene revision lives with the geometry, so their rows
-// keep the two times alone; refusals are digested from their own table. The
-// times are what the screens say "as of" with after a restart while Core is
+// where the data is kept (the engine's persistDigest), with the build that
+// wrote it: containment, the bins and the node list carry their body here, the
+// node list's loaders live in core_loaders and the catalog's rows in
+// payload_catalog. The scene revision lives with the geometry, so its row keeps
+// the two times alone; refusals are digested from their own table. The times
+// are what the screens say "as of" with after a restart while Core is
 // unreachable.
 
 // FeedCopy is one feed_copy row. A zero time is stored as NULL.
@@ -47,9 +50,36 @@ func (db *DB) ListFeedCopies() ([]FeedCopy, error) {
 	return out, rows.Err()
 }
 
-// SaveFeedCopy writes one feed row whole. The engine calls it when the digest
-// changed or a confirmation is due to be persisted (Engine.holdFeed and the
-// heartbeat ack), not on every heartbeat.
+// ConfirmFeedCopies moves the confirmed time of each copy's row to at, in one
+// statement, and leaves the bodies as they are. Where a row is not the copy (a
+// save that failed left an older one, or none), each copy is then written
+// whole, so no time stands beside a copy it is not of.
+// PIN: TestOnCoreAck_AConfirmationWritesItsTimeAlone
+func (db *DB) ConfirmFeedCopies(at time.Time, copies []FeedCopy) error {
+	if len(copies) == 0 {
+		return nil
+	}
+	args := []any{feedTime(at)}
+	for _, fc := range copies {
+		args = append(args, fc.Feed, fc.Digest)
+	}
+	res, err := db.Exec(`UPDATE feed_copy SET confirmed_at = ?
+		WHERE (feed, digest) IN (VALUES `+strings.Repeat("(?, ?), ", len(copies)-1)+`(?, ?))`, args...)
+	if err != nil {
+		return fmt.Errorf("confirm feed copies: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n == int64(len(copies)) {
+		return err
+	}
+	var failed error
+	for _, fc := range copies {
+		failed = errors.Join(failed, db.SaveFeedCopy(fc))
+	}
+	return failed
+}
+
+// SaveFeedCopy writes one feed row whole, when its digest changed
+// (corecopy.Copies.Hold).
 func (db *DB) SaveFeedCopy(fc FeedCopy) error {
 	_, err := db.Exec(`
 		INSERT INTO feed_copy (feed, digest, body, received_at, confirmed_at)
@@ -64,11 +94,16 @@ func (db *DB) SaveFeedCopy(fc FeedCopy) error {
 	return nil
 }
 
+// feedTimeLayout is RFC3339Nano with every digit kept. SQLite writes a changed
+// row's pages alone while the row keeps its length, so a time of one width
+// should leave the pages of a long body where they are.
+const feedTimeLayout = "2006-01-02T15:04:05.000000000Z07:00"
+
 func feedTime(t time.Time) sql.NullString {
 	if t.IsZero() {
 		return sql.NullString{}
 	}
-	return sql.NullString{String: t.UTC().Format(time.RFC3339Nano), Valid: true}
+	return sql.NullString{String: t.UTC().Format(feedTimeLayout), Valid: true}
 }
 
 func parseFeedTime(s string) time.Time {

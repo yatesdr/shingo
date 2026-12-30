@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"shingo/protocol"
-	"shingo/protocol/clock"
 
 	"shingocore/domain"
 	"shingocore/store/internal/helpers"
@@ -109,34 +108,6 @@ func RowsOf(lifts []domain.Cart) []OrderBinRow {
 // placed yet; it is written as NULL.
 const OpenLift = -1
 
-// BindTail writes a dwelling dig leg's destination: the plan with the drop
-// just appended to it, the open lift's set-down at that drop, and the
-// delivery node. They are three copies of one fact, so they land in one
-// transaction or not at all: a failure part-way leaves the leg unbound, and
-// the next pass binds it from the start with one drop. Zero order_bins rows
-// is an order with no open lift picked before the drop, and not an error.
-// PIN: TestDwell_ABindThatFailsHalfwayLeavesOneDrop
-func BindTail(db *sql.DB, orderID int64, stepsJSON string, drop int, deliveryNode string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("bind order %d's tail: %w", orderID, err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE orders SET steps_json=$2, delivery_node=$3, updated_at=$4 WHERE id=$1`,
-		orderID, stepsJSON, deliveryNode, clock.Now().UTC()); err != nil {
-		return fmt.Errorf("write order %d's plan and destination %s: %w", orderID, deliveryNode, err)
-	}
-	if _, err := tx.Exec(`UPDATE order_bins SET drop_step = $2
-		WHERE order_id = $1 AND drop_step IS NULL AND pick_step IS NOT NULL AND pick_step < $2`,
-		orderID, drop); err != nil {
-		return fmt.Errorf("set the open lift's drop of order %d to step %d: %w", orderID, drop, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("bind order %d's tail: commit: %w", orderID, err)
-	}
-	return nil
-}
-
 // ListOrderBins returns an order's rows in plan order (a carried-over row, with
 // no steps, first): -1 for a step a row does not know.
 func ListOrderBins(db *sql.DB, orderID int64) ([]*OrderBin, error) {
@@ -171,17 +142,30 @@ func ShiftOrderBinSteps(db *sql.DB, orderID int64, shift map[int]int) error {
 	if len(shift) == 0 {
 		return nil
 	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("shift order_bins: begin: %w", err)
+	}
+	defer tx.Rollback()
+	if err := shiftOrderBinStepsTx(tx, orderID, shift); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("shift order_bins: commit: %w", err)
+	}
+	return nil
+}
+
+// shiftOrderBinStepsTx is ShiftOrderBinSteps' two statements on the caller's
+// transaction: the plan-change door shifts the rows in the transaction that
+// writes the plan (ChangePlanTx).
+func shiftOrderBinStepsTx(tx *sql.Tx, orderID int64, shift map[int]int) error {
 	const parked = 1_000_000
 	olds := make([]int64, 0, len(shift))
 	news := make([]int64, 0, len(shift))
 	for o, n := range shift {
 		olds, news = append(olds, int64(o)), append(news, int64(n))
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return fmt.Errorf("shift order_bins: begin: %w", err)
-	}
-	defer tx.Rollback()
 	if _, err := tx.Exec(`UPDATE order_bins SET pick_step = pick_step + $3, drop_step = drop_step + $3
 		 WHERE order_id = $1 AND (pick_step = ANY($2::bigint[]) OR drop_step = ANY($2::bigint[]))`,
 		orderID, olds, parked); err != nil {
@@ -193,9 +177,6 @@ func ShiftOrderBinSteps(db *sql.DB, orderID int64, shift map[int]int) error {
 		 WHERE order_id = $1 AND pick_step >= $4 - 1`,
 		orderID, olds, news, parked); err != nil {
 		return fmt.Errorf("shift order_bins: land order %d's rows: %w", orderID, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("shift order_bins: commit: %w", err)
 	}
 	return nil
 }

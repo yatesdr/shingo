@@ -98,7 +98,7 @@ type availReader struct {
 var availOmits = map[string]map[string]string{
 	// The concrete-node pickup for a removal lifts whatever is resident at the
 	// order's own line position, so the part-and-stock arms are not its question
-	// (isRemovalPickup).
+	// (pickupRemoval).
 	"allocator_removal": {
 		"held":            "a removal clears the line whatever its hold; the hold keeps a carrier out of sourcing, not on a line it must leave",
 		"foreign_carrier": "a removal names no part (claimPayload \"\"), so no carrier rule applies to what it lifts",
@@ -352,10 +352,10 @@ func availReaders(t *testing.T, db *store.DB, copies []availCopies) []availReade
 			return availPicked(t, finder, c, c.home, c.homeBin)
 		}},
 		{"allocator_part_supply", "dispatch/allocator.go findAvailableForNeed, part supply", func(c availCopies) bool {
-			return availAllocated(t, d, c, "")
+			return availAllocated(t, d, c, protocol.TakesNew)
 		}},
 		{"allocator_removal", "dispatch/allocator.go findAvailableForNeed, removal", func(c availCopies) bool {
-			return availAllocated(t, d, c, c.flat.Name)
+			return availAllocated(t, d, c, protocol.TakesOld)
 		}},
 	}
 }
@@ -377,15 +377,12 @@ func availPicked(t *testing.T, f *SourceFinder, c availCopies, src *nodes.Node, 
 }
 
 // availAllocated asks the allocator's concrete-node arm about one pickup of the
-// fixture's part at its plain node: a part supply, or — when processNode is the
-// node itself — the removal of the order's own line position.
-func availAllocated(t *testing.T, d *Dispatcher, c availCopies, processNode string) bool {
+// fixture's part at its plain node: a new bin's lift, or the removal of the
+// line's old one.
+func availAllocated(t *testing.T, d *Dispatcher, c availCopies, takes protocol.Takes) bool {
 	t.Helper()
-	step := resolvedStep{Action: protocol.ActionPickup, Node: c.flat.Name, PayloadCode: c.payload}
-	pk := complexPickups([]resolvedStep{step}, processNode)[0]
-	if (processNode != "") != (pk.kind == pickupRemoval) {
-		t.Fatalf("%s: fixture drift — the pickup at %s is kind %v", c.fx.name, c.flat.Name, pk.kind)
-	}
+	step := resolvedStep{Action: protocol.ActionPickup, Takes: takes, Node: c.flat.Name, PayloadCode: c.payload}
+	pk := complexPickups([]resolvedStep{step})[0]
 	got, hadBins, err := d.allocator.findAvailableForNeed(pk, resolvedStepPayload(step, c.payload), d.db)
 	if err != nil {
 		t.Fatalf("%s: findAvailableForNeed: %v", c.fx.name, err)

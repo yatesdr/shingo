@@ -147,16 +147,15 @@ type legCensusRow struct {
 }
 
 // claimWriterCensus is every claim-leg writer reachable from the admin API and
-// the store, per leg. Every one refuses a lane on every leg: the store's claim
-// write and the clone's copy ask domain.CoreNodeKinds.RefusedLegs.
+// the store, per leg. Every one refuses a lane on every leg it writes: the
+// store's claim write, the clone's copy and the containment stamp ask
+// domain.CoreNodeKinds.RefusedLegs.
 var claimWriterCensus = []legCensusRow{
 	{"containment stamp", "containment_destination", legRefused},
-	// The stamp echoes every other leg of the claim it writes. A claim that
-	// already names a lane on staging, stamped with a plain destination.
-	{"containment stamp, echo", "inbound_staging", legRefused},
-	// Two styles, the first clean and the second naming a lane: the stamp
-	// lands on both, or on neither. Never on the first alone.
-	{"containment stamp, two styles", "inbound_staging", legRefused},
+	// Two styles, the first clean and the second already naming a lane on
+	// staging, stamped with a plain destination: the stamp writes its one
+	// column on both and leaves the lane as it found it.
+	{"containment stamp, two styles", "inbound_staging", legSaved},
 
 	{"clone", "inbound_source", legRefused},
 	{"clone", "outbound_destination", legRefused},
@@ -183,8 +182,6 @@ func TestClaimLegWriters_ALaneOnEachLeg(t *testing.T) {
 			switch row.writer {
 			case "containment stamp":
 				got = containmentOutcome(t, db, router, cookie, pid, sid)
-			case "containment stamp, echo":
-				got = containmentEchoOutcome(t, db, router, cookie, pid, sid, row.leg)
 			case "containment stamp, two styles":
 				got = containmentTwoStylesOutcome(t, db, router, cookie, pid, sid, row.leg)
 			case "clone":
@@ -216,7 +213,7 @@ func containmentOutcome(t *testing.T, db *store.DB, router *chi.Mux, cookie *htt
 }
 
 // stampedHold reports whether the style's claim carries the plain containment
-// destination the echo rows stamp.
+// destination stampHold stamps.
 func stampedHold(t *testing.T, db *store.DB, sid int64) bool {
 	t.Helper()
 	claims, err := db.ListStyleNodeClaims(sid)
@@ -230,20 +227,6 @@ func stampHold(t *testing.T, router *chi.Mux, cookie *http.Cookie, pid int64) in
 		map[string]any{"enabled": true, "destination": "LL-SUP"}, cookie).StatusCode
 }
 
-func containmentEchoOutcome(t *testing.T, db *store.DB, router *chi.Mux, cookie *http.Cookie, pid, sid int64, leg string) string {
-	t.Helper()
-	seedLegacyLaneClaim(t, db, sid, leg)
-	status := stampHold(t, router, cookie, pid)
-	switch {
-	case status == http.StatusOK && stampedHold(t, db, sid):
-		return legSaved
-	case status == http.StatusBadRequest && !stampedHold(t, db, sid):
-		return legRefused
-	}
-	t.Fatalf("containment echo: status %d, stamped %v", status, stampedHold(t, db, sid))
-	return ""
-}
-
 // containmentTwoStylesOutcome: sid is the source style ("…-Src"); a second
 // style sorted after it names the lane.
 func containmentTwoStylesOutcome(t *testing.T, db *store.DB, router *chi.Mux, cookie *http.Cookie, pid, sid int64, leg string) string {
@@ -254,7 +237,7 @@ func containmentTwoStylesOutcome(t *testing.T, db *store.DB, router *chi.Mux, co
 	seedLegacyLaneClaim(t, db, second, leg)
 	status := stampHold(t, router, cookie, pid)
 	switch {
-	case status == http.StatusOK && stampedHold(t, db, sid) && stampedHold(t, db, second):
+	case status == http.StatusOK && stampedHold(t, db, sid) && stampedHold(t, db, second) && storedLane(t, db, second, leg):
 		return legSaved
 	case status == http.StatusBadRequest && !stampedHold(t, db, sid) && !stampedHold(t, db, second):
 		return legRefused
@@ -351,8 +334,9 @@ func TestRoutingWriters_ALaneInEachRole(t *testing.T) {
 }
 
 // TestLaneLegRefusals_NameTheStyleNodeAndLeg pins the sentences a person reads
-// when a lane is refused: the clone and containment answers name the style,
-// the claim's node and the leg so the one claim to fix can be found.
+// when a lane is refused: the clone's names the style, the claim's node and
+// the leg, so the one claim to fix can be found; the Quality Hold switch's
+// names the destination it was given, the one thing it writes.
 func TestLaneLegRefusals_NameTheStyleNodeAndLeg(t *testing.T) {
 	t.Parallel()
 	h, router := newAdminRouter(t)
@@ -372,9 +356,9 @@ func TestLaneLegRefusals_NameTheStyleNodeAndLeg(t *testing.T) {
 	}
 
 	resp = doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/containment-setting",
-		map[string]any{"enabled": true, "destination": "LL-SUP"}, cookie)
+		map[string]any{"enabled": true, "destination": "LL-LANE"}, cookie)
 	assertStatus(t, resp, http.StatusBadRequest)
-	if got, want := decodeBody(t, resp)["error"], `stamp containment on LL-PRESS (style LT-Src): inbound_staging: `+staging; got != want {
+	if got, want := decodeBody(t, resp)["error"], `containment_destination: `+protocol.MsgLaneIsNotADestination+`: "LL-LANE"`; got != want {
 		t.Errorf("containment stamp:\n got  %q\n want %q", got, want)
 	}
 }

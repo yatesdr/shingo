@@ -58,7 +58,7 @@ type CoreLoader struct {
 	// false, the clear, is also what a row from a Core predating the field
 	// reads as.
 	NoClearPartials bool
-	// HoldLoaded: a stage-2 loader's loaded carts hold until the operator
+	// HoldLoaded: this loader's loaded carts hold until the operator
 	// pushes them or the dwell expires. Core owns it
 	// (bin_loaders.hold_loaded); false is also what a row from a Core
 	// predating the field reads as.
@@ -114,7 +114,10 @@ type CoreLoaderPayload struct {
 
 // ReplaceCoreLoaders fully replaces the cached Core loader config (full-state
 // sync: delete all, re-insert) atomically. On any error the tx rolls back, so
-// the previous last-known-good cache is preserved rather than half-written.
+// the previous last-known-good cache is preserved rather than half-written. The
+// kept node list goes without its digest until the list these came with is
+// saved (SaveFeedCopy): an Edge stopped between the two has Core send again.
+// PIN: TestNodeListCopy_AStopAfterTheLoadersHasCoreSendAgain (shingo-edge/engine)
 func (db *DB) ReplaceCoreLoaders(loaders []protocol.LoaderInfo) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -122,6 +125,9 @@ func (db *DB) ReplaceCoreLoaders(loaders []protocol.LoaderInfo) error {
 	}
 	defer tx.Rollback()
 
+	if _, err := tx.Exec(`UPDATE feed_copy SET digest = '' WHERE feed = ?`, protocol.FeedNodes); err != nil {
+		return fmt.Errorf("clear the kept node list's digest: %w", err)
+	}
 	for _, t := range []string{"core_loader_positions", "core_loader_payloads", "core_loaders"} {
 		if _, err := tx.Exec("DELETE FROM " + t); err != nil {
 			return fmt.Errorf("clear %s: %w", t, err)
@@ -130,8 +136,8 @@ func (db *DB) ReplaceCoreLoaders(loaders []protocol.LoaderInfo) error {
 
 	for _, l := range loaders {
 		if _, err := tx.Exec(
-			`INSERT INTO core_loaders (loader_key, role, name, layout, replenishment, outbound_dest, inbound_source, funnel_windows, leaves_bare, takes_bare, auto_push, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, hold_loaded, dwell_minutes, edge_station_uid, edge_display_name, synced_at)
-			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))`,
+			`INSERT INTO core_loaders (loader_key, role, name, layout, replenishment, outbound_dest, inbound_source, funnel_windows, leaves_bare, takes_bare, auto_push, pulled_directly, board_hides_idle, board_shows_all_parts, no_clear_partials, hold_loaded, dwell_minutes, edge_station_uid, edge_display_name)
+			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			l.LoaderKey, l.Role, l.Name, l.Layout, l.Replenishment, l.OutboundDest, l.InboundSource, l.FunnelWindows,
 			l.LeavesBare, l.TakesBare, l.AutoPush, l.PulledDirectly, l.BoardHidesIdle, l.BoardShowsAllParts, l.NoClearPartials,
 			l.HoldLoaded, l.DwellMinutes, l.EdgeStationUID, l.EdgeDisplayName,

@@ -236,7 +236,7 @@ func ListMissions(db *sql.DB, f Filter) ([]*ListRow, int, error) {
 		query += `
 		UNION ALL
 		SELECT 0, o.id, o.vendor_order_id, o.robot_id, o.station_uid, o.requested_by, o.order_type,
-		       o.source_node, o.delivery_node, '',
+		       ` + helpers.SourceNodeSQL("o") + `, o.delivery_node, '',
 		       NULL::timestamptz, NULL::timestamptz, o.created_at, NULL::timestamptz,
 		       0::bigint, 0::bigint,
 		       '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, o.created_at,

@@ -264,7 +264,7 @@ func TestStepsDone_ARestartThatReplaysFinishedBlocksCountsNothing(t *testing.T) 
 	// Named as the create names it: the fleet's yes writes the vendor order and
 	// the record of its blocks; then the robot is running it, in transit.
 	testdb.SeedAsk(t, db, o.ID, protocol.StatusPending, "v-replay-1")
-	_, moved, err := db.FleetYes(o.ID, protocol.StatusPending, "v-replay-1", "AMR-01",
+	_, moved, err := db.FleetYes(o.ID, protocol.StatusPending, "v-replay-1", "AMR-01", "",
 		map[string]string{"v-replay-1-b1": protocol.ActionPickup, "v-replay-1-b2": protocol.ActionDropoff},
 		"vendor order v-replay-1 created", store.HistoryReason{}, protocol.OrderUpdate{})
 	if err != nil || !moved {

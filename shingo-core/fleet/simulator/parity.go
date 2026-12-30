@@ -3,6 +3,8 @@
 package simulator
 
 import (
+	"cmp"
+
 	"shingocore/fleet"
 )
 
@@ -21,7 +23,9 @@ var _ fleet.RobotLister = (*SimulatorBackend)(nil)
 // jack up, empty is JackState 3 at height 0, the two states
 // service.RobotCarryingBin reads as certain. A sim deck is never mid-travel.
 // CurrentStation is where the robot last completed a block (FleetRobot.At),
-// kept while it drives on and after its order ends.
+// kept while it drives on and after its order ends. X and Y are that point's
+// place (PointPlace). A person at the controls, a restart and a robot beside a
+// spot read as a plant's robots gave them (floor_sim.go).
 // PIN: TestRobotListerReportsTheDriverPool
 // PIN: TestDeck_LoadsOnPickupAndEmptiesOnFinalUnload
 func (s *SimulatorBackend) GetRobotsStatus() ([]fleet.RobotStatus, error) {
@@ -46,8 +50,8 @@ func (s *SimulatorBackend) GetRobotsStatus() ([]fleet.RobotStatus, error) {
 		}
 		robots = append(robots, fleet.RobotStatus{
 			VehicleID:    r.ID,
-			Connected:    true,
-			Available:    !r.Busy,
+			Connected:    r.Connected,
+			Available:    !r.Busy && r.Connected && r.Placed && r.Unlock == unlockFleet,
 			Busy:         r.Busy,
 			IsError:      r.Fault,
 			JackState:    jackState,
@@ -59,8 +63,8 @@ func (s *SimulatorBackend) GetRobotsStatus() ([]fleet.RobotStatus, error) {
 			CurrentMap:   "sim",
 			// Localization is chosen, not defaulted: RelocStatus 0 is FAILED
 			// and would read the whole fleet as lost. No advanced area, said
-			// as an empty list. Every row sits at (0,0), so no segment
-			// statistic should be read from a sim row.
+			// as an empty list. A robot steps from point to point, so no
+			// segment statistic should be read from a sim row.
 			AreaIDs:     []string{},
 			Confidence:  0.95,
 			RelocStatus: 1,
@@ -69,8 +73,16 @@ func (s *SimulatorBackend) GetRobotsStatus() ([]fleet.RobotStatus, error) {
 			// (store/robotconfidence's rollup) quarantines nothing.
 			MapMD5:         "sim-map-md5",
 			CurrentStation: r.At,
-			TableAngle:     table.TableAngle,
-			TaskStatus:     taskStatus,
+			LastStation:    r.Last,
+			X:              r.X,
+			Y:              r.Y,
+			Undispatchable: fleet.Undispatchable{
+				Disconnect: !r.Connected,
+				Unlock:     r.Unlock,
+				LockHolder: holderName(r),
+			},
+			TableAngle: table.TableAngle,
+			TaskStatus: taskStatus,
 			// No route: a block completes after its transit with nothing in
 			// between, and the simulator has no scene to name points from. A
 			// route is the fleet's own plan; an invented one is an estimate.
@@ -78,6 +90,15 @@ func (s *SimulatorBackend) GetRobotsStatus() ([]fleet.RobotStatus, error) {
 		})
 	}
 	return robots, nil
+}
+
+// holderName is who the row says has the controls: a person by name, else the
+// fleet, or nobody in the moment they change hands.
+func holderName(r FleetRobot) string {
+	if r.Unlock == unlockNobody {
+		return ""
+	}
+	return cmp.Or(r.HeldBy, simFleetHolder)
 }
 
 // SetAvailability is a no-op for the simulator (no real robot to pause).

@@ -2,20 +2,22 @@
 // this modal puts payload codes and node names inside attributes.
 import { esc } from '/static/shared/esc.js';
 import { UOP_WORD, countReading, countSaid } from '/static/shared/count-words.js';
-import { fillColor, postAction, formatETA, distinctQueueCauses, stationID, orderStatusLabel, STATUS_COLORS, queueCauseWords } from './operator-util.js';
+import { fillColor, formatETA, postAction, distinctQueueCauses, SENDS, stationID } from './operator-util.js';
 import {
-    confirmRefuseSupply, confirmUndoSupplyRefusal, confirmSkipChangeoverStep, REFUSE_LABEL, UNDO_LABEL,
+    confirmRefuseSupply, confirmUndoSupplyRefusal, REFUSE_LABEL, UNDO_LABEL,
 } from './operator-supply-refusal.js';
 import {
     getView, getSelectedNodeID, setSelectedNodeID,
     findNodeByID, isReplenishing,
 } from './operator-state.js';
 import { openLoadBin } from './operator-load-bin.js';
-import { openReleasePrompt, closeReleasePrompt } from './operator-release.js';
+import { openReleasePrompt, closeReleasePrompt, releasePostsAtPress } from './operator-release.js';
 import { isActive, isPreDispatch } from './order-status.js';
-import { emptyCarrierHeld, isOwnEmptyOut } from './operator-window-state.js';
-import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, clearHighlight, replacePartialPart, bringHomeOf, ratioFor, tileCount } from './operator-board-model.js';
-import { confirmUnloadSwap, confirmClearLoaderHome } from './operator-render.js';
+import { emptyCarrierHeld, forAnotherWindow, isOwnEmptyOut, clearRunning, CLEAR_RUNNING } from './operator-window-state.js';
+import { loaderOf, tileRole, takesBare, partCodes, carriersOf, binsKnown, binSeen, loaderSeen, clearHighlight, replacePartialPart, bringHomeOf, pushOf, ratioFor, tileCount, tilePart } from './operator-board-model.js';
+import { CORE_NOT_ANSWERED } from './operator-board-model.js';
+import { robotWords } from './operator-tile.js';
+import { boardActs, confirmUnloadSwap, confirmClearLoaderHome } from './operator-render.js';
 
 const nodeModal = document.getElementById('node-modal');
 const nodeModalContent = document.getElementById('node-modal-content');
@@ -37,6 +39,26 @@ const PRESS_MAX_MS = 2000;
 let pressInFlight = false;
 let pressStartedAt = 0;
 let pendingEntry = null;
+
+// drawnEntry is the tile the modal last drew, so the one a press on it means: the
+// station's view can be newer while a repaint waits (pendingEntry), and a button
+// that acts on the bin names the bin drawn (binSeen). drawnLoader is the
+// screen's loader tiles as they stood then, which a request names (loaderSeen).
+// PIN: TestJSUnits/operator-loader-station.test.js (section 28)
+let drawnEntry = null;
+let drawnLoader = [];
+
+// NAMES is what a button that posts its url at the tap says of what the panel
+// drew, by the last word of the url; one not listed names nothing.
+// PIN: TestJSUnits/operator-safe-taps.test.js, operator-loader-station.test.js (section 28)
+const NAMES = {
+    'clear-bin': () => binSeen(drawnEntry),
+    'quality-hold': () => binSeen(drawnEntry),
+    // The cart on the outside, which stands at another node than the tile's.
+    'send-back': () => ({ bin_id: drawnEntry.send_back.bin_id || 0, epoch: drawnEntry.send_back.epoch || 0 }),
+    'request-empty': () => ({ seen: drawnLoader }),
+    'request-full': () => ({ seen: drawnLoader }),
+};
 
 function pressIsStale() {
     return pressInFlight && (Date.now() - pressStartedAt) > PRESS_MAX_MS;
@@ -109,6 +131,16 @@ export function closeModalFrom(from) {
     if (from && from === opening) closeModal();
 }
 
+// inWindow is how many parts the panel says are in the bin at a loader's window: the
+// seat's count, or for a bin the seat does not have the count of the bins row, which the
+// tile draws, with a LOAD that waits there; null where that row has none.
+// PIN: TestJSUnits/operator-loader-station.test.js
+function inWindow(bin, runtime, remaining) {
+    const seats = runtime.active_bin_id;
+    if (!bin || !bin.payload_code || seats === bin.bin_id || (seats == null && remaining > 0)) return remaining;
+    return typeof bin.display_uop === 'number' ? bin.display_uop : null;
+}
+
 export function renderModal(entry) {
     // A press is in flight — defer, so the button under the finger survives
     // long enough to fire its click (the block above PRESS_MAX_MS).
@@ -121,6 +153,8 @@ export function renderModal(entry) {
         pendingEntry = entry;
         return;
     }
+    drawnEntry = entry;
+    drawnLoader = loaderSeen((getView() || {}).nodes);
     // A loader tile carries its loader and no claim; every other tile its claim.
     const claim = entry.active_claim;
     const loader = loaderOf(entry);
@@ -129,6 +163,7 @@ export function renderModal(entry) {
     const capacity = claim ? claim.uop_capacity : 0;
     const pct = capacity > 0 ? Math.min(remaining / capacity, 1) : 0;
     const task = entry.changeover_task;
+    const btn = claim && !loader && !entry.child_of_node ? cellCardAction(entry, claim, remaining) : null;
 
     let html = '';
 
@@ -142,13 +177,16 @@ export function renderModal(entry) {
         const roleLabel = tileRole(entry) === 'produce' ? 'Loader' : 'Unloader';
         html += '<div class="modal-payload">' + roleLabel + ' - Bin: ' + esc(binLabel) + (binPayload ? ' (' + esc(binPayload) + ')' : '') + '</div>';
         html += '<div class="modal-fill-row">';
-        const loaded = countSaid(remaining, ratioFor((getView() || {}).load_templates, entry, binPayload), remaining + ' UoP');
-        html += '<div class="modal-fill-text" style="font-size:18px;font-weight:600">' + (remaining > 0 ? 'LOADED (' + esc(loaded) + ')' : 'EMPTY') + '</div>';
+        const held = inWindow(binState, runtime, remaining);
+        if (held !== null) {
+            const loaded = countSaid(held, ratioFor((getView() || {}).load_templates, entry, binPayload), held + ' UoP');
+            html += '<div class="modal-fill-text" style="font-size:18px;font-weight:600">' + (held > 0 ? 'LOADED (' + esc(loaded) + ')' : 'EMPTY') + '</div>';
+        }
         html += '</div>';
     } else {
         const binState = entry.bin_state;
         const binLabel = binState && binState.bin_label ? ' - Bin: ' + esc(binState.bin_label) : '';
-        html += '<div class="modal-payload">' + esc(claim ? claim.payload_code || 'Unassigned' : 'No claim') + binLabel + '</div>';
+        html += '<div class="modal-payload">' + esc(claim ? tilePart(entry) || 'Unassigned' : 'No claim') + binLabel + '</div>';
         html += '<div class="modal-fill-row">';
         html += '<div class="modal-fill-bar"><div class="modal-fill-level" style="width:' + Math.round(pct * 100) + '%;background:' + fillColor(pct, remaining) + '"></div></div>';
         // UoP big, the parts small beside them, above a ratio of 1 (tileCount).
@@ -171,26 +209,28 @@ export function renderModal(entry) {
             });
             html += '</div></div>';
         }
-        // Stranded piles (what active piles had left at a cutover — a count
-        // anomaly that never drains or counts) are deliberately NOT rendered
-        // here: display-only information with no action, and the managed view
-        // (the rows and their Clear) lives on the Production page's Lineside
-        // Buckets table. A touch panel's every element should be actionable.
+
+        // Stranded chips — what active piles had left at a cutover. A count
+        // anomaly, not parts on the bench: they never drain or count.
+        const strandedBuckets = entry.lineside_stranded || [];
+        if (strandedBuckets.length > 0) {
+            html += '<div class="os-lineside-stranded-row">';
+            html += '<div class="os-lineside-label stranded">Count anomaly at cutover</div>';
+            html += '<div class="os-lineside-chips">';
+            strandedBuckets.forEach(function(b) {
+                html += '<span class="os-lineside-chip stranded">' +
+                    esc(b.payload_code) + ': ' + esc(countSaid(b.qty || 0, ratioFor((getView() || {}).load_templates, entry, b.payload_code), String(b.qty || 0))) + '</span>';
+            });
+            html += '</div></div>';
+        }
     }
 
     // A live order on the tile counts as well as the runtime pointer: a loader
     // home's clear is Core's and sets no pointer.
     // PIN: TestJSUnits/operator-modal-clear-running.test.js
     if (isReplenishing(entry) || (entry.orders || []).some(o => isActive(o.status))) {
-        const activeOrders = (entry.orders || []).filter(o => isActive(o.status));
-        // EVERY non-terminal order is listed, departed ones included — the
-        // control goes, the information stays. orderStatusChip renders a
-        // departed leg as a greyed TO MARKET so the operator can see the tote
-        // leaving without the card pretending the cell is busy.
-        const statusText = activeOrders.length > 0
-            ? activeOrders.map(orderStatusChip).join(', ')
-            : 'Order in progress';
-        html += '<div class="modal-status">' + statusText + '</div>';
+        const said = ordersSaid(entry, btn ? btn.label : '');
+        if (said) html += '<div class="modal-status">' + said + '</div>';
     } else {
         html += '<div class="modal-status">No active orders</div>';
     }
@@ -200,61 +240,7 @@ export function renderModal(entry) {
     }
     html += '</div>'; // close header
 
-    // Release chip: every live leg's release sentence at the node
-    // (service.releaseHeld): a hold (a remembered RELEASE, Core's point, the
-    // light curtain, a bin still to be lifted), Core's rejection, or Core's
-    // hand-back. A hold is not an error, so the label is "Release:"; a
-    // rejection says so in its own words. It clears when the leg's release goes.
-    if (entry.last_release_error) {
-        html += '<div class="os-release-error-chip" style="' +
-            'margin:8px 0;padding:10px 14px;border-radius:6px;' +
-            'background:#3a1f1a;color:#ffb3a8;border:1px solid #6a3028;' +
-            'font-size:13px;line-height:1.4">' +
-            '<strong>Release:</strong> ' + esc(entry.last_release_error) +
-            '</div>';
-    }
-
-    if (entry.count_waits) {
-        html += '<div class="os-count-waits-chip" style="' +
-            'margin:8px 0;padding:10px 14px;border-radius:6px;' +
-            'background:#1f2a36;color:#dbe7f5;border:1px solid #35485e;' +
-            'font-size:13px;line-height:1.4">' +
-            esc(entry.count_waits) +
-            '</div>';
-    }
-
-    // The sentences behind the tile's chips (createNodeButton), where a tap
-    // shows them: a touch panel has no hover. The held ask's is the decider's
-    // (auto_reorder_note); it is here on a person's off too, where the header,
-    // not a chip, says the line is off.
-    if (entry.auto_reorder_note) html += panelNote('os-reorder-hold-note', AMBER, entry.auto_reorder_note);
-    if (entry.keep_staged_note) html += panelNote('os-keep-staged-note', AMBER, entry.keep_staged_note);
-    const refused = entry.supply_refused_for_me;
-    if (refused && refused.answered) {
-        html += panelNote('os-refused-note', AMBER, refused.loader_node + ' cannot supply ' + refused.payload_code +
-            (refused.refused_by ? ' — ' + refused.refused_by : ''));
-    }
-    if (entry.containment_flagged) {
-        html += panelNote('os-contained-note', RED,
-            'This payload is quality-contained — its finished-goods deliveries divert to the hold spot until released.');
-    }
-
-    // Skip-note chip: a linked changeover complex order ended "skipped" (Core's
-    // no_source_bin: its source was emptied outside Shingo), and the changeover
-    // went past the leg; the chip says so, to recover by hand if the floor does
-    // not match. A task in error carries START's reason (failNodeTask) for the
-    // desktop's Retry and Skip: not a skip, so no chip here.
-    const skipNote = entry.changeover_task && entry.changeover_task.state !== 'error' &&
-        entry.changeover_task.skip_note;
-    if (skipNote) {
-        html += '<div class="os-skip-note-chip" style="' +
-            'margin:8px 0;padding:10px 14px;border-radius:6px;' +
-            'background:#2a2410;color:#f5d97a;border:1px solid #5a4a1a;' +
-            'font-size:13px;line-height:1.4">' +
-            '<strong>Auto-skipped:</strong> ' + esc(skipNote) +
-            ' — recover manually if needed.' +
-            '</div>';
-    }
+    html += panelRows(entry).map(function (r) { return panelRow(r, entry.node.id); }).join('');
 
     // Actions, a state machine showing the next step in the cycle:
     // Consume:  IDLE → REQUEST MATERIAL → (stage) → RELEASE → (drop) → CONFIRM
@@ -278,7 +264,7 @@ export function renderModal(entry) {
             const hasBin = binState && binState.occupied;
             const allowed = partCodes(entry);
 
-            const activeOrders = (entry.orders || []).filter(o => isActive(o.status));
+            const activeOrders = (entry.orders || []).filter(o => isActive(o.status) && !forAnotherWindow(entry, o));
             const hasDemand = activeOrders.length > 0;
             const delivered = activeOrders.find(o => o.status === 'delivered');
             // acknowledged apart from in_transit: a robot en route (in_transit,
@@ -316,66 +302,22 @@ export function renderModal(entry) {
             } else if (inTransit) {
                 html += '<div style="background:#2a2a1a;border:1px solid #5a5a2a;border-radius:6px;padding:10px;margin-bottom:10px;display:flex;align-items:center;gap:8px">';
                 html += '<span style="font-size:14px;font-weight:700;color:#ff6">[IN TRANSIT]</span>';
-                // The from-place is the view's source word (the steps' first
-                // pickup, the market group) with the endpoint column behind
-                // it; when neither names one the clause drops rather than say
-                // "the source", which tells an operator nothing.
-                var transitFrom = inTransit.source || inTransit.source_node;
-                html += '<span style="color:#ff6;font-weight:600">' + esc((inTransit.payload_code || 'the bin')
-                    + (transitFrom ? ' from ' + transitFrom : '')
-                    + ' — ' + (inTransit.robot_id || 'robot pending')
-                    + (inTransit.eta ? ', ' + formatETA(inTransit.eta).text : '')) + '</span>';
+                html += '<span style="color:#ff6;font-weight:600">Robot in transit</span>';
                 html += '</div>';
             } else if (acknowledged) {
                 html += '<div style="background:#1a2a4a;border:1px solid #3a5a8a;border-radius:6px;padding:10px;margin-bottom:10px;display:flex;align-items:center;gap:8px">';
-                html += '<span style="font-size:14px;font-weight:700;color:#8af">[ORDER ACCEPTED]</span>';
-                html += '<span style="color:#8af;font-weight:600">Waiting for a robot to be dispatched</span>';
+                html += '<span style="font-size:14px;font-weight:700;color:#8af">[ACKNOWLEDGED]</span>';
+                html += '<span style="color:#8af;font-weight:600">Order accepted - awaiting dispatch</span>';
                 html += '</div>';
             }
             if (queued.length > 0) {
-                // Core's cause sentence, one line per distinct cause, beside the
-                // count of orders waiting, so a pair parked for one reason
-                // prints it once. "Waiting", not "queued": the set is
-                // isPreDispatch, pending and queued both.
-                var causes = distinctQueueCauses(queued);
-                html += '<div style="color:#999;font-size:12px;margin-bottom:10px">' + queued.length + ' order' + (queued.length > 1 ? 's' : '') + ' waiting</div>';
-                causes.forEach(function(c) {
-                    html += '<div style="color:#999;font-size:12px;margin-bottom:10px;padding-left:8px;border-left:2px solid #444">' + esc(c) + '</div>';
+                // A cause that holds one part alone stands under that part's card;
+                // one that holds several is said here once. "Waiting", not
+                // "queued": the set is isPreDispatch, pending and queued both.
+                html += '<div class="os-demand-why">' + queued.length + ' order' + (queued.length > 1 ? 's' : '') + ' waiting</div>';
+                distinctQueueCauses(queued.filter(function(o) { return !partCause(queued, allowed, o.payload_code); })).forEach(function(c) {
+                    html += '<div class="os-demand-why">' + esc(c) + '</div>';
                 });
-            }
-
-            // The order descriptions, per the settled demo: one block per
-            // live order, the inbound half first (the order delivering here),
-            // the outbound half second (the order carrying the window's bin
-            // away), each with the Order / AMR / Final destination rows and
-            // the carrying line naming the bin's state on its way out.
-            // The split is the view's delivers_here with the endpoint
-            // comparison behind it: a swap's two legs carry delivery_node
-            // blank on the wire and would all read outbound without it. An
-            // inbound leg that fetched an empty carrier says so, not "new
-            // material"; a destination the wire does not name reads the
-            // view's word (the steps' dropoff, the group with its node) and
-            // a dash when nothing knows, never "the source".
-            var liveOrders = activeOrders.filter(function(o) { return o.id; });
-            if (liveOrders.length > 0) {
-                var inbound = liveOrders.filter(function(o) { return orderIsHere(o, entry.node.name); });
-                var outbound = liveOrders.filter(function(o) { return !orderIsHere(o, entry.node.name); });
-                html += '<div class="os-order-desc">';
-                inbound.concat(outbound).forEach(function(o) {
-                    var here = orderIsHere(o, entry.node.name);
-                    html += '<div class="os-od-half">' + esc(orderHalf(o, here)) + '</div>';
-                    html += '<div class="os-od-line"><span class="os-od-key">Order</span><span class="os-od-val">' + esc(String(o.id)) + '</span></div>';
-                    html += '<div class="os-od-line"><span class="os-od-key">AMR</span><span class="os-od-val">' + esc(o.robot_id || 'not yet assigned') + '</span></div>';
-                    html += '<div class="os-od-line"><span class="os-od-key">Final destination</span><span class="os-od-val">' + esc(orderDestination(o)) + '</span></div>';
-                    if (!here) {
-                        var rem = (entry.runtime && entry.runtime.remaining_uop_cached != null) ? entry.runtime.remaining_uop_cached : null;
-                        var carrying = rem != null && rem > 0
-                            ? 'your current bin — ' + rem + ' parts · goes back as a partial'
-                            : 'your current bin — empty · goes back as an empty';
-                        html += '<div class="os-od-line"><span class="os-od-key">Carrying</span><span class="os-od-val">' + esc(carrying) + '</span></div>';
-                    }
-                });
-                html += '</div>';
             }
 
             // The node's own empty-out names no part, so it is matched by
@@ -460,7 +402,7 @@ export function renderModal(entry) {
                 html += '<div class="os-demand-card" style="border-radius:8px;padding:12px 16px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;' + cardStyle + '"';
                 if (clickable) {
                     if (canRequest && !payloadDelivered && !parkedEmptyAtLoader) {
-                        html += ' data-action="' + esc(requestUrl) + '"';
+                        html += ' data-sends="1" data-action="' + esc(requestUrl) + '"';
                     } else {
                         html += ' data-action="demand-card:' + esc(code) + '"';
                     }
@@ -473,7 +415,9 @@ export function renderModal(entry) {
                 } else {
                     html += '<span style="width:28px"></span>';
                 }
-                html += '<span style="font-size:18px;font-weight:600;color:' + (isActive ? '#fff' : '#666') + '">' + esc(code) + '</span>';
+                const partWaits = partCause(queued, allowed, code);
+                const name = '<span style="font-size:18px;font-weight:600;color:' + (isActive ? '#fff' : '#666') + '">' + esc(code) + '</span>';
+                html += partWaits ? '<div>' + name + '<div class="os-demand-why">' + esc(partWaits) + '</div></div>' : name;
                 html += '</div>';
 
                 var labelColor = payloadDelivered || parkedEmptyAtLoader || parkedFullThisCode ? '#6f6'
@@ -491,9 +435,9 @@ export function renderModal(entry) {
                 } else if (payloadInTransit) {
                     html += 'IN TRANSIT';
                 } else if (payloadAcknowledged) {
-                    html += 'ORDER ACCEPTED';
+                    html += 'ACKNOWLEDGED';
                 } else if (payloadQueued) {
-                    html += 'QUEUED';
+                    html += payloadQueued.awaits_core ? SENT_LABEL : 'QUEUED';
                 } else if (isActive) {
                     html += 'active demand';
                 } else if (canRequest) {
@@ -506,7 +450,7 @@ export function renderModal(entry) {
             });
 
             if (allowed.length === 0) {
-                html += '<div style="color:#666;font-style:italic;padding:12px">No payloads configured</div>';
+                html += '<div style="color:#666;font-style:italic;padding:12px">No parts configured</div>';
             }
 
             html += '</div>'; // close demand queue
@@ -536,9 +480,13 @@ export function renderModal(entry) {
             if (binsKnown(getView()) && bringHomeOf(entry)) {
                 html += actionBtn('BRING PARTIAL HOME', 'request', true, 'bring-home');
             }
+            // PUSH: the board's card, the same rule (pushOf) and the same panel.
+            if (binsKnown(getView()) && pushOf(entry, null)) {
+                html += actionBtn('PUSH', 'request', true, 'push');
+            }
             // CLEAR BIN. An unloader's goes through the CLEAR panel the board's
-            // tap opens, which names the carrier type; a loader's posts
-            // clear-bin itself.
+            // tap opens, which names the carrier type; a loader's posts at the
+            // tap (ACTION_HANDLERS clear-bin).
             if (loaderOffersClear(binState, remaining)) {
                 html += tileRole(entry) === 'consume'
                     ? actionBtn('CLEAR BIN', 'empty-tools', true, 'unload-panel:' + entry.node.id)
@@ -546,77 +494,49 @@ export function renderModal(entry) {
                         '/api/process-nodes/' + entry.node.id + '/clear-bin');
             }
         } else {
-            const btn = cellCardAction(entry, claim, remaining);
             if (btn) {
                 html += actionBtn(btn.label, btn.cls, btn.enabled, btn.action, btn.why);
-            }
-            // The claim tiles' order descriptions, per the settled demo: the
-            // live orders for this window, each with the Order / AMR / Final
-            // destination rows, the inbound halves first (the orders delivering
-            // here), the outbound halves second (the orders carrying the
-            // window's bin to its outbound destination). A queued order's AMR
-            // reads "not yet assigned" - Core names the robot at dispatch.
-            // The split and the destination are the view's words (delivers_here,
-            // destination off the leg's steps), the endpoint comparison behind
-            // them: a swap's legs carry delivery_node blank and would all read
-            // outbound, and a market drop reads its group, not "the source".
-            const liveOrders = (entry.orders || []).filter(function(o) { return o.id && isActive(o.status); });
-            if (liveOrders.length > 0) {
-                var inbound = liveOrders.filter(function(o) { return orderIsHere(o, entry.node.name); });
-                var outbound = liveOrders.filter(function(o) { return !orderIsHere(o, entry.node.name); });
-                html += '<div class="os-order-desc">';
-                inbound.concat(outbound).forEach(function(o) {
-                    html += '<div class="os-od-half">' + esc(orderHalf(o, orderIsHere(o, entry.node.name))) + '</div>';
-                    html += '<div class="os-od-line"><span class="os-od-key">Order</span><span class="os-od-val">' + esc(String(o.id)) + '</span></div>';
-                    html += '<div class="os-od-line"><span class="os-od-key">AMR</span><span class="os-od-val">' + esc(o.robot_id || 'not yet assigned') + '</span></div>';
-                    html += '<div class="os-od-line"><span class="os-od-key">Final destination</span><span class="os-od-val">' + esc(orderDestination(o)) + '</span></div>';
-                });
-                html += '</div>';
+                // The CANCEL of a request Core has not taken (coreWaitAction).
+                if (btn.cancel) html += actionBtn('CANCEL', 'empty-tools', true, btn.cancel);
             }
             // SEND BACK, secondary to the card's own action: the server
             // decides the line (send_back, domain.SendBackLine) and this
             // renders it.
             if (entry.send_back) {
-                html += sendBackCard(entry.send_back, entry.node.id);
+                html += sendBackCard(entry.send_back, entry.node.id, !binsKnown(getView()));
             }
 
+            // POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
             // Quality containment: a produce node whose claim declares a
             // containment route can park the bin standing here into it, one
             // button on the present bin (the engine refuses when none is
             // there), shown beside the card's own action whenever the route is
-            // configured.
+            // configured. Pressable on a bin the station last saw, as a LOAD is
+            // (operator-load-bin.js drawSubmit): Core decides (engine pressedRow).
             if (claim && claim.role === 'produce' && claim.containment_destination &&
                 entry.bin_state && entry.bin_state.occupied) {
-                html += actionBtn('SEND TO QUALITY HOLD', 'empty-tools', true,
-                    '/api/process-nodes/' + entry.node.id + '/quality-hold');
+                html += actionBtn('SEND TO QUALITY HOLD', 'empty-tools', binsKnown(getView()),
+                    '/api/process-nodes/' + entry.node.id + '/quality-hold', CORE_NOT_ANSWERED);
             }
         }
     } else if (entry.containment_release_target) {
+        // POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
         // A containment position carries no claim (it stays inert to demand
         // and sourcing); the view stamps it because a producing claim names it
         // as a containment destination. Its one verb, Verify Good, walks a
-        // checked bin to that claim's outbound; the release verb re-checks the
-        // bin still stands here, so a stale screen cannot move a taken bin.
+        // checked bin to that claim's outbound. Pressable on a bin the station
+        // last saw: the order names its load and its hold, and Core refuses it
+        // for another of either, so a stale screen cannot move a taken bin.
         const binState = entry.bin_state;
         if (binState && binState.occupied && binState.bin_id) {
             html += '<div style="font-size:12px;color:#999;margin-bottom:8px">Contained bin — releases to <strong style="color:#ccc">' +
                 esc(entry.containment_release_target) + '</strong></div>';
-            html += actionBtn('VERIFY GOOD — RELEASE TO FG', 'request', true,
-                'release-containment:' + entry.node.core_node_name + '|' + binState.bin_id);
+            html += actionBtn('VERIFY GOOD — RELEASE TO FG', 'request', binsKnown(getView()),
+                'release-containment:' + entry.node.core_node_name + '|' + binState.bin_id, CORE_NOT_ANSWERED);
         } else {
             html += '<div style="padding:12px 16px;border-radius:8px;background:#1a1a1a;border:1px solid #444;color:#aab;font-size:14px;line-height:1.5">' +
                 'Quality containment position. No bin here — contained bins arrive by the quality divert or a Recall.</div>';
         }
-    }
-
-    // ABANDON - SKIP THIS STEP: the per-node exit from a changeover stuck on
-    // material that is not coming. The server decides when (can_skip,
-    // domain.AbandonRefusal, the rule the abandon refuses on), so it is not
-    // offered with a delivery on its way or a robot moving at the node. Its own
-    // verb with a confirm, not the toast exit, which re-sends the REQUEST.
-    if (task && entry.can_skip) {
-        html += '<div class="modal-divider"></div>';
-        html += actionBtn('ABANDON - SKIP THIS STEP', 'empty-tools', true, 'skip-step:' + entry.node.id);
     }
 
     html += '</div>'; // close actions
@@ -668,20 +588,68 @@ function loaderOffersClear(binState, remaining) {
     return !!binState.payload_code && !binState.stocked;
 }
 
-// cellCardAction decides the one button a swap cell's card offers, as {label,
-// cls, enabled, action[, why]}, or null when the cell has nothing to offer. A
-// function and not an if/else inside renderModal, so the decision is pure
-// (entry, claim and remaining in, one button out) and a test drives the whole
-// ladder. The arm order is the contract: moving an arm moves a fix.
-// PIN: TestJSUnits/operator-modal-departed.test.js
-function cellCardAction(entry, claim, remaining) {
+// SENT_LABEL is a line whose request this Edge has sent and Core has not taken:
+// no robot is coming for it yet.
+const SENT_LABEL = 'REQUEST SENT';
+
+// coreWaitAction is the card's button while Core has not taken the line's
+// request (core_wait, the server's one reading: engine coreWaitAt): the wait,
+// and beside it the CANCEL when the station can still call the request off.
+// When it cannot, the server's reason stands under the button.
+function coreWaitAction(entry) {
+    const wait = entry.core_wait;
+    const btn = { label: SENT_LABEL, cls: 'close', enabled: false, action: '', why: wait.why };
+    if (wait.can_cancel) btn.cancel = '/api/process-nodes/' + entry.node.id + '/request/cancel';
+    return btn;
+}
+
+
+// orderIsHere is the board's inbound/outbound split of one live order: the
+// view's delivers_here — computed off the leg's own steps, since a swap's two
+// legs carry delivery_node blank on the wire and would all read outbound
+// without it — with the endpoint comparison behind it for rows that predate
+// the field. PIN: TestJSUnits/operator-modal-destination.test.js
+function orderIsHere(o, nodeName) {
+    return !!(o.delivers_here || o.delivery_node === nodeName);
+}
+
+// orderHalf is one live order's description header: INBOUND — NEW MATERIAL
+// when the leg ends here, INBOUND — EMPTY CARRIER when what it brings was
+// fetched as an empty (a changeover's empty-return leg), OUTBOUND — YOUR
+// CURRENT BIN when it takes this position's bin away. here is orderIsHere's
+// word. PIN: TestJSUnits/operator-modal-destination.test.js
+function orderHalf(o, here) {
+    if (!here) return 'OUTBOUND — YOUR CURRENT BIN';
+    return o.delivers_empty ? 'INBOUND — EMPTY CARRIER' : 'INBOUND — NEW MATERIAL';
+}
+
+// orderDestination is one live order's Final destination word: the view's
+// destination — the leg's own steps when the wire names no place, the market
+// group with its concrete node in parens — with the endpoint column behind
+// it, and a dash when nothing knows. Never "the source", which tells an
+// operator nothing. PIN: TestJSUnits/operator-modal-destination.test.js
+function orderDestination(o) {
+    return o.destination || o.delivery_node || '—';
+}// cellCardAction decides the one button a line's card offers, as {label, cls,
+// enabled, action[, why][, cancel][, tile][, pair]}, or null when the line has
+// nothing to offer; why is what a button that cannot be tapped waits for, under
+// it; cancel is the url of a CANCEL drawn beside it (coreWaitAction). tile is
+// what the line's tile says while the operator has this button's move to make,
+// and pair how far a pair is (pairWaitAction): the tile reads the same decision
+// (operator-tile.js tileView). A function and not an if/else inside renderModal,
+// so the decision is pure (entry, claim and remaining in, one button out) and a
+// test drives the whole ladder. The arm order is the contract: moving an arm
+// moves a fix. PIN: TestJSUnits/operator-modal-departed.test.js
+export function cellCardAction(entry, claim, remaining) {
     const orders = entry.orders || [];
     // A departed leg (a robot carrying a bin away from a filled cell) is still
     // listed on the card as TO MARKET and drives nothing here: staged, inFlight
     // and swapPair take this list, so it cannot hold the cell busy. delivered
     // is the one exception (below).
+    // Nor does an order for another position (elsewhere, the server's word: a
+    // keep-staged spot's refill or take-home), which refuses no REQUEST.
     // PIN: TestJSUnits/operator-modal-departed.test.js (its story)
-    const active = orders.filter(o => isActive(o.status) && !o.departed);
+    const active = orders.filter(o => isActive(o.status) && !o.departed && !o.elsewhere);
     const staged = active.find(isStationReleasable);
     // delivered is the exception the filter above must not swallow: a
     // single_robot leg departs (step 8) before it is delivered (step 9), and its
@@ -689,7 +657,7 @@ function cellCardAction(entry, claim, remaining) {
     // for. !auto_confirm on both terms: an auto-confirming leg passes delivered
     // for a second and needs no tap. PIN: TestJSUnits/operator-modal-departed.test.js
     const delivered = active.find(o => o.status === 'delivered' && !o.auto_confirm)
-        || orders.find(o => o.status === 'delivered' && !o.auto_confirm);
+        || orders.find(o => o.status === 'delivered' && !o.auto_confirm && !o.elsewhere);
     const inFlight = active.find(o => !staged && !delivered);
 
     // FG light-curtain interlock (render half): curtain_ok === false greys the
@@ -710,41 +678,48 @@ function cellCardAction(entry, claim, remaining) {
     // url (operator-release.js releaseOfferOf).
     const coPurpose = changeoverReleasePurpose(entry);
     if (coPurpose) {
-        if (curtainHeld) {
-            return { label: 'RELEASE (CURTAIN)', cls: 'close', enabled: false, action: '',
-                why: 'The FG light curtain is not in its release state - the interlock blocks this release until it is.' };
-        }
+        if (curtainHeld) return CURTAIN_HELD;
         return changeoverReleaseAction(entry, coPurpose);
+    }
+    if (entry.release_refused && staged) {
+        // The server's refusal of every RELEASE here (the position's changeover
+        // is being cancelled, or still clears the robots already here): the
+        // staged leg's RELEASE shows greyed in the words its door would answer,
+        // never a button it refuses.
+        // PIN: TestJSUnits/operator-modal-departed.test.js
+        return { label: releaseWord, cls: 'close', enabled: false, action: '', why: entry.release_refused };
     }
     if (entry.swap_ready) {
         // Two-robot swap: lineside robot has reached its wait point.
         // One click releases both legs unconditionally regardless of
         // Order A's state. swap_ready is the single gate (see
         // store/station_views.go ComputeSwapReady).
-        if (curtainHeld) {
-            return { label: 'RELEASE (CURTAIN)', cls: 'close', enabled: false, action: '',
-                why: 'The FG light curtain is not in its release state - the interlock blocks this release until it is.' };
-        }
-        return { label: releaseWord, cls: 'request', enabled: true,
+        if (curtainHeld) return CURTAIN_HELD;
+        return { label: releaseWord, cls: 'request', enabled: true, tile: 'Tap to release',
             action: 'release-prompt:/api/process-nodes/' + entry.node.id + '/release-staged|pair' };
     }
-    if (entry.releases_as_pair && swapPair(active).length >= 2) {
+    const pairWaits = entry.releases_as_pair && swapPair(active).length >= 2;
+    if (entry.core_wait && (pairWaits || !(staged || delivered))) {
+        // Core has not taken all of what this line asked for: said before the
+        // pair's wait and the robot's, neither of which has begun. A leg parked
+        // for a RELEASE of its own, or a bin to CONFIRM, goes first: that the
+        // operator can do now.
+        // PIN: TestJSUnits/operator-safe-taps.test.js
+        return coreWaitAction(entry);
+    }
+    if (pairWaits) {
         // A pair released as one, both legs alive and swap_ready false: an
         // explicit wait, not a single leg's RELEASE or a mid-swap REQUEST. Keyed
         // on releases_as_pair (store.ReleasesAsPair) and the pair's own legs
         // (swapPair), not the mode name or every order at the node, so one dead
         // leg drops the count and the survivor's own arm offers a button.
         // PIN: TestJSUnits/operator-modal-swap-pair.test.js, operator-modal-pair-wait.test.js
-        const pair = swapPair(active);
-        return { label: pairWaitingLabel(pair), cls: 'close', enabled: false, action: '' };
+        return pairWaitAction(entry, swapPair(active));
     }
     if (staged) {
         // Sequential / single-robot — single staged, single release.
-        if (curtainHeld) {
-            return { label: 'RELEASE (CURTAIN)', cls: 'close', enabled: false, action: '',
-                why: 'The FG light curtain is not in its release state - the interlock blocks this release until it is.' };
-        }
-        return { label: releaseWord, cls: 'request', enabled: true,
+        if (curtainHeld) return CURTAIN_HELD;
+        return { label: releaseWord, cls: 'request', enabled: true, tile: 'Tap to release',
             action: 'release-prompt:/api/orders/' + staged.id + '/release|' + staged.id };
     }
     if (delivered) {
@@ -752,7 +727,7 @@ function cellCardAction(entry, claim, remaining) {
         // protocol.ManifestItem's count rule, which is Core's to derive.
         const confirmLabel = 'CONFIRM';
         if (Number.isInteger(delivered.id) && delivered.id > 0) {
-            return { label: confirmLabel, cls: 'request', enabled: true,
+            return { label: confirmLabel, cls: 'request', enabled: true, tile: 'Tap to confirm',
                 action: '/api/confirm-delivery/' + delivered.id };
         }
         // Same guard as the loader branch above: a half-built complex
@@ -763,32 +738,28 @@ function cellCardAction(entry, claim, remaining) {
     if (inFlight) {
         // Disabled while any non-staged, non-delivered order is live here, so
         // a second press of a queued swap re-submits nothing (Core dedups as
-        // well). The label is Core's queue_reason (pushed by OrderUpdate onto
-        // the Edge row) as the operator reads it — the "Step N:" plan
-        // position stripped (queueCauseWords), no "IN QUEUE:" prefix, since
-        // the sentence already says the order waits — so a queued order does
-        // not pretend a robot is moving. No sentence says WAITING alone.
-        if (inFlight.status === 'queued') {
-            const words = queueCauseWords(inFlight.queue_reason);
-            return { label: words || 'WAITING',
-                cls: 'close', enabled: false, action: '' };
+        // well). The label says how far it is, and what holds it, Core's
+        // queue_reason (pushed by OrderUpdate onto the Edge row), stands under
+        // it, so a queued order does not pretend a robot is moving.
+        if (inFlight.cancel_sent) {
+            // The leg Core had taken when its request was called off here: it
+            // stays until Core says it is ended.
+            return { label: 'CANCEL SENT', cls: 'close', enabled: false, action: '' };
+        }
+        if (active.some(o => o.release_waits && !o.cancel_sent)) return releasedHeld(entry);
+        if (inFlight.status !== 'delivered' && !robotWords(inFlight, false)) {
+            return { label: 'IN QUEUE', cls: 'close', enabled: false, action: '', why: causesOf(entry, [inFlight]) };
         }
         if (inFlight.status === 'staged' && inFlight.release_sent) {
             // Released here, and sent: the robot is still parked until Core says
             // it moves, and then this reads ROBOT IN TRANSIT.
             return { label: RELEASED_SENT_LABEL, cls: 'close', enabled: false, action: '' };
         }
-        if (inFlight.status === 'acknowledged') {
-            // acknowledged is Core's intake ack, pre-dispatch — not a
-            // moving robot. Show its own label instead of pretending a
-            // robot is in transit.
-            return { label: 'ORDER ACCEPTED', cls: 'close', enabled: false, action: '' };
-        }
-        // A FAULTED robot is not in transit. Core's own sentence — "Replanning",
-        // or "Fault · <RDS reason> (<code>)" once it has lasted — so the press
-        // says what the board says (fault_line, built server-side).
-        if (inFlight.status === 'faulted') {
-            return { label: inFlight.fault_line || 'Replanning', cls: 'close', enabled: false, action: '' };
+        // Nor is a FAULTED robot in transit, or one parked on a wait Core owns. A
+        // fault's why is Core's own sentence (fault_line), one of the panel's lines
+        // (panelRows).
+        if (inFlight.status === 'faulted' || inFlight.status === 'staged') {
+            return { label: robotWords(inFlight, false).toUpperCase(), cls: 'close', enabled: false, action: '' };
         }
         // ROBOT IN TRANSIT is a cell waiting on a delivery. Its opposite is TO
         // MARKET, a balanced cell with a robot taking the old bin away, and a
@@ -863,7 +834,7 @@ function changeoverReleasePurpose(entry) {
 function changeoverReleaseAction(entry, purpose) {
     return {
         label: purpose === 'tooling_done' ? 'RELEASE: TOOLING DONE' : 'RELEASE: READY',
-        cls: 'request', enabled: true,
+        cls: 'request', enabled: true, tile: 'Tap to release',
         action: 'release-prompt:/api/processes/' + entry.node.process_id + '/changeover/release?node_id=' +
             entry.node.id + '&purpose=' + purpose + '|purpose:' + purpose,
     };
@@ -875,92 +846,63 @@ function changeoverReleaseAction(entry, purpose) {
 // release on, so it gets no button: it drops to the waiting arm, which shows
 // its status and Core's reason (the control goes, the information stays). A
 // leg whose release has gone out (release_sent) is released, still staged
-// until Core says its robot moves. PIN: TestJSUnits/operator-modal-lane-held.test.js
+// until Core says its robot moves, and so is one whose release waits to go
+// (release_waits). One whose cancel has gone out (cancel_sent) may be ending, and
+// its door refuses the tap until Core answers.
+// PIN: TestJSUnits/operator-modal-lane-held.test.js
 function isStationReleasable(o) {
-    return o.status === 'staged' && !o.lane_held && !o.release_sent;
+    return o.status === 'staged' && !o.lane_held && !o.release_sent && !o.release_waits && !o.cancel_sent;
 }
 
-const WAITING_BASE = 'WAITING FOR OTHER ROBOT';
-// OUTSIDE_WAIT is a pair Core holds for its on-deck (queue code
-// waiting_for_outside): a carrier coming to it, or one a move is taking away.
-const OUTSIDE_WAIT = 'WAITING FOR OUTSIDE MATERIAL';
+// CURTAIN_HELD is a RELEASE the FG light curtain holds.
+const CURTAIN_HELD = { label: 'RELEASE (CURTAIN)', cls: 'close', enabled: false, action: '',
+    why: 'Clear the light curtain, then release.', tile: 'Clear light curtain' };
 
-// blockerPhrase is what one leg is doing, without the base label, so
-// waitingLabel and pairWaitingLabel say the same thing about a leg.
-// PIN: TestJSUnits/operator-modal-waiting.test.js
-function blockerPhrase(blocker) {
-    if (!blocker) return '';
-    if (blocker.queue_reason) return blocker.queue_reason;
-    switch (blocker.status) {
-        case 'faulted':
-            return blocker.fault_line || 'faulted, recovering';
-        case 'queued':
-            return 'queued';
-        case 'acknowledged':
-            return 'accepted, waiting for a robot to be dispatched';
-        // dispatched reads as in transit.
-        case 'dispatched':
-        case 'in_transit': {
-            const eta = formatETA(blocker.eta);
-            return eta.empty ? 'in transit' : eta.text;
-        }
-        default:
-            return '';
+// releasedHeld is the button of a RELEASE pressed here that waits to go
+// (release_waits): dead, since the door answers a second press with the first.
+// The panel's own line says what it waits on (release_press). At a light curtain
+// clearing it is still the operator's move, so the tile keeps its blue.
+// PIN: TestJSUnits/operator-modal-departed.test.js
+function releasedHeld(entry) {
+    const btn = { label: 'RELEASED · HELD', cls: 'close', enabled: false, action: '' };
+    if (entry.curtain_ok === false) {
+        btn.why = 'The robot goes by itself when the light curtain is clear.';
+        btn.tile = CURTAIN_HELD.tile;
     }
+    return btn;
 }
 
-// waitingLabel says why a pair is not releasable yet, off the leg not yet
-// parked (blockerPhrase): this arm sits above the inFlight arm in
-// cellCardAction, so without it the operator who cannot act would read a bare
-// "WAITING FOR OTHER ROBOT". Core's queue_reason is preferred over the status
-// word: a whole sentence, written apart from the status on the Edge row.
-// PIN: TestJSUnits/operator-modal-waiting.test.js (its story)
-function waitingLabel(blocker) {
-    const phrase = blockerPhrase(blocker);
-    return phrase ? WAITING_BASE + ' — ' + phrase : WAITING_BASE;
-}
-
-// pairWaitingLabel renders a held pair as one wait: the pair is one object at
-// the release click and two at rest, and the rest state is what a person reads
-// when a cell is stopped. In the order a person needs them:
-//   POSITION  how many legs are parked, so "waiting" is not the whole story.
-//   RELEASER  the leg the cell waits on, by order id so the two rows can be
-//             matched on the orders page; named when there is exactly one.
-//   CAUSE     every distinct cause across the pair (distinctQueueCauses).
-// It decides nothing: the release, the >=2 guard and every admission gate are
-// the same. Anything not a resolvable pair falls through to waitingLabel. A
-// pair Core holds for its on-deck says WAITING FOR OUTSIDE MATERIAL first,
-// keyed on the queue code (waiting_for_outside), not on Core's sentence.
-// PIN: TestJSUnits/operator-modal-swap-pair.test.js, operator-modal-waiting.test.js
-function pairWaitingLabel(pair) {
-    const legs = (pair || []).filter(Boolean);
-    if (legs.length < 2) return waitingLabel(legs[0] || null);
-
-    // A leg released here and sent counts as moving: it read in transit at the
-    // tap, and its robot leaves as soon as Core says so.
-    const parked = legs.filter(function (o) { return o.status === 'staged' && !o.release_sent; });
-    const moving = legs.filter(function (o) { return o.status !== 'staged' || o.release_sent; });
-    const outside = legs.some(function (o) { return o.queue_code === 'waiting_for_outside'; });
-
-    let label = (outside ? OUTSIDE_WAIT : WAITING_BASE) + ' — ' + parked.length + ' of ' + legs.length + ' parked';
-    if (moving.length === 1) {
-        const phrase = blockerPhrase(moving[0]);
-        const who = moving[0].id ? 'order ' + moving[0].id : 'the other leg';
-        // The releaser's own status word, not its queue sentence: the causes go
-        // at the end, together, so the pair reads as one wait rather than two.
-        const word = moving[0].queue_reason ? statusWordOf(moving[0]) : phrase;
-        label += word ? '; ' + who + ' ' + word : '; ' + who + ' is the one to watch';
+// pairWaitAction is a held pair as one wait: the pair is one object at the
+// release click and two at rest, and the rest state is what a person reads when
+// a line is stopped. The label says how many of its two robots are parked, that
+// they were released, or how far they are before any is; every distinct cause
+// across the pair stands under it once. It decides nothing: the release, the >=2
+// guard and every admission gate are the same. pair is for the line's tile:
+// parked, and the one robot still moving when there is one.
+// PIN: TestJSUnits/operator-modal-pair-wait.test.js
+function pairWaitAction(entry, legs) {
+    // A leg released here is parked no more: its robot leaves as soon as Core has
+    // the release, and until then the button says it went out, or that it is held.
+    const moving = legs.filter(function (o) { return o.status !== 'staged' || o.release_sent || o.release_waits; });
+    const parked = legs.length - moving.length;
+    let label = parked + ' OF ' + legs.length + ' PARKED';
+    if (parked === 0) {
+        if (legs.some(function (o) { return o.status === 'staged'; })) label = RELEASED_SENT_LABEL;
+        else label = legs.some(function (o) { return robotWords(o, false); }) ? 'ROBOTS COMING' : 'IN QUEUE';
     }
-
-    const causes = distinctQueueCauses(legs);
-    return causes.length ? label + ' — ' + causes.join('; ') : label;
+    const held = parked === 0 && legs.some(function (o) { return o.release_waits; }) ? releasedHeld(entry) : {};
+    return Object.assign({ label: label, cls: 'close', enabled: false, action: '' }, held, {
+        why: [held.why, causesOf(entry, legs)].filter(Boolean).join('\n'),
+        pair: { parked: parked, moving: moving.length === 1 ? moving[0] : null } });
 }
 
-// statusWordOf is blockerPhrase's status half only — used when a leg HAS a queue
-// sentence, so the sentence itself can be pooled with its partner's at the end
-// of the label instead of appearing twice.
-function statusWordOf(o) {
-    return blockerPhrase({ status: o && o.status, eta: o && o.eta });
+// causesOf is what holds a set of orders, each of Core's sentences once and on a
+// line of its own (distinctQueueCauses), '' for none. A line whose spot a bin
+// blocks has said why its swap waits for the spot already (panelRows).
+function causesOf(entry, orders) {
+    return distinctQueueCauses(orders.filter(function (o) {
+        return !(entry.spot_blocked && o.queue_code === 'waiting_for_outside');
+    })).join('\n');
 }
 
 // TO_MARKET is the label for a DEPARTED leg — one whose last cell step the
@@ -976,54 +918,51 @@ const TO_MARKET_LABEL = 'TO MARKET';
 
 // RELEASED_SENT_LABEL is a leg released at this station whose robot has not yet
 // moved: the release went out, and Core keeps the leg staged until the robot
-// leaves. The label says what happens next — the robot is on its way out —
-// which is the operator's actual question after the tap. One short phrase,
-// the tile pill's too.
-const RELEASED_SENT_LABEL = 'RELEASED — ROBOT LEAVING';
+// leaves.
+const RELEASED_SENT_LABEL = 'RELEASED · SENT';
 
-// orderStatusChip renders one order for the modal's status line as escaped
-// HTML (its caller does not escape it: a departed chip carries a span). A live
-// order reads orderStatusLabel — the type and status in plain words, the
-// order's own id inside Core's cause sentence, the place it waits in the
-// group-with-node form — in its status's colour, the tile's dot hue, so the
-// sentence sits in the colour the board already taught; a departed leg,
-// leaving, is the one greyed word for it.
-function orderStatusChip(o) {
-    if (o.departed) {
-        return '<span class="os-order-departed" style="color:#777">' +
-            esc(TO_MARKET_LABEL) + '</span>';
-    }
-    const colour = STATUS_COLORS[o.status];
-    const style = colour ? ' style="color:' + esc(colour) + '"' : '';
-    return '<span' + style + '>' + esc(orderStatusLabel(o)) + '</span>';
+// ordersSaid is the status line: what each live order's robot is doing, by the
+// robot's name when it has one, each once, as escaped HTML. EVERY live order is
+// in it, a departed leg too, as the one greyed word for it: its control goes, and
+// the operator still sees the bin leaving. Left out is what the panel says
+// already: the button's own words (label), a line of its own (panelRows), and at a
+// loader an order with no robot, which its part's card shows.
+// PIN: TestJSUnits/operator-modal-waiting.test.js
+function ordersSaid(entry, label) {
+    const binHere = !!(entry.bin_state && entry.bin_state.occupied);
+    const live = (entry.orders || []).filter(function (o) { return isActive(o.status); });
+    if (live.length === 0) return 'Order in progress';
+    const out = [];
+    live.forEach(function (o) {
+        let say = '';
+        if (o.departed) {
+            say = '<span class="os-order-departed">' + esc(TO_MARKET_LABEL) + '</span>';
+        } else {
+            let robot = o.release_unsettled && !o.cancel_sent ? 'Released, waiting on the robot system'
+                : robotWords(o, binHere || o.elsewhere);
+            // Its time, which the tile leaves out where a bin stands already.
+            const eta = robot === 'Robot on its way' ? formatETA(o.eta) : {};
+            if (eta.overdue) robot = eta.text;
+            else if (eta.mins) robot += ', ' + eta.mins + ' min';
+            if (robot === 'Robot fault' || robot === 'Not cancelled' || (!robot && loaderOf(entry))) return;
+            say = robot || (o.awaits_core ? 'Request sent' : (o.status === 'delivered' ? 'Bin here' : 'In queue'));
+            if (say.toUpperCase() === label) return;
+            if (o.robot_id) say = say.indexOf('Robot ') === 0 ? o.robot_id + say.slice(5) : o.robot_id + ': ' + say.charAt(0).toLowerCase() + say.slice(1);
+            say = esc(o.elsewhere ? 'Spot: ' + say : say);
+        }
+        if (out.indexOf(say) === -1) out.push(say);
+    });
+    return out.join(', ');
 }
 
-// orderIsHere is the board's inbound/outbound split of one live order: the
-// view's delivers_here — computed off the leg's own steps, since a swap's two
-// legs carry delivery_node blank on the wire and would all read outbound
-// without it — with the endpoint comparison behind it for rows that predate
-// the field. PIN: TestJSUnits/operator-modal-destination.test.js
-function orderIsHere(o, nodeName) {
-    return !!(o.delivers_here || o.delivery_node === nodeName);
-}
-
-// orderHalf is one live order's description header: INBOUND — NEW MATERIAL
-// when the leg ends here, INBOUND — EMPTY CARRIER when what it brings was
-// fetched as an empty (a changeover's empty-return leg), OUTBOUND — YOUR
-// CURRENT BIN when it takes this position's bin away. here is orderIsHere's
-// word. PIN: TestJSUnits/operator-modal-destination.test.js
-function orderHalf(o, here) {
-    if (!here) return 'OUTBOUND — YOUR CURRENT BIN';
-    return o.delivers_empty ? 'INBOUND — EMPTY CARRIER' : 'INBOUND — NEW MATERIAL';
-}
-
-// orderDestination is one live order's Final destination word: the view's
-// destination — the leg's own steps when the wire names no place, the market
-// group with its concrete node in parens — with the endpoint column behind
-// it, and a dash when nothing knows. Never "the source", which tells an
-// operator nothing. PIN: TestJSUnits/operator-modal-destination.test.js
-function orderDestination(o) {
-    return o.destination || o.delivery_node || '—';
+// partCause is what holds one part's waiting orders at a loader, when that
+// sentence is that part's alone; '' when it has none or another part shares it.
+function partCause(queued, parts, code) {
+    const cause = distinctQueueCauses(queued.filter(function (o) { return o.payload_code === code; })).join('\n');
+    const shared = parts.some(function (p) {
+        return p !== code && distinctQueueCauses(queued.filter(function (o) { return o.payload_code === p; })).join('\n') === cause;
+    });
+    return cause && parts.indexOf(code) >= 0 && !shared ? cause : '';
 }
 
 // sendBackCard renders a tote press's SEND BACK line, as the server decided it
@@ -1031,7 +970,10 @@ function orderDestination(o) {
 // whether CANCEL can act, and the pull's own queue reason). It spells no rule:
 // enabled and disabled differ only in the button, and waiting shows the pull's
 // sentence, Core's, when it has one. Amber, under the green REQUEST SWAP.
-function sendBackCard(sb, nodeID) {
+// waitsOnCore (binsKnown false) disables an enabled SEND BACK, saying
+// CORE_NOT_ANSWERED: the Edge refuses it then (engine SendBack, BinsNotCurrent).
+// On a cart the station last saw it goes, and Core decides (engine pressedRows).
+function sendBackCard(sb, nodeID, waitsOnCore) {
     const base = '/api/process-nodes/' + nodeID + '/send-back';
     let html = '<div class="os-send-back" style="margin:10px 0;padding:10px 14px;border-radius:8px;' +
         'background:#2a2410;border:1px solid #6a5322;color:#ffd98a;font-size:13px;line-height:1.5">';
@@ -1043,30 +985,119 @@ function sendBackCard(sb, nodeID) {
         }
     } else {
         html += '<div>Sends it to ' + esc(sb.outbound) + ' and brings tops &amp; bottoms</div>';
-        html += actionBtn('SEND BACK', 'empty-tools', sb.state === 'enabled', base,
-            'A swap or another delivery is on its way to this position or its outside');
+        const waits = sb.state === 'enabled' && !!waitsOnCore;
+        html += actionBtn('SEND BACK', 'empty-tools', sb.state === 'enabled' && !waits, base,
+            waits ? CORE_NOT_ANSWERED : 'A swap or another delivery is on its way to this position or its outside');
     }
     return html + '</div>';
 }
 
-// panelNote is one of the tile's sentences in its panel, in a chip's colours.
-const AMBER = 'background:#2a2410;color:#ffd98a;border:1px solid #6a5322';
-const RED = 'background:#3a1f1a;color:#ffb3a8;border:1px solid #6a3028';
-function panelNote(cls, colours, text) {
-    return '<div class="' + cls + '" style="margin:8px 0;padding:10px 14px;border-radius:6px;' +
-        colours + ';font-size:13px;line-height:1.4">' + esc(text) + '</div>';
+// panelRows is the position's problems, one line each: {bold, why, then, stop,
+// restart}. bold says what is wrong, why the reason and then what to do after, in
+// the server's words where the server knows them; stop marks what nothing goes
+// on without, red as its tile is. restart is the held keeper a RESTART beside it
+// starts again. A reason stands once.
+// PIN: TestJSUnits/operator-loader-station.test.js (section 21)
+function panelRows(entry) {
+    const rows = [];
+    const add = function (r) {
+        if (r.restart || !rows.some(function (x) { return x.why === r.why && x.then === r.then; })) rows.push(r);
+    };
+    [entry.press, entry.release_press, entry.request_press].forEach(function (p) { if (p) rows.push({ bold: p.text, why: '' }); });
+    const stuck = entry.spot_blocked;
+    if (stuck) {
+        // Moving it by hand is half of it: Core has the spot empty when the move is
+        // recorded on its Bins page.
+        add({ stop: true, bold: stuck.bin ? 'Move bin ' + stuck.bin + ' off ' + stuck.spot : 'Move bin off spot',
+            why: stuck.why, then: 'Then record the move in Core.' });
+    }
+    (entry.orders || []).filter(function (o) { return isActive(o.status); }).forEach(function (o) {
+        if (robotWords(o, false) === 'Robot fault') {
+            add({ stop: true, bold: (o.robot_id || 'Robot') + ' fault', why: o.fault_line.replace(/^Fault( · )?/, '') });
+        }
+        if (o.cancel_refused) add({ bold: 'Not cancelled', why: o.cancel_refused });
+    });
+    // The line's switch puts no word on the tile where the header has it, and its
+    // reason is here all the same. It stops both keepers, and is said once.
+    const both = !!entry.keep_staged_note && !entry.keep_staged_restart && !entry.auto_reorder_restart &&
+        (entry.auto_reorder_note || '').indexOf(entry.keep_staged_note) === 0;
+    if (entry.auto_reorder_note) {
+        add({ bold: both ? 'Auto-reorder and keep-staged are off' : 'Auto-reorder is ' + (entry.auto_reorder_chip || 'off'),
+            why: entry.auto_reorder_note, restart: entry.auto_reorder_restart ? 'auto_reorder' : '' });
+    }
+    if (entry.keep_staged_note && !both) {
+        add({ bold: 'Keep-staged is ' + (entry.keep_staged_chip || 'off'),
+            why: entry.keep_staged_note, restart: entry.keep_staged_restart ? 'keep_staged' : '' });
+    }
+    const refused = entry.supply_refused_for_me;
+    if (refused && refused.answered) {
+        add({ bold: 'No parts at loader', why: refused.payload_code + ' at ' + refused.loader_node +
+            (refused.refused_by ? ', said by ' + refused.refused_by : '') });
+    }
+    if (loaderOf(entry) && clearRunning(entry)) add({ bold: 'Clearing', why: CLEAR_RUNNING });
+    if (entry.count_waits) add({ bold: 'Parts are logged', why: entry.count_waits });
+    if (entry.containment_flagged) {
+        add({ bold: 'Goes to quality hold', why: 'This part goes to the hold spot until it is released.' });
+    }
+    // A START Core refused, on the positions it would have changed, for some
+    // minutes (domain.Changeover.StartRefused): the sentence START answers with.
+    if (entry.start_refused) add({ bold: 'Changeover not started', why: entry.start_refused });
+    // A position the changeover could not finish waits for a person, who has Retry
+    // and Skip on the desktop alone (node-actions.html).
+    const task = entry.changeover_task;
+    if (task && task.state === 'error') {
+        add({ stop: true, bold: 'Changeover stopped here', why: task.skip_note, then: 'Retry or Skip it on the Changeover page.' });
+    }
+    const skipped = skipNoteOf(task);
+    if (skipped) add({ bold: 'Step skipped', why: skipped, then: 'Recover by hand if needed.' });
+    return rows;
+}
+
+function panelRow(r, nodeID) {
+    const action = 'restart:/api/process-nodes/' + nodeID + '/keepers/' + r.restart + '/restart';
+    return '<div class="os-panel-row' + (r.stop ? ' os-panel-row--stop' : '') + '">' +
+        '<div class="os-panel-say"><div class="os-panel-bold">' + esc(r.bold) + '</div>' +
+        (r.why ? '<div class="os-panel-why">' + esc(r.why) + '</div>' : '') +
+        (r.then ? '<div class="os-panel-why">' + esc(r.then) + '</div>' : '') + '</div>' +
+        (r.restart ? '<button type="button" class="os-panel-restart" data-sends="1"' + (posting.has(action) ? ' disabled' : '') +
+            ' data-action="' + esc(action) + '">RESTART</button>' : '') +
+        '</div>';
+}
+
+// skipNoteOf is a changeover task's skip_note on a leg the changeover went past:
+// its order was skipped or cancelled, or its drop had no bin to clear (the note
+// says which). A task the desktop offers Retry and Skip for (error,
+// swap_required, capacity_blocked), or Skip alone (waiting; node-actions.html),
+// carries the reason for them instead, Core's refusal among them, so ''.
+// PIN: TestJSUnits/operator-modal-waiting.test.js
+function skipNoteOf(task) {
+    if (!task || ['error', 'waiting', 'swap_required', 'capacity_blocked'].indexOf(task.state) >= 0) return '';
+    return task.skip_note || '';
 }
 
 // actionBtn is one of the panel's buttons. why, given, is the reason a button
 // its own state disables cannot be tapped, written under it: a touch panel has
 // no hover. A button whose request is in flight (posting) is drawn disabled, so
 // a repaint mid-request cannot put it back, and says nothing.
+// One that posts at the tap is marked (SENDS), for the page to grey while the
+// Edge is away.
 function actionBtn(label, cls, enabled, action, why) {
     const said = why && !enabled ? '<div class="os-action-why">' + esc(why) + '</div>' : '';
     enabled = enabled && !posting.has(action);
     return '<button type="button" class="os-action-btn ' + cls + '"' +
-        (!enabled ? ' disabled' : '') +
+        (!enabled ? ' disabled' : '') + (sendsAtTap(action) ? ' data-sends="1"' : '') +
         ' data-action="' + esc(action) + '">' + esc(label) + '</button>' + said;
+}
+
+// sendsAtTap reports whether a tap on the action posts with nothing asked
+// first: a url, Verify Good, a RELEASE with one outcome, and the swap that
+// fetches the held partials before it posts or asks which. Every other verb opens
+// a panel, whose own buttons are marked.
+function sendsAtTap(action) {
+    if (action.startsWith('/api/') || /^(release-containment|pick-partial):/.test(action)) return true;
+    if (!action.startsWith('release-prompt:')) return false;
+    const sid = getSelectedNodeID();
+    return releasePostsAtPress(sid !== null ? findNodeByID(sid) : null, action.slice(action.lastIndexOf('|') + 1));
 }
 
 // Verb dispatch table. Adding a new prefix-action means one entry here.
@@ -1097,64 +1128,69 @@ const ACTION_HANDLERS = {
         });
     },
 
-    // Quality containment: Verify Good on a containment tile. Posts the
-    // release body the endpoint wants (node_name + bin_id) — the default
-    // POST branch only knows how to send a payload_code, so this verb is
-    // its own door. The station id is the actor; the engine stamps it.
-    'release-containment': async (arg) => {
-        const parts = arg.split('|');
-        const nodeName = parts[0];
-        const binID = parseInt(parts[1], 10);
-        if (!nodeName || !binID) return;
+    // A held keeper's RESTART. It sends nothing to the line, which is the point: a
+    // REQUEST restarts it too, by starting a swap nobody asked for. The panel
+    // stays, and its line goes with the next view.
+    'restart': async (url) => { await postAction(url, {}, loadViewRef); },
+
+    // POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+    // Quality containment: Verify Good on a containment tile, for the bin and
+    // the hold the panel drew. The station id is the actor.
+    'release-containment': async () => {
+        const entry = drawnEntry;
         const from = opening;
-        const ok = await postAction('/api/containment/release', {
-            node_name: nodeName,
-            bin_id: binID,
+        const ok = await postAction('/api/containment/release', Object.assign(binSeen(entry), {
+            hold_at: entry.containment_hold_at || null,
+            node_name: entry.node.core_node_name,
             actor: 'station-' + stationID,
-        }, loadViewRef);
+        }), loadViewRef);
         if (ok) closeModalFrom(from);
     },
 
     'demand-card': (code) => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
+        const entry = drawnEntry;
         if (!entry) return;
         closeModal();
-        // A loader tile carries no capacity: the load modal takes the part's.
-        openLoadBin(entry.node.id, [code], 0);
+        openLoadBin(entry.node.id, [code], binSeen(entry));
     },
 
     // REPLACE PARTIAL: the load modal as a replace, the part filled in.
     'replace-partial': (code) => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
+        const entry = drawnEntry;
         if (!entry) return;
         closeModal();
-        openLoadBin(entry.node.id, [code], 0, { replace: true });
+        openLoadBin(entry.node.id, [code], binSeen(entry), { replace: true });
     },
 
     // BRING PARTIAL HOME: the board card's confirm (operator-render.js
     // confirmClearLoaderHome), naming the home and the buffer spot.
     'bring-home': () => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
+        const entry = drawnEntry;
         const bring = entry ? bringHomeOf(entry) : null;
         if (!bring) return;
         closeModal();
-        confirmClearLoaderHome(entry.node.id, bring.home, bring.spot, bring.partial);
+        confirmClearLoaderHome(entry.node.id, binSeen(entry), bring.home, bring.spot, bring.partial);
+    },
+
+    // PUSH: the board card's panel (operator-render.js boardActs).
+    'push': () => {
+        const entry = drawnEntry;
+        const push = entry ? pushOf(entry, null) : null;
+        if (!push) return;
+        closeModal();
+        boardActs.act(push);
     },
 
     // An unloader's CLEAR BIN: the CLEAR panel the board's tap opens, with the
     // window's carrier types (operator-render.js confirmUnloadSwap).
     'unload-panel': () => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
+        const entry = drawnEntry;
         if (!entry) return;
         const loader = loaderOf(entry) || {};
         const view = getView() || {};
         closeModal();
         // Lit as the board's card lights it (clearHighlight).
-        confirmUnloadSwap(entry.node.id, carriersOf(entry),
+        confirmUnloadSwap(entry.node.id, binSeen(entry), carriersOf(entry),
             entry.runtime && entry.runtime.remaining_uop_cached, !!loader.leaves_bare,
             loader.leaves_bare ? null : clearHighlight(entry, view.serves),
             entry.bin_state && entry.bin_state.bin_type_code);
@@ -1180,14 +1216,6 @@ const ACTION_HANDLERS = {
         if (!entry) return;
         const from = opening;
         confirmRefuseSupply(entry.node.id, code, () => { closeModalFrom(from); if (loadViewRef) loadViewRef(); });
-    },
-
-    'skip-step': () => {
-        const sid = getSelectedNodeID();
-        const entry = sid !== null ? findNodeByID(sid) : null;
-        if (!entry || !entry.changeover_task) return;
-        confirmSkipChangeoverStep(getView().process.id, entry.node.id, entry.node.name,
-            entry.changeover_task.situation, () => { closeModal(); if (loadViewRef) loadViewRef(); });
     },
 
     'supply-undo': (code) => {
@@ -1229,19 +1257,21 @@ async function runModalAction(evt, action) {
         return;
     }
 
-    // Default branch: POST to action URL. url|body_json format encodes a
-    // payload in the data-action string.
-    evt.currentTarget.disabled = true;
-    let url = action;
-    let body = undefined;
-    if (action.includes('|')) {
-        const parts = action.split('|');
-        url = parts[0];
-        body = { payload_code: parts[1] };
-    }
+    // Default branch: POST to the action's url, with the part after a '|' and
+    // what the panel drew (NAMES).
+    const [url, part] = action.split('|');
+    const names = NAMES[url.slice(url.lastIndexOf('/') + 1)];
+    await postAtTap(evt.currentTarget, url, Object.assign(part ? { payload_code: part } : {}, names && names()));
+}
+
+// postAtTap posts the button's request and closes the modal it was tapped in.
+async function postAtTap(btn, url, body) {
+    btn.disabled = true;
     const from = opening;
     const ok = await postAction(url, body, loadViewRef);
+    // Refused or not answered: live again, on a view that may not redraw it.
     if (ok) closeModalFrom(from);
+    else btn.disabled = false;
 }
 
 nodeModal.addEventListener('click', evt => {
@@ -1278,6 +1308,7 @@ function pickHeldPartial(list, ratio, go) {
     });
     const send = document.createElement('button');
     send.className = 'os-co-picker-btn';
+    Object.assign(send.dataset, SENDS);
     send.textContent = 'REQUEST SWAP';
     send.addEventListener('click', function() { overlay.remove(); go(chosen); });
     panel.appendChild(send);

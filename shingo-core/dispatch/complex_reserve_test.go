@@ -17,6 +17,7 @@ import (
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/payloads"
+	"shingocore/store/plantclaims"
 	"shingocore/store/reservations"
 )
 
@@ -474,6 +475,39 @@ func TestReserveFillerLegWithEmptySourceHoldsNotMoot(t *testing.T) {
 	}
 }
 
+// TestReserve_ALegWithNothingToLiftIsDemandOrVoidByWhereItsBinGoes: on a line
+// whose claim names a paired position, a leg that found nothing to lift holds
+// where its bin was to go to that position (an index line's refill, its market
+// dry), and is moot where it was to go anywhere else (that position's old bin,
+// already gone).
+//
+// Scar: on a bare index line with a dry market the refill was skipped, its
+// partner filled the line from the back, and nothing brought the back a bin.
+func TestReserve_ALegWithNothingToLiftIsDemandOrVoidByWhereItsBinGoes(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	_, line, bp := testdb.SetupTestData(t, db)
+	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
+	for _, name := range []string{"BACK", "MKT", "OUT"} {
+		testutil.MustNoErr(t, db.CreateNode(&nodes.Node{Name: name, Enabled: true}), name)
+	}
+	testutil.MustNoErr(t, db.ReplacePlantClaims("PROC", []plantclaims.StyleRow{{ProcessID: "PROC", StyleID: "STY", ConfigGen: 1, IsActive: true}},
+		[]plantclaims.ClaimRow{{ProcessID: "PROC", StyleID: "STY", CoreNodeName: line.Name, PairedCoreNode: "BACK",
+			Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: bp.Code, InboundSource: "MKT"}}, 0), "the claim mirror")
+	for _, c := range []struct {
+		name, from, to string
+		want           reserveOutcome
+	}{{"the back's refill, the market dry", "MKT", "BACK", reserveHolding}, {"the back's old bin, gone", "BACK", "OUT", reserveMoot}} {
+		steps := []resolvedStep{{Action: protocol.ActionWait, Node: line.Name}, {Action: protocol.ActionPickup, Node: c.from}, {Action: protocol.ActionDropoff, Node: c.to}}
+		order := mkComplexOrder(t, db, "void-"+c.from, c.from, line.Name, c.to, bp.Code, steps)
+		_, got, err := d.allocator.reserveComplexPlan(order, BuildComplexPlan(steps), d.db)
+		testutil.MustNoErr(t, err, c.name)
+		if got != c.want {
+			t.Errorf("%s: outcome %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // TestReservePresentButTakenHoldsNotMoot pins the moot/hold boundary: the
 // moot-skip fires only when every unmet need is a concrete node verified empty.
 // A node holding a bin another order claimed is present-but-taken, sourceable
@@ -524,6 +558,7 @@ func TestReservePresentButTakenHoldsNotMoot(t *testing.T) {
 // reserve: a plan that re-picks a bin at staging (a later pickup at a node it
 // dropped to earlier) reserves only the DISTINCT source; the empty staging node is
 // a re-grab, not a missing need, so the order completes with just its real bin.
+// One that names its bin (plan.Floor.Aside) is a need: gone from there, it holds.
 func TestStagingRegrabsNotTreatedAsMissing(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
@@ -537,9 +572,9 @@ func TestStagingRegrabsNotTreatedAsMissing(t *testing.T) {
 	binSrc := testdb.CreateBinAtNode(t, db, bp.Code, src.ID, "RG-BIN")
 
 	steps := []resolvedStep{
-		{Action: protocol.ActionPickup, Node: src.Name},      // true source
-		{Action: protocol.ActionDropoff, Node: staging.Name}, // park at staging
-		{Action: protocol.ActionPickup, Node: staging.Name},  // RE-GRAB (relay, not a need)
+		{Action: protocol.ActionPickup, Node: src.Name},                               // true source
+		{Action: protocol.ActionDropoff, Node: staging.Name},                          // park at staging
+		{Action: protocol.ActionPickup, Takes: protocol.TakesOwn, Node: staging.Name}, // RE-GRAB (relay, not a need)
 		{Action: protocol.ActionDropoff, Node: lineNode.Name},
 	}
 	order := mkComplexOrder(t, db, "regrab-1", src.Name, src.Name, lineNode.Name, bp.Code, steps)
@@ -552,6 +587,13 @@ func TestStagingRegrabsNotTreatedAsMissing(t *testing.T) {
 	}
 	if len(assigned) != 1 || assigned[0].binID != binSrc.ID {
 		t.Fatalf("assigned = %+v, want exactly the source bin %d", assigned, binSrc.ID)
+	}
+
+	aside := []resolvedStep{{Action: protocol.ActionPickup, Takes: protocol.TakesOwn, Node: staging.Name, BinID: binSrc.ID},
+		{Action: protocol.ActionDropoff, Node: lineNode.Name}}
+	moved := mkComplexOrder(t, db, "aside-gone", staging.Name, staging.Name, lineNode.Name, bp.Code, aside)
+	if got, outcome, err := d.allocator.reserveComplexPlan(moved, BuildComplexPlan(aside), d.db); err != nil || outcome == reserveComplete {
+		t.Errorf("a lift whose named bin is gone from %s: %+v, outcome %v, err %v; want it held", staging.Name, got, outcome, err)
 	}
 }
 

@@ -40,10 +40,11 @@ const simLiftHeightLoaded = 0.06
 // read all of it. The two refusal toggles are atomics.
 type robotState struct {
 	mu     lockcheck.Mutex[lockorder.SimDeck]
-	known  map[string]bool   // every robot name ever minted — the set the toggles may name
-	loaded map[string]bool   // true = a bin is on the deck
-	fault  map[string]bool   // true = injected fault: IsError, takes no new order
-	at     map[string]string // last point the robot completed a block at
+	known  map[string]bool        // every robot name ever minted — the set the toggles may name
+	loaded map[string]bool        // true = a bin is on the deck
+	fault  map[string]bool        // true = injected fault: IsError, takes no new order
+	floor  map[string]*robotFloor // where each robot stands and who has it (floor_sim.go)
+	noCart map[string]bool        // locations a pickup finds empty (SetNoCart)
 	// cancelFails makes SimulatorBackend.CancelOrder refuse (see cancelRefused).
 	// Atomic rather than under mu because CancelOrder reads it while holding the
 	// backend's own lock, and nesting the two locks would be one more ordering
@@ -66,13 +67,15 @@ func (rs *robotState) init() {
 	rs.known = map[string]bool{}
 	rs.loaded = map[string]bool{}
 	rs.fault = map[string]bool{}
-	rs.at = map[string]string{}
+	rs.floor = map[string]*robotFloor{}
+	rs.noCart = map[string]bool{}
 }
 
 // mint records a freshly named robot so the toggles can address it.
 func (rs *robotState) mint(id string) {
 	rs.mu.Lock()
 	rs.known[id] = true
+	rs.floor[id] = &robotFloor{}
 	rs.mu.Unlock()
 }
 
@@ -105,9 +108,10 @@ func (rs *robotState) blockCompleted(robotID, location, action string) {
 		rs.loaded[robotID] = true
 	case protocol.ActionDropoff:
 		rs.loaded[robotID] = false
+		delete(rs.noCart, location)
 	}
-	if location != "" {
-		rs.at[robotID] = location
+	if f := rs.floor[robotID]; f != nil && location != "" {
+		f.stand(location, 0)
 	}
 }
 

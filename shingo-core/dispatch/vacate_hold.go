@@ -1,7 +1,6 @@
 package dispatch
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
 	"time"
@@ -255,15 +254,7 @@ func (d *Dispatcher) markHeld(env *protocol.Envelope, claim *waitClaim, steps []
 // vacate stamps, the table turn's mark, the settle mark) and keeps the claim's
 // row matching it. It moves no step's node.
 func (d *Dispatcher) storeHeldSteps(order *orders.Order, steps []resolvedStep) error {
-	j, err := json.Marshal(steps)
-	if err != nil {
-		return fmt.Errorf("marshal: %w", err)
-	}
-	if err := d.db.UpdateOrderStepsJSON(order.ID, string(j)); err != nil {
-		return err
-	}
-	order.StepsJSON = string(j)
-	return nil
+	return storePlan(d.db, order, steps, planWrite{})
 }
 
 // markSettle takes a station release whose append's outcome is not known

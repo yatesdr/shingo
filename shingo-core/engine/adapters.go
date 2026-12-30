@@ -79,13 +79,15 @@ func (e *dispatchEmitter) EmitOrderSkipped(orderID int64, edgeUUID, stationID, e
 	}})
 }
 
-func (e *dispatchEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, recovers *int64) {
+func (e *dispatchEmitter) EmitOrderCancelled(orderID int64, edgeUUID, stationID, reason, previousStatus string, code protocol.TermCode, byPerson bool, recovers *int64) {
 	e.bus.Emit(Event{Type: EventOrderCancelled, Payload: OrderCancelledEvent{
 		OrderID:         orderID,
 		EdgeUUID:        edgeUUID,
 		StationID:       stationID,
 		Reason:          reason,
 		PreviousStatus:  previousStatus,
+		Code:            code,
+		ByPerson:        byPerson,
 		RecoversOrderID: recovers,
 	}})
 }
@@ -125,7 +127,9 @@ func (e *dispatchEmitter) EmitOrderFaultedRecovered(orderID int64, edgeUUID, sta
 	}})
 }
 
-// EmitBinHeld pushes the containment snapshot after a birth set a hold marker.
+// EmitBinHeld pushes the containment snapshot after an order's birth or end
+// wrote a hold marker.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (e *dispatchEmitter) EmitBinHeld(int64) { e.engine.notifyContainmentChanged() }
 
 // pollerEmitter bridges the fleet tracker's status change events to the EventBus.

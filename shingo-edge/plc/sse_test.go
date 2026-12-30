@@ -13,7 +13,6 @@ import (
 	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/store"
-	"shingoedge/store/counters"
 	"shingoedge/store/stationlog"
 )
 
@@ -28,13 +27,7 @@ type mockEmitter struct {
 
 func (e *mockEmitter) EmitCounterRead(rpID int64, plcName, tagName string, value int64) {}
 
-// CountLineRead writes the station counter's tags in a transaction of their
-// own and reports the commit, as CountRead does a point's.
-func (e *mockEmitter) CountLineRead(r CountedLineRead) bool {
-	return e.CountRead(CountedRead{Write: func(ex counters.DBTX, _ stationlog.Ref) (bool, error) { return r.Write(ex) }})
-}
-
-// CountRead writes the point's rows in a transaction of their own, as the
+// CountRead writes the counter's rows in a transaction of their own, as the
 // engine's count does with no seat behind them and no reading row (the
 // point's newest counted reading is the zero key), and reports the commit.
 func (e *mockEmitter) CountRead(r CountedRead) bool {

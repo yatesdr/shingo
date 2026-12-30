@@ -1,8 +1,9 @@
 // admin_style_switch.go — the admin's style switch ("Mark as running").
 //
 // The admin switch is a correction to shingo's record of what a cell runs, and
-// every branch of it leaves a completed process_changeovers row:
+// every branch of it that switches leaves a completed process_changeovers row:
 //
+//	changeover being cancelled           refused: the cancel finishes it
 //	changeover open, to its target       the door, forced: the row completes
 //	                                     (admin-switch, or admin-switch-forced
 //	                                     with the overridden blockers in notes)
@@ -25,6 +26,8 @@ import (
 	"errors"
 	"fmt"
 
+	"shingo/protocol/clock"
+	"shingoedge/domain"
 	"shingoedge/store/processes"
 )
 
@@ -38,6 +41,7 @@ func (r *SwitchRefused) Error() string { return r.Sentence }
 // process's changeover state (the table at the top of this file). It holds the
 // door's mutex across the whole switch, so the operator's CUTOVER, the CATID
 // monitor and the restore cannot interleave with it.
+// PIN: TestAdminSwitch_ACancellingChangeoverIsRefused
 func (e *Engine) SetProcessActiveStyle(processID int64, styleID *int64) error {
 	e.cutoverMu.Lock()
 	defer e.cutoverMu.Unlock()
@@ -53,6 +57,9 @@ func (e *Engine) SetProcessActiveStyle(processID int64, styleID *int64) error {
 		return err
 	}
 	switch {
+	case changeover.State == domain.ChangeoverCancelling:
+		return &SwitchRefused{Sentence: fmt.Sprintf("The changeover to %s is being cancelled — switch once it has finished.",
+			changeover.ToStyleName)}
 	case styleID == nil:
 		return &SwitchRefused{Sentence: fmt.Sprintf("A changeover to %s is open — cancel it before clearing the running style.",
 			changeover.ToStyleName)}
@@ -114,6 +121,6 @@ func (e *Engine) recordSwitch(processID int64, fromStyleID *int64, toStyleID int
 			e.logFn("switch: clear the post-cutover flag on changeover %d: %v", co.ID, err)
 		}
 	}
-	e.openPostCutoverVerify(processID, id)
+	e.openPostCutoverVerify(processID, id, clock.Now())
 	return nil
 }

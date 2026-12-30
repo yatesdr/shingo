@@ -146,7 +146,7 @@ func (h *Handlers) apiUpdateLoader(w http.ResponseWriter, r *http.Request) {
 		// off its windows by the process; the outbound is stored blank. Refused
 		// on a stage 1 only.
 		PulledDirectly bool `json:"pulled_directly"`
-		// HoldLoaded: a stage-2 loader's toggle - a bin loaded onto a carrier
+		// HoldLoaded: a loader's toggle - a bin loaded onto a carrier
 		// at one of its windows holds until the operator pushes it (or the
 		// dwell expires). Produce only; refused on a consume loader.
 		HoldLoaded bool `json:"hold_loaded"`

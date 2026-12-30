@@ -112,11 +112,12 @@ func TestRestore_AnEndedStartLegReadsAsStartMeansIt(t *testing.T) {
 	for _, tc := range []struct {
 		path []protocol.Status
 		want domain.NodeTaskState
+		note string // the reason the card and the Changeover page show
 	}{
 		{[]protocol.Status{orders.StatusSubmitted, orders.StatusAcknowledged, orders.StatusInTransit,
-			orders.StatusDelivered, orders.StatusConfirmed}, domain.NodeTaskReleased},
-		{[]protocol.Status{orders.StatusSubmitted, orders.StatusFailed}, domain.NodeTaskError},
-		{[]protocol.Status{orders.StatusSubmitted, orders.StatusCancelled}, domain.NodeTaskError},
+			orders.StatusDelivered, orders.StatusConfirmed}, domain.NodeTaskReleased, ""},
+		{[]protocol.Status{orders.StatusSubmitted, orders.StatusFailed}, domain.NodeTaskError, "order failed: while the Edge was down"},
+		{[]protocol.Status{orders.StatusSubmitted, orders.StatusCancelled}, domain.NodeTaskError, "order cancelled: while the Edge was down"},
 	} {
 		ended := tc.path[len(tc.path)-1]
 		t.Run(string(ended), func(t *testing.T) {
@@ -134,11 +135,16 @@ func TestRestore_AnEndedStartLegReadsAsStartMeansIt(t *testing.T) {
 			for _, s := range tc.path {
 				testutil.MustNoErr(t, db.UpdateOrderStatus(*task.NextMaterialOrderID, string(s)), "leg "+string(s))
 			}
+			testutil.MustNoErr(t, db.InsertOrderHistory(*task.NextMaterialOrderID, string(orders.StatusSubmitted), string(ended),
+				"while the Edge was down"), "the leg's end")
 			eng.restoreChangeoverState()
 			task, err = db.GetChangeoverNodeTaskByNode(co.ID, nodeID)
 			testutil.MustNoErr(t, err, "the node's task")
 			if task.State != tc.want {
 				t.Errorf("after a restart the node with its new cart's leg %s is %s, want %s", ended, task.State, tc.want)
+			}
+			if task.SkipNote != tc.note {
+				t.Errorf("after a restart the node with its new cart's leg %s says %q, want %q", ended, task.SkipNote, tc.note)
 			}
 		})
 	}

@@ -309,6 +309,7 @@ const ctx = vm.createContext({
     window: win,
     Node: FakeEl,
     EventSource: FakeEventSource,
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     location: { reload() {} },
     fetch: fetchStub,
     openKeypad() {},
@@ -355,7 +356,9 @@ const boot = loadModule(path.join(SRC_DIR, 'composer-boot.js'), { imports: 1 });
 ['../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
     'operator-board-model.js', 'operator-board.js'].forEach(f => loadModule(path.join(SRC_DIR, f)));
 loadModule(path.join(SRC_DIR, 'operator-flow.js'), { imports: 1 });
-['operator-supply-refusal.js', 'operator-load-bin.js', 'operator-release.js', 'operator-modal.js', 'operator-instructions.js',
+ctx.openInstructions = function () {};
+ctx.wireInstructions = function () {};
+['operator-supply-refusal.js', 'operator-load-bin.js', 'operator-release.js', 'operator-tile.js', 'operator-modal.js',
     'operator-render.js', 'operator-robot-panel.js', 'operator.js'].forEach(f => loadModule(path.join(SRC_DIR, f)));
 
 const MODEL = '/static/operator-station/composer-model.js';

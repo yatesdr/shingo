@@ -248,3 +248,37 @@ func TestAppendSegment_AStaleCopyDoesNotTurnAwayTheNextWait(t *testing.T) {
 		t.Fatalf("wait_index after the append = %d, want 2", ord.WaitIndex)
 	}
 }
+
+// TestAppendSegment_ACancelTakesNoClaimOnTheWait: a cancel of an order whose
+// wait a releaser has claimed (waitClaim) is not turned away by the claim: it
+// asks the fleet to stop the job and ends the order while the claim is held.
+// The releaser's append, made after, is refused by ClaimAppend (the order has
+// ended) and sends the fleet nothing. A cancel that lands inside the fleet
+// call instead is TestAppendSegment_ConcurrentCancelStaysAFailure.
+func TestAppendSegment_ACancelTakesNoClaimOnTheWait(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	backend := testdb.NewSuccessBackend()
+	d, _ := newTestDispatcher(t, db, backend)
+
+	ord := testdb.CreateOrder(t, db, func(o *orders.Order) { o.Status = protocol.StatusStaged })
+	testutil.MustNoErr(t, db.UpdateOrderVendor(ord.ID, "sg-appendconc-claimed-cancel", "WAITING", ""), "the fleet's job")
+	ord = prReload(t, db, ord.ID)
+	c := mustClaim(t, d, ord)
+
+	d.lifecycle.CancelOrder(prReload(t, db, ord.ID), ord.StationUID, "cancelled by an operator", CancelCause{})
+	if got := prReload(t, db, ord.ID); got.Status != StatusCancelled {
+		t.Fatalf("the cancel under a releaser's claim left the order %s, want cancelled: a cancel takes no claim", got.Status)
+	}
+	if stops := backend.CancelRequests(); len(stops) != 1 || stops[0] != ord.VendorOrderID {
+		t.Errorf("the cancel's fleet stops = %v, want the job %s once", stops, ord.VendorOrderID)
+	}
+
+	err := d.appendSegmentAndAdvance(c, aDropoffSegment(), false, 0, "a release under its claim")
+	if !errors.Is(err, ErrAppendNotOwed) {
+		t.Fatalf("the release after the cancel: %v, want ErrAppendNotOwed (ClaimAppend refuses an ended order)", err)
+	}
+	if n := len(backend.ReleaseCalls()); n != 0 {
+		t.Fatalf("the release after the cancel sent the fleet %d segment(s), want none", n)
+	}
+}

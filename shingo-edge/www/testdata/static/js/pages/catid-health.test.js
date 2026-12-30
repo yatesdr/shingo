@@ -68,6 +68,17 @@ check('a wrong part with its changeover carries the one tap that starts it', () 
     assert.ok(plain.indexOf('data-act=') < 0, 'an item with no action offers nothing');
 });
 
+check('its Start is grey until Core is heard', () => {
+    const item = { kind: 'wrong_part', severity: 'red', headline: 'The PLC is on 1002 (ALT)', data: { catid: '1002' },
+        action: { kind: 'start_changeover', to_style_id: 20, to_style_name: 'ALT', waits: true } };
+    const html = H.itemHTML(9, item);
+    assert.ok(html.indexOf(' disabled title="Core has not answered">Start changeover to ALT</button>') > 0, html);
+    assert.strictEqual(H.startWaits([item]), true, 'the page reads the items again while one waits');
+    item.action.waits = false;
+    assert.ok(H.itemHTML(9, item).indexOf('disabled') < 0, 'lit once Core is heard');
+    assert.strictEqual(H.startWaits([item, { kind: 'shared_catid' }]), false);
+});
+
 check('the detail is behind the headline, never its words (a PLC read error among them)', () => {
     const html = H.itemHTML(1, { kind: 'counter_unreadable', severity: 'red', headline: 'Production counter T unreadable',
         detail: 'read T: <timeout> & "x"' });

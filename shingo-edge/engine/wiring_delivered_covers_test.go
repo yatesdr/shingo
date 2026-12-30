@@ -7,6 +7,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/orders"
+	"shingoedge/store/processes"
 )
 
 // TestDeliveredNotBound_TheCheckCoversEveryOrigin: with the older Core's bind
@@ -104,5 +105,43 @@ func TestDeliveredNotice_IsItsOwnFactWhateverTheKeySays(t *testing.T) {
 	}
 	if rt := runtimeOf(t, eng, nodeID); rt.ActiveBinID != nil || rt.RemainingUOPCached != 0 {
 		t.Errorf("seat = bin %v count %d, want empty: the delivered bound", rt.ActiveBinID, rt.RemainingUOPCached)
+	}
+}
+
+// TestDelivered_ABinMovedIntoALoadersWindowKeepsItsParts: a delivery into a
+// loader's window binds what Core landed and clears nothing. A full bin a
+// person moves back to the window by a Move order stands there with its count
+// until somebody taps CLEAR.
+func TestDelivered_ABinMovedIntoALoadersWindowKeepsItsParts(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+	core := newSCCore(t)
+	bridgeCore(t, eng, core.srv.URL)
+	seedCoreLoader(t, eng, sharedLoaderInfo("DLW-1", "produce", "operator", "PART-DLW", 0, 0))
+	procID, err := db.CreateProcess("DLW-PROC", "", "", "", false)
+	testutil.MustNoErr(t, err, "create process")
+	nodeID, err := db.CreateProcessNode(processes.NodeInput{ProcessID: procID, CoreNodeName: "DLW-1", Code: "DLW-1",
+		Name: "DLW-1", Sequence: 1, Enabled: true})
+	testutil.MustNoErr(t, err, "create the window")
+	core.set("DLW-1", true, "PART-DLW")
+	order, err := eng.orderMgr.CreateMoveOrder(&nodeID, 1, "DLW-MKT", "DLW-1", true, orders.NoDemand())
+	testutil.MustNoErr(t, err, "a person's move into the window")
+
+	eng.HandleBinLanded(protocol.BinLanded{BinID: 77, CoreNodeName: "DLW-1", Count: 40, OrderUUID: order.UUID, PlacedSeq: 1})
+	bin := int64(77)
+	eng.Events.Emit(Event{Type: EventOrderDelivered, Payload: OrderDeliveredEvent{OrderID: order.ID, OrderUUID: order.UUID,
+		OrderType: order.OrderType, ProcessNodeID: &nodeID, BinID: &bin, FromNotice: true}})
+
+	core.mu.Lock()
+	n := core.clears
+	core.mu.Unlock()
+	if n != 0 {
+		t.Errorf("Core was asked to clear the delivered bin %d time(s), want 0", n)
+	}
+	rt := runtimeOf(t, eng, nodeID)
+	if rt.ActiveBinID == nil || *rt.ActiveBinID != 77 || rt.RemainingUOPCached != 40 {
+		t.Errorf("the window holds bin %v with %d, want bin 77 with the 40 Core landed", rt.ActiveBinID, rt.RemainingUOPCached)
 	}
 }

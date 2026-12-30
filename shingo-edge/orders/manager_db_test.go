@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +63,7 @@ func (e *capturingEmitter) EmitOrderCompleted(orderID int64, orderUUID string, o
 	e.completed = append(e.completed, string(orderType)+":"+orderUUID)
 }
 
-func (e *capturingEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, binDestNode, deliveryNode string, fromNotice bool) {
+func (e *capturingEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, restsAt *string, deliveryNode string) {
 	bin := "none"
 	if binID != nil {
 		bin = fmt.Sprint(*binID)
@@ -116,6 +115,7 @@ func seedClaim(t *testing.T, db *store.DB, styleID int64, coreNode, payloadCode 
 		OutboundStaging:     "STG-OUT",
 		OutboundDestination: "STG-DEST",
 		PayloadCode:         payloadCode,
+		InboundSource:       "SRC-GROUP",
 	})
 	testutil.MustNoErr(t, err, "UpsertStyleNodeClaim")
 	return id
@@ -155,24 +155,24 @@ func decodeOnlyOutboxPayload(t *testing.T, db *store.DB, msgType string, target 
 // The create family.
 // ═══════════════════════════════════════════════════════════════════════
 
-// TestCreateComplexOrderSibling_CarriesSiblingUUID verifies the removal leg
-// of a two-robot swap ships its supply sibling's UUID on the
+// TestCreateComplexOrderPaired_CarriesSiblingUUID: one leg of a pair goes out
+// under the uuid minted for it and names its partner's on the
 // ComplexOrderRequest, so Core can pair the legs at intake.
-func TestCreateComplexOrderSibling_CarriesSiblingUUID(t *testing.T) {
+func TestCreateComplexOrderPaired_CarriesSiblingUUID(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
 	mgr := NewManager(db, &capturingEmitter{}, "edge.station")
 
-	const supplyUUID = "supply-uuid-abc123"
-	evac, err := mgr.CreateComplexOrderSibling(nil, 1, "AMR Supermarket", "ALN_003",
+	supplyUUID, evacUUID := NewOrderUUID(), NewOrderUUID()
+	evac, err := mgr.CreateComplexOrderPaired(nil, 1, "AMR Supermarket", "ALN_003",
 		[]protocol.ComplexOrderStep{{Action: "pickup", Node: "ALN_003"}, {Action: "dropoff", Node: "AMR Supermarket"}},
-		true, "", supplyUUID, NoDemand())
+		true, "", supplyUUID, evacUUID, NoDemand())
 	testutil.MustNoErr(t, err, "create evac leg")
 
 	var req protocol.ComplexOrderRequest
 	decodeOnlyOutboxPayload(t, db, protocol.TypeComplexOrderRequest, &req)
-	if req.OrderUUID != evac.UUID {
-		t.Errorf("OrderUUID: got %s, want %s", req.OrderUUID, evac.UUID)
+	if req.OrderUUID != evacUUID || evac.UUID != evacUUID {
+		t.Errorf("OrderUUID: sent %s, stored %s, want %s", req.OrderUUID, evac.UUID, evacUUID)
 	}
 	if req.SiblingOrderUUID != supplyUUID {
 		t.Errorf("SiblingOrderUUID: got %q, want %q", req.SiblingOrderUUID, supplyUUID)
@@ -325,9 +325,9 @@ func TestCreateMoveOrderWithUOP_ThreadsRemainingUOP(t *testing.T) {
 	remaining := 5
 	var unders, writes int
 	counted := &CountRow{
-		Write: func(*sql.Tx) (*int, stationlog.Ref, error) {
+		Write: func(*sql.Tx) (int64, *int, stationlog.Ref, error) {
 			writes++
-			return &remaining, stationlog.Ref{Era: 2, ID: 9}, nil
+			return 77, &remaining, stationlog.Ref{Era: 2, ID: 9}, nil
 		},
 		Under: func(create func() error) error {
 			unders++
@@ -339,13 +339,15 @@ func TestCreateMoveOrderWithUOP_ThreadsRemainingUOP(t *testing.T) {
 			return err
 		},
 	}
-	if _, err := mgr.CreateMoveOrderWithUOP(nil, 1, "SRC", "DST", "", counted, false, NoDemand()); err != nil {
-		t.Fatalf("CreateMoveOrderWithUOP: %v", err)
+	order, err := mgr.CreateMoveOrderWithUOP(nil, 1, "SRC", "DST", "", counted, false, NoDemand())
+	testutil.MustNoErr(t, err, "CreateMoveOrderWithUOP")
+	if order.BinID == nil || *order.BinID != 77 {
+		t.Errorf("the order's row carries bin %v, want 77, as every move that names its bin", order.BinID)
 	}
 	var req protocol.OrderRequest
 	decodeOnlyOutboxPayload(t, db, protocol.TypeOrderRequest, &req)
-	if req.RemainingUOP == nil || *req.RemainingUOP != 5 || req.LogEra != 2 || req.LogID != 9 {
-		t.Errorf("RemainingUOP %v at row %d/%d, want *5 at the count's row 2/9", req.RemainingUOP, req.LogEra, req.LogID)
+	if req.RemainingUOP == nil || *req.RemainingUOP != 5 || req.LogEra != 2 || req.LogID != 9 || req.BinID != 77 {
+		t.Errorf("bin %d, RemainingUOP %v at row %d/%d, want bin 77, *5 at the count's row 2/9", req.BinID, req.RemainingUOP, req.LogEra, req.LogID)
 	}
 	if unders != 1 || writes != 1 {
 		t.Errorf("Under ran %d times and Write %d, want each once, the create inside Under", unders, writes)
@@ -656,6 +658,31 @@ func TestHandleDispatchReply_OneToastPerDeadSwap(t *testing.T) {
 
 	if len(emitter.cancelledByCore) != 1 || !strings.Contains(emitter.cancelledByCore[0], "60009") {
 		t.Errorf("cancelled-by-Core emits = %q, want exactly the dead leg's one", emitter.cancelledByCore)
+	}
+}
+
+// TestHandleDispatchReply_APartnerThatToldNobodyDoesNotHideTheCancel: a partner
+// Core skipped (the line had no bin to take away) or one that finished showed
+// the station nothing, so the other leg's cancel is the swap's one notice.
+func TestHandleDispatchReply_APartnerThatToldNobodyDoesNotHideTheCancel(t *testing.T) {
+	t.Parallel()
+	for _, ended := range []protocol.Status{StatusSkipped, StatusConfirmed} {
+		db := testManagerDB(t)
+		emitter := &capturingEmitter{}
+		mgr := NewManager(db, emitter, "edge")
+		var legs []int64
+		for _, uuid := range []string{"uuid-evac", "uuid-supply"} {
+			id, err := db.CreateOrder(uuid, TypeComplex, nil, false, 1, "LINE", "", "", protocol.Height{}, false, "", "", "")
+			legs = append(legs, testutil.Must(t, id, err, uuid))
+		}
+		testutil.MustNoErr(t, db.LinkOrderSiblings(legs[0], legs[1]), "link siblings")
+		testutil.MustNoErr(t, db.UpdateOrderStatus(legs[0], string(ended)), "the evac's end")
+		testutil.MustNoErr(t, db.UpdateOrderStatus(legs[1], string(StatusDelivered)), "the supply delivered")
+
+		testutil.MustNoErr(t, mgr.HandleDispatchReply("uuid-supply", ReplyCancelled, "", "", "cancelled on Core"), "supply cancel")
+		if len(emitter.cancelledByCore) != 1 {
+			t.Errorf("partner %s: cancelled-by-Core emits = %q, want the supply's", ended, emitter.cancelledByCore)
+		}
 	}
 }
 
@@ -1390,7 +1417,7 @@ func TestAbortOrder_RefusesADeliveredOrder(t *testing.T) {
 		{"AskCancelAsTheIdleRule", func(m *Manager, id int64) error {
 			return m.AskCancel(id, CancelAsk{Reason: protocol.CancelReasonLineIdle, Actor: protocol.CancelActorEdge})
 		}},
-		{"CancelOrderByPerson", func(m *Manager, id int64) error { return m.CancelOrderByPerson(id) }},
+		{"CancelOrderByPerson", func(m *Manager, id int64) error { return m.CancelOrderByPerson(id, "Pat") }},
 	} {
 		t.Run(door.name, func(t *testing.T) {
 			t.Parallel()
@@ -1461,73 +1488,6 @@ func TestHandleDeliveredNotice_MissingOrder(t *testing.T) {
 	}
 }
 
-// TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept: a versioned
-// order's order.delivered writes its facts on the row and holds them for Core's
-// delivered word (deliveredFactsIn, coreDelivered). A dug refill never gets
-// that word: Core confirms it when its dig's last leg confirms, so facts held
-// then run the follow-ons once, with Core's confirm as the confirm (no receipt
-// of the Edge's own), and facts landing after the end run nothing and are not
-// held. The bin id is on the row either way.
-//
-// Scar: such facts were once held in memory until the Edge restarted, one per
-// dug refill.
-func TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name          string
-		confirmFirst  bool
-		wantDelivered []string
-	}{
-		{name: "the delivered, then Core's confirm", wantDelivered: []string{"uuid-dug:7"}},
-		{name: "Core's confirm, then the delivered", confirmFirst: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			db := testManagerDB(t)
-			em := &capturingEmitter{}
-			mgr := NewManager(db, em, "edge")
-			oid, err := db.CreateOrder("uuid-dug", TypeRetrieve, nil, false, 1, "LINE-1", "", "", protocol.Height{}, true, "", "", "")
-			testutil.MustNoErr(t, err, "create order")
-			word := func(s protocol.Status, v int64) {
-				testutil.MustNoErr(t, mgr.ApplyCoreUpdate(&protocol.OrderUpdate{OrderUUID: "uuid-dug", Status: string(s), Version: v}),
-					"Core's word "+string(s))
-			}
-			bin := int64(7)
-			delivered := func() {
-				testutil.MustNoErr(t, mgr.HandleDeliveredNotice(&protocol.OrderDelivered{OrderUUID: "uuid-dug", BinID: &bin,
-					DeliveredAt: time.Now()}), "order.delivered")
-			}
-			word(StatusReshuffling, 2)
-			if tc.confirmFirst {
-				word(StatusConfirmed, 3)
-				delivered()
-			} else {
-				delivered()
-				word(StatusConfirmed, 3)
-			}
-			if _, kept := mgr.deliveredFacts.Load(oid); kept {
-				t.Errorf("order %d ended and its delivered facts are still held for a word Core will not send", oid)
-			}
-			row, err := db.GetOrder(oid)
-			testutil.MustNoErr(t, err, "read the order")
-			if row.Status != StatusConfirmed || row.BinID == nil || *row.BinID != bin {
-				t.Errorf("order is %s with bin %v, want confirmed with bin %d", row.Status, row.BinID, bin)
-			}
-			word(StatusConfirmed, 3) // a repeat of Core's word runs nothing again
-			if !slices.Equal(em.delivered, tc.wantDelivered) {
-				t.Errorf("delivered follow-ons ran for %v, want %v", em.delivered, tc.wantDelivered)
-			}
-			msgs, err := db.ListPendingOutbox(100)
-			testutil.MustNoErr(t, err, "read the outbox")
-			for _, m := range msgs {
-				if m.MsgType == protocol.TypeOrderReceipt {
-					t.Errorf("the auto-confirmed dug order sent a receipt: Core's confirm is the confirm")
-				}
-			}
-		})
-	}
-}
-
 func TestConfirmDelivery_RequiresDelivered(t *testing.T) {
 	t.Parallel()
 	db := testManagerDB(t)
@@ -1594,8 +1554,8 @@ func TestSubmitOrder_MissingOrder(t *testing.T) {
 	}
 }
 
-// TestCreateComplexOrder_AutoConfirmSplit: CreateComplexOrderWithAutoConfirm
-// sets the flag, so handleDelivered confirms the order at its delivery
+// TestCreateComplexOrder_AutoConfirmSplit: a complex order asked for with
+// autoConfirm keeps the flag, so handleDelivered confirms it at its delivery
 // (Manager.ConfirmDelivery); CreateComplexOrder keeps the manual confirm of a
 // delivery to the line.
 //
@@ -1619,10 +1579,10 @@ func TestCreateComplexOrder_AutoConfirmSplit(t *testing.T) {
 		t.Errorf("CreateComplexOrder: AutoConfirm=true, want false (lineside delivery requires operator press)")
 	}
 
-	auto, err := mgr.CreateComplexOrderWithAutoConfirm(nil, 1, "", "LINE1", steps, NoDemand())
-	testutil.MustNoErr(t, err, "CreateComplexOrderWithAutoConfirm")
+	auto, err := mgr.CreateComplexOrderPaired(nil, 1, "", "LINE1", steps, true, "", NewOrderUUID(), NewOrderUUID(), NoDemand())
+	testutil.MustNoErr(t, err, "CreateComplexOrderPaired")
 	if !auto.AutoConfirm {
-		t.Errorf("CreateComplexOrderWithAutoConfirm: AutoConfirm=false, want true. " +
+		t.Errorf("CreateComplexOrderPaired: AutoConfirm=false, want true. " +
 			"Bug 2a regression: evac legs to the supermarket would sit in delivered until " +
 			"manually confirmed, re-opening the FINISHED→CONFIRMED race window where " +
 			"the fulfillment scanner re-claims the bin and the late confirm teleports it back.")

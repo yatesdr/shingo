@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 
 	"shingo/protocol"
 	"shingocore/dispatch/plan"
 	"shingocore/domain"
+	"shingocore/store"
+	"shingocore/store/bins"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
@@ -17,9 +20,10 @@ import (
 // dropoff-capacity gate (Scanner.tryFulfill) is the one sync point for
 // capacity across fresh intake and replay (capacity.go). One unit under the
 // scan lock (door.go): validate and resolve the steps; create the order born
-// `pending`; ack the Edge; one acquire (DispatchPreparedComplex), which
-// dispatches or parks in `queued` with its cause. An intake that already knows
-// it waits parks at once.
+// `pending`; ack the Edge; one acquire (DispatchPreparedComplex), which fits the
+// plan to the floor first, then dispatches, plans a dig, or parks in `queued`
+// with its cause. Intake parks nothing itself.
+// PIN: TestComplexIntake_ASwapTheFloorHasGoesAtOnce (engine)
 func (d *Dispatcher) HandleComplexOrderRequest(env *protocol.Envelope, p *protocol.ComplexOrderRequest) {
 	d.door(func() { d.handleComplexOrderRequest(env, p) })
 }
@@ -38,68 +42,43 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 		return
 	}
 
-	// A set-down must name where the cart goes: nothing in Core fills a
-	// dropoff with no node. Refused here, naming the step, with no row
-	// written. The Edge's step builders name one; the door this answers is
-	// the Edge's /api/orders/complex posted by hand.
-	// PIN: TestComplexIntake_RefusesASetDownThatNamesNoNode
-	for i, s := range p.Steps {
-		if s.Action == protocol.ActionDropoff && s.Node == "" {
-			d.refuseComplexIntake(env, p, "invalid_steps", fmt.Sprintf(
-				"step %d of %d sets the bin down but names no node: every set-down must name where the bin goes",
-				i+1, len(p.Steps)))
-			return
+	// A set-down must name where the bin goes, and a lift that names no bin
+	// where to find one: nothing in Core fills either in. Refused here, naming
+	// the step, with no row written, before a step that must wait keeps the
+	// rest as sent (stepsAsResolved).
+	// PIN: TestComplexIntake_RefusesASetDownThatNamesNoNode, TestComplexIntake_RefusesALiftThatNamesNoPlace
+	if i := slices.IndexFunc(p.Steps, func(s protocol.ComplexOrderStep) bool {
+		return s.Node == "" && (s.Action == protocol.ActionDropoff || (s.Action == protocol.ActionPickup && s.BinID == 0))
+	}); i >= 0 {
+		why := "sets the bin down but names no node: every set-down must name where the bin goes"
+		if p.Steps[i].Action == protocol.ActionPickup {
+			why = "lifts a bin but names no place to find it: check the line's inbound source"
 		}
+		d.refuseComplexIntake(env, p, "invalid_steps", fmt.Sprintf("step %d of %d %s", i+1, len(p.Steps), why))
+		return
 	}
 
 	payloadCode := p.PayloadCode
 
 	// Resolve steps up front, so the scanner does not re-resolve on the happy
-	// path. A capacity-shaped failure creates the order and parks it with the
-	// resolver's message (DispatchPreparedComplex re-resolves each tick);
-	// structural, unknown-action and unknown-node errors reject at once. The
-	// asker is reservations.Anyone: the order has no id a dig could be held for.
+	// path. A group that cannot answer now, buried, dry or full, keeps its name in
+	// the plan for the acquire to ask, and so does every step when a read failed;
+	// structural, unknown-action and unknown-node errors reject at once. The asker is reservations.Anyone: the order has no id
+	// a dig could be held for.
 	resolvedSteps, err := d.pure.ComplexSteps(p.Steps,
 		SourceNeed{PayloadCode: payloadCode, Asker: reservations.Anyone, ProcessNode: p.ProcessNode})
-	var (
-		queueParams QueueParams
-		queueCode   protocol.QueueCode
-		queueCause  QueueCause
-		// buried non-nil selects the reshuffle tail below. The parent row
-		// itself is the same row either way, which is why this is a flag and
-		// not a second creation site.
-		buried *BuriedError
-	)
 	if err != nil {
-		class, payload := classifyResolutionError(err)
-		switch class {
-		case ResolutionBuried:
-			// The source bin is buried. The parent is born pending as any
-			// other; the tail then plans an unbury compound and pivots it to
-			// reshuffling, and it resumes to pending and its acquire when the
-			// compound completes. The NGRP-bearing steps are kept for the
-			// resume's re-resolution (reResolveComplexStepsFor).
-			buried = payload.(*BuriedError)
+		switch class, _ := classifyResolutionError(err); class {
+		case ResolutionBuried, ResolutionCapacity, ResolutionTransient:
 			resolvedSteps = stepsAsResolved(p.Steps)
-		case ResolutionCapacity:
-			// Capacity-shaped — preserve the original step shape (NGRP
-			// names intact) so the replay path has the input it needs
-			// to re-attempt. Pick the queue code from the typed kind so a
-			// saturated dropoff (slot) and a dry empty pool (material) park
-			// under the right operator category without re-sniffing the error.
-			resolvedSteps = stepsAsResolved(p.Steps)
-			capDetail := capacityDetailFrom(payload)
-			queueCause = causeForCapacity(capDetail, CauseIntakeResolve)
-			queueCode = queueCodeForCapacity(capDetail.kindOf())
-			_, intakeDelivery := extractEndpoints(resolvedSteps)
-			queueParams = queueParamsForCapacity(capDetail, payloadCode, intakeDelivery)
 		default:
-			// Structural / transient / fatal — terminal at intake.
+			// Structural / fatal — terminal at intake.
 			d.refuseComplexIntake(env, p, "resolution_failed", err.Error())
 			return
 		}
 	}
 
+	keepWaitsOfOldRequest(resolvedSteps, env)
 	stepsJSON, err := json.Marshal(resolvedSteps)
 	if err != nil {
 		d.refuseComplexIntake(env, p, "internal_error", "failed to marshal steps")
@@ -107,6 +86,9 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	}
 
 	need := complexNeed(stationID, p, resolvedSteps, string(stepsJSON))
+	if p.QualityHoldBy != "" {
+		need.Hold = pickupHold(p)
+	}
 
 	// Do the things this order names exist (checkOrderRefs)? Before the issue
 	// and the ack, so a refusal leaves nothing behind. Only the checks: the
@@ -121,56 +103,61 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 	// slots at plan grain, so its holds are the reserve pass's, every pass
 	// (Allocator.reserveComplexPlan), which is the family's declared shape.
 	order, _, err := d.IssueOrder(need, plan.Plan{})
+	if err != nil && need.Hold != nil { // pickupHold's bin
+		bin, berr := d.db.GetBin(need.Hold.Bin)
+		if berr != nil || bin == nil {
+			bin = &bins.Bin{ID: need.Hold.Bin}
+		}
+		if lerr := cartLifecycleErr(cartRefusal(err, bin, need.Hold.At), need.Hold.At); lerr != nil {
+			d.refuseComplexIntake(env, p, lerr.Code, lerr.Detail, lerr.Touched...)
+			return
+		}
+	}
 	if err != nil {
 		log.Printf("dispatch: issue complex order: %v", err)
 		d.refuseComplexIntake(env, p, "internal_error", err.Error())
 		return
 	}
-	if queueCode != "" {
-		// Queue detail is written after the issue, never by it (orders.Create
-		// does not persist it), through the one door so the struct carries the
-		// wait for the announcement and the push (orders.WaitTold). This first wait
-		// tells nobody; the announcement does.
-		d.setQueueReason(order, queueCode, queueCause, queueParams)
-		log.Printf("dispatch: complex order %d parked at intake — %s", order.ID, order.QueueReason)
-	}
 
 	// Two-robot swap pairing, the back-link (supply→evac,
 	// LinkSiblingsByEdgeUUID): the forward pointer is already in the issue's
 	// INSERT, so pair recognition does not depend on this; the peer-death
-	// handler needs the back-link, healed on read if this fails. Not on the
-	// buried path, which never made this call.
-	if p.SiblingOrderUUID != "" && buried == nil {
+	// handler needs the back-link, healed on read if this fails.
+	if p.SiblingOrderUUID != "" {
 		if _, err := d.db.LinkOrderSiblingsByEdgeUUID(order.EdgeUUID, p.SiblingOrderUUID); err != nil {
 			log.Printf("dispatch: link complex order %d sibling %s: %v", order.ID, p.SiblingOrderUUID, err)
 		}
 	}
 	d.emitter.EmitOrderReceived(order.ID, order.EdgeUUID, stationID, OrderTypeComplex, payloadCode, order.DeliveryNode)
+	if need.Hold != nil {
+		d.emitter.EmitBinHeld(need.Hold.Bin)
+	}
 
 	// Ack to edge before the acquire so the edge's order-table row exists when
 	// the dispatched-event fires (the acquire dispatches synchronously, and the
 	// edge needs to have already recorded the order ID).
 	d.sendAck(env, order.EdgeUUID, order.ID, order.SourceNode)
 
-	// A buried parent does not go to the scanner: it has nothing the scanner
-	// could act on until the blocking bin has been moved. The reshuffle tail
-	// takes it from here and either dispatches the unbury compound or parks the
-	// parent for a later replay.
-	if buried != nil {
-		d.dbg("complex: order %s buried at intake — bin %d in lane %d (slot %s)",
-			p.OrderUUID, buried.Bin.ID, buried.LaneID, buried.Slot.Name)
-		d.planBuriedReshuffleAtIntake(order, payloadCode, stationID, buried)
-		return
-	}
+	d.acquireBorn(order.ID, nil)
+}
 
-	// An intake that already knows it waits parks with its cause; otherwise the
-	// one acquire, under the lock this door holds: dispatched before this
-	// returns, or parked with the blocking signal on the row.
-	if queueCode != "" {
-		d.parkBorn(order)
-		return
+// pickupHold is the quality hold p asks for (protocol.ComplexOrderRequest's
+// QualityHoldBy), on the bin a pickup names, at the node it names, where the
+// station saw the bin: one a person has moved, loaded or cleared since refuses
+// the order at its issue, as a plain line's hold does (store.MarkHoldTx). A bin moved while the
+// born order waits stays on hold, and the order does not follow it: it waits, or
+// is skipped once the line is bare. A request no pickup of which names a bin gets
+// a hold on none, which the issue refuses.
+// PIN: TestQualityHold_ACurtainedLinesHoldRidesItsOrder
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+func pickupHold(p *protocol.ComplexOrderRequest) *store.HoldMark {
+	hold := &store.HoldMark{By: p.QualityHoldBy, Epoch: p.Epoch}
+	if i := slices.IndexFunc(p.Steps, func(s protocol.ComplexOrderStep) bool {
+		return s.Action == protocol.ActionPickup && s.BinID != 0
+	}); i >= 0 {
+		hold.Bin, hold.At = p.Steps[i].BinID, p.Steps[i].Node
 	}
-	d.acquireBorn(order, nil)
+	return hold
 }
 
 // complexNeed is the row complex intake writes, stated as a need: the request's
@@ -178,7 +165,7 @@ func (d *Dispatcher) handleComplexOrderRequest(env *protocol.Envelope, p *protoc
 // part (ComplexSpec). It is issued pending like every order; its one acquire
 // goes looking, resting in `queued` with its cause. The dropoff-capacity gate
 // counts holders, not statuses (orders.InFlightForDropoffSQL). Both legs of a
-// swap carry the same origin: one fire of applyConsumePlan is one demand
+// swap carry the same origin: one request at the station is one demand
 // served by two rows, so counting the legs as two would read every swap-mode
 // episode twice.
 func complexNeed(stationID string, p *protocol.ComplexOrderRequest, steps []resolvedStep, stepsJSON string) Need {
@@ -215,9 +202,10 @@ func complexNeed(stationID string, p *protocol.ComplexOrderRequest, steps []reso
 // still acquiring, fails on the spot with this refusal as its reason; a later
 // partner finds the record (coordinatedPairLegs). A row under this UUID means
 // it was not refused: a duplicate-uuid create from another station lands here,
-// and neither the record nor the partner is touched.
-func (d *Dispatcher) refuseComplexIntake(env *protocol.Envelope, p *protocol.ComplexOrderRequest, code, detail string) {
-	d.sendError(env, p.OrderUUID, code, detail)
+// and neither the record nor the partner is touched. touched names the nodes the
+// refusal is about (rowsAt).
+func (d *Dispatcher) refuseComplexIntake(env *protocol.Envelope, p *protocol.ComplexOrderRequest, code, detail string, touched ...string) {
+	d.replies.SendRefusal(env, protocol.OrderError{OrderUUID: p.OrderUUID, ErrorCode: code, Detail: detail, Rows: d.rowsAt(touched)})
 	if p.SiblingOrderUUID == "" {
 		return
 	}

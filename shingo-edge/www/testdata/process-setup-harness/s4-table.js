@@ -473,11 +473,6 @@ const BUGS = [
             out.push(['drawn open, the row reads ' + JSON.stringify(cellText('POS_A5')) + ', the open chip alone',
                 cellText('POS_A5') === word && /class="pd-sel"/.test(cellHTML('POS_A5')), cellHTML('POS_A5')]);
             page.S.openAs = '';
-            apply({ type: 'setSource', node: 'POS_A5', source: '' });
-            await page.settle();
-            const named = '1‑Robot Swap requires an inbound source with No staging: one robot takes the old bin out, then fetches the new one from it';
-            out.push(['with no inbound source, No staging is refused by name: ' + JSON.stringify(bar().slice(0, 90)),
-                bar().indexOf(named) > 0 && noteLine('POS_A5', 'staging') === named && save() === 'off', bar()]);
             return out;
         },
     },

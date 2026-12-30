@@ -110,6 +110,7 @@ func seedContainmentPinClaims(t *testing.T, db *store.DB) {
 			SwapMode: "two_robot_press_index", PayloadCode: "FP-PART", UOPCapacity: 10,
 			PairedCoreNode: c.node + "-B", OutboundDestination: c.out,
 			ContainmentDestination: c.dest,
+			InboundSource:          "SRC-GROUP",
 		})
 		testutil.MustNoErr(t, err, "upsert claim "+c.node)
 	}
@@ -138,10 +139,10 @@ func containmentPinHeld(t *testing.T) *engine.ContainmentState {
 		Containment: []engine.ContainmentRow{{PayloadCode: "FP-PART", Active: true, Reason: "burr",
 			ActivatedBy: "qa", ActivatedAt: at("2026-10-01T08:00:00Z")}},
 		HeldBins: []engine.HeldBinRow{{BinID: 9, Label: "FP-BIN-9", PayloadCode: "FP-PART",
-			HoldBy: "edge.test", HoldAt: at("2026-10-01T08:05:00Z")}},
+			HoldBy: "edge.test", HoldAt: at("2026-10-01T08:05:00Z"), Epoch: 4}},
 		Destinations: []protocol.ContainmentDestination{
 			{Node: "FP-GRP", Children: []string{"FP-GRP.A", "FP-GRP.B"}, Bins: []protocol.ContainmentBin{
-				{Node: "FP-GRP.A", BinID: 11, Label: "FP-BIN-11", PayloadCode: "FP-PART", UOP: 7}}},
+				{Node: "FP-GRP.A", BinID: 11, Label: "FP-BIN-11", PayloadCode: "FP-PART", UOP: 7, Epoch: 5, HoldAt: at("2026-10-01T08:05:00.123456Z")}}},
 			{Node: "FP-PLAIN", Children: []string{}, Bins: []protocol.ContainmentBin{
 				{Node: "FP-PLAIN", BinID: 12, Label: "FP-BIN-12", PayloadCode: "FP-PART", UOP: 3}}},
 		},
@@ -265,7 +266,8 @@ func TestContainmentState_FeedsPin(t *testing.T) {
 
 // TestContainmentPage_FeedsPin pins the server-rendered page over the same
 // picture: the active flag with its Recall verb, the group destination with
-// its children, the bin with its Verify Good verb, and the held bin.
+// its children, the bin with its Verify Good verb, and the held bin with its
+// Unhold, each naming what it is pressed on.
 func TestContainmentPage_FeedsPin(t *testing.T) {
 	t.Parallel()
 	h, core := newContainmentPinHandlers(t)
@@ -285,7 +287,8 @@ func TestContainmentPage_FeedsPin(t *testing.T) {
 		{"group section name", `<strong class="mono">FP-GRP</strong>`, true},
 		{"group child A", `<span class="mono">A</span>`, true},
 		{"release target", `<span class="mono">FP-OUT-1</span>`, true},
-		{"bin with Verify Good", `data-node="A" data-bin-id="11"`, true},
+		{"bin with Verify Good, its load and its hold", `data-node="A" data-bin-id="11" data-bin-epoch="5" data-hold-at="2026-10-01T08:05:00.123456Z"`, true},
+		{"held bin with Unhold, its load and its hold", `data-bin-id="9" data-bin-epoch="4" data-hold-at="2026-10-01T08:05:00Z"`, true},
 		{"held bin", `FP-BIN-9`, true},
 		{"held bin in transit", `in transit`, true},
 		{"no 'as of' line (fresh)", `as of `, false},

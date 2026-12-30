@@ -709,7 +709,7 @@ func (w *seqWorld) pick(ok func(*seqSeat) bool) *seqSeat {
 }
 
 func (w *seqWorld) emit(process, style, delta int64) {
-	w.eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{ProcessID: process, StyleID: style, Delta: delta}})
+	countStrokes(w.eng, CounterDeltaEvent{ProcessID: process, StyleID: style, Delta: delta})
 }
 
 func (w *seqWorld) ratioOf(part string) int {
@@ -1125,7 +1125,7 @@ func (w *seqWorld) evFloorCount(before seqSnap) (string, *seqStep) {
 		return "", nil
 	}
 	had, q := before.cells["seat "+s.name], w.typedCount(s)
-	if err := w.eng.RecordBinCount(s.id, q, "seq-op"); err != nil {
+	if err := w.eng.RecordBinCount(s.id, drawn(w.eng, s.id), q, "seq-op"); err != nil {
 		w.fail(fmt.Sprintf("count %d at %s refused: %v", q, s.name, err))
 	}
 	w.in[s.part] += q - had
@@ -1243,7 +1243,7 @@ func (w *seqWorld) evRestart(seqSnap) (string, *seqStep) {
 // no carrier coming, with its hold_dropped row: a hold may only become a
 // recorded drop.
 func (w *seqWorld) evStrandedSweep(seqSnap) (string, *seqStep) {
-	(&strandedMonitor{eng: w.eng}).sweepAtBoot()
+	(&strandedMonitor{eng: w.eng}).sweep()
 	kind, desc := "stranded sweep", "the stranded monitor scans"
 	if w.bootSweepDue {
 		w.bootSweepDue = false

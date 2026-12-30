@@ -6,12 +6,12 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// A reporting point that has never been read seeds from its first read: the
-// PLC's counter is a running total the point has never seen, so the first
-// read is where it starts counting. Read off the real poll pass.
+// A counter that has never been read seeds from its first read: the PLC's tag
+// is a running total the Edge has never seen, so the first read is where it
+// starts counting. Read off the real poll pass.
 
-// TestCounterSeed_FirstReadChargesNothing: the first read of a new reporting
-// point emits no delta and stores the count and the poll time.
+// TestCounterSeed_FirstReadChargesNothing: the first read of a new production
+// counter emits no delta and stores the count and the poll time.
 //
 // Scar: at first wiring a Springfield press point charged its counter's whole
 // running total (8938) onto its two bound bins.
@@ -25,11 +25,11 @@ func TestCounterSeed_FirstReadChargesNothing(t *testing.T) {
 	if got := em.emitted(); len(got) != 0 {
 		t.Errorf("emitted deltas = %+v, want none: a first read is where counting starts", got)
 	}
-	rp := r.rp()
-	if rp.LastCount != 8938 {
-		t.Errorf("last_count = %d, want 8938, the seed", rp.LastCount)
+	made := r.made()
+	if made.LastCount != 8938 {
+		t.Errorf("last_count = %d, want 8938, the seed", made.LastCount)
 	}
-	if rp.LastPollAt == nil {
+	if made.LastPollAt == nil {
 		t.Error("last_poll_at is NULL after the first read, want the poll time: the next read would seed again")
 	}
 }
@@ -47,7 +47,7 @@ func TestCounterSeed_SecondReadEmitsTheDifference(t *testing.T) {
 	if got := em.emitted(); len(got) != 1 || got[0] != (emittedDelta{3, ""}) {
 		t.Errorf("emitted deltas = %+v, want one {3 \"\"}", got)
 	}
-	if reads := em.counted(); len(reads) != 1 || reads[0].NewCount != 8941 {
+	if reads := em.counted(); len(reads) != 1 || reads[0].Tags[0].Value != 8941 {
 		t.Errorf("counted reads = %+v, want one at 8941", reads)
 	}
 }
@@ -60,7 +60,7 @@ func TestCounterSeed_FirstReadOfZeroIsARead(t *testing.T) {
 	r := newUnreadTickRig(t, em, 0)
 
 	r.pass(0)
-	if rp := r.rp(); rp.LastPollAt == nil {
+	if made := r.made(); made.LastPollAt == nil {
 		t.Fatal("last_poll_at is NULL after a first read of 0, want the poll time")
 	}
 	r.pass(5)
@@ -77,23 +77,23 @@ func TestCounterSeed_FailedFirstReadLeavesItUnread(t *testing.T) {
 	em := &deltaRecorder{}
 	r := newUnreadTickRig(t, em, 0)
 
-	r.mgr.pollAllReportingPoints() // no value in the cache: the read fails
-	if rp := r.rp(); rp.LastPollAt != nil {
-		t.Fatalf("last_poll_at = %v after a failed read, want NULL", rp.LastPollAt)
+	r.mgr.pollCounters() // no value in the cache: the read fails
+	if made := r.made(); made.LastPollAt != nil {
+		t.Fatalf("last_poll_at = %v after a failed read, want NULL", made.LastPollAt)
 	}
 	r.pass(120)
 
 	if got := em.emitted(); len(got) != 0 {
 		t.Errorf("emitted deltas = %+v, want none: the first good read seeds", got)
 	}
-	if rp := r.rp(); rp.LastCount != 120 || rp.LastPollAt == nil {
-		t.Errorf("last_count/last_poll_at = %d/%v, want 120 and a poll time", rp.LastCount, rp.LastPollAt)
+	if made := r.made(); made.LastCount != 120 || made.LastPollAt == nil {
+		t.Errorf("last_count/last_poll_at = %d/%v, want 120 and a poll time", made.LastCount, made.LastPollAt)
 	}
 }
 
-// TestPoll_RepointMidPassKeepsTheSeed: a pass lists its points, then reads and
-// writes each. A re-point to another tag landing between the list and the
-// write made the point unread (its next read seeds); the pass's write of the
+// TestPoll_RepointMidPassKeepsTheSeed: a pass lists its counters, then reads
+// and writes each. A re-point to another tag landing between the list and the
+// write made the counter unread (its next read seeds); the pass's write of the
 // OLD tag's count must not mark it read again, or the next pass charges the
 // new tag's whole running total.
 func TestPoll_RepointMidPassKeepsTheSeed(t *testing.T) {
@@ -101,21 +101,21 @@ func TestPoll_RepointMidPassKeepsTheSeed(t *testing.T) {
 	em := &deltaRecorder{}
 	r := newTickRigEmitting(t, em)
 	r.pass(10)
-	listed := r.rp()
-	testutil.MustNoErr(t, r.db.UpdateReportingPoint(r.rpID, rigPLC, "Other_Count", r.sty, true), "re-point")
+	listed := r.made()
+	testutil.MustNoErr(t, r.db.SetProcessCounter(r.proc, rigPLC, "Other_Count", true, "", false), "re-point")
 	r.setCount(15)
-	r.mgr.pollReportingPoint(listed)
+	r.mgr.pollCounter(listed)
 
-	got, err := r.db.GetReportingPoint(r.rpID)
-	testutil.MustNoErr(t, err, "read point")
+	got, err := r.db.ProductionCounter(r.proc)
+	testutil.MustNoErr(t, err, "read the counter")
 	if got.LastPollAt != nil || got.TagName != "Other_Count" {
-		t.Errorf("point after the pass = tag %q read at %v (count %d), want Other_Count unread: its first read must seed",
+		t.Errorf("counter after the pass = tag %q read at %v (count %d), want Other_Count unread: its first read must seed",
 			got.TagName, got.LastPollAt, got.LastCount)
 	}
 }
 
 // TestPoll_FailedWriteDoesNotEmit: a counted read whose write fails leaves the
-// point's count where it was, so the next pass counts the same strokes again.
+// counter's count where it was, so the next pass counts the same strokes again.
 // Emitting them now as well would charge them twice.
 func TestPoll_FailedWriteDoesNotEmit(t *testing.T) {
 	t.Parallel()
@@ -123,7 +123,7 @@ func TestPoll_FailedWriteDoesNotEmit(t *testing.T) {
 	r := newTickRigEmitting(t, em)
 	r.pass(10)
 	before := len(em.emitted())
-	if _, err := r.db.Exec(`CREATE TRIGGER rp_write_refused BEFORE UPDATE OF last_count ON reporting_points
+	if _, err := r.db.Exec(`CREATE TRIGGER read_write_refused BEFORE UPDATE OF last_count ON line_counters
 		BEGIN SELECT RAISE(ABORT, 'write refused'); END`); err != nil {
 		t.Fatalf("trigger: %v", err)
 	}
@@ -134,8 +134,8 @@ func TestPoll_FailedWriteDoesNotEmit(t *testing.T) {
 }
 
 // TestCatchUp_TheFirstReadOfARunAfterASeedIsNone: a run's first counted read
-// of a point counted before it is a catch-up ("start": its strokes were made
-// while no Edge counted); a point this run seeded is none, and nor is the
+// of a counter counted before it is a catch-up ("start": its strokes were made
+// while no Edge counted); a counter this run seeded is none, and nor is the
 // read after a catch-up.
 func TestCatchUp_TheFirstReadOfARunAfterASeedIsNone(t *testing.T) {
 	t.Parallel()
@@ -172,7 +172,7 @@ func TestCatchUp_AStopEndsAtTheFirstReadAfterIt(t *testing.T) {
 		r.mgr.plcs[rigPLC].mu.Lock()
 		delete(r.mgr.plcs[rigPLC].Values, rigTag)
 		r.mgr.plcs[rigPLC].mu.Unlock()
-		r.mgr.pollAllReportingPoints() // no value in the cache: the read fails
+		r.mgr.pollCounters() // no value in the cache: the read fails
 		r.pass(10)
 		r.pass(11)
 		if got := em.catchUps; len(got) != 3 || got[0] != "" || got[1] != "read_failed" || got[2] != "" {

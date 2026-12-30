@@ -2,8 +2,9 @@ package dispatch
 
 import (
 	"encoding/json"
-	"fmt"
+	"slices"
 
+	"shingo/protocol"
 	"shingocore/domain"
 	"shingocore/store/orders"
 )
@@ -23,17 +24,12 @@ func (d *Dispatcher) recordCartsForPlan(order *orders.Order, plan []resolvedStep
 	if bin == nil {
 		return nil
 	}
-	j, err := json.Marshal(plan)
-	if err != nil {
-		return fmt.Errorf("order %d: marshal its plan for its carts: %w", order.ID, err)
-	}
-	planned := *order
-	planned.StepsJSON = string(j)
-	pick := domain.FirstPickup(domain.OrderPlan(&planned))
+	planned := onPlan(order, plan)
+	pick := domain.FirstPickup(domain.OrderPlan(planned))
 	if pick < 0 {
 		pick = domain.InHand
 	}
-	rows := orders.CartRows(&planned, map[int]int64{pick: *bin})
+	rows := orders.CartRows(planned, map[int]int64{pick: *bin})
 	if sameCarts(order.Carts, rows) {
 		return nil
 	}
@@ -42,6 +38,40 @@ func (d *Dispatcher) recordCartsForPlan(order *orders.Order, plan []resolvedStep
 	}
 	order.Carts = cartsOf(rows)
 	return nil
+}
+
+// DropStoredPlan takes a plain order's stored plan off its row: one spliced for
+// an earlier try whose robot was not sent, and whose bin has since left the spot
+// the plan lifts at. The order is back on the plan its endpoints imply, its cart,
+// if it still holds one, lifted at step 0.
+// PIN: TestWaitingPick_AHeldBinIsFollowed
+// PIN: TestWaitingPick_ALostBinIsPickedAgainFromTheGroup
+func (d *Dispatcher) DropStoredPlan(order *orders.Order) error {
+	bin, err := order.OnlyBin()
+	if err != nil {
+		return err
+	}
+	var w planWrite
+	if bin != nil {
+		implied := *order
+		implied.StepsJSON = ""
+		implied.HoldFromBirth(*bin)
+		w.bins = orders.BinRows{Replace: true, Rows: orders.RowsOf(implied.Carts)}
+	}
+	if err := storePlanText(d.db, order, "", w); err != nil {
+		return planNotWritten(order.ID, err)
+	}
+	return nil
+}
+
+// liftsElsewhere reports a top-level order's stored plan that does not lift at
+// node, where its bin stands. The plan of a clear's own move is not one: it is
+// born with it, and it carries the clear's stamp.
+// PIN: TestClearHome_SpotArm, TestWaitingPick_AHeldBinIsFollowed (engine)
+func liftsElsewhere(order *orders.Order, node string) bool {
+	steps, ok := decodeSteps(order.StepsJSON)
+	lift := slices.IndexFunc(steps, func(s resolvedStep) bool { return s.Action == protocol.ActionPickup })
+	return ok && order.ParentOrderID == nil && lift >= 0 && steps[lift].Node != node
 }
 
 // sameCarts reports whether an order's carts are already rows.
@@ -95,6 +125,16 @@ func materialCart(order *orders.Order) *int64 {
 	}
 	b := finals[0].BinID
 	return &b
+}
+
+// onPlan is a copy of the order that carries steps as its plan, for a reader of the
+// order's plan asked of one not written yet.
+func onPlan(order *orders.Order, steps []resolvedStep) *orders.Order {
+	planned := *order
+	if j, err := json.Marshal(steps); err == nil {
+		planned.StepsJSON = string(j)
+	}
+	return &planned
 }
 
 // cartLiftedAt is the cart the order lifts at node (its row whose pick step is

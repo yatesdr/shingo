@@ -10,15 +10,14 @@ import (
 	"shingoedge/store/processes"
 )
 
-// auto_reorder_switch.go — a person's switch for a line's auto-reorder: off is
-// a person's off at every position of the line (domain.ReorderHoldPersonOff),
-// which this switch clears; on clears it and is a go. Flipped from Processes,
-// and from the station board where an engineer has allowed it there; every
-// flip is recorded (auto_reorder_flips). Auto-reorder needs the counter the
-// idle rule reads: turning it on is refused on a line with no counter
-// configured, and on one whose counter has not read since this Edge started
-// or has failed since (readSinceBoot). Turning it off needs no counter.
-// PIN: TestFlipAutoReorder_OffAndOnAtEveryPosition, TestFlipAutoReorder_TheRefusals
+// auto_reorder_switch.go — a person's switch for a line's auto-reorder: the
+// line's setting (Process.AutoReorderOff), read by both keepers; off stops both
+// at every position. A flip writes nothing at the positions, so a person's
+// hold there outlives it. Flipped from Processes, and from the station where an
+// engineer allows it; every flip is recorded (auto_reorder_flips). Turning it
+// on is refused on a line with no counter configured (the idle rule reads it),
+// or one whose counter has not read since boot (readSinceBoot). Off needs none.
+// PIN: TestFlipAutoReorder_TheSwitchWritesNothingIntoTheRows, TestFlipAutoReorder_TheRefusals
 
 // ErrAutoReorderNoCounter refuses turning auto-reorder on, at the switch or
 // on a claim in Processes, for a line with no counter configured.
@@ -28,8 +27,8 @@ var ErrAutoReorderNoCounter = errors.New("auto-reorder needs this line's product
 // show the switch.
 var ErrAutoReorderSwitchHidden = errors.New("this line's auto-reorder switch is not shown on the station; it is flipped in Processes")
 
-// FlipAutoReorder flips a line's auto-reorder: on or off at every position,
-// by who, from source (domain.FlipFromProcesses or FlipFromStation).
+// FlipAutoReorder flips a line's auto-reorder on or off, by who, from source
+// (domain.FlipFromProcesses or FlipFromStation).
 func (e *Engine) FlipAutoReorder(processID int64, on bool, by, source string) error {
 	p, err := e.db.GetProcess(processID)
 	if err != nil || p == nil {
@@ -46,15 +45,14 @@ func (e *Engine) FlipAutoReorder(processID int64, on bool, by, source string) er
 			return fmt.Errorf("production counter %s cannot be read now; auto-reorder stays off until it reads", p.CounterTagName)
 		}
 	}
-	n, err := processes.FlipAutoReorder(e.db.DB, processID, on, by, source, clock.Now())
-	if err != nil {
+	if err := processes.FlipAutoReorder(e.db.DB, processID, on, by, source, clock.Now()); err != nil {
 		return err
 	}
 	word := "off"
 	if on {
 		word = "on"
 	}
-	e.logFn("auto-reorder: process %s switched %s by %s from %s (%d position(s))", p.Name, word, by, source, n)
+	e.logFn("auto-reorder: process %s switched %s by %s from %s", p.Name, word, by, source)
 	e.nudgeBoards()
 	return nil
 }

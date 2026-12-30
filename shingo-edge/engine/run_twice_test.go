@@ -201,20 +201,21 @@ func worldOver(t *testing.T, eng *Engine) *twiceWorld {
 	return w
 }
 
-// wire records what the engine sends direct (Engine.SetSendFunc), hands an
-// order.error's rows to the bins copy as the composition root does, and gives
-// the engine the order reconcile engine.New builds (testEngine leaves it out).
+// wire records what the engine sends direct (wireSends) and hands an
+// order.error's rows to the bins copy as the composition root does.
 func (w *twiceWorld) wire() {
-	if w.eng.coreSync == nil {
-		w.eng.coreSync = newCoreSyncService(w.eng)
-	}
+	w.wireSends()
+	w.handler.ApplyRows = w.eng.ApplyNodeBinsRows
+}
+
+// wireSends records what the engine sends direct (Engine.SetSendFunc).
+func (w *twiceWorld) wireSends() {
 	w.eng.SetSendFunc(func(env *protocol.Envelope) error {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		w.sent = append(w.sent, twiceSentLine(env))
 		return nil
 	})
-	w.handler.ApplyRows = w.eng.ApplyNodeBinsRows
 }
 
 func (w *twiceWorld) sends() []string {
@@ -274,9 +275,8 @@ type twiceRow struct {
 // waiting for material, 10 for a delivered order), moves by the copy's lag,
 // once.
 var twiceTouched = map[string][]string{
-	"":               {"updated_at"},
-	"feed_copy":      {"received_at", "confirmed_at"},
-	"sourcing_state": {"synced_at"},
+	"":          {"updated_at"},
+	"feed_copy": {"received_at", "confirmed_at"},
 }
 
 // twiceTouchedColumn reports whether table's column is a clock a copy may stamp again.
@@ -299,8 +299,8 @@ type twiceState struct {
 func readTwiceState(t *testing.T, w *twiceWorld, restamps []string) twiceState {
 	t.Helper()
 	st := twiceState{tables: dumpEdgeTables(t, w.db, restamps), sent: len(w.sends())}
-	if c := w.eng.nodeBins.Load(); c != nil {
-		b, err := json.Marshal(c.snap)
+	if c := w.eng.copies.Bins(); c != nil {
+		b, err := json.Marshal(c.Snap)
 		testutil.MustNoErr(t, err, "marshal the bins copy")
 		st.bins = string(b)
 	}
@@ -779,6 +779,7 @@ func orderChannelRows() []twiceRow {
 				}
 			}},
 		{key: protocol.TypeOrderCancelled, name: "a versioned leg cancelled at its staging wait",
+			inert: "a versioned order's notice does nothing: Core's tell ended the row, and the carrier on staging is Core's to take home",
 			prep: func(t *testing.T) (*twiceWorld, func(*twiceWorld)) {
 				db := testEngineDB(t)
 				_, nodeID, _, _, _, _ := seedChangeoverScenario(t, db)
@@ -1189,6 +1190,7 @@ func feedSubjectRows() []twiceRow {
 					w.eng.OfferEphemeralTopic("")
 					w.eng.SweepPushUnloaders()
 					w.eng.SweepPushLoaders()
+					awaitAsks(t, w.eng)
 				}
 			}},
 		// Its other effects are memory: the ack clock, Core's digests and ask

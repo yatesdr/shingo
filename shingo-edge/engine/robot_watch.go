@@ -104,7 +104,10 @@ func (e *Engine) robotWatchLoop(every time.Duration) {
 	for {
 		select {
 		case <-e.stopChan:
+			start := time.Now()
+			e.logFn("shutdown: robot link close (the ephemeral reader): begin")
 			e.closeRobotLink()
+			e.logFn("shutdown: robot link close (the ephemeral reader): done in %s", time.Since(start).Round(time.Millisecond))
 			return
 		case <-rw.poke:
 		case <-resend:

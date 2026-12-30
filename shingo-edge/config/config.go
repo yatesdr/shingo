@@ -7,6 +7,7 @@ package config
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"reflect"
 	"slices"
@@ -28,6 +29,9 @@ type Config struct {
 	// back. It ranks before mu (lockorder.ConfigSave), so the lock guard fails
 	// a take of it while mu is held.
 	saveMu lockcheck.Mutex[lockorder.ConfigSave] `yaml:"-"`
+
+	// secretMinted: Web.SessionSecret was drawn here, not read (SecretMinted).
+	secretMinted bool
 
 	// StationUID is this edge's identity: opaque, fixed once set, and the
 	// value that travels as protocol.Address.Station. Empty on a first start:
@@ -199,6 +203,51 @@ type KafkaConfig struct {
 	// group_id key a file still carries is read by nothing.
 	// PIN: TestKafkaGroupID_IsDerivedAndNeverSaved
 	GroupID string `yaml:"-"`
+
+	// SessionTimeout is how long the broker keeps this edge in its group
+	// after its heartbeats stop: what a restart after a crash waits out
+	// before Core's replies are read (about 30 s at kafka-go's default).
+	// 0 is DefaultSessionTimeout, as kafka-go reads 0 as its own; Load refuses
+	// any other value outside MinSessionTimeout to MaxSessionTimeout. No page
+	// sets it, so a save writes back the value loaded.
+	// PIN: TestLoad_TheSessionTimeoutIsInTheBrokersBand
+	SessionTimeout time.Duration `yaml:"session_timeout"`
+}
+
+// DefaultSessionTimeout is KafkaConfig.SessionTimeout when the yaml names
+// none. MinSessionTimeout and MaxSessionTimeout are the band a Kafka broker
+// at its defaults accepts (group.min.session.timeout.ms 6000 and
+// group.max.session.timeout.ms 1800000, read off the dev stack's 3.8.0
+// broker): outside it the broker refuses the join, and kafka-go panics in
+// NewReader on a negative value or one past MaxInt32 milliseconds.
+const (
+	DefaultSessionTimeout = 10 * time.Second
+	MinSessionTimeout     = 6 * time.Second
+	MaxSessionTimeout     = 30 * time.Minute
+)
+
+// checkSessionTimeout says, in words a person editing the yaml can act on,
+// why d cannot be the session timeout; nil when it can. 0 can: it is the
+// default, so a config saved from one built in code (zero) still loads.
+func checkSessionTimeout(d time.Duration) error {
+	if d != 0 && (d < MinSessionTimeout || d > MaxSessionTimeout) {
+		return fmt.Errorf("messaging.kafka.session_timeout %s is outside %s to %s, what a Kafka broker accepts "+
+			"at its defaults (group.min.session.timeout.ms, group.max.session.timeout.ms); leave it out for %s",
+			d, MinSessionTimeout, MaxSessionTimeout, DefaultSessionTimeout)
+	}
+	return nil
+}
+
+// SessionTimeoutOr is the session timeout the group reader is built with:
+// SessionTimeout when it is in the band, else DefaultSessionTimeout. Load
+// refuses a value outside it but 0, so only 0 or a config built in code (a
+// test's) reaches the default; it keeps such a value from panicking kafka-go
+// on the read loop's rebuild, which runs outside any recover.
+func (k KafkaConfig) SessionTimeoutOr() time.Duration {
+	if k.SessionTimeout == 0 || checkSessionTimeout(k.SessionTimeout) != nil {
+		return DefaultSessionTimeout
+	}
+	return k.SessionTimeout
 }
 
 // CounterConfig defines counter anomaly thresholds.
@@ -284,7 +333,7 @@ func (s SimConfig) Scaled(d time.Duration) time.Duration {
 }
 
 // SimProcessConfig describes one fake PLC counter the fake WarLink advances.
-// PLCName/TagName must exactly match a reporting_points row.
+// PLCName/TagName must exactly match a process's production counter.
 //
 // The line (simwarlink.Line): each tick is one load, which clicks StationTag
 // (a counter on the same PLC, published beside TagName for the Edge's station
@@ -443,6 +492,7 @@ func (l LoggingConfig) ResolveStderrSubsystems() []string {
 // before any yaml is read.
 func Defaults() *Config {
 	return &Config{
+		secretMinted: true,
 		// No identity default: StationUID starts empty and main.ensureIdentity
 		// mints one at first start.
 		// PIN: TestLoad_TheRetiredStationIDIsNoIdentity
@@ -466,7 +516,8 @@ func Defaults() *Config {
 			EphemeralTopic:      "shingo.ephemeral",
 			OutboxDrainInterval: DefaultOutboxDrainInterval,
 			Kafka: KafkaConfig{
-				Brokers: []string{},
+				Brokers:        []string{},
+				SessionTimeout: DefaultSessionTimeout,
 			},
 		},
 		Counter: CounterConfig{
@@ -510,12 +561,20 @@ func Load(path string) (*Config, error) {
 		}
 		return nil, err
 	}
+	minted := cfg.Web.SessionSecret
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, err
 	}
-	// Ensure session secret is never empty (YAML may have omitted it)
+	// A file that names no session secret keeps the one Defaults drew, and so
+	// does one that names it blank.
 	if cfg.Web.SessionSecret == "" {
-		cfg.Web.SessionSecret = generateSecret()
+		cfg.Web.SessionSecret = minted
+	}
+	cfg.secretMinted = cfg.Web.SessionSecret == minted
+	// Refused here, at boot, so no reader is ever built with it: kafka-go
+	// panics on some values, on the read loop's rebuild too.
+	if err := checkSessionTimeout(cfg.Messaging.Kafka.SessionTimeout); err != nil {
+		return nil, err
 	}
 	return cfg, nil
 }
@@ -529,6 +588,15 @@ func (c *Config) Save(path string) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0644)
+}
+
+// SecretMinted reports whether the file this config was loaded from named no
+// session secret, so Load drew one: until a Save, every login signed with it
+// ends when this run does (main.saveSessionSecret).
+func (c *Config) SecretMinted() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.secretMinted
 }
 
 // stationID returns the station identity without locking (for internal use):

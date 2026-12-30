@@ -71,7 +71,7 @@ func TestCatidHealthItemsPins(t *testing.T) {
 	}
 	{
 		eng, _, pid, a, b, cm := healthRig(t, "1001")
-		_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+		_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 		testutil.MustNoErr(t, err, "open a changeover to B")
 		setLive(cm, pid, "1002")
 		freshRead(cm, pid)

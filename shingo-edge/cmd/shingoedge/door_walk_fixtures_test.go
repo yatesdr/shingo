@@ -32,10 +32,15 @@ func routeFixtures() map[string]routeFixture {
 		"POST /logout": {want: 303, req: at("/logout", nil)},
 
 		// ── shop floor: process-node verbs ──
-		"POST /api/confirm-delivery/{orderID}": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
+		"POST /api/confirm-delivery/{orderID}": {want: 200, moves: true, sends: []string{protocol.TypeOrderReceipt}, req: on(func(w *walk) (string, any) {
 			return "/api/confirm-delivery/" + id(w.orderID(w.freshOrder("delivered"))), map[string]any{}
 		})},
 		"POST /api/process-nodes/{id}/request": {want: 400, req: on(func(w *walk) (string, any) { return pn(w) + "/request", map[string]any{} })},
+		// CANCEL of a request Core has not taken: the walk's press has none
+		// waiting, so it answers so, nothing changed.
+		"POST /api/process-nodes/{id}/request/cancel": {want: 400, req: on(func(w *walk) (string, any) {
+			return pn(w) + "/request/cancel", map[string]any{}
+		})},
 		// A post with no count is refused, nothing changed: a release declares
 		// its count (the route requires partial_count).
 		"POST /api/process-nodes/{id}/release-empty": {want: 400, req: on(func(w *walk) (string, any) {
@@ -44,67 +49,61 @@ func routeFixtures() map[string]routeFixture {
 		"POST /api/process-nodes/{id}/release-staged": {want: 400, req: on(func(w *walk) (string, any) {
 			return pn(w) + "/release-staged", map[string]any{}
 		})},
-		"POST /api/process-nodes/{id}/keep-staged/resume": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/keep-staged/resume", map[string]any{}
+		"POST /api/process-nodes/{id}/keepers/{keeper}/restart": {want: 400, req: on(func(w *walk) (string, any) {
+			return pn(w) + "/keepers/keep_staged/restart", map[string]any{}
 		})},
 		// SEND BACK decides its line again under the press's lock from its own
 		// reads, and the walk has no current bins copy: refused, nothing
 		// changed. Its CANCEL finds no SEND BACK order to abort and answers so.
 		"POST /api/process-nodes/{id}/send-back": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/send-back", map[string]any{}
+			return pn(w) + "/send-back", map[string]any{"bin_id": 1, "epoch": 1}
 		})},
 		"POST /api/process-nodes/{id}/send-back/cancel": {want: 200, req: on(func(w *walk) (string, any) {
 			return pn(w) + "/send-back/cancel", map[string]any{}
 		})},
 		"POST /api/process-nodes/{id}/finalize": {want: 400, req: on(func(w *walk) (string, any) { return pn(w) + "/finalize", map[string]any{} })},
 		"POST /api/process-nodes/{id}/load-bin": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/load-bin", map[string]any{"payload_code": "PART-W", "uop_count": 5}
+			return pn(w) + "/load-bin", map[string]any{"bin_id": 1, "epoch": 1, "payload_code": "PART-W", "uop_count": 5}
 		})},
-		"POST /api/process-nodes/{id}/clear-bin": {want: 400, req: on(func(w *walk) (string, any) { return pn(w) + "/clear-bin", map[string]any{} })},
+		"POST /api/process-nodes/{id}/clear-bin": {want: 400, req: on(func(w *walk) (string, any) {
+			return pn(w) + "/clear-bin", map[string]any{"bin_id": 1, "epoch": 1}
+		})},
 		"POST /api/process-nodes/{id}/record-count": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/record-count", map[string]any{"actual_uop": 3, "actor": "walk"}
+			return pn(w) + "/record-count", map[string]any{"bin_id": 1, "epoch": 1, "actual_uop": 3, "actor": "walk"}
 		})},
 		// The home clear is one request to Core and nothing else on the Edge; the
-		// walk has no Core, so the door answers 502 having changed nothing.
-		"POST /api/process-nodes/{id}/clear-loader-home": {want: 502, req: on(func(w *walk) (string, any) {
-			return "/api/process-nodes/" + id(w.loaderNode) + "/clear-loader-home", map[string]any{}
+		// walk has no Core, so the door answers the notice that says so (400).
+		"POST /api/process-nodes/{id}/clear-loader-home": {want: 400, req: on(func(w *walk) (string, any) {
+			return "/api/process-nodes/" + id(w.loaderNode) + "/clear-loader-home", map[string]any{"bin_id": 1, "epoch": 1}
 		})},
-		"POST /api/process-nodes/{id}/pull-from-market": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/pull-from-market", map[string]any{"bin_label": "BIN-1"}
-		})},
-		"POST /api/process-nodes/{id}/push-empty": {want: 400, req: on(func(w *walk) (string, any) {
-			return "/api/process-nodes/" + id(w.loaderNode) + "/push-empty", map[string]any{}
-		})},
-		// The bin hold's release: with no Core behind the walk, the ask
-		// bridge answers 400 (Core does not answer the bin.push ask) having
-		// changed nothing.
+		// PUSH: with no Core behind the walk, refused (400) having sent nothing.
 		"POST /api/process-nodes/{id}/push-bin": {want: 400, req: on(func(w *walk) (string, any) {
-			return "/api/process-nodes/" + id(w.loaderNode) + "/push-bin", map[string]any{"bin_id": 1}
+			return "/api/process-nodes/" + id(w.loaderNode) + "/push-bin", map[string]any{"bin_id": 1, "epoch": 1}
 		})},
-		"POST /api/process-nodes/{id}/request-empty": {want: 400, req: on(func(w *walk) (string, any) {
-			return "/api/process-nodes/" + id(w.loaderNode) + "/request-empty", map[string]any{}
+		"POST /api/process-nodes/{id}/request-empty": {want: 400, sends: []string{protocol.SubjectDemandOrigin}, req: on(func(w *walk) (string, any) {
+			return "/api/process-nodes/" + id(w.loaderNode) + "/request-empty", map[string]any{"seen": []any{}}
 		})},
-		"POST /api/process-nodes/{id}/supply-refusal": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
+		"POST /api/process-nodes/{id}/supply-refusal": {want: 200, moves: true, sends: []string{protocol.SubjectSupplyRefusal}, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/supply-refusal", map[string]any{"payload_code": "PART-W", "refused_by": "Walk"}
 		})},
 		"DELETE /api/process-nodes/{id}/supply-refusal": {want: 200, req: on(func(w *walk) (string, any) {
 			return "/api/process-nodes/" + id(w.loaderNode) + "/supply-refusal?payload_code=PART-W", map[string]any{"payload_code": "PART-W"}
 		})},
-		"POST /api/process-nodes/{id}/supply-refusal/ack": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
+		"POST /api/process-nodes/{id}/supply-refusal/ack": {want: 200, moves: true, sends: []string{protocol.SubjectSupplyRefusal}, req: on(func(w *walk) (string, any) {
 			return pn(w) + "/supply-refusal/ack", map[string]any{"loader_node": "SMN_W1", "payload_code": "PART-W", "choice": "wait"}
 		})},
 		"POST /api/process-nodes/{id}/request-full": {want: 400, req: on(func(w *walk) (string, any) {
-			return "/api/process-nodes/" + id(w.loaderNode) + "/request-full", map[string]any{}
+			return "/api/process-nodes/" + id(w.loaderNode) + "/request-full", map[string]any{"seen": []any{}}
 		})},
 		"POST /api/process-nodes/{id}/clear-orders": {want: 200, moves: true, req: on(func(w *walk) (string, any) { return pn(w) + "/clear-orders", map[string]any{} })},
 		"POST /api/process-nodes/{id}/quality-hold": {want: 400, req: on(func(w *walk) (string, any) {
-			return pn(w) + "/quality-hold", map[string]any{"actor": "walk"}
+			return pn(w) + "/quality-hold", map[string]any{"bin_id": 1, "epoch": 1, "actor": "walk"}
 		})},
 
 		// ── containment ──
-		"POST /api/containment/release": {want: 400, req: at("/api/containment/release", map[string]any{"node_name": "PLN_01", "bin_id": 1, "actor": "walk"})},
+		"POST /api/containment/release": {want: 400, req: at("/api/containment/release", map[string]any{"node_name": "PLN_01", "bin_id": 1, "epoch": 1, "actor": "walk"})},
 		"POST /api/containment/recall":  {want: 400, req: at("/api/containment/recall", map[string]any{"node_name": "PLN_01", "bin_id": 1, "actor": "walk"})},
-		"POST /api/containment/unhold":  {want: 400, req: at("/api/containment/unhold", map[string]any{"node_name": "PLN_01", "bin_id": 1, "actor": "walk"})},
+		"POST /api/containment/unhold":  {want: 400, req: at("/api/containment/unhold", map[string]any{"bin_id": 1, "epoch": 1})},
 
 		// ── changeover and the flow ──
 		"POST /api/processes/{id}/changeover/preview": {want: 200, req: on(func(w *walk) (string, any) {
@@ -155,9 +154,6 @@ func routeFixtures() map[string]routeFixture {
 		"POST /api/processes/{id}/changeover/switch-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/switch-node/" + id(w.pressNode), map[string]any{}
 		})},
-		"POST /api/processes/{id}/changeover/abandon-node/{nodeID}": {want: 400, req: on(func(w *walk) (string, any) {
-			return pr(w) + "/changeover/abandon-node/" + id(w.pressNode), map[string]any{}
-		})},
 		"POST /api/processes/{id}/changeover/release": {want: 400, req: on(func(w *walk) (string, any) {
 			return pr(w) + "/changeover/release", map[string]any{}
 		})},
@@ -165,10 +161,10 @@ func routeFixtures() map[string]routeFixture {
 		// ── order lifecycle ──
 		"POST /api/orders/{orderID}/release": {want: 200, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/release", map[string]any{} })},
 		"POST /api/orders/{orderID}/submit":  {want: 200, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/submit", map[string]any{} })},
-		"POST /api/orders/{orderID}/cancel":  {want: 200, moves: true, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/cancel", map[string]any{} })},
+		"POST /api/orders/{orderID}/cancel":  {want: 200, moves: true, sends: []string{protocol.TypeOrderCancel}, req: on(func(w *walk) (string, any) { return "/api/orders/" + id(w.order) + "/cancel", map[string]any{} })},
 		// The cancel's old route, kept one release (router.go): a live order of
 		// its own, since the walk's order is the cancel route's.
-		"POST /api/orders/{orderID}/abort": {want: 200, moves: true, req: on(func(w *walk) (string, any) {
+		"POST /api/orders/{orderID}/abort": {want: 200, moves: true, sends: []string{protocol.TypeOrderCancel}, req: on(func(w *walk) (string, any) {
 			o, err := w.db.GetOrderByUUID(w.freshOrder("acknowledged"))
 			if err != nil {
 				w.t.Fatalf("read the fresh order: %v", err)
@@ -186,10 +182,10 @@ func routeFixtures() map[string]routeFixture {
 		})},
 
 		// ── admin: order creation ──
-		"POST /api/orders/retrieve": {want: 200, req: at("/api/orders/retrieve", map[string]any{"delivery_node": "PLN_01", "payload_code": "PART-W", "quantity": 1})},
+		"POST /api/orders/retrieve": {want: 200, sends: []string{protocol.TypeOrderRequest}, req: at("/api/orders/retrieve", map[string]any{"delivery_node": "PLN_01", "payload_code": "PART-W", "quantity": 1})},
 		// A node in no group: an API move's source is where Core picks, and a
 		// member of a group is refused there (SMN_01 is one of Supermarket Area's).
-		"POST /api/orders/move":    {want: 200, req: at("/api/orders/move", map[string]any{"source_node": "SMN_011", "delivery_node": "PLN_04", "quantity": 1})},
+		"POST /api/orders/move":    {want: 200, sends: []string{protocol.TypeOrderRequest}, req: at("/api/orders/move", map[string]any{"source_node": "SMN_011", "delivery_node": "PLN_04", "quantity": 1})},
 		"POST /api/orders/complex": {want: 400, req: at("/api/orders/complex", map[string]any{"steps": []any{}})},
 		"POST /api/orders/ingest":  {want: 400, req: at("/api/orders/ingest", map[string]any{"node": "PLN_01", "payload_code": "PART-W"})},
 
@@ -435,10 +431,10 @@ func subjectFixtures() map[string]subjectFixture {
 		}},
 
 		"data:" + protocol.SubjectEdgeRegistered: {env: func(w *walk) *protocol.Envelope {
-			return w.dataEnv(protocol.SubjectEdgeRegistered, protocol.EdgeRegistered{Message: "ok"})
+			return w.answerEnv(protocol.SubjectEdgeRegister, protocol.SubjectEdgeRegistered, protocol.EdgeRegistered{Message: "ok"})
 		}},
 		"data:" + protocol.SubjectEdgeHeartbeatAck: {env: func(w *walk) *protocol.Envelope {
-			return w.dataEnv(protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{ServerTS: time.Now().UTC()})
+			return w.answerEnv(protocol.SubjectEdgeHeartbeat, protocol.SubjectEdgeHeartbeatAck, protocol.EdgeHeartbeatAck{ServerTS: time.Now().UTC()})
 		}},
 		"data:" + protocol.SubjectNodeListResponse: {moves: true, env: func(w *walk) *protocol.Envelope {
 			// The loader's replenishment changed: the loader tile reads it.

@@ -17,6 +17,8 @@ func TestSceneGeometry_NoSceneIsHeld(t *testing.T) {
 	db := testdb.Open(t)
 	pts, eds := completeScene()
 	e := &Engine{db: db}
+	e.link = newCoreLink(e)
+	e.copies = newCoreCopies(e, "")
 	e.SetSceneGeometry("rev-1", pts, eds)
 
 	e.SetSceneGeometry(protocol.SceneRevisionNone, nil, nil)
@@ -39,6 +41,8 @@ func TestSceneGeometry_NoSceneIsHeld(t *testing.T) {
 	}
 
 	second := &Engine{db: db}
+	second.link = newCoreLink(second)
+	second.copies = newCoreCopies(second, "")
 	second.loadSceneGeometry()
 	if second.SceneRevision() != protocol.SceneRevisionNone || second.SceneGeometry() != nil {
 		t.Errorf("after restart: revision %q, geometry %+v; want %q and nil", second.SceneRevision(), second.SceneGeometry(), protocol.SceneRevisionNone)
@@ -61,6 +65,8 @@ func TestSceneGeometry_CacheSurvivesAnEngineRestart(t *testing.T) {
 	pts, eds := completeScene()
 
 	first := &Engine{db: db}
+	first.link = newCoreLink(first)
+	first.copies = newCoreCopies(first, "")
 	first.loadSceneGeometry()
 	if first.SceneRevision() != "" {
 		t.Fatalf("a fresh database yielded revision %q at boot", first.SceneRevision())
@@ -80,6 +86,8 @@ func TestSceneGeometry_CacheSurvivesAnEngineRestart(t *testing.T) {
 
 	// "Restart": a new engine over the same file, before any sync.
 	second := &Engine{db: db}
+	second.link = newCoreLink(second)
+	second.copies = newCoreCopies(second, "")
 	second.loadSceneGeometry()
 	if second.SceneRevision() != "rev-1" {
 		t.Errorf("after restart the heartbeater would quote %q, want rev-1 — Core would resend the whole map on every boot", second.SceneRevision())

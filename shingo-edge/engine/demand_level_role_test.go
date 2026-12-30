@@ -158,11 +158,11 @@ func TestDemandLevel_ProduceWithNoReorderPointIsJudgedAtCapacity(t *testing.T) {
 	t.Parallel()
 	eng, _, _, claim := demandLevelFixture(t, "PRODCAP", protocol.ClaimRoleProduce, 100, 0)
 
-	if breached, _ := eng.evaluateProduceLevel(claim, 99); breached {
+	if breached, _ := eng.evaluateProduceLevel(claim, 99, false); breached {
 		t.Error("99 in a bin that holds 100 is not full — a produce cell that evacuates early " +
 			"sends away a bin with room left in it")
 	}
-	if breached, _ := eng.evaluateProduceLevel(claim, 100); !breached {
+	if breached, _ := eng.evaluateProduceLevel(claim, 100, false); !breached {
 		t.Error("100 in a bin that holds 100 IS full and must breach")
 	}
 
@@ -170,11 +170,11 @@ func TestDemandLevel_ProduceWithNoReorderPointIsJudgedAtCapacity(t *testing.T) {
 	// after the full bin leaves, and the margin is what stops a tick's wobble at
 	// the capacity line from minting an episode per tick.
 	margin := eng.cfg.HysteresisMargin(100)
-	if _, shouldClose := eng.evaluateProduceLevel(claim, 100-margin); shouldClose {
+	if _, shouldClose := eng.evaluateProduceLevel(claim, 100-margin, false); shouldClose {
 		t.Errorf("relieved at exactly capacity-margin (%d) — that point is INSIDE the hysteresis "+
 			"band, and closing there is what the band exists to prevent", 100-margin)
 	}
-	if _, shouldClose := eng.evaluateProduceLevel(claim, 100-margin-1); !shouldClose {
+	if _, shouldClose := eng.evaluateProduceLevel(claim, 100-margin-1, false); !shouldClose {
 		t.Errorf("not relieved at %d, which is clear of capacity %d minus margin %d — the episode "+
 			"never closes and the cell holds one open demand forever", 100-margin-1, 100, margin)
 	}
@@ -195,10 +195,10 @@ func TestDemandLevel_ProduceReorderPointAtOrAboveCapacityDecidesAtCapacity(t *te
 	t.Run("above capacity", func(t *testing.T) {
 		t.Parallel()
 		eng, _, _, claim := demandLevelFixture(t, "PRODOVER", protocol.ClaimRoleProduce, 100, 120)
-		if breached, _ := eng.evaluateProduceLevel(claim, 99); breached {
+		if breached, _ := eng.evaluateProduceLevel(claim, 99, false); breached {
 			t.Error("breached at 99 against capacity 100")
 		}
-		if breached, _ := eng.evaluateProduceLevel(claim, 100); !breached {
+		if breached, _ := eng.evaluateProduceLevel(claim, 100, false); !breached {
 			t.Error("a reorder point of 120 on a bin that holds 100 is unreachable; the cell must " +
 				"still breach when the bin is full, or it never asks for its empty at all")
 		}
@@ -207,10 +207,10 @@ func TestDemandLevel_ProduceReorderPointAtOrAboveCapacityDecidesAtCapacity(t *te
 	t.Run("exactly capacity", func(t *testing.T) {
 		t.Parallel()
 		eng, _, _, claim := demandLevelFixture(t, "PRODEQ", protocol.ClaimRoleProduce, 100, 100)
-		if breached, _ := eng.evaluateProduceLevel(claim, 99); breached {
+		if breached, _ := eng.evaluateProduceLevel(claim, 99, false); breached {
 			t.Error("breached at 99 against capacity 100")
 		}
-		if breached, _ := eng.evaluateProduceLevel(claim, 100); !breached {
+		if breached, _ := eng.evaluateProduceLevel(claim, 100, false); !breached {
 			t.Error("a reorder point equal to capacity asks nothing earlier than capacity does, " +
 				"so it is capacity")
 		}

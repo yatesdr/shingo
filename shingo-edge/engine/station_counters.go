@@ -1,14 +1,14 @@
 // station_counters.go — the station counters' verbs: create, re-point, delete,
 // and binding a position to one ("counted at"). The poll reads them
-// (plc/line_counters.go) and the walk charges what they count
-// (handleLineCounterDelta). A station counter is a tag on the cell's own PLC
-// that clicks once per assembly where the part leaves the cart, under every
-// style that uses the position, so it binds only a consume position some live
-// style claims, not a loader, a produce position or an A/B pair
-// (countableRule), on a tag no other counter reads (stationTagFree). A second
-// tag on the same PLC counts with the first: one fixture per hand, one running
-// at a time, so the sum is one load per assembly on whichever hand runs.
+// (plc/line_counters.go) and the walk charges what they count. A station
+// counter is a tag, on a PLC of its own or the production counter's, that
+// clicks once per assembly where the part leaves the cart, under every style
+// that uses the position, so what it may be bound to is countableRule's. A
+// second tag counts with the first: one fixture per hand, one hand running at
+// a time, so the sum is one load per assembly on whichever hand runs. The
+// strokes' style is the production counter's part's, whichever PLC it is on.
 // PIN: TestBind_Refusals, TestStationCounterSave_RefusesATagAnotherCounterReads, TestLinePoll_TwoTagsCountTheirSum
+// PIN: TestStationCounter_OnASecondPLCChargesItsPositions
 
 package engine
 
@@ -35,15 +35,16 @@ func refused(format string, args ...any) error {
 }
 
 // CreateStationCounter adds a station counter reading tagName, and tagName2
-// when it is not blank, on the process's counter PLC; a counter with two tags
-// counts their sum. Refused for a process with no wired counter, no first
-// tag, the same tag twice, a tag a reporting point or another station counter
+// when it is not blank, on PLC plcName, the production counter's when it is
+// blank; a counter with two tags counts their sum. Refused for a process with
+// no wired counter (a station is read only while its line is counted), no first
+// tag, the same tag twice, a tag a production counter or another station counter
 // reads, and a tag that is not an integer (declared, or read whole when
 // WarLink declares no type). Each tag's publishing is enabled when WarLink is
 // not already publishing it, and recorded as the Edge's; a refusal after that
 // unpublishes it again. The row is unread and each tag seeds from its first
 // poll.
-func (e *Engine) CreateStationCounter(processID int64, label, tagName, tagName2 string) (*counters.LineCounter, error) {
+func (e *Engine) CreateStationCounter(processID int64, label, plcName, tagName, tagName2 string) (*counters.LineCounter, error) {
 	proc, err := e.db.GetProcess(processID)
 	if err != nil {
 		return nil, err
@@ -55,10 +56,12 @@ func (e *Engine) CreateStationCounter(processID int64, label, tagName, tagName2 
 	if tagName == "" {
 		return nil, refused("a station counter needs its tag")
 	}
-	if err := e.stationTagsFree(proc, tagName, tagName2, 0); err != nil {
+	if plcName = strings.TrimSpace(plcName); plcName == "" {
+		plcName = proc.CounterPLCName
+	}
+	if err := e.stationTagsFree(proc, plcName, tagName, tagName2, 0); err != nil {
 		return nil, err
 	}
-	plcName := proc.CounterPLCName
 	managed, err := e.publishStationTag(plcName, tagName)
 	if err != nil {
 		return nil, err
@@ -90,19 +93,26 @@ func (e *Engine) CreateStationCounter(processID int64, label, tagName, tagName2 
 	return e.db.GetLineCounter(id)
 }
 
-// UpdateStationCounter renames a station counter or moves it to other tags.
-// A blank tagName keeps the first tag; tagName2 nil keeps the second, and a
+// UpdateStationCounter renames a station counter or moves it to other tags of
+// its PLC. It keeps the PLC it was made on: plcName is blank or that one, and
+// another is refused, since two PLCs' totals have no difference to count. A
+// blank tagName keeps the first tag; tagName2 nil keeps the second, and a
 // blank one removes it. Each new tag is checked and published as on create, an
 // old tag the counter no longer reads is unpublished when the Edge published
 // it (a tag that moves between the two keeps its publishing), and each tag
 // that changed re-seeds from its first read; a tag that stays keeps counting.
-func (e *Engine) UpdateStationCounter(id int64, label, tagName string, tagName2 *string) error {
+// PIN: TestStationCounterSave_NamesItsPLC (www)
+func (e *Engine) UpdateStationCounter(id int64, label, plcName, tagName string, tagName2 *string) error {
 	lc, err := e.db.GetLineCounter(id)
 	if err != nil {
 		return err
 	}
 	if lc == nil {
 		return fmt.Errorf("no station counter %d", id)
+	}
+	if p := strings.TrimSpace(plcName); p != "" && p != lc.PLCName {
+		return refused("%s reads PLC %s and keeps it; to count on PLC %s, remove this station counter and add one there",
+			lc.Name(), lc.PLCName, p)
 	}
 	label, tagName = strings.TrimSpace(label), strings.TrimSpace(tagName)
 	if tagName == "" {
@@ -119,7 +129,7 @@ func (e *Engine) UpdateStationCounter(id int64, label, tagName string, tagName2 
 	if err != nil {
 		return err
 	}
-	if err := e.stationTagsFree(proc, tagName, second, id); err != nil {
+	if err := e.stationTagsFree(proc, lc.PLCName, tagName, second, id); err != nil {
 		return err
 	}
 	// The publishing each old tag carries, so a tag the counter keeps (in
@@ -155,7 +165,7 @@ func (e *Engine) UpdateStationCounter(id int64, label, tagName string, tagName2 
 			return err
 		}
 	}
-	if err := e.db.RepointLineCounter(id, label, tagName, second, managed, managed2); err != nil {
+	if err := e.db.RepointLineCounter(id, label, lc.PLCName, tagName, second, managed, managed2); err != nil {
 		undo()
 		return err
 	}
@@ -352,7 +362,7 @@ func countableRule(styles []processes.Style, byStyle map[int64]map[string]*proce
 // stationTagsFree applies stationTagFree to each of a counter's tags
 // (tagName2 "" for none), and refuses the same tag twice (Logix names are
 // case-insensitive): one fixture read twice is two clicks a part.
-func (e *Engine) stationTagsFree(proc *processes.Process, tagName, tagName2 string, exceptID int64) error {
+func (e *Engine) stationTagsFree(proc *processes.Process, plcName, tagName, tagName2 string, exceptID int64) error {
 	if tagName2 != "" && strings.EqualFold(tagName, tagName2) {
 		return refused("%s is already the counter's first tag; a second tag is the other fixture's count", tagName2)
 	}
@@ -360,35 +370,43 @@ func (e *Engine) stationTagsFree(proc *processes.Process, tagName, tagName2 stri
 		if tag == "" {
 			continue
 		}
-		if err := e.stationTagFree(proc, tag, exceptID); err != nil {
+		if err := e.stationTagFree(proc, plcName, tag, exceptID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// stationTagFree refuses, on the process's counter PLC, a member of the
-// process's own MES struct (its counter slots and their identities: a sibling
-// slot would count the cell's strokes again; Logix names are
-// case-insensitive), a tag a reporting point reads, or a station counter other
+// stationTagFree refuses, on plcName, a member of the process's own MES struct
+// (inMESStruct), a tag a production counter reads, or a station counter other
 // than exceptID.
-func (e *Engine) stationTagFree(proc *processes.Process, tagName string, exceptID int64) error {
-	plcName := proc.CounterPLCName
-	if mes := deriveProcessTagPrefix(proc.CounterTagName); mes != "" &&
-		strings.HasPrefix(strings.ToLower(tagName), strings.ToLower(mes)+".") {
+func (e *Engine) stationTagFree(proc *processes.Process, plcName, tagName string, exceptID int64) error {
+	if mes := inMESStruct(proc.CounterPLCName, proc.CounterTagName, plcName, tagName); mes != "" {
 		return refused("%s is a member of %s, %s's MES struct; a station counter reads the station's own count", tagName, mes, proc.Name)
 	}
-	if on, err := e.db.ReportingPointOnTag(plcName, tagName); err != nil {
+	lc, err := e.db.LineCounterByTag(plcName, tagName)
+	switch {
+	case err != nil:
 		return err
-	} else if on {
+	case lc == nil, lc.ID == exceptID:
+		return nil
+	case lc.Point != 0:
 		return refused("%s/%s is read by a production counter", plcName, tagName)
 	}
-	if lc, err := e.db.LineCounterByTag(plcName, tagName); err != nil {
-		return err
-	} else if lc != nil && lc.ID != exceptID {
-		return refused("%s/%s is already station counter %d", plcName, tagName, lc.ID)
+	return refused("%s/%s is already station counter %d", plcName, tagName, lc.ID)
+}
+
+// inMESStruct is the MES struct of the production counter counterPLC/counterTag
+// that plcName/tagName is a member of, "" for none: its counter slots and their
+// identities, of which a sibling slot would count the line's strokes again.
+// Logix names are case-insensitive, and a struct of that name on another PLC is
+// another struct.
+func inMESStruct(counterPLC, counterTag, plcName, tagName string) string {
+	mes := deriveProcessTagPrefix(counterTag)
+	if mes == "" || plcName != counterPLC || !strings.HasPrefix(strings.ToLower(tagName), strings.ToLower(mes)+".") {
+		return ""
 	}
-	return nil
+	return mes
 }
 
 // publishStationTag checks the tag reads an integer and leaves it published,

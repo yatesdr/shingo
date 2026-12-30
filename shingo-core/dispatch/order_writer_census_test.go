@@ -221,14 +221,17 @@ var issueWalk = map[string]issueEntry{
 	"dispatch/loader_window.go:Dispatcher.windowMove":                 {issueSite, []string{"d"}, "a window pull's move: the drain's, stage 2's and the surplus arm's"},
 	"engine/bin_move.go:Engine.CreateBinMove":                         {issueSite, []string{"e", "orchestration"}, "a bin move"},
 	"engine/carried_bin_recovery.go:Engine.issueAndDispatchRecovery":  {issueSite, []string{"e"}, "the carried-bin recovery's unit"},
+	"engine/set_down_return.go:Engine.issueSetDownReturn":             {issueSite, []string{"e"}, "the set-down bin's return"},
 	"dispatch/clear_home.go:Dispatcher.IssueClearTx":                  {issueSite, []string{"dispatcher"}, "the home clear: its parent and the partial's move"},
 	"dispatch/clear_home.go:Dispatcher.issueClearSpot":                {issueSite, []string{"d"}, "the home clear: the empty's move to the open spot"},
 	"dispatch/clear_home.go:Dispatcher.issueClearTrade":               {issueSite, []string{"d"}, "the home clear: the trade's two moves"},
+	"dispatch/send_out.go:Dispatcher.TapWindow":                       {issueSite, []string{"d", "dispatcher"}, "a cart's trip out of a loader's window, on the tap's transaction"},
 
 	// A door's body on the way: the walk goes on through it.
 	"dispatch/loader_replenish.go:Dispatcher.AdmitCoreAsk":      {issueThrough, []string{"d", "dispatcher"}, "the Core ask through admission"},
 	"engine/carried_bin_recovery.go:Engine.orderCarriedBinDown": {issueThrough, []string{"e"}, "the recovery's door body, which two openers reach"},
 	"dispatch/loader_window.go:Dispatcher.pullInto":             {issueThrough, []string{"d"}, "the window pulls' loop: a move per free window"},
+	"engine/send_out.go:Engine.tapWindow":                       {issueThrough, []string{"e"}, "the taps' shared body: what the bin owes, by the window's rules"},
 
 	// The openers: where a door is entered.
 	"dispatch/lifecycle_service.go:LifecycleService.CreateInboundOrder": {issueOpener, nil, "the wire intake (a plain order or a named move)"},
@@ -244,9 +247,14 @@ var issueWalk = map[string]issueEntry{
 	"engine/carried_bin_recovery.go:Engine.RecoverCarriedBin":           {issueOpener, nil, "the Recover button on an anomaly"},
 	"engine/cancel_return.go:Engine.tryReturnCarriedBin": {issueOpener, nil, "THE CANCEL'S RETURN: an order cancelled while its robot " +
 		"carries a bin opens the recovery's door with nobody pressing it"},
+	"engine/set_down_return.go:Engine.returnSetDownBin": {issueOpener, nil, "THE SET-DOWN BIN'S RETURN: a cancelled or failed order's " +
+		"bin set down short is ordered home with nobody pressing it, at the order's end or by the stranded sweep"},
 	"engine/clear_home.go:Engine.issueClear":              {issueOpener, nil, "the home clear's door, in the station's transaction"},
 	"dispatch/clear_home.go:Dispatcher.ChooseClearLocked": {issueOpener, nil, "the home clear's choice at confirm: the spot arm"},
 	"dispatch/clear_home.go:Dispatcher.chooseClearTrade":  {issueOpener, nil, "the home clear's choice at confirm: the trade"},
+	"engine/send_out.go:Engine.LoadAtWindow":              {issueOpener, nil, "a LOAD at a loader's window, in its transaction"},
+	"engine/send_out.go:Engine.ClearAtWindow":             {issueOpener, nil, "a CLEAR at an unloader's window, in its transaction"},
+	"engine/send_out.go:Engine.PushAtWindow":              {issueOpener, nil, "a PUSH at a loader's window, for a bin that has no trip"},
 }
 
 // callee is one call in a function's body: the receiver's last name ("" for a
@@ -450,6 +458,9 @@ func TestCensus_OrderReceivedAtBirth(t *testing.T) {
 		"wire plain order":       {"dispatch/lifecycle_service.go", "the Edge wire intake: receipt of a request, with the sender's values"},
 		"wire named move":        {"dispatch/lifecycle_service.go", "the same receipt"},
 		"complex intake":         {"dispatch/complex_intake.go", "a multi-leg Edge request: the same receipt"},
+		"a LOAD's trip out":      {"dispatch/lifecycle_service.go", "the tap's order, through the wire intake's body: the same receipt"},
+		"a CLEAR's trip out":     {"dispatch/lifecycle_service.go", "the same"},
+		"a PUSH's trip out":      {"dispatch/lifecycle_service.go", "the same"},
 		"loader replenish":       {"dispatch/loader_replenish.go", "AdmitCoreAsk, the loader replenishment's ask: Core's part and window"},
 		"kanban level keeper":    {"dispatch/loader_replenish.go", "the keeper reaches the orders table through AdmitCoreAsk"},
 		"dig legs":               {"", "a dig's children: internal moves under a parent already received; seen at dispatch"},
@@ -463,6 +474,8 @@ func TestCensus_OrderReceivedAtBirth(t *testing.T) {
 		"home clear's trade":     {"", "the same"},
 		"loader drain":           {"", "a drain's move: Core-born, no Edge asked, as the bin move is; seen at dispatch"},
 		"the surplus arm":        {"", "the keeper moving its own resident: Core-born, no Edge asked; seen at dispatch"},
+
+		"the set-down bin's return": {"", "Core taking home a bin an ended order set down short: no Edge asked; seen at dispatch"},
 	}
 	sources := scanCoreSources(t)
 	for _, d := range testdb.IssueDoors {

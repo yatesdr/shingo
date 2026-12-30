@@ -28,6 +28,9 @@ type dispatchStep struct {
 	// room for the choice as made), the one preparation stop a re-made choice can
 	// cure (remakeAfter).
 	byChoice bool
+	// moot marks a leg that found no old bin to take away, for the caller to
+	// skip (skipMoot): a pair's only once its partner's robot is sent.
+	moot bool
 	// exchanged marks a stop where a claim exchange answered a burial
 	// (claim_exchange.go): nothing was parked, and the demand is acquired again
 	// at once, on the plan and the hold the exchange wrote.
@@ -58,6 +61,9 @@ func (d *Dispatcher) DispatchPreparedComplex(order *orders.Order) error {
 	// never SwapMode (complex_pair.go). A solo order falls through.
 	legs, wait := d.coordinatedPairLegs(order)
 	if wait != nil {
+		if wait.unread != nil {
+			return d.parkUnreadPair(order, wait.unread)
+		}
 		if wait.refused != nil {
 			return d.failForRefusedPartner(order, wait.refused)
 		}
@@ -67,15 +73,18 @@ func (d *Dispatcher) DispatchPreparedComplex(order *orders.Order) error {
 		return d.dispatchPairInOnePass(order, legs)
 	}
 
-	resolvedSteps, hand, _, st := d.prepareComplexHand(order, nil)
+	resolvedSteps, hand, _, st := d.prepareComplexHand(order, &pairPass{})
 	if st.exchanged {
 		// A claim exchange gave this order the mouth bin: acquire it once more
 		// now, on the plan and hold the exchange wrote, rather than at the next
 		// pass.
 		if fresh, err := d.db.GetOrder(order.ID); err == nil && fresh != nil && fresh.Acquiring() {
 			*order = *fresh
-			resolvedSteps, hand, _, st = d.prepareComplexHand(order, nil)
+			resolvedSteps, hand, _, st = d.prepareComplexHand(order, &pairPass{})
 		}
+	}
+	if st.moot {
+		return d.skipMoot(order)
 	}
 	if st.done {
 		return st.err
@@ -167,19 +176,20 @@ func (d *Dispatcher) remakeAfter(order *orders.Order, at handPhase) bool {
 
 // heldBinNodes is the set of nodes the order's soft-held bins stand on: the
 // pickups asIntent keeps as chosen (asIntentKeeping). Read only on a run that
-// re-makes; unreadable keeps nothing, which is asIntent's own answer.
-func (d *Dispatcher) heldBinNodes(order *orders.Order) map[string]bool {
-	rows, err := reservations.ListByOrder(d.db.DB, order.ID)
+// re-makes; holds that do not read are an error, for a pickup chosen again lets go
+// of the bin held for the last choice.
+func (d *Dispatcher) heldBinNodes(order *orders.Order) (map[string]bool, error) {
+	held, err := d.allocator.heldReservations(order.ID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := map[string]bool{}
-	for _, h := range d.allocator.resolveHeldReservations(rows) {
+	for _, h := range held {
 		if h.kind == reservations.KindBin && h.nodeName != "" {
 			out[h.nodeName] = true
 		}
 	}
-	return out
+	return out, nil
 }
 
 // prepareComplexHandWith is one run of the acquisition phases; remake re-makes
@@ -197,7 +207,7 @@ func (d *Dispatcher) prepareComplexHandWith(order *orders.Order, pc *pairPass, r
 	// sources, the hand's, the lanes verdict and the commit. Dropped with the
 	// attempt.
 	reads := readAttemptNodes(d.db, resolvedSteps)
-	if st := d.applySwapGates(order, resolvedSteps); st.done {
+	if st := d.applySwapGates(order); st.done {
 		return nil, Hand{}, nil, st, phaseSwapGates
 	}
 	if st := d.reserveComplexDestination(order, resolvedSteps, pc, reads); st.done {
@@ -207,6 +217,7 @@ func (d *Dispatcher) prepareComplexHandWith(order *orders.Order, pc *pairPass, r
 	if st.done {
 		return nil, Hand{}, nil, st, phaseSources
 	}
+	resolvedSteps = plan.ResolvedSteps
 	hand, st := d.handFromComplexPlan(order, plan, assigned, reads)
 	if st.done {
 		return nil, Hand{}, nil, st, phaseHand
@@ -236,10 +247,21 @@ func (d *Dispatcher) handFromComplexPlan(order *orders.Order, plan *ComplexPlan,
 		d.dbg("complex: order %d held on claim_failed: %s", order.ID, detail)
 		return Hand{}, dispatchStep{done: true, err: &planningError{Code: codeClaimFailed, Detail: detail}}
 	}
+	unread := func(err error) (Hand, dispatchStep) {
+		d.parkUnread(order, protocol.QueueWaitingForSlot, err)
+		return Hand{}, dispatchStep{done: true, err: err}
+	}
 
 	var hand Hand
-	for _, sn := range a.slotNeedsOver(reads, steps) {
+	needs, err := a.slotNeedsOver(reads, steps)
+	if err != nil {
+		return unread(err)
+	}
+	for _, sn := range needs {
 		node, gerr := reads.GetNodeByDotName(sn.nodeName)
+		if readFailed(gerr) {
+			return unread(notRead("slot "+sn.nodeName, gerr))
+		}
 		if gerr != nil || node == nil {
 			return claimFailed(fmt.Sprintf("confirm slot %s for order %d: node unresolved", sn.nodeName, order.ID))
 		}
@@ -262,7 +284,7 @@ func (d *Dispatcher) handFromComplexPlan(order *orders.Order, plan *ComplexPlan,
 		} else {
 			_, tf, oerr := a.binsAtStep(reads, order, steps, sn.stepIndex, sn.nodeName)
 			if oerr != nil {
-				return claimFailed(fmt.Sprintf("read slot %s for order %d: %v", sn.nodeName, order.ID, oerr))
+				return unread(notRead("slot "+sn.nodeName, oerr))
 			}
 			takenFirst = tf
 		}
@@ -346,57 +368,72 @@ func (d *Dispatcher) admitComplexLanesVerdict(order *orders.Order, resolvedSteps
 	return dispatchStep{}
 }
 
-// prepareComplexSteps re-resolves and widens the order's stored steps (Phase A),
-// persisting any changes, and returns the resolved slice for the later phases to
-// read. It owns the re-resolution state machine: NGRP re-resolve (buried→replay /
+// loadPlan reads the order's plan as sent, which is what each pass starts from,
+// beside the stored steps a change is measured against. A plan a refused create
+// left spliced loses its waits (withoutInsertedWaits; the splice re-inserts
+// them), and one a restart left fitted reads as it was sent (plan.AsSent). A
+// queued order keeps its intent, not a choice made on an earlier pass: with
+// remake every group choice is made again (asIntent; prepareComplexHand says when).
+func (d *Dispatcher) loadPlan(order *orders.Order, remake bool) (sent, stored []resolvedStep, err error) {
+	if err := json.Unmarshal([]byte(order.StepsJSON), &stored); err != nil {
+		return nil, nil, fmt.Errorf("parse stored steps: %w", err)
+	}
+	stored = withoutInsertedWaits(stored)
+	sent = plan.AsSent(stored)
+	if remake {
+		held, err := d.heldBinNodes(order)
+		if err != nil {
+			return nil, nil, err
+		}
+		sent = asIntentKeeping(sent, held)
+	}
+	return sent, stored, nil
+}
+
+// prepareComplexSteps fits the order's plan to the floor, then re-resolves and
+// widens it (Phase A), persisting any changes, and returns the resolved slice for
+// the later phases to read. It owns the re-resolution state machine: NGRP re-resolve (buried→replay /
 // capacity→queue / other→fail), supply-pickup widening (found / wait / reshuffle /
 // structural-fail), the persist-changed-steps + endpoint re-extract block, and the
 // dedicated-loader placement. done=true means the order was parked or terminalized
 // here and the orchestrator returns st.err verbatim; on done=false the returned
 // slice is the single source of truth the read-only phases B–E consume.
 func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, remake bool) ([]resolvedStep, dispatchStep) {
-	var resolvedSteps []resolvedStep
-	if err := json.Unmarshal([]byte(order.StepsJSON), &resolvedSteps); err != nil {
-		d.failOrderInternal(order, "invalid_steps", fmt.Sprintf("parse stored steps: %v", err))
-		return nil, dispatchStep{done: true, err: err}
-	}
-	// A plan a refused create left spliced is worked as the plan it was spliced
-	// from; the splice re-inserts its waits (withoutInsertedWaits).
-	resolvedSteps = withoutInsertedWaits(resolvedSteps)
-	// A queued order keeps its intent, not a choice made on an earlier pass: the
-	// pass that reaches the hand makes every group choice again (asIntent;
-	// prepareComplexHand says when).
-	stored := resolvedSteps
-	if remake {
-		resolvedSteps = asIntentKeeping(resolvedSteps, d.heldBinNodes(order))
+	resolvedSteps, stored, err := d.loadPlan(order, remake)
+	if err != nil {
+		return nil, d.stopOnPlan(order, err)
 	}
 
-	// Re-resolve any step still naming an NGRP (intake queued it saturated):
-	// capacity failure stays queued with the resolver's reason, other errors fail
-	// invalid_steps, success persists the chosen children. A resuming parent asks
-	// as itself, since after an expose dig it holds the lane it uncovered.
+	// Before anything is looked for: a bin already on its spot is not fetched, so
+	// a dry or buried source does not hold the order.
+	resolvedSteps, st := d.fitToFloor(order, resolvedSteps, pc)
+	if st.done {
+		return nil, st
+	}
+
+	// Re-resolve any step still naming an NGRP (it could not answer at intake):
+	// capacity failure stays queued with the resolver's reason, a read that failed
+	// waits for the database, other errors fail invalid_steps, success persists the
+	// chosen children. A resuming parent asks as itself, since after an expose dig
+	// it holds the lane it uncovered.
 	newSteps, _, rerr := d.reResolveComplexStepsFor(order, resolvedSteps, digAskerFor(order), pc)
 	if rerr != nil {
 		class, payload := classifyResolutionError(rerr)
 		switch class {
 		case ResolutionBuried:
-			// Multi-burial scenario: a second-or-later step in the
-			// order hit a burial after the first compound completed.
-			// Same planner the intake path uses.
 			buriedErr := payload.(*BuriedError)
-			d.dbg("complex: order %d buried at replay — bin %d in lane %d", order.ID, buriedErr.Bin.ID, buriedErr.LaneID)
-			swapped := d.handleComplexBuriedOnReplay(order, buriedErr)
+			d.dbg("complex: order %d buried — bin %d in lane %d", order.ID, buriedErr.Bin.ID, buriedErr.LaneID)
+			swapped := d.handleComplexBurial(order, buriedErr)
 			return nil, dispatchStep{done: true, err: rerr, exchanged: swapped}
 		case ResolutionCapacity:
 			capDetail := capacityDetailFrom(payload)
 			code := queueCodeForCapacity(capDetail.kindOf())
-			d.setQueueReason(order, code, causeForCapacity(capDetail, CauseNGRPResolve),
-				queueParamsForCapacity(capDetail, order.PayloadCode, order.DeliveryNode))
+			d.setQueueReason(order, code, causeForCapacity(capDetail),
+				queueParamsForCapacity(capDetail, capDetail.partShort(resolvedSteps, order.PayloadCode), order.DeliveryNode))
 			d.dbg("complex: order %d still capacity-blocked at NGRP resolution: %s", order.ID, code)
 			return nil, dispatchStep{done: true, err: rerr, byChoice: true}
-		default:
-			d.failOrderInternal(order, "invalid_steps", rerr.Error())
-			return nil, dispatchStep{done: true, err: rerr}
+		default: // no plan to run, or ResolutionTransient's read that failed
+			return nil, d.stopOnPlan(order, rerr)
 		}
 	}
 
@@ -408,11 +445,13 @@ func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, rema
 	// PERSISTED WHEN THE PLAN DIFFERS FROM THE ONE STORED, not when a stage says
 	// it moved something: asIntent puts every group choice back, so the stages
 	// report a change on every pass that re-chooses the same slot. Comparing the
-	// result with what was loaded writes only a choice that actually changed.
-	changed := !reflect.DeepEqual(newSteps, stored)
-
-	if changed {
-		d.persistWidenedPlan(order, newSteps)
+	// result with what was loaded writes only a choice that actually changed. A
+	// word Fit filled in on an older plan is none.
+	// PIN: TestPairRule_APartnerWhoseWaitChangesIsToldOnce
+	if !reflect.DeepEqual(plan.AsSent(newSteps), plan.WithTakes(stored, order.ProcessNode)) {
+		if err := d.persistWidenedPlan(order, newSteps); err != nil {
+			return nil, dispatchStep{done: true, err: err}
+		}
 	}
 	resolvedSteps = newSteps
 
@@ -428,7 +467,7 @@ func (d *Dispatcher) prepareComplexSteps(order *orders.Order, pc *pairPass, rema
 		case OutcomeReshuffle:
 			d.dbg("complex: order %d supply pickup buried at widen — bin %d in lane %d",
 				order.ID, hold.Buried.Bin.ID, hold.Buried.LaneID)
-			swapped := d.handleComplexBuriedOnReplay(order, hold.Buried)
+			swapped := d.handleComplexBurial(order, hold.Buried)
 			return nil, dispatchStep{done: true, err: fmt.Errorf("supply pickup buried; reshuffle planned"), exchanged: swapped}
 		case OutcomeFound:
 			// Impossible: widenSupplyPickups only holds non-Found results.
@@ -494,28 +533,34 @@ func (d *Dispatcher) reserveComplexSources(order *orders.Order, resolvedSteps []
 	if rerr == nil && outcome == reserveComplete {
 		d.placeByContentsAtReserve(order, plan, assigned)
 	}
-	if plan.Reanchored {
-		d.persistWidenedPlan(order, plan.ResolvedSteps)
+	if plan.Repointed {
+		if err := d.persistWidenedPlan(order, plan.ResolvedSteps); err != nil {
+			return nil, nil, dispatchStep{done: true, err: err}
+		}
 	}
 	if ownerEnded(rerr) {
 		d.dbg("complex: order %d ended before its source reserve: nothing held", order.ID)
 		return nil, nil, dispatchStep{done: true, err: rerr}
 	}
 	if rerr != nil {
-		// A database error parks with a cause on the row, so it does not read as an
-		// order nobody reached; reserveComplexPlan's errors clear on their own.
-		log.Printf("dispatch: complex order %d reserve error: %v", order.ID, rerr)
-		d.setQueueReason(order, protocol.QueueWaitingForMaterial, CauseReadFailed,
-			QueueParams{Payload: order.PayloadCode})
+		d.parkUnread(order, protocol.QueueWaitingForMaterial, rerr) // reserveComplexPlan's other errors are the database's
 		return nil, nil, dispatchStep{done: true, err: rerr}
+	}
+	say := ""
+	if outcome == reserveHolding && plan.InTheWay != nil {
+		var asked bool
+		if asked, say = d.askFedPosition(order, *plan.InTheWay); asked {
+			outcome = reserveHoldingForOutside
+		}
 	}
 	switch outcome {
 	case reserveMoot:
-		// Reserved nothing and every source node is empty — the work is void (e.g. a
-		// swap evac whose line bin was removed to quality hold before dispatch). Skip
-		// so Edge's HandleOrderSkipped advances the linked changeover task, rather
-		// than hold forever: a moot evac is not demand (operator-driven hold-and-retry
-		// does not apply).
+		// The work is void: skipped, not held, so Edge's HandleOrderSkipped advances
+		// the linked changeover task. A leg that takes the line's bin away is its
+		// caller's to skip; any other ends here, and its partner with it.
+		if legTakesLineBin(plan.ResolvedSteps, order.ProcessNode) {
+			return nil, nil, dispatchStep{done: true, moot: true}
+		}
 		d.skipOrderInternal(order, codeNoSourceBin, fmt.Sprintf("complex order %d: no bin at any source node", order.ID))
 		return nil, nil, dispatchStep{done: true, err: fmt.Errorf("complex order %d moot — skipped", order.ID)}
 	case reserveHolding:
@@ -532,16 +577,41 @@ func (d *Dispatcher) reserveComplexSources(order *orders.Order, resolvedSteps []
 		return nil, nil, dispatchStep{done: true, err: fmt.Errorf("complex order %d reserve incomplete", order.ID)}
 	case reserveHoldingForOutside:
 		// The pair holds for the carrier at a position its cell depends on:
-		// coming there, or named by a move taking it away. parkPair copies this
-		// wait to the partner whole, so both legs read waiting_for_outside.
+		// coming there, named by a move taking it away, or staying there until a
+		// person moves it (say). parkPair copies this wait to the partner whole, so
+		// both legs read waiting_for_outside.
 		d.setQueueReason(order, protocol.QueueWaitingForOutside, CauseHoldingForOutside,
-			QueueParams{Payload: order.PayloadCode})
+			QueueParams{Payload: order.PayloadCode, Say: say})
 		d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order),
 			"complex: order %d holds for outside material, retrying next tick", order.ID)
 		return nil, nil, dispatchStep{done: true, err: fmt.Errorf("complex order %d holds for outside material", order.ID)}
 	}
 
 	return plan, assigned, dispatchStep{}
+}
+
+// askFedPosition asks for the position a pair's line is fed from, where a bin
+// stands that the leg cannot take, what spare.keep asks for a kept spot that is
+// not to be filled (keepSpare). True when the pair waits for that bin: Core made
+// its take-home, or say is the operator's sentence for why not. False when the
+// bin is right and only held, a read failed, or the leg names no part, which
+// keepSpare would read as a spot no line keeps. It runs under the scan lock its
+// pass holds and after the reserve, so the take-home is born and acquired as
+// any door's order is.
+// PIN: TestFedPosition_WhatCoreCannotDoIsSaidOnThePair (engine)
+func (d *Dispatcher) askFedPosition(order *orders.Order, pk pickupNeed) (asked bool, say string) {
+	if part := resolvedStepPayload(pk.step, order.PayloadCode); part != "" {
+		kept, err := d.keepSpare(order.Requester(), protocol.SpareKeepRequest{Spot: pk.step.Node, Line: order.ProcessNode,
+			PayloadCode: part, Empty: pk.step.Empty, OriginID: order.OriginID, OriginClass: order.OriginClass},
+			func(format string, args ...any) { d.allocator.say(order.ID, outsideWait, format, args...) })
+		if err != nil {
+			log.Printf("dispatch: complex order %d: what stands on %s did not read: %v", order.ID, pk.step.Node, err)
+		} else if len(kept.Made) > 0 || kept.Say != "" {
+			return true, kept.Say
+		}
+	}
+	d.allocator.logReserveMiss(order, pk.stepIndex, pk.step.Node, true)
+	return false, ""
 }
 
 // ownerEnded reports a reservation refused because its order has ended: a
@@ -590,36 +660,49 @@ func (d *Dispatcher) dispatchComplexToFleet(order *orders.Order, resolvedSteps [
 	return nil
 }
 
+// stopOnPlan answers an order whose plan did not come out: a plan Core cannot run
+// ends it, and a database that did not answer has it wait.
+// PIN: TestSplice_OnlyARefusalEndsTheOrder
+func (d *Dispatcher) stopOnPlan(order *orders.Order, err error) dispatchStep {
+	if databaseFault(err) {
+		d.parkUnread(order, protocol.QueueWaitingForSlot, err)
+	} else {
+		d.failOrderInternal(order, "invalid_steps", err.Error())
+	}
+	return dispatchStep{done: true, err: err}
+}
+
 // buildComplexCommit builds a complex order's create: the lane wait spliced in,
 // the junction re-indexed onto the spliced plan, and the request built from the
 // segment before the first wait. Nothing is held and nothing is sent. On an
 // error the order has been disposed of here — failed for a plan Core cannot
 // send, waiting for a database that did not answer, or, for the gated valve's
 // own refusals, through refuseComplexHandover — and the caller only returns it.
-// told is the wait the station was last told, carried for the refusal door.
 func (d *Dispatcher) buildComplexCommit(order *orders.Order, resolvedSteps []resolvedStep, hand Hand) (*complexCommit, error) {
 	// The splice lives here for a coordinated order, which never reaches
 	// dispatchToFleetCore: before splitAtWait, so everything up to the lane goes
 	// out now and the rest is the tail. A create the fleet refused re-queues with
 	// the spliced plan persisted; the next pass strips the waits at load
 	// (withoutInsertedWaits) and splices once again.
+	if err := d.storeFitted(order, resolvedSteps); err != nil {
+		err = planNotWritten(order.ID, err)
+		d.refuseComplexHandover(order, err)
+		return nil, err
+	}
 	reads := hand.nodeReads(d.db)
 	spliced, target, gated, err := d.spliceCoreWaits(reads, resolvedSteps, order.ID)
 	if err != nil {
-		// A refusal here is structural: a lane entry not yet concrete, or a wait that
-		// would gate nothing, plans Core cannot gate safely. Two gated lanes each get
-		// a wait at their mark, released by each lane's own admission.
-		d.failOrderInternal(order, "invalid_steps", err.Error())
-		return nil, err
+		// A refusal of its own is structural: a lane entry not yet concrete, or a wait
+		// that would gate nothing, plans Core cannot gate safely. Two gated lanes each
+		// get a wait at their mark, released by each lane's own admission.
+		return nil, d.stopOnPlan(order, err).err
 	}
 	// The splice moved the plan; the order's rows still point at the old
 	// positions, so repair them before the lane gate reads them. A failure here is
 	// a database error, so the order waits in its entry status under the read
 	// cause and the scanner replays. PIN: TestReindexFailure_ParksTheDemandInsteadOfKillingIt
 	if rErr := d.reindexCartsForSplice(order, spliced); rErr != nil {
-		log.Printf("dispatch: complex order %d — could not re-index its carts onto the spliced "+
-			"plan: %v (holding; the scanner replays it)", order.ID, rErr)
-		d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
+		d.parkUnread(order, protocol.QueueWaitingForSlot, fmt.Errorf("re-index its carts onto the spliced plan: %w", rErr))
 		return nil, rErr
 	}
 	if gated {
@@ -722,42 +805,97 @@ func (d *Dispatcher) afterComplexCreate(c *complexCommit) {
 
 // applySwapGates runs the one coordinated-swap guard left at dispatch: the
 // peer-terminal unwind from the surviving side, for a leg whose sibling had
-// already gone terminal. done=true means the unwind resolved the order; the
-// orchestrator returns st.err verbatim. It reads none of the resolved steps.
-func (d *Dispatcher) applySwapGates(order *orders.Order, resolvedSteps []resolvedStep) dispatchStep {
-	// HandleSwapPeerTerminal fires from the dead leg's side, so a leg created
-	// after its sibling died (a supply skipped moot before its evac existed) would
-	// hold forever. Re-run the unwind from this side; a moot-evac sibling that
-	// lets this supply proceed is a no-op there. PIN: TestSwapPeerTerminalRace_LiveLegResolvesDeadSibling
-	if sibUUID, serr := d.db.OrderSiblingUUID(order.ID); serr == nil && sibUUID != "" {
-		if sib, gerr := d.db.GetOrderByUUID(sibUUID); gerr == nil && sib != nil && protocol.IsTerminal(sib.Status) {
-			if kind := swapTerminalKind(sib.Status); kind != "" {
-				// Heal the dead leg's back-link first (idempotent). The unwind
-				// resolves the peer FROM the dead leg's side, and the race is
-				// precisely that this link may not have existed when the dead leg
-				// first went terminal — so ensure it does now.
-				if sib.SiblingOrderUUID != order.EdgeUUID {
-					if _, rerr := d.db.LinkOrderSiblingsByEdgeUUID(order.EdgeUUID, sibUUID); rerr != nil {
-						log.Printf("dispatch: swap race back-link repair order %d sib %s: %v", order.ID, sibUUID, rerr)
-					}
-				}
-				d.HandleSwapPeerTerminal(sib.ID, kind)
-				// Re-read: the unwind writes this very order, so the scanner's copy is stale
-				// and proceeding on it could dispatch a robot for a cancelled order.
-				if self, rerr := d.db.GetOrder(order.ID); rerr == nil && self != nil &&
-					protocol.IsTerminal(self.Status) {
-					return dispatchStep{done: true, err: fmt.Errorf("complex order %d resolved by swap peer-terminal unwind: sibling %d already %s", order.ID, sib.ID, sib.Status)}
-				}
-			}
+// already gone terminal. done=true means the unwind resolved the order, or the
+// database did not answer and the order waits; the orchestrator returns st.err
+// verbatim. Nothing else holds a swap at dispatch: every leg of a coordinated swap
+// opens with a wait, both legs go in one pass or neither (complex_pair.go), and the
+// collision hazard is answered at release, where the bins move.
+func (d *Dispatcher) applySwapGates(order *orders.Order) dispatchStep {
+	ended, err := d.endedWithItsSibling(order)
+	if databaseFault(err) {
+		return d.stopOnPlan(order, err)
+	}
+	return dispatchStep{done: ended, err: err}
+}
+
+// endedWithItsSibling re-runs the death rule from the surviving side.
+// HandleSwapPeerTerminal fires from the dead leg's, so a leg created after its
+// sibling died (a supply skipped moot before its evac existed) would hold forever;
+// a moot-evac sibling that lets this supply proceed is a no-op there. True, with
+// what it says of the order, when the rule ended it.
+// PIN: TestSwapPeerTerminalRace_LiveLegResolvesDeadSibling
+func (d *Dispatcher) endedWithItsSibling(order *orders.Order) (bool, error) {
+	sibUUID, err := d.db.OrderSiblingUUID(order.ID)
+	if err != nil || sibUUID == "" {
+		return false, ifUnread("swap sibling's name", err)
+	}
+	sib, err := d.db.GetOrderByUUID(sibUUID)
+	if err != nil || !protocol.IsTerminal(sib.Status) || swapTerminalKind(sib.Status) == "" {
+		return false, ifUnread("swap sibling "+sibUUID, err)
+	}
+	// The dead leg's back-link first (idempotent): the rule finds the peer from the
+	// dead leg's side, and the link may not have existed when that leg ended.
+	if sib.SiblingOrderUUID != order.EdgeUUID {
+		if _, err := d.db.LinkOrderSiblingsByEdgeUUID(order.EdgeUUID, sibUUID); err != nil {
+			return false, ifUnread("link to its swap sibling "+sibUUID, err)
 		}
 	}
+	if err := d.HandleSwapPeerTerminal(sib.ID, swapTerminalKind(sib.Status)); err != nil {
+		return false, err
+	}
+	// Re-read: the rule writes this very order, so the scanner's copy is stale, and
+	// going on with it could send a robot for a cancelled order.
+	self, err := d.db.GetOrder(order.ID)
+	if err != nil || !protocol.IsTerminal(self.Status) {
+		return false, ifUnread("the order after its swap sibling's end", err)
+	}
+	return true, fmt.Errorf("complex order %d resolved by swap peer-terminal unwind: sibling %d already %s", order.ID, sib.ID, sib.Status)
+}
 
-	// Nothing else holds a swap at dispatch: every leg of a coordinated swap opens
-	// with a wait, so dispatch moves no material. Both legs go in one pass or
-	// neither (complex_pair.go), a leg going terminal takes its sibling
-	// (swap_peer.go), and the collision hazard is answered at release, where the
-	// bins move.
-	return dispatchStep{}
+// waitForSpot is the queue's word for an order whose what, at node, has no room.
+func (d *Dispatcher) waitForSpot(order *orders.Order, what, node string, cap CapacityBlock) dispatchStep {
+	// cap.Cause, not the coarse tag — see CauseDropoffCapacity's own note.
+	d.setQueueReason(order, protocol.QueueWaitingForSlot, cap.Cause, cap.Params)
+	d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order), "complex: order %d queued — %s, %s, is blocked: %s", order.ID, what, node, cap.Cause)
+	return dispatchStep{done: true, err: fmt.Errorf("dropoff capacity: %s", cap.Cause)}
+}
+
+// holdBlocked is the drop gate for the node step i's robot is to stand at with its
+// bin (plan.HoldsBin), asked before the robot goes: a bin that is there to stay is
+// in its way, the ones its own plan lifts first aside (plan.BinsAtStep). That is
+// one no order holds, or one an order that ends there is bringing. Whatever leaves
+// again is no bar: a bin another order holds or sets down on its way elsewhere,
+// and another robot that is to hold there. A tool change's robots all wait for one
+// release, and one that is not sent has not taken the old bin out for it.
+// PIN: TestHold_TheTripAsksAboutTheSpotBeforeItGoes
+// PIN: TestHold_TwoTripsThatHoldAtOneSpotBothGo
+func (d *Dispatcher) holdBlocked(order *orders.Order, steps []resolvedStep, i int, reads nodeReads) (bool, CapacityBlock) {
+	p := QueueParams{Destination: steps[i].Node}
+	coming, err := d.comingTo(order, steps[i].Node) // before what stands, as lineBare reads it
+	if err != nil {
+		return true, CapacityBlock{Cause: CauseCapacityCheckFailed, Params: p}
+	}
+	standing, _, err := plan.BinsAtStepOver(d.db, reads, order.ID, steps, i, steps[i].Node)
+	if err != nil {
+		return true, CapacityBlock{Cause: CauseCapacityCheckFailed, Params: p}
+	}
+	for _, b := range standing {
+		if binHolder(b) == 0 {
+			p.BlockingBins++
+		}
+	}
+	for _, in := range coming {
+		if in.DeliveryNode == in.Node {
+			p.InboundOrders++
+		}
+	}
+	switch {
+	case p.BlockingBins > 0:
+		return true, CapacityBlock{Cause: CauseDropoffOccupied, Params: p}
+	case p.InboundOrders > 0:
+		return true, CapacityBlock{Cause: CauseDropoffInflight, Params: p}
+	}
+	return false, CapacityBlock{}
 }
 
 // reserveComplexDestination runs the destination-side gates: the
@@ -772,9 +910,14 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 	// claimed, so holding a supply there is a mutual wait no event ends.
 	// finalChecked composes the arms on what was asked: a final dropoff that is
 	// staging is no storage dropoff, so the declared-dropoff loop asks it.
-	finalChecked := isStorageDropoff(reads, order.DeliveryNode)
+	_, final := extractEndpoints(resolvedSteps)
+	finalChecked, err := isStorageDropoff(reads, final)
+	if err != nil {
+		d.parkUnread(order, protocol.QueueWaitingForSlot, err)
+		return dispatchStep{done: true, err: err}
+	}
 	if finalChecked {
-		blocked, cap := CheckDropoffCapacityOver(d.db, reads, order.DeliveryNode, order.ID)
+		blocked, cap := CheckDropoffCapacityOver(d.db, reads, final, order.ID)
 		// The vacated-slot rule, when the final drop is blocked, in this order:
 		//
 		//   1. a drop already stamped by the arm that chose it is re-asked, and passes
@@ -786,14 +929,14 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 		//
 		// Only an occupied node is the rule's question.
 		if blocked && cap.Cause == CauseDropoffOccupied {
-			if f := lastDropIndex(resolvedSteps); f >= 0 && resolvedSteps[f].Node == order.DeliveryNode {
+			if f := lastDropIndex(resolvedSteps); f >= 0 && resolvedSteps[f].Node == final {
 				fungible := resolvedSteps[f].Group != "" && resolvedSteps[f].Group != resolvedSteps[f].Node
-				credit := d.clearAtStep(order, resolvedSteps, f, order.DeliveryNode, pc)
+				credit := d.clearAtStep(order, resolvedSteps, f, final, pc)
 				switch {
 				case credit.Grants() && (plan.StampHonoured(resolvedSteps[f]) != nil || !fungible):
-					if d.noOtherInFlight(order.DeliveryNode, order) {
+					if d.noOtherInFlight(final, order) {
 						// A named drop's own lift is not stamped (plan.StampOf).
-						if st := plan.StampOf(order.DeliveryNode, fungible, credit); st != nil {
+						if st := plan.StampOf(final, fungible, credit); st != nil {
 							if prev := resolvedSteps[f].Vacate; !plan.SameGrant(prev, st) {
 								d.admitVacated(order, resolvedSteps, f, st, "final-drop gate")
 							}
@@ -801,7 +944,7 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 						blocked = false
 					}
 				case credit.By == plan.CreditStanding:
-					if d.noOtherInFlight(order.DeliveryNode, order) {
+					if d.noOtherInFlight(final, order) {
 						resolvedSteps[f].Credit = &credit
 						blocked = false
 					}
@@ -816,25 +959,32 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 			if reverted := d.revertFungibleDropoffToGroup(order, resolvedSteps); reverted {
 				d.setQueueReason(order, protocol.QueueWaitingForSlot, cap.Cause, cap.Params)
 				d.dbg("complex: order %d dropoff %s blocked (%s) — reverted to its group so the next "+
-					"tick re-resolves", order.ID, order.DeliveryNode, cap.Cause)
+					"tick re-resolves", order.ID, final, cap.Cause)
 				return dispatchStep{done: true, err: fmt.Errorf("dropoff capacity: %s (re-asking the group)", cap.Cause)}
 			}
 			// cap.Cause, not the coarse tag — see CauseDropoffCapacity's own note.
 			d.setQueueReason(order, protocol.QueueWaitingForSlot, cap.Cause, cap.Params)
-			d.dbg("complex: order %d queued — concrete storage dropoff %s blocked: %s", order.ID, order.DeliveryNode, cap.Cause)
+			d.dbg("complex: order %d queued — concrete storage dropoff %s blocked: %s", order.ID, final, cap.Cause)
 			return dispatchStep{done: true, err: fmt.Errorf("dropoff capacity: %s", cap.Cause)}
 		}
 	}
 
 	// The declared-exclusive dropoffs, which the final-destination arm cannot
-	// see: a stage-and-accept plan puts a bin down at staging too. The slot
+	// see: a stage-and-accept plan puts a bin down at staging too, or holds one
+	// there on its robot. The slot
 	// reserve arbitrates between orders; this check is the one that reads the
 	// floor (a bin with no order behind it). Queue rather than fail.
 	for i, s := range resolvedSteps {
+		if plan.HoldsBin(resolvedSteps, i) {
+			if blocked, cap := d.holdBlocked(order, resolvedSteps, i, reads); blocked {
+				return d.waitForSpot(order, "the spot its robot holds at", s.Node, cap)
+			}
+			continue
+		}
 		if s.Action != protocol.ActionDropoff || s.Node == "" || !s.ExclusiveSlot {
 			continue
 		}
-		if finalChecked && s.Node == order.DeliveryNode {
+		if finalChecked && s.Node == final {
 			continue // already asked, immediately above
 		}
 		// The order clears this node itself, strictly earlier in its own plan (the
@@ -861,11 +1011,7 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 					continue
 				}
 			}
-			// cap.Cause, not the coarse tag — see CauseDropoffCapacity's own note.
-			d.setQueueReason(order, protocol.QueueWaitingForSlot, cap.Cause, cap.Params)
-			d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order),
-				"complex: order %d queued — declared-exclusive dropoff %s blocked: %s", order.ID, s.Node, cap.Cause)
-			return dispatchStep{done: true, err: fmt.Errorf("dropoff capacity: %s", cap.Cause)}
+			return d.waitForSpot(order, "declared-exclusive dropoff", s.Node, cap)
 		}
 	}
 
@@ -881,12 +1027,10 @@ func (d *Dispatcher) reserveComplexDestination(order *orders.Order, resolvedStep
 			d.dbg("complex: order %d ended before its slot reserve: nothing held", order.ID)
 			return dispatchStep{done: true, err: serr}
 		}
-		log.Printf("dispatch: complex order %d slot reserve error: %v", order.ID, serr)
-		d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseReadFailed,
-			QueueParams{Destination: order.DeliveryNode})
+		d.parkUnread(order, protocol.QueueWaitingForSlot, serr)
 		return dispatchStep{done: true, err: serr}
 	} else if slotOutcome != reserveComplete {
-		d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseComplexSlotReserve, QueueParams{Destination: order.DeliveryNode})
+		d.setQueueReason(order, protocol.QueueWaitingForSlot, CauseComplexSlotReserve, QueueParams{Destination: final})
 		d.waitLines.Say(d.DebugLog, order.ID, WaitOf(order),
 			"complex: order %d held — incomplete slot reserve, retrying next tick", order.ID)
 		return dispatchStep{done: true, err: fmt.Errorf("complex order %d slot reserve incomplete", order.ID)}
@@ -967,40 +1111,32 @@ func (d *Dispatcher) SkipOrder(order *orders.Order, code, detail string) {
 
 // persistWidenedPlan writes a rewritten step plan back to the order and
 // re-extracts its endpoints, which may shift when an NGRP step resolves to a
-// concrete child; the handler-side lookups read those columns. Every write,
-// the marshal included, logs and continues: the plan is re-derived from the
-// Group stamp next pass. A spliced plan goes with its rows: the rows move back
-// first (unspliceCarts), and a plan whose rows could not move is not written.
-func (d *Dispatcher) persistWidenedPlan(order *orders.Order, newSteps []resolvedStep) {
-	if err := unspliceCarts(d.db, d.dbg, order, newSteps); err != nil {
-		log.Printf("dispatch: complex order %d: its rows could not leave the spliced plan: %v "+
-			"(the plan is not rewritten this pass)", order.ID, err)
-		return
-	}
-	stepsJSON, mErr := json.Marshal(newSteps)
-	if mErr != nil {
-		log.Printf("dispatch: marshal widened steps for complex order %d: %v", order.ID, mErr)
-	} else if uErr := d.db.UpdateOrderStepsJSON(order.ID, string(stepsJSON)); uErr != nil {
-		log.Printf("dispatch: update steps_json for complex order %d: %v", order.ID, uErr)
-	} else {
-		order.StepsJSON = string(stepsJSON)
-	}
-
+// concrete child; the handler-side lookups read those columns. What is written
+// is the plan as sent, and its rows go with it (waitingPlan), in one write
+// (storePlan). A write that fails is logged and the pass goes on:
+// the plan is re-derived from the Group stamp next pass. A write refused
+// because the stored plan changed since the pass read it is returned: the
+// pass is working a plan that is no longer the order's, and the caller ends
+// it, so the next pass reads the plan again.
+func (d *Dispatcher) persistWidenedPlan(order *orders.Order, newSteps []resolvedStep) error {
+	newSteps, rows := waitingPlan(order, newSteps)
+	w := planWrite{bins: rows}
 	newSource, newDelivery := extractEndpoints(newSteps)
 	if newSource != order.SourceNode {
-		if err := d.db.UpdateOrderSourceNode(order.ID, newSource); err != nil {
-			log.Printf("dispatch: update source_node for complex order %d: %v", order.ID, err)
-		} else {
-			order.SourceNode = newSource
-		}
+		w.source = &newSource
 	}
 	if newDelivery != order.DeliveryNode {
-		if err := d.db.UpdateOrderDeliveryNode(order.ID, newDelivery); err != nil {
-			log.Printf("dispatch: update delivery_node for complex order %d: %v", order.ID, err)
-		} else {
-			order.DeliveryNode = newDelivery
-		}
+		w.delivery = &newDelivery
 	}
+	err := storePlan(d.db, order, newSteps, w)
+	if errors.Is(err, orders.ErrPlanChangeRefused) {
+		log.Printf("dispatch: complex order %d: its plan changed under this pass; the pass ends: %v", order.ID, err)
+		return err
+	}
+	if err != nil {
+		log.Printf("dispatch: complex order %d: its widened plan is not written this pass: %v", order.ID, err)
+	}
+	return nil
 }
 
 // revertFungibleDropoffToGroup puts a blocked final dropoff back to the node
@@ -1011,14 +1147,8 @@ func (d *Dispatcher) persistWidenedPlan(order *orders.Order, newSteps []resolved
 // partial reserve this one must not inherit. A step with no Group was named by
 // its author and holds, retrying the one slot.
 func (d *Dispatcher) revertFungibleDropoffToGroup(order *orders.Order, steps []resolvedStep) bool {
-	idx := -1
-	for i, s := range steps {
-		if s.Action != protocol.ActionDropoff || s.Node != order.DeliveryNode || s.Group == "" {
-			continue
-		}
-		idx = i // the LAST matching dropoff is the final one, which is what DeliveryNode names
-	}
-	if idx < 0 {
+	idx := lastDropIndex(steps)
+	if idx < 0 || steps[idx].Group == "" {
 		return false
 	}
 	group := steps[idx].Group
@@ -1029,20 +1159,22 @@ func (d *Dispatcher) revertFungibleDropoffToGroup(order *orders.Order, steps []r
 		"tick picks a slot that can take it", order.ID, steps[idx].Node, group)
 	steps[idx].Node = group
 	steps[idx].Vacate = nil // housekeeping; plan.StampHonoured would ignore it anyway
-	d.persistWidenedPlan(order, steps)
-	return true
+	// A revert refused because the plan changed under the pass wrote nothing.
+	return d.persistWidenedPlan(order, steps) == nil
 }
 
 // refuseComplexHandover is a complex order's answer to a handover that did not
-// send it, clause for clause the plain path's:
+// send it, clause for clause the plain path's, and one of its own:
 //
 //   - the order ended: nothing was held and nothing is written;
 //   - a lost ask CAS: another caller owns the order and is dispatching it, so
 //     nothing is touched;
+//   - its plan write refused (orders.ErrPlanChangeRefused, the create's own
+//     plan through the door): nothing was sent and nothing is touched;
 //   - the bin it names has gone: skipped, as a plain move is;
 //   - a refused hand: nothing was taken; it parks under the refusing leg's cause;
-//   - the ask could not be opened (StatusWriteFailed): it waits under
-//     read-failed;
+//   - its plan or its ask could not be written (StatusWriteFailed): it waits
+//     under read-failed;
 //   - anything else is a fleet refusal, through DemoteAfterFleetRefusal under
 //     FleetRefusalCause: `fleet_unavailable`, or `ngrp-resolve` for a synthetic
 //     location the fleet was never asked about.
@@ -1052,14 +1184,19 @@ func (d *Dispatcher) refuseComplexHandover(order *orders.Order, err error) {
 		d.dbg("complex: order %d ended before its fleet handover: nothing sent", order.ID)
 	case IsConcurrentTransition(err):
 		log.Printf("dispatch: complex order %d was dispatched by another caller first — yielding: %v", order.ID, err)
+	case errors.Is(err, orders.ErrPlanChangeRefused):
+		// The create's plan write (buildUnsealedCreate) found the order's plan,
+		// wait or status changed since the pass read it: nothing was sent, and
+		// the next pass reads the order again.
+		log.Printf("dispatch: complex order %d changed under its create — yielding: %v", order.ID, err)
 	case errors.Is(err, reservations.ErrNotTheNamedBin):
 		d.skipOrderInternal(order, string(protocol.TermNotNeeded),
 			fmt.Sprintf("complex order %d: the bin it names is no longer on its source: %v", order.ID, err))
 	case d.parkRefusedHand(order, err):
-	case isStatusWriteFailed(err):
-		log.Printf("dispatch: complex order %d: %v — waiting (soft holds kept)", order.ID, err)
-		d.setQueueReason(order, protocol.QueueWaitingForMaterial, CauseReadFailed,
-			QueueParams{Payload: order.PayloadCode})
+		d.backToSent(order)
+	case IsStatusWriteFailed(err):
+		d.backToSent(order)
+		d.parkUnread(order, protocol.QueueWaitingForMaterial, err) // its soft holds stay
 	default:
 		log.Printf("dispatch: complex order %d was not taken by the fleet, re-queuing (paper kept): %v", order.ID, err)
 		code, cause, params := FleetRefusalCause(err, order.DeliveryNode)
@@ -1067,9 +1204,9 @@ func (d *Dispatcher) refuseComplexHandover(order *orders.Order, err error) {
 	}
 }
 
-// isStatusWriteFailed reports a hand whose `→ dispatched` write failed with a
-// database error (StatusWriteFailed).
-func isStatusWriteFailed(err error) bool {
+// IsStatusWriteFailed reports an order not sent because the database failed before
+// the fleet's ask (StatusWriteFailed).
+func IsStatusWriteFailed(err error) bool {
 	var swf *StatusWriteFailed
 	return errors.As(err, &swf)
 }

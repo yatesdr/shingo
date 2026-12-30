@@ -33,13 +33,13 @@ type bootCount struct {
 
 // TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts boots one
 // Edge twice, first on an empty database and then on the same database, which
-// reloads its persisted catalog digest; a heartbeat after each moves nothing.
+// reloads its persisted digests; a heartbeat after each moves nothing.
 // Core's real handlers answer over the bus and a real Edge engine applies the
 // replies. The boot sends what messaging.Heartbeater.SendBootBurst sends, then
 // runs StartupReconcile, which asks for no node list or catalog
 // (TestCoreSyncService_StartupReconcileAsksOnlyForOrders); the registered reply
-// asks nothing in an Edge's first 30 s and is not routed
-// (TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds).
+// asks nothing of a Core that answers feeds and is not routed
+// (TestBootAsks_TheRegisteredReplyAsksOnlyACoreKnownNotToAnswerFeeds).
 // serial: catalog.Generation is process-wide: another scenario's Edge writing its catalog would read as a rewrite here.
 func TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts(t *testing.T) {
 	const station = "edge.boot"
@@ -177,20 +177,18 @@ func TestScenario_OneEdgeBootAgainstAFeedsCore_NodeListAndCatalogCounts(t *testi
 		name string
 		want bootCount
 	}{
-		// Node list: the burst's reply and the feed the burst's heartbeat draws
-		// (the Edge quotes no node-list digest at boot: it is held in memory
-		// only). Catalog: the reply and the feed, which carries the digest the
-		// reply left held and so writes nothing.
+		// Each value twice: the burst's reply, and the feed the burst's heartbeat
+		// draws, as it quotes no digest yet. The catalog's feed carries the digest
+		// the reply left held and so writes nothing.
 		{"first boot, empty database", bootCount{nodeAsks: 1, catalogAsks: 1, nodeLists: 2, catalogs: 2, catalogRewrites: 0}},
-		// The persisted catalog digest is Core's, so no catalog feed; the
-		// reply carries it and writes nothing.
-		{"restart on the same database", bootCount{nodeAsks: 1, catalogAsks: 1, nodeLists: 2, catalogs: 1, catalogRewrites: 0}},
+		// The kept digests are Core's, so no feed; the replies carry them and
+		// apply nothing.
+		{"restart on the same database", bootCount{nodeAsks: 1, catalogAsks: 1, nodeLists: 1, catalogs: 1, catalogRewrites: 0}},
 	}
 	for _, tc := range cases {
 		atBoot, after, eng, stop := boot(t)
 		if atBoot != tc.want {
-			t.Errorf("%s: the boot moved %+v, want %+v (if lane D2 has landed, record its numbers in PREDICTIONS.md and update want)",
-				tc.name, atBoot, tc.want)
+			t.Errorf("%s: the boot moved %+v, want %+v", tc.name, atBoot, tc.want)
 		}
 		if after != (bootCount{}) {
 			t.Errorf("%s: the heartbeat after the boot moved %+v, want nothing: the Edge holds what Core holds", tc.name, after)

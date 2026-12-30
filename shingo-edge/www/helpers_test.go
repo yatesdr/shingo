@@ -87,6 +87,9 @@ type stubEngine struct {
 	// heartbeat is what HeartbeatBody answers: the heartbeater's body as a
 	// test sets it, or (nil) one naming the station and quoting no digest.
 	heartbeat *protocol.EdgeHeartbeat
+	// sentToCore is each subject and id SentToCore was told, in order, with
+	// whether SendEnvelope had the envelope yet.
+	sentToCore []string
 
 	// ChangeoverGateStatus canned response — the gate-status endpoint is a
 	// pure read, so the stub just replays whatever the test set.
@@ -95,16 +98,25 @@ type stubEngine struct {
 	// clearLoaderHomeErr is what they answer.
 	clearLoaderHomeCalls int
 	clearLoaderHomeErr   error
-	// lastClearBinLayers is the layers the clear-bin door passed on.
+	// lastClearBinLayers and lastClearBinUnload are what the clear-bin door
+	// passed on.
 	lastClearBinLayers *int
-
-	lastAbandonNodeID     int64
-	lastAbandonAcceptHalf bool
-	abandonErr            error
+	lastClearBinUnload bool
 
 	// requestProduceSwapErr, when set, is returned by RequestProduceSwap so a
 	// handler test can drive the armed-changeover exit path.
 	requestProduceSwapErr error
+	// requestNodeMaterialErr, when set, is returned by RequestNodeMaterial.
+	requestNodeMaterialErr error
+	// requestEmptyBinErr, requestFullBinErr and cancelRequestErr, when set, are
+	// returned by RequestEmptyBin, RequestFullBin and CancelRequest.
+	requestEmptyBinErr error
+	requestFullBinErr  error
+	// apiRetrieveErr, when set, is returned by CreateRetrieveForAPI.
+	apiRetrieveErr   error
+	cancelRequestErr error
+	// pushBinErr, when set, is returned by PushBin.
+	pushBinErr error
 
 	// /status fields. The outbox counts deliberately go through the real db so
 	// a test can seed rows and exercise the actual queries; the Kafka ones are
@@ -124,6 +136,8 @@ type stubEngine struct {
 	gateCanComplete bool
 	gateBlockers    []domain.Blocker
 	gateErr         error
+	// switchStationErr is what SwitchOperatorStationToTarget answers.
+	switchStationErr error
 
 	lastReleaseStagedOrdersDisposition *engine.ReleaseDisposition
 	lastChangeoverReleaseDisposition   *engine.ReleaseDisposition
@@ -152,6 +166,10 @@ type stubEngine struct {
 	flowFingerprint    string
 	flowFingerprintErr error
 	startCalls         int
+	startConfirm       *engine.ChangeoverConfirm // an unconfirmed START's answer, when set
+	cancelConfirm      *engine.ChangeoverConfirm // an unconfirmed CANCEL's answer, when set
+	cancelCalls        []bool                    // each CANCEL's confirmed
+	cancelErr          error                     // a confirmed CANCEL's answer, when set
 	clearFlagCalls     int
 	pinSavedCalls      int
 
@@ -194,6 +212,12 @@ func (s *stubEngine) HeartbeatBody() *protocol.EdgeHeartbeat {
 	}
 	return &protocol.EdgeHeartbeat{Feeds: map[string]string{}, Owned: map[string]string{}}
 }
+
+// SentToCore stands in for the gate's record of an ask (engine.Engine.SentToCore).
+func (s *stubEngine) SentToCore(subject, id string) {
+	sent := s.lastSendEnvelope != nil && s.lastSendEnvelope.ID == id
+	s.sentToCore = append(s.sentToCore, fmt.Sprintf("%s %s sent=%v", subject, id, sent))
+}
 func (s *stubEngine) CoreNodeKinds() domain.CoreNodeKinds {
 	return domain.CoreNodeKindsOf(s.core, s.groups, s.plantWide)
 }
@@ -204,9 +228,8 @@ func (s *stubEngine) RequestCatalogSync() error                      { return ni
 func (s *stubEngine) EditProcessCounter(processID int64, edit domain.ProcessCounterEdit) error {
 	return s.db.SetProcessCounter(processID, edit.PLCName, edit.TagName, edit.Enabled, edit.IdentityTagName, edit.IdentityNone)
 }
-func (s *stubEngine) EnsureTagPublished(int64, string, string) {}
 func (s *stubEngine) RequestNodeMaterial(int64, int64) (*engine.NodeOrderResult, error) {
-	return nil, nil
+	return nil, s.requestNodeMaterialErr
 }
 func (s *stubEngine) RefuseSupply(int64, string, string) error             { return nil }
 func (s *stubEngine) UndoSupplyRefusal(int64, string) error                { return nil }
@@ -228,12 +251,13 @@ func (s *stubEngine) ReleaseOrderWithLineside(orderID int64, disp engine.Release
 	s.lastReleaseOrderDisposition = &d
 	return s.orderMgr.ReleaseOrder(orderID, nil, "", nil)
 }
-func (s *stubEngine) ResumeKeepStaged(int64) error                      { return nil }
+func (s *stubEngine) RestartKeeper(int64, domain.Keeper) error          { return nil }
 func (s *stubEngine) FlipAutoReorder(int64, bool, string, string) error { return nil }
-func (s *stubEngine) SendBack(int64) (*engine.SendBackResult, error) {
+func (s *stubEngine) SendBack(int64, orders.SeenBin) (*engine.SendBackResult, error) {
 	return &engine.SendBackResult{}, nil
 }
 func (s *stubEngine) CancelSendBack(int64) (int, error) { return 0, nil }
+func (s *stubEngine) CancelRequest(int64) (int, error)  { return 0, s.cancelRequestErr }
 
 func (s *stubEngine) ReleaseStagedOrders(_ int64, disp engine.ReleaseDisposition) error {
 	d := disp
@@ -251,29 +275,32 @@ func (s *stubEngine) ReleaseChangeoverWaitFor(processID, processNodeID int64, pu
 func (s *stubEngine) RequestProduceSwap(int64, int64) (*engine.NodeOrderResult, error) {
 	return nil, s.requestProduceSwapErr
 }
-func (s *stubEngine) LoadBin(int64, string, *int64, []protocol.IngestManifestItem) error { return nil }
-func (s *stubEngine) PushBin(int64) error                                                { return nil }
-func (s *stubEngine) ClearBin(_ int64, _ string, _ bool, layers *int) error {
-	s.lastClearBinLayers = layers
+func (s *stubEngine) LoadBin(int64, orders.SeenBin, string, *int64, []protocol.IngestManifestItem) error {
 	return nil
 }
-func (s *stubEngine) RecordBinCount(int64, int, string) error { return nil }
-func (s *stubEngine) ClearLoaderHome(int64) (string, error) {
+func (s *stubEngine) PushBin(int64, orders.SeenBin) error { return s.pushBinErr }
+func (s *stubEngine) ClearBin(_ int64, _ orders.SeenBin, _ string, unload bool, layers *int) error {
+	s.lastClearBinLayers, s.lastClearBinUnload = layers, unload
+	return nil
+}
+func (s *stubEngine) RecordBinCount(int64, orders.SeenBin, int, string) error { return nil }
+func (s *stubEngine) ClearLoaderHome(int64, orders.SeenBin) (string, error) {
 	s.clearLoaderHomeCalls++
 	return engine.HomeClearTrade, s.clearLoaderHomeErr
 }
-func (s *stubEngine) FetchMarketBins(int64) ([]engine.MarketBinInfo, error)     { return nil, nil }
-func (s *stubEngine) PullFromMarket(int64, string) error                        { return nil }
-func (s *stubEngine) PushEmptyOut(int64) error                                  { return nil }
-func (s *stubEngine) RequestEmptyBin(int64, string) (*storeorders.Order, error) { return nil, nil }
-func (s *stubEngine) RequestFullBin(int64, string) (*storeorders.Order, error)  { return nil, nil }
+func (s *stubEngine) RequestEmptyBin(int64, string, []domain.TileSeen) (*storeorders.Order, error) {
+	return nil, s.requestEmptyBinErr
+}
+func (s *stubEngine) RequestFullBin(int64, string, []domain.TileSeen) (*storeorders.Order, error) {
+	return nil, s.requestFullBinErr
+}
 
 // Quality containment: the stub answers the happy shape with no order
 // (nil, nil) and has no refusal path.
-func (s *stubEngine) SendBinToQualityHold(int64, string) (*storeorders.Order, error) {
+func (s *stubEngine) SendBinToQualityHold(int64, orders.SeenBin, string) (*storeorders.Order, error) {
 	return nil, nil
 }
-func (s *stubEngine) ReleaseFromContainment(string, int64, string) (*storeorders.Order, error) {
+func (s *stubEngine) ReleaseFromContainment(string, orders.SeenBin, string) (*storeorders.Order, error) {
 	return nil, nil
 }
 func (s *stubEngine) RecallContainedPayload(string, string) (int, []string, error) {
@@ -287,6 +314,9 @@ func (s *stubEngine) RecallContainedPayload(string, string) (int, []string, erro
 // to. Returning (nil, nil) here would make every handler test assert against a
 // door that creates nothing.
 func (s *stubEngine) CreateRetrieveForAPI(req engine.APIRetrieveRequest) ([]*storeorders.Order, error) {
+	if s.apiRetrieveErr != nil {
+		return nil, s.apiRetrieveErr
+	}
 	count := req.Count
 	if count < 1 {
 		count = 1
@@ -307,8 +337,11 @@ func (s *stubEngine) CreateRetrieveForAPI(req engine.APIRetrieveRequest) ([]*sto
 func (s *stubEngine) PreviewChangeoverPlan(int64, int64) (changeover.Plan, error) {
 	return s.previewPlan, nil
 }
-func (s *stubEngine) StartProcessChangeover(int64, int64, string, string) (*processes.Changeover, error) {
+func (s *stubEngine) StartChangeover(_, _ int64, _, _ string, confirmed bool) (*processes.Changeover, error) {
 	s.startCalls++
+	if !confirmed && s.startConfirm != nil {
+		return nil, s.startConfirm
+	}
 	return nil, nil
 }
 func (s *stubEngine) PreviewFlow(_ context.Context, _ int64, req engine.FlowPreviewRequest) (*engine.FlowPreview, error) {
@@ -352,13 +385,13 @@ func (s *stubEngine) CountingSlots(processID int64) ([]engine.MESSlot, error) {
 	}
 	return slots, nil
 }
-func (s *stubEngine) CreateStationCounter(processID int64, label, tagName, tagName2 string) (*counters.LineCounter, error) {
+func (s *stubEngine) CreateStationCounter(processID int64, label, _, tagName, tagName2 string) (*counters.LineCounter, error) {
 	if processID != 1 {
 		return nil, &engine.StationCounterRefused{Sentence: "no production counter wired"}
 	}
 	return &counters.LineCounter{ID: 8, ProcessID: 1, Label: label, PLCName: "plc", TagName: tagName, TagName2: tagName2}, nil
 }
-func (s *stubEngine) UpdateStationCounter(_ int64, label, tagName string, tagName2 *string) error {
+func (s *stubEngine) UpdateStationCounter(_ int64, label, _, tagName string, tagName2 *string) error {
 	second := "<nil>"
 	if tagName2 != nil {
 		second = *tagName2
@@ -385,8 +418,13 @@ func (s *stubEngine) StationCountables(processID int64) (map[int64]error, error)
 	}
 	return map[int64]error{1: nil, 2: &engine.StationCounterRefused{Sentence: "no live style consumes there"}}, nil
 }
-func (s *stubEngine) CancelProcessChangeover(int64) error                   { return nil }
-func (s *stubEngine) CancelProcessChangeoverRedirect(int64, *int64) error   { return nil }
+func (s *stubEngine) CancelChangeover(_ int64, confirmed bool) error {
+	s.cancelCalls = append(s.cancelCalls, confirmed)
+	if !confirmed && s.cancelConfirm != nil {
+		return s.cancelConfirm
+	}
+	return s.cancelErr
+}
 func (s *stubEngine) PostCutoverFlag(int64) (*engine.PostCutoverFlag, bool) { return nil, false }
 func (s *stubEngine) ConfirmPostCutoverFlag(int64) error {
 	s.clearFlagCalls++
@@ -420,14 +458,12 @@ func (s *stubEngine) StyleCATIDPinSaved(int64) { s.pinSavedCalls++ }
 func (s *stubEngine) ChangeoverGateStatus(int64) (bool, []domain.Blocker, error) {
 	return s.gateCanComplete, s.gateBlockers, s.gateErr
 }
-func (s *stubEngine) AbandonChangeoverSupply(_, nodeID int64, acceptHalf bool, _ string) error {
-	s.lastAbandonNodeID = nodeID
-	s.lastAbandonAcceptHalf = acceptHalf
-	return s.abandonErr
+func (s *stubEngine) HeldForPartner(*domain.Changeover, *domain.NodeTask) string { return "" }
+func (s *stubEngine) SwitchNodeToTarget(int64, int64) error                      { return nil }
+func (s *stubEngine) ReplanChangeoverNode(int64, int64) error                    { return nil }
+func (s *stubEngine) SwitchOperatorStationToTarget(int64, int64) error {
+	return s.switchStationErr
 }
-func (s *stubEngine) SwitchNodeToTarget(int64, int64) error            { return nil }
-func (s *stubEngine) ReplanChangeoverNode(int64, int64) error          { return nil }
-func (s *stubEngine) SwitchOperatorStationToTarget(int64, int64) error { return nil }
 
 func (s *stubEngine) AdminClearLinesideBucket(int64) error { return nil }
 

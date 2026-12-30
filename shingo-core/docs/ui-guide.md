@@ -1,6 +1,6 @@
 # UI Guide
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 ShinGo Core provides a web-based management interface at `http://<host>:8083`. All pages support light and dark mode via the theme toggle in the navigation bar.
 
@@ -81,6 +81,18 @@ total faulted right now is in the tile's title. Only those past the threshold
 colour the verdict — a fault under it is a robot replanning, and a strip that
 goes amber for those is amber most of the day. The same figures are on
 `/api/core/health` as `faulted_notice` / `faulted_now`.
+
+Below the strip, a line for each station whose log Core could not take whole
+(`station_logs` on the same answer). A station whose counts **wait at a row**
+of its log is named once the row has stood three heartbeats, with since when
+and why its page does not apply: nothing the station counts moves a bin at
+Core until it does. A station with **rows set aside** in the last 24 hours is
+named with how many; the Edges page lists them. One whose rows **never came**
+is named with which they were: the station no longer had them when Core asked,
+as after Core is put back from a backup, so count that line's bins. Any of the
+three in red is a reason of the verdict: any station that waits, any with rows
+that never came, and one with three rows or more set aside. A read that fails
+says **could not read**.
 
 ### Overview
 
@@ -327,9 +339,11 @@ only as a label, on each heartbeat ack, for the station to show. The **uid** is
 the identity everything is keyed on, fixed at enrollment. A station whose own
 log says Core's answers stopped reaching it reads **not hearing Core since**
 the last answer it had, under its status, until it hears Core again. A station
-whose log has rows Core could not store reads **N rows set aside** under its
-applied row, in any era Core holds; the link opens the **Rows set aside** list
-below the table (station, era, row, kind, reason), the newest 50 a station has.
+whose log has rows that never came, or that Core could not read, store, judge or
+count, reads **N rows set aside** under its applied row, in any era Core holds; the link opens the **Rows
+set aside** list below the table (station, era, row, kind, reason), the newest
+50 a station has. What such a row carried counts on no bin until the bin is
+next loaded or counted.
 
 An edge that has never been configured mints its own uid and comes up working,
 listed as **Unclaimed**: **Name it** to make it an ordinary station. If the box

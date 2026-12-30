@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"fmt"
 	"log"
 
 	"shingo/protocol"
@@ -33,9 +34,9 @@ func (e *Engine) chargeOrLog(node *processes.Node, rt *processes.RuntimeState, c
 			return rt, 0
 		}
 		fresh, err := processes.GetRuntime(e.countDB(), node.ID)
-		if err != nil || fresh == nil {
-			log.Printf("counter delta: node %s: the seat changed since the tick read it and cannot be re-read (%v); %d not charged or logged",
-				node.CoreNodeName, err, input)
+		if err != nil {
+			e.countFailed(fmt.Errorf("counter delta: node %s: the seat changed since the tick read it and cannot be read again: %w",
+				node.CoreNodeName, err))
 			return rt, 0
 		}
 		rt = fresh
@@ -47,11 +48,11 @@ func (e *Engine) chargeOrLog(node *processes.Node, rt *processes.RuntimeState, c
 // input pieces), and the arm's writer writes it: the cart's charge, or the
 // stroke logged, then the stroke's draw (drawRow) once it has landed. written
 // is false only when the seat refused the write (it changed since rt was
-// read); a failed statement is logged, counts as written, as the charge has,
-// and fails the open count.
+// read); a failed statement counts as written, as the charge has, and fails
+// the open count.
 func (e *Engine) chargeOrLogOnce(node *processes.Node, rt *processes.RuntimeState, claim *processes.NodeClaim, tick tickScope,
 	input int) (charged int, written bool) {
-	in := consumeStroke(rt, claim, input)
+	in := consumeStroke(e.asks.loading(rt), claim, input)
 	out := protocol.Stroke(in)
 	charged, written = e.consumeArm(node, processes.SeatAsReadOf(rt), tick, in, out)
 	if written {
@@ -68,8 +69,7 @@ func (e *Engine) consumeArm(node *processes.Node, seat processes.SeatAsRead, tic
 	case protocol.StrokeCharged:
 		ok, err := processes.ChargeSeatUOP(e.countDB(), -out.Charge, false, seat)
 		if err != nil {
-			log.Printf("update UOP for node %d: %v", node.ID, err)
-			e.countFailed(err)
+			e.countFailed(fmt.Errorf("update UOP for node %d: %w", node.ID, err))
 			return out.Charge, true
 		}
 		if !ok {
@@ -79,8 +79,7 @@ func (e *Engine) consumeArm(node *processes.Node, seat processes.SeatAsRead, tic
 	case protocol.StrokeNoCart:
 		ok, err := e.logNoCart(node, out.Logged, seat)
 		if err != nil {
-			log.Printf("counter delta: node %s: %d of part %q not logged: %v", node.CoreNodeName, out.Logged, in.Part, err)
-			e.countFailed(err)
+			e.countFailed(fmt.Errorf("counter delta: node %s: %d of part %q not logged: %w", node.CoreNodeName, out.Logged, in.Part, err))
 			return 0, true
 		}
 		return 0, ok

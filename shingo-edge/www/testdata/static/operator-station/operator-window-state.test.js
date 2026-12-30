@@ -244,7 +244,7 @@ eq(headerModel(entry('consume', null, [])).text, 'AWAITING FULL', 'consume idle:
 
 // ─────────── the empty-out (U2) on a home-location unloader card ───────────
 //
-// The U2 names no part (createUnloaderEmptyOut), so the card attributes a consume
+// The U2 names no part, so the card attributes a consume
 // node's own empty-out by source_node (isOwnEmptyOut). These read the card while
 // that carrier is leaving: no bin at the window, one active MOVE whose source_node
 // is this node — plus the two shapes the rule must NOT capture.

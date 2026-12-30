@@ -787,9 +787,11 @@ reporting_points:
   - {plc_name: WELD-4, tag_name: WELD-4_COUNTER, node: ALN_009, style: WELD-4-RUN}
   - {plc_name: WELD-5, tag_name: WELD-5_COUNTER, node: ALN_012, style: WELD-5-RUN}
 
-# A station counter: WELD-2's BRKT position counted where the part leaves the cart.
+# Station counters: WELD-2's positions counted where the part leaves the bin,
+# BRKT on the production counter's PLC and PANEL-RH on a PLC of its own.
 station_counters:
   - {process: WELD-2, label: BRKT load, tag_name: WELD-2_STATION_01, nodes: [ALN_004]}
+  - {process: WELD-2, label: PANEL-RH load, plc_name: WELD-2-END, tag_name: WELD-2_STATION_02, nodes: [ALN_003]}
 
 cell_configs:
   - {process: PRESS-1, station: PRESS-1-OPS}

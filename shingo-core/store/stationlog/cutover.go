@@ -50,14 +50,13 @@ type Carried struct {
 }
 
 // Cutover is the cutover row an apply took: its row, each carry as taken,
-// in bin order, and the carts it declared, in id order. Unread says why its
-// body could not be read, when it could not: it carried nothing then.
+// in bin order (none where its body does not read: it is set aside), and the
+// carts it declared, in id order.
 type Cutover struct {
 	Era      int64
 	ID       int64
 	Carried  []Carried
 	Declared []int64
-	Unread   string
 }
 
 // Counted is a change the apply made to a cart's count: the cart, its
@@ -84,13 +83,15 @@ type verdictKey struct{ era, id int64 }
 // at or above its close), found false for none. A cutover row an Edge
 // restored from a backup writes again, in the close's next era, is then just
 // a row: its stale carry moves no count. One statement, on
-// idx_station_log_cutover.
+// idx_station_log_cutover, whose predicate it names as text: with the kind a
+// parameter a plan made for any value cannot use it.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 // PIN: TestCutover_ACutoverRowFromAPiRestoredBeforeItsUpgradeChangesNoCount
 func cutoverAt(tx *sql.Tx, station string) (verdictKey, bool, error) {
 	var at verdictKey
 	err := tx.QueryRow(`SELECT s.era, s.id FROM station_log s
-		WHERE s.station_uid = $1 AND s.kind = $2 AND s.era > 0 AND `+CountsSQL("s")+`
-		ORDER BY s.era, s.id LIMIT 1`, station, KindCutover).Scan(&at.era, &at.id)
+		WHERE s.station_uid = $1 AND s.kind = '`+KindCutover+`' AND s.era > 0 AND `+CountsSQL("s")+`
+		ORDER BY s.era, s.id LIMIT 1`, station).Scan(&at.era, &at.id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return verdictKey{}, false, nil
 	}
@@ -107,8 +108,8 @@ func cutoverAt(tx *sql.Tx, station string) (verdictKey, bool, error) {
 // held, a row Core does not hold yet counts only for a station that never
 // sent a bin delta: an upgraded Edge's cutover row may still be coming below
 // it, and its carry would add again what a count at the row holds. countDraws
-// counts by the same rule: a draw is a row Core holds, and so is every row
-// below it (judge). One statement, two with no cutover row.
+// counts by the same rule: a draw is a row Core holds, and every row below it is
+// held or never comes (judge). One statement, two with no cutover row.
 // PIN: TestCount_AReplacedBoxCountsFromItsLogStart
 // PIN: TestConfirmClaim_ARowCountsWhereItsStationCountsFromItsLogForItsCart
 func CountsFromLogAt(tx *sql.Tx, station string, era, id int64) (bool, error) {
@@ -123,6 +124,20 @@ func CountsFromLogAt(tx *sql.Tx, station string, era, id int64) (bool, error) {
 		return false, fmt.Errorf("read whether station %s counts from its log at row %d/%d: %w", station, era, id, err)
 	}
 	return counts, nil
+}
+
+// ByKeySQL is the row of table (station_log or station_log_verdicts) at the key
+// the SQL expressions station, era and id name, with where it lies (at). It
+// asks for the latest row at or below the key and keeps it if it is that one,
+// so only the primary key can serve it. By three equalities Postgres may take
+// an index that shares the station alone, and walk every row of a station its
+// statistics do not know.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+func ByKeySQL(table, station, era, id string) string {
+	return fmt.Sprintf(`SELECT r.* FROM (
+			SELECT ctid AS at, * FROM %[1]s WHERE (station_uid, era, id) <= (%[2]s, %[3]s, %[4]s)
+			 ORDER BY station_uid DESC, era DESC, id DESC LIMIT 1) r
+		 WHERE r.station_uid = %[2]s AND r.era = %[3]s AND r.id = %[4]s`, table, station, era, id)
 }
 
 // above reports whether k is a later row than o: a later era, or in o's era a
@@ -140,13 +155,14 @@ func (k verdictKey) above(o verdictKey) bool {
 // from the log's start (CountsFromLogAt's rule). Carts are locked before their
 // declarations are read, so a count declared beside them is read or waits.
 // Each change's effects run as it is counted (chargeCarts). Two statements,
-// six where a verdict counts, and the effects'.
+// six where a verdict counts, and the effects'; one with no key above the row.
 // PIN: TestCount_EachDrawAboveTheCutoverCountsOnce
 // PIN: TestCount_AWaitSettledInThePageThatStoredItCountsOnce
 // PIN: TestCount_AStationWithNoCutoverCountsFromItsLogStart
 // PIN: TestCount_AReplacedBoxCountsFromItsLogStart
 // PIN: TestCount_ARowAtOrBelowACountsAnchorIsNotCounted
-func countDraws(tx *sql.Tx, station string, keys []verdictKey, effects Effects) ([]Counted, error) {
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+func countDraws(tx *sql.Tx, station string, keys []verdictKey, effects Effects, s *rowSteps) ([]Counted, error) {
 	if len(keys) == 0 {
 		return nil, nil
 	}
@@ -154,18 +170,27 @@ func countDraws(tx *sql.Tx, station string, keys []verdictKey, effects Effects) 
 	if err != nil {
 		return nil, err
 	}
-	eras, ids := make([]int64, len(keys)), make([]int64, len(keys))
-	for i, k := range keys {
-		eras[i], ids[i] = k.era, k.id
+	// Chosen here and not by a range in the SQL: Postgres judges (era, id) >
+	// (e, i) by the era alone, takes it for no rows, and reads the station by it.
+	var eras, ids []int64
+	seen := map[verdictKey]bool{}
+	for _, k := range keys {
+		if liveEra(k.era) && k.above(from) && !seen[k] {
+			seen[k] = true
+			eras, ids = append(eras, k.era), append(ids, k.id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
 	}
 	rows, err := tx.Query(`SELECT v.era, v.id, v.cart, v.parts, `+verdictStaySQL+`, v.kind,
 		       `+logRowReasonSQL+`, `+logRowPartSQL+`
-		FROM station_log_verdicts v
-		LEFT JOIN station_log s ON s.station_uid = v.station_uid AND s.era = v.era AND s.id = v.id
-		WHERE v.station_uid = $1 AND (v.era, v.id) IN (SELECT k.era, k.id FROM unnest($2::bigint[], $3::bigint[]) k(era, id))
-		  AND v.verdict = ANY($4::text[]) AND v.parts <> 0 AND v.cart IS NOT NULL
-		  AND v.era > 0 AND v.core_count IS NULL AND (v.era, v.id) > ($5, $6) AND `+CountsSQL("v")+`
-		ORDER BY v.era, v.id`, station, eras, ids, []string{VerdictStands, VerdictChargedTo}, from.era, from.id)
+		FROM unnest($2::bigint[], $3::bigint[]) k(era, id)
+		CROSS JOIN LATERAL (`+ByKeySQL("station_log_verdicts", "$1", "k.era", "k.id")+`) v
+		LEFT JOIN LATERAL (`+ByKeySQL("station_log", "$1", "k.era", "k.id")+`) s ON true
+		WHERE v.verdict = ANY($4::text[]) AND v.parts <> 0 AND v.cart IS NOT NULL
+		  AND v.core_count IS NULL AND `+CountsSQL("v")+`
+		ORDER BY v.era, v.id`, station, eras, ids, []string{VerdictStands, VerdictChargedTo})
 	var draws []countable
 	if err == nil {
 		draws, err = readCountable(rows)
@@ -176,7 +201,7 @@ func countDraws(tx *sql.Tx, station string, keys []verdictKey, effects Effects) 
 	if len(draws) == 0 {
 		return nil, nil
 	}
-	return countInto(tx, station, draws, effects)
+	return countInto(tx, station, draws, effects, s)
 }
 
 // logRowPartSQL is a counted row's part (row s of the station's log, "" for
@@ -210,8 +235,8 @@ func readCountable(rs *sql.Rows) ([]countable, error) {
 // countInto counts each draw into its cart (chargeCarts), its effects run:
 // the carts' counts and the verdicts' core_count set, one statement each.
 // Four statements, and the effects'.
-func countInto(tx *sql.Tx, station string, draws []countable, effects Effects) ([]Counted, error) {
-	held, out, err := chargeCarts(tx, station, draws, effects)
+func countInto(tx *sql.Tx, station string, draws []countable, effects Effects, s *rowSteps) ([]Counted, error) {
+	held, out, err := chargeCarts(tx, station, draws, effects, s)
 	if err != nil || len(out) == 0 {
 		return nil, err
 	}
@@ -225,8 +250,10 @@ func countInto(tx *sql.Tx, station string, draws []countable, effects Effects) (
 // and adds each draw its cart's latest declaration precedes (the fold's rule)
 // to its cart's count, in the draws' order, each change's effects run as it
 // is made (runEffects; none for nil effects): the carts as charged, by id,
-// and each change made. Two statements, and the effects'.
-func chargeCarts(tx *sql.Tx, station string, draws []countable, effects Effects) (map[int64]Counted, []Counted, error) {
+// and each change made. A draw at fault leaves its cart as it was (rowSteps).
+// Two statements, and the effects'.
+func chargeCarts(tx *sql.Tx, station string, draws []countable, effects Effects, s *rowSteps) (map[int64]Counted,
+	[]Counted, error) {
 	var carts []int64
 	for _, d := range draws {
 		carts = append(carts, d.cart)
@@ -252,14 +279,25 @@ func chargeCarts(tx *sql.Tx, station string, draws []countable, effects Effects)
 		}
 		ch := Change{Station: station, Era: d.era, ID: d.id, Kind: d.kind, Reason: protocol.BinUOPDeltaReason(d.reason),
 			Part: d.part, Cart: d.cart, Payload: c.Payload, Before: int(c.Count), After: int(c.Count + d.parts)}
+		was, declared := c, decls[d.cart]
 		c.Count += d.parts
-		held[d.cart] = c
 		counted := Counted{Cart: d.cart, Payload: c.Payload, Parts: d.parts, Count: c.Count, Era: d.era, ID: d.id}
-		if effects != nil {
-			var err error
-			if counted, err = runEffects(tx, effects, ch, counted, held, decls); err != nil {
-				return nil, nil, err
+		done, err := s.run(verdictKey{d.era, d.id}, d.kind, atCount, func() (err error) {
+			if c.Count != int64(int32(c.Count)) {
+				return fmt.Errorf("cart %d would count %d, past the integer a count is stored in", d.cart, c.Count)
 			}
+			held[d.cart] = c
+			if effects != nil {
+				counted, err = runEffects(tx, effects, ch, counted, held, decls)
+			}
+			return err
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		if !done {
+			held[d.cart], decls[d.cart] = was, declared
+			continue
 		}
 		out = append(out, counted)
 	}
@@ -331,7 +369,8 @@ func writeCounts(tx *sql.Tx, station string, held map[int64]Counted, counted []C
 	}
 	if _, err := tx.Exec(`UPDATE station_log_verdicts v SET core_count = c.count
 		FROM unnest($2::bigint[], $3::bigint[], $4::bigint[]) c(era, id, count)
-		WHERE v.station_uid = $1 AND v.era = c.era AND v.id = c.id`, station, eras, ids, after); err != nil {
+		CROSS JOIN LATERAL (`+ByKeySQL("station_log_verdicts", "$1", "c.era", "c.id")+`) k
+		WHERE v.ctid = k.at`, station, eras, ids, after); err != nil {
 		return fmt.Errorf("record station %s's counts on %d verdicts: %w", station, len(counted), err)
 	}
 	return nil
@@ -359,7 +398,8 @@ func writeCartCounts(tx *sql.Tx, station string, held map[int64]Counted, counted
 // station's carts declared at its count (declareCarts). It returns the row as
 // taken, nil for none, and the carry's changes to carts' counts.
 // PIN: TestCutover_ASecondApplyOfTheCutoverRowAddsNothing
-func applyCutover(tx *sql.Tx, station string, era int64, rows []Row, effects Effects) (*Cutover, []Counted, error) {
+func applyCutover(tx *sql.Tx, station string, era int64, rows []Row, effects Effects, s *rowSteps) (*Cutover, []Counted,
+	error) {
 	var row *Row
 	for i := range rows {
 		if rows[i].Kind == KindCutover {
@@ -377,7 +417,7 @@ func applyCutover(tx *sql.Tx, station string, era int64, rows []Row, effects Eff
 	cut := &Cutover{Era: era, ID: row.ID}
 	var body cutoverBody
 	if err := json.Unmarshal(row.Body, &body); err != nil {
-		cut.Unread = err.Error()
+		s.unread(era, *row, err)
 	}
 	counted, err := carry(tx, station, cut, body.Carried, effects)
 	if err != nil {

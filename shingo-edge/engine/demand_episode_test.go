@@ -341,7 +341,7 @@ func TestChangeoverEpisode_MintsAndClosesOnce(t *testing.T) {
 	testutil.MustNoErr(t, err, "create from style")
 	toStyle, err := db.CreateStyle("TO", "", procID)
 	testutil.MustNoErr(t, err, "create to style")
-	coID, err := eng.changeoverService.Create(procID, &fromStyle, toStyle, "op", "", nil, nil, nil, nil)
+	coID, err := eng.changeoverService.Create(procID, &fromStyle, toStyle, "op", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "create changeover")
 	co, err := db.GetActiveProcessChangeover(procID)
 	if err != nil || co == nil {
@@ -521,7 +521,7 @@ func TestBackfillCellOrigin_JoinsTheProduceCellsEpisode(t *testing.T) {
 		t.Fatalf("read the process node: %v", err)
 	}
 
-	// The produce cell opens its episode as openEpisodeForProduce does.
+	// The produce cell opens its episode as its request does (requestOrigin).
 	want, _, err := eng.openCellEpisode(procID, claim,
 		protocol.EpisodeTriggerAutoreorder, 1, 40, false)
 	testutil.MustNoErr(t, err, "open the produce cell's episode")

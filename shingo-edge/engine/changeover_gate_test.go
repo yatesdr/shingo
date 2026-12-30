@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
@@ -94,12 +93,12 @@ func TestChangeover_PrematureComplete_OrdersInFlight_IsBlocked(t *testing.T) {
 }
 
 // TestChangeover_OrphanCancelStampsTask pins the orphan-cancellation handler:
-// when a linked order is cancelled outside cancelProcessChangeoverInternal (the
-// operator's per-order cancel button), the handler stamps the task ABANDONED, a
-// terminal state. The terminality assertion is the pin; the state name alone
-// would not catch it. NodeTaskCancelled is not terminal (IsTerminal assumes
-// only cancelProcessChangeoverInternal sets it), and this handler fires while
-// the changeover is still active.
+// when a linked order is cancelled outside a changeover CANCEL (the operator's
+// per-order cancel button), the handler stamps the task ABANDONED, a terminal
+// state. The terminality assertion is the pin; the state name alone would not
+// catch it. NodeTaskCancelled is not terminal (IsTerminal assumes only
+// CANCEL's writes, cancelChangeoverWrites, set it), and this handler fires
+// while the changeover is still active.
 //
 // Scar: at Hopkinsville two evac orders were cancelled from the per-order button
 // to free robots parked for an hour; the tasks were stamped cancelled, which is
@@ -134,7 +133,7 @@ func TestChangeover_OrphanCancelStampsTask(t *testing.T) {
 	testutil.MustNoErr(t, err, "get task after orphan cancel")
 	// The note says WHO from the order's own reason: never "by operator" for a
 	// cancel the fleet made.
-	if want := fmt.Sprintf("order %d cancelled: %s", orderID, why); updated.SkipNote != want {
+	if want := "order cancelled: " + why; updated.SkipNote != want {
 		t.Errorf("skip note = %q, want %q", updated.SkipNote, want)
 	}
 	if updated.State != domain.NodeTaskAbandoned {
@@ -177,14 +176,22 @@ func TestChangeover_OrphanFailStampsTask(t *testing.T) {
 	// taken by a fleet rejection or unrecoverable dispatch error).
 	db.UpdateOrderStatus(orderID, string(orders.StatusSubmitted))
 	db.UpdateOrderStatus(orderID, string(orders.StatusFailed))
+	const why = "the robot system took no order for it"
+	testutil.MustNoErr(t, db.InsertOrderHistory(orderID, string(orders.StatusSubmitted), string(orders.StatusFailed), why), "seed fail history")
 
 	order, _ := db.GetOrder(orderID)
 	emitOrderCompleted(eng, orderID, order.UUID, order.OrderType, &nodeID)
+	// Production's order: the completion, then the failure.
+	emitOrderFailed(eng, orderID, order.UUID, order.OrderType, why)
 
 	updated, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
 	testutil.MustNoErr(t, err, "get task after orphan fail")
 	if updated.State != domain.NodeTaskError {
 		t.Errorf("expected task state error, got %s", updated.State)
+	}
+	// The station's card and the Changeover page say it beside Retry and Skip.
+	if want := "order failed: " + why; updated.SkipNote != want {
+		t.Errorf("the reason on a position whose order failed = %q, want %q", updated.SkipNote, want)
 	}
 }
 

@@ -137,7 +137,7 @@ func TestCampaign_S1_SteadyRefill(t *testing.T) {
 	}
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := evidence(t, m, "settled at level", "CMP-S1", "S1-STD")
 	if st.OriginID != "" || st.Created != 0 {
 		t.Fatalf("a group standing at its level opened an episode: origin=%s created=%d",
@@ -148,7 +148,7 @@ func TestCampaign_S1_SteadyRefill(t *testing.T) {
 	_, err = db.Exec(`DELETE FROM bins WHERE label IN ('S1-BIN-1','S1-BIN-2')`)
 	testutil.MustNoErr(t, err, "press takes two")
 
-	m.Tick()
+	m.Tick(t.Context())
 	st = evidence(t, m, "two taken", "CMP-S1", "S1-STD")
 	if st.Created != 2 {
 		t.Fatalf("created=%d for a shortfall of 2 — the keeper must ask for the difference "+
@@ -156,7 +156,7 @@ func TestCampaign_S1_SteadyRefill(t *testing.T) {
 	}
 	origin := st.OriginID
 
-	m.Tick()
+	m.Tick(t.Context())
 	st = evidence(t, m, "re-tick, nothing new", "CMP-S1", "S1-STD")
 	if st.Created != 0 || st.Asked != 2 {
 		t.Errorf("second tick created=%d asked=%d — re-running must be harmless, and it is "+
@@ -167,7 +167,7 @@ func TestCampaign_S1_SteadyRefill(t *testing.T) {
 	// RISING edge. The episode must not close here.
 	landCarrier(t, db, bt, freePosition(t, db, grpID), "S1-BIN-5")
 	landCarrier(t, db, bt, freePosition(t, db, grpID), "S1-BIN-6")
-	m.Tick()
+	m.Tick(t.Context())
 	st = evidence(t, m, "rising edge (asks live)", "CMP-S1", "S1-STD")
 	if st.OriginID != origin {
 		t.Fatalf("episode closed on the rising edge — that is the duplicate window")
@@ -175,7 +175,7 @@ func TestCampaign_S1_SteadyRefill(t *testing.T) {
 
 	// The asks go terminal. The SETTLE edge.
 	terminaliseAsks(t, db, origin)
-	m.Tick()
+	m.Tick(t.Context())
 	st = evidence(t, m, "settle edge", "CMP-S1", "S1-STD")
 	if st.OriginID != "" {
 		t.Errorf("episode still open after the level settled and every ask went terminal: %s",
@@ -199,7 +199,7 @@ func TestCampaign_S2_DryMarketParksThenUnparks(t *testing.T) {
 	bt := types["S2-STD"]
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := evidence(t, m, "dry, first tick", "CMP-S2", "S2-STD")
 	origin := st.OriginID
 	if origin == "" {
@@ -213,7 +213,7 @@ func TestCampaign_S2_DryMarketParksThenUnparks(t *testing.T) {
 
 	// Ten ticks with nothing to source. THE COUNT MUST NOT MOVE.
 	for i := 0; i < 10; i++ {
-		m.Tick()
+		m.Tick(t.Context())
 	}
 	st = evidence(t, m, "after 10 dry ticks", "CMP-S2", "S2-STD")
 	if st.Created != 0 {
@@ -237,7 +237,7 @@ func TestCampaign_S2_DryMarketParksThenUnparks(t *testing.T) {
 	testutil.MustNoErr(t, db.CreateNode(market), "market slot")
 	landCarrier(t, db, bt, market.ID, "S2-MARKET-BIN")
 	mntOutsideEmpty(t, db, bt, "CMP-S2-MARKET2")
-	m.Tick()
+	m.Tick(t.Context())
 	st = evidence(t, m, "market has a carrier", "CMP-S2", "S2-STD")
 	if st.Created != 2 || st.OriginID != origin {
 		t.Errorf("once the market had a carrier: created=%d origin=%s, want 2 asks on %s",
@@ -248,7 +248,7 @@ func TestCampaign_S2_DryMarketParksThenUnparks(t *testing.T) {
 	landCarrier(t, db, bt, freePosition(t, db, grpID), "S2-BIN-1")
 	landCarrier(t, db, bt, freePosition(t, db, grpID), "S2-BIN-2")
 	terminaliseAsks(t, db, origin)
-	m.Tick()
+	m.Tick(t.Context())
 	st = evidence(t, m, "unparked + settled", "CMP-S2", "S2-STD")
 	if st.OriginID != "" {
 		t.Errorf("episode did not settle once the level was met and the asks went terminal")
@@ -279,7 +279,7 @@ func TestCampaign_S3_LastSlotBoundsTheAskCount(t *testing.T) {
 	}
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := evidence(t, m, "gap 4, one slot free", "CMP-S3", "S3-STD")
 	if st.Gap != 4 {
 		t.Fatalf("gap=%d, want 4 — the fixture no longer builds the case", st.Gap)
@@ -305,13 +305,13 @@ func TestCampaign_S4_DigChildDoesNotInflateAsked(t *testing.T) {
 	mntOutsideEmpty(t, db, types["S4-STD"], "CMP-S4-MARKET2")
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := evidence(t, m, "two asks out", "CMP-S4", "S4-STD")
 	origin := st.OriginID
 	if st.Created != 2 {
 		t.Fatalf("setup: created=%d, want 2", st.Created)
 	}
-	m.Tick()
+	m.Tick(t.Context())
 	askedBefore := evidence(t, m, "baseline asked", "CMP-S4", "S4-STD").Asked
 
 	// One ask hits a buried source and becomes a compound parent; the dig child
@@ -329,7 +329,7 @@ func TestCampaign_S4_DigChildDoesNotInflateAsked(t *testing.T) {
 	}
 	testutil.MustNoErr(t, db.CreateOrder(child), "create dig child")
 
-	m.Tick()
+	m.Tick(t.Context())
 	st = evidence(t, m, "after a dig child", "CMP-S4", "S4-STD")
 	if st.Asked != askedBefore {
 		t.Errorf("asked moved %d -> %d when a compound child inherited the origin. The count "+
@@ -354,13 +354,13 @@ func TestCampaign_S5_RestartInBothWindows(t *testing.T) {
 
 	// ── Window A: mint + asks, then restart.
 	first := eng.KanbanKeeper()
-	first.Tick()
+	first.Tick(t.Context())
 	a := evidence(t, first, "window A: before restart", "CMP-S5", "S5-STD")
 	if a.Created == 0 {
 		t.Fatal("setup: no asks created")
 	}
 	restartedA := NewKanbanKeeper(eng, func() time.Time { return time.Now().UTC() })
-	restartedA.Tick()
+	restartedA.Tick(t.Context())
 	ar := evidence(t, restartedA, "window A: after restart", "CMP-S5", "S5-STD")
 	if ar.Created != 0 || ar.OriginID != a.OriginID || ar.Asked != a.Created {
 		t.Errorf("window A restart diverged: created=%d origin=%s asked=%d (was origin=%s created=%d)",
@@ -386,7 +386,7 @@ func TestCampaign_S5_RestartInBothWindows(t *testing.T) {
 	testutil.MustNoErr(t, err, "erase the asks, keep the episode")
 
 	restartedB := NewKanbanKeeper(eng, func() time.Time { return time.Now().UTC() })
-	restartedB.Tick()
+	restartedB.Tick(t.Context())
 	br := evidence(t, restartedB, "window B: after restart", "CMP-S5", "S5-STD")
 	if br.OriginID != a.OriginID {
 		t.Errorf("window B re-minted the episode: %s -> %s. The open-key index is the guard, "+
@@ -417,7 +417,7 @@ func TestCampaign_S6_ChangeoverMovesTheDemandBetweenTypes(t *testing.T) {
 	grpID, types := campaignGroup(t, db, "CMP-S6", 6, map[string]int{"S6-BIG": 2, "S6-SMALL": 2})
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	big := evidence(t, m, "pre-changeover BIG", "CMP-S6", "S6-BIG")
 	small := evidence(t, m, "pre-changeover SMALL", "CMP-S6", "S6-SMALL")
 	if big.OriginID == "" || small.OriginID == "" {
@@ -433,7 +433,7 @@ func TestCampaign_S6_ChangeoverMovesTheDemandBetweenTypes(t *testing.T) {
 		GroupNodeID: grpID, BinTypeID: types["S6-SMALL"], Want: 4,
 	}), "raise SMALL")
 
-	m.Tick()
+	m.Tick(t.Context())
 	smallAfter := evidence(t, m, "post-changeover SMALL", "CMP-S6", "S6-SMALL")
 	if smallAfter.Want != 4 {
 		t.Errorf("SMALL want=%d, want 4 — the keeper reads config every tick", smallAfter.Want)
@@ -481,7 +481,7 @@ func TestCampaign_S7_WrongTypePressureBaseline(t *testing.T) {
 	}
 
 	m := eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := evidence(t, m, "4 wrong-type resident", "CMP-S7", "S7-WANTED")
 
 	if st.Resident != 0 {
@@ -537,7 +537,7 @@ func TestCampaign_S8_MixChurnCost(t *testing.T) {
 		}
 	}
 
-	m.Tick()
+	m.Tick(t.Context())
 	record("mix 3/3")
 
 	// The mix moves three times, the way a shift of changeovers moves it.
@@ -546,7 +546,7 @@ func TestCampaign_S8_MixChurnCost(t *testing.T) {
 			GroupNodeID: grpID, BinTypeID: types["S8-A"], Want: mix.a}), "set A")
 		testutil.MustNoErr(t, db.SetKanbanLevel(store.KanbanLevel{
 			GroupNodeID: grpID, BinTypeID: types["S8-B"], Want: mix.b}), "set B")
-		m.Tick()
+		m.Tick(t.Context())
 		record(fmt.Sprintf("mix %d/%d (flip %d)", mix.a, mix.b, i+1))
 	}
 

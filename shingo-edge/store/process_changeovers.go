@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 
 	"shingoedge/domain"
@@ -28,6 +29,12 @@ func (db *DB) ListRecentProcessChangeovers(processID int64, limit int) ([]proces
 // (processes.GetActiveChangeover).
 func (db *DB) GetActiveProcessChangeover(processID int64) (*processes.Changeover, error) {
 	return processes.GetActiveChangeover(db.DB, processID)
+}
+
+// LatestProcessChangeover returns a process's open changeover, else the last
+// one made, or nil when it has none (processes.LatestChangeover).
+func (db *DB) LatestProcessChangeover(processID int64) (*processes.Changeover, error) {
+	return processes.LatestChangeover(db.DB, processID)
 }
 
 // GetProcessChangeoverByID returns one changeover, or nil when the row is gone
@@ -81,23 +88,6 @@ func (db *DB) InsertCompletedChangeover(processID int64, fromStyleID *int64, toS
 	return processes.InsertCompletedChangeover(db.DB, processID, fromStyleID, toStyleID, calledBy, triggeredBy, notes)
 }
 
-// ListChangeoverStationTasks returns every changeover_station_task
-// for one changeover.
-func (db *DB) ListChangeoverStationTasks(changeoverID int64) ([]processes.StationTask, error) {
-	return processes.ListChangeoverStationTasks(db.DB, changeoverID)
-}
-
-// UpdateChangeoverStationTaskState writes the state on a station task.
-func (db *DB) UpdateChangeoverStationTaskState(id int64, state domain.StationTaskState) error {
-	return processes.UpdateChangeoverStationTaskState(db.DB, id, state)
-}
-
-// GetChangeoverStationTaskByStation returns the station task for one
-// (changeover, station) pair.
-func (db *DB) GetChangeoverStationTaskByStation(changeoverID, stationID int64) (*processes.StationTask, error) {
-	return processes.GetChangeoverStationTaskByStation(db.DB, changeoverID, stationID)
-}
-
 // ListChangeoverNodeTasks returns every changeover_node_task for a
 // changeover.
 func (db *DB) ListChangeoverNodeTasks(changeoverID int64) ([]processes.NodeTask, error) {
@@ -130,9 +120,41 @@ func (db *DB) GetChangeoverNodeTaskByEvacOrderID(orderID int64) (*processes.Node
 	return processes.GetChangeoverNodeTaskByEvacOrderID(db.DB, orderID)
 }
 
-// UpdateChangeoverNodeTaskState writes the state on a node task.
+// UpdateChangeoverNodeTaskState writes the state on a node task, guarded by
+// the transition table (processes.UpdateChangeoverNodeTaskState).
 func (db *DB) UpdateChangeoverNodeTaskState(id int64, state domain.NodeTaskState) error {
 	return processes.UpdateChangeoverNodeTaskState(db.DB, id, state)
+}
+
+// MarkChangeoverCancellingIn marks the active changeover id cancelling inside
+// tx (processes.MarkChangeoverCancellingIn).
+func MarkChangeoverCancellingIn(tx *sql.Tx, id int64) (bool, error) {
+	return processes.MarkChangeoverCancellingIn(tx, id)
+}
+
+// ReopenCancellingChangeover puts a cancelling changeover back to active
+// (processes.ReopenCancellingChangeover).
+func (db *DB) ReopenCancellingChangeover(id int64) (bool, error) {
+	return processes.ReopenCancellingChangeover(db.DB, id)
+}
+
+// MarkStartRefused begins the taking back of a START Core refused
+// (processes.MarkStartRefused).
+func (db *DB) MarkStartRefused(id int64, why string) (bool, error) {
+	return processes.MarkStartRefused(db.DB, id, why)
+}
+
+// ClaimWaitingNodeTask moves a waiting node task to to, swap_required or
+// unchanged, for the one caller that plans it, while its changeover is active
+// (processes.ClaimWaitingNodeTask).
+func (db *DB) ClaimWaitingNodeTask(id int64, to domain.NodeTaskState) (bool, error) {
+	return processes.ClaimWaitingNodeTask(db.DB, id, to)
+}
+
+// PutBackReleasedNodeTask writes was on a node task still at released by
+// orderID's release. See processes.PutBackReleasedNodeTask.
+func (db *DB) PutBackReleasedNodeTask(id, orderID int64, was domain.NodeTaskState) error {
+	return processes.PutBackReleasedNodeTask(db.DB, id, orderID, was)
 }
 
 // SetChangeoverNodeTaskSkipNote writes the operator-facing skip message

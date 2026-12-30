@@ -1,6 +1,6 @@
 # Scars
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 The incidents behind a rule in the code that no test pins yet. This is the one record page under `docs/`
 ([ground rules](ground-rules.md), "Comments and scars"): an incident a test pins is told in that test's doc, and a
@@ -161,22 +161,7 @@ At Hopkinsville the delivered handler judged a press-index R1 leg by its
 process node, the press, while the leg's bin was staged at the paired index
 node, and bound an empty tote to the press. A complex order's destination is
 its steps' final dropoff (deliveredAtNode), not its DeliveryNode.
-Owes a test: a complex order whose DeliveryNode is the seat and whose final dropoff is elsewhere raises no delivered-not-bound alarm at the seat.
-
-### edge-engine-outbound-stale-claim
-A loader's outbound edited in Core, or a loader retired and recreated, left
-the old outbound on stored claims, and with two L2 doors reading different
-sources one bin's move went to the old destination and the next's to the new.
-Core's loader outbound wins over the claim's (outboundDest).
-Owes a test: a claim whose outbound differs from its Core loader's files the L2 and the U2 to the loader's (TestPinOutbound_RoutesToTheLoadersOutbound_AtAllThreeSites runs on the loader's own SynthClaim, so it cannot tell).
-
-### edge-engine-l2-guard-sibling-row
-The L1 confirm once looked up by the process node tapped at and missed a
-shared loader's order tracked at a sibling row (told in
-TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount). The L2
-guard keys on the core node for the same reason: an L2 filed at a sibling row
-is the slot's bin leaving (outboundMoveInFlight).
-Owes a test: an outbound move tracked at a sibling process row of the same core node reads as in flight.
+PIN: TestDeliveredCheck_AComplexLegIsJudgedByItsStoredStepsLastDropoff
 
 ### engine-carrier-retire-fk-fallback
 The bulk retire of empty carrier nodes is one DELETE, and one node a foreign key

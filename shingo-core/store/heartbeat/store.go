@@ -29,7 +29,7 @@ func logStamp(t time.Time) string {
 // PIN: TestListEvents_ReadsTheCopyAsTheTicks
 // PIN: TestListEvents_AnEdgeThatStartsShippingCountsEachTickOnce
 func ListEvents(db *sql.DB, cellID string, since, until time.Time) ([]PartEvent, error) {
-	return logTicks(db, `s.station_uid = $1 AND s.body->>'at' >= $2 AND s.body->>'at' <= $3`,
+	return logTicks(db, `station_log s WHERE s.station_uid = $1 AND s.body->>'at' >= $2 AND s.body->>'at' <= $3`,
 		cellID, logStamp(since), logStamp(until))
 }
 
@@ -37,25 +37,26 @@ func ListEvents(db *sql.DB, cellID string, since, until time.Time) ([]PartEvent,
 // era that a page of station's log stored (stationlog.Result.Stored): the
 // cells pages' live pulse for a log page, read as ListEvents reads them.
 // PIN: TestHandleLogPage_AStoredTickPulsesTheCells
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 func StoredTicks(db *sql.DB, station string, era int64, ids []int64) ([]PartEvent, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	return logTicks(db, `s.station_uid = $1 AND s.era = $2 AND s.id = ANY($3::bigint[])`, station, era, ids)
+	return logTicks(db, `unnest($3::bigint[]) k(id)
+		 CROSS JOIN LATERAL (`+stationlog.ByKeySQL("station_log", "$1", "$2::bigint", "k.id")+`) s WHERE true`, station, era, ids)
 }
 
-// logTicks is the readings of Core's copy matching where (on alias s, with
-// args) below where Core closed their era, if it did
-// (stationlog.BelowCloseSQL), that are ticks (helpers.StationLogTickSQL),
-// ascending by at. An event's ID and
+// logTicks is the readings among the rows of Core's copy that from names (a
+// FROM item s and its WHERE, with args), below where Core closed their era, if
+// it did (stationlog.BelowCloseSQL), that are ticks
+// (helpers.StationLogTickSQL), ascending by at. An event's ID and
 // EdgeSnapshotID are its id in the copy.
-func logTicks(db *sql.DB, where string, args ...any) ([]PartEvent, error) {
+func logTicks(db *sql.DB, from string, args ...any) ([]PartEvent, error) {
 	rows, err := db.Query(
 		`SELECT s.id, s.station_uid, (s.body->>'at')::timestamptz, s.id, (s.body->>'value')::bigint,
 		        (s.body->>'delta')::bigint, COALESCE(s.body->>'anomaly', ''), (s.body->>'process')::bigint,
 		        (s.body->>'style')::bigint
-		 FROM station_log s
-		 WHERE `+where+` AND s.kind = '`+protocol.LogKindReading+`' AND `+stationlog.BelowCloseSQL("s")+`
+		 FROM `+from+` AND s.kind = '`+protocol.LogKindReading+`' AND `+stationlog.BelowCloseSQL("s")+`
 		   AND `+helpers.StationLogTickSQL("s")+`
 		 ORDER BY s.body->>'at', s.era, s.id`, args...)
 	if err != nil {

@@ -34,6 +34,7 @@ func (h *Handlers) handleOrders(w http.ResponseWriter, r *http.Request) {
 		knownNodes = append(knownNodes, name)
 	}
 
+	offers, refused := h.engine.StationService().OrderReleaseOffers(orders)
 	data := map[string]any{
 		"Page":            "orders",
 		"Processes":       processes,
@@ -47,14 +48,16 @@ func (h *Handlers) handleOrders(w http.ResponseWriter, r *http.Request) {
 		// WHY a parked order waits, and without a duration beside it the
 		// sentence reads the same at forty seconds and at four hours.
 		"WaitSince": h.engine.OrderService().WaitSince(orders),
-		// What became of the bin a cancelled order left on a robot — one line
-		// under the status, only where Core sent a notice (bin_returns).
+		// What became of the bins a cancelled or failed order left — a line
+		// per bin under the status, only where Core sent a notice (bin_returns).
 		"BinReturns": h.engine.OrderService().BinReturnLines(orders),
 		// Why each ended order ended — Core's reason, one line.
 		"EndReasons": h.engine.OrderService().EndReasons(orders),
 		// What each staged order's Release asks: a count only where its offer
-		// shows the count keypad, else the offer's one button (orders-body.html).
-		"ReleaseOffers": h.engine.StationService().OrderReleaseOffers(orders),
+		// shows the count keypad, else the offer's one button (orders-body.html);
+		// ReleaseRefused is why its door refuses one now.
+		"ReleaseOffers":  offers,
+		"ReleaseRefused": refused,
 	}
 
 	h.renderTemplate(w, r, "orders.html", data)
@@ -71,15 +74,17 @@ func (h *Handlers) handleOrdersPartial(w http.ResponseWriter, r *http.Request) {
 	filterStatus := r.URL.Query().Get("status")
 	orders, pager := h.ordersView(activeProcessID, filterStatus, requestedPage(r))
 
+	offers, refused := h.engine.StationService().OrderReleaseOffers(orders)
 	data := map[string]any{
 		"ActiveOrders": orders,
 		"Pager":        pager,
 		// Same map the page builds — the partial IS the page's rows, and a
 		// refresh that dropped the clock would blank it every three seconds.
-		"WaitSince":     h.engine.OrderService().WaitSince(orders),
-		"BinReturns":    h.engine.OrderService().BinReturnLines(orders),
-		"EndReasons":    h.engine.OrderService().EndReasons(orders),
-		"ReleaseOffers": h.engine.StationService().OrderReleaseOffers(orders),
+		"WaitSince":      h.engine.OrderService().WaitSince(orders),
+		"BinReturns":     h.engine.OrderService().BinReturnLines(orders),
+		"EndReasons":     h.engine.OrderService().EndReasons(orders),
+		"ReleaseOffers":  offers,
+		"ReleaseRefused": refused,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.tmpl.ExecuteTemplate(w, "orders-body", data); err != nil {

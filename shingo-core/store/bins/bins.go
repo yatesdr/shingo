@@ -143,7 +143,8 @@ const BinJoinQuery = `SELECT b.id, b.bin_type_id, b.label, b.description, b.node
 	COALESCE(b.quality_hold, false) AS quality_hold,
 	COALESCE(n.is_synthetic, false) AS node_synthetic,
 	NOT COALESCE(n.enabled, true) AS node_disabled,
-	b.totes_on_cart, bt.totes_per_layer, b.held_since
+	b.totes_on_cart, bt.totes_per_layer, b.held_since,
+	` + helpers.LostByHandSQL + ` AS lost_by_hand
 	` + BinFromClause
 
 // BinFromClause is the FROM/JOIN half of every bin-reading query, split out of
@@ -443,9 +444,9 @@ func IsLinePosition(db *sql.DB, nodeName string) (bool, error) {
 // home whose clear is running (helpers.LiveClearOnNodeSQL) is not kept out, for
 // any asker, while nobody holds its carrier: the clear holds it when it moves
 // it, a pull that takes it holds it, and an ended clear has no live parent. The
-// live loader positions are an uncorrelated NOT IN, so Postgres can hash them
-// once; it is sound because bin_loader_homes.position_node_id is NOT NULL and
-// b.node_id IS NOT NULL is an earlier clause.
+// live loader positions are a NOT IN (sound: position_node_id and b.node_id are
+// NOT NULL), hashed once only while every expression is a parameter or NULL; a
+// column (KanbanResidentsOfTypeSQL's kt.kanban) runs it again for each row.
 // A level is of EMPTIES: this WHERE is one of the five fragments a kanban of fulls would widen.
 // PIN: TestClearHome_TheExemptionClosesWhenTheJobEnds_WithNoWrite
 func emptyCarrierWhere(destExpr, groupExpr, partExpr string) string {
@@ -664,7 +665,8 @@ func ScanBin(row interface{ Scan(...any) error }) (*Bin, error) {
 		&b.LoadedAt, &b.AnomalyAt, &b.AnomalyNote, &b.CreatedAt, &b.UpdatedAt, &b.BinTypeCode, &b.NodeName, &b.UOPCapacity,
 		&b.CarrierRequiredRobotGroup, &b.BinTypeBare, &b.BinFamilyID, &b.PayloadRobotGroup,
 		&b.PayloadNearEmptyEnabled, &b.PayloadNearEmptyGroup, &b.PayloadNearEmptyPct,
-		&reservedBy, &b.QualityHold, &b.AtSyntheticNode, &b.AtDisabledNode, &b.TotesOnCart, &b.TotesPerLayer, &b.HeldSince)
+		&reservedBy, &b.QualityHold, &b.AtSyntheticNode, &b.AtDisabledNode, &b.TotesOnCart, &b.TotesPerLayer, &b.HeldSince,
+		&b.LostByHand)
 	if err != nil {
 		return nil, err
 	}
@@ -942,8 +944,9 @@ func CatchUpPlacementSeq(db *sql.DB, high int64) (from int64, moved bool, err er
 	return from, err == nil, err
 }
 
-// Get fetches a bin by ID with its joined bin_type code and node name.
-func Get(db *sql.DB, id int64) (*Bin, error) {
+// Get fetches a bin by ID with its joined bin_type code and node name, on the
+// database or on a caller's transaction.
+func Get(db helpers.QueryRower, id int64) (*Bin, error) {
 	row := db.QueryRow(fmt.Sprintf(`%s WHERE b.id=$1`, BinJoinQuery), id)
 	return ScanBin(row)
 }
@@ -1614,7 +1617,7 @@ type Lift struct {
 // LiftToTransitTx is the lift, on the caller's transaction, as its first bins
 // write: it locks the stations of the node the bin leaves (helpers.LockMovesTx),
 // moves the bin off that node (re-checked) to transit and drops its anomaly
-// note. It ends no generation: delta_epoch is the cart's load (a clear, a set,
+// note and what a release left of its quality hold. It ends no generation: delta_epoch is the cart's load (a clear, a set,
 // a load or a claim changes it), and a stroke is charged by the station's log,
 // not by a window a generation fences. Each lift stamps last_lift_at
 // (LeftSince), draws a stamp (Lift.PlacedSeq), writes its placement and reads
@@ -1637,7 +1640,7 @@ func LiftToTransitTx(tx *sql.Tx, binID, transitNodeID int64, now time.Time) (Lif
 			return errNotMoved
 		}
 		return tx.QueryRow(`UPDATE bins SET node_id=$1, anomaly_note='', updated_at=$3::timestamptz,
-			last_lift_at = $3::timestamptz
+			last_lift_at = $3::timestamptz, `+helpers.ReleasedHoldEndsSQL+`
 		WHERE id=$2 AND `+helpers.NodeIsSQL("$4")+`
 		RETURNING delta_epoch, uop_remaining, payload_code, nextval('bin_placement_seq'), `+LifecycleAddressAtSQL(left),
 			transitNodeID, binID, now, helpers.NullNode(from.ID)).Scan(append([]any{&l.Epoch,
@@ -1779,7 +1782,7 @@ func ListOnTransit(db *sql.DB, transitName string) ([]TransitBin, error) {
 // the bin last was, so the operator gets a map pin instead of a search. COALESCE
 // keeps an earlier stamp (the state is "still unresolved"), and the note is
 // overwritten: a later sweep may know better. An unchanged note writes nothing,
-// since the stranded sweep re-marks every stranded bin every two seconds and
+// since a sweep re-marks a bin it still finds stranded every time it runs, and
 // updated_at is the "when did this bin last do something" proxy. A cleared
 // stamp is re-stamped even under the same note: ClearAnomaly and RecordCount
 // clear the stamp and keep the note, so a bin stranded again the same way
@@ -1958,12 +1961,12 @@ func FindPartialToFinish(db *sql.DB, payloadCode string, places []string, exclud
 // LockForHold locks a bin for the bin hold: locked_by 'hold', the marker the
 // unlock paths trust and a person's lock never carries. The lock IS the hold
 // - BinUnclaimedSQL reads locked=false on both the SQL and Go sides, so the
-// cart is unsourced the moment it lands. It is one conditional write, as it
-// runs after the load commits: a cart an order claimed in that gap stays the
+// cart is unsourced from the moment it is loaded: the LOAD runs it in its own
+// transaction. It is one conditional write: a cart an order claims stays the
 // order's, claimed and not held, and a cart a person locked by hand stays
 // theirs, never converted. A bin it leaves alone is no error.
 // PIN: TestBinHold_TheHoldTakesOnlyAFreeCart
-func LockForHold(db *sql.DB, binID int64) error {
+func LockForHold(db binExecer, binID int64) error {
 	if _, err := db.Exec(`UPDATE bins SET locked=true, locked_by='hold', locked_at=$2, updated_at=$2
 		WHERE id=$1 AND claimed_by IS NULL AND (locked=false OR locked_by='hold')`,
 		binID, clock.Now().UTC()); err != nil {
@@ -1994,7 +1997,7 @@ func scanHoldRelease(row interface{ Scan(...any) error }) (HoldRelease, error) {
 // expired. ONLY a hold lock is touched - a lock a person placed by hand stays
 // until they clear it. It returns the bin when a hold came off, nil when the
 // bin held none, so the caller announces only a real unlock.
-func UnlockHold(db *sql.DB, binID int64) (*HoldRelease, error) {
+func UnlockHold(db helpers.QueryRower, binID int64) (*HoldRelease, error) {
 	r, err := scanHoldRelease(db.QueryRow(`UPDATE bins SET locked=false, locked_by='', locked_at=NULL, updated_at=$2
 		WHERE id=$1 AND locked_by='hold'`+holdReleaseReturning, binID, clock.Now().UTC()))
 	if errors.Is(err, sql.ErrNoRows) {

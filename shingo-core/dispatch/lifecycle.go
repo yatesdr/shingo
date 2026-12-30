@@ -77,6 +77,16 @@ func IsConcurrentTransition(err error) bool {
 	return errors.As(err, &ct)
 }
 
+// MovedUnderThePass reports a dispatch refused because the order moved since
+// the pass read it: another caller won its ask (ConcurrentTransition), or its
+// create's plan write was refused (orders.ErrPlanChangeRefused: cancelled or
+// re-planned). Nothing was held and nothing was sent, so the caller yields and
+// the next pass reads the order again; it is not the fleet refusing.
+// PIN: TestMovedUnderThePass, TestScanner_APlanChangedUnderTheCreateYields
+func MovedUnderThePass(err error) bool {
+	return IsConcurrentTransition(err) || errors.Is(err, orders.ErrPlanChangeRefused)
+}
+
 // Event is the audit/context payload for a transition. Not a routing
 // key — the (from, to) pair routes; this carries data actions and audit
 // need. PreviousStatus is set by transition() before firing actions.
@@ -180,10 +190,10 @@ var actionMap = map[transitionKey][]Action{
 	{from: StatusFaulted, to: StatusFailed}:    {fireFailed},
 	{from: StatusFaulted, to: StatusCancelled}: {fireCancelled},
 
-	// Failure paths notify engine wiring via the EventBus failure event.
-	// Delivered → Failed covers the rare post-delivery failure (crash
-	// recovery, late detection of bad delivery). No return order follows a
-	// failure (engine/wiring.go: a failed order's bin is not returned).
+	// Failure paths notify engine wiring via the EventBus failure event, which
+	// sends home a bin the failed order had set down short of its last drop
+	// (engine returnSetDownBins). Delivered → Failed covers the rare
+	// post-delivery failure (crash recovery, late detection of bad delivery).
 	{from: StatusPending, to: StatusFailed}:      {fireFailed},
 	{from: StatusSourcing, to: StatusFailed}:     {fireFailed},
 	{from: StatusQueued, to: StatusFailed}:       {fireFailed},
@@ -235,6 +245,7 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 	tell := s.tellOf(ev)
 	var err error
 	var told orders.Told
+	var ended store.Ended
 	if protocol.IsTerminal(to) {
 		detail := ev.ErrorDetail
 		if detail == "" {
@@ -245,18 +256,24 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 		// status write and the history row belong to the winner — so a refusal
 		// here never strands a hold.
 		var won bool
-		var job string
-		told, job, won, err = s.db.TerminalizeOrderWithReason(ord.ID, to, detail, s.historyReason(ord, to, ev), tell)
+		told, ended, won, err = s.db.TerminalizeOrderWithReason(ord.ID, to, detail, s.historyReason(ord, to, ev), tell)
 		if err == nil && !won {
 			return ConcurrentTransition{OrderID: ord.ID, Expected: from, To: to}
 		}
-		// A cancel stops the job its ending finds on the row: a handover's yes
-		// that landed after the caller read the order names a job only this
-		// write sees, stopped before the cancelled event fires.
+		// A won cancel stops the job its ending finds on the row (a handover's
+		// yes that landed after the caller read the order names a job only this
+		// write sees), else the caller's copy's, before the cancelled event
+		// fires. A refused stop is left to the terminate chase.
 		// PIN: TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob
 		// PIN: TestCancelOrder_ACancelReadBeforeTheYesStopsTheFleetJob
-		if err == nil && to == StatusCancelled && job != "" && job != ord.VendorOrderID {
-			s.stopFleetJob(job)
+		if err == nil && to == StatusCancelled {
+			job := ended.Job
+			if job == "" {
+				job = ord.VendorOrderID
+			}
+			if job != "" {
+				s.stopFleetJob(job)
+			}
 		}
 	} else {
 		detail := ev.Reason
@@ -275,25 +292,25 @@ func (s *LifecycleService) transition(ord *orders.Order, to protocol.Status, ev 
 	if err != nil {
 		return fmt.Errorf("persist %s→%s: %w", from, to, err)
 	}
-	s.afterTransition(ord, from, to, told, ev)
+	s.afterTransition(ord, from, to, told, ended, ev)
 	return nil
 }
 
-// transitionTx is transition's non-terminal write on the caller's transaction,
-// for a caller that has to commit the status with other work — acquireHand
-// commits slot, bins, lanes and `dispatched` together.
+// transitionTx is transition's write on the caller's transaction, for a caller
+// that commits the status with other work: acquireHand's slot, bins and lanes,
+// a tap that ends the trip its cart no longer owes (skipTx), or a receipt
+// (confirmTx). Of the terminals it writes `skipped` and `confirmed`: the others
+// stop a fleet job, which is transition's to do.
 //
-// It validates and writes; it does NOT touch ord or run the transition's
-// actions, because the caller may still roll back. It returns the function that
-// does both, which the caller runs only after its commit succeeds. A 0-row CAS
-// is a ConcurrentTransition, exactly as in transition: the order moved under us,
-// and the caller rolls back and yields.
+// It does NOT touch ord or run the transition's actions: it returns the
+// function that does both, which the caller runs once its commit succeeds. A
+// 0-row CAS is a ConcurrentTransition, as in transition.
 func (s *LifecycleService) transitionTx(tx *sql.Tx, ord *orders.Order, to protocol.Status, ev Event) (func(), error) {
 	from := ord.Status
 	if !protocol.IsValidTransition(from, to) {
 		return nil, IllegalTransition{From: from, To: to}
 	}
-	if protocol.IsTerminal(to) {
+	if protocol.IsTerminal(to) && to != StatusSkipped && to != StatusConfirmed {
 		return nil, fmt.Errorf("transitionTx: %s→%s is terminal; terminal writes go through transition", from, to)
 	}
 	if to == StatusQueued && ord.QueueCode == "" {
@@ -306,21 +323,30 @@ func (s *LifecycleService) transitionTx(tx *sql.Tx, ord *orders.Order, to protoc
 	}
 	// The station's tell rides tx with the status: it is sent if and only if
 	// the caller commits.
-	told, moved, err := s.db.UpdateOrderStatusFromWithReasonTx(tx, ord.ID, string(from), string(to), detail, s.historyReason(ord, to, ev), s.tellOf(ev))
+	var told orders.Told
+	var ended store.Ended
+	var moved bool
+	var err error
+	if protocol.IsTerminal(to) {
+		told, ended, moved, err = s.db.TerminalizeOrderTx(tx, ord.ID, to, detail, s.historyReason(ord, to, ev), s.tellOf(ev))
+	} else {
+		told, moved, err = s.db.UpdateOrderStatusFromWithReasonTx(tx, ord.ID, string(from), string(to), detail, s.historyReason(ord, to, ev), s.tellOf(ev))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("persist %s→%s: %w", from, to, err)
 	}
 	if !moved {
 		return nil, ConcurrentTransition{OrderID: ord.ID, Expected: from, To: to}
 	}
-	return func() { s.afterTransition(ord, from, to, told, ev) }, nil
+	return func() { s.afterTransition(ord, from, to, told, ended, ev) }, nil
 }
 
 // afterTransition is what a transition does once its write has committed: the
 // in-memory order catches up with the row the write read back (its status, its
-// robot, the version its station was told), the futility detector sees the step,
-// and the transition's actions run.
-func (s *LifecycleService) afterTransition(ord *orders.Order, from, to protocol.Status, told orders.Told, ev Event) {
+// robot, the version its station was told), a quality hold the end put back is
+// pushed to the stations, the futility detector sees the step, and the
+// transition's actions run.
+func (s *LifecycleService) afterTransition(ord *orders.Order, from, to protocol.Status, told orders.Told, ended store.Ended, ev Event) {
 	ord.Status = to
 	ord.Version = told.Version
 	if told.RobotID != "" {
@@ -333,6 +359,9 @@ func (s *LifecycleService) afterTransition(ord *orders.Order, from, to protocol.
 	// dispatched→queued is exactly that — leaving a waiting order blank.
 	if !protocol.CanHoldWait(protocol.Status(to)) {
 		ord.QueueReason, ord.QueueCode, ord.QueueCause = "", "", ""
+	}
+	if ended.HeldAgain != 0 {
+		s.emitter.EmitBinHeld(ended.HeldAgain)
 	}
 
 	// Futility accounting, for every write through transition(). Not every
@@ -434,38 +463,36 @@ type CancelCause struct {
 	Actor string
 }
 
-// CancelOrder transitions any non-terminal status to Cancelled: it cancels the
-// vendor order its caller's copy names, then writes the status atomically
-// (with bin claim release). A job the row names and the copy does not is
-// stopped by the ending itself (transition). Caller supplies the loaded order,
-// the station ID for the emitter, a reason, and who and why (CancelCause).
-func (s *LifecycleService) CancelOrder(ord *orders.Order, stationID, reason string, cause CancelCause) {
+// CancelOrder transitions any non-terminal status to Cancelled: it writes the
+// status atomically (with bin claim release), then the ending stops the fleet
+// job (transition). Written first, so the fleet's stop echo finds the order
+// cancelled with its who and why and does not end it again as a fleet stop.
+// Caller supplies the loaded order, the station ID for the emitter, a reason,
+// and who and why (CancelCause). A cancel that was not written is logged here and
+// is the error, for a caller that answers somebody.
+// PIN: TestCancelOrder_TheFleetsStopEchoKeepsWhoCancelled
+func (s *LifecycleService) CancelOrder(ord *orders.Order, stationID, reason string, cause CancelCause) error {
 	if protocol.IsTerminal(ord.Status) {
 		// Idempotent: already terminal, nothing to do. Mirrors the
 		// behaviour of the previous implementation (which silently
 		// no-op'd via the inline terminal check).
-		return
-	}
-
-	// Cancel the vendor leg first so we don't leave a robot moving for an
-	// already-cancelled order. Fleet errors are logged but don't block
-	// the local cancellation.
-	if ord.VendorOrderID != "" {
-		s.stopFleetJob(ord.VendorOrderID)
+		return nil
 	}
 
 	actor := cause.Actor
 	if actor == "" {
 		actor = "system:" + stationID
 	}
-	if err := s.transition(ord, StatusCancelled, Event{
+	err := s.transition(ord, StatusCancelled, Event{
 		Actor:     actor,
 		Reason:    reason,
 		ErrorCode: string(cause.Code),
 		StationID: stationID,
-	}); err != nil {
+	})
+	if err != nil {
 		log.Printf("dispatch: cancel order %d: %v", ord.ID, err)
 	}
+	return err
 }
 
 // stopFleetJob asks the fleet to stop a job of an order Core is cancelling: the
@@ -480,7 +507,7 @@ func (s *LifecycleService) stopFleetJob(vendorOrderID string) {
 	s.dbg("cancel fleet ok: vendor_id=%s", vendorOrderID)
 }
 
-// ConfirmReceipt transitions Delivered → Confirmed with a receipt.
+// ConfirmReceipt transitions Delivered → Confirmed with a receipt (confirmTx).
 // Idempotent: returns (false, nil) if the order is already completed.
 //
 // Signature preserved from Derek's original.
@@ -489,17 +516,38 @@ func (s *LifecycleService) ConfirmReceipt(ord *orders.Order, stationID, receiptT
 		s.dbg("delivery receipt: uuid=%s already completed", ord.EdgeUUID)
 		return false, nil
 	}
-	if err := s.transition(ord, StatusConfirmed, Event{
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback() //nolint:errcheck // committed below; rollback is the error close
+	after, err := s.confirmTx(tx, ord, stationID, receiptType, finalCount)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("confirm order %d: %w", ord.ID, err)
+	}
+	after()
+	return true, nil
+}
+
+// confirmTx is a receipt's writes on the caller's transaction, the status and
+// completed_at: the caller runs the function it returns once its commit has
+// succeeded.
+func (s *LifecycleService) confirmTx(tx *sql.Tx, ord *orders.Order, stationID, receiptType string, finalCount int64) (func(), error) {
+	after, err := s.transitionTx(tx, ord, StatusConfirmed, Event{
 		Actor:     "edge:" + stationID,
 		Reason:    fmt.Sprintf("receipt: %s, count: %d", receiptType, finalCount),
 		StationID: stationID,
-	}); err != nil {
-		return false, err
+	})
+	if err != nil {
+		return nil, err
 	}
-	if err := s.db.CompleteOrder(ord.ID); err != nil {
-		return false, fmt.Errorf("complete order %d: %w", ord.ID, err)
+	if err := orders.Complete(tx, ord.ID); err != nil {
+		return nil, fmt.Errorf("complete order %d: %w", ord.ID, err)
 	}
-	return true, nil
+	return after, nil
 }
 
 // Release transitions Staged → InTransit. Used by the complex order
@@ -577,12 +625,12 @@ func (s *LifecycleService) Park(ord *orders.Order, actor string) error {
 // fleet has created the job Core asked it for (vendorOrderID, the order's ask).
 // One statement guarded on the status the order rests in and on that ask moves
 // it to `dispatched` naming the job, with robotID (the robot the create
-// assigned, or none: a robot from an earlier attempt is not this job's), and
-// clears the ask and the wait; its history row and the station's tell commit
-// with it (store.DB.FleetYes). ConcurrentTransition means the row no longer
-// holds the ask: nothing moves a row with an ask open but an ending, so the
-// order ended while the fleet was creating its job, and the caller cancels that
-// job.
+// assigned, or none: one from an earlier attempt is not this job's) and the node
+// a plain order's robot lifts at, and clears the ask and the wait; its history
+// row and the station's tell commit with it (store.DB.FleetYes).
+// ConcurrentTransition means the row no longer holds the ask: only an ending moves
+// a row with an ask open, so the order ended during the create, and the caller
+// cancels its job.
 func (s *LifecycleService) Dispatch(ord *orders.Order, vendorOrderID, robotID, actor string, actions map[string]string) error {
 	from := ord.Status
 	if !protocol.IsValidTransition(from, StatusDispatched) {
@@ -590,7 +638,11 @@ func (s *LifecycleService) Dispatch(ord *orders.Order, vendorOrderID, robotID, a
 	}
 	ev := Event{Actor: actor, Reason: fmt.Sprintf("vendor order %s created", vendorOrderID),
 		RobotID: robotID, PreviousStatus: from}
-	told, moved, err := s.db.FleetYes(ord.ID, from, vendorOrderID, robotID, actions, ev.Reason,
+	source := ord.SourceNode
+	if ord.Coordinated {
+		source = "" // its row follows its plan (storePlan)
+	}
+	told, moved, err := s.db.FleetYes(ord.ID, from, vendorOrderID, robotID, source, actions, ev.Reason,
 		s.historyReason(ord, StatusDispatched, ev), s.tellOf(ev))
 	if err != nil {
 		return fmt.Errorf("persist %s→%s: %w", from, StatusDispatched, err)
@@ -601,7 +653,7 @@ func (s *LifecycleService) Dispatch(ord *orders.Order, vendorOrderID, robotID, a
 	ord.VendorOrderID, ord.VendorState, ord.AskedVendorOrderID = vendorOrderID, "CREATED", ""
 	ord.RobotID = told.RobotID
 	ord.BlockActions = actions
-	s.afterTransition(ord, from, StatusDispatched, told, ev)
+	s.afterTransition(ord, from, StatusDispatched, told, store.Ended{}, ev)
 	return nil
 }
 
@@ -643,13 +695,23 @@ func (s *LifecycleService) Skip(ord *orders.Order, stationID, errorCode, detail 
 	if protocol.IsTerminal(ord.Status) {
 		return IllegalTransition{From: ord.Status, To: StatusSkipped}
 	}
-	return s.transition(ord, StatusSkipped, Event{
+	return s.transition(ord, StatusSkipped, skipEvent(stationID, errorCode, detail))
+}
+
+// skipTx is Skip on the caller's transaction (transitionTx): the caller runs
+// the function it returns once its commit has succeeded.
+func (s *LifecycleService) skipTx(tx *sql.Tx, ord *orders.Order, stationID, errorCode, detail string) (func(), error) {
+	return s.transitionTx(tx, ord, StatusSkipped, skipEvent(stationID, errorCode, detail))
+}
+
+func skipEvent(stationID, errorCode, detail string) Event {
+	return Event{
 		Actor:       "system:" + stationID,
 		Reason:      detail,
 		ErrorCode:   errorCode,
 		ErrorDetail: detail,
 		StationID:   stationID,
-	})
+	}
 }
 
 // BeginReshuffle transitions {Pending, Queued} → Reshuffling for a compound
@@ -715,8 +777,24 @@ func fireCompleted(s *LifecycleService, ord *orders.Order, ev Event) error {
 }
 
 func fireCancelled(s *LifecycleService, ord *orders.Order, ev Event) error {
-	s.emitter.EmitOrderCancelled(ord.ID, ord.EdgeUUID, ev.StationID, ev.Reason, string(ev.PreviousStatus), ord.RecoversOrderID)
+	code := protocol.TermCode(ev.ErrorCode)
+	s.emitter.EmitOrderCancelled(ord.ID, ord.EdgeUUID, ev.StationID, ev.Reason, string(ev.PreviousStatus),
+		code, cancelledByPerson(ord, code), ord.RecoversOrderID)
 	return nil
+}
+
+// cancelledByPerson reports whether a cancel was a person's, as the station is
+// told it: coded operator_cancelled (an operator's cancel through the station's
+// door, an admin's on Core: HandleOrderCancel, engine's CancelOrder) on an order
+// returning no other order's bin (recovers_order_id). A person superseding a
+// parked recovery with a new Recover cancels it with the same code: one that
+// returns an ended order's bin is not a person's; one that returns none reads
+// as one, and should reach no station, its row naming none (station-unaware,
+// engine's orderCarriedBinDown). Every other code is Core's or the system's: a
+// swap partner's unwind, a teardown, the idle rule's send-back.
+// PIN: TestCancelledByPerson
+func cancelledByPerson(ord *orders.Order, code protocol.TermCode) bool {
+	return code == protocol.TermOperatorCancelled && ord.RecoversOrderID == nil
 }
 
 // fireResumed hands a parent that left `reshuffling` for `pending` to engine

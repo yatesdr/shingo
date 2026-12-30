@@ -1,6 +1,6 @@
 # Data Model
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 This document describes the core data entities in Shingo, their relationships, and the key concepts that drive dispatch and storage logic.
 
@@ -148,6 +148,9 @@ Columns: [`orders`](#schema-reference). Notes the schema does not say:
 - `order_type` is an [Order Type](#order-types); `status` a [status](#order-statuses).
 - `delivery_node` — see the caveat below. `source_node` and `delivery_node` are node names, not keys: the table
   has no reference to `nodes`.
+- `source_node` is the source the order asked for (blank, a node or a group) until its robot is sent, and then the
+  node the robot lifts at. A plain order that has picked its bin and waits lifts from where that bin stands, unless it
+  is a move of what stands on one node: `SourceNodeSQL` answers it, and every order read goes through it.
 - `vendor_order_id` and `vendor_state` are the fleet backend's order id and current state string. A `dispatched`
   order names its job (`orders_dispatched_names_its_job`, v183): `dispatched` is written once, by the fleet's
   yes, with the vendor id. The rule is NOT VALID, so rows written before v183 that break it are kept (v183 counts
@@ -174,24 +177,27 @@ The bins an order carries are not a column of the order: they are its rows in
 #### `delivery_node`
 
 For a plain order it is the destination: one bin, one place it rests. For a complex order (anything with a
-`steps_json`) it is a display value, and two facts follow:
+`steps_json`) it is a display value: where its bins rest is read off the steps (`protocol.OrderPlacesBinAt`), by the
+Edge's line REQUEST guard (`guardLineRequest`) too. Two facts follow:
 
 - **Edge and Core hold different values under one name.** `ComplexOrderRequest` carries no delivery node; Core
-  derives its own at intake from the steps (`extractEndpoints`: the last pickup-or-dropoff). Never reason from one
-  side's column about the other's.
-- **Neither names where a leg's bin rests.** A complex leg has several dropoffs, auto-confirmed legs store `''`, and
-  a leg names where the robot finished — a flipped press-index R2 sets the fresh bin on the press and ends at the
+  derives its own at intake from the steps (`extractEndpoints`: the last pickup-or-dropoff). When Core changes an
+  order's route, its word carries the new plan and the Edge rewrites its column to the plan's last set-down
+  (`PlanRow.DeliveryNode`). Never reason from one side's column about the other's.
+- **Neither names where a leg's bin rests.** A complex leg has several dropoffs, a steady swap's auto-confirmed legs
+  store `''`, and a leg names where the robot finished — a flipped press-index R2 sets the fresh bin on the press and ends at the
   back position, where its refill lands.
 
 So "does this order leave a bin at node N" has one rule, `protocol.OrderPlacesBinAt`: a complex order by
 `protocol.PlacesBinAt` over its steps, any other type by its delivery node. A leg's role is read the same way, off
 its steps (`legTakesLineBin` on Core for the evac shape; `ReleaseStagedOrders` on the Edge through
-`classifyLegs`). The Edge's column comment on `orders.delivery_node` ([Edge: `orders`](#schema-reference))
-says which column is authoritative for which shape.
+`classifyLegs`). The Edge's column comment on `orders.delivery_node` ([Edge: `orders`](#schema-reference)) says
+the same since Edge v77, which rebuilt the table to change it (SQLite keeps the comment in the stored DDL); an Edge
+file older than the baseline carries no comment there.
 
-Core's column is load-bearing for routing: `patchRedirectSegments` rewrites a staged order's final dropoff to it so
-a redirect reaches the robot, which holds because every leg the Edge builds ends on a dropoff
-(`TestSwapBuilders_EveryLegEndsOnADropoff`).
+Core's column is load-bearing for routing: `patchRedirectSegments` makes every release's final dropoff the order's
+`delivery_node` wherever they differ, which holds because every writer of the column writes where the plan ends and
+every leg the Edge builds ends on a dropoff (`TestSwapBuilders_EveryLegEndsOnADropoff`).
 
 ### Order carts (`order_bins`)
 
@@ -210,8 +216,8 @@ that sets it down; NULL on an open lift (a dwelling dig leg, whose set-down its 
 The rows hold **plan positions, never nodes**. Where a step happens is the
 plan's: `domain.StepNode` in Go, `StepNodeSQL` in SQL, pinned to each other. A
 plain order has no stored plan; its plan is the two steps its endpoints imply
-(the lift at `source_node`, the set-down at `delivery_node`), and its rows point
-into that. A relayed cart (set down at staging and lifted again) has a row per
+(the lift where it lifts from, `SourceNodeSQL`, the set-down at `delivery_node`),
+and its rows point into that. A relayed cart (set down at staging and lifted again) has a row per
 lift. Which cart is in the robot's forks is a fact about the plant, never a
 column: the order's rows whose cart the order has claimed and that stands on
 `_TRANSIT` or a robot's carrier node.
@@ -351,15 +357,16 @@ shapes:
 
 `simple` and `manual_swap` claims build no swap (`noSwapOfItsOwn`). The readers: the death rule reads
 `legTakesLineBin` to tell an evac from a supply (`HandleSwapPeerTerminal`), and so do the vacate hold's lifter
-check and the reserve's evac-is-moot arm; the reserve's moot arm (`len(assigned) == 0 && !anyMissWithBins`)
-excludes a filler with `!legPlacesLineBin`.
+check and the reserve's evac-is-moot arm. The reserve's other moot arm, a leg that found nothing at any of its
+pickups, spares a leg that brings the line a bin (`Allocator.bringsLineBin`): a filler, or a leg whose missing bin was
+to go to another of the line's positions. Its source not stocked yet is demand, so it waits.
 
-A self-contained leg is not excluded there, so the arm skips it, and that is safe. Its line pickup precedes its
-line dropoff, so `complexPickups` never marks it a relay; with a bin on the line the leg reserves it and holds
-(`TestReserve_SelfContainedLegWithALineBinAlreadyParks`). The arm is reached only with the line and every
-source empty: there is no bin to lift, the skip releases the partials, and the level keeper's next ask re-plans
-against an empty position as a plain delivery. A park would hold `waiting_for_material`, which the Edge's
-`ListActiveByProcessNode` counts, and the keeper would stay quiet while it sat.
+The roles are read off the plan as fitted to the floor ([order-builder-dispatch.md](order-builder-dispatch.md), "A
+swap is fitted to the floor"), so a self-contained leg whose line is empty reaches the reserve as a filler: the lift of
+the old bin is out of its plan, and it waits for its new bin like any other bring. An index line's Robot 1 whose front
+is empty has neither a pickup nor a dropoff there: what is left of its trip is the refill of the back. With a bin on
+the line, a self-contained leg reserves that bin and holds (`TestReserve_SelfContainedLegWithALineBinAlreadyParks`); its
+line pickup precedes its line dropoff, so `complexPickups` never marks it a relay.
 
 ### Manifest Confirmation
 
@@ -480,13 +487,13 @@ fires: every row a delete must reach, it reaches with a statement of its own. A 
 retired, not deleted, and `processes.Delete` retires each child of a process the way deleting that child alone
 would:
 
-- **Styles** are soft-deleted and their reporting points disabled, as `processes.DeleteStyle` does: `hourly_counts`
+- **Styles** are soft-deleted, as `processes.DeleteStyle` does: `hourly_counts`
   keys on the style id, so a hard delete would strand the production record the style counted.
 - **Claims** are retired, not deleted: changeover history names them by id (`processes.GetClaim` reads a retired
   row), and a retired claim reads as absent to every live reader. A deleted process has no restore, so a live claim
   of one would still answer "where does this bin belong".
-- **Process nodes** are retired with their runtime rows and lineside piles deleted (`processes.DeleteNode`, retiring
-  one node, keeps the runtime row of a bound cart): a changeover node task's process node is NOT NULL with
+- **Process nodes** are retired with their runtime rows, keeper rows and lineside piles deleted (`processes.DeleteNode`,
+  retiring one node, keeps the runtime row of a bound cart): a changeover node task's process node is NOT NULL with
   `ON DELETE CASCADE`, so a hard delete would destroy the per-node changeover detail, and the list paths leave a
   retired node out, so it is not adopted by name onto a live station.
 - **Stations** are tombstoned (changeover station tasks name them), and every node of the process loses its pointer
@@ -498,8 +505,9 @@ would:
   should find nothing.
 - **Not touched:** `hourly_counts` (the permanent production record, and its only copy), the changeovers and the
   orders (history that stays readable).
-- **The process row** is tombstoned, its name, counter and identity tags, group and style pointers freed for a live
-  row.
+- **Counters**, the production counter and the station counters, are deleted (`line_counters`): the log names a
+  counter's readings by number, and a number is never given twice (`AUTOINCREMENT`).
+- **The process row** is tombstoned, its name, identity tag, group and style pointers freed for a live row.
 
 Pinned by `TestDeleteProcess_RetiresItsChildren`, `TestDeleteProcess_LeavesTheProductionRecord`,
 `TestDeleteProcess_RetiresItsClaims`, `TestDeleteProcess_ClosesEveryOpenEpisode` (the close),

@@ -345,7 +345,7 @@ func TestLoadAtLine_RefusesACarrierThePartMayNotRide(t *testing.T) {
 	binID := f.bin(t, "BTW-LOADER-WRONG", f.foreignID)
 
 	uop := int64(40)
-	_, _, err := svc.LoadAtLine(binID, `{"items":[{"part_number":"P1"}]}`, f.payload, &uop)
+	_, _, err := svc.LoadAtLine(binID, `{"items":[{"part_number":"P1"}]}`, f.payload, &uop, service.Beside{})
 	if err == nil {
 		t.Fatal("the loader's LOAD accepted a carrier the part may not ride; it is a person's " +
 			"declaration, refused like the operator's Load Payload")
@@ -365,7 +365,7 @@ func TestLoadAtLine_RefusesACarrierThePartMayNotRide(t *testing.T) {
 
 	// The carrier the part rides loads as before.
 	okID := f.bin(t, "BTW-LOADER-RIGHT", f.fitsID)
-	if _, _, err := svc.LoadAtLine(okID, `{"items":[{"part_number":"P1"}]}`, f.payload, &uop); err != nil {
+	if _, _, err := svc.LoadAtLine(okID, `{"items":[{"part_number":"P1"}]}`, f.payload, &uop, service.Beside{}); err != nil {
 		t.Fatalf("the loader's LOAD refused the carrier the part rides: %v", err)
 	}
 }

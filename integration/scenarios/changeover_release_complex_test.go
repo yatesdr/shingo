@@ -102,7 +102,7 @@ func TestScenario_ReleaseIsChangeoverIndependent(t *testing.T) {
 	testutil.MustNoErr(t, edge.DB.UpdateOrderStatus(indepOrder.ID, string(orders.StatusStaged)), "force independent staged")
 
 	// ── Start the changeover. Affects node A only; node B task is "unchanged". ──
-	changeover, err := edge.Engine.StartProcessChangeover(processID, toStyleID, "test", "release independence")
+	changeover, err := startedThroughCore(answeringCore(t, edge), edge, processID, toStyleID, "release independence")
 	testutil.MustNoErr(t, err, "start changeover")
 	taskB, err := edge.DB.GetChangeoverNodeTaskByNode(changeover.ID, nodeB)
 	testutil.MustNoErr(t, err, "get task B")

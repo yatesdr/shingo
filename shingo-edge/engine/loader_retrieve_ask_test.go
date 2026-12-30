@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	"shingoedge/corelink"
 	"shingoedge/domain"
-	"shingoedge/orders"
 )
 
 // TestLoaderEmpties_RequestEmptyAsksCore: REQUEST EMPTY at a loader asks Core
@@ -25,7 +26,7 @@ func TestLoaderEmpties_RequestEmptyAsksCore(t *testing.T) {
 	nodeID := seedCapManualSwap(t, db, "LEA-PROC", "LEA-W1", protocol.ClaimRoleProduce, []string{"PART-LE"}, 0, false)
 	seedCoreLoader(t, eng, sharedLoaderInfo("LEA-W1", "produce", "operator", "PART-LE", 0, 0))
 
-	o, err := eng.RequestEmptyBin(nodeID, "PART-LE")
+	o, err := eng.RequestEmptyBin(nodeID, "PART-LE", nil)
 	testutil.MustNoErr(t, err, "RequestEmptyBin")
 	ask := core.lastAsk()
 	if ask.LoaderKey != "loader:LEA-W1" || ask.MemberNode != "LEA-W1" || ask.Count != 1 || ask.PayloadCode != "PART-LE" {
@@ -64,7 +65,7 @@ func TestLoaderEmpties_NoneMadeSaysWhy(t *testing.T) {
 			HeldBy: map[string]string{"LEN-W2": "window-order-open", "LEN-W1": "occupied"}}
 	}
 	core.mu.Unlock()
-	_, err := eng.RequestEmptyBin(nodeID, "")
+	_, err := eng.RequestEmptyBin(nodeID, "", nil)
 	if err == nil || err.Error() != "node LEN-W1: no empty ordered — every window is spoken for (LEN-W1 occupied, LEN-W2 window-order-open)" {
 		t.Errorf("all held: %v", err)
 	}
@@ -74,7 +75,7 @@ func TestLoaderEmpties_NoneMadeSaysWhy(t *testing.T) {
 		return protocol.LoaderRetrieveResponse{Created: []string{}, Skipped: "loader has no inbound source"}
 	}
 	core.mu.Unlock()
-	_, err = eng.RequestEmptyBin(nodeID, "")
+	_, err = eng.RequestEmptyBin(nodeID, "", nil)
 	if err == nil || err.Error() != "node LEN-W1: no empty ordered — loader has no inbound source" {
 		t.Errorf("skipped: %v", err)
 	}
@@ -92,15 +93,19 @@ func TestLoaderEmpties_ACoreWithoutTheKindIsRefused(t *testing.T) {
 	eng := testEngine(t, db)
 	nodeID := seedCapManualSwap(t, db, "LEK-PROC", "LEK-W1", protocol.ClaimRoleProduce, []string{"PART-LE"}, 0, false)
 	seedCoreLoader(t, eng, sharedLoaderInfo("LEK-W1", "produce", "operator", "PART-LE", 0, 0))
+	eng.setAskKinds(kindsBut(protocol.AskLoaderRetrieve))
 
-	_, err := eng.RequestEmptyBin(nodeID, "")
-	if err == nil || !strings.Contains(err.Error(), "does not answer the loader.retrieve ask") {
+	_, err := eng.RequestEmptyBin(nodeID, "", nil)
+	if !errors.Is(err, corelink.ErrCoreOlder) {
 		t.Errorf("REQUEST EMPTY at a Core without the kind: %v", err)
 	}
 	dl, lerr := eng.loaders().LoaderAt("LEK-W1", domain.RoleProduce)
 	testutil.MustNoErr(t, lerr, "resolve loader")
-	if created, err := eng.stageOperatorEmpty(dl, "", 1, "", orders.NoDemand()); created != 0 || err == nil {
-		t.Errorf("push at a Core without the kind: created=%d err=%v, want 0 and the reason", created, err)
+	var logged []string
+	eng.logFn = func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
+	eng.maybeStageLoaderEmpty(dl)
+	if len(logged) != 1 || !strings.Contains(logged[0], "no loader.retrieve asked: Core must be updated") {
+		t.Errorf("push at a Core without the kind logged %q, want the reason once", logged)
 	}
 	msgs, err := db.ListPendingOutbox(10)
 	testutil.MustNoErr(t, err, "list outbox")
@@ -111,6 +116,35 @@ func TestLoaderEmpties_ACoreWithoutTheKindIsRefused(t *testing.T) {
 	}
 	if n := scActiveEmptiesTo(t, db, "LEK-W1"); n != 0 {
 		t.Errorf("empties at the window = %d, want 0", n)
+	}
+}
+
+// TestTrackAskedOrder_AnEndedOrderIsNotTheNodesNext: the order an answer names is
+// the node's, and the one its screen shows next only while it lives. An answer
+// heard late can name an order that has ended since.
+func TestTrackAskedOrder_AnEndedOrderIsNotTheNodesNext(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		status protocol.Status
+		next   bool
+	}{{protocol.StatusDispatched, true}, {protocol.StatusConfirmed, false}, {protocol.StatusCancelled, false}} {
+		t.Run(string(c.status), func(t *testing.T) {
+			t.Parallel()
+			eng, db, _, _, nodeID := scLoaderEngine(t, "SC-ENDED-W1")
+			o := spotOrder(t, eng, "core-asked", protocol.OrderProjection{OrderType: protocol.OrderTypeRetrieveEmpty,
+				DeliveryNode: "SC-ENDED-W1"})
+			testutil.MustNoErr(t, db.UpdateOrderStatus(o.ID, string(c.status)), "its status")
+			node, err := db.GetProcessNode(nodeID)
+			testutil.MustNoErr(t, err, "the window")
+			if got := eng.trackAskedOrder(nodeID, node, o.UUID, true); got.ID != o.ID {
+				t.Errorf("the answer's order is %d, want %d", got.ID, o.ID)
+			}
+			rt, err := db.GetProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "read runtime")
+			if next := rt.ActiveOrderID != nil && *rt.ActiveOrderID == o.ID; next != c.next {
+				t.Errorf("a %s order is the node's next: %v, want %v", c.status, next, c.next)
+			}
+		})
 	}
 }
 
@@ -126,6 +160,7 @@ func TestLoaderEmpties_ThePushServesNoDemand(t *testing.T) {
 	testutil.MustNoErr(t, err, "resolve loader")
 
 	eng.maybeStageLoaderEmpty(dl)
+	awaitAsks(t, eng)
 	ask := core.lastAsk()
 	if ask.LoaderKey != "loader:LEP-W1" || ask.Count != 1 || ask.PayloadCode != "" ||
 		ask.OriginClass != protocol.OriginClassNoDemand || ask.OriginID != "" {
@@ -145,7 +180,7 @@ func TestLoaderEmpties_APendingAnswerIsSent(t *testing.T) {
 	seedCoreLoader(t, eng, sharedLoaderInfo("LEW-W1", "produce", "operator", "PART-LE", 0, 0))
 
 	setAskClock(eng, waitRunOut{clock.Real()}) // no answer comes, and the wait runs out
-	_, err := eng.RequestEmptyBin(nodeID, "")
+	_, err := eng.RequestEmptyBin(nodeID, "", nil)
 	if !errors.Is(err, ErrAskPending) {
 		t.Errorf("unanswered REQUEST EMPTY: %v, want ErrAskPending", err)
 	}
@@ -165,18 +200,43 @@ func pushLoader(t *testing.T, id string, windows []string, inbound string) *doma
 	return l
 }
 
-// TestStageOperatorEmpty_NilLoader: a nil loader creates nothing and is not an error.
-func TestStageOperatorEmpty_NilLoader(t *testing.T) {
+// waitsAsked is an ask clock that keeps the longest wait asked of it and lets
+// none pass.
+type waitsAsked struct {
+	clock.Clock
+	longest *time.Duration
+}
+
+func (w waitsAsked) After(d time.Duration) <-chan time.Time {
+	*w.longest = max(*w.longest, d)
+	return waitRunOut{}.After(d)
+}
+
+// TestLoaderPush_DoesNotWaitForItsAnswer: the freed window's push is asked from
+// the handler of the message that says the full landed, and Core's answer comes
+// on the same reader, so the push sends its ask and returns. Its answer, when it
+// comes, is taken.
+func TestLoaderPush_DoesNotWaitForItsAnswer(t *testing.T) {
 	t.Parallel()
 	eng := testEngine(t, testEngineDB(t))
-	if created, err := eng.stageOperatorEmpty(nil, "P1", 1, "", orders.NoDemand()); created != 0 || err != nil {
-		t.Fatalf("nil loader: created=%d err=%v, want 0, nil", created, err)
+	eng.setAskKinds([]string{protocol.AskLoaderRetrieve})
+	var longest time.Duration
+	setAskClock(eng, waitsAsked{clock.Real(), &longest})
+	var logged []string
+	eng.logFn = func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
+
+	eng.maybeStageLoaderEmpty(pushLoader(t, "LNW", []string{"LNW-W1"}, "EMPTY-SUPER"))
+	if longest != 0 || eng.PendingAsks() != 1 {
+		t.Errorf("the push waited %v with %d asks out, want no wait and its one ask out", longest, eng.PendingAsks())
+	}
+	if len(logged) != 0 {
+		t.Errorf("the push with its answer still to come logged %q, want nothing", logged)
 	}
 }
 
-// TestStageOperatorEmpty_NoInboundTracePrefix: the no-inbound skip asks Core
+// TestLoaderPush_NoInboundTracePrefix: the no-inbound skip asks Core
 // nothing, creates nothing, and says so under the loader_push: prefix.
-func TestStageOperatorEmpty_NoInboundTracePrefix(t *testing.T) {
+func TestLoaderPush_NoInboundTracePrefix(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
@@ -185,10 +245,8 @@ func TestStageOperatorEmpty_NoInboundTracePrefix(t *testing.T) {
 	seedWindowNodes(t, db, "LN-PROC", []string{"LN-W1"})
 	l := pushLoader(t, "LN", []string{"LN-W1"}, "")
 
-	if created, err := eng.stageOperatorEmpty(l, "P1", 1, "", orders.NoDemand()); created != 0 || err != nil {
-		t.Fatalf("no-inbound loader: created=%d err=%v, want 0, nil", created, err)
-	}
-	want := "loader_push: loader=LN payload=P1 skipped — no inbound source (fed directly)"
+	eng.maybeStageLoaderEmpty(l)
+	want := "loader_push: loader=LN skipped — no inbound source (fed directly)"
 	if len(debug) != 1 || debug[0] != want {
 		t.Errorf("debug trace %v, want exactly [%q]", debug, want)
 	}

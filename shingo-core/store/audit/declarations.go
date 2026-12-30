@@ -11,11 +11,18 @@ import (
 
 // LogAnchor is where an Edge's count stands in its station's log: the row it
 // names (a RELEASE's row, a count's head as it was asked). Station "" is none.
+// Pressed is when a person pressed it, on the station's clock; zero for a
+// count that does not say.
 type LogAnchor struct {
 	Station string
 	Era     int64
 	ID      int64
+	Pressed time.Time
 }
+
+// AtRow reports whether a count at a stands at the row a names: a station's own,
+// not one made at Core.
+func (a *LogAnchor) AtRow() bool { return a != nil && a.Station != "" }
 
 // DeclarationOps are the ops whose write declares a bin's count, the count
 // the fold of whose parts (stationlog.Fold) starts from: after_uop is the
@@ -44,24 +51,25 @@ var DeclarationOps = []string{
 	OpCreated,
 }
 
-// appendDeclaration records a declaration op's count in bin_declarations,
-// anchored at the Edge's row when the write carries one, else at the applied
-// row of the one station claiming the bin's node, whatever its era (era 0,
-// row 0: before any row of its log), share-locked so a page applying beside it
-// lands at or below the anchor, else at none; stamped with the bin's latest
-// placement, the stay it was made in. A count at Core at such a node is also its
-// seat's count correction as of the anchor (helpers.WriteCorrectionTx). One
-// statement, three with the correction; its caller locks that station's row
-// first (LockAnchorsTx). It answers the anchor, nil for none (LogID's row).
+// appendDeclaration records a declaration op's count in bin_declarations, at the
+// Edge's row when the write carries one. Any other is made at Core, at the
+// applied row of the one station claiming the bin's node (era 0, row 0: before
+// any row of its log), share-locked so a page applying beside it lands at or
+// below it, or at the later one of a count of the bin's stay, which this one
+// follows; at none for no such station. It is stamped with the bin's latest placement, its stay,
+// and is its seat's count correction as of its row (helpers.WriteCorrectionTx).
+// One statement, three with the correction; its caller locks that station's
+// row first (LockAnchorsTx). It answers the row, nil for none.
 // PIN: TestDeclaration_ACountAtCoreWaitsForAPageApplyingBesideIt
 // PIN: TestDeclaration_ACountAtCoreAndACountedPageNeverDeadlock
 // PIN: TestAnnouncement_EveryCountMadeAtCoreNamesItsDeclarationsRow
 // PIN: TestDeclaration_ACountAtCoreBeforeAStationsFirstPageCountsItsDraws
+// PIN: TestScenario_LastCount_CoresCountIsLaterThanTheLinesItHolds (integration/scenarios)
 func appendDeclaration(execer BinUOPExecer, binID int64, count int, op string, anchor *LogAnchor) (*LogAnchor, error) {
 	if !slices.Contains(DeclarationOps, op) {
 		return nil, nil
 	}
-	if anchor != nil && anchor.Station != "" {
+	if anchor.AtRow() {
 		if _, err := execer.Exec(`INSERT INTO bin_declarations (bin_id, count, op, station_uid, era, anchor, edge, stamp)
 			VALUES ($1, $2, $3, $4, $5, $6, true, COALESCE((SELECT max(seq) FROM bin_placements WHERE bin_id = $1), 0))`,
 			binID, count, op, anchor.Station, anchor.Era, anchor.ID); err != nil {
@@ -84,8 +92,14 @@ func appendDeclaration(execer BinUOPExecer, binID int64, count int, op string, a
 			SELECT a.station_uid, a.era, a.applied_id FROM station_log_applied a
 			  JOIN st ON a.station_uid = st.station_uid FOR SHARE OF a),
 		anchor AS (
-			SELECT st.station_uid, COALESCE(a.era, 0) AS era, COALESCE(a.applied_id, 0) AS applied_id
-			  FROM st LEFT JOIN applied a ON a.station_uid = st.station_uid)
+			SELECT DISTINCT ON (r.station_uid) r.station_uid, r.era, r.id AS applied_id FROM (
+			SELECT st.station_uid, COALESCE(a.era, 0) AS era, COALESCE(a.applied_id, 0) AS id
+			  FROM st LEFT JOIN applied a ON a.station_uid = st.station_uid
+			UNION ALL
+			SELECT st.station_uid, d.era, d.anchor FROM st JOIN bin_declarations d ON d.station_uid = st.station_uid
+			 WHERE d.bin_id = $1
+			   AND d.stamp = COALESCE((SELECT max(seq) FROM bin_placements WHERE bin_id = $1), 0)) r
+			 ORDER BY r.station_uid, r.era DESC, r.id DESC)
 		INSERT INTO bin_declarations (bin_id, count, op, station_uid, era, anchor, edge, stamp)
 		SELECT $1, $2, $3, a.station_uid, a.era, a.applied_id, false,
 		       COALESCE((SELECT max(seq) FROM bin_placements WHERE bin_id = $1), 0)

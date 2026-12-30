@@ -1925,7 +1925,7 @@ test('via (route scene): a source member on no row starts at its nearest vertex 
 // said the flow was ready and the preview came back with a finding under it.
 test('the pair\'s refusals are the save\'s: field and words, for each shape of a 1-Robot Swap\'s two stagings', () => {
     const cases = FIXTURES.pair_refusals || [];
-    assert.ok(cases.length >= 6, 'the fixture carries ' + cases.length + ' of the pair\'s shapes');
+    assert.ok(cases.length >= 5, 'the fixture carries ' + cases.length + ' of the pair\'s shapes');
     assert.ok(cases.some(p => p.message) && cases.some(p => !p.message), 'the fixture has refused shapes and saved ones');
     for (const p of cases) {
         const c = { mode: 'single_robot', staging: p.staging, parkOld: p.park_old, source: p.source };

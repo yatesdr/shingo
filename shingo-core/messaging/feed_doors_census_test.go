@@ -259,9 +259,8 @@ var feedWriters = map[string]censusNode{
 	"engine:Engine.SyncFleetNodes":  {push: pushDoor},
 
 	// The robot carrier nodes: roots with no station, on the plant-wide list.
-	"engine:Engine.carrierNode":              {push: pushDoor},
-	"engine:Engine.placeCarriedBinIfSettled": {push: pushDoor},
-	"engine:Engine.retireEmptyCarrierNodes":  {push: pushDoor},
+	"engine:Engine.carrierNode":             {push: pushDoor},
+	"engine:Engine.retireEmptyCarrierNodes": {push: pushDoor},
 
 	// Not the Core that serves the Edges.
 	"cmd/seeddev:ensureBinType":          {entry: seedDev},

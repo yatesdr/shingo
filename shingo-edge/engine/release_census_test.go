@@ -53,6 +53,18 @@ func callSites(t *testing.T, dir string, want *regexp.Regexp) map[string]int {
 // non-test files of dir, and the function's site, "file:func".
 func funcBodies(t *testing.T, dir string, visit func(site string, n ast.Node)) {
 	t.Helper()
+	funcDecls(t, dir, func(site string, fn *ast.FuncDecl) {
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			visit(site, n)
+			return true
+		})
+	})
+}
+
+// funcDecls calls visit with every function that has a body in the non-test
+// files of dir, and its site, "file:func".
+func funcDecls(t *testing.T, dir string, visit func(site string, fn *ast.FuncDecl)) {
+	t.Helper()
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -68,15 +80,9 @@ func funcBodies(t *testing.T, dir string, visit func(site string, n ast.Node)) {
 			t.Fatalf("parse %s: %v", name, err)
 		}
 		for _, decl := range f.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
+				visit(name+":"+fn.Name.Name, fn)
 			}
-			site := name + ":" + fn.Name.Name
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				visit(site, n)
-				return true
-			})
 		}
 	}
 }
@@ -144,22 +150,13 @@ var orderCreationSites = map[string]string{
 	"api_retrieve.go:createRetrieveDirect":            "API retrieve, direct arm",
 	"changeover_applier.go:createComplexFromSpec":     "changeover plan: complex legs (the planner's waits; S7 adds one before the per-position swap's pickup)",
 	"changeover_applier.go:createRetrieveFromSpec":    "changeover plan: simple retrieves (no steps)",
-	"loader_outbound_guard.go:fileLoadedOutbound":     "loader outbound move, filed at the LOAD (no wait)",
-	"operator_bin_ops.go:createUnloaderEmptyOut":      "unloader empty-out (no wait)",
-	"operator_produce.go:applyProduceEmptyLine":       "produce REQUEST and REQUEST EMPTY BIN: an empty to a line Core reports bare (no wait: a drop finishes)",
-	"operator_produce.go:createClearsThenPrimes":      "every request button: a press's chain ahead of its swap, a named-bin move of a wrong carrier to the outbound (no wait: it lifts at a dependent position, never while a leg places there)",
-	"operator_produce.go:carrierToPosition":           "a carrier to a position other than the line, a prime to a bare dependent position or a keep-staged refill: a plain retrieve from the inbound source (no wait: a drop finishes, at a position no operator stands at)",
+	"operator_produce.go:carrierToPosition":           "a carrier to a position other than the line, behind a lift there: a plain retrieve from the inbound source (no wait: a drop finishes, at a position no operator stands at)",
 	"operator_produce.go:dispatchPairedLeg":           "produce REQUEST: a paired leg",
 	"operator_send_back.go:SendBack":                  "SEND BACK: the outside cart by name to the outbound, and tops & bottoms to the outside (no wait: the operator's tap is the release, and a drop finishes)",
-	"keep_staged_spot.go:returnSpare":                 "keep-staged spot: a wrong or unwanted spare back to its inbound source (no wait)",
-	"changeover_cancel_park.go:clearStrandedPark":     "single-robot REQUEST: a bin left on outbound staging after a cancel, on to the outbound destination (no wait)",
-	"changeover_cancel_park.go:finishParkedTrips":     "changeover cancel: the line's bin an aborted leg parked on staging, on to that leg's destination, and the incoming bin its stage left, back to its source (no wait)",
 	"operator_quality_hold.go:RecallContainedPayload": "quality: recall a contained payload",
 	"operator_quality_hold.go:ReleaseFromContainment": "quality: release from containment (a creation, not a release door)",
 	"operator_quality_hold.go:SendBinToQualityHold":   "quality: send a bin to hold (a wait in front of a curtained pickup, S7)",
-	"operator_stations.go:applyConsumePlan":           "consume REQUEST: the swap legs (the builders' waits)",
 	"release_commit.go:commitMaterial":                "Material page RELEASE (door 3): a move created at the release",
-	"operator_window_pullback.go:PullFromMarket":      "loader window: pull from market",
 	"sequential_backfill.go:ensureSequentialBackfill": "sequential backfill B, made at Order A's release at the line (no wait: a drop finishes, S7)",
 }
 
@@ -167,10 +164,8 @@ var orderCreationSites = map[string]string{
 var stationWaitSites = map[string]string{
 	"changeover_applier.go:createComplexFromSpec":   "S7: the per-position swap's pickup at a curtained position (system-created)",
 	"operator_quality_hold.go:SendBinToQualityHold": "S7: the hold's pickup on a curtained node (the operator's press)",
-	"changeover_tooling.go:holdComplexAtSource":     "tooling: the hold at a position's source, in front of its pickup, where it has no spot",
-	"changeover_tooling.go:holdComplexInbound":      "tooling: the staging hold before a leg sets its bin on a press position",
+	"changeover_tooling.go:holdComplexInbound":      "tooling: the hold before a leg sets its bin on a line position, at staging or in front of the pickup at its source",
 	"changeover_tooling.go:holdInbound":             "tooling: the hold on an Add's retrieve, at its staging or its source",
-	"changeover_tooling.go:holdSpareInbound":        "tooling: an Add's hold on its own kept spot, holding the spare it lifted there",
 	"changeover_tooling.go:setCarryoverRoundTrip":   "tooling: the carried-over bin's return hold",
 	"material_orders.go:swapWait":                   "the normal swap's every wait, through swap.wait: at the line, where the new bin waits, the press's front and back (the Swap release)",
 	"material_orders.go:readyWait":                  "a changeover's every wait and the drop's, through swap.wait: the same places (Ready)",
@@ -292,7 +287,8 @@ var countRuleSeatStep = []string{
 	"wiring_counter_delta.go:fallThrough", "wiring_counter_delta.go:handleConsumeTick",
 	"wiring_counter_delta.go:handleProduceTick", "wiring_counter_delta.go:handleABFallthrough",
 	"wiring_counter_delta.go:applyHoldAndReplay", "wiring_counter_delta.go:chargeOrHold",
-	"wiring_counter_delta.go:chargeBound", "wiring_counter_delta.go:holdStroke",
+	"wiring_counter_delta.go:chargeBound", "wiring_counter_delta.go:holdStroke", "wiring_counter_delta.go:writeCharge",
+	"lineside_carrier_doorway.go:chargeNaming",
 	"wiring_counter_delta.go:chargeStrict", "wiring_counter_delta.go:strictWrite",
 	"produce_hold.go:dropPileAndLogTick", "produce_hold.go:throwAway",
 	"consume_stroke.go:chargeOrLog", "consume_stroke.go:chargeOrLogOnce", "release_commit.go:declaredFull",
@@ -314,7 +310,8 @@ var countRuleDeciders = map[string]bool{
 	"StrictPackApplies": true, "CappedPack": true, "HoldCap": true, "PackTolerance": true,
 	"DeclaresFullAt": true, "ReleaseFullAt": true, "ReleaseShort": true,
 	"strictPackFor": true, "holdCap": true, "betweenBins": true, "holdIsOf": true, "claimTakes": true,
-	"recordedOtherPart": true, "cartOfThePart": true,
+	"RecordsOtherPart": true, "ClaimPartOnHand": true, "HoldsAnotherPartsParts": true, "EmptyOfAnotherPart": true,
+	"Takes": true, "cartOfThePart": true,
 }
 
 func TestCountRuleCallersAreCensused(t *testing.T) {

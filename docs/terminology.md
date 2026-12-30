@@ -1,6 +1,6 @@
 # Terminology Reference
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 The canonical glossary: one statement per term, in Shingo's vendor-neutral words, mapped to the equivalent in common
 fleet management systems where one exists. Other docs link here for a definition; where a term has a mechanism,
@@ -63,6 +63,24 @@ A bin's lifecycle state: `available`, `staged`, `flagged`, `maintenance` or `ret
 ([data-model.md](data-model.md#bin-statuses)). Only `available` and `staged` are sourceable. Flag, Maintenance and
 Activate on the bin's Actions panel set the status where the bin stands and move nothing; Retire takes the bin out of
 operations for good and clears its node, and the record is kept.
+
+### Needs a count
+
+The Bins page's chip on a bin that stands on a node and whose count may be wrong (`bins.anomaly_at`). Two things put a
+count in doubt: a line makes a part into a bin that still holds parts of another, and a station's move to the station
+log leaves parts it had counted that Core could not add to the bin. A count at the bin clears it. It stops nothing:
+the bin is sourced and moved as any other. The same stamp on a bin that is lost or on a robot says that the bin went
+missing, which its row's location says ([bin-transit-state.md](bin-transit-state.md#anomaly)); it goes when the bin
+stands on a node again.
+
+### Quality hold
+
+The mark on a bin that nothing may take for a line or ship (`bins.quality_hold`), with who put it on and when.
+SEND TO QUALITY HOLD puts it on with the order that takes the bin to its hold spot, and VERIFY GOOD takes it off with
+the order that takes the bin out. A robot has to lift the bin for that to stand: an order out of quality hold that ends
+before its lift puts the hold back, by whom and since when as it was, so the bin is on the Containment page again. A
+second order for the same bin carries the first one's release on, and its own end decides. UNHOLD, on that page, takes
+the hold off where the bin stands.
 
 ### Payload
 
@@ -172,6 +190,53 @@ ending. Each question has one spelling that reads the ask beside the status (`do
 An ask open at boot was left by a Core that died inside the create. Boot names it: on a live order it is the
 anomaly `ask_open_at_boot`, naming the asked id, while the order keeps its holds and is not asked again; on an
 ended order the job goes to the terminate chase, so no ended order carries an ask (`engine/reconciliation_boot_asks.go`).
+
+### Press (of a button)
+
+What a person's button at a station does to a bin, or orders to a loader: a LOAD, a CLEAR, a PUSH, a COUNT, a home's
+clear (BRING PARTIAL HOME), an UNHOLD on the containment page, a REQUEST EMPTY, a REQUEST FULL, or a manual order to a
+loader's window. The station keeps it until Core takes it or refuses it, across a restart and however long Core is
+silent. Where it was pressed the screen says "LOAD sent, waiting for Core since 10:42", then what a person has to know
+of it, until the next press there.
+
+For a Core that takes a press so, the press is a row of the station's log (`act`), in its place among the line's
+strokes, and nothing else leaves the station for it. Several can wait at one place: each names the one before it there,
+Core does them in that order, and the same button pressed again with the same content is the same press. A COUNT is so
+only while the bin's count at the station has not changed: 33, two strokes, and 33 again is a second count, and the
+line shows 33. The tile says each that waits, in that order. One that was not done is said with its time and its bin:
+"LOAD at 10:42 on bin B-17 refused: ...", or, where Core could not do it, "LOAD at 10:42 on bin B-17: Core could not do
+this. Press again." So is why the bin stays, of one Core did after the tap had stopped waiting: "PUSH at 10:42 on bin
+B-17: the bin at W1 is empty: LOAD it and it goes". Behind a CLEAR that waits the bin is drawn empty, so it can be
+filled and LOADed again before Core has done the CLEAR. A line's tile counts its bin as the presses that wait there
+left it, less what was drawn since, and a RELEASE lets the bin go with that count, whether or not Core has heard of
+them. Where Core is put back to a version that takes no press so, the station ends those that wait: "Not done, press
+again." for one that Core had not come to, and "Core may have done this: look at the bin." for the others.
+
+A window is a place for its bin, a held bin's row is one, and so is a window for each thing requested there: a REQUEST
+FULL of one part pressed again is the same press, and one of another part, or at another window, is another. Each names
+what the page had drawn when the person opened the button: the bin and its load, the hold, or, for a request, the orders
+on their way and the bin at each window. (The manual order's form draws no window, so its order says them as the station
+has them.) The station refuses a page that does not say. Core refuses one that lands after the bin or the hold has
+changed, and orders nothing for a request that a carrier ordered since already answers. A station that has started and
+not yet heard from Core goes by what Core said in the run before. One with no word of Core at all refuses a press, saying
+so, unless its stored list of held bins names a bin's load, which an older Core's does not.
+
+For any other Core a press is a question, as is what a screen or a person only asks and what the station asks by itself:
+it is given up after `AskTTL`, and the tile says nothing of it (`shingo-edge/engine/press.go`; [what is a question to
+every Core](wire-protocol.md#edgeask)).
+
+Four buttons send an order for the bin instead, and read alike: SEND TO QUALITY HOLD, VERIFY GOOD, SEND BACK, and each
+bin of a recall. The order names the bin's load, and a VERIFY GOOD its hold, as the page had drawn them (a recall's as
+the station had them: its page shows the part and no bin), and Core refuses it if either has changed. It waits as any
+order does, and cancelling the order calls it off. A station that has started and not yet heard from Core takes a
+VERIFY GOOD, whose bin's load only such a Core sends, and refuses the others. A recall is one press for many bins,
+each its own order: the part's row on the Containment page has a line for each that waits or was refused, and the rest
+go (`shingo-edge/engine/order_buttons.go`).
+
+A line's own buttons read alike on its tile. A REQUEST that Core refuses says "Request refused: ..." until the next
+request or the next bin there. A RELEASE that waits says "RELEASE held: ..." with what it waits for and goes by itself;
+one that Core refuses says "RELEASE refused: ...", the line counts its bin as before, and RELEASE is pressed again
+(`service.releasePress`). A CANCEL SEND BACK waits and is refused as the presses above.
 
 ### Sourcing
 
@@ -460,7 +525,7 @@ unverified.
 
 ### Vacant
 
-A position with nothing standing on it (`planVacantLine`). A press's on-deck (its outside, the back
+A position with nothing standing on it. A press's on-deck (its outside, the back
 position) that is vacant when a steady pair reserves has its carrier fetched from the claim's inbound source,
 unless another live order is already bringing one there, when the pair waits ("Waiting for outside material"). A
 changeover's legs are never fetched for (the changeover brings a vacant position its own carrier), nor is a leg
@@ -574,24 +639,32 @@ Node) is a naming convention, and a node can be named `SLN` without being a decl
 The node named by a claim's `inbound_staging`: where a single-robot or two-robot swap parks the incoming bin on its
 way to the line, and where a press's tooling changeover holds the incoming style's bins until tooling is done. Its
 mirror, `outbound_staging`, is where a single-robot swap parks the departing bin. It means only that. A spare kept
-for the line is the **keep-staged node**, a field of its own. A two-robot swap may leave it blank, **No staging**: the
+for the line stands at the **keep-staged node**, which is this same spot. A two-robot swap may leave it blank, **No staging**: the
 robot waits under the incoming bin at the inbound source, which must then be one node.
 
 ### Keep-Staged Node (the spot)
 
-The node named by a claim's `keep_staged_node`: a spot with one spare kept standing for the line, which a REQUEST's
-swap draws from first (from the inbound source when no right spare stands there) and the keep-staged keeper refills
-from the inbound source by plain retrieves (`shingo-edge/engine/keep_staged_spot.go`). Naming one turns keep-staged
-on, in every swap mode; blank is off.
+The node named by a claim's `keep_staged_node`: a spot with one spare kept standing for the line. The line's swap
+names it (`SpareNode`), and Core takes the spare as it sends the robots, or fetches from the inbound source when no
+right one stands there or is on its way. The station asks Core to keep it (`spare.keep`,
+`shingo-edge/engine/keep_staged_keeper.go`) while its switches allow: a person's stop, the line's switch, an idle line,
+a changeover. Core decides what the spot needs on its own rows and makes one order at most (`plan.KeepSpot`,
+`Dispatcher.KeepSpare`): a retrieve to a bare spot, or the take-home of a bin that is not the spare. Naming one turns
+keep-staged on, in every swap mode; blank is off. A spot that a save, a START or a CANCEL leaves with no line to keep
+it is on record (`keeper_states.left_spots`, `processes.LeaveSpot`) and asked clear each minute, through a restart,
+until Core has nothing to do there, a line keeps it again, or a person has stopped keep-staged at the line that left it.
 
 ### Changeover
 
 The workflow for switching a process from one style to another (`process_changeovers`). The changeover **row** has
-three states — `active`, `completed`, `cancelled` — and moves once, to one of the two terminal ones
-(`domain.ChangeoverState`). The sequencing is per **node task** (`domain.NodeTaskState`), not per changeover:
-`swap_required → staging_requested → staged → empty_requested → line_cleared → release_requested → released`, plus
-`unchanged`, `switched`, the dispositions `error` / `capacity_blocked` / `awaiting_material` / `abandoned` /
-`cancelled`, and `verified`, a terminal state nothing writes. Cutover is gated on all of them being terminal.
+four states — `active`, `cancelling`, `completed`, `cancelled` (`domain.ChangeoverState`). A CANCEL moves it from
+`active` to `cancelling`, which is still open; it ends `cancelled` once none of its own orders works the cell, or goes
+back to `active` if Core refuses the CANCEL. It ends once, in one of the two terminal states. The sequencing is per
+**node task** (`domain.NodeTaskState`), not per changeover:
+a planned task starts at `swap_required`, `staging_requested` or `empty_requested` (or `waiting`, while Core clears
+the robots in process) and moves through `line_cleared` and `released` to `switched`, plus `unchanged` and the
+dispositions `error` / `capacity_blocked` / `abandoned` / `cancelled`. Cutover is gated on every task being terminal
+for its situation (`NodeTaskState.IsTerminal`).
 
 ### Paired Position
 
@@ -603,16 +676,23 @@ its own node, and the setup screens offer and show that choice as **No partner (
 blank, never a mode of its own (no `simple`), and the save warns in one line ("PLN_01 has no partner: one node,
 empty from each lift until the next bin is set down") without refusing it.
 
-### Departed
+### Arriving, the process's, and departed
 
-A swap leg that has finished with its **cell** but is not finished as an order: the fleet has confirmed the last step
-of the leg's plan whose node belongs to the cell, and the robot is now carrying a bin away from it.
+How a live order stands to a **process**, read from the steps it still has to run (`protocol.Arriving`,
+`protocol.Departed`, beside `protocol.PlacesBinAt`). Core reads Departed over the order's process node and its
+paired positions (the swap partner rule, a changeover's act); the Edge reads Departed over the claim's cell set (its
+positions and both stagings, `shingo-edge/engine/leg_departure.go`), and Arriving over a whole plan (the cutover
+gate, a leg Core sent home).
 
-A departed leg is still live — Core, telemetry, the orders page and swap-peer handling all still own it. What it
-stops being is the *cell's*: the two admission guards, the station card's action button and the auto-relief tick all
-treat the cell as free. Rendered on the card as **TO MARKET**, the opposite number of ROBOT IN TRANSIT (a cell
-*waiting on* a delivery). Derived from `steps_json` against the claim's cell set, never from the swap mode
-(`shingo-edge/engine/leg_departure.go`). See [order-lifecycle.md](order-lifecycle.md).
+- **Arriving:** a step still to run sets a bin on the process that no later step takes off again. It is the
+  order-level word for `protocol.PlacesBinAt` over the process's nodes.
+- **The process's:** a step still to run sets a bin on the process or lifts one from it. An evac waiting to lift
+  the line's bin is the process's and is not arriving.
+- **Departed:** no step still to run does either. A departed order is still live: Core, telemetry, the orders page
+  and swap-peer handling still own it. What it stops being is the process's: the two admission guards, the station
+  card's action button and the auto-relief tick treat the position as free. Rendered on the card as **TO MARKET**,
+  the opposite number of ROBOT IN TRANSIT (a position *waiting on* a delivery). Derived from the steps, never from
+  the swap mode. See [order-lifecycle.md](order-lifecycle.md).
 
 ### Other material-flow terms
 

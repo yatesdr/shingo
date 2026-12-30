@@ -279,10 +279,9 @@ func TestDisjointChangeoverGivesEveryTouchedNodeAnOrder(t *testing.T) {
 
 // TestStart_AVacantClaimOnlyBackPosition: the press of claimOnlyPairedLine,
 // its front holding a cart and its back vacant by Core's record, changed over
-// twice, each START cancelled before the next. The plan reads each position
-// from its row and Core's record (nodeStateAt). The claim save made the back
-// a seat (StationService.DeriveSeats), so both STARTs plan the front's swap
-// and an add at the vacant back.
+// twice, each START cancelled before the next. Both STARTs plan the press's own
+// swap at the front, which moves the back forward: that the back is vacant is
+// Core's to see.
 //
 // Scar: the first START found no row for the back, could not answer for it,
 // and planned the press as one swap at the front; only its mint gave the back
@@ -301,7 +300,8 @@ func TestStart_AVacantClaimOnlyBackPosition(t *testing.T) {
 	testutil.MustNoErr(t, pushBins(eng, protocol.NodeBinsRow{Node: "SYN-FRONT", Occupied: true},
 		protocol.NodeBinsRow{Node: "SYN-BACK"}), "Core's record")
 
-	for i, want := range []string{"SYN-BACK=add SYN-FRONT=swap", "SYN-BACK=add SYN-FRONT=swap"} {
+	const want = "SYN-FRONT=swap"
+	for i := range 2 {
 		co, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
 		testutil.MustNoErr(t, err, "start")
 		tasks, err := db.ListChangeoverNodeTasks(co.ID)

@@ -154,7 +154,7 @@ func TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup(t *testing.T
 		t.Fatal("TryLock on a free lane must succeed")
 	}
 
-	d.handleComplexBuriedOnReplay(order, hold.Buried)
+	d.handleComplexBurial(order, hold.Buried)
 	stillAlive("stage 2 (the lane is another dig's)")
 
 	parked, err := db.GetOrder(order.ID)
@@ -175,7 +175,7 @@ func TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup(t *testing.T
 
 	// ── STAGE 3: the lane frees, and there is nowhere to park ─────────────────
 	d.laneLock.Unlock(lane.ID, digger.ID)
-	d.handleComplexBuriedOnReplay(order, hold.Buried)
+	d.handleComplexBurial(order, hold.Buried)
 	stillAlive("stage 3 (the group has no free shuffle slot)")
 
 	starved, err := db.GetOrder(order.ID)
@@ -197,7 +197,7 @@ func TestStacked_BuriedIrreplaceableNeed_InALockedLane_InAFullGroup(t *testing.T
 	// ── STAGE 4: A SLOT FREES, AND THE STACK UNWINDS ──────────────────────────
 	testutil.MustNoErr(t, db.MoveBinClearingStaging(poolFiller.ID, line.ID, false), "somebody clears the spare")
 
-	d.handleComplexBuriedOnReplay(order, hold.Buried)
+	d.handleComplexBurial(order, hold.Buried)
 	stillAlive("stage 4 (the dig is planned)")
 
 	digging, err := db.GetOrder(order.ID)

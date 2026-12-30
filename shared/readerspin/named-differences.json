@@ -4,17 +4,13 @@
       "edge/*/seat/*",
       "edge/*/production/*/*",
       "edge/*/slot-watch/*/*",
-      "edge/*/record/*/last_counted",
-      "edge/*/record/CELL-C/snapshots",
       "edge/*/point/*",
-      "edge/*/style-impact/STYLE-1",
-      "edge/*/style-impact/STYLE-2",
       "edge/*/station-counter/*/*",
       "edge/*/status/production_ticks_*",
       "edge/*/catid-health/CELL-P/*"
     ],
     "class": "same",
-    "change": "None. K10 re-points CATID health, the slot watch, the repoint catch-up, the style-delete impact counts and the status page's lag to the log and demands these values from it. hourly_counts stays (production, and style impact's parts). No seat in the script holds, at a checkpoint, a cart a ruling or a correction would change. The fifth morning's person's count at the count door (C-A, 30 at 06:10) and the Material page's RELEASE with 22 typed (C-A) and with none (P-1) read the same on the seat, record and production pages: D34's rebase of the count door's reply runs over no row here, as the stub Core answers within the request."
+    "change": "None. K10 re-points CATID health, the slot watch, the repoint catch-up and the status page's lag to the log and demands these values from it. hourly_counts stays (production). No seat in the script holds, at a checkpoint, a cart a ruling or a correction would change. The fifth morning's person's count at the count door (C-A, 30 at 06:10) and the Material page's RELEASE with 22 typed (C-A) and with none (P-1) read the same on the seat, record and production pages: D34's rebase of the count door's reply runs over no row here, as the stub Core answers within the request."
   },
   {
     "keys": [
@@ -23,7 +19,30 @@
     ],
     "class": "named",
     "ruling": "Final-fixes brief step 2 (round 23, obsidian N1): a stop ends at the first read after it. An unchanged read with a stop open is counted, 0 strokes: it writes its reading row with the stop's catch-up reason and no draw, and the stop ends there, not at the next stroke.",
-    "change": "CELL-P is idle when the log begins: its first read, in CELL-C's run at 06:01 on 2026-03-04, unchanged at 7042, is now a 0-part reading with catch-up start, and its first stroke at 06:59 is an ordinary reading, no longer the start's catch-up carrying the told stamp from before an hour of idle tail. The point's readings in the log (the rig's count) and the style delete impact's counter_snapshots (an API answer no page calls) read one more from slot-lead on; their strokes, hourly_counts and every Core value read the same."
+    "change": "The next row's change (the readings from before the log are gone) moves these from the log's beginning on, and one row of them is this ruling's. CELL-P is idle when the log begins: its first read, in CELL-C's run at 06:01 on 2026-03-04, unchanged at 7042, is now a 0-part reading with catch-up start, and its first stroke at 06:59 is an ordinary reading, no longer the start's catch-up carrying the told stamp from before an hour of idle tail. The point's readings in the log (the rig's count) and the style delete impact's counter_snapshots (an API answer no page calls) read one more from slot-lead on; hourly_counts and every Core value read the same. Since Edge v85 the impact has no points: a counter names no style."
+  },
+  {
+    "keys": [
+      "edge/*/record/CELL-C/snapshots",
+      "edge/*/style-impact/STYLE-1",
+      "edge/*/style-impact/STYLE-2"
+    ],
+    "class": "named",
+    "ruling": "The brief for the readings history (owner 12-26: the deletion for the log goes in with the counters): the readings from before the log leave the station, with their table, their sending and their purge (Edge v83). Core keeps the ones it holds.",
+    "change": "The script upgrades from a release before the log in one start, so its 91 readings are copied (v71) and deleted (v83) there. The point's readings in the log (the rig's count) and the style delete impact's counter_snapshots (an API answer no page calls) count from the log's beginning: CELL-C's 50 rows and 60 strokes of the days before are out of each. The impact's parts (hourly_counts) keep them. Since both kinds of counter are in one table (Edge v85), a counter names no style: the impact has no points, and counts the production readings made under the style, not every reading of the counter last left on it, so STYLE-1 keeps its 46 after the changeover and STYLE-2 has its own 10, 23 and 33."
+  },
+  {
+    "keys": ["edge/*/record/*/last_counted"],
+    "checkpoints": ["log-begins"],
+    "class": "named",
+    "ruling": "The row above: a point names no reading of the days before the log once v83 has deleted them.",
+    "change": "Where the log begins no process has counted since, so none has a last count (CELL-C 06:09 and CELL-P 06:33 of the day before). Read by CATID health's slot item, the slot watch and the re-point catch-up, each of which takes none as nothing known; the process's next count answers again. A station that counted since it went to the log keeps its last count."
+  },
+  {
+    "keys": ["edge/*/record/*/last_counted"],
+    "checkpoints": ["day1-run", "day1", "day2", "slot-lead", "repoint", "day3", "outage", "after-outage", "wrong-part", "day4", "counted", "released"],
+    "class": "same",
+    "change": "None: each process has counted since the log began, and its newest count is the release before's."
   },
   {
     "keys": ["edge/*/status/outbox_depth"],

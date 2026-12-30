@@ -637,48 +637,21 @@ func TestBinService_Move_RejectsOccupiedPhysicalDestination(t *testing.T) {
 // scheduled to lift.
 func TestRefuseOccupied_ALiveDeliveryHeadingThereIsRefusedAtEveryDoor(t *testing.T) {
 	t.Parallel()
-	db := testDB(t)
-	bt := ensureDefaultBinType(t, db)
-	transit, err := db.GetNodeByName(domain.TransitNodeName)
-	testutil.MustNoErr(t, err, "lookup _TRANSIT")
-	from := &nodes.Node{Name: "LD-FROM", Enabled: true}
-	testutil.MustNoErr(t, db.CreateNode(from), "create from")
-	newBin := func(label string, at int64) *bins.Bin {
-		b := &bins.Bin{BinTypeID: bt.ID, Label: label, NodeID: &at, Status: "available"}
-		testutil.MustNoErr(t, db.CreateBin(b), "create "+label)
-		return b
-	}
+	f := newDoorsFixture(t)
 	// delivery is a drop with a live order on its way to it, holding the cart it
 	// claimed: what dispatch's gate counts as in flight.
 	delivery := func(name string) (*nodes.Node, *orders.Order, *bins.Bin) {
-		drop := &nodes.Node{Name: name, Enabled: true}
-		testutil.MustNoErr(t, db.CreateNode(drop), "create "+name)
-		coming := newBin(name+"-COMING", transit.ID)
-		order := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		drop := f.node(name)
+		coming := f.newBin(name+"-COMING", f.transit.ID)
+		order := testdb.CreateOrder(t, f.db, func(o *orders.Order) {
 			o.Status = protocol.StatusInTransit
-			o.SourceNode, o.DeliveryNode = from.Name, drop.Name
+			o.SourceNode, o.DeliveryNode = f.from.Name, drop.Name
 		})
-		testdb.ClaimBinForTest(t, db, coming.ID, order.ID)
+		testdb.ClaimBinForTest(t, f.db, coming.ID, order.ID)
 		return drop, order, coming
 	}
 
-	svc := newBinSvc(db)
-	doors := []struct {
-		name string
-		put  func(drop *nodes.Node) error
-	}{
-		{"the hand move", func(drop *nodes.Node) error {
-			_, err := svc.MoveByHand(newBin(drop.Name+"-CARRIED", from.ID), drop.ID)
-			return err
-		}},
-		{"create", func(drop *nodes.Node) error {
-			return svc.Create(&bins.Bin{BinTypeID: bt.ID, Label: drop.Name + "-NEW", NodeID: &drop.ID, Status: "available"})
-		}},
-		{"recovery", func(drop *nodes.Node) error {
-			return svc.RecoverTransitAnomaly(newBin(drop.Name+"-FOUND", transit.ID).ID, drop.ID, "operator.test")
-		}},
-	}
-	for i, door := range doors {
+	for i, door := range f.doors() {
 		drop, order, _ := delivery(fmt.Sprintf("LD-DROP-%d", i))
 		want := fmt.Sprintf("%s already has order %d on its way to it; put the bin somewhere else, "+
 			"or cancel that order first", drop.Name, order.ID)
@@ -686,15 +659,195 @@ func TestRefuseOccupied_ALiveDeliveryHeadingThereIsRefusedAtEveryDoor(t *testing
 			t.Errorf("%s onto %s with order %d delivering there: error = %v, want %q",
 				door.name, drop.Name, order.ID, err, want)
 		}
-		if n, err := db.CountBinsByNode(drop.ID); err != nil || n != 0 {
+		if n, err := f.db.CountBinsByNode(drop.ID); err != nil || n != 0 {
 			t.Errorf("%s: %s holds %d bins (err %v) after the refusal, want 0", door.name, drop.Name, n, err)
 		}
 	}
 
 	// The order's own cart, found and put on its own drop, is not refused.
 	drop, order, coming := delivery("LD-OWN")
-	if err := svc.RecoverTransitAnomaly(coming.ID, drop.ID, "operator.test"); err != nil {
+	if err := f.svc.RecoverTransitAnomaly(coming.ID, drop.ID, "operator.test"); err != nil {
 		t.Errorf("recovering order %d's own cart onto its own drop was refused: %v", order.ID, err)
+	}
+}
+
+// TestRefuseOccupied_AnOrderStillToSetABinDownThereIsRefusedAtEveryDoor: a
+// person cannot put a bin on a node a live order is still to set a bin down on,
+// whatever its last drop. A two-robot supply sets its bin down on its staging,
+// lifts it again and sets it on the line: until the staging set-down has run
+// (steps_done) each door refuses the staging, naming the order. So does a robot
+// that is to stand there with its bin until it is released. Once it has
+// run, at a node no step still to run touches, and for its own cart, it does not.
+//
+// Scar: in the certification kit's run a hand move put a bin on a staging a
+// supply was on its way to set its bin down on; the robot waited 46.6 sim-min.
+func TestRefuseOccupied_AnOrderStillToSetABinDownThereIsRefusedAtEveryDoor(t *testing.T) {
+	t.Parallel()
+	// supply is a two-robot supply holding the cart it claimed, with done of its
+	// steps run: lift at the market, set down on the staging (declared
+	// exclusive), wait there, lift again, set down on the line.
+	supply := func(f *doorsFixture, name string, done int) (market, stage, line *nodes.Node, order *orders.Order, cart *bins.Bin) {
+		market, stage, line = f.node(name+"-MKT"), f.node(name+"-STG"), f.node(name+"-LINE")
+		cart = f.newBin(name+"-CART", f.transit.ID)
+		order = testdb.CreateOrder(f.t, f.db, func(o *orders.Order) {
+			o.OrderType, o.Status = protocol.OrderTypeComplex, protocol.StatusInTransit
+			o.SourceNode, o.DeliveryNode = market.Name, line.Name
+			o.StepsJSON = fmt.Sprintf(`[{"action":"pickup","node":%[1]q},`+
+				`{"action":"dropoff","node":%[2]q,"exclusive_slot":true},{"action":"wait","node":%[2]q},`+
+				`{"action":"pickup","node":%[2]q},{"action":"dropoff","node":%[3]q}]`, market.Name, stage.Name, line.Name)
+		})
+		testutil.MustNoErr(f.t, f.db.AdvanceOrderStepsDone(order.ID, done), "the supply's steps done")
+		testdb.ClaimBinForTest(f.t, f.db, cart.ID, order.ID)
+		return market, stage, line, order, cart
+	}
+
+	t.Run("refused while its set-down is still to run", func(t *testing.T) {
+		t.Parallel()
+		f := newDoorsFixture(t)
+		for i, door := range f.doors() {
+			// Lifted at the market, on its way to set its bin down on the staging.
+			_, stage, line, order, _ := supply(f, fmt.Sprintf("MR-ON-%d", i), 1)
+			want := fmt.Sprintf("%s already has order %d on its way to it (order %d sets a bin down there "+
+				"before going on to %s); put the bin somewhere else, or cancel that order first",
+				stage.Name, order.ID, order.ID, line.Name)
+			if err := door.put(stage); err == nil || err.Error() != want {
+				t.Errorf("%s onto %s with order %d still to set its bin down there: error = %v, want %q",
+					door.name, stage.Name, order.ID, err, want)
+			}
+			if n, err := f.db.CountBinsByNode(stage.ID); err != nil || n != 0 {
+				t.Errorf("%s: %s holds %d bins (err %v) after the refusal, want 0", door.name, stage.Name, n, err)
+			}
+		}
+	})
+
+	t.Run("refused while its robot is to hold its bin there", func(t *testing.T) {
+		t.Parallel()
+		f := newDoorsFixture(t)
+		// holding is an order whose robot fetched its bin and stands at a spot with
+		// it, released from there or not.
+		holding := func(name string, released int) (spot, line *nodes.Node, order *orders.Order) {
+			spot, line = f.node(name+"-SPOT"), f.node(name+"-LINE")
+			order = testdb.CreateOrder(t, f.db, func(o *orders.Order) {
+				o.OrderType, o.Status = protocol.OrderTypeComplex, protocol.StatusStaged
+				o.SourceNode, o.DeliveryNode = f.from.Name, line.Name
+				o.StepsJSON = fmt.Sprintf(`[{"action":"pickup","node":%q},{"action":"wait","node":%q,"wait_kind":"station"},`+
+					`{"action":"dropoff","node":%q}]`, f.from.Name, spot.Name, line.Name)
+			})
+			testutil.MustNoErr(t, f.db.AdvanceOrderStepsDone(order.ID, 2), "its robot is there")
+			testutil.MustNoErr(t, f.db.UpdateOrderWaitIndex(order.ID, 0, released), "its release")
+			testdb.ClaimBinForTest(t, f.db, f.newBin(name+"-CART", f.transit.ID).ID, order.ID)
+			return spot, line, order
+		}
+		for i, door := range f.doors() {
+			spot, line, order := holding(fmt.Sprintf("MR-HOLD-%d", i), 0)
+			want := fmt.Sprintf("%s already has order %d on its way to it (the robot of order %d holds a bin there "+
+				"before it goes on to %s); put the bin somewhere else, or cancel that order first",
+				spot.Name, order.ID, order.ID, line.Name)
+			if err := door.put(spot); err == nil || err.Error() != want {
+				t.Errorf("%s onto %s, where the robot of order %d holds its bin: error = %v, want %q", door.name, spot.Name, order.ID, err, want)
+			}
+			if left, _, _ := holding(fmt.Sprintf("MR-LEFT-%d", i), 1); door.put(left) != nil {
+				t.Errorf("%s onto %s, which the robot has left, was refused", door.name, left.Name)
+			}
+		}
+	})
+
+	t.Run("every order on its way there is named", func(t *testing.T) {
+		t.Parallel()
+		f := newDoorsFixture(t)
+		_, stage, line, order, _ := supply(f, "MR-TWO", 1)
+		plain := testdb.CreateOrder(t, f.db, func(o *orders.Order) {
+			o.Status = protocol.StatusInTransit
+			o.SourceNode, o.DeliveryNode = f.from.Name, stage.Name
+		})
+		testdb.ClaimBinForTest(t, f.db, f.newBin("MR-TWO-COMING", f.transit.ID).ID, plain.ID)
+		want := fmt.Sprintf("%s already has orders %d, %d on their way to it (order %d sets a bin down there "+
+			"before going on to %s); put the bin somewhere else, or cancel those orders first",
+			stage.Name, order.ID, plain.ID, order.ID, line.Name)
+		for _, door := range f.doors() {
+			if err := door.put(stage); err == nil || err.Error() != want {
+				t.Errorf("%s onto %s with orders %d and %d on their way: error = %v, want %q",
+					door.name, stage.Name, order.ID, plain.ID, err, want)
+			}
+		}
+	})
+
+	t.Run("taken once it has run, where nothing still to run touches, and its own cart", func(t *testing.T) {
+		t.Parallel()
+		f := newDoorsFixture(t)
+		for i, door := range f.doors() {
+			// Its staging set-down run and its bin lifted again (done 4); its market,
+			// lifted from and touched by no step still to run (done 1).
+			_, ranStage, _, _, _ := supply(f, fmt.Sprintf("MR-RAN-%d", i), 4)
+			market, _, _, _, _ := supply(f, fmt.Sprintf("MR-OFF-%d", i), 1)
+			for _, n := range []*nodes.Node{ranStage, market} {
+				if err := door.put(n); err != nil {
+					t.Errorf("%s onto %s, which no step still to run sets a bin down on, was refused: %v",
+						door.name, n.Name, err)
+				}
+			}
+		}
+		_, stage, _, order, cart := supply(f, "MR-OWN", 1)
+		if err := f.svc.RecoverTransitAnomaly(cart.ID, stage.ID, "operator.test"); err != nil {
+			t.Errorf("recovering order %d's own cart onto its staging was refused: %v", order.ID, err)
+		}
+	})
+}
+
+// doorsFixture is a person's three doors onto a physical node, the callers of
+// refuseOccupied, each putting a new bin there, and what they need.
+type doorsFixture struct {
+	t             *testing.T
+	db            *store.DB
+	svc           *BinService
+	bt            *bins.BinType
+	from, transit *nodes.Node
+}
+
+func newDoorsFixture(t *testing.T) *doorsFixture {
+	t.Helper()
+	db := testDB(t)
+	transit, err := db.GetNodeByName(domain.TransitNodeName)
+	testutil.MustNoErr(t, err, "lookup _TRANSIT")
+	f := &doorsFixture{t: t, db: db, svc: newBinSvc(db), bt: ensureDefaultBinType(t, db), transit: transit}
+	f.from = f.node("LD-FROM")
+	return f
+}
+
+func (f *doorsFixture) node(name string) *nodes.Node {
+	f.t.Helper()
+	n := &nodes.Node{Name: name, Enabled: true}
+	testutil.MustNoErr(f.t, f.db.CreateNode(n), "create "+name)
+	return n
+}
+
+func (f *doorsFixture) newBin(label string, at int64) *bins.Bin {
+	f.t.Helper()
+	b := &bins.Bin{BinTypeID: f.bt.ID, Label: label, NodeID: &at, Status: "available"}
+	testutil.MustNoErr(f.t, f.db.CreateBin(b), "create "+label)
+	return b
+}
+
+// personDoor is one of a person's doors, putting a new bin on drop.
+type personDoor struct {
+	name string
+	put  func(drop *nodes.Node) error
+}
+
+// doors are the hand move of a bin from f.from, create, and the recovery of a
+// bin found on _TRANSIT, each labelled after the node it is put on.
+func (f *doorsFixture) doors() []personDoor {
+	return []personDoor{
+		{"the hand move", func(drop *nodes.Node) error {
+			_, err := f.svc.MoveByHand(f.newBin(drop.Name+"-CARRIED", f.from.ID), drop.ID)
+			return err
+		}},
+		{"create", func(drop *nodes.Node) error {
+			return f.svc.Create(&bins.Bin{BinTypeID: f.bt.ID, Label: drop.Name + "-NEW", NodeID: &drop.ID, Status: "available"})
+		}},
+		{"recovery", func(drop *nodes.Node) error {
+			return f.svc.RecoverTransitAnomaly(f.newBin(drop.Name+"-FOUND", f.transit.ID).ID, drop.ID, "operator.test")
+		}},
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -84,6 +85,7 @@ func createActiveOrderRefSource(t *testing.T, db *store.DB, uuid, station, sourc
 		StationUID:   station,
 		OrderType:    "retrieve",
 		Status:       "pending",
+		PayloadCode:  "SYN-ASK", // the engine's pass fails a retrieve that names no part
 		SourceNode:   sourceName,
 		DeliveryNode: "LINE-TGT",
 	}
@@ -293,15 +295,14 @@ func TestLaneWriteRefused_TheStoresLaneRefusalsInWords(t *testing.T) {
 }
 
 // TestApiWriteGroupLayout_TheSaveAndItsRefusals (the layout door): one save
-// reorders a lane, takes a slot from another group's lane (renumbered) and
-// makes a lane; it answers the version written and the lane made, and tells
-// the audit and the Edges. Each refusal writes nothing: a stale was (409,
-// changed); an order bound to a moved slot by name, old PARENT.SLOT or a cart
-// there, or to a renamed lane (409, naming it), not one naming only the group;
-// a kanban rule broken (409); a waiting spot the map refuses, another group
-// lists or none, and a lane with no name (400); a lane removed that a kanban
-// names as a source (409 needs_force, naming the kanban), which the same body
-// with force removes, the kanban's source with it.
+// reorders a lane, takes a slot from another group's lane (renumbered) and makes
+// a lane; it answers the version written and the lane made, and tells the audit
+// and the Edges. Each refusal writes nothing and names its cause (the subtests):
+// 409 for what stands in the plant, 400 for a body that cannot be written, and
+// 409 needs_force for a lane a kanban names as a source, which the same body with
+// force removes, that source with it. The pool holds one connection: what a save
+// compares the new layout with is read before its transaction opens, for inside
+// it the read would wait for the save itself.
 func TestApiWriteGroupLayout_TheSaveAndItsRefusals(t *testing.T) {
 	t.Parallel()
 	type answer struct {
@@ -334,7 +335,20 @@ func TestApiWriteGroupLayout_TheSaveAndItsRefusals(t *testing.T) {
 		for _, s := range slots {
 			w.slots = append(w.slots, s.ID)
 		}
+		w.db.SetMaxOpenConns(1)
 		return w
+	}
+	save := func(t *testing.T, w world, body map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- postJSON(t, w.h.apiWriteGroupLayout, "/api/nodegroup/layout", body) }()
+		select {
+		case rec := <-done:
+			return rec
+		case <-time.After(10 * time.Second):
+			t.Fatal("the save has not answered in 10 s: a read inside its transaction waits for a second connection")
+			return nil
+		}
 	}
 	version := func(t *testing.T, w world) string {
 		t.Helper()
@@ -347,7 +361,7 @@ func TestApiWriteGroupLayout_TheSaveAndItsRefusals(t *testing.T) {
 		if len(spots) == 0 {
 			spots = []string{"LM20"}
 		}
-		rec := postJSON(t, w.h.apiWriteGroupLayout, "/api/nodegroup/layout", map[string]any{
+		rec := save(t, w, map[string]any{
 			"group_id": w.grp.ID, "was": was, "direct": direct, "lanes": lanes, "wait_points": spots})
 		var a answer
 		testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &a), "decode "+rec.Body.String())
@@ -442,7 +456,7 @@ func TestApiWriteGroupLayout_TheSaveAndItsRefusals(t *testing.T) {
 		testutil.MustNoErr(t, w.db.SetNodeProperty(w.other.Grp.ID, nodes.PropGroupWaitPoints, "LM50"), "the other group's spot")
 		code, a = post(t, w, was, all, nil, "LM50")
 		refused(t, w, code, http.StatusBadRequest, a, `"LM50" already belongs to group `+w.other.Grp.Name)
-		rec := postJSON(t, w.h.apiWriteGroupLayout, "/api/nodegroup/layout", map[string]any{
+		rec := save(t, w, map[string]any{
 			"group_id": w.grp.ID, "was": was, "lanes": all, "wait_points": []string{}})
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "A group with lanes needs a waiting spot") {
 			t.Errorf("no waiting spot: %d %s, want 400 saying a group with lanes needs one", rec.Code, rec.Body.String())
@@ -540,7 +554,7 @@ func TestApiWriteGroupLayout_TheSaveAndItsRefusals(t *testing.T) {
 				idOf(slot.ParentID))
 		}
 
-		rec := postJSON(t, w.h.apiWriteGroupLayout, "/api/nodegroup/layout", map[string]any{
+		rec := save(t, w, map[string]any{
 			"group_id": w.grp.ID, "was": was, "direct": w.slots, "lanes": []map[string]any{},
 			"wait_points": []string{"LM20"}, "force": true})
 		if rec.Code != http.StatusOK || sources() != 0 {
@@ -815,7 +829,8 @@ func TestApiDeleteNodeGroup_OneConfirmNamesWhatForceDoes(t *testing.T) {
 		if g.kanban != "" && sources(g) != 1 {
 			t.Errorf("the asked delete dropped the source: %d left", sources(g))
 		}
-		if len(g.orders) > 0 && statuses(g) != "pending" {
+		// The engine's pass may have queued it meanwhile; it fails none for want of a bin.
+		if strings.Contains(statuses(g), "failed") {
 			t.Errorf("the asked delete failed an order: %s", statuses(g))
 		}
 	}

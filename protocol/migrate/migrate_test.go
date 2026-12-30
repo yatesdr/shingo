@@ -1,9 +1,13 @@
 package migrate
 
 import (
+	"bytes"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"io"
+	"log"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -102,8 +106,9 @@ func hasSubstring(s, sub string) bool {
 // is stdlib-only, so a real Postgres or SQLite is out of reach here; the text
 // a dialect sends is what this package owns, and that is what it checks.
 type recordingDriver struct {
-	mu   sync.Mutex
-	sent []string
+	mu     sync.Mutex
+	sent   []string
+	newest int64 // the newest version recorded, as Latest reads it
 }
 
 func (d *recordingDriver) Open(string) (driver.Conn, error) { return &recordingConn{d: d}, nil }
@@ -139,13 +144,17 @@ func (s *recordingStmt) Exec([]driver.Value) (driver.Result, error) {
 	return driver.RowsAffected(1), nil
 }
 
-// Query answers the COUNT(*) of an empty schema_migrations with 0 and every
-// EXISTS probe with false: a database that has never been migrated.
+// Query answers the COUNT(*) of an empty schema_migrations with 0, every EXISTS
+// probe with false (a database that has never been migrated), and the newest
+// version with the driver's own.
 func (s *recordingStmt) Query([]driver.Value) (driver.Rows, error) {
 	s.c.d.record(s.q)
 	var v driver.Value = int64(0)
 	if strings.Contains(s.q, "EXISTS") {
 		v = false
+	}
+	if strings.Contains(s.q, "MAX(version)") {
+		v = s.c.d.newest
 	}
 	return &oneRow{v: v}, nil
 }
@@ -199,6 +208,53 @@ func TestRun_SeedsTheBaselineWithTheDialectsPlaceholder(t *testing.T) {
 		if len(seeded) != 1 || seeded[0] != insertSQL[tc.d] {
 			t.Errorf("%s: the baseline seed sent %q, want exactly [%q] (the dialect's insertSQL)",
 				tc.name, seeded, insertSQL[tc.d])
+		}
+	}
+}
+
+// TestRun_SaysEachStepWithItsTime: a migration that ran leaves one line in the
+// log with its version, which way it went, how long it took and its name, on
+// both databases; one that failed leaves none, for its error says it. An
+// engineer reads how long an update's steps took from these lines.
+//
+// serial: it reads the process's log.
+func TestRun_SaysEachStepWithItsTime(t *testing.T) {
+	var said bytes.Buffer
+	was, flags := log.Writer(), log.Flags()
+	log.SetOutput(&said)
+	log.SetFlags(0)
+	defer func() { log.SetOutput(was); log.SetFlags(flags) }()
+	ok := func(*sql.Tx) error { return nil }
+	fails := func(*sql.Tx) error { return errors.New("no") }
+	for d, name := range map[Dialect]string{Postgres: "postgres", SQLite: "sqlite"} {
+		drv := "migrate-says-" + name
+		sql.Register(drv, &recordingDriver{newest: 8})
+		db, err := sql.Open(drv, "")
+		if err != nil {
+			t.Fatalf("%s: open: %v", name, err)
+		}
+		defer db.Close()
+		for _, c := range []struct {
+			step string
+			do   func() error
+			want string
+		}{
+			{"up", func() error {
+				return Run(db, d, 0, []Migration{{Version: 7, Name: "one", Fn: ok}, {Version: 8, Name: "two", Fn: ok}})
+			},
+				`^migrations: v7 up in \d+\.\d{3}s \(one\)\nmigrations: v8 up in \d+\.\d{3}s \(two\)\n$`},
+			{"down", func() error { return Down(db, d, 8, []Migration{{Version: 8, Name: "two", Down: ok}}) },
+				`^migrations: v8 down in \d+\.\d{3}s \(two\)\n$`},
+			{"an up that fails", func() error { return Run(db, d, 0, []Migration{{Version: 9, Name: "bad", Fn: fails}}) }, `^$`},
+			{"a down that fails", func() error { return Down(db, d, 8, []Migration{{Version: 8, Name: "bad", Down: fails}}) }, `^$`},
+		} {
+			said.Reset()
+			if err := c.do(); (err != nil) != (c.want == `^$`) {
+				t.Errorf("%s, %s: %v", name, c.step, err)
+			}
+			if got := said.String(); !regexp.MustCompile(c.want).MatchString(got) {
+				t.Errorf("%s, %s: the log says %q, want %s", name, c.step, got, c.want)
+			}
 		}
 	}
 }

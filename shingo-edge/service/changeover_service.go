@@ -42,8 +42,19 @@ func (s *ChangeoverService) SetSeatsMade(fn func(processNodeIDs []int64)) { s.se
 // commit (seatsMade). Returns the new changeover id.
 // PIN: TestSeatRepair_EveryDoorThatMakesASeatAsksForIt
 func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleID int64, calledBy, notes string,
-	stationIDs []int64, nodeTasks []processes.NodeTaskInput, participants []domain.ParticipantInput,
+	nodeTasks []processes.NodeTaskInput, participants []domain.ParticipantInput,
 	existingNodes []processes.Node) (int64, error) {
+	return s.CreateAnd(processID, fromStyleID, toStyleID, calledBy, notes, nodeTasks, participants,
+		existingNodes, nil)
+}
+
+// CreateAnd is Create with also run in the same transaction after the rows,
+// given the new changeover's id (nil for nothing): a START writes the act it
+// asks Core for into the outbox there, so the row and the ask stand or fall
+// together.
+func (s *ChangeoverService) CreateAnd(processID int64, fromStyleID *int64, toStyleID int64, calledBy, notes string,
+	nodeTasks []processes.NodeTaskInput, participants []domain.ParticipantInput,
+	existingNodes []processes.Node, also func(tx *sql.Tx, changeoverID int64) error) (int64, error) {
 
 	// Task id / process-node id by core node name, populated as the task loop
 	// runs so the participant loop below can resolve owning_task_id and
@@ -75,14 +86,6 @@ func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleI
 	}
 	if _, err := tx.Exec(`UPDATE processes SET target_style_id=? WHERE id=?`, toStyleID, processID); err != nil {
 		return 0, err
-	}
-
-	for _, sid := range stationIDs {
-		if _, err := tx.Exec(`INSERT INTO changeover_station_tasks (
-			process_changeover_id, operator_station_id, state
-		) VALUES (?, ?, 'waiting')`, changeoverID, sid); err != nil {
-			return 0, err
-		}
 	}
 
 	for _, nt := range nodeTasks {
@@ -141,6 +144,11 @@ func (s *ChangeoverService) Create(processID int64, fromStyleID *int64, toStyleI
 	if err := writeParticipants(tx, changeoverID, participants, existingNodes,
 		nodeIDByNode, taskIDByNode); err != nil {
 		return 0, err
+	}
+	if also != nil {
+		if err := also(tx, changeoverID); err != nil {
+			return 0, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -215,12 +223,6 @@ func (s *ChangeoverService) Get(changeoverID int64) (*processes.Changeover, erro
 // List returns every process_changeover for a process, newest first.
 func (s *ChangeoverService) List(processID int64) ([]processes.Changeover, error) {
 	return s.db.ListProcessChangeovers(processID)
-}
-
-// ListStationTasks returns every changeover_station_task for one
-// changeover.
-func (s *ChangeoverService) ListStationTasks(changeoverID int64) ([]processes.StationTask, error) {
-	return s.db.ListChangeoverStationTasks(changeoverID)
 }
 
 // ListNodeTasks returns every changeover_node_task for a changeover.

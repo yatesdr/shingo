@@ -6,6 +6,7 @@ import (
 
 	"shingo/protocol"
 	"shingocore/dispatch/binresolver"
+	"shingocore/domain"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 )
@@ -169,7 +170,8 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 				cart = BinAtNode(p.db, nodeName)
 			}
 			resolved = append(resolved, Step{Action: step.Action, Node: nodeName, Group: group, Empty: step.Empty,
-				PayloadCode: step.PayloadCode, BinID: step.BinID, ExclusiveSlot: step.ExclusiveSlot})
+				PayloadCode: step.PayloadCode, BinID: step.BinID, SpareNode: step.SpareNode, ElseFrom: step.ElseFrom,
+				Takes: step.Takes, ExclusiveSlot: step.ExclusiveSlot})
 		case protocol.ActionWait:
 			// Wait may include a node (drive-to-and-hold), resolved if present;
 			// otherwise a bare wait (a split point only). The author's kind is
@@ -187,7 +189,7 @@ func (p *Planner) ComplexSteps(steps []protocol.ComplexOrderStep, need Need) ([]
 				}
 				resolved = append(resolved, w)
 			} else {
-				resolved = append(resolved, Step{Action: protocol.ActionWait, WaitKind: step.WaitKind})
+				resolved = append(resolved, Step{Action: protocol.ActionWait, WaitKind: step.WaitKind, Purpose: step.Purpose})
 			}
 		default:
 			return nil, fmt.Errorf("step %d: unknown step action: %s", i, step.Action)
@@ -234,6 +236,19 @@ func WaitsUnderItsLift(wait, next Step) bool {
 		next.Action == protocol.ActionPickup && next.Node == wait.Node
 }
 
+// HoldsBin is domain.HoldsBin of step i: the robot stands there, for the station,
+// with a bin on it, so the node is the order's as one it sets a bin down on is.
+func HoldsBin(steps []Step, i int) bool {
+	if steps[i].Action != protocol.ActionWait {
+		return false
+	}
+	walk := make([]domain.PlanStep, i+1)
+	for j, s := range steps[:i+1] {
+		walk[j] = domain.PlanStep{Action: s.Action, Node: s.Node, WaitKind: s.WaitKind}
+	}
+	return domain.HoldsBin(walk, i)
+}
+
 // groupName is the name a step was resolved from: its Group stamp, else its node.
 func groupName(s Step) string {
 	if s.Group != "" {
@@ -263,14 +278,14 @@ func (p *Planner) resolvesGroup(node *nodes.Node) bool {
 // fence to narrow on), on the one read of its node either way.
 func (p *Planner) waitStep(steps []protocol.ComplexOrderStep, i int, payloadCode string, leg Need) (w Step, atPickup bool, err error) {
 	step := steps[i]
-	w = Step{Action: protocol.ActionWait, WaitKind: step.WaitKind}
+	w = Step{Action: protocol.ActionWait, WaitKind: step.WaitKind, Purpose: step.Purpose}
 	if i+1 >= len(steps) || !waitHeldAtPickup(wireStep(step), wireStep(steps[i+1])) {
 		w.Node, w.Group, err = p.StepNode(step, payloadCode, leg, nil)
 		return w, false, err
 	}
 	node, rerr := p.db.GetNodeByDotName(step.Node)
 	if rerr != nil {
-		return w, false, fmt.Errorf("node %q not found", step.Node)
+		return w, false, nodeLookupFailure(step.Node, rerr)
 	}
 	if p.resolvesGroup(node) {
 		w.Node, w.Group = step.Node, step.Node
@@ -340,6 +355,9 @@ func (p *Planner) ReComplexSteps(steps []Step, need Need) (newSteps []Step, chan
 			continue
 		}
 		node, lookupErr := w.GetNodeByDotName(step.Node)
+		if ReadFailed(lookupErr) {
+			return steps, false, fmt.Errorf("step %d: %w", i, nodeLookupFailure(step.Node, lookupErr))
+		}
 		if lookupErr != nil || node == nil {
 			// Node vanished from Core — unrecoverable. Fall through to
 			// the original step; the claim path will surface a usable
@@ -463,13 +481,20 @@ func (p *Planner) reResolveGroupStep(w *walkNodes, steps, newSteps []Step, i int
 	return Step{Action: step.Action, Node: newName, Group: group, Empty: step.Empty,
 		PayloadCode:   step.PayloadCode,
 		BinID:         step.BinID,
+		SpareNode:     step.SpareNode,
+		ElseFrom:      step.ElseFrom,
+		Takes:         step.Takes,
 		ExclusiveSlot: step.ExclusiveSlot,
 		WaitKind:      step.WaitKind,
+		Purpose:       step.Purpose,
+		KeepWait:      step.KeepWait,
 		WaitLane:      step.WaitLane,
 		WaitGroup:     step.WaitGroup,
 		Vacate:        vacate,
 		Anchor:        step.Anchor,
-		Credit:        credit}, drop, nil
+		Credit:        credit,
+		Sent:          step.Sent,
+		From:          step.From}, drop, nil
 }
 
 // tradeAt is the group pick's first rung for set-down i of need.Order's plan
@@ -707,14 +732,15 @@ func BinAtNode(db stepReader, nodeName string) *bins.Bin {
 }
 
 // StepNode resolves a single step's node: a node group through the group
-// resolver, a concrete node as it stands, and no node through the shared
-// finder's plant-wide fallback by payload code. Every source-finding path here
-// routes through the shared finder (dispatch.SourceFinder's picker); a buried
-// answer is dispatched blind, as the fallback below says.
+// resolver, a concrete node as it stands. A step that names no node never gets
+// here (intake refuses it), but for a pickup that names its bin. Every
+// source-finding path here routes through the shared finder
+// (dispatch.SourceFinder's picker), scoped to the step's own group.
 //
 // leg is who asks and where this step's carrier goes: the order's Asker,
 // ProcessNode and PayloadCode (the part an empty it sets down belongs to), and
 // the step's SetDownNode (its next dropoff). No other field of it is read.
+// PIN: TestComplexIntake_RefusesALiftThatNamesNoPlace (dispatch)
 func (p *Planner) StepNode(step protocol.ComplexOrderStep, orderPayload string,
 	leg Need, cart *bins.Bin) (string, string, error) {
 	return p.stepNodeOver(p.db, step, orderPayload, leg, cart)
@@ -725,62 +751,23 @@ func (p *Planner) StepNode(step protocol.ComplexOrderStep, orderPayload string,
 func (p *Planner) stepNodeOver(r stepReader, step protocol.ComplexOrderStep, orderPayload string,
 	leg Need, cart *bins.Bin) (string, string, error) {
 	defer observe(p.db, "step-node")()
-	asker := leg.Asker
-	payloadCode := StepPayload(step, orderPayload)
 	// A pickup that names its bin goes to wherever that bin stands: the
 	// operator chose it (a held partial to finish), so no other is sought.
 	if step.Action == protocol.ActionPickup && step.BinID != 0 && p.finder != nil {
 		b, err := p.finder.db.GetBin(step.BinID)
+		if ReadFailed(err) {
+			return "", "", NotRead(fmt.Sprintf("the bin the pickup names (%d)", step.BinID), err)
+		}
 		if err != nil || b == nil || b.NodeName == "" {
 			return "", "", fmt.Errorf("the bin the pickup names (%d) is not standing anywhere", step.BinID)
 		}
 		return b.NodeName, "", nil
 	}
-	if step.Node != "" {
-		node, err := r.GetNodeByDotName(step.Node)
-		if err != nil {
-			return "", "", fmt.Errorf("node %q not found", step.Node)
-		}
-		return p.stepNodeAt(node, step, orderPayload, leg, cart)
+	node, err := r.GetNodeByDotName(step.Node)
+	if err != nil {
+		return "", "", nodeLookupFailure(step.Node, err)
 	}
-	// Global fallback: when Edge sends no node, resolve the pickup SOURCE using
-	// the payload code (FindSourceBinFIFO / FindEmptyCompatibleBin). Blank
-	// dropoffs are deferred and short-circuited by the callers, so they never
-	// reach here — there is no dropoff fallback.
-	if payloadCode != "" {
-		switch step.Action {
-		case protocol.ActionPickup:
-			// No order-level destination here (this picks the source), so no
-			// node to exclude: a need with no source node and NodeLocal false
-			// skips tiers 1-4 and lands on the tier-5 plant-wide finders, an
-			// empty carrier for an Empty leg, else a full (FIFO).
-			intent := IntentFull
-			if step.Empty {
-				intent = IntentEmpty
-			}
-			res := p.finder.Pick(Need{
-				PayloadCode: payloadCode,
-				Intent:      intent,
-				Asker:       asker,
-				ProcessNode: leg.ProcessNode,
-				SetDownNode: leg.SetDownNode,
-			})
-			switch res.Outcome {
-			case OutcomeFound:
-				p.debug("resolveStepNode: global fallback pickup → %s (bin %d)", res.Node.Name, res.Bin.ID)
-				return res.Node.Name, "", nil
-			case OutcomeReshuffle:
-				// A buried answer is dispatched blind, as in stepNodeAt's NGRP branch.
-				return res.Buried.Slot.Name, "", nil
-			default:
-				if step.Empty {
-					return "", "", fmt.Errorf("no empty carrier for payload %q", payloadCode)
-				}
-				return "", "", fmt.Errorf("no source bin for payload %q", payloadCode)
-			}
-		}
-	}
-	return "", "", fmt.Errorf("step requires either node or payload_code for resolution")
+	return p.stepNodeAt(node, step, orderPayload, leg, cart)
 }
 
 // stepNodeAt is StepNode for a step whose node has been read (node is
@@ -844,8 +831,11 @@ func (p *Planner) stepNodeAt(node *nodes.Node, step protocol.ComplexOrderStep, o
 						return slot, step.Node, nil
 					}
 				}
-				// Wait and Structural both answer the resolution error below; a DB
-				// error and no bin read alike, as the finder folds both into Wait.
+				// Wait and Structural both answer a resolution error: a group that
+				// was not read is no group without an empty.
+				if res.Cause.Unread() {
+					return "", "", fmt.Errorf("find an empty carrier in group %s: %w", step.Node, ErrReadFailed)
+				}
 				return "", "", fmt.Errorf("no empty carrier in group %s", step.Node)
 			}
 		}

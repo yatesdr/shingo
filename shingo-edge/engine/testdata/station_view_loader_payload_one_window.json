@@ -57,7 +57,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Loader one",
         "role": "produce",
         "layout": "shared_window",
         "replenishment": "threshold",
@@ -76,7 +75,6 @@
         "dwell_minutes": 5,
         "board_shows_all_parts": false
       },
-      "can_skip": false,
       "swap_ready": false,
       "releases_as_pair": false,
       "release_offers": {
@@ -127,7 +125,15 @@
           "delivers_empty": false,
           "source": ""
         }
-      ]
+      ],
+      "seen": {
+        "node_id": 1,
+        "node": "SMN_A1",
+        "bin_id": null,
+        "orders": [
+          1
+        ]
+      }
     }
   ],
   "cell_version": "<version>",
@@ -139,7 +145,9 @@
       "cell": "CELL-1",
       "part": "PART-A",
       "role": "consume",
-      "carrier": "TOTE-1",
+      "carriers": [
+        "TOTE-1"
+      ],
       "have_uop": 35,
       "capacity_uop": 0,
       "incoming": false,

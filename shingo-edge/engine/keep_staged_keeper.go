@@ -1,466 +1,321 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
-	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
-	"time"
 
 	"shingo/protocol"
-	"shingo/protocol/lockcheck"
+	"shingoedge/corecopy"
+	"shingoedge/corelink"
 	"shingoedge/domain"
-	"shingoedge/internal/lockorder"
 	ordermgr "shingoedge/orders"
-	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
 
-// keep_staged_keeper.go: the keeper of a keep-staged spot. One decision, one
-// owner: what a spot needs is decideSpot's (keep_staged_spot.go), and only the
-// keeper asks it, from the level sweep for every keep-staged line, idle ones
-// included, and at once on the end of any order of the line, a pickup at the
-// spot, or the spot's row changing in the bins copy. A REQUEST asks only for
-// the line (requestClaim), so cancelling what it made leaves nothing of the
-// spot's behind. The keeper reads the legs' steps rather than assuming them,
-// orders nothing while a leg still drops onto the spot, and stops on a cancel.
-// Its cost is one indexed read of the line's orders (ListKeptSpotRows) and,
-// unless the rows settle it, the spot's row from the bins table, per sweep.
-// PIN: TestArch_RefillSpotHasOneCaller
+// keep_staged_keeper.go: the Edge's half of keep-staged. The Edge keeps the
+// switches: a person's stop, the line's switch, idle, the changeover. While
+// they allow, it asks Core to keep the spot (protocol.AskSpareKeep), and Core
+// decides on its own rows what the spot needs: nothing, one bin brought, or the
+// bin standing there taken home. It asks at the level sweep, idle lines
+// included, and at once when a bin is lifted at the spot, an order of the line
+// ends, a person restarts keep-staged, or Core answers a changeover's act. Core
+// makes nothing twice for an ask repeated.
 
-// keepSpot runs the keeper for one keep-staged line; trigger names what asked
-// (keeperSweep, keeperOrderEnd, keeperLift, keeperBinsCopy, keeperResume). It
-// tries the cell's lock and never waits: a held lock is another door deciding
-// the cell, whose decision may not cover the spot, and the order-end kick runs
-// inside the completion cascade. A pass that meets a held lock is marked
-// (markKeeper) and run once the cell is free (drainKeeperMarks); a changeover
-// start or cancel drops the marks on the spots its own decision covers as it
-// lets go (letGoDecided), and the next decision point re-asks. Every run
-// records the line as keeping the spot (keptSpotLines), so the spot's row
-// changing in the bins copy runs it again (keepSpotsOnBinsChange).
-// PIN: TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint, TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots
-func (e *Engine) keepSpot(node *processes.Node, claim *processes.NodeClaim, trigger string) {
-	spot := spotNode(claim)
-	if node == nil || spot == "" {
+// keepSpot asks Core to keep the spare on the claim's spot, unless the bins
+// copy shows it there and no order of the line waits (lineWaits).
+func (e *Engine) keepSpot(node *processes.Node, claim *processes.NodeClaim) {
+	if node == nil || spotNode(claim) == "" {
 		return
 	}
-	line := keptSpotLine{spot: spot, nodeID: node.ID}
-	e.keptSpotLines.Store(line, struct{}{})
-	mu := e.primeNodeLock(claim)
-	if !mu.TryLock() {
-		turnedAway := e.markKeeper(line, claim.CoreNodeName, trigger)
-		e.logFn("keep-staged: node %s: spot %s: the cell is being decided (its lock is held) — the pass %s asked for "+
-			"is marked for when the cell is free (%d turned away since its last run)",
-			node.Name, spot, trigger, turnedAway)
-		return
-	}
-	defer mu.Unlock()
-	e.keepSpotLocked(node, claim)
+	right, wrong := e.spareShown(claim)
+	e.keepSpotShowing(node, claim, right, wrong)
 }
 
-// keepSpotLocked is the keeper's pass for one line, run under the cell's lock
-// (keepSpot, runMarked): it decides from the rows it reads now.
-func (e *Engine) keepSpotLocked(node *processes.Node, claim *processes.NodeClaim) {
-	spot := spotNode(claim)
-	rows, err := storeorders.ListKeptSpotRows(e.db.DB, node.ID, spot, claim.CoreNodeName)
+// spareShown is what the bins copy shows on the claim's spot: its spare, or
+// the name of a bin that is not. Neither for a bare spot, or one the copy
+// cannot answer for.
+func (e *Engine) spareShown(claim *processes.NodeClaim) (right bool, wrong string) {
+	row, err := e.binsRowAt(spotNode(claim))
+	switch {
+	case err != nil || !row.Occupied:
+		return false, ""
+	case spareIsRight(claim, row, e.PayloadBinTypes()):
+		return true, ""
+	case row.BinLabel != "":
+		return false, row.BinLabel
+	}
+	return false, strconv.FormatInt(row.BinID, 10)
+}
+
+// keepSpotShowing is keepSpot for a spot showing its spare (right) or a bin
+// that is not (wrong, its name).
+//
+// A person's stop asks nothing. Every other hold stops only the refill, so it
+// asks only for a wrong bin, to be taken home (Fill false). A line with no
+// inbound source has nowhere to be refilled from, so nothing is asked and the
+// tile says so. What Core did not do, it says in one sentence, and that is the
+// tile's; until it answers the tile keeps the word it has, before this run's
+// first ack as while Core is silent after one (askSpare).
+// PIN: TestKeepSpot_WhatEachSwitchAsks, TestKeepSpot_CoresSentenceIsTheTiles, TestKeepSpot_ACoreThatDoesNotAnswerIt, TestABlankSource_HoldsEveryOrderTheLineMakes
+// PIN: TestKeepSpot_ARestartReadsAsASilentCore
+func (e *Engine) keepSpotShowing(node *processes.Node, claim *processes.NodeClaim, right bool, wrong string) {
+	spot, line := spotNode(claim), claim.CoreNodeName
+	if why := e.changeoverHoldsSpot(node); why != "" {
+		e.setKeepStagedNote(line, domain.KeepStagedWord{Note: why})
+		return
+	}
+	st, lineOff, err := processes.KeepStagedState(e.db.DB, node.ID)
 	if err != nil {
-		e.logFn("keep-staged: node %s: read the line's orders: %v — the next pass re-asks", node.Name, err)
+		e.logFn("keep-staged: node %s: read its keeper row: %v — the next pass asks", node.Name, err)
 		return
 	}
-	resumed, rerr := processes.KeepStagedResumedAt(e.db.DB, node.ID)
-	if rerr != nil {
-		e.logFn("keep-staged: node %s: read the resume stamp: %v — the next pass re-asks", node.Name, rerr)
-		return
-	}
-	f := e.spotFactsOf(claim, spotRead{known: true}, rows, resumed)
-	if f.paused != "" || f.drops {
-		_, note := decideSpot(claim, f)
-		e.setKeepStagedNote(claim.CoreNodeName, note)
-		return
-	}
-	// The spot from the bins table (site 3 of the reads), unattended: a table
-	// that may not be decided from, or a spot it holds no row for, skips this
-	// pass, logged; a spot Core does not know is decided on no more than a
-	// failed read was.
-	row, err := e.binsRowAt(spot)
-	if err != nil {
-		e.logFn("keep-staged: node %s: the spot %s: the bins table cannot answer (%s) — the next pass re-asks",
-			node.Name, spot, binsWhy(err))
-		return
-	}
-	read := readOfBinsRow(row, e.PayloadBinTypes())
-	if !read.known {
-		return
-	}
-	f = e.spotFactsOf(claim, read, rows, resumed)
-	plan, note := decideSpot(claim, f)
-	e.setKeepStagedNote(claim.CoreNodeName, note)
-	e.applySpotPlan(node, claim, plan, liftingOrigin(rows, claim))
-}
-
-// What asked for a keeper pass (keepSpot's trigger), as a turned-away pass's
-// mark and the worker's log line name it.
-const (
-	keeperSweep    = "the level sweep"
-	keeperOrderEnd = "an order's end"
-	keeperLift     = "a lift at the spot"
-	keeperBinsCopy = "the bins copy"
-	keeperResume   = "RESUME"
-)
-
-// keeperQueue is the keeper passes a held cell lock turned away, one mark per
-// line, oldest first, and the wake of the worker that runs them
-// (startKeeperWorker).
-type keeperQueue struct {
-	mu      lockcheck.Mutex[lockorder.KeeperMarks]
-	marks   []keeperMark
-	running bool          // a worker goroutine drains it (startKeeperWorker)
-	signal  chan struct{} // the worker's wake, buffered 1
-}
-
-// keeperMark is one line's turned-away passes since its last run: the line, the
-// cell whose held lock turned them away (the line's core node, the key of
-// primeNodeLock), how many, and which triggers asked, in the order they first
-// did.
-type keeperMark struct {
-	line     keptSpotLine
-	cell     string
-	count    int
-	triggers []string
-}
-
-// markKeeper records a pass on line that trigger asked for and the held lock of
-// cell turned away, merged into the line's one mark, wakes the worker when one
-// runs, and returns the line's turned-away count since its last run. It waits
-// for nothing: it is called from inside the triggers' own sections.
-func (e *Engine) markKeeper(line keptSpotLine, cell, trigger string) int {
-	q := &e.keeper
-	q.mu.Lock()
-	i := slices.IndexFunc(q.marks, func(m keeperMark) bool { return m.line == line })
-	if i < 0 {
-		q.marks = append(q.marks, keeperMark{line: line, cell: cell})
-		i = len(q.marks) - 1
-	}
-	m := &q.marks[i]
-	m.count++
-	if !slices.Contains(m.triggers, trigger) {
-		m.triggers = append(m.triggers, trigger)
-	}
-	n, running, signal := m.count, q.running, q.signal
-	q.mu.Unlock()
-	if running {
-		select {
-		case signal <- struct{}{}:
-		default:
+	held := domain.KeepStagedHeld(st, lineOff, e.reconcilerClock().Now())
+	word := domain.KeepStagedWord{Note: held.Sentence, Hold: held.Hold, By: st.By}
+	switch {
+	case held.Hold == domain.HoldPerson:
+		if wrong != "" {
+			word.Note = fmt.Sprintf("Bin %s blocks %s. Move it, or restart.", wrong, spot)
 		}
-	}
-	return n
-}
-
-// oldestCell is the cell of the oldest mark; ok is false when none is left.
-func (q *keeperQueue) oldestCell() (cell string, ok bool) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.marks) == 0 {
-		return "", false
-	}
-	return q.marks[0].cell, true
-}
-
-// takeWhere removes and returns, oldest first, every mark hit reports true for.
-func (q *keeperQueue) takeWhere(hit func(m keeperMark) bool) []keeperMark {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	var taken, kept []keeperMark
-	for _, m := range q.marks {
-		if hit(m) {
-			taken = append(taken, m)
-		} else {
-			kept = append(kept, m)
-		}
-	}
-	q.marks = kept
-	return taken
-}
-
-// drainKeeperMarks runs every marked keeper pass, the oldest mark's cell first.
-// It takes the cell's lock with a wait and only then the cell's marks, so a
-// mark a changeover start or cancel drops as it lets go (letGoDecided) is never
-// one it runs; each runs as keepSpot's pass (runMarked) on the rows as they
-// stand then. A pass turned away meanwhile is marked again. It is the worker's
-// whole job and the door a test calls; no clock paces it. A stopping engine
-// leaves its marks (memory); the next start's first sweep runs every kept line.
-// PIN: TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint, TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots
-func (e *Engine) drainKeeperMarks() {
-	for !e.stopping() {
-		cell, ok := e.keeper.oldestCell()
-		if !ok {
-			return
-		}
-		mu := e.primeNodeLock(&processes.NodeClaim{CoreNodeName: cell})
-		mu.Lock()
-		for _, m := range e.keeper.takeWhere(func(m keeperMark) bool { return m.cell == cell }) {
-			e.runMarked(m)
-		}
-		mu.Unlock()
-	}
-}
-
-// runMarked runs one marked pass under its cell's lock (drainKeeperMarks), for
-// the claim the line keeps the spot for now (lineKeeping). A line that no
-// longer keeps the spot, or keeps it from another cell, is forgotten: its next
-// pass is its next decision point's.
-func (e *Engine) runMarked(m keeperMark) {
-	node, claim := e.lineKeeping(m.line.nodeID, m.line.spot)
-	if claim == nil || claim.CoreNodeName != m.cell {
-		e.keptSpotLines.Delete(m.line)
-		return
-	}
-	e.logFn("keep-staged: node %s: spot %s: the cell is free — the keeper runs the pass %s asked for (%d turned away)",
-		node.Name, m.line.spot, strings.Join(m.triggers, ", "), m.count)
-	e.keepSpotLocked(node, claim)
-}
-
-// letGoDecided is a changeover start's or cancel's let-go of the cells it held
-// (what names it, for the log): first it drops the keeper's marks on the spots
-// its own decision covers, each with the lines that keep or kept it (spotChange's
-// keeper and leaver), then it releases the cells' locks (unlock), so the worker,
-// which takes a cell's marks only under its lock, never runs one of them. A
-// mark on any other spot stays. Run as the cancel lets go, the passes its own
-// aborts turned away would order refills ahead of the landing of its flown
-// return.
-// PIN: TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots, TestScenario_KeepStagedCell_CallChangeoverCancel
-func (e *Engine) letGoDecided(what string, processID int64, spots []spotChange, unlock func()) {
-	covered := map[keeperCellSpot]bool{}
-	for _, ch := range spots {
-		for _, c := range []*processes.NodeClaim{ch.keeper, ch.leaver} {
-			if c != nil {
-				covered[keeperCellSpot{cell: c.CoreNodeName, spot: ch.spot}] = true
-			}
-		}
-	}
-	dropped := 0
-	if len(covered) > 0 {
-		for _, m := range e.keeper.takeWhere(func(m keeperMark) bool {
-			return covered[keeperCellSpot{cell: m.cell, spot: m.line.spot}]
-		}) {
-			dropped += m.count
-		}
-	}
-	if dropped > 0 {
-		e.logFn("keep-staged: process %d's changeover %s: %d keeper pass(es) turned away on the spots it decided are "+
-			"dropped — the keeper's next decision point asks again", processID, what, dropped)
-	}
-	unlock()
-}
-
-// keeperCellSpot is a spot kept from a cell (letGoDecided).
-type keeperCellSpot struct{ cell, spot string }
-
-// startKeeperWorker runs the keeper's worker on the engine's group: it drains
-// the marks (drainKeeperMarks) each time one is made, and once at its start
-// for any made before it. It leaves on the stop channel, and Stop waits for it
-// as for every goroutine on the group (TestEngineStop_WaitsForTheLoopsStartLaunched).
-func (e *Engine) startKeeperWorker() {
-	q := &e.keeper
-	q.mu.Lock()
-	q.running, q.signal = true, make(chan struct{}, 1)
-	q.signal <- struct{}{}
-	q.mu.Unlock()
-	e.loops.spawn(e.runKeeperWorker)
-}
-
-// runKeeperWorker is the keeper's worker: one drain of the marked passes per
-// wake, until the engine stops (startKeeperWorker).
-func (e *Engine) runKeeperWorker() {
-	q := &e.keeper
-	defer func() {
-		q.mu.Lock()
-		q.running = false
-		q.mu.Unlock()
-	}()
-	for {
-		select {
-		case <-e.stopChan:
-			return
-		case <-q.signal:
-			e.drainKeeperMarks()
-		}
-	}
-}
-
-// spotFactsOf reads the facts decideSpot decides from: the spot read with a
-// spare already going taken off it, and from the line's rows what is coming,
-// whether a leg still drops onto it, and the pause.
-// resumed is the line's board RESUME stamp (nil when never), one of the things
-// that re-arms the pause.
-func (e *Engine) spotFactsOf(claim *processes.NodeClaim, read spotRead, rows []domain.Order, resumed *time.Time) spotFacts {
-	spot := spotNode(claim)
-	f := spotFacts{
-		read:   read.lessLeaving(spotLeaving(rows, spot, claim.CoreNodeName)),
-		coming: spotComing(rows, claim, read.inbound),
-		paused: spotPause(rows, claim, resumed),
-	}
-	f.drops = e.legDropsOnSpot(rows, claim)
-	return f
-}
-
-// legDropsOnSpot reports whether a live leg of the line, keep-staged refills and
-// returns excepted, will still set a carrier down on the spot, or holds one on
-// it: a swap built without the spare stages there when the spot is its inbound
-// staging, and a tool change that takes the spare lifts it there and waits on
-// the spot with it until Tooling done (holdsOnSpot), so the next spare is
-// ordered once that leg has moved it to the line. A plain move off the spot is
-// a lift, not a drop. An order whose steps cannot be read is judged by its
-// delivery node alone.
-func (e *Engine) legDropsOnSpot(rows []domain.Order, claim *processes.NodeClaim) bool {
-	spot := spotNode(claim)
-	for i := range rows {
-		o := &rows[i]
-		if ordermgr.IsTerminal(o.Status) || isSpotRefill(o, claim) || isSpotReturn(o, claim) {
-			continue
-		}
-		if o.OrderType == protocol.OrderTypeMove && o.SourceNode == spot {
-			continue
-		}
-		steps, err := e.storedStepsOf(o.ID)
-		if err != nil || len(steps) == 0 {
-			if o.DeliveryNode == spot {
-				return true
-			}
-			continue
-		}
-		if drops, _ := spotSteps(steps, spot); drops || holdsOnSpot(steps, spot) {
-			return true
-		}
-	}
-	return false
-}
-
-// isSpotReturn reports whether a line's order is a keep-staged return: a plain
-// move off the claim's spot to anywhere but the line.
-func isSpotReturn(o *domain.Order, c *processes.NodeClaim) bool {
-	spot := spotNode(c)
-	return spot != "" && o.OrderType == protocol.OrderTypeMove && o.SourceNode == spot &&
-		o.DeliveryNode != c.CoreNodeName
-}
-
-// spotPause is the keeper's stop, decided from the rows: the sentence when the
-// line's newest keep-staged order (a refill or a return) ended cancelled,
-// failed or skipped and nothing has re-armed it since, blank otherwise. Any
-// cancel stops it: a cancel is someone saying stop, and Core fails a plain order
-// for a structural reason. An order of the line created after the end, a save
-// of the claim, or the line's resume stamp (the board's RESUME, a REQUEST and a
-// changeover START write it; rearmKeptLines) re-arms it. Rows are stamped to
-// the second, so a resume in the cancel's own second re-arms (it is a person
-// saying go), and an order or a save must be strictly later. Not stored: the
-// rows survive a restart.
-// PIN: TestSpotPause_FromTheRows
-func spotPause(rows []domain.Order, c *processes.NodeClaim, resumed *time.Time) string {
-	var last *domain.Order
-	var rearmed time.Time
-	for i := range rows {
-		o := &rows[i]
-		if (isRetrieve(o.OrderType) && o.DeliveryNode == spotNode(c)) || isSpotReturn(o, c) {
-			if last == nil || o.ID > last.ID {
-				last = o
-			}
-			continue
-		}
-		if o.CreatedAt.After(rearmed) {
-			rearmed = o.CreatedAt
-		}
-	}
-	if last == nil {
-		return ""
-	}
-	switch last.Status {
-	case ordermgr.StatusCancelled, ordermgr.StatusFailed, ordermgr.StatusSkipped:
+	case errors.Is(e.link.Takes(protocol.AskSpareKeep), corelink.ErrCoreOlder):
+		word = domain.KeepStagedWord{Note: corelink.ErrCoreOlder.Error() + "."}
+	case right && !e.lineWaits(node), held.Holds() && wrong == "":
+	case claim.InboundSource == "" && !held.Holds():
+		word = domain.KeepStagedWord{Note: "No inbound source is set for this line."}
 	default:
-		return ""
+		origin := e.lineOrigin(node, claim)
+		e.askSpare(node, protocol.SpareKeepRequest{Spot: spot, Line: line, PayloadCode: claim.PayloadCode, Empty: carriesEmpty(claim),
+			Fill: !held.Holds(), Source: claim.InboundSource, OriginID: origin.ID, OriginClass: origin.Class},
+			func(did protocol.SpareKeepResponse) {
+				if did.Say != "" {
+					word = domain.KeepStagedWord{Note: did.Say}
+				}
+				e.setKeepStagedNote(line, word)
+			})
+		return
 	}
-	if c.UpdatedAt != nil && c.UpdatedAt.After(rearmed) {
-		rearmed = *c.UpdatedAt
-	}
-	if rearmed.After(last.UpdatedAt) || (resumed != nil && !resumed.Before(last.UpdatedAt)) {
-		return ""
-	}
-	what := "refill to"
-	if isSpotReturn(last, c) {
-		what = "return from"
-	}
-	return fmt.Sprintf("Keep-staged is paused: the last %s %s was %s. Tap to resume.",
-		what, spotNode(c), last.Status)
+	e.setKeepStagedNote(line, word)
 }
 
-// ResumeKeepStaged is the board's RESUME on a line whose keep-staged keeper a
-// cancel paused: it stamps the line's resume and runs the keeper at once, so the
-// spot is refilled without a REQUEST and without anything sent to the line. A
-// tap that meets the cell being decided marks the pass, and the keeper's worker
-// runs it once the cell is free (keepSpot); a changeover start or cancel
-// deciding the spot drops it as it lets go, and the stamp stands for the
-// keeper's next pass.
-func (e *Engine) ResumeKeepStaged(nodeID int64) error {
-	node, err := e.db.GetProcessNode(nodeID)
-	if err != nil || node == nil {
-		return fmt.Errorf("node %d: not found", nodeID)
+// changeoverHoldsSpot is why an open changeover holds the asks for the spot
+// node's line keeps or kept, "" for none: it is being cancelled, or the line's
+// own orders are not planned yet, and what the spot needs turns on them.
+// PIN: TestKeepSpot_AChangingPositionWaitingOnCoreAsksNothing
+func (e *Engine) changeoverHoldsSpot(node *processes.Node) string {
+	task, co := e.changingTask(node)
+	switch {
+	case task != nil && co.State == domain.ChangeoverCancelling:
+		return "The changeover is being cancelled."
+	case task != nil && task.State == domain.NodeTaskWaiting:
+		return "The changeover is waiting for Core to clear the robots in process."
 	}
-	claim := e.claimAtNode(node)
-	if spotNode(claim) == "" {
-		return fmt.Errorf("node %s does not keep a spare staged", node.Name)
-	}
-	if err := processes.ResumeKeepStaged(e.db.DB, node.ID); err != nil {
-		return err
-	}
-	e.logFn("keep-staged: node %s: resumed from the board", node.Name)
-	e.keepSpot(node, claim, keeperResume)
-	return nil
+	return ""
 }
 
-// liftingOrigin is the demand a refill serves: the episode of a live leg of the
+// lineWaits reports whether an order of the line is queued at Core. The bins copy
+// shows neither a quality hold nor a lock, so what it shows as the spare may be
+// the very bin the line's swap waits on, which only Core can say.
+func (e *Engine) lineWaits(node *processes.Node) bool {
+	rows, err := e.db.ListActiveOrdersByProcessNode(node.ID)
+	if err != nil {
+		e.logFn("keep-staged: node %s: read whether the line waits: %v — the next pass reads it again", node.Name, err)
+		return false
+	}
+	return slices.ContainsFunc(rows, func(o domain.Order) bool { return protocol.IsWaiting(o.Status) })
+}
+
+// lineOrigin is the demand a refill serves: the episode of a live leg of the
 // line, when there is one, else none.
-func liftingOrigin(rows []domain.Order, c *processes.NodeClaim) ordermgr.Origin {
+func (e *Engine) lineOrigin(node *processes.Node, c *processes.NodeClaim) ordermgr.Origin {
+	rows, err := e.db.ListActiveOrdersByProcessNode(node.ID)
+	if err != nil {
+		e.logFn("keep-staged: node %s: read the line's orders: %v — the bin is asked for with no demand named", node.Name, err)
+	}
 	for i := range rows {
-		o := &rows[i]
-		if !ordermgr.IsTerminal(o.Status) && o.OriginID != "" && !isSpotRefill(o, c) && !isSpotReturn(o, c) {
+		if o := &rows[i]; o.OriginID != "" && !isSpotRefill(o, c) && !isSpotReturn(o, c) {
 			return ordermgr.Attached(o.OriginID)
 		}
 	}
 	return ordermgr.NoDemand()
 }
 
-// setKeepStagedNote records the sentence the board shows for a keep-staged
-// line, blank to clear it, and nudges the boards when the sentence changed
-// (the keeper sets it on every sweep; only a change is news to a board).
-func (e *Engine) setKeepStagedNote(line, note string) {
+// askSpare sends one spare.keep for node's line and gives done Core's answer when
+// it comes. An ask Core does not answer is asked again by the next pass, and none
+// is sent while Core is away, or has yet to answer a person's CANCEL of an order
+// of the line's that is keep-staged's (keeperOf). That stop is written when Core
+// ends the order (orders.Manager.endHold), and an ask sent before then reaches
+// Core behind the CANCEL and has the bin moved again.
+// PIN: TestKeepSpot_ACoreThatIsAwayIsNotAsked, TestKeepSpot_APersonsCancelWaitingOnCoreAsksNothing
+func (e *Engine) askSpare(node *processes.Node, req protocol.SpareKeepRequest, done func(protocol.SpareKeepResponse)) {
+	if !e.link.HeardWithin(corecopy.ActableAckWithin) {
+		return
+	}
+	rows, err := e.db.ListActiveOrdersByProcessNode(node.ID)
+	if err != nil {
+		e.logFn("keep-staged: spot %s: read whether a person's cancel is out: %v — the next pass asks", req.Spot, err)
+		return
+	}
+	for i := range rows {
+		if rows[i].PersonCancels() && e.keeperOf(&rows[i]) == domain.KeeperKeepStaged {
+			return
+		}
+	}
+	answered := func(a *protocol.EdgeAnswer) {
+		did, err := askInto[protocol.SpareKeepResponse](a)
+		if err != nil {
+			e.logFn("keep-staged: spot %s: Core did not decide it: %v — the next pass asks again", req.Spot, err)
+			return
+		}
+		if len(did.Made) > 0 {
+			e.logFn("keep-staged: %s's spot %s: Core made %v", req.Line, req.Spot, did.Made)
+		}
+		done(*did)
+	}
+	a, err := e.AskLate(protocol.AskSpareKeep, req, 0, answered)
+	switch {
+	case err == nil:
+		answered(a)
+	case !errors.Is(err, ErrAskPending):
+		e.logFn("keep-staged: spot %s: ask not sent: %v", req.Spot, err)
+	}
+}
+
+// keepSpotsAt runs the keeper for each of nodes that is a kept spot, for the
+// line that keeps it now, and asks Core to clear each one no line keeps any
+// more (processes.LeaveSpot). A node that is neither is passed over.
+func (e *Engine) keepSpotsAt(nodes ...string) {
+	for _, spot := range nodes {
+		node, claim, leftBy, err := e.spotKeeper(spot)
+		switch {
+		case err != nil:
+			e.logFn("keep-staged: spot %s: read who keeps it: %v — the next pass asks", spot, err)
+		case claim != nil:
+			if leftBy != 0 {
+				e.forgetLeftSpot(spot, 0)
+			}
+			e.keepSpot(node, claim)
+		case leftBy != 0:
+			e.clearLeftSpot(spot, leftBy)
+		}
+	}
+}
+
+// forgetLeftSpot is processes.ForgetLeftSpot, logged when it fails: the next
+// pass asks for the spot once more and forgets it at the answer.
+func (e *Engine) forgetLeftSpot(spot string, nodeID int64) {
+	if err := processes.ForgetLeftSpot(e.db.DB, spot, nodeID); err != nil {
+		e.logFn("keep-staged: %v", err)
+	}
+}
+
+// clearLeftSpot asks Core to take home whatever stands on a spot no line keeps
+// any more, for nodeID, the line that kept it. The spot is forgotten once Core
+// has nothing to do or say there; until then each sweep asks again. A person's
+// stop at the line, a CANCEL of the take-home included, leaves the bin and
+// forgets the spot; nothing is asked while that CANCEL is on its way to Core.
+// PIN: TestLeftSpot_AskedUntilCoreHasNothingToDo, TestLeftSpot_APersonsStopLeavesTheBin
+// PIN: TestLeftSpot_APersonsCancelOfTheTakeHomeLeavesTheBin
+func (e *Engine) clearLeftSpot(spot string, nodeID int64) {
+	node, err := e.db.GetProcessNode(nodeID)
+	if err != nil || node == nil {
+		e.logFn("keep-staged: spot %s, kept by no line now: read the line that kept it: %v", spot, err)
+		return
+	}
+	st, _, err := processes.KeepStagedState(e.db.DB, nodeID)
+	if err != nil {
+		e.logFn("keep-staged: spot %s, kept by no line now: read %s's keeper row: %v", spot, node.Name, err)
+		return
+	}
+	if held := domain.KeepStagedHeld(st, nil, e.reconcilerClock().Now()); held.Hold == domain.HoldPerson {
+		e.logFn("keep-staged: spot %s, kept by no line now, its bin stays: %s", spot, held.Sentence)
+		e.forgetLeftSpot(spot, nodeID)
+		return
+	}
+	if e.changeoverHoldsSpot(node) != "" || !e.CoreAnswers(protocol.AskSpareKeep) {
+		return
+	}
+	origin := ordermgr.NoDemand()
+	if co, err := e.db.GetActiveProcessChangeover(node.ProcessID); err == nil && co != nil {
+		if co.State == domain.ChangeoverCancelling {
+			return // the staying style may keep the spot again
+		}
+		origin = e.changeoverOrigin(co.ID) // so its CANCEL ends a take-home no robot has taken yet
+	}
+	e.askSpare(node, protocol.SpareKeepRequest{Spot: spot, Line: node.CoreNodeName, OriginID: origin.ID, OriginClass: origin.Class},
+		func(did protocol.SpareKeepResponse) {
+			switch {
+			case did.Say != "":
+				e.logFn("keep-staged: spot %s, kept by no line now (last by %s): %s", spot, node.Name, did.Say)
+			case len(did.Made) == 0:
+				e.forgetLeftSpot(spot, nodeID)
+			}
+		})
+}
+
+// RestartKeeper is a person restarting one keeper at a position from its tile
+// (processes.RestartKeepers), without a REQUEST and without anything sent to
+// the line. Auto-reorder asks at the sweep's next pass, if the position is at
+// its reorder point; keep-staged asks at once, for the line that keeps the
+// spot now.
+// PIN: TestKeepStagedKeeper_CancelPausesAndRequestResumes, TestRestartKeeper_TheTileRestartsOneKeeper
+func (e *Engine) RestartKeeper(nodeID int64, keeper domain.Keeper) error {
+	node, err := e.db.GetProcessNode(nodeID)
+	if err != nil || node == nil {
+		return fmt.Errorf("node %d: not found", nodeID)
+	}
+	claim := e.claimAtNode(node)
+	switch keeper {
+	case domain.KeeperAutoReorder:
+	case domain.KeeperKeepStaged:
+		if spotNode(claim) == "" {
+			return fmt.Errorf("node %s does not keep a spare staged", node.Name)
+		}
+	default:
+		return fmt.Errorf("no keeper %q", keeper)
+	}
+	if err := processes.RestartKeepers(e.db.DB, node.ID, e.reconcilerClock().Now(), keeper); err != nil {
+		return err
+	}
+	e.logFn("%s: node %s: restarted from the board", keeper, node.Name)
+	if keeper == domain.KeeperKeepStaged {
+		e.keepSpotsAt(spotNode(claim))
+	}
+	return nil
+}
+
+// setKeepStagedNote records the word the board shows for a keep-staged line,
+// a blank note to clear it, and nudges the boards when it changed (the keeper
+// sets it on every sweep; only a change is news to a board).
+func (e *Engine) setKeepStagedNote(line string, w domain.KeepStagedWord) {
 	var prev any
-	if note == "" {
+	if w.Note == "" {
+		w = domain.KeepStagedWord{}
 		prev, _ = e.keepStagedNotes.LoadAndDelete(line)
 	} else {
-		prev, _ = e.keepStagedNotes.Swap(line, note)
+		prev, _ = e.keepStagedNotes.Swap(line, w)
 	}
-	if was, _ := prev.(string); was != note {
+	if was, _ := prev.(domain.KeepStagedWord); was != w {
 		e.nudgeBoards()
 	}
 }
 
-// KeepStagedNote is the board's sentence for a keep-staged line (the station
-// view's keep_staged_note), blank when there is nothing to say.
-func (e *Engine) KeepStagedNote(line string) string {
+// KeepStagedNote is the board's word for a keep-staged line (the station
+// view's keep_staged_note and chip), blank when there is nothing to say.
+func (e *Engine) KeepStagedNote(line string) domain.KeepStagedWord {
 	if v, ok := e.keepStagedNotes.Load(line); ok {
-		return v.(string)
+		return v.(domain.KeepStagedWord)
 	}
-	return ""
+	return domain.KeepStagedWord{}
 }
 
 // keptFor is the claim a line's keep-staged spot is kept for: from a
 // changeover's START to its cutover, the incoming style's claim on the line (nil
-// when the incoming style does not claim it, and the start sent its spare
-// back); the active claim otherwise. targetStyleID is the changeover's incoming
-// style, 0 when none is armed; incoming reads that style's claim on the line.
-// The keeper refills through a changeover for the claim the line is changing
-// to; its guards cover the window (legDropsOnSpot, no order ahead of a lift,
-// and a try of the cell's lock). The changeover row exists only from START.
+// when the incoming style does not claim it); the active claim otherwise.
+// targetStyleID is the changeover's incoming style, 0 when none is armed;
+// incoming reads that style's claim on the line. spotKeeper reads the same rule
+// in one statement (processes.SpotKeeper).
 func keptFor(active *processes.NodeClaim, targetStyleID int64, incoming func(styleID int64) *processes.NodeClaim) *processes.NodeClaim {
 	if targetStyleID == 0 {
 		return active
@@ -473,160 +328,57 @@ func (c *orderCompletionCtx) SpotClaim() *processes.NodeClaim {
 	return keptFor(c.Claim(), c.toStyleID, func(int64) *processes.NodeClaim { return c.ToClaim() })
 }
 
-// kickKeepSpot runs the keeper at once when an order of a keep-staged line ends,
-// instead of at the next sweep. A refill a changeover cancel left flying, landing
-// on a spot no longer kept for it, goes back first (returnUnwantedLanding).
+// kickKeepSpot runs the keeper at once when an order of a keep-staged line
+// ends, instead of at the next sweep.
 func (e *Engine) kickKeepSpot(ctx *orderCompletionCtx) {
-	o := ctx.order
-	if isRetrieve(o.OrderType) && o.DeliveryNode != "" && o.DeliveryNode != ctx.node.CoreNodeName &&
-		o.Status == ordermgr.StatusConfirmed {
-		e.returnUnwantedLanding(ctx)
-	}
-	claim := ctx.SpotClaim()
-	if claim == nil || spotNode(claim) == "" {
-		return
-	}
-	e.keepSpot(ctx.node, claim, keeperOrderEnd)
+	e.keepSpot(ctx.node, ctx.SpotClaim())
 }
 
-// keepSpotOnPickup runs the keeper when Core reports a lift at a line's spot, so
-// the refill behind a lifted spare is ordered at the lift rather than at the
-// swap's end. Core moves the bin off the spot before it reports the pickup, but
-// the keeper reads the bins copy, which Core's push updates on its own path: a
-// copy still showing the spare decides nothing now, and the copy's change runs
-// the keeper again (keepSpotsOnBinsChange).
-func (e *Engine) keepSpotOnPickup(order *domain.Order, location string) {
-	if order == nil || order.ProcessNodeID == nil || location == "" {
-		return
-	}
-	if node, claim := e.lineKeeping(*order.ProcessNodeID, location); claim != nil {
-		e.keepSpot(node, claim, keeperLift)
+// keepSpotOnPickup runs the keeper when Core reports a lift at a kept spot, so
+// the refill behind a lifted spare is asked for at the lift, not at the swap's
+// end. The bins copy may still show the spare, so it is not read.
+// PIN: TestKeepSpot_TheLiftAsksWhateverTheCopyShows
+func (e *Engine) keepSpotOnPickup(location string) {
+	if node, claim, _, err := e.spotKeeper(strings.TrimSpace(location)); err == nil && claim != nil {
+		e.keepSpotShowing(node, claim, false, "")
 	}
 }
 
-// keptSpotLine is a line the keeper has run for, and the spot it kept
-// (keptSpotLines).
-type keptSpotLine struct {
-	spot   string
-	nodeID int64
-}
-
-// keepSpotsOnBinsChange runs the keeper again for every line it has run for
-// whose spot's row in the bins copy just changed (EventNodeBinsUpdated). Core's
-// push of a bin's move travels apart from the message that ends or lifts its
-// order, so a kick can decide from the copy a moment before the push lands;
-// this wake corrects it, and should stay while the keeper reads the copy and
-// the copy travels apart. Only lines the keeper has run for since start; a line
-// that no longer keeps the spot (lineKeeping) is forgotten.
-// PIN: TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint
-func (e *Engine) keepSpotsOnBinsChange(nodes []string) {
-	changed := make(map[string]bool, len(nodes))
-	for _, n := range nodes {
-		changed[n] = true
+// spotKeeper is the line that keeps spot now and its claim, nil for none, and
+// the process node of the line that left it, 0 for none (processes.SpotKeeper).
+func (e *Engine) spotKeeper(spot string) (*processes.Node, *processes.NodeClaim, int64, error) {
+	at, err := processes.SpotKeeper(e.db.DB, spot)
+	if err != nil || at.Claim == 0 {
+		return nil, nil, at.LeftBy, err
 	}
-	e.keptSpotLines.Range(func(k, _ any) bool {
-		l := k.(keptSpotLine)
-		if !changed[l.spot] {
-			return true
-		}
-		node, claim := e.lineKeeping(l.nodeID, l.spot)
-		if claim == nil {
-			e.keptSpotLines.Delete(k)
-			return true
-		}
-		e.logFn("keep-staged: node %s: spot %s changed in the bins copy — the keeper decides it again", node.Name, l.spot)
-		e.keepSpot(node, claim, keeperBinsCopy)
-		return true
-	})
-}
-
-// lineKeeping is the process node nodeID and the claim it keeps spot for now
-// (spotClaimAt); nil when the line cannot be read or keeps no spare there.
-func (e *Engine) lineKeeping(nodeID int64, spot string) (*processes.Node, *processes.NodeClaim) {
-	node, err := e.db.GetProcessNode(nodeID)
-	if err != nil || node == nil {
-		return nil, nil
-	}
-	claim := e.spotClaimAt(node)
-	if claim == nil || spotNode(claim) != spot {
-		return nil, nil
-	}
-	return node, claim
-}
-
-// spotClaimAt is keptFor for a line read on its own: the process's armed target
-// and, when there is one, the target style's claim on the line. A read that
-// fails answers nil, and the keeper does nothing until the next pass.
-func (e *Engine) spotClaimAt(node *processes.Node) *processes.NodeClaim {
-	p, err := e.db.GetProcess(node.ProcessID)
-	if err != nil || p == nil {
-		return nil
-	}
-	var target int64
-	if p.TargetStyleID != nil {
-		target = *p.TargetStyleID
-	}
-	return keptFor(e.claimAtNode(node), target, func(styleID int64) *processes.NodeClaim {
-		c, cerr := e.db.GetStyleNodeClaimByNode(styleID, node.CoreNodeName)
-		if cerr != nil {
-			return nil
-		}
-		return c
-	})
-}
-
-// returnUnwantedLanding sends a refill's bin straight back when it lands on a
-// spot nobody keeps it for: only a refill this line ordered, judged by what the
-// Edge ordered (the refill's part and role against keptFor's claim now), never
-// by a read; a bin that came any other way is decideSpot's. In practice it is a
-// keeper refill for a changeover's incoming claim that outlived the cancel. It
-// goes back by a plain move to the refill's own source, carrying its part (an
-// empty untagged), one per bin (none while a live return from the spot
-// exists), only on this line's keep-staged spot. Under the cell's prime lock,
-// with a wait: a refill lands from Core's confirm on the messaging goroutine,
-// never inside a section that holds a cell's lock.
-func (e *Engine) returnUnwantedLanding(ctx *orderCompletionCtx) {
-	o := ctx.order
-	keeper := ctx.SpotClaim()
-	if landingWanted(keeper, o) {
-		return
-	}
-	active := ctx.Claim()
-	if !keptSpot(keeper, o.DeliveryNode) && !keptSpot(active, o.DeliveryNode) {
-		return
-	}
-	mu := e.primeNodeLock(&processes.NodeClaim{CoreNodeName: ctx.node.CoreNodeName})
-	mu.Lock()
-	defer mu.Unlock()
-	rows, err := e.db.ListActiveOrdersByProcessNode(ctx.node.ID)
+	node, err := e.db.GetProcessNode(at.Node)
 	if err != nil {
-		e.logFn("keep-staged: node %s: read the line's orders before returning a landed refill: %v", ctx.node.Name, err)
-		return
+		return nil, nil, 0, err
 	}
-	if spotLeaving(rows, o.DeliveryNode, ctx.node.CoreNodeName) > 0 {
-		return // already going back
-	}
-	carried := o.PayloadCode
-	if o.RetrieveEmpty {
-		carried = ""
-	}
-	// The bin the refill delivered, when Core told the station which one.
-	var binID int64
-	if o.BinID != nil {
-		binID = *o.BinID
-	}
-	e.logFn("keep-staged: node %s: refill %d landed %s on %s, which is not kept for it — sent back to %s",
-		ctx.node.Name, o.ID, o.PayloadCode, o.DeliveryNode, o.SourceNode)
-	e.returnSpare(ctx.node, o.DeliveryNode, o.SourceNode, carried, binID, ordermgr.NoDemand())
+	claim, err := e.db.GetStyleNodeClaim(at.Claim)
+	return node, claim, at.LeftBy, err
 }
 
-// landingWanted reports whether claim keeps the refill's spot for its part and
-// role.
-func landingWanted(c *processes.NodeClaim, o *domain.Order) bool {
-	return keptSpot(c, o.DeliveryNode) && o.PayloadCode == c.PayloadCode && o.RetrieveEmpty == carriesEmpty(c)
-}
-
-// keptSpot reports whether claim keeps a spare on spot.
-func keptSpot(c *processes.NodeClaim, spot string) bool {
-	return spot != "" && spotNode(c) == spot
+// keeperOf is the keeper an order of a position was for (orders.Manager.
+// KeeperOf): keep-staged for a bin brought to the spot the line keeps now or
+// taken home from it, and for one taken home from a spot the line left;
+// auto-reorder for any other, and for an order whose spot cannot be read. Read
+// when an order's end holds a keeper, so a cancelled refill holds keep-staged and
+// leaves the line's auto-reorder, and while a person's CANCEL is out (askSpare).
+// PIN: TestKeepStagedKeeper_APersonsCancelOfARefillHoldsOnlyKeepStaged, TestLeftSpot_APersonsCancelOfTheTakeHomeLeavesTheBin
+func (e *Engine) keeperOf(order *domain.Order) domain.Keeper {
+	if order.ProcessNodeID == nil {
+		return domain.KeeperAutoReorder
+	}
+	line := *order.ProcessNodeID
+	for _, spot := range []string{order.DeliveryNode, order.SourceNode} {
+		node, c, leftBy, err := e.spotKeeper(spot)
+		switch {
+		case err != nil:
+		case c != nil && line == node.ID && (isSpotRefill(order, c) || isSpotReturn(order, c)),
+			line == leftBy && spot == order.SourceNode && order.OrderType == protocol.OrderTypeMove:
+			return domain.KeeperKeepStaged
+		}
+	}
+	return domain.KeeperAutoReorder
 }

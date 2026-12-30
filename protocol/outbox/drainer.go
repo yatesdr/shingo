@@ -81,7 +81,16 @@ type Publisher interface {
 	IsConnected() bool
 }
 
-// Drainer periodically sends pending outbox messages via a Publisher.
+// Drainer periodically sends pending outbox messages via a Publisher, in the
+// order of their ids. A row the broker refuses holds the rows behind it on its
+// topic until the broker takes it or it is dead-lettered. A must-arrive row
+// refused MaxRetries times holds them no longer once the broker takes the row
+// behind it. So a row can arrive ahead of an earlier one only where that one
+// was refused MaxRetries times: a single row, if the refusals were an outage
+// that ended between the two; every row behind it, if the broker refuses it
+// still, until it goes.
+// PIN: TestDrainer_AnOutageLetsAtMostOneRowPast
+// PIN: TestDrainer_ARowTheBrokerNeverTakesIsSteppedPast
 type Drainer struct {
 	store     Store
 	publisher Publisher
@@ -93,6 +102,13 @@ type Drainer struct {
 	// second one — the drain that answers it reads every pending row anyway.
 	wake chan struct{}
 	wg   sync.WaitGroup
+
+	// refusals counts the broker's refusals of each must-arrive row, which
+	// spends no retry of its own; steppedPast marks those that hold nothing.
+	// The drain loop's own, and gone at a restart: such a row then holds the
+	// ones behind it for MaxRetries passes again.
+	refusals    map[int64]int
+	steppedPast map[int64]bool
 
 	DebugLog types.DebugLogFunc
 }
@@ -114,6 +130,9 @@ func NewDrainer(store Store, publisher Publisher, topic string, interval time.Du
 		limit:     limit,
 		stopChan:  make(chan struct{}),
 		wake:      make(chan struct{}, 1),
+
+		refusals:    map[int64]int{},
+		steppedPast: map[int64]bool{},
 	}
 }
 
@@ -155,8 +174,8 @@ func (d *Drainer) run() {
 	cycles := 0
 	// muted: a publish failed on the last pass, so the wake arm stands down
 	// until a TICKER drain completes without one. Under a transport failure each
-	// wake would spend one of every pending row's MaxRetries; muted, a row gets
-	// at most one attempt per tick (docs/wire-protocol.md, "The hole").
+	// wake would spend one of the first pending row's MaxRetries; muted, a row
+	// gets at most one attempt per tick (docs/wire-protocol.md, "The hole").
 	// PIN: TestDrainer_WakeDoesNotRetryFailedRows, TestDrainer_MuteClearsOnSuccessfulTick
 	muted := false
 	for {
@@ -215,20 +234,59 @@ func (d *Drainer) drain() (failed bool) {
 	if len(msgs) > 0 {
 		d.DebugLog.Log("drain: %d pending messages", len(msgs))
 	}
+	held := map[string]bool{}    // topics this pass sends no more of
+	past := map[string][]int64{} // by topic, the must-arrive rows this pass tries to step past
 	for _, msg := range msgs {
-		// publishOne is the per-message panic boundary: it recovers, marks the
-		// row exhausted and returns false, so a poison payload neither stops
-		// the drainer goroutine silently nor the rest of this pass.
-		// PIN: TestPin_CountSubjectPanicIsExhausted
-		if !d.publishOne(msg) {
+		topic := msg.Topic
+		if topic == "" {
+			topic = d.topic
+		}
+		if held[topic] {
+			continue
+		}
+		switch d.publishOne(topic, msg) {
+		case taken:
+			delete(d.refusals, msg.ID)
+			delete(d.steppedPast, msg.ID)
+			if len(past[topic]) > 0 {
+				// The broker takes others, so it is these it refuses, unless it
+				// came back just now: the next pass offers them before the rest.
+				for _, id := range past[topic] {
+					d.steppedPast[id] = true
+				}
+				held[topic] = true
+			}
+		case refused:
+			failed = true
+			if d.steppedPast[msg.ID] {
+				continue
+			}
+			if neverDeadLetter[msg.MsgType] {
+				d.refusals[msg.ID]++
+				if d.refusals[msg.ID]%MaxRetries == 0 {
+					past[topic] = append(past[topic], msg.ID)
+					continue
+				}
+			}
+			held[topic] = true
+		case stoodDown:
 			failed = true
 		}
 	}
 	return failed
 }
 
+// outcome is what became of one publish.
+type outcome int
+
+const (
+	taken     outcome = iota // the broker has it
+	refused                  // the publish errored
+	stoodDown                // it panicked, and the row is dead-lettered
+)
+
 // neverDeadLetter holds the outbox keys whose failed publishes do not spend a
-// retry, so they are offered on every pass until the broker takes them. It is
+// retry, so they stay pending until the broker takes them. It is
 // the must-arrive table's never-dead-letter rows, each keyed as its sending
 // side writes the row (protocol.NeverDeadLetterKeys); what a lost copy costs
 // and what makes a late one safe are on each row (protocol/must_arrive.go). The
@@ -236,15 +294,17 @@ func (d *Drainer) drain() (failed bool) {
 // pass must be stood down.
 var neverDeadLetter = protocol.NeverDeadLetterKeys()
 
-// publishOne reports whether the message was acked. False means the publish
-// errored (retry incremented unless the subject is in neverDeadLetter,
-// possibly dead-lettered) or panicked — both are failures for muting purposes,
-// since a poison pill that panics every pass would otherwise let wakes keep
-// spending the budget of every other row.
-func (d *Drainer) publishOne(msg Message) (ok bool) {
+// publishOne offers one message to the broker. A refusal spends one of its
+// retries, the last of which dead-letters it, unless its type is in
+// neverDeadLetter. It is the per-message panic boundary: a payload that panics
+// the publisher is dead-lettered at once, and stops neither the drainer's
+// goroutine nor the pass.
+// PIN: TestPin_CountSubjectPanicIsExhausted
+// PIN: TestDrainer_ARowThatPanicsThePublisherHoldsNothing
+func (d *Drainer) publishOne(topic string, msg Message) (out outcome) {
 	defer func() {
 		if r := recover(); r != nil {
-			ok = false
+			out = stoodDown
 			log.Printf("PANIC outbox-publish msg=%d type=%s: %v\n%s",
 				msg.ID, msg.MsgType, r, debug.Stack())
 			reason := fmt.Sprintf("panic during publish: %v", r)
@@ -253,15 +313,11 @@ func (d *Drainer) publishOne(msg Message) (ok bool) {
 			}
 		}
 	}()
-	topic := msg.Topic
-	if topic == "" {
-		topic = d.topic
-	}
 	if err := d.publisher.Publish(topic, msg.Payload); err != nil {
 		if neverDeadLetter[msg.MsgType] {
 			log.Printf("outbox: publish to %s failed (type=%s, retried until delivered): %v", topic, msg.MsgType, err)
 			d.DebugLog.Log("retry: msg %d type=%s no budget err=%v", msg.ID, msg.MsgType, err)
-			return false
+			return refused
 		}
 		d.store.IncrementOutboxRetries(msg.ID)
 		if msg.Retries+1 >= MaxRetries {
@@ -271,11 +327,11 @@ func (d *Drainer) publishOne(msg Message) (ok bool) {
 			log.Printf("outbox: publish to %s failed (retry %d/%d): %v", topic, msg.Retries+1, MaxRetries, err)
 			d.DebugLog.Log("retry: msg %d type=%s attempt=%d/%d err=%v", msg.ID, msg.MsgType, msg.Retries+1, MaxRetries, err)
 		}
-		return false
+		return refused
 	}
 	d.DebugLog.Log("published outbox msg %d type=%s", msg.ID, msg.MsgType)
 	if err := d.store.AckOutbox(msg.ID); err != nil {
 		log.Printf("outbox: ack msg %d: %v", msg.ID, err)
 	}
-	return true
+	return taken
 }

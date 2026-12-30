@@ -117,7 +117,7 @@ func pressWhileTheSupplyDigs(t *testing.T) (c *ksrCell, supply, evac domain.Orde
 	c.settle()
 
 	// ── 1. A store bound for the mouth, let into the lane at its create. ──
-	st, err := c.edge.Engine.OrderManager().CreateMoveOrderForBin(nil, park.Name, mouth.Name, ksrPartC, x.ID,
+	st, err := c.edge.Engine.OrderManager().CreateMoveOrderForBinServing("", nil, park.Name, mouth.Name, ksrPartC, edgeorders.SeenBin{ID: x.ID},
 		edgeorders.NoDemand())
 	mustNil(t, err, "the store into A's lane")
 	c.eventually("the store with the fleet", func() bool {
@@ -239,7 +239,7 @@ func TestScenario_TwoRobotSupplyDiggingAtThePress_TakeAwayCancelledReleasesNothi
 	}
 
 	// ── 6. A person cancels the take-away while the supply digs. ──
-	mustNil(t, c.edge.Engine.OrderManager().CancelOrderByPerson(evac.ID), "a person cancels the take-away")
+	mustNil(t, c.edge.Engine.OrderManager().CancelOrderByPerson(evac.ID, "SYN-OPERATOR"), "a person cancels the take-away")
 	c.driveUntil("the take-away ended at Core", func() bool { return protocol.IsTerminal(c.coreOf(evac).Status) })
 	for i := 0; i < ksrPasses && !protocol.IsTerminal(c.coreOf(supply).Status); i++ {
 		c.tick()

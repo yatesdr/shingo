@@ -1,6 +1,6 @@
 // operator-modal-departed.test.js, a case of TestJSUnits: which ONE button a
 // swap cell's card offers (cellCardAction, operator-modal.js), and what a
-// DEPARTED leg does to that choice. A departed leg is still LISTED (the
+// DEPARTED leg, or a changeover being cancelled, does to that choice. A departed leg is still LISTED (the
 // operator sees the tote leaving, labelled TO MARKET) and drives NOTHING:
 // control goes, information stays, as operator-modal-lane-held.test.js holds
 // for RELEASE. The real functions run in a vm.
@@ -13,15 +13,6 @@
 
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-// The page code under test. This file lives in www/testdata, outside the
-// embedded static tree, so no binary carries or serves it
-// (TestStaticTree_HoldsNoTestJS); the code it reads stays in www/static.
-const SRC_DIR = path.join(__dirname, '..', '..', '..', 'static', 'operator-station');
-
 let passed = 0, failed = 0;
 function eq(got, want, label) {
     if (got === want) { passed++; return; }
@@ -30,73 +21,10 @@ function eq(got, want, label) {
 }
 function ok(cond, label) { eq(!!cond, true, label); }
 
-// Same brace-matching extraction the lane-held and waitingLabel tests use, and
-// for the same reason: exercise the SHIPPING source rather than a copy that can
-// drift. operator-modal.js cannot be loaded wholesale — it touches the DOM at
-// module scope — but these functions are pure.
-function extractFn(src, name) {
-    const start = src.indexOf('function ' + name + '(');
-    if (start < 0) throw new Error('function ' + name + ' not found');
-    const open = src.indexOf('{', start);
-    if (open < 0) throw new Error('no body for ' + name);
-    let depth = 0;
-    for (let j = open; j < src.length; j++) {
-        if (src[j] === '{') depth++;
-        else if (src[j] === '}') {
-            depth--;
-            if (depth === 0) return src.slice(start, j + 1);
-        }
-    }
-    throw new Error('unbalanced braces in ' + name);
-}
-
-const modalSrc = fs.readFileSync(path.join(SRC_DIR, 'operator-modal.js'), 'utf8');
-const statusSrc = fs.readFileSync(path.join(SRC_DIR, 'order-status.js'), 'utf8');
-
-// TERMINAL_STATUSES / isActive come from the shipping order-status.js, so a
-// status added there is a status this test sees.
-const terminal = JSON.parse(
-    statusSrc.match(/export const TERMINAL_STATUSES = (\[[^\]]*\])/)[1].replace(/'/g, '"'));
-
-const ctx = {
-    console,
-    JSON,
-    Number,
-    Array,
-    isActive: (s) => !terminal.includes(s),
-    // Stubs for the collaborators cellCardAction reaches for. esc and
-    // withQueueCause are the real shapes, minimal. orderStatusLabel and
-    // STATUS_COLORS are the status line's label and colour tables
-    // (operator-util.js) — stubbed to the shapes orderStatusChip needs.
-    esc: (s) => String(s),
-    withQueueCause: (base) => base,
-    orderStatusLabel: (o) => (o.order_type || '') + ': ' + (o.status || '') + (o.queue_reason ? ' — ' + o.queue_reason : ''),
-    STATUS_COLORS: {},
-    formatETA: () => ({ empty: true, text: '' }),
-};
-vm.createContext(ctx);
-// TO_MARKET_LABEL first, and as `var`: each runInContext call gets its own
-// lexical scope, so a `const` would not survive to the next one or be visible
-// to the extracted functions. `var` lands on the vm global, which is what they
-// resolve against.
-vm.runInContext(
-    modalSrc.match(/const TO_MARKET_LABEL = '[^']*';/)[0].replace('const ', 'var '), ctx);
-// WAITING_BASE rides along for the same reason, and pairWaitingLabel is now what
-// the two-robot arm calls — the assertions below are unchanged.
-vm.runInContext(
-    modalSrc.match(/const WAITING_BASE = '[^']*';/)[0].replace('const ', 'var '), ctx);
-// pairWaitingLabel pools the pair's causes through distinctQueueCauses, which
-// lives in operator-util.js. Defined here from the real source rather than
-// stubbed — a stub would let the two drift.
-vm.runInContext(
-    extractFn(fs.readFileSync(path.join(SRC_DIR, 'operator-util.js'), 'utf8'), 'distinctQueueCauses')
-        .replace('export function', 'function'), ctx);
-for (const fn of ['isStationReleasable', 'changeoverReleasePurpose', 'changeoverReleaseAction', 'swapPair', 'blockerPhrase', 'waitingLabel',
-    'statusWordOf', 'pairWaitingLabel', 'orderStatusChip', 'cellCardAction']) {
-    vm.runInContext(extractFn(modalSrc, fn), ctx);
-}
-
-const { cellCardAction, orderStatusChip, TO_MARKET_LABEL } = ctx;
+const ctx = require('./lend-card.js')({ console });
+const { cellCardAction, TO_MARKET_LABEL } = ctx;
+// The status line of these orders beside the button's label (ordersSaid).
+const said = (orders, label) => ctx.ordersSaid({ node: NODE, orders: orders }, label || '');
 
 const NODE = { id: 42, name: 'PRESS' };
 const PRODUCE = { swap_mode: 'two_robot_press_index', role: 'produce', payload_code: 'WIDGET-A' };
@@ -105,7 +33,8 @@ function card(orders, opts) {
     opts = opts || {};
     return cellCardAction(
         { node: NODE, orders, swap_ready: !!opts.swapReady, releases_as_pair: !!opts.releasesAsPair,
-            bin_state: opts.binState, release_short: opts.releaseShort },
+            bin_state: opts.binState, release_short: opts.releaseShort, release_refused: opts.releaseRefused,
+            curtain_ok: opts.curtainOK },
         opts.claim || PRODUCE,
         opts.remaining != null ? opts.remaining : 40);
 }
@@ -136,13 +65,10 @@ eq(btn.enabled, true, 'and REQUEST SWAP is tappable');
 eq(btn.action, '/api/process-nodes/42/finalize', 'and it fires the finalize route');
 
 // ...and the departed leg is still LISTED, as TO MARKET.
-eq(orderStatusChip(departedR1).indexOf(TO_MARKET_LABEL) >= 0, true,
-    'the departed leg still renders on the card, labelled TO MARKET');
+eq(said([departedR1], btn.label), '<span class="os-order-departed">' + TO_MARKET_LABEL + '</span>',
+    'the departed leg still renders on the card, labelled TO MARKET and nothing else: it is leaving, not arriving');
 eq(TO_MARKET_LABEL, 'TO MARKET', 'the label is the one the floor was told to expect');
-ok(orderStatusChip(departedR1).indexOf('in_transit') < 0,
-    'a departed leg must NOT render its raw status — it is leaving, not arriving');
-ok(orderStatusChip(deliveredR2).indexOf('delivered') >= 0,
-    'a live leg keeps its status word and its cause');
+eq(said([departedR1, deliveredR2]).indexOf('Bin here') >= 0, true, 'a live leg beside it is said as well');
 
 // ── THE REGRESSION THIS REPLACES ─────────────────────────────────────────
 
@@ -240,8 +166,7 @@ const twoRobot = { swap_mode: 'two_robot', role: 'produce', payload_code: 'WIDGE
 const supplyInTransit = { id: 201, status: 'in_transit', departed: false, sibling_order_id: 202 };
 const evacUndeparted = { id: 202, status: 'in_transit', departed: false, sibling_order_id: 201 };
 btn = card([supplyInTransit, evacUndeparted], { claim: twoRobot, releasesAsPair: true });
-ok(btn.label.indexOf('WAITING FOR OTHER ROBOT') === 0,
-    'two live legs still raise the pair waiting label');
+eq(btn.label, 'ROBOTS COMING', 'two live legs still raise the pair\'s wait');
 
 const evacDeparted = Object.assign({}, evacUndeparted, { departed: true });
 btn = card([supplyInTransit, evacDeparted], { claim: twoRobot, releasesAsPair: true });
@@ -272,7 +197,8 @@ eq(btn.label, 'RELEASE SHORT', 'a staged leg on a short release reads RELEASE SH
 eq(btn.action, 'release-prompt:/api/orders/301/release|301', 'and it is the same leg release');
 btn = card([departedR1, stagedLeg], { releaseShort: false });
 eq(btn.label, 'RELEASE', 'within the tolerance, or not strict, it reads RELEASE');
-// A changeover tile keeps its decision's word: a changeover never declares.
+// A tile the changeover changes keeps its decision's word: its orders ship their
+// count, declared by no one.
 btn = cellCardAction({ node: NODE, orders: [stagedLeg], release_short: true,
     changeover_task: { situation: 'swap' },
     release_purposes: [{ purpose: 'ready', ready: true, offer: { header: '', buttons: ['release'], asks: false } }] }, PRODUCE, 40);
@@ -284,6 +210,60 @@ eq(btn.label, 'RELEASE: READY', 'a changeover tile reads its decision, not RELEA
 const stagedDeparted = Object.assign({}, stagedLeg, { departed: true });
 btn = card([stagedDeparted]);
 eq(btn.label, 'REQUEST SWAP', 'a departed staged leg does not offer RELEASE');
+
+// ── A ROBOT PARKED ON A WAIT CORE OWNS ───────────────────────────────────
+//
+// It stands still, so the button says so, as the tile does; ROBOT IN TRANSIT
+// under a status line that reads "AMR-11 waiting" is two answers to one question.
+
+const laneHeld = { id: 303, status: 'staged', lane_held: true, robot_id: 'AMR-11' };
+btn = card([laneHeld]);
+eq(btn.label, 'ROBOT WAITING', 'a parked robot this station cannot release is not in transit');
+eq(btn.enabled, false, 'and it is not tappable: the wait is Core\'s');
+eq(said([laneHeld], btn.label), '', 'the status line does not say it a second time');
+btn = card([Object.assign({}, laneHeld, { sent_home: true })]);
+eq(btn.label, 'ROBOT GOING HOME', 'a parked robot the changeover sent home says where it goes');
+
+// ── A CHANGEOVER BEING CANCELLED ─────────────────────────────────────────
+//
+// The server's release_refused (StationNodeView.ReleaseRefused): a changeover
+// being cancelled changes this position, and every door here refuses a tap.
+// A staged leg's RELEASE shows greyed in the door's words; the rest of the card
+// is what it was, and an absent field is today's card.
+
+const REFUSED = 'the changeover is being cancelled, so nothing is released where it changes the line';
+btn = card([stagedLeg], { releaseRefused: REFUSED });
+eq(btn.label, 'RELEASE', 'a staged leg at a position being cancelled still names its RELEASE');
+eq(btn.enabled, false, 'greyed: its door refuses a tap');
+eq(btn.why, REFUSED, 'and it says why in the words the door answers');
+eq(btn.action, '', 'and it posts nothing');
+btn = card([stagedLeg, { id: 302, status: 'staged', sibling_order_id: 301 }],
+    { releaseRefused: REFUSED, releasesAsPair: true, claim: { swap_mode: 'two_robot', role: 'produce' } });
+eq(btn.enabled, false, 'a pair parked there is not offered its RELEASE either');
+eq(btn.why, REFUSED, 'and says why');
+btn = card([undepartedR1], { releaseRefused: REFUSED });
+eq(btn.label, 'ROBOT IN TRANSIT', 'with nothing staged the card is what it was');
+btn = card([], { releaseRefused: REFUSED });
+eq(btn.label, 'REQUEST SWAP', 'and an idle cell keeps its own arm');
+btn = card([stagedLeg]);
+eq(btn.enabled, true, 'no release_refused: the staged leg offers its RELEASE, as before');
+
+// ── A RELEASE THAT WAITS TO GO ───────────────────────────────────────────
+//
+// Pressed here and not gone (release_waits): the button says so, and is no
+// second press. What it waits on is a line of the panel's (panelRows).
+
+const keptLeg = { id: 303, status: 'staged', release_waits: true };
+btn = card([keptLeg]);
+eq([btn.label, btn.enabled, btn.action, btn.why || ''].join('|'), 'RELEASED · HELD|false||', 'a leg released here whose release is held');
+eq(said([Object.assign({ robot_id: 'AMR-07' }, keptLeg)], btn.label), 'AMR-07: released', 'and its robot is released, not waiting');
+btn = card([keptLeg], { curtainOK: false });
+eq([btn.label, btn.enabled, btn.why].join('|'), 'RELEASED · HELD|false|The robot goes by itself when the light curtain is clear.',
+    'at a light curtain a press already made says that the robot goes by itself');
+btn = card([{ id: 304, status: 'staged' }], { curtainOK: false });
+eq([btn.label, btn.enabled, btn.why].join('|'), 'RELEASE (CURTAIN)|false|Clear the light curtain, then release.', 'with none made it is asked for, as before');
+btn = card([keptLeg], { releaseRefused: REFUSED });
+eq(btn.label, 'RELEASED · HELD', 'nor is it offered greyed while the changeover is being cancelled');
 
 // ── CONFIRM ──────────────────────────────────────────────────────────────
 //

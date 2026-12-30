@@ -61,8 +61,8 @@ func TestStage3_IsStorageDropoff(t *testing.T) {
 		{"empty", "", false},
 	}
 	for _, c := range cases {
-		if got := isStorageDropoff(db, c.node); got != c.want {
-			t.Errorf("isStorageDropoff(%s=%q) = %v, want %v", c.name, c.node, got, c.want)
+		if got, err := isStorageDropoff(db, c.node); got != c.want || err != nil {
+			t.Errorf("isStorageDropoff(%s=%q) = %v, %v, want %v", c.name, c.node, got, err, c.want)
 		}
 	}
 }
@@ -152,8 +152,9 @@ func TestAttemptNodes_AnswerAsTheStoreDoes(t *testing.T) {
 				t.Errorf("%q stands in lane %q, want %q", c.name, name, c.lane)
 			}
 		}
-		if s, v := isStorageDropoff(db, c.name), isStorageDropoff(view, c.name); s != v || s != c.storage {
-			t.Errorf("%q: isStorageDropoff over the store %v, over the view %v, want %v", c.name, s, v, c.storage)
+		s, sErr := isStorageDropoff(db, c.name)
+		if v, vErr := isStorageDropoff(view, c.name); s != v || s != c.storage || sErr != nil || vErr != nil {
+			t.Errorf("%q: isStorageDropoff over the store %v, %v, over the view %v, %v, want %v", c.name, s, sErr, v, vErr, c.storage)
 		}
 	}
 }

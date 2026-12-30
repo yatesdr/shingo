@@ -63,10 +63,11 @@ type drawBody struct {
 }
 
 // changeBody is the part of a seat row's body (a capture, a hold carried) the
-// judging reads.
+// judging reads. Cart is the bin a capture names (decodeCartRow).
 type changeBody struct {
 	Seat  int64      `json:"seat"`
 	Node  string     `json:"node"`
+	Cart  int64      `json:"cart"`
 	Part  string     `json:"part"`
 	Parts int64      `json:"parts"`
 	Count *int       `json:"count"`
@@ -106,6 +107,7 @@ type rowVerdict struct {
 //   - per cart re-placed (recountCarts: once for the page's rows, once for the
 //     waits settled flagged): 1, and 3 more where the cart is still at its
 //     node (its fold, its count correction);
+//   - a capture naming a bin its seat did not hold: 1 (placedAt);
 //   - a page that keeps a correction: 1 for its nodes' hold-or-list states
 //     (pageStates), and 1 more where a waiting draw's node is outside them.
 //
@@ -115,11 +117,15 @@ type rowVerdict struct {
 // with no placements read for it. It returns the keys of the waiting draws it
 // settled standing, for the count (countDraws).
 func judgeRows(tx *sql.Tx, a helpers.StationApplied, era, last int64, rows []Row, marked map[int64]bool,
-	record AbsorptionRecorder) ([]verdictKey, error) {
+	record AbsorptionRecorder, s *rowSteps) ([]verdictKey, error) {
 	var draws []pendingDraw
 	states := &pageStates{tx: tx, station: a.Station}
 	for _, r := range rows {
-		if d, ok := decodeCartRow(era, r); ok {
+		d, ok, err := decodeCartRow(era, r)
+		if err != nil {
+			s.unread(era, r, err)
+		}
+		if ok {
 			draws = append(draws, d)
 			if d.node != "" && d.kind != KindCapture {
 				states.nodes = append(states.nodes, d.node)
@@ -127,11 +133,11 @@ func judgeRows(tx *sql.Tx, a helpers.StationApplied, era, last int64, rows []Row
 		}
 	}
 	if len(draws) > 0 {
-		if err := judgeDraws(tx, a.Station, era, last, draws, marked, states, record); err != nil {
+		if err := judgeDraws(tx, a.Station, era, last, draws, marked, states, record, s); err != nil {
 			return nil, err
 		}
 	}
-	return settleWaits(tx, a.Station, era, last, states)
+	return settleWaits(tx, a.Station, era, last, states, s)
 }
 
 // pageStates is the hold-or-list state of the nodes a page's corrections
@@ -167,35 +173,48 @@ func (s *pageStates) of(node string) (string, error) {
 
 // decodeCartRow is a row the judging stores a verdict for: a draw, a hold
 // carried onto a cart (judged as a draw that charged it), or a capture (the
-// parts it takes off its cart, unjudged).
-func decodeCartRow(era int64, r Row) (pendingDraw, bool) {
+// parts it takes off its cart, unjudged: the bin the row names, as the RELEASE
+// worked it out, else the seat's after it, for a RELEASE that knew no bin and
+// for a station that writes none). unheard is a capture whose named bin that
+// seat did not hold, so the row's told stamp is not of that bin's stay. err:
+// such a row whose body does not read.
+// PIN: TestCountFromLog_ACaptureTakesItsPartsOffTheBinItNames
+func decodeCartRow(era int64, r Row) (d pendingDraw, ok bool, err error) {
 	switch r.Kind {
 	case KindDraw:
 		var b drawBody
-		if json.Unmarshal(r.Body, &b) != nil {
-			return pendingDraw{}, false
+		if err := json.Unmarshal(r.Body, &b); err != nil {
+			return pendingDraw{}, false, err
 		}
 		return pendingDraw{id: r.ID, kind: r.Kind, seat: b.Seat, node: b.Node, facts: drawFacts(era, r.ID, b),
 			role: b.In.Role, rule: b.Rule, in: b.In, out: b.Out, cartBefore: b.CartBefore,
-			countBefore: b.CountBefore}, true
+			countBefore: b.CountBefore}, true, nil
 	case KindHoldCarried:
 		var b changeBody
-		if json.Unmarshal(r.Body, &b) != nil || b.Count == nil || *b.Count == 0 || b.After == nil || b.After.Cart == 0 {
-			return pendingDraw{}, false
+		if err := json.Unmarshal(r.Body, &b); err != nil || b.Count == nil || *b.Count == 0 || b.After == nil ||
+			b.After.Cart == 0 {
+			return pendingDraw{}, false, err
 		}
 		f := DrawFacts{Era: era, ID: r.ID, Told: b.After.Told, Effect: EffectCart, Cart: b.After.Cart,
 			Parts: []string{b.Part}}
 		return pendingDraw{id: r.ID, kind: r.Kind, seat: b.Seat, node: b.Node, facts: f,
-			role: protocol.ClaimRoleProduce, charge: *b.Count}, true
+			role: protocol.ClaimRoleProduce, charge: *b.Count}, true, nil
 	case KindCapture:
 		var b changeBody
-		if json.Unmarshal(r.Body, &b) != nil || b.After == nil || b.After.Cart == 0 || b.Parts == 0 {
-			return pendingDraw{}, false
+		if err := json.Unmarshal(r.Body, &b); err != nil || b.Parts == 0 {
+			return pendingDraw{}, false, err
 		}
-		return pendingDraw{id: r.ID, kind: r.Kind, seat: b.Seat, node: b.Node, capture: -b.Parts,
-			facts: DrawFacts{Era: era, ID: r.ID, Told: b.After.Told, Cart: b.After.Cart}}, true
+		f := DrawFacts{Era: era, ID: r.ID, Cart: b.Cart}
+		if b.After != nil {
+			f.Told = b.After.Told
+			if f.Cart == 0 {
+				f.Cart = b.After.Cart
+			}
+		}
+		return pendingDraw{id: r.ID, kind: r.Kind, seat: b.Seat, node: b.Node, capture: -b.Parts, facts: f,
+			unheard: b.Cart != 0 && (b.After == nil || b.After.Cart != b.Cart)}, f.Cart != 0, nil
 	}
-	return pendingDraw{}, false
+	return pendingDraw{}, false, nil
 }
 
 // pendingDraw is a row the judging places: its facts, what it charged, and
@@ -210,6 +229,7 @@ type pendingDraw struct {
 	out         protocol.StrokeOutcome
 	charge      int
 	capture     int64
+	unheard     bool
 	cartBefore  int64
 	countBefore *int
 }
@@ -234,11 +254,13 @@ func drawFacts(era, id int64, b drawBody) DrawFacts {
 // an arriving cart (rows 2 and 5) is charged what the count rule charges with
 // that cart on the seat at its folded count (arrivalCharge), so a strict pack
 // caps it, its lump split first (judgeOne). A draw in marked is flagged at
-// RowFirstSinceClose, unjudged by the table.
+// RowFirstSinceClose, unjudged by the table. A capture is not judged; one
+// naming a bin its seat did not hold keeps that bin's stay (placedAt), which
+// the fold places it by.
 // PIN: TestCatchUp_AStretchWithOneArrivalChargesItAndAnyOtherIsFlagged (two swaps)
 // PIN: TestCatchUp_TheNewBinIsChargedTheLumpLessWhatTheOldBinLost
 func judgeDraws(tx *sql.Tx, station string, era, last int64, draws []pendingDraw, marked map[int64]bool,
-	states *pageStates, record AbsorptionRecorder) error {
+	states *pageStates, record AbsorptionRecorder, s *rowSteps) error {
 	var floor, highest int64
 	if err := tx.QueryRow(`SELECT COALESCE(min(seq), 0), COALESCE(max(seq), 0) FROM bin_placements`).Scan(&floor,
 		&highest); err != nil {
@@ -270,25 +292,30 @@ func judgeDraws(tx *sql.Tx, station string, era, last int64, draws []pendingDraw
 	}
 	recount := map[int64]string{}
 	for _, d := range draws {
-		j := rowVerdict{id: d.id, kind: d.kind, seat: d.seat, node: d.node, v: Verdict{Row: -1, Stands: true},
-			verdict: VerdictStands, cart: d.facts.Cart, parts: d.capture, told: d.facts.Told}
-		switch {
-		case d.kind == KindDraw && marked[d.id]:
-			j = place(d, Verdict{Row: RowFirstSinceClose, Flagged: true, CatchUp: true})
-		case d.kind != KindCapture:
+		if _, err := s.run(verdictKey{era, d.id}, d.kind, atJudge, func() error {
+			j := rowVerdict{id: d.id, kind: d.kind, seat: d.seat, node: d.node, v: Verdict{Row: -1, Stands: true},
+				verdict: VerdictStands, cart: d.facts.Cart, parts: d.capture, told: d.facts.Told}
 			var err error
-			if j, err = judgeOne(tx, station, era, d, floor, at[d.node], recount, record); err != nil {
+			switch {
+			case d.kind == KindDraw && marked[d.id]:
+				j = place(d, Verdict{Row: RowFirstSinceClose, Flagged: true, CatchUp: true})
+			case d.unheard:
+				j.v.StaySeq, err = placedAt(tx, d.node, d.facts.Cart)
+			case d.kind != KindCapture:
+				j, err = judgeOne(tx, station, era, d, floor, at[d.node], recount, record)
+			}
+			if err != nil {
 				return err
 			}
-		}
-		if err := insertVerdict(tx, station, era, acks, j); err != nil {
-			return err
-		}
-		if err := seatCorrection(tx, station, era, d, j, recount, states); err != nil {
+			if err := insertVerdict(tx, station, era, acks, j); err != nil {
+				return err
+			}
+			return seatCorrection(tx, station, era, d, j, recount, states)
+		}); err != nil {
 			return err
 		}
 	}
-	return recountCarts(tx, station, era, last, recount, states)
+	return recountCarts(tx, station, era, last, recount, states, causeReplaced)
 }
 
 // judgeOne is the verdict on draw or hold d against its node's placements ps
@@ -388,19 +415,26 @@ func seatCorrection(tx *sql.Tx, station string, era int64, d pendingDraw, j rowV
 	return nil
 }
 
-// recountCarts keeps a count correction, as of the page's last row, for each
-// cart in recount still at its node (Core's latest placement there is its):
-// its folded count. A cart gone from the node is told nothing, and so is one
+// causeReplaced is the cause recountCarts writes for a row the judging placed
+// on another cart than the Edge's.
+const causeReplaced = "a row re-placed from the Edge's cart"
+
+// recountCarts keeps a count correction, as of the page's last row and for
+// cause, for each cart in recount still at its node (Core's latest placement
+// there is its): its folded count. A cart gone from the node is told nothing, and so is one
 // with no count declared, logged: its fold starts from no count Core knows,
 // so the seat keeps its own count until a person counts the cart. Every bin
 // should be declared from its creation (store.DB.CreateBinsAt), or by v213.
 // PIN: TestCorrection_ACountIsAddressedOnlyToTheCartAtTheSeat
 // PIN: TestCorrection_ACartWithNoDeclarationGetsNoCount
-func recountCarts(tx *sql.Tx, station string, era, last int64, recount map[int64]string, states *pageStates) error {
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+func recountCarts(tx *sql.Tx, station string, era, last int64, recount map[int64]string, states *pageStates,
+	cause string) error {
 	for cart, node := range recount {
 		var at int64
 		err := tx.QueryRow(`SELECT CASE WHEN p.to_node_id = n.id THEN p.bin_id ELSE 0 END
-			FROM nodes n JOIN bin_placements p ON p.from_node_id = n.id OR p.to_node_id = n.id
+			FROM nodes n CROSS JOIN LATERAL (`+latestPlacedSQL("to", "n.id", maxID)+`
+				UNION ALL `+latestPlacedSQL("from", "n.id", maxID)+`) p
 			WHERE n.name = $1 ORDER BY p.seq DESC LIMIT 1`, node).Scan(&at)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && at != cart) {
 			continue
@@ -424,7 +458,7 @@ func recountCarts(tx *sql.Tx, station string, era, last int64, recount map[int64
 		n := f.Count
 		if err := helpers.WriteCorrectionTx(tx, helpers.Correction{Station: station, Node: node,
 			Kind: helpers.CorrectionCount, Cart: cart, Count: &n, AsOfEra: era, AsOf: last,
-			Cause: "a row re-placed from the Edge's cart", State: state}); err != nil {
+			Cause: cause, State: state}); err != nil {
 			return err
 		}
 	}
@@ -522,22 +556,48 @@ func place(d pendingDraw, v Verdict) rowVerdict {
 	return j
 }
 
+// maxID is a row id or placement stamp above every other, in SQL.
+const maxID = "9223372036854775807"
+
+// latestPlacedSQL is the latest placement whose side ("to" or "from") names
+// node, at or below stamp (SQL expressions). It asks for the latest at any node
+// up to node and keeps it if it is node's, so only the side's node index can
+// serve it: asked for node's alone, Postgres may read back through every node's
+// placements for the last at a node quiet for long.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+func latestPlacedSQL(side, node, stamp string) string {
+	return fmt.Sprintf(`SELECT l.* FROM (
+			SELECT * FROM bin_placements WHERE %[1]s_node_id IS NOT NULL AND (%[1]s_node_id, seq) <= (%[2]s, %[3]s)
+			 ORDER BY %[1]s_node_id DESC, seq DESC LIMIT 1) l
+		 WHERE l.%[1]s_node_id = %[2]s`, side, node, stamp)
+}
+
+// placedSinceSQL is each placement whose side names node from stamp on, the
+// stamp compared beside the node for latestPlacedSQL's reason.
+func placedSinceSQL(side, node, stamp string) string {
+	return fmt.Sprintf(`SELECT * FROM bin_placements
+		 WHERE %[1]s_node_id = %[2]s AND (%[1]s_node_id, seq) >= (%[2]s, %[3]s)`, side, node, stamp)
+}
+
 // placementsAt is the placements at node from the latest arrival at or below
 // stamp t (or the upgrade's row) on, in stamp order: every placement whoseParts
 // reads for a draw at the node told t or later. A placement's applied row is
-// the one its node's side names, recorded when that side names station. One
-// statement.
+// the one its node's side names, recorded when that side names station. It
+// reads none before that arrival. One statement.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 func placementsAt(tx *sql.Tx, station, node string, t int64) ([]NodePlacement, error) {
 	rows, err := tx.Query(`WITH n AS (SELECT id FROM nodes WHERE name = $1),
-		lo AS (SELECT COALESCE(max(p.seq), 0) AS seq FROM bin_placements p, n
-		        WHERE p.to_node_id = n.id AND (p.seq <= $2 OR p.source = $3))
+		lo AS (SELECT n.id, COALESCE(
+		         (SELECT max(p.seq) FROM (`+placedSinceSQL("to", "n.id", "$2")+`) p WHERE p.source = $3),
+		         (SELECT p.seq FROM (`+latestPlacedSQL("to", "n.id", "$2")+`) p), 0) AS seq FROM n)
 		SELECT p.seq, p.bin_id, COALESCE(b.payload_code, ''), p.source,
-		       p.to_node_id IS NOT DISTINCT FROM n.id, p.from_node_id IS NOT DISTINCT FROM n.id,
-		       CASE WHEN p.to_node_id = n.id THEN p.to_station_uid ELSE p.from_station_uid END IS NOT DISTINCT FROM $4,
-		       COALESCE(CASE WHEN p.to_node_id = n.id THEN p.to_era ELSE p.from_era END, 0),
-		       COALESCE(CASE WHEN p.to_node_id = n.id THEN p.to_applied ELSE p.from_applied END, 0)
-		  FROM bin_placements p CROSS JOIN n CROSS JOIN lo LEFT JOIN bins b ON b.id = p.bin_id
-		 WHERE (p.to_node_id = n.id OR p.from_node_id = n.id) AND p.seq >= lo.seq
+		       p.to_node_id IS NOT DISTINCT FROM lo.id, p.from_node_id IS NOT DISTINCT FROM lo.id,
+		       CASE WHEN p.to_node_id = lo.id THEN p.to_station_uid ELSE p.from_station_uid END IS NOT DISTINCT FROM $4,
+		       COALESCE(CASE WHEN p.to_node_id = lo.id THEN p.to_era ELSE p.from_era END, 0),
+		       COALESCE(CASE WHEN p.to_node_id = lo.id THEN p.to_applied ELSE p.from_applied END, 0)
+		  FROM lo CROSS JOIN LATERAL (`+placedSinceSQL("to", "lo.id", "lo.seq")+`
+		         UNION ALL `+placedSinceSQL("from", "lo.id", "lo.seq")+` AND to_node_id IS DISTINCT FROM lo.id) p
+		  LEFT JOIN bins b ON b.id = p.bin_id
 		 ORDER BY p.seq`, node, t, helpers.PlacedByUpgrade, station)
 	if err != nil {
 		return nil, fmt.Errorf("read the placements at %s: %w", node, err)
@@ -566,6 +626,18 @@ func placementsAt(tx *sql.Tx, station, node string, t int64) ([]NodePlacement, e
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// placedAt is the stamp of cart's latest placement onto node, 0 for none. One
+// statement.
+// PIN: TestCountFromLog_ACaptureTakesItsPartsOffTheBinItNames
+func placedAt(tx *sql.Tx, node string, cart int64) (int64, error) {
+	var seq int64
+	if err := tx.QueryRow(`SELECT COALESCE(max(p.seq), 0) FROM bin_placements p JOIN nodes n ON n.id = p.to_node_id
+		WHERE p.bin_id = $1 AND n.name = $2`, cart, node).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("read cart %d's placement at %s: %w", cart, node, err)
+	}
+	return seq, nil
 }
 
 // stationAcks is the heartbeat acks Core has answered the station (its
@@ -618,15 +690,22 @@ type waiting struct {
 	node                                      string
 }
 
+// waitsSQL picks the waiting verdicts, written as idx_station_log_verdicts_waits's
+// predicate: with the verdict a parameter, a plan made for any value cannot use
+// that index.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+const waitsSQL = `verdict = '` + VerdictWaits + `'`
+
 // settleWaits settles each of the station's waiting draws whose seat's next
 // cart row, or seat deletion, Core now holds (settleWait): stands on its cart,
-// or flagged; it returns the keys of those that settled standing. One
+// or flagged, as one the apply left out is, its count at fault (rowSteps); it
+// returns the keys of those that settled standing. One
 // statement for the waits, one per wait and one more where it settles
 // (settleOne), then recountCarts's for the carts settled flagged.
-func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates) ([]verdictKey, error) {
+func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates, s *rowSteps) ([]verdictKey, error) {
 	rows, err := tx.Query(`SELECT era, id, COALESCE(seat, 0), COALESCE(node, ''), COALESCE(cart, 0), lift_seq,
 		       COALESCE(lift_applied, 0)
-		FROM station_log_verdicts WHERE station_uid = $1 AND verdict = $2 ORDER BY era, id`, station, VerdictWaits)
+		FROM station_log_verdicts WHERE station_uid = $1 AND `+waitsSQL+` ORDER BY era, id`, station)
 	if err != nil {
 		return nil, fmt.Errorf("read station %s's waiting draws: %w", station, err)
 	}
@@ -646,7 +725,7 @@ func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates
 	recount := map[int64]string{}
 	var stood []verdictKey
 	for _, w := range ws {
-		verdict, err := settleOne(tx, station, w)
+		verdict, err := settleOne(tx, station, w, s.out[verdictKey{w.era, w.id}])
 		if err != nil {
 			return nil, err
 		}
@@ -657,17 +736,19 @@ func settleWaits(tx *sql.Tx, station string, era, last int64, states *pageStates
 			recount[w.cart] = w.node
 		}
 	}
-	if err := recountCarts(tx, station, era, last, recount, states); err != nil {
+	if err := recountCarts(tx, station, era, last, recount, states, causeReplaced); err != nil {
 		return nil, err
 	}
 	return stood, nil
 }
 
-// settleOne settles one waiting draw on the rows Core holds after its lift's
-// applied row, and returns the verdict it settled on; "" for one still
-// waiting, which is left. Two statements where it settles.
-func settleOne(tx *sql.Tx, station string, w waiting) (string, error) {
-	tail, err := tailRows(tx, station, w.era, w.liftApplied)
+// settleOne settles one waiting draw on the rows Core holds that bear on it
+// (tailRows), and returns the verdict it settled on; "" for one still waiting,
+// which is left. One left out of the count settles flagged, so no count and no
+// fold reads its parts. Two statements where it settles.
+// PIN: TestApplyPage_AnEarlierPagesWaitWhoseCountFaultsIsFlagged
+func settleOne(tx *sql.Tx, station string, w waiting, left leftOut) (string, error) {
+	tail, err := tailRows(tx, station, w.era, w.liftApplied, w.id)
 	if err != nil {
 		return "", err
 	}
@@ -676,8 +757,11 @@ func settleOne(tx *sql.Tx, station string, w waiting) (string, error) {
 		return "", nil
 	}
 	verdict, reason := VerdictStands, "its cart's own lift word followed"
-	if !stands {
+	switch {
+	case !stands:
 		verdict, reason = VerdictFlagged, "its seat's next cart row was not its cart's lift"
+	case left.at != "":
+		verdict, reason = VerdictFlagged, "its count failed at Core, so Core set the row aside"
 	}
 	if _, err := tx.Exec(`UPDATE station_log_verdicts SET verdict = $4, reason = $5, settled_at = now()
 		WHERE station_uid = $1 AND era = $2 AND id = $3 AND verdict = $6`,
@@ -687,16 +771,25 @@ func settleOne(tx *sql.Tx, station string, w waiting) (string, error) {
 	return verdict, nil
 }
 
-// tailRows is the rows settleWait reads, in id order: the station's cart
-// words, seat deletions, starts and "Core not heard" rows in era above row
-// from. One statement.
-func tailRows(tx *sql.Tx, station string, era, from int64) ([]Tail, error) {
+// tailRows is the rows settleWait reads for draw, in id order: the station's
+// starts and "Core not heard" rows in era above row from (0 where the lift
+// names no row of the era), each on its own index, and the cart words and seat
+// deletions above draw, the ones it settles on. One statement.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+func tailRows(tx *sql.Tx, station string, era, from, draw int64) ([]Tail, error) {
+	// maxID bounds nothing: Postgres takes a range closed at both ends for a
+	// short one and goes to it by the key, and an open one for a third of the
+	// log.
 	rows, err := tx.Query(`SELECT id, kind, COALESCE(body->>'node', ''),
 		       CASE WHEN jsonb_typeof(body->'stamp') = 'number' THEN (body->>'stamp')::numeric::bigint ELSE 0 END,
 		       CASE WHEN jsonb_typeof(body->'seat') = 'number' THEN (body->>'seat')::numeric::bigint ELSE 0 END
-		  FROM station_log WHERE station_uid = $1 AND era = $2 AND id > $3 AND kind = ANY($4::text[])
-		 ORDER BY id`, station, era, from,
-		[]string{KindTold, KindSeatDeleted, protocol.LogKindStart, KindCoreNotHeard})
+		  FROM (SELECT * FROM station_log WHERE station_uid = $1 AND era = $2 AND id > $3
+		               AND kind = '`+protocol.LogKindStart+`'
+		        UNION ALL SELECT * FROM station_log WHERE station_uid = $1 AND era = $2 AND id > $3
+		               AND kind IN `+coreLinkKinds+` AND kind = '`+KindCoreNotHeard+`'
+		        UNION ALL SELECT * FROM station_log WHERE station_uid = $1 AND era = $2 AND id > $4 AND id <= `+maxID+`
+		               AND kind IN ('`+KindTold+`', '`+KindSeatDeleted+`')) t
+		 ORDER BY id`, station, era, from, draw)
 	if err != nil {
 		return nil, fmt.Errorf("read station %s's rows after %d: %w", station, from, err)
 	}
@@ -716,8 +809,8 @@ func tailRows(tx *sql.Tx, station string, era, from int64) ([]Tail, error) {
 // waiting draws applied WaitAcks or more acks before acks. One statement.
 func expireWaits(tx *sql.Tx, station string, acks int64) error {
 	if _, err := tx.Exec(`UPDATE station_log_verdicts SET verdict = $2, reason = $3, settled_at = now()
-		WHERE station_uid = $1 AND verdict = $4 AND ack_mark + $5 <= $6`,
-		station, VerdictFlagged, "no cart word followed", VerdictWaits, WaitAcks, acks); err != nil {
+		WHERE station_uid = $1 AND `+waitsSQL+` AND ack_mark + $4 <= $5`,
+		station, VerdictFlagged, "no cart word followed", WaitAcks, acks); err != nil {
 		return fmt.Errorf("end station %s's waits: %w", station, err)
 	}
 	return nil

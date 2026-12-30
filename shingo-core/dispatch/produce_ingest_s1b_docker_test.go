@@ -10,10 +10,13 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
+	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/payloads"
+	"shingocore/store/stationlog"
+	"shingocore/uop"
 )
 
 // produce_ingest_s1b_docker_test.go — the release-time produce ingest. The Edge
@@ -173,6 +176,43 @@ func TestS1bIngest_ABinKeepsThePartItWasCountedAs(t *testing.T) {
 	if got.PayloadCode != counted.Code || got.UOPRemaining != 20 || !got.ManifestConfirmed {
 		t.Errorf("after the release: part=%s uop=%d confirmed=%v, want %s 20 true (the counted part, the shipped count)",
 			got.PayloadCode, got.UOPRemaining, got.ManifestConfirmed, counted.Code)
+	}
+}
+
+// An empty bin of another part, filled at a production position. The bin is
+// labelled SYN-S1B-OLD at 0, as a consume style leaves one; the first stroke
+// counted from the station's log names the claim's part (the draw's part), and
+// its bind relabels the bin at 0 without a recount flag. The release ships the
+// claim's part with the count: the bin ends as the claim's part at that count.
+func TestS1bIngest_AnEmptyBinOfAnotherPartShipsAsThePartItWasFilledWith(t *testing.T) {
+	t.Parallel()
+	d, bin, bp := s1bIngestFixture(t)
+	old := &payloads.Payload{Code: "SYN-S1B-OLD", UOPCapacity: 100}
+	testutil.MustNoErr(t, d.db.CreatePayload(old), "the other part")
+	testutil.MustNoErr(t, d.db.SetBinManifest(bin.ID, `{"items":[{"part_number":"PART-OLD-TEMPLATE"}]}`, old.Code, 0),
+		"the bin, labelled the other part, at 0")
+	effects := uop.NewInventoryDeltaService(d.db, service.NewBinManifestService(d.db, service.EpochAnnounce{}))
+	tx, err := d.db.Begin()
+	testutil.MustNoErr(t, err, "begin the count")
+	_, err = effects.CountedTx(tx, stationlog.Change{Station: "SYN-STATION", Era: 1, ID: 1, Kind: "draw",
+		Reason: protocol.ReasonProduceTick, Part: bp.Code, Cart: bin.ID, Payload: old.Code, Before: 0, After: 1})
+	testutil.MustNoErr(t, err, "the first stroke's effects")
+	testutil.MustNoErr(t, tx.Commit(), "commit the count")
+	bound, err := d.db.GetBin(bin.ID)
+	testutil.MustNoErr(t, err, "read bin")
+	d.HandleOrderIngest(testEnvelope(), &protocol.OrderIngestRequest{
+		OrderUUID: "uuid-s1b-filled", PayloadCode: bp.Code, BinID: bin.ID, BinEpoch: bound.DeltaEpoch,
+		SourceNode: "SYN-PRESS-S1B", Quantity: 40,
+	})
+	got, err := d.db.GetBin(bin.ID)
+	testutil.MustNoErr(t, err, "read bin")
+	var flagged bool
+	testutil.MustNoErr(t, d.db.QueryRow(`SELECT anomaly_at IS NOT NULL FROM bins WHERE id=$1`, bin.ID).Scan(&flagged),
+		"the recount flag")
+	if got.PayloadCode != bp.Code || got.UOPRemaining != 40 || !got.ManifestConfirmed || flagged {
+		t.Errorf("after the release: part=%s uop=%d confirmed=%v flagged=%v, want %s 40 true false (the part it "+
+			"was filled with, the shipped count, no recount)", got.PayloadCode, got.UOPRemaining, got.ManifestConfirmed,
+			flagged, bp.Code)
 	}
 }
 

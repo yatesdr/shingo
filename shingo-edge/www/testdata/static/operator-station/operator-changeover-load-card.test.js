@@ -61,7 +61,7 @@ function tile(id, name, part) {
     };
 }
 function row(cell, part, have, o) {
-    return Object.assign({ cell: cell, part: part, role: 'consume', carrier: 'TOTE-L', have_uop: have, capacity_uop: 100,
+    return Object.assign({ cell: cell, part: part, role: 'consume', carriers: ['TOTE-L'], rides: ['TOTE-L'], have_uop: have, capacity_uop: 100,
         incoming: false, node: 'PLN_A2', process_id: 2, process_node_id: 2, reorder_uop: 0, waiting: false }, o || {});
 }
 function card(view) {

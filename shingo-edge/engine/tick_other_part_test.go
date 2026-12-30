@@ -184,10 +184,10 @@ func assumedUnderAChangeover(t *testing.T, bound string) (eng *Engine, pid, run,
 	switch bound {
 	case "before":
 		assumeTheClaimsPart(t, eng, nodeID)
-		_, err := eng.changeoverService.Create(pid, &run, alt, "test", "", nil, nil, nil, nil)
+		_, err := eng.changeoverService.Create(pid, &run, alt, "test", "", nil, nil, nil)
 		testutil.MustNoErr(t, err, "the changeover to ALT")
 	case "since":
-		coID, err := eng.changeoverService.Create(pid, &run, alt, "test", "", nil, nil, nil, nil)
+		coID, err := eng.changeoverService.Create(pid, &run, alt, "test", "", nil, nil, nil)
 		testutil.MustNoErr(t, err, "the changeover to ALT")
 		openedBefore(t, eng, coID)
 		assumeTheClaimsPart(t, eng, nodeID)

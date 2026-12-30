@@ -16,6 +16,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -102,8 +103,8 @@ type FlowPreview struct {
 	// and not planned. The bar reads it rather than inferring it from a missing
 	// count, which would also be true of a preview that failed to plan.
 	Running bool `json:"running,omitempty"`
-	// AlreadyDone names the nodes the styles change that already hold the
-	// incoming part (ApplyNodeState): a changeover planned again after a
+	// AlreadyDone names the nodes the styles change where what the incoming one
+	// wants already stands (ChangeoverNodeDiff.AlreadyDone): a changeover planned again after a
 	// cancel. They move nothing, so a flow whose every change is already done
 	// fires no orders and is still a changeover to start — the style flips at
 	// cutover — not a flow that "changes nothing".
@@ -210,9 +211,8 @@ func (e *Engine) runningMoveOccupancy(req FlowSaveRequest) runningOccupancy {
 }
 
 // FlowSaveResult is what a save returns: the NEW fingerprint (post-save),
-// which start then carries, and the row counts. Written counts upserts; a
-// locked cell whose claim already exists is not rewritten — the HMI did not
-// author it, and stamping it hmi would say it did.
+// which start then carries, and the row counts: Written the claims saved,
+// Deleted the stored ones the request left out.
 type FlowSaveResult struct {
 	Fingerprint string `json:"fingerprint"`
 	Written     int    `json:"written"`
@@ -548,21 +548,14 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 		}, nil
 	}
 
-	plan, err := e.planChangeoverFrom(processID, req.ToStyleID, fromClaims, toClaims, false)
+	plan, err := e.planChangeoverFrom(processID, req.ToStyleID, fromClaims, toClaims)
 	if err != nil {
 		return nil, err
 	}
-	// THE KEEP-STAGED SPOTS ARE DECIDED AS START DECIDES THEM (previewSpots),
-	// so on a keep-staged line Go names the place START takes. Where the bins
-	// table cannot answer for a spot START refuses, and the preview plans the
-	// claims' own legs.
-	diffs, tooling, _, err := e.previewSpots(plan)
-	if err != nil {
-		return nil, err
-	}
-	orderPlan, skipped := BuildChangeoverPlanReporting(diffs, plan.nodes, e.cfg.AutoConfirm(), e.activePullSnapshot(plan.nodes), tooling, plan.places)
+	tooling := e.toolingWithCarryOuts(plan.tooling, plan.fromClaims, plan.toClaims, plan.nodes)
+	orderPlan, skipped := BuildChangeoverPlanReporting(plan.diffs, plan.nodes, e.cfg.AutoConfirm(), plan.pulls, tooling, plan.places)
 
-	findings = append(findings, planFindings(orderPlan)...)
+	findings = append(findings, planFindings(orderPlan, findings)...)
 
 	count := orderPlan.OrderCount()
 	preview := &FlowPreview{
@@ -599,8 +592,9 @@ func (e *Engine) PreviewFlow(ctx context.Context, processID int64, req FlowPrevi
 // side it names (cannotPlanError), any other refusal an error on the position
 // (START refuses on either, rule 13; SaveFlow plans nothing, so each is marked
 // FindingStartCheck); a position it plans by rule 8's direct trip is a
-// warning, which refuses nothing.
-func planFindings(plan changeover.Plan) []domain.NodeFinding {
+// warning, which refuses nothing. A blank that said already names as an error
+// is not said again: the save's sentence is the one that stops the save too.
+func planFindings(plan changeover.Plan, said []domain.NodeFinding) []domain.NodeFinding {
 	var out []domain.NodeFinding
 	for _, a := range plan.Actions {
 		switch {
@@ -610,6 +604,11 @@ func planFindings(plan changeover.Plan) []domain.NodeFinding {
 			var c *cannotPlanError
 			if errors.As(a.Err, &c) {
 				f.Side, f.Field = c.Side, c.Field
+				if slices.ContainsFunc(said, func(s domain.NodeFinding) bool {
+					return s.Severity == domain.SeverityError && s.CoreNodeName == f.CoreNodeName && s.Side == f.Side && s.Field == f.Field
+				}) {
+					continue
+				}
 			}
 			out = append(out, f)
 		case a.Warning != "":
@@ -682,8 +681,7 @@ func keptSpots(stored []processes.NodeClaim) []processes.KeptSpot {
 	var out []processes.KeptSpot
 	for _, c := range stored {
 		if c.KeepStagedNode != "" {
-			out = append(out, processes.KeptSpot{StyleID: c.StyleID, Line: c.CoreNodeName, Spot: c.KeepStagedNode,
-				Source: c.InboundSource})
+			out = append(out, processes.KeptSpot{StyleID: c.StyleID, Line: c.CoreNodeName, Spot: c.KeepStagedNode})
 		}
 	}
 	return out
@@ -697,14 +695,14 @@ var ErrRunningPositionMove = domain.ErrRunningPositionMove
 
 // refuseRunningPositionMove is the one gate on a save to the running style
 // (docs/data-model.md, "Saving the running style's flow"). Sources,
-// destinations and routes save freely and take effect on the next trip:
-// every runtime reader resolves its claim when it needs one. A position may
-// change only when no bin is left behind: the diff runs over every node every
-// claim names (claimPlaces: head, paired position, stagings), and a node that
-// stops being named while it holds a bin is refused, as is a newly named node
-// holding another part's bin. The occupancy is read before the transaction
-// (runningMoveOccupancy) and handed in, so this is pure; a copy that cannot
-// answer is refused with a retry.
+// destinations and routes save freely and take effect on the next trip. A
+// position may change only when no bin is left behind: the diff runs over
+// every node every claim names (claimPlaces: head, paired position,
+// stagings), and a node that stops being named while it holds a bin is
+// refused, as is a newly named node holding another part's bin. The occupancy
+// is read before the transaction (runningMoveOccupancy) and handed in, so this
+// is pure; a copy that cannot answer is the Edge waiting on Core
+// (BinsNotCurrent), and a node Core has not said about is named as not known.
 // PIN: TestRunningMove_ABareLeavingPositionSaves, TestRunningMove_ALeavingPositionHoldingABinIsRefusedWithTheCoreFirstWords, TestRunningMove_AMoveOntoAnotherPartsBinIsRefused, TestRunningMove_AStagingChangeThatUnnamesACarrierIsRefused, TestRunningMove_NoCopyIsARetryNotAGuess
 func refuseRunningPositionMove(stored []processes.NodeClaim, draft flowDraft, occ runningOccupancy) error {
 	was := claimPlaces(stored)
@@ -727,15 +725,15 @@ func refuseRunningPositionMove(stored []processes.NodeClaim, draft flowDraft, oc
 	sort.Strings(arriving)
 	rows, err := occ.rows, occ.err
 	if err != nil {
-		return fmt.Errorf("%w: cannot tell whether %s hold a bin: %v",
-			ErrRunningPositionMove, strings.Join(append(append([]string(nil), leaving...), arriving...), ", "), err)
+		return fmt.Errorf("%w: %w", ErrRunningPositionMove, &BinsNotCurrent{
+			Node: strings.Join(append(append([]string(nil), leaving...), arriving...), ", "), Why: binsWhy(err)})
 	}
 	var problems []string
 	for _, n := range leaving {
 		r, ok := rows[n]
 		switch {
 		case !ok || (r.State != protocol.BinsStateEmpty && r.State != protocol.BinsStateOccupied):
-			problems = append(problems, fmt.Sprintf("cannot tell whether %s holds a bin — try again in a moment.", n))
+			problems = append(problems, fmt.Sprintf("Core has not said yet whether %s holds a bin.", n))
 		case r.Occupied:
 			move := "Move the bin in Core first (Bins → Move)"
 			if len(arriving) == 1 {
@@ -748,7 +746,7 @@ func refuseRunningPositionMove(stored []processes.NodeClaim, draft flowDraft, oc
 		r, ok := rows[n]
 		switch {
 		case !ok || (r.State != protocol.BinsStateEmpty && r.State != protocol.BinsStateOccupied):
-			problems = append(problems, fmt.Sprintf("cannot tell whether %s holds a bin — try again in a moment.", n))
+			problems = append(problems, fmt.Sprintf("Core has not said yet whether %s holds a bin.", n))
 		case r.Occupied && r.PayloadCode != "" && r.PayloadCode != now[n].PayloadCode:
 			problems = append(problems, fmt.Sprintf("%s holds %s of %s, which the position moving there does not run. Move it off in Core first (Bins → Move), then change the position here.",
 				n, binName(r), r.PayloadCode))
@@ -805,7 +803,7 @@ func gateRefusal(process *processes.Process, req FlowSaveRequest, _ []processes.
 // ValidateNodeClaim (*FlowValidationError). Saving the running style writes the
 // rows and starts nothing. Every cell goes through UpsertClaim with the
 // request's Source and CalledBy, every stored claim the request left out
-// through DeleteClaim; a locked cell's claim is left as it is.
+// through DeleteClaim.
 func (e *Engine) SaveFlow(processID int64, req FlowSaveRequest) (*FlowSaveResult, error) {
 	if req.Source != domain.ClaimSourceHMI && req.Source != domain.ClaimSourceAdmin {
 		return nil, fmt.Errorf("%w: got %q", ErrFlowSourceUnset, req.Source)
@@ -855,7 +853,7 @@ func (e *Engine) SaveFlow(processID int64, req FlowSaveRequest) (*FlowSaveResult
 		return nil, err
 	}
 	// A spot this save moved or cleared may still hold a spare nothing keeps
-	// now; it goes back, after the commit (spotsCleared).
+	// now; it is decided after the commit (spotsCleared).
 	e.spotsCleared(cleared)
 	// The claims' places are seats, made after the commit and outside its
 	// exclusive hold (deriveSeats).
@@ -907,11 +905,11 @@ func (e *Engine) saveFlowTx(tx *sql.Tx, process *processes.Process, style proces
 			return nil, nil, fmt.Errorf("%s: %w", c.cell.CoreNodeName, err)
 		}
 		result.Written++
-		// Turning a claim's auto-reorder on is a person saying go at its
-		// position (processes.GoReorderAtCoreNode), in the save's own
+		// Turning a claim's auto-reorder on is a person restarting it at its
+		// position (processes.RestartAutoReorderAtCoreNode), in the save's own
 		// transaction. Only the turn: a save that leaves it on says nothing.
 		if armsAutoReorder(c) {
-			if err := processes.GoReorderAtCoreNode(tx, processID, c.cell.CoreNodeName, clock.Now()); err != nil {
+			if err := processes.RestartAutoReorderAtCoreNode(tx, processID, c.cell.CoreNodeName, clock.Now()); err != nil {
 				return nil, nil, err
 			}
 		}

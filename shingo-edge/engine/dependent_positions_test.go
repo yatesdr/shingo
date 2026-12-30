@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -47,64 +48,6 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 	press := pressIndexClaim("LINE", "B")
 	stale, seq := staleTwoRobotClaim(), sequentialPartnerClaim()
 
-	t.Run("vacantPositions (vacant_line.go): a press's paired positions only", func(t *testing.T) {
-		t.Parallel()
-		vacant := map[string]bool{"LINE": false, "B": false}
-		for _, c := range []struct {
-			name  string
-			claim *processes.NodeClaim
-			want  []string
-		}{{"press", press, []string{"B"}}, {"stale two_robot", stale, nil}, {"sequential", seq, nil}} {
-			lineBare, paired := vacantPositions(c.claim, vacant)
-			if !lineBare || !slices.Equal(paired, c.want) {
-				t.Errorf("%s: lineBare=%v paired=%v, want true %v", c.name, lineBare, paired, c.want)
-			}
-		}
-	})
-
-	t.Run("claimOccupancy (operator_stations.go): the names asked", func(t *testing.T) {
-		t.Parallel()
-		eng := testEngine(t, testEngineDB(t))
-		for _, c := range []struct {
-			name  string
-			claim *processes.NodeClaim
-			want  []string
-		}{{"press", press, []string{"B", "LINE"}}, {"stale two_robot", stale, []string{"LINE"}}, {"sequential", seq, []string{"LINE"}}} {
-			occ := eng.claimOccupancy(c.claim).record
-			if got := sortedKeys(occ); !slices.Equal(got, c.want) {
-				t.Errorf("%s: asked %v, want %v", c.name, got, c.want)
-			}
-		}
-	})
-
-	t.Run("guardLineRequest (operator_guards.go, operator_produce.go): the inbound positions", func(t *testing.T) {
-		t.Parallel()
-		db := testEngineDB(t)
-		eng := testEngine(t, db)
-		id, err := db.CreateOrder("to-b", protocol.OrderTypeRetrieve, nil, true, 1, "B", "", "MARKET", protocol.Height{}, false, "", "", "")
-		testutil.MustNoErr(t, err, "create")
-		testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusDispatched)), "status")
-		node := &processes.Node{ID: 1, Name: "LINE", CoreNodeName: "LINE"}
-		for _, c := range []struct {
-			name  string
-			claim *processes.NodeClaim
-			want  []string
-		}{{"press", press, []string{"B"}}, {"stale two_robot", stale, nil}, {"sequential", seq, nil}} {
-			inbound, err := eng.guardLineRequest(node, &processes.RuntimeState{}, c.claim)
-			testutil.MustNoErr(t, err, c.name)
-			var got []string
-			for k, v := range inbound {
-				if v {
-					got = append(got, k)
-				}
-			}
-			slices.Sort(got)
-			if !slices.Equal(got, c.want) {
-				t.Errorf("%s: inbound %v, want %v", c.name, got, c.want)
-			}
-		}
-	})
-
 	t.Run("buildParticipants (operator_changeover_plan.go): a press's positions are indexed over", func(t *testing.T) {
 		t.Parallel()
 		indexedOver := func(diffs []ChangeoverNodeDiff) []string {
@@ -124,33 +67,6 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 		}
 	})
 
-	t.Run("pressHasVacantPosition (changeover.go): the front and every extension are read", func(t *testing.T) {
-		t.Parallel()
-		d := ChangeoverNodeDiff{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: press, ToClaim: press}
-		vacantAt := func(names ...string) func(string) NodeState {
-			return func(n string) NodeState {
-				if slices.Contains(names, n) {
-					// Vacant by the one answer (binOnNode), as the seat says too.
-					return NodeState{Seat: SeatEmpty, Empty: true}
-				}
-				return NodeState{Seat: SeatBin}
-			}
-		}
-		for _, c := range []struct {
-			vacant []string
-			want   bool
-		}{{nil, false}, {[]string{"LINE"}, true}, {[]string{"B"}, true}} {
-			if got := pressHasVacantPosition(d, vacantAt(c.vacant...)); got != c.want {
-				t.Errorf("vacant %v: %v, want %v", c.vacant, got, c.want)
-			}
-			evac := d
-			evac.Situation = SituationEvacuate
-			if got := pressHasVacantPosition(evac, vacantAt(c.vacant...)); got != c.want {
-				t.Errorf("a tooling evacuation, vacant %v: %v, want %v", c.vacant, got, c.want)
-			}
-		}
-	})
-
 	t.Run("PlanPressPositions (changeover.go): a press's positions on either side", func(t *testing.T) {
 		t.Parallel()
 		situations := func(diffs []ChangeoverNodeDiff) map[string]ChangeoverSituation {
@@ -164,11 +80,10 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 		if len(got) != 1 || got["B"] != SituationDrop {
 			t.Errorf("press → stale two_robot: %v, want B dropped", got)
 		}
-		// An incoming-only position is an Add with no seat read: nothing says a
-		// bin stands there (a bound bin makes it the per-position Swap).
+		// An incoming-only position is its own swap, whatever is known of it.
 		got = situations([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: stale, ToClaim: press}})
-		if len(got) != 1 || got["B"] != SituationAdd {
-			t.Errorf("stale two_robot → press: %v, want B planned as the Add", got)
+		if len(got) != 1 || got["B"] != SituationSwap {
+			t.Errorf("stale two_robot → press: %v, want B swapped", got)
 		}
 		if got = situations([]ChangeoverNodeDiff{{CoreNodeName: "LINE", Situation: SituationSwap, FromClaim: stale, ToClaim: seq}}); len(got) != 0 {
 			t.Errorf("stale two_robot → sequential: %v, want nothing", got)
@@ -191,49 +106,74 @@ func TestDependentPositionSites_AnswerAsAtTheBase(t *testing.T) {
 	})
 }
 
-// TestRequestProduceSwap_ALegWithNoDeliveryNodeIsSeenComing is E3. A live leg
-// whose delivery_node is blank but whose steps set a carrier on the on-deck is a
-// carrier coming to it, so the request primes nothing there; its swap is built
-// and queues at Core behind the carrier coming (W6). Before PlacingAt answered
-// REQUEST, the paired positions were read by delivery_node and the leg was
-// invisible: the request sent a second empty to INDEX-B.
-func TestRequestProduceSwap_ALegWithNoDeliveryNodeIsSeenComing(t *testing.T) {
+// TestGuardLineRequest_AnotherStationsLegIsReadByItsSteps: whether another
+// station's leg is bringing the line a bin is read off its steps
+// (protocol.OrderPlacesBinAt), never off its delivery node, which on a complex
+// leg is where its robot ends. A departed leg and a delivered one bring none. A
+// leg whose steps were never stored refuses only the line it is named for.
+func TestGuardLineRequest_AnotherStationsLegIsReadByItsSteps(t *testing.T) {
 	t.Parallel()
-	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
-	_, err := db.EnsureProcessNodeRuntime(nodeID)
-	testutil.MustNoErr(t, err, "ensure runtime")
-	eng := testEngine(t, db)
-	holdPlaces(t, eng, occupiedAt("PRESS"))
-	eng.SetCoreNodes([]protocol.NodeInfo{{Name: "PRESS"}, {Name: "INDEX-B"}, {Name: "MARKET-EMPTIES"}}, false)
-	seedRuntimeUOP(t, db, nodeID)
-
-	steps := []protocol.ComplexOrderStep{
+	toLine := []protocol.ComplexOrderStep{
 		{Action: protocol.ActionPickup, Node: "MARKET-EMPTIES"},
-		{Action: protocol.ActionDropoff, Node: "INDEX-B"},
+		{Action: protocol.ActionDropoff, Node: "PRESS"},
 	}
-	id, err := db.CreateOrder("blank-delivery-leg", protocol.OrderTypeComplex, nil, false, 1, "", "", "", protocol.Height{}, false, "", "", "")
-	testutil.MustNoErr(t, err, "create leg")
-	facts, err := release.FactsFromSteps(steps, "PRESS").Encode()
-	testutil.MustNoErr(t, err, "facts")
-	raw, err := json.Marshal(steps)
-	testutil.MustNoErr(t, err, "steps")
-	testutil.MustNoErr(t, db.UpdateOrderStepsAndFacts(id, string(raw), facts), "store steps")
-	testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(protocol.StatusDispatched)), "status")
+	elsewhere := []protocol.ComplexOrderStep{
+		{Action: protocol.ActionPickup, Node: "IN-STAGING"},
+		{Action: protocol.ActionDropoff, Node: "MARKET"},
+	}
+	for _, c := range []struct {
+		name         string
+		steps        []protocol.ComplexOrderStep
+		deliveryNode string
+		status       protocol.Status
+		departed     bool
+		refused      bool
+	}{
+		{"named for the line, its steps set a bin there", toLine, "PRESS", protocol.StatusInTransit, false, true},
+		{"named for the line, departed", toLine, "PRESS", protocol.StatusInTransit, true, false},
+		{"named for the line, delivered", toLine, "PRESS", protocol.StatusDelivered, false, false},
+		{"named for the line, its steps set no bin there", elsewhere, "PRESS", protocol.StatusInTransit, false, false},
+		{"no delivery_node, its steps set a bin on the line", toLine, "", protocol.StatusInTransit, false, true},
+		{"named for the market, its steps set a bin on the line", toLine, "MARKET", protocol.StatusInTransit, false, true},
+		{"named for the line, no steps stored", nil, "PRESS", protocol.StatusInTransit, false, true},
+		{"named for the market, no steps stored", nil, "MARKET", protocol.StatusInTransit, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			db := testEngineDB(t)
+			nodeID, node, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
+			_, err := db.EnsureProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "ensure runtime")
+			eng := testEngine(t, db)
 
-	res, err := eng.RequestProduceSwap(nodeID, 0)
-	if err != nil {
-		t.Fatalf("refused (%v); a carrier coming to INDEX-B queues the swap behind it", err)
-	}
-	if res.OrderA == nil || res.OrderB == nil || len(res.PrimeOrders) != 0 {
-		t.Errorf("got %+v; want the swap's two legs and no prime", res)
-	}
-	all, err := db.ListOrders()
-	testutil.MustNoErr(t, err, "list orders")
-	for _, o := range all {
-		if o.RetrieveEmpty && o.DeliveryNode == "INDEX-B" {
-			t.Errorf("order %d primes INDEX-B a second time; the blank-delivery leg is already bringing one", o.ID)
-		}
+			// Another station's leg: no process node here, so no slot of this
+			// line's runtime names it.
+			id, err := db.CreateOrder("leg-at-the-line", protocol.OrderTypeComplex, nil, false, 1, c.deliveryNode, "", "",
+				protocol.Height{}, false, "", "", "")
+			testutil.MustNoErr(t, err, "create leg")
+			if c.steps != nil {
+				facts, err := release.FactsFromSteps(c.steps, "PRESS").Encode()
+				testutil.MustNoErr(t, err, "facts")
+				raw, err := json.Marshal(c.steps)
+				testutil.MustNoErr(t, err, "steps")
+				testutil.MustNoErr(t, db.UpdateOrderStepsAndFacts(id, string(raw), facts), "store steps")
+			}
+			testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(c.status)), "status")
+			if c.departed {
+				_, err := db.MarkOrderDeparted(id, time.Now().UTC())
+				testutil.MustNoErr(t, err, "departed")
+			}
+
+			rt, err := db.GetProcessNodeRuntime(nodeID)
+			testutil.MustNoErr(t, err, "runtime")
+			gerr := eng.guardLineRequest(node, rt, claim)
+			if refused := gerr != nil; refused != c.refused {
+				t.Fatalf("guardLineRequest = %v, want refused=%v", gerr, c.refused)
+			}
+			if c.refused && !strings.Contains(gerr.Error(), "is already bringing a bin to PRESS") {
+				t.Errorf("refusal %q, want it to name the leg bringing a bin to PRESS", gerr)
+			}
+		})
 	}
 }
 
@@ -246,13 +186,13 @@ func TestRequestProduceSwap_ALegWithNoDeliveryNodeIsSeenComing(t *testing.T) {
 func TestRequestProduceSwap_DoubleTapWhileR1TravelsIsRefused(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
-	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
+	nodeID, _, claim := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	eng := testEngine(t, db)
 	holdPlaces(t, eng, occupiedAt("PRESS", "INDEX-B"))
 	eng.SetCoreNodes([]protocol.NodeInfo{{Name: "PRESS"}, {Name: "INDEX-B"}, {Name: "MARKET-EMPTIES"}}, false)
-	seedRuntimeUOP(t, db, nodeID)
+	testutil.MustNoErr(t, seatBind(db, nodeID, &claim.ID, nil, 50), "parts counted")
 
 	res, err := eng.RequestProduceSwap(nodeID, 0)
 	testutil.MustNoErr(t, err, "first request")
@@ -262,7 +202,7 @@ func TestRequestProduceSwap_DoubleTapWhileR1TravelsIsRefused(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStatus(res.OrderB.ID, string(protocol.StatusConfirmed)), "R2 confirmed")
 	testutil.MustNoErr(t, db.UpdateOrderStatus(res.OrderA.ID, string(protocol.StatusInTransit)), "R1 travelling")
 
-	if p, err := db.LiveOrderPlacing("PRESS"); err != nil || p["PRESS"] != orders.PlacingNone {
+	if p, err := db.LiveOrderPlacing("PRESS"); err != nil || p != orders.PlacingNone {
 		t.Fatalf("placing at PRESS = %v (%v), want none: the premise of the pin", p, err)
 	}
 	_, err = eng.RequestProduceSwap(nodeID, 0)

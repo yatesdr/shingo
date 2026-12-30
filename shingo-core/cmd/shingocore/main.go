@@ -30,6 +30,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
 	"shingo/protocol/liveness"
+	"shingocore/acts"
 	"shingocore/config"
 	"shingocore/dispatch"
 	"shingocore/engine"
@@ -267,19 +268,38 @@ func startHTTPServer(addr string, handler http.Handler) *http.Server {
 	return srv
 }
 
-func awaitShutdown(srv *http.Server, stopWeb func()) {
+// awaitShutdown waits for SIGINT or SIGTERM, stops the web side and returns
+// when the signal came. The deferred stops in main run after it returns;
+// "shingocore: stopped" is main's last line, once they have.
+func awaitShutdown(srv *http.Server, stopWeb func()) (signalledAt time.Time) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	<-sigCh
+	sig := <-sigCh
+	signalledAt = time.Now()
 
-	log.Printf("shingocore: shutting down...")
+	log.Printf("shingocore: shutting down... (%v)", sig)
+	done := stopStage("web stop (the SSE hub)")
 	stopWeb()
+	done()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	done = stopStage("HTTP shutdown (5 s limit)")
 	srv.Shutdown(ctx)
+	done()
+	return signalledAt
+}
 
-	log.Printf("shingocore: stopped")
+// stopStage logs one stage of the stop, by name, as it starts, and returns the
+// call that logs it done with how long it took: every stage between the signal
+// and the exit leaves a pair, so a stop that does not finish names the stage
+// it was in.
+func stopStage(name string) (done func()) {
+	log.Printf("shingocore: shutdown: %s: begin", name)
+	start := time.Now()
+	return func() {
+		log.Printf("shingocore: shutdown: %s: done in %s", name, time.Since(start).Round(time.Millisecond))
+	}
 }
 
 func main() {
@@ -304,6 +324,15 @@ func main() {
 	// other goroutines bypass this and are caught by the Go runtime +
 	// systemd supervisor + journald capture. SHINGO_PANIC_LOG path is
 	// set by the systemd unit.
+
+	// The stop's last line, once every deferred stop below has run: set when
+	// the signal is taken, so a boot that ends otherwise does not print it.
+	var signalledAt time.Time
+	defer func() {
+		if !signalledAt.IsZero() {
+			log.Printf("shingocore: stopped, %s after the signal", time.Since(signalledAt).Round(time.Millisecond))
+		}
+	}()
 
 	// ── Flags & config ──────────────────────────────────────────────────
 	if len(os.Args) > 1 && os.Args[1] == "migrate" {
@@ -334,7 +363,7 @@ func main() {
 
 	// ── Database ────────────────────────────────────────────────────────
 	db := mustOpenDatabase(cfg)
-	defer db.Close()
+	defer func() { done := stopStage("database close"); db.Close(); done() }()
 
 	// ── Fleet backend ───────────────────────────────────────────────────
 	// Sim mode swaps the SEER RDS adapter for the in-memory simulator
@@ -363,10 +392,11 @@ func main() {
 	}
 
 	// ── Messaging (Kafka) ───────────────────────────────────────────────
-	// The freeze alarm, alarm only: the inbound consumer, the scan lock and
-	// the after-emit queue mark their turns; a turn past liveness.Limit logs
-	// the goroutine dump and shows on the Core Health strip, as does a
-	// stopped or long-running scan (Engine.WatchScanWorker).
+	// The freeze alarm, alarm only: the inbound consumer, the scan lock and the
+	// after-emit queue mark their turns; a turn past liveness.Limit logs the
+	// goroutine dump and shows on the Core Health strip, as does a stopped or long
+	// scan (Engine.WatchScanWorker) or a long press (acts.Runner.Watch).
+	// PIN: TestFreezeWatch_RunsOnceEverythingIsOnIt
 	watch := liveness.New(log.Printf)
 	watchStop := make(chan struct{})
 	defer close(watchStop)
@@ -399,6 +429,7 @@ func main() {
 		DebugLog:   dbg.Func("engine"),
 	})
 
+	msgClient.ExpectBacklog() // before anything can send a robot
 	eng.Start()
 	// The consumer closes before the engine stops: Close waits for the
 	// message in hand, so it finishes with the engine and database up and
@@ -406,13 +437,16 @@ func main() {
 	// before db.Close above.
 	// PIN: TestShutdown_TheConsumerClosesBeforeTheEngineStops
 	defer func() {
+		done := stopStage("kafka client close")
 		msgClient.Close()
+		done()
+		done = stopStage("engine stop")
 		eng.Stop()
+		done()
 	}()
 	eng.StartScanProbe(watch.Loop("the scan lock"))
 	eng.WatchAfterQueue(watch.Loop("the after-emit queue"))
 	eng.WatchScanWorker(watch)
-	go watch.Run(watchStop)
 	if cfg.Sim.Enabled {
 		simWatch(eng) // sim_watch_*.go (sim build) / sim_disabled.go (!sim build)
 	}
@@ -443,7 +477,7 @@ func main() {
 	// messaging layer is coreDataService's below, which carries the re-derive
 	// that happens when an Edge actually registers.
 	coreHandler.Start()
-	defer coreHandler.Stop()
+	defer func() { done := stopStage("core handler stop"); coreHandler.Stop(); done() }()
 
 	// ── Subject router (Data sub-dispatch) ─────────────────────────────
 	// The dispatch table itself lives in routers.go so a test can build it;
@@ -535,6 +569,23 @@ func main() {
 	}
 	coreDataService.SetAskKinds(askServer.Kinds)
 
+	// The acts of the stations' logs (protocol/acts.go): a press that came as a
+	// row of its station's log is run off the message reader, at its row, and
+	// answered on the outbox. While Core reads what waited for it, none runs; then
+	// each that waited is tried, before the robots go (messaging/backlog.go).
+	actRunner := acts.NewRunner(db, coreHandler.ReplyAct, coreDataService.NodeBinsRows)
+	actRunner.Register(doors.ActDoors())
+	actRunner.HoldWhile(msgClient.Reading)
+	msgClient.PressesFirst(actRunner.CaughtUp)
+	msgClient.Watch(watch)
+	actRunner.Watch(watch)
+	go watch.Run(watchStop) // everything it watches is on it
+	coreDataService.SetActs(actRunner)
+	// Deferred here, it runs while the engine and the database are up; a list
+	// the consumer still reads after it is kept, and starts nothing.
+	// PIN: TestShutdown_TheConsumerClosesBeforeTheEngineStops
+	defer func() { done := stopStage("acts stop"); actRunner.Stop(); done() }()
+
 	subjectRouter, err := buildSubjectRouter(coreDataService, askServer)
 	if err != nil {
 		// Second line of defence: TestSubjectRouter_CoversEveryInboundSubject
@@ -550,7 +601,9 @@ func main() {
 	// screens hear it as EventBinRowChanged (the Bins page's live UoP).
 	coreDataService.SetBinCountEmitter(eng.EmitBinRowChanged)
 	// The daily retention passes.
-	coreDataService.StartHeartbeatMaintenance()
+	retentionStop := make(chan struct{})
+	defer close(retentionStop)
+	coreDataService.StartHeartbeatMaintenance(retentionStop)
 
 	ingestor := protocol.NewIngestor(func(_ *protocol.RawHeader) bool { return true })
 	ingestor.DebugLog = dbg.Func("protocol")
@@ -574,7 +627,7 @@ func main() {
 	protoRouter, err := buildProtocolRouter(
 		coreHandler,
 		subjectRouter,
-		middleware.NewInboxDedup(db, dbg.Func("inbox_dedup")),
+		middleware.NewInboxDedup(db, msgClient.Hold, dbg.Func("inbox_dedup")),
 		dbg.Func("core_handler"),
 	)
 	if err != nil {
@@ -609,7 +662,7 @@ func main() {
 	storemessaging.SetEnqueueNotifier(drainer.Notify)
 	defer storemessaging.SetEnqueueNotifier(nil)
 	drainer.Start()
-	defer drainer.Stop()
+	defer func() { done := stopStage("outbox drainer stop"); drainer.Stop(); done() }()
 
 	// ── Inbox retention ────────────────────────────────────────────────
 	// The outbox's purge rides its drainer (outbox.PurgeCycleInterval); the
@@ -740,5 +793,5 @@ func main() {
 	// ── Ready — wait for shutdown signal ────────────────────────────────
 	log.Printf("shingocore: ready")
 
-	awaitShutdown(srv, stopWeb)
+	signalledAt = awaitShutdown(srv, stopWeb)
 }

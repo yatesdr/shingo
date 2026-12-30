@@ -209,7 +209,6 @@ func ckHeldRetrieve(t *testing.T, d *Dispatcher, p ckPlant, uuid string) (*nodes
 	o := testdb.RequireOrder(t, p.db, uuid)
 	testutil.MustNoErr(t, d.binManifest.ClaimForDispatch(p.cart.ID, o.ID, o.RemainingUOP), "claim")
 	testdb.HoldCart(t, p.db, o.ID, p.cart.ID)
-	testutil.MustNoErr(t, p.db.UpdateOrderSourceNode(o.ID, p.storage.Name), "source")
 	o = testdb.RequireOrder(t, p.db, uuid)
 	if dest := d.ReserveStorageDropoff(o); dest.Refused() {
 		t.Fatalf("fixture: reserve the drop: %v", dest.Err)

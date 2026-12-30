@@ -911,7 +911,7 @@ zones:
       - {name: L2_Lane_X2, slots: [{name: SMN_L2_007, depth: 1}, {name: SMN_L2_008, depth: 2}]}
       # A THIRD X LANE, because L2-B claims PART-X at three cells. See the bins
       # block: two X carriers cannot cover a three-cell changeover, and the cell
-      # left out waits in awaiting_material forever.
+      # left out waits for material forever.
       - {name: L2_Lane_X3, slots: [{name: SMN_L2_016, depth: 1}, {name: SMN_L2_017, depth: 2}]}
       # A FOURTH X LANE, for the fourth PART-X carrier: one more than L2-B's three
       # cells, so a drained cell's swap has a full to fetch (the arithmetic above).
@@ -2891,18 +2891,16 @@ demands:
 
 # [demo] the note below is the demo loop's.
 #
-# Reporting points: one PLC counter per counting process (manual_swap excluded).
+# Reporting points: one production counter per counting process (manual_swap excluded),
+# a line_counters row with a point on the Edge.
 # plc_name/tag_name MUST match sim.processes in shingoedge.dev.yaml. The tick fans
 # to all nodes of the active (process, style); for A/B it follows active_pull.
 reporting_points:
 
   # ══ [demo] the demo loop ═════════════════════════════════════════════════════════════════════
   - {plc_name: PRESS-1, tag_name: PRESS-1_COUNTER, node: PLN_001, style: PRESS-1-RUN}
-  # THE ALTERNATE STYLES NEED THEIR OWN POINTS. The tick fans to the nodes of the
-  # ACTIVE (process, style) pair, so a reporting point pinned only to the -RUN
-  # style stops counting the instant a changeover makes -ALT active — and a press
-  # that produces without counting is a group that drains with nothing recording
-  # why. Same PLC, same tag: it is the same physical counter on the same machine.
+  # A counter is its process's and counts under whichever style runs, so a row for
+  # each style names the one counter again and seeds nothing more.
   - {plc_name: PRESS-1, tag_name: PRESS-1_COUNTER, node: PLN_001, style: PRESS-1-ALT}
   - {plc_name: PRESS-1, tag_name: PRESS-1_COUNTER, node: PLN_001, style: PRESS-1-R3}
   - {plc_name: PRESS-2, tag_name: PRESS-2_COUNTER, node: PLN_003, style: PRESS-2-RUN}
@@ -2916,8 +2914,7 @@ reporting_points:
   # ══ [4x2] WELD-6 ═════════════════════════════════════════════════════════════════════════════
   # The MES-style struct: the production counter is its Prod_Counter_01, and the part
   # identity is derived beside it (MES_WELD_6.CATID_01; engine deriveIdentityTag). One
-  # point on the seed's style: reporting_points is unique on (plc_name, tag_name), and the
-  # point moves with the style at cutover.
+  # row, on the seed's style: the counter is the process's and counts under every style.
   - {plc_name: WELD-6, tag_name: MES_WELD_6.Prod_Counter_01, node: ALN_061, style: WELD-6-RUN}
 
   # ══ [kanban] the kanban press and weld ═══════════════════════════════════════════════════════
@@ -2932,29 +2929,7 @@ reporting_points:
   - {plc_name: P5-PRESS-5, tag_name: P5-PRESS-5_COUNTER, node: PLN_551, style: P5-5-SMALL}
 
   # ══ [window] line 2, on EDGE 2: PRESS-10 ticks in shingoedge.edge2.yaml ══════════════════════
-  # ── THIS PLANT COUNTS ONLY UNDER L2-A, AND IT CANNOT BE FIXED HERE ────────
-  #
-  # The tick fans to the nodes of the ACTIVE (process, style) pair, so under
-  # L2-B this point fans to nothing: the presses run, consume nothing,
-  # drain nothing, ask for nothing, and the loop stands still with every cell
-  # holding a full carrier and last_poll_at frozen at the second before cutover.
-  # Measured on this stack 2026-09-06.
-  #
-  # THE OBVIOUS FIX DOES NOT WORK, AND [demo] ALREADY TRIED IT. Its points carry
-  # PRESS-1 and WELD-1 twice, once per style, with a comment saying exactly why
-  # ("a reporting point pinned only to the -RUN style stops counting the instant
-  # a changeover makes -ALT active"). Those two extra rows do not exist:
-  # reporting_points is UNIQUE(plc_name, tag_name), so a physical counter
-  # belongs to ONE style and `INSERT OR IGNORE` drops the second silently.
-  # Measured in EDGE 1's own database — the plant file lists nine points and the
-  # table holds seven, missing exactly the two -ALT rows.
-  #
-  # Widening the key to (style_id, plc_name, tag_name) is not a config change
-  # and is not obviously safe: each row carries its own last_count, so a style
-  # re-entered after a spell away would compute its first delta against a count
-  # from the last time it ran. That is the duplicate-fanout shape, and it is an
-  # owner decision rather than a fixture edit. Written up for the owner; until
-  # it is answered, a scenario that needs counting runs under L2-A.
+  # One row, on L2-A: LINE-2's counter counts under L2-B too.
   - {plc_name: PRESS-10, tag_name: PRESS-10_COUNTER, node: PRS_010, style: L2-A}
 
 station_counters:

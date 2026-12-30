@@ -11,6 +11,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	ordermgr "shingoedge/orders"
 )
 
 // writes_carry_assumptions_test.go — every Edge write says what it read
@@ -90,41 +91,62 @@ func binIDSent(body map[string]any) int64 {
 	return int64(v)
 }
 
-// TestWrites_CountAndClearNameTheBinOnTheTile: the count and the CLEAR name the
-// carrier the station's tile shows (the bins copy's row), so Core refuses them
-// when another stands there instead of writing that one.
-func TestWrites_CountAndClearNameTheBinOnTheTile(t *testing.T) {
+// TestWrites_CountAndClearNameTheBinTheTileDrew: the count and the CLEAR name
+// the carrier the station's tile drew, and its load, though another stands there
+// by the tap: Core refuses them instead of writing that one.
+func TestWrites_CountAndClearNameTheBinTheTileDrew(t *testing.T) {
 	t.Parallel()
 	eng, core, nodeID := assumeEngine(t)
 	holdBoard(t, eng, occupiedRow("ASM-MSWAP-NODE", 4242, 9))
+	saw := drawn(eng, nodeID)
+	holdBoard(t, eng, occupiedRow("ASM-MSWAP-NODE", 5151, 3))
 
-	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 20, "op"), "RecordBinCount")
-	_ = eng.ClearBin(nodeID, "", false, nil)
+	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, saw, 20, "op"), "RecordBinCount")
+	_ = eng.ClearBin(nodeID, saw, "", false, nil)
 
 	for _, path := range []string{"/api/telemetry/bin-count", "/api/telemetry/bin-clear"} {
 		got := core.sent(path)
-		if len(got) == 0 || binIDSent(got[0]) != 4242 {
-			t.Errorf("%s bodies = %v, want the first naming bin 4242, the tile's", path, got)
+		if len(got) == 0 || binIDSent(got[0]) != 4242 || epochSent(got[0]) != 9 {
+			t.Errorf("%s bodies = %v, want the first naming bin 4242 on load 9, the tile's", path, got)
 		}
 	}
 }
 
-// TestWrites_WithNoCopyHeldNameNoBin: with no bins copy held there is no tile
-// row to name, and the writes send no bin_id, as before.
-func TestWrites_WithNoCopyHeldNameNoBin(t *testing.T) {
+// TestBinPress_FromATileThatDrewNoBin: Core reads a press that names no bin as
+// one on whichever bin stands there, so one from a tile that drew none is
+// refused here and sends nothing, whether a bin has come since or the station
+// cannot say.
+func TestBinPress_FromATileThatDrewNoBin(t *testing.T) {
 	t.Parallel()
-	eng, core, nodeID := assumeEngine(t)
-
-	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 20, "op"), "RecordBinCount")
-	_ = eng.ClearBin(nodeID, "", false, nil)
-
-	for _, path := range []string{"/api/telemetry/bin-count", "/api/telemetry/bin-clear"} {
-		got := core.sent(path)
-		if len(got) == 0 {
-			t.Fatalf("%s: nothing sent", path)
-		}
-		if _, named := got[0]["bin_id"]; named {
-			t.Errorf("%s body = %v, want no bin_id with no copy held", path, got[0])
+	for name, tc := range map[string]struct {
+		held bool
+		want string
+	}{
+		"a bin came since": {true, "the screen showed no bin at ASM mswap: look again, then press"},
+		"could not look":   {false, "Core has not answered for ASM-MSWAP-NODE, nothing was done"},
+	} {
+		for door, press := range map[string]func(*Engine, int64) error{
+			"LOAD": func(e *Engine, id int64) error {
+				return e.LoadBin(id, ordermgr.SeenBin{}, "PART-AS", declaredUOP(5), scManifest)
+			},
+			"CLEAR":              func(e *Engine, id int64) error { return e.ClearBin(id, ordermgr.SeenBin{}, "", false, nil) },
+			"PUSH":               func(e *Engine, id int64) error { return e.PushBin(id, ordermgr.SeenBin{}) },
+			"COUNT":              func(e *Engine, id int64) error { return e.RecordBinCount(id, ordermgr.SeenBin{}, 20, "op") },
+			"BRING PARTIAL HOME": func(e *Engine, id int64) error { _, err := e.ClearLoaderHome(id, ordermgr.SeenBin{}); return err },
+		} {
+			t.Run(name+"/"+door, func(t *testing.T) {
+				t.Parallel()
+				eng, _, nodeID := assumeEngine(t)
+				if tc.held {
+					holdProcessNodes(t, eng, true, "")
+				}
+				if err := press(eng, nodeID); err == nil || err.Error() != tc.want {
+					t.Errorf("err = %v, want %q", err, tc.want)
+				}
+				if out := pressesOut(t, eng); len(out) != 0 {
+					t.Errorf("%d presses on the outbox, want none", len(out))
+				}
+			})
 		}
 	}
 }
@@ -143,62 +165,28 @@ func epochSent(body map[string]any) int64 {
 	return int64(v)
 }
 
-// TestWrites_CountSaysTheSeatsGeneration: a count of the carrier the seat
-// holds carries the seat's generation, the one its count was taken in.
-func TestWrites_CountSaysTheSeatsGeneration(t *testing.T) {
+// TestWrites_CountFromAnEndedGenerationIsRefusedAndTheSeatAdopts: Core refuses
+// the count with the carrier's current stamp. The seat adopts it, as a bin epoch
+// refresh is adopted, and the count goes to the screen as Core's sentence, not to
+// Core again: the number was read off the load that ended.
+func TestWrites_CountFromAnEndedGenerationIsRefusedAndTheSeatAdopts(t *testing.T) {
 	t.Parallel()
 	eng, core, nodeID := assumeEngine(t)
 	holdBoard(t, eng, occupiedRow("ASM-MSWAP-NODE", 4242, 9))
+	core.reply["/api/telemetry/bin-count"] = func(int, map[string]any) (int, any) { return epochRefused(12) }
 
-	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 20, "op"), "RecordBinCount")
+	err := eng.RecordBinCount(nodeID, drawn(eng, nodeID), 20, "op")
 
-	if got := core.sent("/api/telemetry/bin-count"); len(got) != 1 || epochSent(got[0]) != 9 {
-		t.Errorf("bin-count bodies = %v, want one at the seat's epoch 9", got)
-	}
-}
-
-// TestWrites_CountFromAnEndedGenerationAdoptsAndCountsAgain: Core refuses the
-// count with the carrier's current stamp; the Edge adopts it on the seat, as a
-// bin epoch refresh is adopted, and sends the count once more under it.
-func TestWrites_CountFromAnEndedGenerationAdoptsAndCountsAgain(t *testing.T) {
-	t.Parallel()
-	eng, core, nodeID := assumeEngine(t)
-	holdBoard(t, eng, occupiedRow("ASM-MSWAP-NODE", 4242, 9))
-	core.reply["/api/telemetry/bin-count"] = func(n int, body map[string]any) (int, any) {
-		if n == 1 {
-			return epochRefused(12)
-		}
-		return http.StatusOK, map[string]any{"status": "ok", "bin_id": 4242, "uop_remaining": 20, "delta_epoch": 12}
-	}
-
-	testutil.MustNoErr(t, eng.RecordBinCount(nodeID, 20, "op"), "RecordBinCount")
-
-	got := core.sent("/api/telemetry/bin-count")
-	if len(got) != 2 || epochSent(got[0]) != 9 || epochSent(got[1]) != 12 {
-		t.Fatalf("bin-count bodies = %v, want epoch 9 and then 12", got)
-	}
-	rt, err := eng.db.GetProcessNodeRuntime(nodeID)
-	testutil.MustNoErr(t, err, "runtime")
-	if rt.ActiveBinEpoch != 12 || rt.RemainingUOPCached != 20 {
-		t.Errorf("seat = epoch %d count %d, want 12 and 20", rt.ActiveBinEpoch, rt.RemainingUOPCached)
-	}
-}
-
-// TestWrites_ASecondEndedGenerationIsShownNotRetried: a count refused again
-// under the adopted stamp goes to the screen as Core's sentence; it is sent
-// twice and no more.
-func TestWrites_ASecondEndedGenerationIsShownNotRetried(t *testing.T) {
-	t.Parallel()
-	eng, core, nodeID := assumeEngine(t)
-	holdBoard(t, eng, occupiedRow("ASM-MSWAP-NODE", 4242, 9))
-	core.reply["/api/telemetry/bin-count"] = func(n int, _ map[string]any) (int, any) { return epochRefused(12 + int64(n)) }
-
-	err := eng.RecordBinCount(nodeID, 20, "op")
 	if err == nil || !strings.Contains(err.Error(), "changed since that count was taken") {
 		t.Errorf("err = %v, want Core's sentence", err)
 	}
-	if got := core.sent("/api/telemetry/bin-count"); len(got) != 2 {
-		t.Errorf("bin-count sent %d times, want 2", len(got))
+	if got := core.sent("/api/telemetry/bin-count"); len(got) != 1 || epochSent(got[0]) != 9 {
+		t.Errorf("bin-count bodies = %v, want one, on load 9", got)
+	}
+	rt, err := eng.db.GetProcessNodeRuntime(nodeID)
+	testutil.MustNoErr(t, err, "runtime")
+	if rt.ActiveBinEpoch != 12 || rt.RemainingUOPCached != 25 {
+		t.Errorf("seat = epoch %d count %d, want 12 and 25", rt.ActiveBinEpoch, rt.RemainingUOPCached)
 	}
 }
 
@@ -212,8 +200,8 @@ func TestWrites_ARefusedTapRedrawsCoresRow(t *testing.T) {
 		path string
 		tap  func(eng *Engine, nodeID int64) error
 	}{
-		{"/api/telemetry/bin-count", func(eng *Engine, nodeID int64) error { return eng.RecordBinCount(nodeID, 20, "op") }},
-		{"/api/telemetry/bin-clear", func(eng *Engine, nodeID int64) error { return eng.ClearBin(nodeID, "", false, nil) }},
+		{"/api/telemetry/bin-count", func(eng *Engine, nodeID int64) error { return eng.RecordBinCount(nodeID, drawn(eng, nodeID), 20, "op") }},
+		{"/api/telemetry/bin-clear", func(eng *Engine, nodeID int64) error { return eng.ClearBin(nodeID, drawn(eng, nodeID), "", false, nil) }},
 	} {
 		t.Run(door.path, func(t *testing.T) {
 			t.Parallel()

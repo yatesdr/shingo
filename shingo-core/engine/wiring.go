@@ -133,44 +133,39 @@ func (e *Engine) wireEventHandlers() {
 			}
 		}
 
-		if orderErr == nil {
-			// If child of a compound order, handle parent failure. Otherwise a
-			// top-level order failing may be a two-robot swap leg — unwind its
-			// sibling so a half-swap can't strand/collide the line (a line's
-			// post-dispatch window; HandleSwapPeerTerminal self-gates on the
-			// durable sibling link, so it is a no-op for non-swap orders).
-			if order.ParentOrderID != nil && e.dispatcher != nil {
-				// A leg that left nothing to cancel is re-driven here: a cancel's own
-				// event re-drives the parent when there is one, so none means nothing
-				// else will. On the engine's tracked group, off the emitter's
-				// goroutine, so Stop waits for it; a stopped engine starts none, and
-				// AdvanceStuckReshuffleParents (boot, reconciliation) makes up for it.
-				// PIN: TestEngineStop_WaitsForTheAdvanceAfterALastLegFails
-				parentID := *order.ParentOrderID
-				if e.dispatcher.HandleChildOrderFailure(parentID, ev.OrderID) {
-					e.loops.spawn(func() {
-						if err := e.dispatcher.AdvanceCompoundOrder(parentID); err != nil {
-							e.logFn("engine: advance compound %d after its last leg %d failed: %v",
-								parentID, ev.OrderID, err)
-						}
-					})
-				}
-			} else if e.dispatcher != nil {
-				e.dispatcher.HandleSwapPeerTerminal(ev.OrderID, dispatch.SwapTerminalFailed)
+		// A swap leg or a home clear's trade leg takes its partner with it, before
+		// the compound's own answer to the failure, which reads what is left.
+		e.unwindSwapPeer(ev.OrderID, dispatch.SwapTerminalFailed)
+		if orderErr == nil && order.ParentOrderID != nil && e.dispatcher != nil {
+			// A leg that left nothing to cancel is re-driven here: a cancel's own
+			// event re-drives the parent when there is one, so none means nothing
+			// else will. On the engine's tracked group, off the emitter's
+			// goroutine, so Stop waits for it; a stopped engine starts none, and
+			// AdvanceStuckReshuffleParents (boot, reconciliation) makes up for it.
+			// PIN: TestEngineStop_WaitsForTheAdvanceAfterALastLegFails
+			parentID := *order.ParentOrderID
+			if e.dispatcher.HandleChildOrderFailure(parentID, ev.OrderID) {
+				e.loops.spawn(func() {
+					if err := e.dispatcher.AdvanceCompoundOrder(parentID); err != nil {
+						e.logFn("engine: advance compound %d after its last leg %d failed: %v",
+							parentID, ev.OrderID, err)
+					}
+				})
 			}
 		}
 
 		// Where did the bin go. The claim was released without touching
 		// node_id, so a bin the robot had picked up is now at _TRANSIT with
-		// nobody holding it. See stranded_transit.go.
+		// nobody holding it. See stranded_transit.go. A bin it set down short
+		// of its last drop goes home (set_down_return.go).
 		e.inferStrandedTransitBin(ev.OrderID)
+		e.returnSetDownBins(ev.OrderID)
 	}, EventOrderFailed)
 
 	// ── Order skipped ────────────────────────────────────────────────────
 	// Mirrors the failure handler above but for the "work was never needed"
-	// terminal. No return order, no anomaly audit — the operator-facing
-	// surface treats this as a clean no-op. Edge advances the linked
-	// changeover node task via HandleOrderSkipped.
+	// terminal: a skipped order's bins get no return order (recoveryRefused).
+	// Edge advances the linked changeover node task via HandleOrderSkipped.
 	eventbus.SubscribeTyped(e.Events, func(evt eventbus.TypedEvent[EventType, OrderSkippedEvent]) {
 		ev := evt.Payload
 		e.logFn("engine: order %d skipped: %s - %s", ev.OrderID, ev.ErrorCode, ev.Detail)
@@ -192,9 +187,7 @@ func (e *Engine) wireEventHandlers() {
 		// A skipped two-robot swap SUPPLY is a lost replacement — unwind the evac
 		// so it cannot strand the line. A skipped EVAC is moot (the resident was
 		// already gone) and the handler treats it as a clean no-op.
-		if e.dispatcher != nil {
-			e.dispatcher.HandleSwapPeerTerminal(ev.OrderID, dispatch.SwapTerminalSkipped)
-		}
+		e.unwindSwapPeer(ev.OrderID, dispatch.SwapTerminalSkipped)
 
 		// A skipped order rarely has a bin on a deck, but the terminal
 		// chokepoint treats every terminal alike and so does this.
@@ -238,6 +231,8 @@ func (e *Engine) wireEventHandlers() {
 					OrderUUID:      ev.EdgeUUID,
 					Reason:         ev.Reason,
 					PreviousStatus: ev.PreviousStatus,
+					Code:           ev.Code,
+					ByPerson:       ev.ByPerson,
 				}); err != nil {
 				e.logFn("engine: cancel notification to edge: %v", err)
 			} else {
@@ -245,25 +240,24 @@ func (e *Engine) wireEventHandlers() {
 			}
 		}
 
-		// No return is attempted here: a bin still on the deck after a cancel
-		// goes back through the carried-bin watch (cancel_return.go), because a
-		// cancel can be emitted under the fulfillment scanner's lock and the
-		// return's door takes a lock that ranks outside it. A failed order's bin
-		// is not returned.
+		// No return is attempted here: a cancel can be emitted under the
+		// fulfillment scanner's lock and a return's door takes a lock that ranks
+		// outside it. A bin on the deck goes back through the carried-bin watch
+		// (cancel_return.go), one set down short from the after-queue
+		// (returnSetDownBins); the failure handler does both too.
 
 		// If a two-robot swap leg was cancelled (operator terminate, fleet fault,
 		// or this handler cancelling the sibling), unwind its peer so a half-swap
 		// can't strand/collide the line. Self-gates on the durable sibling link;
 		// the peer's own re-entrant call terminates on the IsTerminal guard.
-		if e.dispatcher != nil {
-			kind := dispatch.SwapTerminalCancelled
-			// An operator-accepted half-swap must NOT cancel the committed
-			// partner — the marker rides the cancel reason end to end.
-			if ev.Reason == protocol.CancelReasonAcceptHalfSwap {
-				kind = dispatch.SwapTerminalAbandoned
-			}
-			e.dispatcher.HandleSwapPeerTerminal(ev.OrderID, kind)
+		kind := dispatch.SwapTerminalCancelled
+		// An operator-accepted half-swap must NOT cancel the committed
+		// partner — the marker rides the cancel reason end to end. Only an
+		// Edge from before Accept Half-Swap was removed sends it.
+		if ev.Reason == protocol.CancelReasonAcceptHalfSwap {
+			kind = dispatch.SwapTerminalAbandoned
 		}
+		e.unwindSwapPeer(ev.OrderID, kind)
 
 		// A chapter-end cancel (dispatch.IsChapterEndCancel: a dissolved dig, a
 		// failed leg) re-drives its compound so the terminal arm can return the
@@ -284,6 +278,7 @@ func (e *Engine) wireEventHandlers() {
 		// The commonest way a bin is stranded: a robot is carrying it and the
 		// order is cancelled out from under it.
 		e.inferStrandedTransitBin(ev.OrderID)
+		e.returnSetDownBins(ev.OrderID)
 	}, EventOrderCancelled)
 
 	// ── Audit-only subscriptions ────────────────────────────────────
@@ -625,5 +620,5 @@ func (e *Engine) wireEventHandlers() {
 // where the acquire landed from the write that put it there: a coordinated
 // dispatch, a plain dispatch's ack and waybill, or the park's `queued`.
 func (e *Engine) resumeAcquire(ev OrderResumedEvent) {
-	e.fulfillment.AcquireOne(ev.OrderID)
+	e.dispatcher.AcquireStanding(ev.OrderID)
 }

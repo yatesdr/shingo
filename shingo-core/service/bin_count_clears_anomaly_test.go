@@ -24,7 +24,7 @@ func countableBin(t *testing.T, db *store.DB, sd *testdb.StandardData) *bins.Bin
 }
 
 // TestRecordCount_ClearsTheAnomalyFlag pins that a cycle count clears
-// anomaly_at, which means "this carrier has had counts refused; go count it".
+// anomaly_at, which on a bin that stands on a node means its count is in doubt.
 //
 // Scar: the count did not clear it, so the flag only accumulated: at
 // Hopkinsville every one of ten bins carried it, seven of them counted after

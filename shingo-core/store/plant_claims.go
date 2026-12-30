@@ -29,6 +29,12 @@ func (db *DB) ProcessStations() (map[string]string, error) {
 	return plantclaims.ProcessStations(db.DB)
 }
 
+// PairedPositions returns node and the positions its claims pair it with. See
+// plantclaims.PairedPositions.
+func (db *DB) PairedPositions(node string) ([]string, error) {
+	return plantclaims.PairedPositions(db.DB, node)
+}
+
 // StationsClaimingNode lists the stations whose processes claim a node. See
 // plantclaims.StationsClaimingNode.
 func (db *DB) StationsClaimingNode(nodeName string) ([]string, error) {

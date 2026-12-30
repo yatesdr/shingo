@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"shingoedge/orders"
 	"shingoedge/release"
 	storeorders "shingoedge/store/orders"
+	"shingoedge/store/processes"
 	"shingoedge/uop"
 )
 
@@ -37,6 +39,7 @@ func (h *relHarness) restart() {
 	eng := testEngine(h.t, h.db)
 	eng.orderMgr = orders.NewManager(h.db, &orderEmitter{bus: eng.Events}, "test.station")
 	eng.wireEventHandlers()
+	boardReads(eng)
 	mut := uop.New(h.db, "test.station", h.db, h.db)
 	eng.SetInventoryDeltaSink(mut)
 	bridgeCore(h.t, eng, h.core.srv.URL)
@@ -251,9 +254,56 @@ func TestReleaseOffers_TheViewOffersWhatTheDoorDecides(t *testing.T) {
 			switchedOff(consumeSwap)(h)
 			testutil.MustNoErr(h.t, h.db.SetProcessNodeRuntime(h.nodeID, nil, fxCount), "no pointer either")
 		}, legs: []string{"swap"}, door: func(o release.Offer) bool { return o.Count && len(o.Parts) == 0 }},
+		// PULL PARTS names the part on the cart: the seat's record, else the bins
+		// copy's row for that cart, else what the claim allows.
+		cell{name: "steady swap, the seat's cart is another part", build: func(h *relHarness) {
+			consumeSwap(h)
+			seatPart(h, fxPartNext, true)
+		}, legs: []string{"swap"}, door: pullsParts(fxPartNext)},
+		cell{name: "steady swap, only the bins copy knows the cart's part", build: func(h *relHarness) {
+			consumeSwap(h)
+			seatPart(h, "", false)
+			holdActableBins(h.t, h.eng, protocol.NodeBinsRow{Node: fxPress, BinID: fxBin, PayloadCode: fxPartNext, Occupied: true})
+		}, legs: []string{"swap"}, door: pullsParts(fxPartNext)},
+		cell{name: "steady swap, the bins copy shows another cart", build: func(h *relHarness) {
+			consumeSwap(h)
+			seatPart(h, "", false)
+			holdActableBins(h.t, h.eng, protocol.NodeBinsRow{Node: fxPress, BinID: fxBin + 1, PayloadCode: fxPartNext, Occupied: true})
+		}, legs: []string{"swap"}, door: pullsParts(fxPart)},
+		// It asks first over a tenth of a full cart of that part (the seat counts
+		// fxCount), and never where a full cart is not known.
+		cell{name: "steady swap, the count at a tenth of a full cart", build: func(h *relHarness) {
+			consumeSwap(h)
+			fullCart(h, fxPart, fxCount*10)
+		}, legs: []string{"swap"}, door: pullAsks(false)},
+		cell{name: "steady swap, the count over a tenth of a full cart", build: func(h *relHarness) {
+			consumeSwap(h)
+			fullCart(h, fxPart, fxCount*10-1)
+		}, legs: []string{"swap"}, door: pullAsks(true)},
+		cell{name: "steady swap, a full cart is the cart's part's, not the claim's", build: func(h *relHarness) {
+			consumeSwap(h)
+			fullCart(h, fxPart, fxCount*10)
+			fullCart(h, fxPartNext, fxCount)
+			seatPart(h, fxPartNext, true)
+		}, legs: []string{"swap"}, door: pullAsks(true)},
+		cell{name: "steady swap, the cart may hold one of several", build: func(h *relHarness) {
+			consumeSwap(h)
+			fullCart(h, fxPart, fxCount)
+			fullCart(h, fxPartNext, fxCount)
+			seatPart(h, "", false)
+			_, err := h.db.Exec(`UPDATE style_node_claims SET allowed_payload_codes = ? WHERE core_node_name = ? AND retired_at IS NULL`,
+				`["`+fxPart+`","`+fxPartNext+`"]`, fxPress)
+			testutil.MustNoErr(h.t, err, "the claim allows two parts")
+		}, legs: []string{"swap"}, door: func(o release.Offer) bool { return !o.PullAsks && pullsParts(fxPart, fxPartNext)(o) }},
 		cell{name: "steady swap, produce, count 20, RELEASE SHORT",
 			build: strictPackAt(100, true, atCount(20, func(h *relHarness) { h.singleRobot(protocol.ClaimRoleProduce); statuses(h, "swap", S) })),
 			legs:  []string{"swap"}, door: func(o release.Offer) bool { return o.Asks && !o.Count }},
+		cell{name: "steady swap, produce, count 20, counted full since and Core has not heard",
+			build: func(h *relHarness) {
+				strictPackAt(100, true, atCount(20, func(h *relHarness) { h.singleRobot(protocol.ClaimRoleProduce); statuses(h, "swap", S) }))(h)
+				takesPresses(h)
+				testutil.MustNoErr(h.t, presses(100)(h), "COUNT")
+			}, legs: []string{"swap"}, door: func(o release.Offer) bool { return !o.Asks }},
 		cell{name: storedBefore, build: func(h *relHarness) {
 			heldAtToolingDone(coSpec{mode: protocol.SwapModeSingleRobot, role: consume, heldPart: true}, "evac")(h)
 			factsStoredBeforeReleases(h, "evac")
@@ -286,21 +336,20 @@ func TestReleaseOffers_TheViewOffersWhatTheDoorDecides(t *testing.T) {
 			for _, leg := range c.legs {
 				rows = append(rows, *h.order(leg))
 			}
-			page := h.eng.stationService.OrderReleaseOffers(rows)
+			page, _ := h.eng.stationService.OrderReleaseOffers(rows)
 			onPage := ordersPageRelease(t, rows, page)
 			for _, leg := range c.legs {
 				ll := doorLoad(t, h, h.leg(leg))
 				door := release.OfferFor(ll.snap.Offer)
 				var role protocol.ClaimRole
-				var payloads []string
 				if ll.toClaim != nil {
-					role, payloads = ll.toClaim.Role, ll.toClaim.AllowedPayloads()
+					role = ll.toClaim.Role
 				}
 				// A drop resets against no claim (release.ArmDrop), so only its offer
 				// is compared.
-				if !ll.snap.Drop && (role != ll.snap.Offer.Role || !slices.Equal(payloads, ll.snap.Offer.Payloads)) {
-					t.Errorf("%s: the release resets against a %q claim of %v, its offer is decided against a %q claim of %v",
-						leg, role, payloads, ll.snap.Offer.Role, ll.snap.Offer.Payloads)
+				if !ll.snap.Drop && role != ll.snap.Offer.Role {
+					t.Errorf("%s: the release resets against a %q claim, its offer is decided against a %q claim",
+						leg, role, ll.snap.Offer.Role)
 				}
 				if c.door != nil && !c.door(door) {
 					t.Errorf("%s: the door decides %+v, not the offer this cell builds", leg, door)
@@ -320,6 +369,99 @@ func TestReleaseOffers_TheViewOffersWhatTheDoorDecides(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestReleaseFull_TheButtonAndTheCountReadOneClaim: at a position the
+// changeover leaves alone, whose two styles pack by different rules, the tile's
+// word, what its RELEASE offers and the count each answer books are all the
+// rule the bin there is counted under: the leaving style's until the cutover,
+// the entering style's after it. The styles differ in strict_pack, then in
+// pack_tolerance_pct at a count inside one tolerance and outside the other, each
+// both ways round, so neither style's rule can stand for the other's.
+func TestReleaseFull_TheButtonAndTheCountReadOneClaim(t *testing.T) {
+	t.Parallel()
+	type rule struct {
+		strict bool
+		pct    int
+	}
+	// books is what each answer the tile offers books: RELEASE (RELEASE
+	// PARTIAL on RELEASE SHORT's screen) and, where it is offered, RELEASE FULL.
+	type books struct{ release, full string }
+	declared := func(n int) string { return fmt.Sprintf("stamp:q=%d declared=100 by=operator order=nevac", n) }
+	alone := func(n int) string { return fmt.Sprintf("stamp:q=%d", n) }
+	short := func(n int) books { return books{alone(n), declared(n)} }
+	for _, c := range []struct {
+		name              string
+		leaving, entering rule
+		count             int
+		before, after     books
+	}{
+		{"only the leaving style is strict", rule{true, 0}, rule{false, 0}, 42, short(42), books{release: alone(42)}},
+		{"only the entering style is strict", rule{false, 0}, rule{true, 0}, 42, books{release: alone(42)}, short(42)},
+		{"92 of 100, 5% leaving and 10% entering", rule{true, 5}, rule{true, 10}, 92, short(92), books{release: declared(92)}},
+		{"92 of 100, 10% leaving and 5% entering", rule{true, 10}, rule{true, 5}, 92, books{release: declared(92)}, short(92)},
+	} {
+		build := func(t *testing.T, cut bool) *relHarness {
+			h := newRelHarness(t)
+			strictPackAt(100, true, atCount(c.count, atTheUnchanged))(h)
+			_, err := h.db.Exec(`UPDATE process_nodes SET operator_station_id = ? WHERE id = ?`, h.stationID, h.nodeID)
+			testutil.MustNoErr(t, err, "the position is on the station's board")
+			co, err := h.db.GetActiveProcessChangeover(h.processID)
+			testutil.MustNoErr(t, err, "the changeover")
+			for style, r := range map[int64]rule{*co.FromStyleID: c.leaving, co.ToStyleID: c.entering} {
+				_, err := h.db.Exec(`UPDATE style_node_claims SET strict_pack = ?, pack_tolerance_pct = ?
+					WHERE style_id = ? AND core_node_name = 'SYN-NEIGHBOUR' AND retired_at IS NULL`, r.strict, r.pct, style)
+				testutil.MustNoErr(t, err, "the style's pack rule")
+			}
+			if cut {
+				front := *h.order("evac").ProcessNodeID
+				driveTo(t, h.eng, h.leg("evac"), front, protocol.StatusConfirmed)
+				h.binComes(co, front)
+				testutil.MustNoErr(t, h.eng.CompleteProcessProductionCutover(h.processID), "CUTOVER")
+			}
+			return h
+		}
+		for when, want := range map[string]books{"before the cutover": c.before, "after it": c.after} {
+			t.Run(c.name+", "+when, func(t *testing.T) {
+				t.Parallel()
+				cut := when == "after it"
+				h := build(t, cut)
+				view, err := h.eng.stationService.BuildView(context.Background(), h.stationID)
+				testutil.MustNoErr(t, err, "BuildView")
+				at := slices.IndexFunc(view.Nodes, func(n domain.StationNodeView) bool { return n.Node.ID == h.nodeID })
+				if at < 0 {
+					t.Fatal("fixture: the position has no tile")
+				}
+				if word, isShort := view.Nodes[at].ReleaseShort, want.full != ""; word != isShort {
+					t.Errorf("the tile reads RELEASE SHORT: %v, want %v", word, isShort)
+				}
+				buttons := release.OfferFor(doorLoad(t, h, h.leg("nevac")).snap.Offer).Buttons
+				_, node, err := h.eng.stationService.NodeReleaseOffers(h.nodeID)
+				testutil.MustNoErr(t, err, "NodeReleaseOffers")
+				leg := fmt.Sprint(h.leg("nevac"))
+				for _, tile := range [][]release.Button{view.Nodes[at].ReleaseOffers[leg].Buttons, node[leg].Buttons} {
+					if !slices.Equal(tile, buttons) {
+						t.Errorf("the tile offers %v, the door %v", tile, buttons)
+					}
+				}
+				if offersFull := slices.Contains(buttons, release.ButtonReleaseFull); offersFull != (want.full != "") {
+					t.Errorf("RELEASE offers %v; want RELEASE FULL among them: %v", buttons, want.full != "")
+				}
+				press := func(name string, d ReleaseDisposition, want string) {
+					h := build(t, cut)
+					h.mark()
+					testutil.MustNoErr(t, h.eng.ReleaseStagedOrders(h.nodeID, d), name)
+					if got := strings.Join(pStamp(h), "; "); got != want {
+						t.Errorf("%s books %s, want %s", name, got, want)
+					}
+				}
+				press("RELEASE", dispNone, want.release)
+				if slices.Contains(buttons, release.ButtonReleaseFull) {
+					press("RELEASE FULL", dispFull, want.full)
+				}
+			})
+		}
 	}
 }
 
@@ -344,6 +486,8 @@ func TestNodeSwapReady_AnswersAsTheTile(t *testing.T) {
 		{"steady press-index, only the supply parked", pairAt(index, "evac", T, "supply", S), true},
 		{"steady swap, one robot", consumeSwap, false},
 		{"part change two_robot, both legs parked", coAt(coSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S), true},
+		{"part change two_robot, both legs parked, being cancelled",
+			cancelledCoreAway(coAt(coSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S)), false},
 		{"a Core loader's window", atLoaderWindow, false},
 		// The loader's claim wins over the stored two_robot one (tileClaim).
 		{"a parked two_robot pair at a node a Core loader names", func(h *relHarness) {
@@ -482,6 +626,29 @@ func doorLoad(t *testing.T, h *relHarness, orderID int64) *legLoad {
 	return ll
 }
 
+// seatPart records what the front node's bound cart holds, or that it is not
+// known.
+func seatPart(h *relHarness, part string, known bool) {
+	h.t.Helper()
+	testutil.MustNoErr(h.t, h.db.SetProcessNodeRuntimeLinesidePayload(h.nodeID, part, known, "test"), "the seat's part")
+}
+
+// pullsParts is an offer whose PULL PARTS chips are exactly parts.
+func pullsParts(parts ...string) func(o release.Offer) bool {
+	return func(o release.Offer) bool { return o.Pull && slices.Equal(o.Parts, parts) }
+}
+
+// fullCart is a full cart's count of part in this Edge's catalog.
+func fullCart(h *relHarness, part string, count int) {
+	h.t.Helper()
+	testutil.MustNoErr(h.t, seedClaimCapacity(h.db, processes.NodeClaimInput{PayloadCode: part, UOPCapacity: count}), "a full cart")
+}
+
+// pullAsks is an offer whose PULL PARTS asks first, or does not.
+func pullAsks(want bool) func(o release.Offer) bool {
+	return func(o release.Offer) bool { return o.Pull && o.PullAsks == want }
+}
+
 func releasePinCells() []relCell {
 	twoRobot := pairSpec{mode: protocol.SwapModeTwoRobot}
 	twoRobotConsume := pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume}
@@ -548,6 +715,10 @@ func releasePinCells() []relCell {
 			act: seq(pairClick(dispEmpty), func(h *relHarness) error { h.wl.set(curtainLive); return nil },
 				stages("supply")),
 			probe: probes(pDeferred, pChip("supply"))},
+		{name: "G11/a second press on a held release declares nothing", gate: release.G11,
+			want:  "hold:pressed | evac=staged supply=staged | rel=- | ingest=0 capred=0 | click=held:G3",
+			build: pairAt(twoRobot, "evac", S, "supply", S),
+			act:   seq(coreDown, held(pairClick(dispEmpty)), remarks, pairClick(dispEmpty))},
 		{name: "L2/P-E1 refused, clicked again with the same qty",
 			want:  "ok | evac=in_transit supply=in_transit | rel=evac,supply,evac | ingest=0 capred=-5 | pile=5 | chip:evac=-",
 			build: withBinAt(pairAt(twoRobotConsume, "evac", S, "supply", S)),
@@ -596,10 +767,10 @@ func releasePinCells() []relCell {
 
 		// ── N3 (Edge half): what the Edge does with each release-path code ──
 		{name: "N3/invalid_state",
-			want: "ok | evac=staged supply=dispatched | rel=evac | ingest=1 capred=0 | chip:evac=Core rejected the release", build: pairAt(twoRobot, "evac", S, "supply", D),
+			want: "ok | evac=staged supply=dispatched | rel=evac | ingest=1 capred=0 | chip:evac=RELEASE refused", build: pairAt(twoRobot, "evac", S, "supply", D),
 			act: seq(orderClick("evac", dispEmpty), refuse("evac", "invalid_state")), probe: probes(pChip("evac"))},
 		{name: "N3/manifest_sync_failed",
-			want: "ok | evac=staged supply=dispatched | rel=evac | ingest=1 capred=0 | chip:evac=Manifest sync failed at Core", build: pairAt(twoRobot, "evac", S, "supply", D),
+			want: "ok | evac=staged supply=dispatched | rel=evac | ingest=1 capred=0 | chip:evac=RELEASE refused", build: pairAt(twoRobot, "evac", S, "supply", D),
 			act: seq(orderClick("evac", dispEmpty), refuse("evac", "manifest_sync_failed")), probe: probes(pChip("evac"))},
 		{name: "N3/fleet_failed",
 			want: "ok | evac=failed supply=dispatched | rel=evac | ingest=1 capred=0 | chip:evac=-", build: pairAt(twoRobot, "evac", S, "supply", D),
@@ -626,6 +797,42 @@ func releasePinCells() []relCell {
 				statuses(h, "nevac", S, "nsupply", S)
 			},
 			act: func(h *relHarness) error { return h.eng.ReleaseStagedOrders(h.partnerID, dispEmpty) }},
+
+		// ── G10: a changeover being cancelled ────────────────────────────────
+		// Core never answering CANCEL's act, no act is out: every door refuses
+		// at a position the changeover changes, and the neighbour it leaves
+		// unchanged releases.
+		{name: "G10/the pair's door at a changing position, Core away",
+			want:  "refuse:cancelling | evac=staged supply=staged | rel=- | ingest=0 capred=0",
+			build: cancelledCoreAway(coAt(coTwoRobot, "evac", S, "supply", S)),
+			act:   pairClick(dispEmpty)},
+		{name: "G10/the order's door at a changing position, Core away",
+			want:  "refuse:cancelling | evac=staged supply=staged | rel=- | ingest=0 capred=0",
+			build: cancelledCoreAway(coAt(coTwoRobot, "evac", S, "supply", S)),
+			act:   orderClick("evac", dispEmpty)},
+		{name: "G10/the node's changeover door, Core away",
+			want:  "refuse:cancelling | evac=staged supply=staged | rel=- | ingest=0 capred=0 | node released=0 pending=0 deferred=0 flip=[]",
+			build: cancelledCoreAway(coAt(coTwoRobot, "evac", S, "supply", S)),
+			act:   nodeCOClick(dispNone)},
+		{name: "G10/a pair held under the curtain, re-planned once it clears, Core away",
+			want: "ok | evac=staged supply=staged | rel=- | ingest=0 capred=0 | intent:evac=held@0 | intent:supply=held@0 | chip:supply=waiting for the changeover's cancel to end",
+			build: cancelledCoreAway(func(h *relHarness) {
+				withCurtain(curtainLive, coAt(coTwoRobot, "evac", S, "supply", S))(h)
+				var held *release.HeldError
+				if err := pairClick(dispEmpty)(h); !errors.As(err, &held) {
+					h.t.Fatalf("fixture: the pair's RELEASE under a live curtain = %v, want held", err)
+				}
+			}),
+			act: func(h *relHarness) error {
+				h.wl.set(curtainSafe)
+				h.eng.fireIntents(h.nodeID, "floor")
+				return nil
+			},
+			probe: probes(pIntents, pChip("supply"))},
+		{name: "G10/the unchanged neighbour's pair, Core away",
+			want:  "ok | nevac=in_transit nsupply=in_transit evac=staged supply=staged | rel=nevac,nsupply | ingest=1 capred=0",
+			build: cancelledCoreAway(coAt(coSpec{mode: protocol.SwapModeTwoRobot, neighbour: true}, "nevac", S, "nsupply", S, "evac", S, "supply", S)),
+			act:   func(h *relHarness) error { return h.eng.ReleaseStagedOrders(h.partnerID, dispEmpty) }},
 		{name: "L4/per-order release of a departing produce leg",
 			want:  "ok | evac=in_transit supply=dispatched | rel=evac | ingest=1 capred=0 | uop=0 | bin=nil",
 			build: pairAt(twoRobot, "evac", S, "supply", D),

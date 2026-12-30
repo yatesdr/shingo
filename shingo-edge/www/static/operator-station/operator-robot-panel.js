@@ -99,7 +99,7 @@ function cellScreen(view) {
 // coreStale says the view's copies of Core's feeds are old: the board's own
 // "Bins as of" / "Catalog as of" (view.bins.as_of, view.catalog.as_of), which
 // the Edge's stampStationBins and stampStationCatalog set only when the copy
-// is older than engine.FeedAsOfAfter by engine.CurrentAt, the rule the panel's
+// is older than corecopy.FeedAsOfAfter by corecopy.CurrentAt, the rule the panel's
 // {available} reads for Core's link. Every board is nudged when a copy
 // crosses it either way, so the first view after Core answers again is
 // current. A view holding neither copy says nothing either way (false).

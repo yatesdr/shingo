@@ -294,8 +294,6 @@ ok   the save's No staging warning is said once on First style, under the picks,
   then STG_3 picked as Inbound staging: Inbound staging="STG_3" · Outbound staging="pick one" · under the picks ["1‑Robot Swap requires outbound staging, or neither staging (No staging)"] · bar "11 to fix · showing the first 1‑Robot Swap requires outbound staging, or neither staging (No staging) · note: STG_3 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11)" · Done off
 ok   a staging picked beside a blank is the save's refusal: on the bar, under the blank pick, and Done is off
 ok   No staging picked again blanks both
-  no Inbound box, No staging: Inbound staging="No staging" · Outbound staging="No staging" · under the picks ["1‑Robot Swap requires an inbound source with No staging: one robot takes the old bin out, then fetches the new one from it"] · bar "11 to fix · showing the first 1‑Robot Swap requires an inbound source with No staging: one robot takes the old bin out, then fetches the new one from it" · Done off
-ok   No staging with no inbound source is the save's refusal by name, on the bar and under the picks, Done off
 
 ## Setup › First style on Press A: a ready flow's warnings on its bar
   as it opens: "Ready: 11 positions." · the Styles bar's note: "· note: STG_1 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11); STG_2 is staged at by 11 positions (POS_A1, POS_A2, POS_A3, POS_A4, POS_A5, POS_A6, POS_A7, POS_A8, POS_A9, POS_A10, POS_A11)"

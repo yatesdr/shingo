@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"shingocore/store/bins"
@@ -24,6 +25,9 @@ type PreflightResult struct {
 	Absent  []string `json:"absent"`
 }
 
+// ErrPreflightEmptyCode refuses a preflight that names a blank part.
+var ErrPreflightEmptyCode = errors.New("preflight: empty payload code in request")
+
 // PreflightAvailability reads, plant-wide, which payloads dispatch could source
 // a bin of right now. It composes bins.BinSourceableSQL — the one sourcing
 // predicate — so what this promises an operator at changeover is what
@@ -40,7 +44,7 @@ func (s *InventoryService) PreflightAvailability(ctx context.Context, payloads [
 
 	for _, p := range payloads {
 		if p == "" {
-			return result, fmt.Errorf("preflight: empty payload code in request")
+			return result, ErrPreflightEmptyCode
 		}
 	}
 

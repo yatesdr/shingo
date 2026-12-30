@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"shingo/protocol"
@@ -23,7 +24,9 @@ import (
 // with none anywhere there is no statement; a failed read is an error and no
 // line. Three statements per call, however many groups and levels: the open
 // kanban episodes with their asks, the types in play (ListTypesInPlay), and
-// the loops (store.DB.ReadKanbanCounts); the sources ride the same reads.
+// the loops (store.DB.ReadKanbanCounts); the sources ride the same reads. The
+// loops are read under context.Background(): the bins feed's builds that ask
+// (messaging.CoreDataService) carry no context to pass.
 // PIN: TestKanbanCost_SnapshotBuild
 func (e *Engine) UnloaderGroupLines(asks []store.GroupLineAsk) ([]protocol.NodeBinsGroup, error) {
 	ids, codes := groupLineScope(asks)
@@ -50,7 +53,7 @@ func (e *Engine) UnloaderGroupLines(asks []store.GroupLineAsk) ([]protocol.NodeB
 		}
 		families[t.Type.Code] = t.Type.FamilyID
 	}
-	counts, err := e.db.ReadKanbanCounts(ids)
+	counts, err := e.db.ReadKanbanCounts(context.Background(), ids)
 	if err != nil {
 		return nil, fmt.Errorf("group lines: %w", err)
 	}

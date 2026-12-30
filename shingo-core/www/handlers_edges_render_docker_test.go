@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"html"
 	"html/template"
 	"io/fs"
 	"net/http"
@@ -411,6 +412,42 @@ func TestEdgesPage_TheStatusSaysAStationNotHearingCore(t *testing.T) {
 	}
 }
 
+// TestEdgesPage_TheStatusSaysWhichPressesHoldNoRobot: a station Core has not
+// heard for four minutes left a CLEAR, a PUSH and a LOAD: its status says that
+// two presses hold their bins' robots no more, for a LOAD does. A station heard
+// a minute ago says nothing of its presses; nor does the page of a Core that
+// started a minute ago of any. A read that fails is said above the table.
+// serial: it sets when this Core started, which every page reads.
+func TestEdgesPage_TheStatusSaysWhichPressesHoldNoRobot(t *testing.T) {
+	version, commit, was := runningBuild()
+	t.Cleanup(func() { SetBuildInfo(version, commit, was) })
+	h, db := testHandlersForRendering(t)
+	for uid, heard := range map[string]string{"stn-quiet": "4 minutes", "stn-heard": "1 minute"} {
+		testutil.MustNoErr(t, enrollAndRegister(db, uid, "host-"+uid, sql.NullInt64{}), "seed "+uid)
+		_, err := db.DB.Exec(`UPDATE edge_registry SET last_heartbeat = now() - $2::interval WHERE station_uid = $1`, uid, heard)
+		testutil.MustNoErr(t, err, "its last heartbeat")
+		_, err = db.DB.Exec(`INSERT INTO station_acts (station_uid, act, kind, era, row_id, bin_id, stored_at) VALUES
+			($1, 'a-1', 'bin.clear', 1, 1, 7, now()), ($1, 'a-2', 'bin.push', 1, 2, 8, now()), ($1, 'a-3', 'bin.load', 1, 3, 9, now())`, uid)
+		testutil.MustNoErr(t, err, "its presses")
+	}
+	const says = "2 waiting presses no longer hold their bins' robots"
+	for up, want := range map[time.Duration]int{time.Hour: 1, time.Minute: 0} {
+		SetBuildInfo(version, commit, time.Now().Add(-up))
+		body := html.UnescapeString(renderEdgesPage(t, h))
+		quiet := regexp.MustCompile(`(?s)<tr data-uid="stn-quiet".*?</tr>`).FindString(body)
+		if strings.Count(body, "edge-silent-presses") != want || strings.Contains(quiet, says) != (want == 1) {
+			t.Errorf("Core up for %s: the page says it of %d stations, want %d, and stn-quiet's row is\n%s",
+				up, strings.Count(body, "edge-silent-presses"), want, quiet)
+		}
+	}
+	_, err := db.DB.Exec(`ALTER TABLE station_acts RENAME TO station_acts_gone`)
+	testutil.MustNoErr(t, err, "the read of the presses fails")
+	SetBuildInfo(version, commit, time.Now().Add(-time.Hour))
+	if body := renderEdgesPage(t, h); !strings.Contains(body, `<div class="alert alert-error mb-2">Could not read the presses that silent stations left: `) {
+		t.Errorf("with the read failing the page does not say so:\n%s", body)
+	}
+}
+
 // TestEdgesPage_AFailedReadOfWhoHearsCoreIsSaid: with Core's read of which
 // stations hear Core failing (station_log gone from this test's database), the
 // page says so above the table, never a table of stations that all seem to.
@@ -509,7 +546,7 @@ func TestEdgesPage_MarksAReleaseBelowTheFloor(t *testing.T) {
 		"station stn-main runs v0.23.1, older than " + protocol.FloorEdge + ", the oldest Edge this Core supports",
 		"station stn-old runs v0.16.0, older than " + protocol.FloorEdge + ", the oldest Edge this Core supports",
 	}
-	if got := h.edgesBelowFloor(); strings.Join(got, "|") != strings.Join(want, "|") {
+	if got := h.coreHealth(true, nil).EdgesBelowFloor; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("health's below-floor sentences = %q, want %q", got, want)
 	}
 }
@@ -657,14 +694,15 @@ func TestEdgesPage_TheLogLineNamesEachEraClose(t *testing.T) {
 // row, the rows of its log Core set aside (station_log_exceptions) in every
 // live era Core holds, its own and one Core closed, said only when there is
 // one, linking to them in the Rows set aside list below the table (station,
-// era, row, kind, reason), the station's rows in log order. A history era's
+// era, row, kind, reason), the station's rows in log order. A run of rows that
+// never came is one line of the list, and each of its rows is counted. A history era's
 // row is not counted: it recorded a count that reached Core before the log.
 // Past stationlog.SetAsideListed the line says "more than" and the list holds
 // the newest. With no row set aside anywhere, no line and no list.
 func TestEdgesPage_TheLogLineCountsTheRowsSetAside(t *testing.T) {
 	t.Parallel()
 	h, db := testHandlersForRendering(t)
-	stations := []string{"stn-aside-some", "stn-aside-one", "stn-aside-history", "stn-aside-many"}
+	stations := []string{"stn-aside-some", "stn-aside-one", "stn-aside-history", "stn-aside-many", "stn-aside-lost"}
 	for _, uid := range stations {
 		testutil.MustNoErr(t, enrollAndRegister(db, uid, "host-"+uid, sql.NullInt64{}), "seed "+uid)
 		_, err := db.DB.Exec(`UPDATE edge_registry SET log_era = 2, log_head = 9, log_core_era = 2, log_applied = 9
@@ -680,7 +718,7 @@ func TestEdgesPage_TheLogLineCountsTheRowsSetAside(t *testing.T) {
 	}
 	before := renderEdgesPage(t, h)
 	if got := applied(before); !reflect.DeepEqual(got, map[string]string{"stn-aside-some": "9", "stn-aside-one": "9",
-		"stn-aside-history": "9", "stn-aside-many": "9"}) || strings.Contains(before, "edges-set-aside") {
+		"stn-aside-history": "9", "stn-aside-many": "9", "stn-aside-lost": "9"}) || strings.Contains(before, "edges-set-aside") {
 		t.Errorf("with no row set aside, the Applied cells = %q and the list drawn = %v, want each its row alone and none",
 			got, strings.Contains(before, "edges-set-aside"))
 	}
@@ -695,6 +733,8 @@ func TestEdgesPage_TheLogLineCountsTheRowsSetAside(t *testing.T) {
 			('stn-aside-history', -2, 8, 'draw', '\x00', 'the body is not a JSON object')`,
 		`INSERT INTO station_log_exceptions (station_uid, era, id, kind, raw, reason)
 			SELECT 'stn-aside-many', 2, g, 'draw', '\x00', 'the body is not a JSON object' FROM generate_series(1, 51) g`,
+		`INSERT INTO station_log_exceptions (station_uid, era, id, kind, raw, reason, rows)
+			VALUES ('stn-aside-lost', 2, 3, 'never_came', '', 'never came: gone', 5)`,
 	} {
 		_, err := db.DB.Exec(q)
 		testutil.MustNoErr(t, err, "set rows aside")
@@ -705,6 +745,7 @@ func TestEdgesPage_TheLogLineCountsTheRowsSetAside(t *testing.T) {
 		"stn-aside-one":     "9 1 row set aside",
 		"stn-aside-history": "9",
 		"stn-aside-many":    fmt.Sprintf("9 more than %d rows set aside", stationlog.SetAsideListed),
+		"stn-aside-lost":    "9 5 rows set aside",
 	}
 	if got := applied(body); !reflect.DeepEqual(got, want) {
 		t.Errorf("the Applied cells = %q, want %q", got, want)
@@ -752,6 +793,9 @@ func TestEdgesPage_TheLogLineCountsTheRowsSetAside(t *testing.T) {
 		{"stn-aside-some", "2", "7", "draw", "Postgres refused the body: unsupported Unicode escape sequence"},
 	}; !reflect.DeepEqual(got, w) {
 		t.Errorf("stn-aside-some's rows set aside =\n%q\nwant\n%q", got, w)
+	}
+	if got, w := rows("stn-aside-lost"), [][]string{{"stn-aside-lost", "2", "3 to 7", "—", "never came: gone"}}; !reflect.DeepEqual(got, w) {
+		t.Errorf("stn-aside-lost's rows =\n%q\nwant\n%q", got, w)
 	}
 	if got := rows("stn-aside-history"); got != nil {
 		t.Errorf("stn-aside-history lists %q, want no rows: a history era's row is not counted", got)

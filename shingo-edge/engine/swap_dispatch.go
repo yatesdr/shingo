@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 
 	"shingo/protocol"
@@ -27,9 +28,17 @@ type SwapDispatch struct {
 
 	// FollowOns is how many orders the pair leaves to be made after a lift:
 	// one per position its legs lift from and set nothing down on
-	// (followOnPositions), a sequential line's backfill. The plans count them
-	// (OrderCount), so the episode expects them.
+	// (followOnPositions), a sequential line's backfill. sendSwap counts
+	// them (orderCount), so the episode expects them.
 	FollowOns int `json:",omitempty"`
+}
+
+// orderCount is how many orders the swap makes in the end, 0 for none.
+func (d *SwapDispatch) orderCount() int {
+	if d == nil {
+		return 0
+	}
+	return len(d.Orders) + d.FollowOns
 }
 
 // SwapOrder is one order of a normal swap.
@@ -65,16 +74,16 @@ func (d *SwapDispatch) steps(i int) []protocol.ComplexOrderStep {
 // with no swap of its own ("simple", a loader's manual_swap, blank, an unknown
 // name) is refused by name (noSwapOfItsOwn); there is no bare-move fallback.
 // Its refusals are the normal swap's own (requireOutboundDestination,
-// normalSwapNeeds), asked before the door, in the words REQUEST and the save
-// preview show. A produce fetch is an Empty pickup, set by refillPickup. Pure:
-// no DB or fleet calls.
+// requireInboundSource, normalSwapNeeds), asked before the door, in the words
+// REQUEST and the save preview show. A produce fetch is an Empty pickup, set by
+// refillPickup. Pure: no DB or fleet calls.
 func BuildSwapDispatch(node *processes.Node, claim *processes.NodeClaim) (*SwapDispatch, error) {
 	return buildSwapDispatchWith(node, claim, domain.CoreNodeKinds{})
 }
 
 // buildSwapDispatchWith is BuildSwapDispatch with Core's node kinds as the
-// request holds them (Deck.Kinds, Engine.CoreNodeKinds: derived once per node
-// list, read from memory), which rule 6 reads; BuildSwapDispatch passes none,
+// request holds them (Engine.CoreNodeKinds: derived once per node list, read from
+// memory), which rule 6 reads; BuildSwapDispatch passes none,
 // and an empty list reads every named source as one spot.
 func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kinds domain.CoreNodeKinds) (*SwapDispatch, error) {
 	if err := noSwapOfItsOwn(node, claim); err != nil {
@@ -83,8 +92,11 @@ func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kin
 	if err := requireOutboundDestination(node, claim); err != nil {
 		return nil, err
 	}
+	if err := requireInboundSource(node, claim); err != nil {
+		return nil, err
+	}
 	waitsAt, waitErr := normalWaitsAt(claim, kinds)
-	if err := normalSwapNeeds(node, claim, waitsAt, waitErr); err != nil {
+	if err := normalSwapNeeds(node, claim, waitErr); err != nil {
 		return nil, err
 	}
 	sw, err := swapAt(claim, claim, swapAsk{wait: swapWait,
@@ -119,10 +131,8 @@ func buildSwapDispatchWith(node *processes.Node, claim *processes.NodeClaim, kin
 // noSwapOfItsOwn refuses, by name, a claim whose swap type has no swap of its
 // own: flowspec's facts table has a row for every type the door has an arm for
 // (TestFacts_AgreeWithTheDoor), and none for "simple", a loader's manual_swap,
-// a blank or an unknown name. REQUEST asks it first, before a vacant line's
-// delivery too (BuildConsumePlan, BuildProducePlan), so such a row is refused
-// in one sentence whatever stands on the line (the bare-move fallback and its
-// type list do not exist).
+// a blank or an unknown name. REQUEST asks it first (planSwap), so such a
+// row is refused in one sentence.
 func noSwapOfItsOwn(node *processes.Node, claim *processes.NodeClaim) error {
 	if _, ok := flowspec.FactsOf(claim.SwapMode); ok {
 		return nil
@@ -140,18 +150,6 @@ func noSwapOfItsOwn(node *processes.Node, claim *processes.NodeClaim) error {
 func normalWaitsAt(claim *processes.NodeClaim, kinds domain.CoreNodeKinds) (string, error) {
 	one := []processes.NodeClaim{*claim}
 	return placesFor(one, one, kinds).newBinWaitsAt(claim, claim)
-}
-
-// directTripNeeds is the normal swap's refusal of rule 8's direct trip without
-// its source, in REQUEST's words: one robot takes the old bin out, then
-// fetches the new one from the inbound source. The outbound destination is
-// requireOutboundDestination's.
-func directTripNeeds(node *processes.Node, claim *processes.NodeClaim, what string) error {
-	if claim.InboundSource == "" {
-		return fmt.Errorf("node %s: %s is one robot's trip: it takes the old bin out, then fetches the new one "+
-			"from the inbound source, and none is set", node.Name, what)
-	}
-	return nil
 }
 
 // finalDropoff returns the node of the LAST dropoff step, i.e. where a
@@ -174,12 +172,13 @@ func finalDropoff(steps []protocol.ComplexOrderStep) string {
 // already in the swap. A steady swap's builders need no call (refillPickup sets
 // the flag); a changeover's legs call it for carrierFor, what the leg says of
 // its carrier: blank where the order's payload answers, so the wire is
-// unchanged, else the entering style's (refillCarrierPayload decides).
+// unchanged, else the entering style's (refillCarrierPayload decides). A leg
+// that names its carrier already keeps it.
 func markInboundEmpty(steps []protocol.ComplexOrderStep, inboundSource, carrierFor string) {
 	for i := range steps {
 		if steps[i].Action == protocol.ActionPickup && steps[i].Node == inboundSource {
 			steps[i].Empty = true
-			steps[i].PayloadCode = carrierFor
+			steps[i].PayloadCode = cmp.Or(steps[i].PayloadCode, carrierFor)
 		}
 	}
 }
@@ -240,22 +239,36 @@ func requireOutboundDestination(node *processes.Node, claim *processes.NodeClaim
 		node.Name, domain.SwapModeWord(claim.SwapMode))
 }
 
-// normalSwapNeeds is what a normal swap refuses beyond its destination, in the
+// requireInboundSource is the one refusal of an order of the line's that would
+// fetch its new carrier from nowhere, in the shape of
+// requireOutboundDestination: a row saved before the save asked for a source,
+// or written around the save. Core refuses such an order at intake, after the
+// station has sent it, so the station holds it and says which place is
+// missing. Asked by every maker of an order that fetches for a line: the swap,
+// a Sequential position's Order B, Robot 3's follow-on and SEND BACK; a
+// changeover's plan and the kept spot's keeper ask the field in their own words
+// (planNodeActionIn, keepSpotShowing).
+// PIN: TestBuildSwapDispatch_EveryModeRefusesABlankRoutingEnd, TestABlankSource_HoldsEveryOrderTheLineMakes
+func requireInboundSource(node *processes.Node, claim *processes.NodeClaim) error {
+	if claim.InboundSource != "" {
+		return nil
+	}
+	return fmt.Errorf("node %s: %s requires an inbound source (where the new bin comes from)",
+		node.Name, domain.SwapModeWord(claim.SwapMode))
+}
+
+// normalSwapNeeds is what a normal swap refuses beyond its two ends, in the
 // words REQUEST and the save preview show: a 1-Robot Swap without both its
 // stagings, a 2-Robot Swap with nowhere for the new cart to wait (rule 6,
-// normalWaitsAt), an Index Swap without its back position. With nowhere to
-// wait the swap is rule 8's direct trip, which needs an inbound source. Every
+// normalWaitsAt), an Index Swap without its back position. Every
 // read of claim.OutboundDestination in the door is the evac leg's dropoff,
 // aimed at the requested claim's outbound; Core sends a carrier of another part
 // to its own claim's outbound. InboundSource is the supply leg's.
-func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim, waitsAt string, waitErr error) error {
+func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim, waitErr error) error {
 	switch claim.SwapMode {
 	case protocol.SwapModeSingleRobot:
-		// A keep-staged claim's swap is this same swap: its carrier comes from the
-		// spot (refillPickup), and where the spot is the inbound staging there is
-		// no fetch to stage it (stageSteps). Decided by the claim's configuration,
-		// never by what Core says is standing there. Both stagings, or neither:
-		// No staging is the direct trip.
+		// A keep-staged claim's swap is this same swap, its fetch naming the spot
+		// (refillPickup). Both stagings, or neither: No staging is the direct trip.
 		if waitErr != nil {
 			return fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes here: "+
 				"it fetches its bin from its keep-staged spot, and a kept spot needs a staging node", node.Name)
@@ -264,16 +277,10 @@ func normalSwapNeeds(node *processes.Node, claim *processes.NodeClaim, waitsAt s
 			return fmt.Errorf("node %s: single-robot swap requires inbound and outbound staging nodes, "+
 				"or neither (No staging)", node.Name)
 		}
-		if claim.InboundStaging == "" {
-			return directTripNeeds(node, claim, "single-robot swap with No staging")
-		}
 	case protocol.SwapModeTwoRobot:
 		if waitErr != nil {
 			return fmt.Errorf("node %s: two-robot swap has nowhere for the new bin to wait: "+
 				"set an inbound staging node, or an inbound source it can wait at", node.Name)
-		}
-		if waitsAt == "" {
-			return directTripNeeds(node, claim, "two-robot swap with nowhere for the new bin to wait")
 		}
 	case protocol.SwapModeTwoRobotPressIndex:
 		if claim.PairedCoreNode == "" {

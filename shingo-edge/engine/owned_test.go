@@ -224,11 +224,11 @@ func TestOnCoreAck_AQuietAckRunsNoStatementAndNoHash(t *testing.T) {
 			db, counter := testEngineDBCounting(t)
 			e, _ := claimsEngine(t, db)
 			e.SetCellCatalogFunc(func() ([]protocol.CellCatalogEntry, error) {
-				pts, err := db.ListCountedReportingPoints()
+				made, err := db.ListProductionCounters()
 				if err != nil {
 					return nil, err
 				}
-				return messaging.BuildCellCatalog(pts), nil
+				return messaging.BuildCellCatalog(made), nil
 			})
 			sent := 0
 			e.SetSendFunc(func(*protocol.Envelope) error { sent++; return nil })
@@ -252,7 +252,7 @@ func TestOnCoreAck_AQuietAckRunsNoStatementAndNoHash(t *testing.T) {
 			feeds := map[string]string{}
 			for _, key := range protocol.AllFeeds() {
 				d := "held-" + key
-				e.holdFeed(key, d, "")
+				e.copies.Hold(key, d, "")
 				feeds[key] = d
 			}
 			owned := map[string]protocol.OwnedAnswer{}
@@ -641,17 +641,17 @@ func TestCells_TheOwnedFamily(t *testing.T) {
 }
 
 // TestCells_ACounterSaveSendsTheCatalog: EditProcessCounter, the process
-// counter and reporting-point save, re-reads the catalog and sends it at once
+// counter's save, re-reads the catalog and sends it at once
 // to a Core serving the cells family.
 func TestCells_ACounterSaveSendsTheCatalog(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, _, _ := counterRig(t)
 	eng.SetCellCatalogFunc(func() ([]protocol.CellCatalogEntry, error) {
-		pts, err := db.ListCountedReportingPoints()
+		made, err := db.ListProductionCounters()
 		if err != nil {
 			return nil, err
 		}
-		return messaging.BuildCellCatalog(pts), nil
+		return messaging.BuildCellCatalog(made), nil
 	})
 	quote := eng.OwnedDigests()
 	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Owned: map[string]protocol.OwnedAnswer{

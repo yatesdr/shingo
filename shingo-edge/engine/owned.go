@@ -36,7 +36,7 @@ type ownedBuild struct {
 }
 
 // ownedRow is everything the Edge says about one family of data it owns, in
-// one place, as feedRow is for Core's feeds. TestOwnedRows_CoverAllOwned
+// one place, as corecopy's feedRow is for Core's feeds. TestOwnedRows_CoverAllOwned
 // fails when a key of protocol.AllOwned has no row.
 type ownedRow struct {
 	key string
@@ -72,7 +72,7 @@ var ownedRows = [...]ownedRow{
 		build: buildClaimsFamily, send: sendClaimsMember},
 	{key: protocol.OwnedBinWatch, guard: singletonGuard(binWatchKey), member: singletonMember(binWatchKey),
 		build: buildBinWatchFamily, send: sendBinWatchMember,
-		force: func(e *Engine) bool { return e.nodeBins.Load() == nil },
+		force: func(e *Engine) bool { return e.copies.Bins() == nil },
 		check: func(e *Engine) {
 			if e.binWatchSource != nil {
 				e.binWatchSource()
@@ -542,9 +542,9 @@ func sendClaimsMember(e *Engine, _ ownedHeld, process, quoted string) bool {
 // cellsKey is the resend guard's key for the cell catalog.
 const cellsKey = "cells"
 
-// SetCellCatalogFunc wires the cells family's read: this Edge's reporting
-// points grouped by PLC (messaging BuildCellCatalog over the store's counted
-// points, at the composition root). nil leaves the family off the heartbeat.
+// SetCellCatalogFunc wires the cells family's read: this Edge's production
+// counters grouped by PLC (messaging BuildCellCatalog over the store's list,
+// at the composition root). nil leaves the family off the heartbeat.
 func (e *Engine) SetCellCatalogFunc(fn func() ([]protocol.CellCatalogEntry, error)) {
 	e.feeds.mu.Lock()
 	e.cellCatalogFn = fn
@@ -552,8 +552,8 @@ func (e *Engine) SetCellCatalogFunc(fn func() ([]protocol.CellCatalogEntry, erro
 	e.feeds.mu.Unlock()
 }
 
-// CellsChanged is the cells family's save hook: a process's counter or its
-// reporting point was saved (EditProcessCounter). The catalog is read again
+// CellsChanged is the cells family's save hook: a process's counter was saved
+// (EditProcessCounter). The catalog is read again
 // and, while Core serves the family, sent at once when it moved.
 func (e *Engine) CellsChanged() { e.ownedChanged(protocol.OwnedCells) }
 

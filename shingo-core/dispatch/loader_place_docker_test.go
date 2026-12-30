@@ -702,7 +702,7 @@ func TestSpotClearAt_PassContextDecidesAsTheReads(t *testing.T) {
 			testutil.MustNoErr(t, err, "load supply")
 			if c.supplyLifts != "" {
 				steps := []resolvedStep{vsPick(c.supplyLifts), vsDrop(line.Name)}
-				testutil.MustNoErr(t, db.UpdateOrderStepsJSON(supply.ID, string(mustJSON(t, steps))), "re-plan supply")
+				testutil.MustNoErr(t, testdb.SeedPlan(db, supply.ID, string(mustJSON(t, steps))), "re-plan supply")
 				supply, err = db.GetOrderByUUID("park-swap-supply")
 				testutil.MustNoErr(t, err, "reload supply")
 			}

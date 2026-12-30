@@ -242,11 +242,17 @@ const catchUpStart = "start"
 // draw of a marked reading (drawReadingSQL), on this page or an earlier one.
 // A page with no row caught up from a start reads nothing (a draw of one
 // carries its catch_up: shingo-edge engine/count_tx.go drawRow); one with any,
-// one statement, reading the era's rows below each such reading on the key.
+// one statement. A counter's first reading of a run (from a start row to the
+// next) is one caught up from its start (shingo-edge plc lookedAt), so the
+// readings of the reading's own run are asked of the marks and the page, and
+// the rows read back are those below its start: none in the era's first run,
+// and in a later one the runs before it for a counter with no reading there,
+// once a counter.
 // PIN: TestRestore_TheFirstCountSinceACloseIsFlaggedAndCountsNothing
 // PIN: TestRestore_OnlyAStartsCatchUpInACloseNextEraIsMarked
 // PIN: TestRestore_TheMarkIsOneStatementOnlyOnAPageCaughtUpFromAStart
 // PIN: TestRestore_ACatchUpsDrawOnALaterPageIsMarkedWithItsReading
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
 func markFirstSinceClose(tx *sql.Tx, station string, era int64, rows []Row) (map[int64]bool, error) {
 	var ids []int64
 	for _, r := range rows {
@@ -264,17 +270,27 @@ func markFirstSinceClose(tx *sql.Tx, station string, era int64, rows []Row) (map
 		return nil, nil
 	}
 	counter := func(row string) string {
-		return `COALESCE((` + row + `.body->>'point')::bigint, 0), COALESCE((` + row + `.body->>'counter')::bigint, 0)`
+		return `(COALESCE((` + row + `.body->>'point')::bigint, 0), COALESCE((` + row + `.body->>'counter')::bigint, 0))`
 	}
+	started := `COALESCE((SELECT st.id FROM station_log st WHERE st.station_uid = $1 AND st.era = $2
+		AND st.kind = '` + protocol.LogKindStart + `' AND st.id < p.id ORDER BY st.id DESC LIMIT 1), p.id)`
+	// The counter is compared in a CASE so that Postgres expects to meet it soon
+	// and reads back on the key: two bare equalities it takes for almost no rows,
+	// and reads the station whole for.
 	q, err := tx.Query(`WITH page AS (
-			SELECT s.station_uid, s.era, s.id, s.kind, s.body FROM station_log s
-			 WHERE s.station_uid = $1 AND s.era = $2 AND s.id = ANY($3::bigint[])
-			   AND EXISTS (SELECT 1 FROM station_log_eras e WHERE e.station_uid = $1 AND e.next_era = $2)),
+			SELECT s.* FROM unnest($3::bigint[]) k(id)
+			 CROSS JOIN LATERAL (`+ByKeySQL("station_log", "$1", "$2::bigint", "k.id")+`) s
+			 WHERE EXISTS (SELECT 1 FROM station_log_eras e WHERE e.station_uid = $1 AND e.next_era = $2)),
 		readings AS (
 			SELECT p.id FROM page p
 			 WHERE p.kind = '`+protocol.LogKindReading+`'
-			   AND NOT EXISTS (SELECT 1 FROM station_log o WHERE o.station_uid = $1 AND o.era = $2 AND o.id < p.id
-			         AND o.kind = '`+protocol.LogKindReading+`' AND (`+counter("o")+`) = (`+counter("p")+`))),
+			   AND NOT EXISTS (SELECT 1 FROM page b WHERE b.kind = p.kind AND b.id < p.id AND `+counter("b")+` = `+counter("p")+`)
+			   AND NOT EXISTS (SELECT 1 FROM station_log_first_since_close f
+			         CROSS JOIN LATERAL (`+ByKeySQL("station_log", "$1", "$2::bigint", "f.id")+`) b
+			        WHERE f.station_uid = $1 AND f.era = $2 AND b.kind = p.kind AND `+counter("b")+` = `+counter("p")+`)
+			   AND (SELECT o.id FROM station_log o WHERE o.station_uid = $1 AND o.era = $2 AND o.id < `+started+`
+			         AND CASE WHEN o.kind = '`+protocol.LogKindReading+`' THEN `+counter("o")+` = `+counter("p")+` ELSE false END
+			        ORDER BY o.id DESC LIMIT 1) IS NULL),
 		draws AS (
 			SELECT p.id FROM page p CROSS JOIN LATERAL (SELECT `+drawReadingSQL("p")+` AS id) r
 			 WHERE p.kind = '`+KindDraw+`' AND (r.id IN (SELECT id FROM readings)

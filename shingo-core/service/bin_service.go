@@ -25,7 +25,6 @@ import (
 	"shingocore/store/audit"
 	"shingocore/store/bins"
 	"shingocore/store/inventory"
-	"shingocore/store/loaders"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/plantclaims"
@@ -190,14 +189,15 @@ func (s *BinService) ensurePhysicalNodeEmpty(nodeID int64) error {
 
 // refuseOccupied refuses a person putting bin b (nil at create) on a physical
 // node that is not free, at create, the hand move and recovery. Free is the
-// dropoff-capacity gate's answer (nodes.DropOccupancy): no bin on the node and no
-// order holding a claimed bin on its way to it, so a person cannot fill a drop a
-// robot is heading to. The order b is claimed by is left out: a cart is not
-// refused its own order's drop. A synthetic node (LANE, NGRP) holds its bins
+// dropoff-capacity gate's answer (nodes.DropOccupancy: no bin on the node and no
+// order with a bin that takes it), so a person cannot fill a node a robot is
+// heading to or holds its bin at. The order b is claimed by is left out: a
+// cart is not refused its own order's drop. A synthetic node (LANE, NGRP) holds its bins
 // through its children and is not refused. The sentence names the node and what
 // fills it; "already has" stays in it for httpStatusForCreate's conflict.
 // Scar: service-occupied-refusal-names-the-bin
 // PIN: TestRefuseOccupied_ALiveDeliveryHeadingThereIsRefusedAtEveryDoor
+// PIN: TestRefuseOccupied_AnOrderStillToSetABinDownThereIsRefusedAtEveryDoor
 func (s *BinService) refuseOccupied(node *nodes.Node, b *bins.Bin) error {
 	if node.IsSynthetic {
 		return nil
@@ -239,18 +239,26 @@ func (s *BinService) refuseBinsOn(node *nodes.Node) error {
 	return fmt.Errorf("%s already has %s; move or retire %s first", node.Name, what, them)
 }
 
-// refuseOrdersTo is refuseOccupied's sentence for a node with orders on their way
-// to it: every one the gate counts (orders.ListInFlightByDeliveryNodes, its set
-// as rows), by id, but the claimer.
+// refuseOrdersTo is refuseOccupied's sentence for a node orders are on their way
+// to take: each by id but the claimer, one that goes on elsewhere from there with
+// where to, and that its robot only holds its bin there.
 func (s *BinService) refuseOrdersTo(node *nodes.Node, claimer int64) error {
-	inbound, err := orders.ListInFlightByDeliveryNodes(s.db.DB, []string{node.Name})
+	coming, err := orders.ListTakingSpot(s.db.DB, node.Name)
 	if err != nil {
 		return fmt.Errorf("check what is on its way to %s: %w", node.Name, err)
 	}
-	var ids []string
-	for _, in := range inbound {
-		if in.OrderID != claimer {
-			ids = append(ids, strconv.FormatInt(in.OrderID, 10))
+	var ids, onward []string
+	for _, in := range coming {
+		if in.OrderID == claimer {
+			continue
+		}
+		ids = append(ids, strconv.FormatInt(in.OrderID, 10))
+		does := "order %d sets a bin down there before going on to %s"
+		if in.Holds {
+			does = "the robot of order %d holds a bin there before it goes on to %s"
+		}
+		if in.DeliveryNode != node.Name {
+			onward = append(onward, fmt.Sprintf(does, in.OrderID, in.DeliveryNode))
 		}
 	}
 	what, their, those := "order "+strings.Join(ids, ", "), "its", "that order"
@@ -260,8 +268,12 @@ func (s *BinService) refuseOrdersTo(node *nodes.Node, claimer int64) error {
 	case len(ids) > 1:
 		what, their, those = "orders "+strings.Join(ids, ", "), "their", "those orders"
 	}
-	return fmt.Errorf("%s already has %s on %s way to it; put the bin somewhere else, or cancel %s first",
-		node.Name, what, their, those)
+	why := ""
+	if len(onward) > 0 {
+		why = " (" + strings.Join(onward, "; ") + ")"
+	}
+	return fmt.Errorf("%s already has %s on %s way to it%s; put the bin somewhere else, or cancel %s first",
+		node.Name, what, their, why, those)
 }
 
 // --- Status transitions ---------------------------------------------------
@@ -518,7 +530,12 @@ type CountResult struct {
 	// declaration's row, and each station's fence (cursorFences), read in the
 	// count's transaction; FenceFor answers from it.
 	stand countStand
+	told  int
 }
+
+// Told is the count the stations are told (settleTx), as of row asOf of the
+// asking station's log, nil for none.
+func (r *CountResult) Told() (n int, asOf *LogAnchor) { return r.told, r.stand.row }
 
 // FenceFor is the fence this count carries for station's own stream: the one
 // its announcement to that station carries (announceCount; see
@@ -539,37 +556,50 @@ func (r *CountResult) FenceFor(station string) (net, seq *int64, asOfStation str
 // RecordCount writes a cycle count for the bin and returns the expected vs.
 // actual counts, with an OpCycleCount bin_uop_ledger row in the same
 // transaction (before the pre-count uop_remaining, after actualUOP), so the
-// ledger shows each operator-versus-system divergence. The caller writes any
-// discrepancy note, so its actor matches the handler's audit actor.
+// ledger shows each operator-versus-system divergence, and the bin's "counted"
+// audit row (countTx). The caller writes any discrepancy note, as actor.
 // PIN: TestBinService_RecordCount_WritesAuditRow
 func (s *BinService) RecordCount(b *bins.Bin, actualUOP int, actor string) (*CountResult, error) {
-	return s.RecordCountAt(b, actualUOP, actor, nil)
+	return s.RecordCountAtLogRow(b, actualUOP, actor, nil, nil)
 }
 
-// RecordCountAt is RecordCount anchored at a row of a station's log (log; nil
-// for a count made at Core, declared at the row Core had applied of the one
-// log station claiming the node, which its announcement to that station
-// names): the declaration's anchor (audit.AppendBinUOP), with the count
-// written as stated and every station fenced at its cursor. The line's count
-// door takes RecordCountAtLogRow.
-func (s *BinService) RecordCountAt(b *bins.Bin, actualUOP int, actor string, log *LogAnchor) (*CountResult, error) {
-	return s.recordCount(b, actualUOP, actor, log, false)
-}
-
-// RecordCountAtLogRow is RecordCountAt for a count from a station on the log,
-// whose strokes reach Core as rows of its log, not as bin deltas: the count
-// stands at the row it names (at). The bin is written at the count folded
-// from that row (foldAtLogRowTx), a stroke above the row that Core applied
-// first kept once; the count stated (announcement, CountResult.Actual) is the
-// person's, to the asking station naming the row with no stream fence
-// (countStand.fenceFor), to any other with its cursor's. A nil at is
-// RecordCountAt's count made at Core; an at where Core does not count the
-// station from its log (countsAtLogRowTx) is RecordCountAt's count anchored
-// there. The line's count door (Doors.binCount) takes it.
+// RecordCountAtLogRow is RecordCount for a count that stands at row at of its
+// station's log. The bin is written at the count folded from that row, a stroke
+// above it that Core applied first kept once; the count stated
+// (CountResult.Actual, and the announcement but behind a correction: settleTx) is
+// the person's, to the asking station naming the row with no stream fence, to any
+// other with its cursor's. Where Core does not count the station from its log
+// there it is written as stated, and every station is fenced at its cursor. A nil
+// at is a count made at Core, declared at the row Core had applied of the one log
+// station claiming the node, and announced there as of it. One pressed before a
+// count at Core is refused (standsLast). then, nil for none, commits with it.
 // PIN: TestRecordCount_AtItsLogRowStrokesAfterTheRowCountOnce
 // PIN: TestRecordCount_AtItsLogRowOnlyWhereItsStationCountsFromItsLog
-func (s *BinService) RecordCountAtLogRow(b *bins.Bin, actualUOP int, actor string, at *LogAnchor) (*CountResult, error) {
-	return s.recordCount(b, actualUOP, actor, at, at != nil)
+func (s *BinService) RecordCountAtLogRow(b *bins.Bin, actualUOP int, actor string, at *LogAnchor,
+	then func(*sql.Tx, *CountResult) error) (*CountResult, error) {
+	capacity, err := s.countable(b, actualUOP)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := beginDeclaring(s.db, b.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	result, err := s.countTx(tx, b, capacity, actualUOP, actor, at)
+	if err != nil {
+		return nil, err
+	}
+	if then != nil {
+		if err := then(tx, result); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit cycle count bin %d: %w", b.ID, err)
+	}
+	s.manifest.notifyBinChanged(b.ID)
+	return result, nil
 }
 
 // DeclarePersonsCountTx declares a person's count the page apply read from a
@@ -632,43 +662,116 @@ func RecordCatchUpAbsorbedTx(tx *sql.Tx, a stationlog.Absorption) error {
 		"service/bin_service.go:RecordCatchUpAbsorbedTx", nil, part, "", a.Station, meta)
 }
 
-// recordCount is the count doors' shared body; atRow is RecordCountAtLogRow's
-// count, standing at the row log names.
-func (s *BinService) recordCount(b *bins.Bin, actualUOP int, actor string, log *LogAnchor, atRow bool) (*CountResult, error) {
+// CountAnchor is where station's count req stands: the row of its log it names;
+// nil, a count made at Core, for one that names none.
+func CountAnchor(station string, req protocol.BinCountRequest) *LogAnchor {
+	if req.LogEra == 0 && req.LogID == 0 {
+		return nil
+	}
+	return &LogAnchor{Station: station, Era: req.LogEra, ID: req.LogID}
+}
+
+// AnotherBroughtSince reports whether a robot has landed a bin other than binID at
+// node nodeID since placement stamp seq, the one a person's tile showed.
+func (s *BinService) AnotherBroughtSince(nodeID, binID, seq int64) (bool, error) {
+	return s.db.AnotherBroughtSince(nodeID, binID, seq)
+}
+
+// CountedSinceError refuses a station's count that is not the last: a person
+// counted the bin at Core after it was pressed.
+type CountedSinceError struct {
+	Label string
+	// Count and At are the count made at Core, on Core's clock.
+	Count int
+	At    time.Time
+}
+
+func (e *CountedSinceError) Error() string {
+	return fmt.Sprintf("bin %s was counted at %d at Core after that count was made", e.Label, e.Count)
+}
+
+// standsLast is the one rule for whether a station's count of bin binID, pressed at
+// at.Pressed on the station's clock, is the last: a *CountedSinceError where a
+// person counted the bin at Core after the press while it stood where it stands.
+// None for a press that names no time, nor for a station whose clock Core has not
+// read. Core's count is read on the station's clock by the offset the station
+// measured (protocol.EdgeHeartbeat.ClockOffsetMS), as stationlog.placeCounts reads
+// it. One statement, none for no time.
+// PIN: TestScenario_LastCount_AHeartbeatTriedAcrossTheReconnect (integration/scenarios)
+// PIN: TestRecordCount_OnePressedBeforeACountAtCoreIsRefused
+// PIN: TestScenario_CarriedCount_ThePressAfterItTakesItsNumber (integration/scenarios)
+func standsLast(q interface {
+	QueryRow(query string, args ...any) *sql.Row
+}, binID int64, at *LogAnchor) error {
+	if at == nil || at.Pressed.IsZero() {
+		return nil
+	}
+	var since CountedSinceError
+	err := q.QueryRow(`SELECT b.label, d.count, d.declared_at FROM bin_declarations d JOIN bins b ON b.id = d.bin_id
+		  JOIN edge_registry e ON e.station_uid = $2
+		 WHERE d.bin_id = $1 AND d.op = $3
+		   AND NOT d.edge AND d.declared_at + e.clock_offset_ms * interval '1 millisecond' > $4
+		   AND d.stamp = COALESCE((SELECT max(seq) FROM bin_placements WHERE bin_id = $1), 0)
+		 ORDER BY d.id DESC LIMIT 1`, binID, at.Station, audit.OpCycleCount, at.Pressed).Scan(&since.Label, &since.Count, &since.At)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("read whether bin %d was counted since: %w", binID, err)
+	}
+	return &since
+}
+
+// CountRefusedError is why a bin takes no count (countable): what it holds or
+// its part's setup says no. Its text is the sentence a person reads.
+type CountRefusedError struct{ says string }
+
+func (e *CountRefusedError) Error() string { return e.says }
+
+// countable is the capacity a count of b is held against, or why b takes no
+// count of actualUOP (*CountRefusedError). Any other error is a read that
+// failed.
+func (s *BinService) countable(b *bins.Bin, actualUOP int) (capacity int, err error) {
 	if b.PayloadCode == "" {
-		return nil, fmt.Errorf("cannot validate UOP capacity — bin %d has no payload", b.ID)
+		return 0, &CountRefusedError{fmt.Sprintf("cannot validate UOP capacity — bin %s has no payload", b.Label)}
 	}
 	pl, err := s.db.GetPayloadByCode(b.PayloadCode)
-	if err != nil {
-		return nil, fmt.Errorf("lookup payload %q: %w", b.PayloadCode, err)
-	}
-	if pl.UOPCapacity <= 0 {
-		return nil, fmt.Errorf("cannot validate UOP capacity — payload %q has no UOP capacity set", b.PayloadCode)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return 0, &CountRefusedError{fmt.Sprintf("cannot validate UOP capacity — Core has no payload %q", b.PayloadCode)}
+	case err != nil:
+		return 0, fmt.Errorf("lookup payload %q: %w", b.PayloadCode, err)
+	case pl.UOPCapacity <= 0:
+		return 0, &CountRefusedError{fmt.Sprintf("cannot validate UOP capacity — payload %q has no UOP capacity set", b.PayloadCode)}
 	}
 	// Only a negative count is refused. A count above the payload's capacity
 	// records (a bin can be overpacked, and a block would stop the operator
 	// telling the truth) and is flagged in the response and the ledger, so a
 	// persistently high count shows a mis-set capacity.
 	if actualUOP < 0 {
-		return nil, fmt.Errorf("actual UOP must be 0 or more")
+		return 0, &CountRefusedError{"actual UOP must be 0 or more"}
 	}
-	overCapacity := actualUOP > pl.UOPCapacity
+	return pl.UOPCapacity, nil
+}
 
-	expected := b.UOPRemaining
-
-	tx, err := beginDeclaring(s.db, b.ID)
-	if err != nil {
+// countTx writes a person's count of b, whose part's capacity is capacity
+// (countable), made at at (nil: at Core), in tx, where it is the last
+// (standsLast), with its audit row. What it was expected to be is what Core held
+// at the press (heldAtTx), and b's own count where at is no row.
+// PIN: TestDoors_AFaultIsNeverARefusal (www)
+func (s *BinService) countTx(tx *sql.Tx, b *bins.Bin, capacity, actualUOP int, actor string, at *LogAnchor) (*CountResult, error) {
+	overCapacity := actualUOP > capacity
+	if err := standsLast(tx, b.ID, at); err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	if atRow {
-		// Where Core does not count the station from its log at the row, the
-		// count is RecordCountAt's, anchored there.
-		if atRow, err = countsAtLogRowTx(tx, b.ID, log, ""); err != nil {
+	expected := b.UOPRemaining
+	if at.AtRow() {
+		held, err := heldAtTx(tx, b.ID, at)
+		if err != nil {
 			return nil, err
 		}
+		expected = held
 	}
-
 	epoch, nodeName, addr, err := bins.RecordCount(tx, b.ID, actualUOP, actor)
 	if err != nil {
 		return nil, fmt.Errorf("record count bin %d: %w", b.ID, err)
@@ -682,35 +785,27 @@ func (s *BinService) recordCount(b *bins.Bin, actualUOP int, actor string, log *
 	if err != nil {
 		return nil, fmt.Errorf("resolve audit context bin %d: %w", b.ID, err)
 	}
-	uopCtx.Log = log
+	uopCtx.Log = at
 	declared, err := audit.AppendBinUOPDeclared(tx, b.ID, &expectedCopy, actualUOP,
 		audit.OpCycleCount, "service/bin_service.go:RecordCount",
 		nil, b.PayloadCode, actor, uopCtx)
 	if err != nil {
 		return nil, fmt.Errorf("audit cycle count bin %d: %w", b.ID, err)
 	}
-	// The count stands at its declaration's row: a count made at Core at the
-	// row it had applied of the one log station claiming the node, the line's
-	// at its row. One the line asked at a row where Core does not count the
-	// station from its log is written as stated and stands at no row.
-	stand := countStand{fence: fences}
-	if log == nil || atRow {
-		stand.row = declared
-	}
 	if overCapacity {
-		meta, _ := json.Marshal(map[string]int{"count": actualUOP, "capacity": pl.UOPCapacity})
-		if err := audit.AppendBinUOPOverride(tx, b.ID, pl.UOPCapacity, actualUOP,
+		meta, _ := json.Marshal(map[string]int{"count": actualUOP, "capacity": capacity})
+		if err := audit.AppendBinUOPOverride(tx, b.ID, capacity, actualUOP,
 			audit.OpCycleCountOverCapacity, "service/bin_service.go:RecordCount",
 			nil, b.PayloadCode, actor, "", meta); err != nil {
 			return nil, fmt.Errorf("audit over-capacity count bin %d: %w", b.ID, err)
 		}
 	}
-	if atRow {
-		if _, err := foldAtLogRowTx(tx, b.ID, actualUOP, false); err != nil {
-			return nil, err
-		}
+	told, err := settleTx(tx, b.ID, actualUOP, at, declared, false)
+	if err != nil {
+		return nil, err
 	}
-	if err := s.announceCount(tx, b.ID, nodeName, addr, actualUOP, epoch, actor, stand); err != nil {
+	stand := countStand{row: told.row, fence: fences}
+	if err := s.announceCount(tx, b.ID, nodeName, addr, told.n, epoch, actor, stand); err != nil {
 		return nil, err
 	}
 	// A count declared at a partial home makes the carrier held from now (or
@@ -719,8 +814,8 @@ func (s *BinService) recordCount(b *bins.Bin, actualUOP int, actor string, log *
 	if err := store.StampHeldSinceDeclaredTx(tx, b.ID); err != nil {
 		return nil, fmt.Errorf("held-since bin %d: %w", b.ID, err)
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit cycle count bin %d: %w", b.ID, err)
+	if err := audit.Append(tx, "bin", b.ID, "counted", strconv.Itoa(expected), strconv.Itoa(actualUOP), actor); err != nil {
+		return nil, fmt.Errorf("audit the count of bin %d: %w", b.ID, err)
 	}
 	result := &CountResult{
 		Expected:    expected,
@@ -728,13 +823,13 @@ func (s *BinService) recordCount(b *bins.Bin, actualUOP int, actor string, log *
 		Discrepancy: expected != actualUOP,
 		Epoch:       epoch,
 		stand:       stand,
+		told:        told.n,
 	}
 	if overCapacity {
 		result.Warning = fmt.Sprintf(
 			"recorded count %d is above the payload's UOP capacity of %d — the count was accepted; check the payload's capacity setting",
-			actualUOP, pl.UOPCapacity)
+			actualUOP, capacity)
 	}
-	s.manifest.notifyBinChanged(b.ID)
 	return result, nil
 }
 
@@ -754,15 +849,15 @@ type countFences func(station string) countFenceValue
 // countStand is where a count Core states stands for each station it is
 // stated to (announceLifecycle, CountResult.FenceFor): row, the row of a
 // station's log the count was declared at (audit.AppendBinUOPDeclared), nil
-// for none; and fence, each station's stream fence.
+// for none, or a later one Core tells it as of (settleTx); and fence, each
+// station's stream fence.
 type countStand struct {
 	row   *LogAnchor
 	fence countFences
 }
 
-// at is the row of station's log the count stands at, nil for none: the
-// declaration's row, for the station whose log it is, where the wire can name
-// it. A count declared before the station's first page stands at era 0, row 0
+// at is the row of station's log the count stands at, nil for none: row, for
+// the station whose log it is, where the wire can name it. A count declared before the station's first page stands at era 0, row 0
 // (audit's appendDeclaration), which names no row: UOPAdjustment's log_era and
 // log_id are omitempty and the Edge applies at a row only when one is set
 // (HandleUOPAdjustment), so that copy keeps the station's fence (fenceFor).
@@ -834,8 +929,8 @@ func newGenerationFence(station string) countFenceValue {
 }
 
 // announceCount enqueues the count's UOPAdjustment in the count's transaction:
-// the counted number, the generation it was written into, and where it stands
-// for each addressed station (stand). Both doors that count (the bins page and
+// the number n, the generation it was written into, and where it stands for
+// each addressed station (stand). Both doors that count (the bins page and
 // the line) come through here, so a count is announced once and its rows
 // commit or roll back with it. It is addressed as bumpEpoch's announcement is
 // (announceLifecycle), from the address the count's own UPDATE read
@@ -1059,10 +1154,10 @@ func (s *BinService) ListBinTypes() ([]*bins.BinType, error) {
 	return s.db.ListBinTypes()
 }
 
-// RealTypeCode is the bin's cart type as an operator knows it: the carrier
-// when the bin is bare, so a page shows no marker code.
-func (s *BinService) RealTypeCode(binID int64) (string, error) {
-	return s.db.BinRealTypeCode(binID)
+// RealTypeCode is the bin's cart type as an operator knows it, on tx: the
+// carrier when the bin is bare, so a page shows no marker code.
+func (s *BinService) RealTypeCode(tx *sql.Tx, binID int64) (string, error) {
+	return bins.RealTypeCode(tx, binID)
 }
 
 // GetBinTypeByCode fetches a bin type by its unique code.
@@ -1210,8 +1305,20 @@ func (s *BinService) Lift(binID int64, n PickupNotice) (bins.Lift, error) {
 		return bins.Lift{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback()
+	l, err := s.liftTx(tx, binID, transitNode.ID, n)
+	if err != nil {
+		return bins.Lift{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return bins.Lift{}, fmt.Errorf("commit lift bin %d: %w", binID, err)
+	}
+	return l, nil
+}
+
+// liftTx is Lift's body, on the caller's transaction.
+func (s *BinService) liftTx(tx *sql.Tx, binID, transitID int64, n PickupNotice) (bins.Lift, error) {
 	now := clock.Now().UTC()
-	l, err := s.db.LiftBinToTransitTx(tx, binID, transitNode.ID, now)
+	l, err := s.db.LiftBinToTransitTx(tx, binID, transitID, now)
 	if err != nil {
 		return bins.Lift{}, fmt.Errorf("move bin %d to transit: %w", binID, err)
 	}
@@ -1242,10 +1349,147 @@ func (s *BinService) Lift(binID int64, n PickupNotice) (bins.Lift, error) {
 	if err := s.sendCartWord(tx, cartWord{lift: &liftWord{binID: binID, lift: l, notice: n, pickedUpAt: now}}); err != nil {
 		return bins.Lift{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return bins.Lift{}, fmt.Errorf("commit lift bin %d: %w", binID, err)
-	}
 	return l, nil
+}
+
+// HandSetDown is a person setting down, with a robot they are driving, the bin
+// they had lifted with it (engine's followHandMoves).
+type HandSetDown struct {
+	BinID int64
+	// From is the node Core has the bin on, where it was lifted.
+	From int64
+	// To is the node it came down on, 0 when the robot named none.
+	To     int64
+	Staged bool
+	// Holder is the live order that claims the bin, 0 for none; it keeps the
+	// claim. OwnDrop: To is where that order sets this bin down last, so the
+	// landing is its delivery to the station and names it. Anywhere else the
+	// landing names no order, since a station reads the one it names as having
+	// brought the bin (the Edge's HandleBinLanded).
+	Holder  int64
+	OwnDrop bool
+	// EndTrips ends the trip that waits to take the bin off From, a loader's
+	// window; nil anywhere else and for a bin an order claims. It runs on the
+	// set-down's transaction ahead of every row lock but the stations', and its
+	// error undoes the set-down.
+	EndTrips func(*sql.Tx) error
+	// Moved and Lost are the record's sentence for either outcome, Note the lost
+	// bin's.
+	Moved, Lost, Note string
+}
+
+// SetDownResult is what SetDownByHand did with the bin.
+type SetDownResult int
+
+const (
+	// SetDownStale: the bin is no longer where it was lifted; nothing written.
+	SetDownStale SetDownResult = iota
+	// SetDownBooked: the bin is recorded where it came down.
+	SetDownBooked
+	// SetDownLost: off its old node, and lost (helpers.LostByHandSQL).
+	SetDownLost
+)
+
+// HandMoveAction is the recovery_actions verb of a person's set-down, on the
+// order that claims the bin, or on the bin when none does. It is a record: the
+// order's page shows it, and nothing decides by it.
+const HandMoveAction = "bin_moved_by_hand"
+
+// SetDownByHand books a person's set-down in one transaction: the bin is lifted
+// off From (liftTx), so that seat hears it left, then placed on To. It moves no
+// other bin's record aside, as a robot's own arrival does: a person parks beside
+// a full spot, so a To Core shows full leaves the bin lost, as no To does. A bin
+// no order claims gives up a waiting order's soft hold, as at any placement.
+// Its locks, in order: the stations of both nodes, the bin's trips out of a
+// loader's window (EndTrips), the bin.
+// PIN: TestHandMove_EachPlaceItComesDown
+// PIN: TestHandMove_ASetDownMeetsAPushOrTheHand
+// PIN: TestHandMove_AFullSpotIsLostWithTheNote
+func (s *BinService) SetDownByHand(d HandSetDown) (SetDownResult, error) {
+	fail := func(err error) (SetDownResult, error) {
+		return SetDownStale, fmt.Errorf("bin %d set down by hand: %w", d.BinID, err)
+	}
+	transit, err := s.db.GetNodeByName(domain.TransitNodeName)
+	if err != nil {
+		return fail(err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fail(err)
+	}
+	defer tx.Rollback()
+	// Both nodes' stations before the first bins write (placements.go).
+	moves, err := store.LockMovesTx(tx, store.MoveIntent{BinID: d.BinID, To: d.To})
+	if err != nil {
+		return fail(err)
+	}
+	from := moves.From(d.BinID)
+	if from.ID != d.From {
+		return SetDownStale, nil
+	}
+	if d.EndTrips != nil {
+		if err := d.EndTrips(tx); err != nil {
+			return fail(err)
+		}
+	}
+	if stands, err := moves.HoldTx(tx, d.BinID); err != nil {
+		return fail(err)
+	} else if !stands {
+		return SetDownStale, nil
+	}
+	result, target, targetID, said := SetDownLost, "bin", d.BinID, d.Lost
+	if d.To != 0 {
+		var full bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM bins WHERE node_id=$1 AND status<>'retired')`, d.To).Scan(&full); err != nil {
+			return fail(err)
+		}
+		if !full {
+			result, said = SetDownBooked, d.Moved
+		}
+	}
+	if _, err := s.liftTx(tx, d.BinID, transit.ID, PickupNotice{Location: from.Name}); err != nil {
+		return fail(err)
+	}
+	if result == SetDownBooked {
+		err = s.placeByHandTx(tx, moves, d)
+	} else {
+		_, err = tx.Exec(`UPDATE bins SET anomaly_at=last_lift_at, anomaly_note=$2 WHERE id=$1`, d.BinID, d.Note)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if d.Holder != 0 {
+		target, targetID = "order", d.Holder
+	}
+	if err := s.db.RecordRecoveryActionTx(tx, HandMoveAction, target, targetID, said, InferredActor); err != nil {
+		return fail(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fail(err)
+	}
+	return result, nil
+}
+
+// placeByHandTx is SetDownByHand's placement and its landing.
+func (s *BinService) placeByHandTx(tx *sql.Tx, moves *store.Moves, d HandSetDown) error {
+	placed, err := s.db.PlaceBinTx(tx, store.BinPlacement{
+		BinID:                  d.BinID,
+		ToNodeID:               d.To,
+		PlacedByOrder:          d.Holder,
+		ReleaseClaim:           d.Holder == 0,
+		ReleaseDestinationSlot: d.Holder != 0,
+		Staged:                 d.Staged,
+		Source:                 store.PlacedByObserved,
+		Moves:                  moves,
+	})
+	if err != nil {
+		return err
+	}
+	word := cartWord{placed: &placed}
+	if d.OwnDrop {
+		word.order = d.Holder
+	}
+	return s.sendCartWord(tx, word)
 }
 
 // MarkAnomaly stamps `bins.anomaly_at = NOW()` for the given bin. Repeated
@@ -1415,29 +1659,6 @@ func (s *BinService) HeldPartialInfo(binID int64) (time.Time, string, bool, erro
 // ListHeldPartials is every held partial of a part, oldest held first.
 func (s *BinService) ListHeldPartials(payloadCode string) ([]protocol.HeldPartial, error) {
 	return s.db.ListHeldPartials(payloadCode)
-}
-
-// ApplyBinHold holds a just-loaded cart when the window it landed on
-// belongs to a loader with HoldLoaded on: the cart is LOCKED for the
-// operator's push (or its dwell), and the empty and full finders both refuse
-// the bin until the operator pushes it or the dwell expires. A window with
-// no loader, or a loader with the hold off, is a no-op - the toggle is the
-// loader's choice, and this door is called on every load precisely so the
-// choice is consulted every time. A cart a person locked by hand is left
-// alone - their lock is theirs, never converted to a hold.
-func (s *BinService) ApplyBinHold(binID, nodeID int64) error {
-	home, err := loaders.GetHomeByPositionNode(s.db.DB, nodeID)
-	if err != nil || home == nil {
-		return err
-	}
-	l, err := loaders.GetLoader(s.db.DB, home.LoaderID)
-	if err != nil || l == nil {
-		return err
-	}
-	if l.ArchivedAt != nil || !l.HoldLoaded {
-		return nil
-	}
-	return bins.LockForHold(s.db.DB, binID)
 }
 
 // PushBin clears the bin hold: the operator sent the cart on its way. It

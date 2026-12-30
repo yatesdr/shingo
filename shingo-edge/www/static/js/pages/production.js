@@ -7,7 +7,7 @@ import { countBoxLabel, countSaid, typedNote } from '/static/shared/count-words.
 import { linePieces, uopRatio } from '/static/shared/count.js';
 import { partPicker, partSource } from '/static/shared/part-picker.js';
 import { toast } from '/static/shared/notice.js';
-import { postAct } from '/static/js/ask-act.js';
+import { postAct, readManualRequests, binSeen } from '/static/js/ask-act.js';
 
 // production.js: the Production page's operator actions for the per-process
 // node grid, an ES module whose verbs reach the template's data-action
@@ -118,6 +118,11 @@ function allowedOf(btn) {
     try { return JSON.parse(btn.dataset.allowedPayloads || '[]') || []; } catch (e) { return []; }
 }
 
+// reSeen is the page's loader rows as they were drawn when Request Empty was
+// opened (data-loader-tile, domain.TileSeen): the request names them, though the
+// rows redraw under the open modal.
+var reSeen = [];
+
 function openRequestEmptyModal() {
     // Invoked via data-action="openRequestEmptyModal" — args come off
     // the clicked element's dataset. `this` is the clicked button.
@@ -128,6 +133,7 @@ function openRequestEmptyModal() {
     reField.allowed = allowedCodes;
     rePicker.set(allowedCodes[0] || '', { clean: true });
     rePicker.refresh();
+    reSeen = Array.from(document.querySelectorAll('[data-loader-tile]'), function(row) { return JSON.parse(row.dataset.loaderTile); });
     showModal('request-empty-modal');
 }
 
@@ -136,7 +142,7 @@ async function submitRequestEmpty() {
     var payloadCode = rePicker.value();
     if (!payloadCode) { toast('Select a payload', 'warning'); return; }
     try {
-        var answer = await postAct('/api/process-nodes/' + nodeID + '/request-empty', {payload_code: payloadCode});
+        var answer = await postAct('/api/process-nodes/' + nodeID + '/request-empty', {payload_code: payloadCode, seen: reSeen});
         hideModal('request-empty-modal');
         // A 202 pending answer: sent to Core, not known to be done (ask-act.js).
         if (answer && answer.pending) { toast(answer.notice, 'info'); return; }
@@ -146,9 +152,33 @@ async function submitRequestEmpty() {
     }
 }
 
+// rbSeen is the bin the row drew when Load Bin was clicked: the LOAD names it,
+// though the rows redraw under the open modal.
+var rbSeen = {};
+
+// redrawRows has the rows read again, as an htmx button's answer does. A refusal
+// redraws them too: the bin the next press names is the one Core has.
+function redrawRows() {
+    htmx.trigger(document.body, 'refreshProduction');
+}
+
+async function clearBin() {
+    // Invoked via data-action="clearBin" with data-node-id and the row's bin.
+    try {
+        var answer = await postAct('/api/process-nodes/' + this.dataset.nodeId + '/clear-bin', binSeen(this));
+        // A 202 pending answer: sent to Core, not known to be done (ask-act.js).
+        if (answer && answer.pending) { toast(answer.notice, 'info'); return; }
+        toast('Bin cleared', 'success');
+    } catch(e) {
+        toast('Error: ' + e, 'error');
+    } finally {
+        redrawRows();
+    }
+}
+
 async function openLoadBinModal() {
     // Invoked via data-action="openLoadBinModal" with data-node-id,
-    // data-allowed-payloads (JSON array), data-uop-capacity.
+    // data-allowed-payloads (JSON array), data-uop-capacity and the row's bin.
     var nodeID = parseInt(this.dataset.nodeId, 10);
     var allowedCodes = allowedOf(this);
     // defaultCapacity kept as a positional param historically; no
@@ -156,6 +186,7 @@ async function openLoadBinModal() {
     // pull it off the dataset for parity.
     var defaultCapacity = parseInt(this.dataset.uopCapacity, 10) || 0;
     void defaultCapacity;
+    rbSeen = binSeen(this);
     document.getElementById('rb-node-id').value = nodeID;
     document.getElementById('rb-payload-code').value = '';
     rbField.allowed = allowedCodes;
@@ -243,7 +274,7 @@ async function submitLoadBin() {
         // carrier holding nothing is an empty bin, which CLEAR records. The
         // operator station has its own guard and never submits without a count;
         // this page's field is optional and may not be rendered at all.
-        var body = {payload_code: payloadCode, manifest: manifest};
+        var body = Object.assign({payload_code: payloadCode, manifest: manifest}, rbSeen);
         var uopEl = document.getElementById('rb-uop-count');
         var uopRaw = uopEl ? String(uopEl.value).trim() : '';
         if (uopRaw !== '') {
@@ -259,6 +290,7 @@ async function submitLoadBin() {
         toast('Bin loaded', 'success');
     } catch(e) {
         toast('Error: ' + e, 'error');
+        redrawRows();
     }
 }
 
@@ -549,6 +581,8 @@ onSSE('counter-update', function(data) {
     _chartData.hourlyCounts[hour] += delta;
     renderShiftChart();
 });
+// A request made from the form may wait for Core (ask-act.js).
+onSSE('material-refresh', function() { readManualRequests(true); });
 // Core's node list changed: the manual-order form's one list is read again,
 // and a picked node that is no longer on it is unpicked, as a select left on
 // no option sends none.
@@ -689,7 +723,7 @@ async function createOrder() {
         if (answer && answer.pending) { toast(answer.notice, 'info'); resetOrderForm(); return; }
         toast('Order created', 'success');
         resetOrderForm();
-    } catch (e) { toast('Error: ' + e, 'error'); }
+    } catch (e) { toast('Error: ' + e, 'error'); } finally { if (t === 'retrieve') readManualRequests(); }
 }
 
 function resetOrderForm() {
@@ -722,6 +756,7 @@ updateOrderForm();
 // single-source.
 delegateActions(document.body, {
     autofillNodeDefaults,
+    clearBin,
     clearLinesideBucket,
     closeLoadBinModal,
     createOrder,

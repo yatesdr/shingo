@@ -57,7 +57,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -73,7 +72,6 @@
         "dwell_minutes": 5,
         "board_shows_all_parts": false
       },
-      "can_skip": false,
       "swap_ready": false,
       "releases_as_pair": false,
       "release_offers": {
@@ -117,7 +115,15 @@
           "delivers_empty": false,
           "source": "SMN_H1"
         }
-      ]
+      ],
+      "seen": {
+        "node_id": 1,
+        "node": "SMN_H1",
+        "bin_id": null,
+        "orders": [
+          1
+        ]
+      }
     },
     {
       "node": {
@@ -146,7 +152,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Homes",
         "role": "produce",
         "layout": "dedicated_positions",
         "replenishment": "operator",
@@ -162,10 +167,15 @@
         "dwell_minutes": 5,
         "board_shows_all_parts": false
       },
-      "can_skip": false,
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 2,
+        "node": "SMN_H2",
+        "bin_id": null,
+        "orders": []
+      }
     }
   ],
   "cell_version": "<version>",
@@ -177,7 +187,9 @@
       "cell": "CELL-3",
       "part": "PART-A",
       "role": "consume",
-      "carrier": "TOTE-1",
+      "carriers": [
+        "TOTE-1"
+      ],
       "have_uop": 12,
       "capacity_uop": 0,
       "incoming": false,

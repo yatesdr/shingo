@@ -20,9 +20,9 @@ import (
 // v185Moves), each row undone by construction or by the inverse beside it; the
 // edge_registry.station_id drop, the uid index swap, the JSON guard, the
 // comments and the registry fold (up only, a named loss of v185Down) are by hand.
-// One transaction (v185Begin first: statement_timeout off, then every table
-// locked ACCESS EXCLUSIVE so a held reader fails it with 55P03 before a row
-// moves), and idempotent, since the runner re-runs a migration whose verify fails.
+// One transaction (v185Begin first: every table locked ACCESS EXCLUSIVE, so a
+// held reader fails it with 55P03 before a row moves), and idempotent, since the
+// runner re-runs a migration whose verify fails.
 // PIN: TestV185_EveryOpHasItsInverse
 // PIN: TestV185_AHeldReaderStopsUpAndDown
 
@@ -330,13 +330,9 @@ func v185Exec(tx *sql.Tx, step, q string) error {
 	return nil
 }
 
-// v185Begin is up's and down's first two steps (the header's 1 and 2):
-// statement_timeout off for the transaction, then ACCESS EXCLUSIVE on every
-// table of v185Tables that is there.
+// v185Begin is up's and down's first step: ACCESS EXCLUSIVE on every table of
+// v185Tables that is there.
 func v185Begin(tx *sql.Tx) error {
-	if err := v185Exec(tx, "statement_timeout", `SET LOCAL statement_timeout = 0`); err != nil {
-		return err
-	}
 	var present []string
 	for _, t := range v185Tables() {
 		if schema.TableExists(tx, t) {
@@ -351,7 +347,7 @@ func v185Up(tx *sql.Tx) error {
 	if err := v185Begin(tx); err != nil {
 		return err
 	}
-	// 3. Renames, adds, and the drops no move reads.
+	// 2. Renames, adds, and the drops no move reads.
 	for _, r := range v185Ops.renames {
 		if schema.ColumnExists(tx, r.table, r.from) {
 			if err := v185Exec(tx, "rename "+r.table+"."+r.from,
@@ -387,7 +383,7 @@ func v185Up(tx *sql.Tx) error {
 			return err
 		}
 	}
-	// 4. The moves, the registry fold last among them.
+	// 3. The moves, the registry fold last among them.
 	if err := v185Exec(tx, "the JSON guard", v185JSONGuardOn); err != nil {
 		return err
 	}
@@ -402,7 +398,7 @@ func v185Up(tx *sql.Tx) error {
 	if err := v185FoldRegistry(tx); err != nil {
 		return err
 	}
-	// 5. The drop the fold read, then the constraints.
+	// 4. The drop the fold read, then the constraints.
 	if err := v185Exec(tx, "drop edge_registry.station_id", `ALTER TABLE edge_registry DROP COLUMN IF EXISTS station_id`); err != nil {
 		return err
 	}
@@ -421,7 +417,7 @@ func v185Up(tx *sql.Tx) error {
 			return err
 		}
 	}
-	// 6. The rationale comments, under the end-state names, so a plant database
+	// 5. The rationale comments, under the end-state names, so a plant database
 	// carries what a new one is born with.
 	return v185Exec(tx, "comments", v185CommentsFor(tx, schema.Comments))
 }

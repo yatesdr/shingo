@@ -3,9 +3,6 @@
 package engine
 
 import (
-	"regexp"
-	"strconv"
-	"strings"
 	"time"
 
 	"shingoedge/config"
@@ -18,10 +15,10 @@ import (
 // offers (runRelease, with the changeover's purpose where the tile shows one),
 // and CUTOVER (CompleteProcessProductionCutover) once the gate reads complete
 // with no blockers. It reads what the screen reads and writes nothing itself.
-// A refusal is read as a person reads it: "a carrier is on its way" is waited
-// out and START pressed on the next sweep; "order N is staged" has that order
-// released, then START again; anything else names nothing to do from the
-// screen, so it is logged once and the changeover left.
+// A refusal is read by its type: one that ends when Core answers (WaitsOnCore:
+// Core not yet heard, a spot it has not said, a start already waiting on it)
+// is waited out and START pressed on the next sweep; anything else names
+// nothing to do from the screen, so it is logged once and the changeover left.
 
 type coState int
 
@@ -102,8 +99,6 @@ func (op *simOperator) resolve(c config.SimChangeover) (processID, styleID int64
 	return 0, 0, false
 }
 
-var stagedBlocker = regexp.MustCompile(`order (\d+) is staged`)
-
 func (op *simOperator) pressStart(r *changeoverRun) {
 	pid, sid, ok := op.resolve(r.cfg)
 	if !ok {
@@ -125,18 +120,11 @@ func (op *simOperator) pressStart(r *changeoverRun) {
 		return
 	}
 	msg := err.Error()
-	staged := stagedBlocker.FindAllStringSubmatch(msg, -1)
-	switch {
-	case strings.Contains(msg, "a carrier is on its way") || len(staged) > 0:
+	if WaitsOnCore(err) {
 		op.say(r, "START refused, waiting it out: "+msg)
-		for _, m := range staged {
-			if id, err := strconv.ParseInt(m[1], 10, 64); err == nil {
-				op.pressReleaseNow(id)
-			}
-		}
-	default:
-		op.leave(r, "START refused with nothing to wait for: "+msg)
+		return
 	}
+	op.leave(r, "START refused with nothing to wait for: "+msg)
 }
 
 // pressCutoverWhenReady presses CUTOVER once the gate has read can_complete with

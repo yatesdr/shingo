@@ -11,14 +11,6 @@ import (
 	"shingoedge/store/counters"
 )
 
-func seedCounterFixture(t *testing.T, db *store.DB) (procID, styleID, rpID int64) {
-	t.Helper()
-	procID, styleID = testdb.SeedProcessStyle(t, db, "PressLine", "StyleA")
-	rpID, err := db.CreateReportingPoint("PLC1", "P42_SNF3", styleID)
-	testutil.MustNoErr(t, err, "create reporting point")
-	return procID, styleID, rpID
-}
-
 // bucketAt turns an RFC3339 UTC instant into the hour bucket it belongs to.
 func bucketAt(t *testing.T, rfc3339 string) int64 {
 	t.Helper()
@@ -43,7 +35,7 @@ func TestHourlyTotals_ReportsPlantLocalHours(t *testing.T) {
 		t.Skipf("no tzdata for America/Chicago: %v", err)
 	}
 	db := testdb.Open(t)
-	procID, styleID, _ := seedCounterFixture(t, db)
+	procID, styleID := testdb.SeedProcessStyle(t, db, "PressLine", "StyleA")
 	svc := NewCounterService(db, loc)
 
 	// 07:00 and 08:00 plant-local on the asked day.
@@ -76,7 +68,7 @@ func TestHourlyTotals_DSTFallBackSumsTheRepeatedHour(t *testing.T) {
 		t.Skipf("no tzdata for America/Chicago: %v", err)
 	}
 	db := testdb.Open(t)
-	procID, styleID, _ := seedCounterFixture(t, db)
+	procID, styleID := testdb.SeedProcessStyle(t, db, "PressLine", "StyleA")
 	svc := NewCounterService(db, loc)
 
 	mustUpsert(t, db, procID, styleID, bucketAt(t, "2026-11-01T06:00:00Z"), 40) // 01:00 CDT

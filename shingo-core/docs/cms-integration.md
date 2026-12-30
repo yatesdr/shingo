@@ -1,6 +1,6 @@
 # Shingo → CMS Integration
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 The **reference** for the CMS feed: what the integration does, where each piece
 lives, and which rules are load-bearing. Where a claim here is subtle, the file
@@ -119,17 +119,16 @@ bin moves
 an Edge clears a bin            the bin.clear ask (protocol.AskBinClear)
   └─ Doors.AskBinClear → binClear           www/doors.go, www/handlers_telemetry.go
        └─ ClearForReuseStampAndBookDeparture    engine/cms_transactions.go
-            ├─ buildClearDeparture
-            │    └─ material.BuildClearTransactions
-            │         ├─ FindCMSBoundary(node)  ← BEFORE the bin is read
-            │         ├─ no boundary → nothing
-            │         └─ rows: −count at that one boundary
-            │    └─ error or uncounted lines → cmsBuildFailures++ and a log line
-            │       naming the payload and uop_remaining, which the clear destroys
-            ├─ no rows → binManifest.ClearForReuseResolved (its own transaction)
-            └─ rows → ONE transaction:
+            ├─ readDeparture → material.ReadDeparture  ← BEFORE the transaction
+            │    ├─ FindCMSBoundary(node)  ← BEFORE the bin is read
+            │    ├─ no boundary → nothing
+            │    └─ error → cmsBuildFailures++ and a log line naming the payload
+            │       and uop_remaining, which the clear destroys
+            └─ binManifest.ClearForReuseResolved, ONE transaction:
+                 ├─ the clear, which answers the count it took (Written.Gone)
+                 ├─ departureRows → Departure.Rows(gone): −count at that boundary
+                 │    └─ uncounted lines → cmsBuildFailures++ and a log line
                  ├─ cms.CreateInTx(tx, rows)     ← fails ⇒ the clear is REFUSED
-                 ├─ binManifest.ClearForReuseTx(tx, …)
                  ├─ commit
                  └─ Events.Emit(EventCMSTransaction)   ← after the commit, never before
 
@@ -233,7 +232,7 @@ is derived from. So:
   clear then fails.
 
 One transaction is the only arrangement with neither failure, and it is reachable
-because `BinManifestService.ClearForReuseTx` takes a caller's `*sql.Tx` and
+because `BinManifestService.ClearForReuseAtTx` takes a caller's `*sql.Tx` and
 `cms.CreateInTx` writes the rows on it. If the row write fails the clear is
 **refused** — the operator presses the button again, which is recoverable; a
 clear that silently drops inventory is not. Same family as `MarkInflight`

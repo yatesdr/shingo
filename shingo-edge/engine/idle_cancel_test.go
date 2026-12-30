@@ -50,8 +50,6 @@ func newIdleLine(t *testing.T, ago time.Duration) *idleLine {
 	_, err = db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "ensure runtime")
 	setLevel(t, db, nodeID, claimID, 0)
-	_, err = db.CreateReportingPoint("PLC1", "COUNT", styleID)
-	testutil.MustNoErr(t, err, "create reporting point")
 	l := &idleLine{eng: eng, db: db, processID: procID, nodeID: nodeID, styleID: styleID}
 	l.lastPart(t, ago)
 	eng.stationHealth.onRead("PLC1", "COUNT", "")
@@ -66,7 +64,7 @@ func newIdleLine(t *testing.T, ago time.Duration) *idleLine {
 func (l *idleLine) lastPart(t *testing.T, ago time.Duration) {
 	t.Helper()
 	at := time.Now().Add(-ago).UTC().Format("2006-01-02 15:04:05")
-	_, err := l.db.DB.Exec(`UPDATE reporting_points SET last_poll_at=?, last_part_at=? WHERE plc_name='PLC1' AND tag_name='COUNT'`, at, at)
+	_, err := l.db.DB.Exec(`UPDATE line_counters SET last_poll_at=?, last_part_at=? WHERE plc_name='PLC1' AND tag_name='COUNT'`, at, at)
 	testutil.MustNoErr(t, err, "set the last part")
 }
 
@@ -129,17 +127,17 @@ func (l *idleLine) status(t *testing.T, id int64) protocol.Status {
 	return o.Status
 }
 
-func (l *idleLine) hold(t *testing.T) domain.ReorderHold {
+func (l *idleLine) hold(t *testing.T) domain.KeeperHold {
 	t.Helper()
 	rt, err := l.db.GetProcessNodeRuntime(l.nodeID)
 	testutil.MustNoErr(t, err, "read the runtime row")
-	return rt.ReorderHold
+	return rt.AutoReorder.Held
 }
 
 // TestIdleCancel_TheHourSendsBackAParkedPairAndSwitchesOff: a line silent past
 // its hour with both legs of a swap parked at a station wait. One demand pass
 // cancels both with the rule's reason, sends Core a cancel that never expires
-// for each, switches the position off, and the same pass's level half asks for
+// for each, holds the position idle, and the same pass's level half asks for
 // nothing though the position is armed at 0 with nothing coming.
 func TestIdleCancel_TheHourSendsBackAParkedPairAndSwitchesOff(t *testing.T) {
 	t.Parallel()
@@ -153,11 +151,11 @@ func TestIdleCancel_TheHourSendsBackAParkedPairAndSwitchesOff(t *testing.T) {
 			t.Errorf("order %d is %s after the idle hour, want cancelled", id, got)
 		}
 	}
-	if got := l.hold(t); got != domain.ReorderHoldOff {
-		t.Errorf("the position holds %q, want off", got)
+	if got := l.hold(t); got != domain.HoldIdle {
+		t.Errorf("the position holds %q, want idle", got)
 	}
 	if got := countOrders(t, l.db); got != 2 {
-		t.Errorf("orders after the pass = %d, want 2: the level half re-asked at a position the rule switched off", got)
+		t.Errorf("orders after the pass = %d, want 2: the level half re-asked at a position the rule held", got)
 	}
 	rows, err := l.db.DB.Query(`SELECT payload FROM outbox WHERE msg_type=?`, protocol.TypeOrderCancel)
 	testutil.MustNoErr(t, err, "read the outbox")
@@ -212,8 +210,13 @@ func TestIdleCancel_WhatItLeavesAlone(t *testing.T) {
 				l.processID, l.styleID, at, at)
 			testutil.MustNoErr(t, err, "end a changeover")
 		}},
-		{name: "someone said go half an hour ago", ago: 2 * time.Hour, legs: []leg{parked}, setup: func(t *testing.T, l *idleLine) {
-			testutil.MustNoErr(t, processes.GoReorder(l.db.DB, l.nodeID, time.Now().Add(-30*time.Minute)), "go")
+		{name: "someone restarted it half an hour ago", ago: 2 * time.Hour, legs: []leg{parked}, setup: func(t *testing.T, l *idleLine) {
+			testutil.MustNoErr(t, processes.RestartKeepers(l.db.DB, l.nodeID, time.Now().Add(-30*time.Minute),
+				domain.KeeperAutoReorder), "restart")
+		}},
+		{name: "the line was switched on half an hour ago", ago: 2 * time.Hour, legs: []leg{parked}, setup: func(t *testing.T, l *idleLine) {
+			testutil.MustNoErr(t, processes.FlipAutoReorder(l.db.DB, l.processID, true, "Pat", domain.FlipFromProcesses,
+				time.Now().Add(-30*time.Minute)), "switch the line on")
 		}},
 		{name: "the counter has failed since its last read", ago: 2 * time.Hour, legs: []leg{parked}, setup: func(t *testing.T, l *idleLine) {
 			l.eng.stationHealth.onRead("PLC1", "COUNT", "not connected")
@@ -235,49 +238,44 @@ func TestIdleCancel_WhatItLeavesAlone(t *testing.T) {
 					t.Errorf("order %d was cancelled", id)
 				}
 			}
-			if got := l.hold(t); got != domain.ReorderHoldNone {
+			if got := l.hold(t); got != domain.HoldNone {
 				t.Errorf("the position holds %q, want nothing", got)
 			}
 		})
 	}
 }
 
-// TestIdleCancel_APartAfterTheStopEndsTheOff: the rule's off ends at the first
-// part the line counts after the stop. An off an older Core wrote at a running
-// line does not end with the line running on, only after a stop.
+// TestIdleCancel_APartAfterTheStopEndsTheOff: the rule's idle hold ends at the
+// first part the line counts after the stop. A person's hold and a retry do not end at a part.
 func TestIdleCancel_APartAfterTheStopEndsTheOff(t *testing.T) {
 	t.Parallel()
-	t.Run("the rule's own off", func(t *testing.T) {
+	t.Run("the rule's own hold", func(t *testing.T) {
 		t.Parallel()
 		l := newIdleLine(t, 61*time.Minute)
 		l.addLegs(t, parked)
 		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.ReorderHoldOff {
-			t.Fatalf("the position holds %q after the hour, want off", got)
+		if got := l.hold(t); got != domain.HoldIdle {
+			t.Fatalf("the position holds %q after the hour, want idle", got)
 		}
-		l.lastPart(t, -time.Second) // a part, a second after now: after the off was set
+		l.lastPart(t, -time.Second) // a part, a second after now: after the hold was set
 		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.ReorderHoldNone {
+		if got := l.hold(t); got != domain.HoldNone {
 			t.Errorf("the position holds %q after the line counted again, want nothing", got)
 		}
 	})
-	t.Run("an older Core's off at a running line", func(t *testing.T) {
-		t.Parallel()
-		l := newIdleLine(t, time.Minute)
-		_, err := processes.HoldReorder(l.db.DB, l.nodeID, domain.ReorderHoldOff, time.Now().Add(-time.Minute), "Core gave up")
-		testutil.MustNoErr(t, err, "an older Core's off")
-		l.eng.idleCancelLines()
-		l.lastPart(t, -time.Second)
-		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.ReorderHoldOff {
-			t.Fatalf("the line ran on and the off became %q; only a stop and a restart, or a go, end it", got)
-		}
-		l.lastPart(t, 61*time.Minute) // the line stops
-		l.eng.idleCancelLines()
-		l.lastPart(t, -2*time.Second) // and starts again
-		l.eng.idleCancelLines()
-		if got := l.hold(t); got != domain.ReorderHoldNone {
-			t.Errorf("after a stop and a restart the position holds %q, want nothing", got)
-		}
-	})
+	for _, held := range []domain.KeeperHold{domain.HoldRetry, domain.HoldPerson} {
+		t.Run("a "+string(held)+" hold through a stop and a restart", func(t *testing.T) {
+			t.Parallel()
+			l := newIdleLine(t, time.Minute)
+			holdAt(t, l.eng, l.nodeID, domain.KeeperAutoReorder, held, time.Now().Add(-time.Minute), "Pat")
+			l.eng.idleCancelLines()
+			l.lastPart(t, 61*time.Minute)
+			l.eng.idleCancelLines()
+			l.lastPart(t, -2*time.Second)
+			l.eng.idleCancelLines()
+			if got := l.hold(t); got != held {
+				t.Errorf("a part after a stop ended a %s hold (now %q); only a person's restart does", held, got)
+			}
+		})
+	}
 }

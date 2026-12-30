@@ -134,6 +134,35 @@ func WriteCorrectionTx(ex Execer, c Correction) error {
 	return nil
 }
 
+// PersonCountSQL picks the rows of station_log a person counted a seat by: a
+// count, or a bind by count, whose by is no Core actor. It is written as
+// idx_station_log_person_count's predicate, which a plan must match to use it.
+// PIN: TestV220_UpAndDown
+const PersonCountSQL = `(kind = 'count' OR kind = 'bind' AND body->>'reason' = 'count')
+			AND COALESCE(body->>'by', '') NOT IN ('', '` + protocol.ActorCoreLifecycle + `')`
+
+// SeatClosedSQL is whether a disagreement at seat (NULL for one its draw did
+// not name) of node closed in station's log between two rows, each written as
+// its era and its id: a draw stood there (verdict row 3), or a person counted
+// there. Each part takes the first row after the earlier one in the order of
+// its own index, and only that row is held to the later one: Postgres judges a
+// range of (era, id) by the era alone, and takes it for a few rows. The key's
+// first column has a bound of its own, as a scan ends on no other.
+// PIN: TestApplyPage_APageReadsItsOwnRowsNotItsStations
+func SeatClosedSQL(station, node, seat, after, before string) string {
+	closed := func(table, key, at, where string) string {
+		return `EXISTS (SELECT 1 FROM (SELECT era, id FROM ` + table + ` WHERE station_uid = ` + station + ` AND ` + where + `
+			   AND ` + key + ` <= ` + at + ` AND (` + key + `, era, id) > (` + at + `, ` + after + `)
+			 ORDER BY ` + key + `, era, id LIMIT 1) c WHERE (c.era, c.id) < (` + before + `))`
+	}
+	stood := func(kind string) string {
+		return closed("station_log_verdicts", "node", node, "kind = '"+kind+"' AND m6_row = 3 AND seat = COALESCE("+seat+", 0)")
+	}
+	// hold_carried is stationlog's KindHoldCarried, the other kind judged row 3.
+	return `(` + stood(protocol.LogKindDraw) + ` OR ` + stood("hold_carried") + `
+			OR ` + closed("station_log", "(body->'seat')", "to_jsonb("+seat+")", PersonCountSQL) + `)`
+}
+
 // WriteSeatCorrectionTx keeps row 4's seat correction c (Core's cart c.Cart
 // at seat c.Seat of c.Node, on the draw c.AsOf, in c.State) where the seat
 // held seatCart: one row per disagreement. The seat's latest correction is
@@ -142,8 +171,8 @@ func WriteCorrectionTx(ex Execer, c Correction) error {
 // bind by count, whose by is a person: protocol.IsLifecycleActor) since its
 // last row. A draw on it moves its last row, cause, state and made_at (never
 // sent_at, so a row sent stays sent); one at or below that row writes nothing;
-// any other opens a row. At most two statements: the latest, then the write,
-// its probes bounded by that row's values (stationlog.closedSince).
+// any other opens a row. At most two statements: the latest, then the write
+// with what closed it (SeatClosedSQL).
 // PIN: TestCorrection_ADisagreementKeepsOneSeatCorrection, TestCorrection_APersonsCountAtTheSeatClosesADisagreement
 // PIN: TestCorrection_ACorrectionIsDueOnce
 func WriteSeatCorrectionTx(tx *sql.Tx, c Correction, seatCart int64) error {
@@ -171,15 +200,9 @@ func WriteSeatCorrectionTx(tx *sql.Tx, c Correction, seatCart int64) error {
 		open = l.id
 	}
 	if _, err := tx.Exec(`WITH open AS (
-			SELECT $11::bigint AS id
-			 WHERE $11::bigint IS NOT NULL
-			   AND NOT EXISTS (SELECT 1 FROM station_log_verdicts v
-			        WHERE v.station_uid = $1 AND (v.era, v.id) > ($12, $13) AND (v.era, v.id) < ($6, $7)
-			          AND v.m6_row = 3 AND v.node = $3 AND v.seat = COALESCE($2::bigint, 0))
-			   AND NOT EXISTS (SELECT 1 FROM station_log g
-			        WHERE g.station_uid = $1 AND (g.era, g.id) > ($12, $13) AND (g.era, g.id) < ($6, $7)
-			          AND (g.kind = 'count' OR (g.kind = 'bind' AND g.body->>'reason' = 'count'))
-			          AND g.body->'seat' = to_jsonb($2::bigint) AND COALESCE(g.body->>'by', '') NOT IN ('', $10))),
+			SELECT $10::bigint AS id
+			 WHERE $10::bigint IS NOT NULL
+			   AND NOT `+SeatClosedSQL("$1", "$3", "$2::bigint", "$11::bigint, $12::bigint", "$6::bigint, $7::bigint")+`),
 		moved AS (
 			UPDATE station_log_corrections c SET as_of_era = $6, as_of = $7, cause = $8, made_at = now(), state = $9::text
 			  FROM open o WHERE c.id = o.id RETURNING c.id)
@@ -187,8 +210,7 @@ func WriteSeatCorrectionTx(tx *sql.Tx, c Correction, seatCart int64) error {
 		SELECT $1, $2::bigint, $3, '`+CorrectionSeat+`', $4, $5, $6, $7, $8, $9::text
 		 WHERE NOT EXISTS (SELECT 1 FROM moved)
 		ON CONFLICT (station_uid, kind, node, cart, as_of_era, as_of) WHERE sent_at IS NULL DO NOTHING`,
-		c.Station, seat, c.Node, c.Cart, seatCart, c.AsOfEra, c.AsOf, c.Cause, c.State,
-		protocol.ActorCoreLifecycle, open, l.era, l.asOf); err != nil {
+		c.Station, seat, c.Node, c.Cart, seatCart, c.AsOfEra, c.AsOf, c.Cause, c.State, open, l.era, l.asOf); err != nil {
 		return fmt.Errorf("keep station %s's seat correction at %s: %w", c.Station, c.Node, err)
 	}
 	return nil

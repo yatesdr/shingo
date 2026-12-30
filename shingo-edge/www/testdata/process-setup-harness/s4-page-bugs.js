@@ -81,7 +81,7 @@ async function applyTick(page) {
         await page.settle();
     }
 }
-const COUNTER = { id: 51, label: 'Station 1', tag_name: 'S1.Count', tag_name_2: '', last_poll_at: '', ratio: null, strokes_since_click: 0, stopped: false };
+const COUNTER = { id: 51, label: 'Station 1', plc_name: 'PLC_A', tag_name: 'S1.Count', tag_name_2: '', last_poll_at: '', ratio: null, strokes_since_click: 0, stopped: false };
 const COUNTER_ROUTES = route([
     ['GET', /^\/api\/processes\/1\/station-counters$/, () => [COUNTER]],
     // The dry run, one read for the whole process: every position countable.

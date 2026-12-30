@@ -117,3 +117,55 @@ func TestOrderPlacesBinAt(t *testing.T) {
 		})
 	}
 }
+
+// TestArrivingAndDeparted pins the two order-level words over the steps still
+// to run: arriving while a step of the rest sets a bin on one of the process's
+// nodes, the process's while a step of the rest sets or lifts one there, and
+// departed once none does. A wait is neither.
+func TestArrivingAndDeparted(t *testing.T) {
+	t.Parallel()
+	process := []string{"LINE", "B"}
+	for _, tc := range []struct {
+		name               string
+		rest               []ComplexOrderStep
+		arriving, departed bool
+	}{
+		{"a supply still to fetch and set down", []ComplexOrderStep{
+			{Action: ActionPickup, Node: "IN"}, {Action: ActionDropoff, Node: "STG"},
+			{Action: ActionWait, Node: "STG"}, {Action: ActionPickup, Node: "STG"}, {Action: ActionDropoff, Node: "LINE"},
+		}, true, false},
+		{"an evac waiting to lift is the process's, not arriving", []ComplexOrderStep{
+			{Action: ActionWait, Node: "LINE"}, {Action: ActionPickup, Node: "LINE"}, {Action: ActionDropoff, Node: "OUT"},
+		}, false, false},
+		{"an evac that has lifted has departed", []ComplexOrderStep{
+			{Action: ActionDropoff, Node: "OUT"},
+		}, false, true},
+		{"a supply redirected home from staging has departed", []ComplexOrderStep{
+			{Action: ActionPickup, Node: "STG"}, {Action: ActionDropoff, Node: "IN"},
+		}, false, true},
+		{"a refill to the back is arriving at the process", []ComplexOrderStep{
+			{Action: ActionDropoff, Node: "OUT"}, {Action: ActionPickup, Node: "IN"}, {Action: ActionDropoff, Node: "B"},
+		}, true, false},
+		{"set down, then taken off again, is not arriving but is the process's", []ComplexOrderStep{
+			{Action: ActionDropoff, Node: "LINE"}, {Action: ActionPickup, Node: "LINE"}, {Action: ActionDropoff, Node: "OUT"},
+		}, false, false},
+		{"only a wait at the line", []ComplexOrderStep{{Action: ActionWait, Node: "LINE"}}, false, true},
+		{"nothing left to run", nil, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := Arriving(tc.rest, process...); got != tc.arriving {
+				t.Errorf("Arriving = %v, want %v", got, tc.arriving)
+			}
+			if got := Departed(tc.rest, process...); got != tc.departed {
+				t.Errorf("Departed = %v, want %v", got, tc.departed)
+			}
+		})
+	}
+	if !Departed([]ComplexOrderStep{{Action: ActionDropoff, Node: ""}}, "") {
+		t.Error("a blank node is never the process's")
+	}
+	if Arriving([]ComplexOrderStep{{Action: ActionDropoff, Node: "LINE"}}) {
+		t.Error("no nodes: arriving nowhere")
+	}
+}

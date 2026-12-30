@@ -45,7 +45,6 @@ func newMirrorRig(t *testing.T) *mirrorRig {
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
 	eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
-	eng.coreSync = newCoreSyncService(eng)
 	_, nodeID := seedProcessNode(t, db)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "the position's runtime row")
@@ -103,11 +102,11 @@ func (r *mirrorRig) history(id int64) []string {
 	return out
 }
 
-func (r *mirrorRig) hold() domain.ReorderHold {
+func (r *mirrorRig) hold() domain.KeeperHold {
 	r.t.Helper()
 	rt, err := r.db.GetProcessNodeRuntime(r.nodeID)
 	testutil.MustNoErr(r.t, err, "read the runtime row")
-	return rt.ReorderHold
+	return rt.AutoReorder.Held
 }
 
 // expect fails unless the events since the last expect are want, then starts
@@ -375,7 +374,7 @@ func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 		core       func(r *mirrorRig)
 		wantStatus protocol.Status
 		wantEvents []string
-		wantHold   domain.ReorderHold
+		wantHold   domain.KeeperHold
 	}{
 		{
 			name: "order.cancelled on a live row",
@@ -384,7 +383,7 @@ func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 			},
 			wantStatus: protocol.StatusCancelled,
 			wantEvents: []string{"status in_transit->cancelled", "completed", "cancelled by Core"},
-			wantHold:   domain.ReorderHoldPaused,
+			wantHold:   domain.HoldRetry,
 		},
 		{
 			name: "order.cancelled echoing the operator's abort",
@@ -395,7 +394,7 @@ func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 				r.h.HandleOrderCancelled(wire, &protocol.OrderCancelled{OrderUUID: "co-leg", Reason: "cancelled by operator"})
 			},
 			wantStatus: protocol.StatusCancelled,
-			wantHold:   domain.ReorderHoldNone,
+			wantHold:   domain.HoldNone,
 		},
 		{
 			name: "a reconcile snapshot that says cancelled, on a live row",
@@ -405,7 +404,7 @@ func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 			},
 			wantStatus: protocol.StatusCancelled,
 			wantEvents: []string{"status in_transit->cancelled", "completed"},
-			wantHold:   domain.ReorderHoldNone,
+			wantHold:   domain.HoldNone,
 		},
 		{
 			name: "order.error on a live row",
@@ -414,7 +413,7 @@ func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 			},
 			wantStatus: protocol.StatusFailed,
 			wantEvents: []string{"status in_transit->failed", "completed", "failed"},
-			wantHold:   domain.ReorderHoldPaused,
+			wantHold:   domain.HoldRetry,
 		},
 		{
 			name: "order.error on a row the operator aborted",
@@ -425,7 +424,7 @@ func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 				r.h.HandleOrderError(wire, &protocol.OrderError{OrderUUID: "co-leg", ErrorCode: "fleet_failed", Detail: fleet})
 			},
 			wantStatus: protocol.StatusCancelled,
-			wantHold:   domain.ReorderHoldNone,
+			wantHold:   domain.HoldNone,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -454,7 +453,7 @@ func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 // order.error invalid_state is a refused release, and its rollback reads the
 // row's status for whether a release went out: on an in_transit row (the
 // RELEASE tap's write) it rolls back to staged, clears the intent and writes the
-// sentence the release chip shows; on a staged row it changes nothing, intent
+// sentence the position's panel shows; on a staged row it changes nothing, intent
 // and all.
 //
 // Expected to flip when the RELEASE tap stops writing in_transit for an order
@@ -463,7 +462,7 @@ func TestStatusMirrorPin_TheCancelToastAndTheHoldNeedTheRowLive(t *testing.T) {
 func TestStatusMirrorPin_ARejectionIsIgnoredUnlessTheRowIsInTransit(t *testing.T) {
 	t.Parallel()
 	const intent = `{"station_wait":0,"sent_at":"2026-11-17T09:00:00Z"}`
-	const sentence = "Core rejected the release: the fleet did not take it. Click release to retry."
+	const sentence = "RELEASE refused: the fleet did not take it"
 	for _, tc := range []struct {
 		name        string
 		from        protocol.Status

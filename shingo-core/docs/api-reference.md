@@ -1,6 +1,6 @@
 # API Reference
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 The `/api` endpoints return JSON; the routes outside `/api` are pages and form posts. Protected endpoints require authentication via session cookie (log in through the web UI).
 
@@ -10,7 +10,7 @@ Base URL: `http://<host>:8083`
 
 <!-- generated: shingo-core/www/router.go routes -->
 
-251 routes (120 behind `requireAuth`, 10 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
+252 routes (120 behind `requireAuth`, 14 registered only in a `sim` build), from `NewRouter` in `shingo-core/www/router.go`. **Auth**: `login` is behind `h.requireAuth` (a session cookie from `/login`); `public` needs none. Grouped by area: everything outside `/api` under *Pages and forms*, then one section per first path segment under `/api`; within a section, by path then method.
 
 ### Pages and forms
 
@@ -412,11 +412,15 @@ Base URL: `http://<host>:8083`
 |---|---|---|---|
 | `POST` | `/api/sim/cancel-fails` | `apiSimCancelFails` (sim build) | public |
 | `POST` | `/api/sim/create-fails` | `apiSimCreateFails` (sim build) | public |
+| `POST` | `/api/sim/no-cart` | `apiSimNoCart` (sim build) | public |
 | `DELETE` | `/api/sim/rig/log-page` | `apiSimPageRigDisarm` (sim build) | public |
 | `GET` | `/api/sim/rig/log-page` | `apiSimPageRigs` (sim build) | public |
 | `POST` | `/api/sim/rig/log-page` | `apiSimPageRigArm` (sim build) | public |
 | `POST` | `/api/sim/robot/deck` | `apiSimRobotDeck` (sim build) | public |
 | `POST` | `/api/sim/robot/fault` | `apiSimRobotFault` (sim build) | public |
+| `POST` | `/api/sim/robot/hold` | `apiSimRobotHold` (sim build) | public |
+| `POST` | `/api/sim/robot/place` | `apiSimRobotPlace` (sim build) | public |
+| `POST` | `/api/sim/robot/restart` | `apiSimRobotRestart` (sim build) | public |
 | `GET` | `/api/sim/robots` | `apiSimRobots` (sim build) | public |
 | `POST` | `/api/sim/speed` | `apiSimSetSpeed` (sim build) | public |
 | `GET` | `/api/sim/status` | `apiSimStatus` (sim build) | public |

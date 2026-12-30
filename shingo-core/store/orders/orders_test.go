@@ -7,7 +7,9 @@ package orders_test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +67,7 @@ func fleetYes(t *testing.T, db *sql.DB, id int64, from protocol.Status, job, det
 	if !took {
 		t.Fatalf("order %d: the ask found it moved from %s or already asking", id, from)
 	}
-	_, yes, err := orders.FleetYesTx(tx, id, from, job, "", nil, detail, "", "", nil)
+	_, yes, err := orders.FleetYesTx(tx, id, from, job, "", "", nil, detail, "", "", nil)
 	testutil.MustNoErr(t, err, "the fleet's yes")
 	if !yes {
 		t.Fatalf("order %d: the fleet's yes found no ask %s in %s", id, job, from)
@@ -593,16 +595,12 @@ func TestNarrowUpdates(t *testing.T) {
 	o := newPendingOrder("narrow")
 	testutil.MustNoErr(t, orders.Create(db, o), "Create")
 
-	testutil.MustNoErr(t, orders.UpdateSourceNode(db, o.ID, "STORAGE-B2"), "UpdateSourceNode")
 	testutil.MustNoErr(t, orders.UpdateDeliveryNode(db, o.ID, "LINE2-IN"), "UpdateDeliveryNode")
 	testutil.MustNoErr(t, orders.UpdatePriority(db, o.ID, 42), "UpdatePriority")
 	testutil.MustNoErr(t, orders.UpdatePayloadCode(db, o.ID, "PART-B"), "UpdatePayloadCode")
 	testutil.MustNoErr(t, orders.UpdateWaitIndex(db, o.ID, 0, 3), "UpdateWaitIndex")
 
 	got, _ := orders.Get(db, o.ID)
-	if got.SourceNode != "STORAGE-B2" {
-		t.Errorf("SourceNode = %q, want STORAGE-B2", got.SourceNode)
-	}
 	if got.DeliveryNode != "LINE2-IN" {
 		t.Errorf("DeliveryNode = %q, want LINE2-IN", got.DeliveryNode)
 	}
@@ -725,9 +723,13 @@ func TestCountByDeliveryNode(t *testing.T) {
 }
 
 // TestListInFlightByDeliveryNodes_IsTheGatesSet pins the bins row's inbound
-// list to the dropoff gate's count: for every delivery name, the rows listed
+// list to the dropoff gate's count: for every node name, the rows listed
 // are exactly as many as CountInFlightByDeliveryNodeExcluding(name, 0) counts,
-// in order id order, each with the order's Edge UUID.
+// less the robots that only stand there, in order id order, each with the order's
+// Edge UUID. The set is the orders
+// holding a claimed bin that will set one down there: at the last drop whatever
+// the status, and on the way there while the order is live and that step is
+// still to run.
 func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 	t.Parallel()
 	d := testdb.Open(t)
@@ -750,29 +752,68 @@ func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 	for _, uuid := range []string{"d", "t", "n", "other"} {
 		claimABinFor(t, db, uuid)
 	}
+	// Two-robot supplies to LINE3-IN by the staging STG-1, done of their steps run.
+	for _, s := range []struct {
+		uuid, status string
+		done         int
+		holds        bool
+	}{
+		{"mid", "in_transit", 1, true},   // on its way to the staging
+		{"ran", "in_transit", 4, true},   // off the staging again, on its way to the line
+		{"mid-q", "queued", 0, false},    // a plan, holding nothing
+		{"mid-x", "cancelled", 1, true},  // over, its claim not let go yet: its last drop alone counts
+		{"twice", "dispatched", 0, true}, // sets down on the staging twice, below
+	} {
+		ids[s.uuid] = mk(s.uuid, s.status, "LINE3-IN")
+		steps := `[{"action":"pickup","node":"MKT"},{"action":"dropoff","node":"STG-1"},{"action":"wait","node":"STG-1"},` +
+			`{"action":"pickup","node":"STG-1"},{"action":"dropoff","node":"LINE3-IN"}]`
+		if s.uuid == "twice" {
+			steps = `[{"action":"dropoff","node":"STG-1"},{"action":"dropoff","node":"STG-1"},{"action":"dropoff","node":"LINE3-IN"}]`
+		}
+		_, err := db.Exec(`UPDATE orders SET steps_json = $2, steps_done = $3 WHERE edge_uuid = $1`, s.uuid, steps, s.done)
+		testutil.MustNoErr(t, err, "plan "+s.uuid)
+		if s.holds {
+			claimABinFor(t, db, s.uuid)
+		}
+	}
 
-	names := []string{"LINE1-IN", "GRP.LINE1-IN", "LINE2-IN", "NOWHERE"}
+	// Its robot is to stand at SPOT-H with the bin it brings LINE4-IN.
+	ids["holds"] = mk("holds", "in_transit", "LINE4-IN")
+	_, err := db.Exec(`UPDATE orders SET steps_json = $2 WHERE edge_uuid = $1`, "holds",
+		`[{"action":"pickup","node":"MKT"},{"action":"wait","node":"SPOT-H"},{"action":"dropoff","node":"LINE4-IN"}]`)
+	testutil.MustNoErr(t, err, "plan holds")
+	claimABinFor(t, db, "holds")
+
+	names := []string{"LINE1-IN", "GRP.LINE1-IN", "LINE2-IN", "NOWHERE", "STG-1", "LINE3-IN", "MKT", "SPOT-H", "LINE4-IN"}
 	got, err := orders.ListInFlightByDeliveryNodes(db, names)
 	testutil.MustNoErr(t, err, "list")
 	byNode := map[string]int{}
 	for i, in := range got {
-		byNode[in.DeliveryNode]++
-		if i > 0 && got[i-1].OrderID >= in.OrderID {
+		byNode[in.Node]++
+		if i > 0 && got[i-1].OrderID > in.OrderID {
 			t.Errorf("rows not in order id order: %d after %d", in.OrderID, got[i-1].OrderID)
 		}
 	}
 	for _, name := range names {
 		n, err := orders.CountInFlightByDeliveryNodeExcluding(db, name, 0)
 		testutil.MustNoErr(t, err, "count "+name)
-		if byNode[name] != n {
-			t.Errorf("%s: %d rows listed, the gate counts %d", name, byNode[name], n)
+		stands := map[string]int{"SPOT-H": 1}[name]
+		if byNode[name] != n-stands {
+			t.Errorf("%s: %d rows listed, the gate counts %d, %d of them a robot that only stands there", name, byNode[name], n, stands)
 		}
 	}
 	want := []orders.DropoffInbound{
-		{OrderID: ids["d"], EdgeUUID: "d", DeliveryNode: "LINE1-IN"},
-		{OrderID: ids["t"], EdgeUUID: "t", DeliveryNode: "LINE1-IN"},
-		{OrderID: ids["n"], EdgeUUID: "n", DeliveryNode: "GRP.LINE1-IN"},
-		{OrderID: ids["other"], EdgeUUID: "other", DeliveryNode: "LINE2-IN"},
+		{Node: "LINE1-IN", OrderID: ids["d"], EdgeUUID: "d", DeliveryNode: "LINE1-IN"},
+		{Node: "LINE1-IN", OrderID: ids["t"], EdgeUUID: "t", DeliveryNode: "LINE1-IN"},
+		{Node: "GRP.LINE1-IN", OrderID: ids["n"], EdgeUUID: "n", DeliveryNode: "GRP.LINE1-IN"},
+		{Node: "LINE2-IN", OrderID: ids["other"], EdgeUUID: "other", DeliveryNode: "LINE2-IN"},
+		{Node: "LINE3-IN", OrderID: ids["mid"], EdgeUUID: "mid", DeliveryNode: "LINE3-IN"},
+		{Node: "STG-1", OrderID: ids["mid"], EdgeUUID: "mid", DeliveryNode: "LINE3-IN"},
+		{Node: "LINE3-IN", OrderID: ids["ran"], EdgeUUID: "ran", DeliveryNode: "LINE3-IN"},
+		{Node: "LINE3-IN", OrderID: ids["mid-x"], EdgeUUID: "mid-x", DeliveryNode: "LINE3-IN"},
+		{Node: "LINE3-IN", OrderID: ids["twice"], EdgeUUID: "twice", DeliveryNode: "LINE3-IN"},
+		{Node: "STG-1", OrderID: ids["twice"], EdgeUUID: "twice", DeliveryNode: "LINE3-IN"},
+		{Node: "LINE4-IN", OrderID: ids["holds"], EdgeUUID: "holds", DeliveryNode: "LINE4-IN"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("listed %+v\nwant %+v", got, want)
@@ -784,6 +825,85 @@ func TestListInFlightByDeliveryNodes_IsTheGatesSet(t *testing.T) {
 	}
 	if none, err := orders.ListInFlightByDeliveryNodes(db, nil); err != nil || none != nil {
 		t.Errorf("no names: %v, %v; want nothing and no statement", none, err)
+	}
+}
+
+// TestTakingSpot_TheSQLAndTheGoAgree: the dropoff gate's SQL and domain.SpotUseOf
+// name the same orders at the same nodes, at every point of each plan: "takes the
+// spot", and the narrower "sets a bin down there". The plans are the ones the Edge
+// holds a bin in (toolChangeTrip.bringAndHold, holdInbound, holdComplexInbound), its
+// other shapes, and some nobody writes.
+// MUTATION: count a passed wait in takingSpotSQL (drop its wait_index term); the
+// two disagree once the robot is released.
+func TestTakingSpot_TheSQLAndTheGoAgree(t *testing.T) {
+	t.Parallel()
+	d := testdb.Open(t)
+	db := d.DB
+	type st = domain.PlanStep
+	const pick, drop, wait = protocol.ActionPickup, protocol.ActionDropoff, protocol.ActionWait
+	station := func(node string) st { return st{Action: wait, Node: node, WaitKind: protocol.WaitKindStation} }
+	do := func(action, node string) st { return st{Action: action, Node: node} }
+	held := 0
+	for i, steps := range [][]st{
+		{do(pick, "LINE"), do(drop, "OUT"), do(pick, "MKT"), station("SPOT"), do(drop, "LINE")}, // bringAndHold
+		{do(pick, "MKT"), station("SPOT"), do(drop, "LINE")},                                    // holdInbound
+		{do(pick, "MKT"), do(drop, "STG"), station("STG"), do(pick, "STG"), station("SPOT"), do(drop, "LINE")},
+		{do(pick, "MKT"), do(drop, "SPOT"), station("SPOT"), do(pick, "SPOT"), station("SPOT"), do(drop, "LINE")}, // holdComplexInbound, its staging the spot
+		{do(pick, "MKT"), do(drop, "STG"), station("STG"), do(pick, "STG"), do(drop, "LINE")},                     // a 2-Robot supply
+		{do(pick, "LINE"), do(drop, "STG"), station("STG"), do(pick, "STG"), do(drop, "LINE")},                    // an out-and-back
+		{station("SPOT"), do(pick, "SPOT"), do(drop, "LINE")},                                                     // held at its source
+		{do(pick, "MKT"), do(wait, "SPOT"), do(drop, "LINE")},                                                     // an unstamped wait
+		{do(pick, "MKT"), {Action: wait, Node: "SPOT", WaitKind: protocol.WaitKindLane}, do(drop, "LINE")},
+		{do(pick, "MKT"), {Action: wait, Node: "SPOT", WaitKind: protocol.WaitKindTurn}, station("STG"), do(drop, "LINE")},
+		{do(pick, "MKT"), station("SPOT"), do(drop, "SPOT"), do(pick, "MKT"), station("STG"), do(drop, "OUT")}, // made up
+	} {
+		uuid := fmt.Sprintf("agree-%d", i)
+		o := newPendingOrder(uuid)
+		o.Status, o.DeliveryNode = protocol.StatusInTransit, steps[len(steps)-1].Node
+		createAt(t, d, o, "sg-"+uuid)
+		var raw []map[string]string
+		waits := 0
+		for _, s := range steps {
+			raw = append(raw, map[string]string{"action": s.Action, "node": s.Node, "wait_kind": s.WaitKind})
+			if s.Action == wait {
+				waits++
+			}
+		}
+		plan, err := json.Marshal(raw)
+		testutil.MustNoErr(t, err, "the plan")
+		o.StepsJSON = string(plan)
+		claimABinFor(t, db, uuid)
+		for o.StepsDone = 0; o.StepsDone <= len(steps); o.StepsDone++ {
+			for o.WaitIndex = 0; o.WaitIndex <= waits; o.WaitIndex++ {
+				_, err := db.Exec(`UPDATE orders SET steps_json = $2, steps_done = $3, wait_index = $4 WHERE id = $1`, o.ID, o.StepsJSON, o.StepsDone, o.WaitIndex)
+				testutil.MustNoErr(t, err, "the order moves on")
+				for _, node := range []string{"MKT", "LINE", "OUT", "STG", "SPOT"} {
+					use := domain.SpotUseOf(o, node)
+					taking, err := orders.ListTakingSpot(db, node)
+					testutil.MustNoErr(t, err, "who takes "+node)
+					landing, err := orders.ListSettingDownAt(db, node)
+					testutil.MustNoErr(t, err, "whose bin lands at "+node)
+					n, err := orders.CountInFlightByDeliveryNode(db, node)
+					testutil.MustNoErr(t, err, "the gate's count at "+node)
+					if (len(taking) == 1) != use.Takes() || (len(landing) == 1) != use.SetsDown || n != len(taking) ||
+						(len(taking) == 1 && taking[0].Holds != (use.Holds && !use.SetsDown)) {
+						t.Errorf("plan %d, %d steps done, wait %d, at %s: the SQL has taking %+v, landing %+v, count %d; the Go %+v",
+							i, o.StepsDone, o.WaitIndex, node, taking, landing, n, use)
+					}
+					if use.Holds {
+						held++
+					}
+				}
+			}
+		}
+		_, err = db.Exec(`UPDATE bins SET claimed_by = NULL WHERE claimed_by = $1`, o.ID)
+		testutil.MustNoErr(t, err, "it lets go of its bin")
+		if left, err := orders.ListTakingSpot(db, "LINE"); err != nil || len(left) != 0 {
+			t.Errorf("plan %d holds no bin and takes its line: %+v (%v)", i, left, err)
+		}
+	}
+	if held == 0 {
+		t.Fatal("fixture: no plan holds a bin anywhere")
 	}
 }
 
@@ -1240,5 +1360,53 @@ func TestRobotsByUUID_OrdersTheFleetHoldsOnARobot(t *testing.T) {
 	}
 	if got, err := orders.RobotsByUUID(db, nil); err != nil || got != nil {
 		t.Errorf("no uuids = %v, %v; want nothing and no error", got, err)
+	}
+}
+
+// TestGetByVendorID_TwoOrdersNamingOneJob: vendor_order_id has a plain,
+// non-unique index (idx_orders_vendor) and GetByVendorID reads LIMIT 1 with no
+// ORDER BY, so of two orders naming one job it answers one by where their rows
+// lie, not by status or id. With each row written whole before the other is
+// created, it answers the one written first, whether that one has ended or is
+// live. Its callers are the fleet's order resolver (engine orderResolver,
+// which every fleet status change and finished block is resolved through) and
+// the drop gate (engine CanEnterPosition).
+func TestGetByVendorID_TwoOrdersNamingOneJob(t *testing.T) {
+	t.Parallel()
+	for _, endedFirst := range []bool{true, false} {
+		name := map[bool]string{true: "the ended order written first", false: "the live order written first"}[endedFirst]
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			const job = "sg-shared-job"
+			mk := func(uuid string, end bool) *domain.Order {
+				o := newPendingOrder(uuid)
+				o.Status = protocol.StatusDispatched
+				createAt(t, db, o, job)
+				if end {
+					won, err := db.TerminalizeOrder(o.ID, protocol.StatusCancelled, "cancelled by an operator")
+					if err != nil || !won {
+						t.Fatalf("cancel %s: won=%v err=%v", uuid, won, err)
+					}
+				}
+				return o
+			}
+			var ended, live *domain.Order
+			if endedFirst {
+				ended = mk("vid-ended", true)
+				live = mk("vid-live", false)
+			} else {
+				live = mk("vid-live", false)
+				ended = mk("vid-ended", true)
+			}
+			want := map[bool]*domain.Order{true: ended, false: live}[endedFirst]
+
+			got, err := orders.GetByVendorID(db.DB, job)
+			testutil.MustNoErr(t, err, "GetByVendorID")
+			if got == nil || got.ID != want.ID {
+				t.Fatalf("GetByVendorID(%s) with %s = %+v; want order %d (%s), the one written first",
+					job, name, got, want.ID, want.EdgeUUID)
+			}
+		})
 	}
 }

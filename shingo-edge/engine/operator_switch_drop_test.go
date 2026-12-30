@@ -46,6 +46,34 @@ func TestSwitchNodeToTarget_DropAdvancesWithoutTargetClaim(t *testing.T) {
 	}
 }
 
+// TestSwitchNodeToTarget_RefusedWhileTheChangeoverIsBeingCancelled: Skip on
+// a position of a changeover being cancelled is refused and writes nothing,
+// so no position of the line points at the incoming style's claim while the
+// cancel waits for its robots.
+func TestSwitchNodeToTarget_RefusedWhileTheChangeoverIsBeingCancelled(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	processID, nodeID, _, toStyleID := seedDropScenario(t, db)
+	eng := testEngine(t, db)
+	eng.wireEventHandlers()
+	changeover, err := eng.StartProcessChangeover(processID, toStyleID, "test", "skip while cancelling")
+	testutil.MustNoErr(t, err, "start changeover")
+	task, err := db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "get node task")
+	testutil.MustNoErr(t, db.UpdateChangeoverNodeTaskState(task.ID, domain.NodeTaskEmptyRequested), "seed task to non-terminal")
+	_, err = db.Exec(`UPDATE process_changeovers SET state = ? WHERE id = ?`, domain.ChangeoverCancelling, changeover.ID)
+	testutil.MustNoErr(t, err, "the changeover, being cancelled")
+
+	if err := eng.SwitchNodeToTarget(processID, nodeID); err == nil {
+		t.Fatal("Skip while the changeover is being cancelled went through, want refused")
+	}
+	task, err = db.GetChangeoverNodeTaskByNode(changeover.ID, nodeID)
+	testutil.MustNoErr(t, err, "get node task after the Skip")
+	if task.State != domain.NodeTaskEmptyRequested {
+		t.Errorf("task state after the refused Skip = %q, want empty_requested as it stood", task.State)
+	}
+}
+
 // TestHandleNodeOrderFailed_DropNoBinAutoClears pins the auto-clear branch:
 // when a drop task's evac fails with Core's code for no bin to take (no_bin,
 // no_source_bin), the Edge advances the task to line_cleared with a skip_note

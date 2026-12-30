@@ -275,8 +275,8 @@ func TestUnloaderGroupLines_CountsAreTheKeepers(t *testing.T) {
 	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_types (code) VALUES ('OTHER-T') RETURNING id`).Scan(&other), "the window cart's type")
 	pinFamilyOf(t, db, "LINES-KEEP-F", btID, other)
 	mntOutsideEmpty(t, db, btID, "LINES-KEEP-MARKET")
-	eng.KanbanKeeper().Tick()
-	eng.KanbanKeeper().Tick()
+	eng.KanbanKeeper().Tick(t.Context())
+	eng.KanbanKeeper().Tick(t.Context())
 	st := mntState(t, eng.KanbanKeeper(), "LINES-KEEP", "LINES-KEEP-T")
 	if st.Asked == 0 {
 		t.Fatalf("the keeper has no live ask, so the asked term is not exercised: %+v", st)

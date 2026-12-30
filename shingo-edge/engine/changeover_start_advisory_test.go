@@ -9,6 +9,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 )
 
 // startLog starts a changeover on the add-node scenario with the sourcing feed
@@ -78,7 +79,7 @@ func TestStartChangeover_TheStockGateReadsTheFeed(t *testing.T) {
 		{"no verdict held", nil, unchecked, []string{missing}},
 		{"a copy past CurrentAt", func(eng *Engine) {
 			verdict(protocol.SourcingState{Status: "green"})(eng)
-			eng.feeds.now = func() time.Time { return time.Now().Add(FeedAsOfAfter + time.Minute) }
+			eng.feeds.now = func() time.Time { return time.Now().Add(corecopy.FeedAsOfAfter + time.Minute) }
 		}, unchecked, []string{missing}},
 		{"green, current", verdict(protocol.SourcingState{Status: "green"}), "", []string{missing, unchecked}},
 	}

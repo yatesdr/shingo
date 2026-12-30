@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/fleet"
 	"shingocore/internal/testdb"
@@ -106,7 +107,7 @@ func TestDispatchEmitter_EmitOrderCancelled(t *testing.T) {
 	bus, mu, got := captureBus()
 	em := &dispatchEmitter{bus: bus}
 	rec := int64(41)
-	em.EmitOrderCancelled(12, "euid", "st", "user_request", "dispatched", &rec)
+	em.EmitOrderCancelled(12, "euid", "st", "user_request", "dispatched", protocol.TermOperatorCancelled, true, &rec)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -116,6 +117,7 @@ func TestDispatchEmitter_EmitOrderCancelled(t *testing.T) {
 	}
 	p := evt.Payload.(OrderCancelledEvent)
 	if p.OrderID != 12 || p.Reason != "user_request" || p.PreviousStatus != "dispatched" ||
+		p.Code != protocol.TermOperatorCancelled || !p.ByPerson ||
 		p.RecoversOrderID == nil || *p.RecoversOrderID != 41 {
 		t.Errorf("OrderCancelledEvent fields = %+v", p)
 	}
@@ -151,7 +153,7 @@ func TestDispatchEmitter_AllMethodsCovered(t *testing.T) {
 	em.EmitOrderReceived(1, "", "", "", "", "")
 	em.EmitOrderDispatched(1, "", "", "")
 	em.EmitOrderFailed(1, "", "", "", "", nil)
-	em.EmitOrderCancelled(1, "", "", "", "", nil)
+	em.EmitOrderCancelled(1, "", "", "", "", "", false, nil)
 	em.EmitOrderCompleted(1, "", "", nil)
 
 	mu.Lock()

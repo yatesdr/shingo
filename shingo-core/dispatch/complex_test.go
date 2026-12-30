@@ -1,6 +1,8 @@
 package dispatch
 
 import (
+	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"reflect"
@@ -64,8 +66,9 @@ func TestClassifyResolutionError_AllShapes(t *testing.T) {
 		{"capacity empty dry pool", fmt.Errorf("cannot resolve empty in group %s: %w", "SYN_MARKET", errors.New("sql: no rows in result set")), ResolutionCapacity, true, capacityBin},
 		{"capacity empty none", errors.New("no empty carrier in group SYN_MARKET"), ResolutionCapacity, true, capacityBin},
 		{"capacity empty wrapped", fmt.Errorf("step 3: %w", fmt.Errorf("cannot resolve empty in group %s: %w", "SYN_MARKET", errors.New("sql: no rows in result set"))), ResolutionCapacity, true, capacityBin},
-		{"transient list children", errors.New("list children of NGRP: connection refused"), ResolutionTransient, false, capacityUnknown},
-		{"transient get depth", errors.New("get target depth: connection refused"), ResolutionTransient, false, capacityUnknown},
+		{"transient list children", fmt.Errorf("list children of NGRP: %w", driver.ErrBadConn), ResolutionTransient, false, capacityUnknown},
+		{"transient in a full group's words", fmt.Errorf("no available slot in node group ASRS: %w", driver.ErrBadConn), ResolutionTransient, false, capacityUnknown},
+		{"transient in a dry pool's words", fmt.Errorf("cannot resolve empty in group SYN_MARKET: %w", context.DeadlineExceeded), ResolutionTransient, false, capacityUnknown},
 		{"fatal unknown", errors.New("something else entirely"), ResolutionFatal, false, capacityUnknown},
 	}
 	for _, c := range cases {

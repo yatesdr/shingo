@@ -451,3 +451,126 @@ func TestAppendTimeout_RateZeroNeverFiresAndNoBlocksIsNotRolled(t *testing.T) {
 	vid, _ := stagedForTail(t, s, "empty")
 	testutil.MustNoErr(t, s.ReleaseOrder(vid, nil, true), "an append with no blocks at rate 1")
 }
+
+// TestFloor_APersonHoldsTheRobot: a held robot reads as a plant's does with a
+// person at the controls (unlock 1, a holder, not dispatchable), takes no
+// order, and the order it runs stands still until the controls are back.
+func TestFloor_APersonHoldsTheRobot(t *testing.T) {
+	d, s, m, _ := newTestDriver(t, deckCfg(1), 1)
+	s.driver = d
+	vid := mkTransport(t, s, "carry")
+	runTicks(d, m, 1)
+	stepUntil(t, d, m, 30, "the lift", func() bool { return robotOf(t, d, "AMR-01").Loaded })
+	if st := statusOf(t, s, "AMR-01"); st.Undispatchable.Unlock != 0 || st.Undispatchable.LockHolder == "" {
+		t.Fatalf("a robot the fleet drives: %+v; want unlock 0 with the fleet named as its holder", st.Undispatchable)
+	}
+
+	testutil.MustNoErr(t, s.HoldRobot("AMR-01", "person-1"), "HoldRobot")
+	next := mkTransport(t, s, "next")
+	runTicks(d, m, 60)
+	st := statusOf(t, s, "AMR-01")
+	if st.Undispatchable.Unlock != 1 || st.Undispatchable.LockHolder != "person-1" || st.Available || !st.Connected {
+		t.Fatalf("a held robot: %+v available=%v; want unlock 1, person-1, not available, connected", st.Undispatchable, st.Available)
+	}
+	if !st.IsLoaded || s.GetOrder(vid).State != "RUNNING" || s.GetOrder(next).State != "CREATED" {
+		t.Fatalf("a minute in a person's hands: loaded=%v, its order %s, the next %s; want its deck, its order and the queue as they were",
+			st.IsLoaded, s.GetOrder(vid).State, s.GetOrder(next).State)
+	}
+
+	testutil.MustNoErr(t, s.HoldRobot("AMR-01", ""), "HoldRobot back")
+	stepUntil(t, d, m, 30, "the order going on", func() bool { return s.GetOrder(vid).State == "FINISHED" })
+}
+
+// TestFloor_BesideASpotARobotHasAPlaceAndNoName: within the fleet's 0.30 m a
+// robot names the point it stands at; past it the place is there and the name
+// is not, and last_station keeps the point it named before.
+func TestFloor_BesideASpotARobotHasAPlaceAndNoName(t *testing.T) {
+	d, s, m, _ := newTestDriver(t, deckCfg(1), 1)
+	s.driver = d
+	runTicks(d, m, 1)
+	x, y := PointPlace("SPOT-B")
+	for _, tc := range []struct {
+		off  float64
+		want string
+	}{{0, "SPOT-B"}, {0.30, "SPOT-B"}, {0.31, ""}, {0.8, ""}} {
+		testutil.MustNoErr(t, s.PlaceRobot("AMR-01", "SPOT-A", 0), "PlaceRobot SPOT-A")
+		testutil.MustNoErr(t, s.PlaceRobot("AMR-01", "SPOT-B", tc.off), "PlaceRobot SPOT-B")
+		st := statusOf(t, s, "AMR-01")
+		wantLast := "SPOT-A"
+		if tc.want != "" {
+			wantLast = tc.want
+		}
+		if st.CurrentStation != tc.want || st.LastStation != wantLast || st.X != x+tc.off || st.Y != y {
+			t.Errorf("%g m off: at %q, last %q, (%.2f, %.2f); want %q, %q, (%.2f, %.2f)",
+				tc.off, st.CurrentStation, st.LastStation, st.X, st.Y, tc.want, wantLast, x+tc.off, y)
+		}
+	}
+}
+
+// TestFloor_ARestartLowersTheDeckAndThePlaceComesLater plays the plants' 21
+// restarts: a minute silent with the last row frozen, then connected at once
+// with the deck down and no place, then the place and its name in one reading
+// with last_station naming another point, then the name gone as the order drives
+// it off.
+func TestFloor_ARestartLowersTheDeckAndThePlaceComesLater(t *testing.T) {
+	d, s, m, _ := newTestDriver(t, deckCfg(1), 1)
+	s.driver = d
+	testutil.MustNoErr(t, s.PlaceRobot("AMR-01", "SPOT-Z", 0), "PlaceRobot")
+	mkTransport(t, s, "carry")
+	runTicks(d, m, 1)
+	stepUntil(t, d, m, 30, "the lift", func() bool { return robotOf(t, d, "AMR-01").Loaded })
+	lifted := statusOf(t, s, "AMR-01")
+
+	testutil.MustNoErr(t, s.RestartRobot("AMR-01", 60*time.Second, 25*time.Second), "RestartRobot")
+	runTicks(d, m, 59)
+	if st := statusOf(t, s, "AMR-01"); st.Connected || !st.IsLoaded || st.CurrentStation != lifted.CurrentStation || st.X != lifted.X {
+		t.Fatalf("while it is off: %+v; want its last row, frozen, and not connected", st)
+	}
+	runTicks(d, m, 1)
+	st := statusOf(t, s, "AMR-01")
+	if !st.Connected || st.IsLoaded || st.JackState != 3 || st.CurrentStation != "" || st.LastStation != "" || st.X != 0 || st.Y != 0 || st.Undispatchable.Unlock != 2 {
+		t.Fatalf("the first reading back: %+v; want connected, deck down, no place, nobody at the controls", st)
+	}
+	runTicks(d, m, 24)
+	if st := statusOf(t, s, "AMR-01"); st.X != 0 || st.CurrentStation != "" || st.Available || st.Undispatchable.Unlock != 0 {
+		t.Fatalf("24 s back: %+v; want no place yet, the fleet's, not dispatchable", st)
+	}
+	runTicks(d, m, 1)
+	if st := statusOf(t, s, "AMR-01"); st.CurrentStation != lifted.CurrentStation || st.LastStation != "SPOT-Z" || st.X != lifted.X || st.Y != lifted.Y {
+		t.Fatalf("25 s back: at %q (last %q, %.2f, %.2f); want %q (last SPOT-Z) where it stood", st.CurrentStation, st.LastStation, st.X, st.Y, lifted.CurrentStation)
+	}
+	runTicks(d, m, 6)
+	if st := statusOf(t, s, "AMR-01"); st.CurrentStation != "" || st.X == lifted.X || st.IsLoaded {
+		t.Fatalf("driven off by its order: at %q (%.2f, %.2f); want another place with no name", st.CurrentStation, st.X, st.Y)
+	}
+}
+
+// TestFloor_APickupWithNoCartFailsWhereItStands: a robot sent to lift a cart
+// that is gone stands there with its deck empty, the fleet fails the order
+// once, and the robot is the order's until Core stops it. A set-down there puts
+// a cart back.
+func TestFloor_APickupWithNoCartFailsWhereItStands(t *testing.T) {
+	d, s, m, _ := newTestDriver(t, deckCfg(1), 1)
+	s.driver = d
+	testutil.MustNoErr(t, s.SetNoCart("A", true), "SetNoCart")
+	vid, _ := stagedForTail(t, s, "lift")
+	stepUntil(t, d, m, 30, "the fleet failing it", func() bool { return s.GetOrder(vid).State == "FAILED" })
+	next, _ := stagedForTail(t, s, "next")
+	runTicks(d, m, 60)
+	if st := statusOf(t, s, "AMR-01"); st.IsLoaded || st.CurrentStation != "A" || !st.Busy {
+		t.Fatalf("the robot at the empty spot: %+v; want an empty deck, at A, still on the order", st)
+	}
+	if got := s.GetOrder(next).State; got != "CREATED" {
+		t.Fatalf("the next order is %s; want it waiting for the robot", got)
+	}
+	testutil.MustNoErr(t, s.CancelOrder(vid), "CancelOrder")
+	drop := pinnedUnload(t, s, "drop", "AMR-01", "A")
+	stepUntil(t, d, m, 60, "the next order failing there too", func() bool { return s.GetOrder(next).State == "FAILED" })
+	testutil.MustNoErr(t, s.CancelOrder(next), "CancelOrder next")
+	stepUntil(t, d, m, 60, "a set-down at A", func() bool { return s.GetOrder(drop).State == "FINISHED" })
+	again, _ := stagedForTail(t, s, "again")
+	stepUntil(t, d, m, 60, "a lift at A", func() bool { return robotOf(t, d, "AMR-01").Loaded })
+	if got := s.GetOrder(again).State; got == "FAILED" {
+		t.Fatal("a cart stands at A again; the lift failed")
+	}
+}

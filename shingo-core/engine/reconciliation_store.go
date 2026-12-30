@@ -28,6 +28,7 @@ type ReconciliationStore interface {
 
 	// Recovery action log.
 	ListRecoveryActions(limit int) ([]*recovery.Action, error)
+	ListOrderRecoveryActions(action string, orderID int64) ([]*recovery.Action, error)
 	RecordRecoveryAction(action, targetType string, targetID int64, detail, actor string) error
 
 	// Outbox introspection / replay.

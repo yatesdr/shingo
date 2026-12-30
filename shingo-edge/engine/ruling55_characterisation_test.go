@@ -6,7 +6,6 @@ package engine
 
 import (
 	"testing"
-	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -234,11 +233,11 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 			if id := strokeAt(eng, pid, a, qty); id.Kind != plc.TickOffPlan {
 				t.Fatalf("attribution = %+v, want off-plan", id)
 			}
-			_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+			_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 			testutil.MustNoErr(t, err, "the changeover onto B, after the hold opened")
 			testutil.MustNoErr(t, eng.SetProcessActiveStyle(pid, &b), "the cutover onto B, the MIRROR-L cart still there")
 			if row.later != "" {
-				later, err := eng.changeoverService.Create(pid, &b, a, "test", "", nil, nil, nil, nil)
+				later, err := eng.changeoverService.Create(pid, &b, a, "test", "", nil, nil, nil)
 				testutil.MustNoErr(t, err, "another changeover")
 				if row.later == "cancelled" {
 					testutil.MustNoErr(t, eng.db.UpdateProcessChangeoverState(later, domain.ChangeoverCancelled), "cancelled")
@@ -262,10 +261,9 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		eng.wireEventHandlers()
 		pid, nodeID, styleID, _ := emptySeat(t, eng, "R55L", "PART-L", 100)
 		sm := &strandedMonitor{eng: eng}
-		base := time.Now()
 		for i := 0; i < 4; i++ {
 			tickConsume(eng, pid, styleID, 3)
-			sm.tick(base.Add(time.Duration(i) * time.Minute))
+			sm.sweep()
 		}
 		// No hold to watch; the 12 are a row in the ledger, on
 		// the strip — {0, 0, 12}, and no parked-ticks alarm.

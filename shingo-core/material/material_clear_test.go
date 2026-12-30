@@ -6,9 +6,10 @@ import (
 
 	"shingo/protocol/testutil"
 	"shingocore/store/bins"
+	"shingocore/store/cms"
 )
 
-// material_clear_test.go — BuildClearTransactions, the unloader's departure.
+// material_clear_test.go — ReadDeparture and its Rows, the unloader's departure.
 //
 // At Hopkinsville the unloader takes bins out of the AMR supermarket by
 // CLEARING them and moving the material to another CMS zone, so the clear is
@@ -17,6 +18,16 @@ import (
 //
 // Every test here was verified RED against a deliberately broken tree before
 // being trusted — see the note on each one where the break is not obvious.
+
+// clearRows is the rows of a clear of the bin at the node that takes all it holds.
+func clearRows(f *fakeStore, binID, nodeID int64) ([]*cms.Transaction, *UncountedLines, error) {
+	d, err := ReadDeparture(f, binID, nodeID)
+	if err != nil {
+		return nil, nil, err
+	}
+	txns, uncounted := d.Rows(f.bins[binID].UOPRemaining)
+	return txns, uncounted, nil
+}
 
 // TestBuildClear_AtBoundaryBooksTheDeparture is the feature. The deltas are
 // NEGATIVE and they sum to what the bin held at the moment of the clear, which
@@ -36,7 +47,7 @@ func TestBuildClear_AtBoundaryBooksTheDeparture(t *testing.T) {
 	setManifest(bin, []bins.ManifestEntry{{PartNumber: "SYN-CLR-P01"}})
 	f.bins[10] = bin
 
-	txns, report, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
+	txns, report, err := clearRows(f, 10, 20)
 	testutil.MustNoErr(t, err, "unexpected error")
 	if report != nil {
 		t.Errorf("a fully countable bin reported uncounted lines: %+v", report)
@@ -74,7 +85,7 @@ func TestBuildClear_DeltasSumToThePreClearContents(t *testing.T) {
 		setManifest(bin, []bins.ManifestEntry{{PartNumber: "51015-LH"}, {PartNumber: "51015-RH"}})
 		f.bins[10] = bin
 
-		txns, _, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
+		txns, _, err := clearRows(f, 10, 20)
 		if err != nil {
 			t.Fatalf("uop %d: unexpected error: %v", uop, err)
 		}
@@ -113,7 +124,7 @@ func TestBuildClear_UntaggedNodeProducesNothing(t *testing.T) {
 	setManifest(bin, []bins.ManifestEntry{{PartNumber: "C1"}})
 	f.bins[10] = bin
 
-	txns, report, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
+	txns, report, err := clearRows(f, 10, 20)
 	if err != nil {
 		t.Fatalf("an untagged clear FAILED: %v — nothing below the boundary check may run "+
 			"for a site that has tagged nothing", err)
@@ -132,7 +143,7 @@ func TestBuildClear_UntaggedNodeProducesNothing(t *testing.T) {
 // a third answer: read as "no boundary" it books nothing for material that
 // physically left, and the clear that destroys the evidence still succeeds.
 //
-// Verified red by swallowing the error in BuildClearTransactions
+// Verified red by swallowing the error in ReadDeparture
 // (`if err != nil { return nil, nil, nil }`): the test then sees a nil error and
 // no rows, which is exactly the silence it exists to refuse.
 func TestBuildClear_FailedBoundaryLookupIsNotNoBoundary(t *testing.T) {
@@ -146,7 +157,7 @@ func TestBuildClear_FailedBoundaryLookupIsNotNoBoundary(t *testing.T) {
 	setManifest(bin, []bins.ManifestEntry{{PartNumber: "C1"}})
 	f.bins[10] = bin
 
-	txns, report, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
+	txns, report, err := clearRows(f, 10, 20)
 	if err == nil {
 		t.Fatalf("a FAILED boundary lookup returned no error — it is indistinguishable "+
 			"from an untagged node, and both then emit nothing (rows=%d)", len(txns))
@@ -170,7 +181,7 @@ func TestBuildClear_CycleInTheTreeIsAnError(t *testing.T) {
 	addNode(f, 2, "b", true, 1) // a -> b -> a
 	f.bins[10] = &bins.Bin{ID: 10, Label: "B10", PayloadCode: "P1", UOPRemaining: 5}
 
-	_, _, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 1})
+	_, _, err := clearRows(f, 10, 1)
 	if err == nil {
 		t.Fatal("a parent-chain cycle returned no error")
 	}
@@ -205,7 +216,7 @@ func TestBuildClear_DrainedBinProducesNothingAndReportsNothing(t *testing.T) {
 		setManifest(bin, []bins.ManifestEntry{{PartNumber: "C1"}})
 		f.bins[10] = bin
 
-		txns, report, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
+		txns, report, err := clearRows(f, 10, 20)
 		if err != nil {
 			t.Fatalf("%s: unexpected error: %v", tc.name, err)
 		}
@@ -234,7 +245,7 @@ func TestBuildClear_UncountableLineIsReportedNotSwallowed(t *testing.T) {
 	setManifest(bin, []bins.ManifestEntry{{PartNumber: "C1"}, {PartNumber: "C2"}})
 	f.bins[10] = bin
 
-	txns, report, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
+	txns, report, err := clearRows(f, 10, 20)
 	testutil.MustNoErr(t, err, "unexpected error")
 	if len(txns) != 1 {
 		t.Fatalf("built %d rows, want 1 (C1 only)", len(txns))
@@ -260,7 +271,7 @@ func TestBuildClear_NoRobotAndNoOrder(t *testing.T) {
 	setManifest(bin, []bins.ManifestEntry{{PartNumber: "C1"}})
 	f.bins[10] = bin
 
-	txns, _, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
+	txns, _, err := clearRows(f, 10, 20)
 	if err != nil || len(txns) != 1 {
 		t.Fatalf("build failed: rows=%d err=%v", len(txns), err)
 	}
@@ -287,7 +298,7 @@ func TestBuildClear_UnresolvedTemplateLineRefusesToBuild(t *testing.T) {
 	setManifest(bin, []bins.ManifestEntry{{PartNumber: "C1"}})
 	f.bins[10] = bin
 
-	txns, _, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
+	txns, _, err := clearRows(f, 10, 20)
 	if err == nil {
 		t.Fatalf("a line naming no part built %d rows, want a refusal", len(txns))
 	}
@@ -310,7 +321,7 @@ func TestBuildClear_BareCarrierAndNoTemplateProduceNothing(t *testing.T) {
 		setManifest(bin, []bins.ManifestEntry{{PartNumber: "C1"}})
 		f.bins[10] = bin
 
-		txns, report, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
+		txns, report, err := clearRows(f, 10, 20)
 		if err != nil {
 			t.Fatalf("payload %q: unexpected error: %v", code, err)
 		}
@@ -332,7 +343,7 @@ func TestBuildClear_TaggedNodeItselfIsItsOwnBoundary(t *testing.T) {
 	setManifest(bin, []bins.ManifestEntry{{PartNumber: "C1"}})
 	f.bins[10] = bin
 
-	txns, _, err := BuildClearTransactions(f, ClearEvent{BinID: 10, NodeID: 20})
+	txns, _, err := clearRows(f, 10, 20)
 	if err != nil || len(txns) != 1 {
 		t.Fatalf("rows=%d err=%v, want 1 row", len(txns), err)
 	}

@@ -196,6 +196,28 @@ func TestApiConfig_CreateProcess_MissingName(t *testing.T) {
 	assertJSONPath(t, resp, "error", "name is required")
 }
 
+// TestApiConfig_CreateProcess_CounterTaken: a process made on a tag another
+// process counts on is refused with 409 and a sentence that says so, and none
+// is made.
+func TestApiConfig_CreateProcess_CounterTaken(t *testing.T) {
+	t.Parallel()
+	h, router := newAdminRouter(t)
+	db := dbOf(h)
+	cookie := authCookie(t, h)
+	_, err := db.CreateProcess("Line 6", "", "PLC", "COUNTER", true)
+	testutil.MustNoErr(t, err, "the process that counts on the tag")
+
+	resp := doRequest(t, router, "POST", "/api/processes", map[string]any{"name": "Line 7",
+		"counter_plc_name": "PLC", "counter_tag_name": "COUNTER", "counter_enabled": true}, cookie)
+	assertStatus(t, resp, http.StatusConflict)
+	assertJSONPath(t, resp, "error", "another process already counts on that tag: PLC/COUNTER")
+	list, err := db.ListProcesses()
+	testutil.MustNoErr(t, err, "ListProcesses")
+	if len(list) != 1 {
+		t.Errorf("%d processes after a refused create, want 1", len(list))
+	}
+}
+
 // A TAKEN NAME IS THE PERSON'S TO FIX, not a fault: 409, said in plain words,
 // and as the name field's error so the page can draw it there. Not SQLite's
 // "UNIQUE constraint failed: processes.name (2067)".
@@ -457,7 +479,7 @@ func TestApiConfig_StylesCRUD(t *testing.T) {
 	assertJSONPath(t, resp, "status", "ok")
 
 	// Delete is a retirement: the row must survive, because GetStyle is how a
-	// changeover row, an hourly count and a reporting point resolve a name
+	// changeover row, an hourly count and a log line resolve a name
 	// they hold an id for, and a hard delete renders those blank.
 	s, err = db.GetStyle(styleID)
 	testutil.MustNoErr(t, err, "retired style must still resolve by id (display joins depend on it)")

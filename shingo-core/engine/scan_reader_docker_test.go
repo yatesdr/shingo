@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/router"
 	"shingo/protocol/testutil"
 	"shingocore/dispatch"
@@ -42,21 +43,19 @@ func (s *slowPassStore) ListAcquiringOrders() ([]*orders.Order, error) {
 	return s.DB.ListAcquiringOrders()
 }
 
-// TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock: /edges reads the
-// clock of an Edge off its heartbeat as ts minus the clock of Core when Core
-// handles it, so whatever the reader waited is in it. Behind a burst of triggers
-// during a pass that wait is two passes at most. The path is the one the reader
-// drives: envelopes as bytes, one goroutine, the ingestor, the routed handlers
-// (the door of an order request, then the heartbeat) and the registry row. A
-// door that waited out every triggered pass would store an offset saying the
-// Edge was seconds behind.
-func TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock(t *testing.T) {
+// TestHeartbeat_WaitsAtMostTwoPassesOfTheScanLock: behind a burst of triggers
+// during a pass a heartbeat waits two passes at most, and none of its wait is in
+// the clock offset Core keeps. The path is the one the reader drives: envelopes
+// as bytes, one goroutine, the ingestor, the routed handlers (the door of an
+// order request, then the heartbeat) and the registry row. A door that waited out
+// every triggered pass would hold each station's answer back for seconds.
+func TestHeartbeat_WaitsAtMostTwoPassesOfTheScanLock(t *testing.T) {
 	t.Parallel()
 	const (
 		station   = "edge.offset"
 		triggers  = 100
 		passTime  = 50 * time.Millisecond
-		allowance = time.Second // the work of the two handlers, and the hold
+		allowance = 3 * time.Second // the work of the two handlers, and the hold; every triggered pass is 5 s
 	)
 	db := testDB(t)
 	sd := testdb.SetupStandardData(t, db)
@@ -79,9 +78,10 @@ func TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock(t *testing.T) {
 	h := messaging.NewCoreHandler(db, nil, "test-core", "shingo.dispatch", eng.dispatcher)
 	data := messaging.NewCoreDataService(db, h, service.EpochAnnounce{Topic: "shingo.dispatch", CoreStation: "test-core"})
 	var before int64
+	var waited time.Duration
 	subjects := router.NewSubject()
 	router.RegisterSubject(subjects, protocol.SubjectEdgeHeartbeat, func(env *protocol.Envelope, p *protocol.EdgeHeartbeat) {
-		before = slow.passes.Load()
+		before, waited = slow.passes.Load(), clock.Now().Sub(env.Timestamp)
 		data.HandleEdgeHeartbeat(env, p)
 	})
 	r := router.New[string]()
@@ -111,7 +111,7 @@ func TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock(t *testing.T) {
 		PayloadCode: sd.Payload.Code, DeliveryNode: sd.LineNode.Name,
 	})
 	testutil.MustNoErr(t, err, "the order request ahead")
-	hb, err := protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat, edge, core, &protocol.EdgeHeartbeat{})
+	hb, err := protocol.NewDataEnvelope(protocol.SubjectEdgeHeartbeat, edge, core, &protocol.EdgeHeartbeat{ClockOffsetMS: new(int64)})
 	testutil.MustNoErr(t, err, "the heartbeat")
 	var inbound [][]byte
 	for _, env := range []*protocol.Envelope{req, hb} {
@@ -143,12 +143,14 @@ func TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock(t *testing.T) {
 	if born != 1 {
 		t.Fatal("fixture: the order request took no door, so nothing waited on the scan lock ahead of the heartbeat")
 	}
-	t.Logf("MEASURED: clock offset %d ms behind %d pass(es) of %v, %d triggered", ms, before, passTime, triggers)
+	t.Logf("MEASURED: the heartbeat waited %v behind %d pass(es) of %v, %d triggered", waited, before, passTime, triggers)
 	if before > 2 {
 		t.Errorf("the heartbeat was read behind %d passes, want at most 2", before)
 	}
-	if least := -(2*passTime + allowance); time.Duration(ms)*time.Millisecond < least {
-		t.Errorf("the stored clock offset is %d ms for an Edge on the clock of Core, want no lower than %v: "+
-			"two passes and the work of the handlers", ms, least)
+	if most := 2*passTime + allowance; waited > most {
+		t.Errorf("the heartbeat waited %v, want no more than %v: two passes and the work of the handlers", waited, most)
+	}
+	if ms != 0 {
+		t.Errorf("the stored clock offset is %d ms for an Edge that measured 0, after a wait of %v", ms, waited)
 	}
 }

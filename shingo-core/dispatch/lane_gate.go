@@ -32,12 +32,17 @@ const laneGateReservedBy = reservations.BySourceLock
 // (PIN: TestLaneWaitPoints_ALanesOwnPoint). It reads and never refuses: a duplicate
 // point is caught where a person writes it (the seeder, the UI save) and by
 // the startup census, not on the dispatch hot path, where refusing would
-// strand every robot standing at that point.
-func (d *Dispatcher) laneWaitPoints(lane *nodes.Node) []string {
+// strand every robot standing at that point. Points that do not read are an
+// error, for a lane read as unmarked ends the order that enters it.
+func (d *Dispatcher) laneWaitPoints(lane *nodes.Node) ([]string, error) {
 	if lane == nil || lane.ParentID == nil {
-		return nil
+		return nil, nil
 	}
-	return ParseWaitPoints(d.db.GetNodeProperty(*lane.ParentID, PropGroupWaitPoints))
+	raw, err := d.db.GetNodePropertyOrError(*lane.ParentID, PropGroupWaitPoints)
+	if err != nil {
+		return nil, notRead("the waiting spots of lane "+lane.Name, err)
+	}
+	return ParseWaitPoints(raw), nil
 }
 
 // laneHold is a (lane, mode) an order must hold to work that lane: its source
@@ -262,7 +267,11 @@ func (d *Dispatcher) releaseOrderLaneFor(orderID int64, node *nodes.Node) error 
 // it), so the error is returned, on the first failure, leaving rows already
 // taken: a partial take is over-restrictive, never under.
 func (d *Dispatcher) TakeLaneOccupancy(orderID int64, nodes ...*nodes.Node) error {
-	for _, laneID := range d.lanesFor(nodes...) {
+	lanes, err := d.lanesFor(nodes...)
+	if err != nil {
+		return fmt.Errorf("take occupancy for order %d: %w", orderID, err)
+	}
+	for _, laneID := range lanes {
 		if _, err := reservations.AcquireOccupancy(d.db.DB, orderID, laneID); err != nil {
 			return fmt.Errorf("take occupancy for order %d on lane %d: %w", orderID, laneID, err)
 		}
@@ -312,8 +321,9 @@ func (d *Dispatcher) undoLaneOccupancy(orderID int64) {
 }
 
 // lanesFor maps nodes to the distinct lanes that contain them, skipping nodes
-// that are not lane slots.
-func (d *Dispatcher) lanesFor(ns ...*nodes.Node) []int64 {
+// that are not lane slots. A lane that does not read is an error: left out, its
+// robot would enter it with no row to say so.
+func (d *Dispatcher) lanesFor(ns ...*nodes.Node) ([]int64, error) {
 	seen := make(map[int64]bool, len(ns))
 	var out []int64
 	for _, n := range ns {
@@ -322,8 +332,7 @@ func (d *Dispatcher) lanesFor(ns ...*nodes.Node) []int64 {
 		}
 		lane, err := d.db.LaneOf(n)
 		if err != nil {
-			log.Printf("lanegate: resolve lane for node %d: %v", n.ID, err)
-			continue
+			return nil, fmt.Errorf("read the lane %s stands in: %w", n.Name, err)
 		}
 		if lane == nil || seen[lane.ID] {
 			continue
@@ -331,7 +340,7 @@ func (d *Dispatcher) lanesFor(ns ...*nodes.Node) []int64 {
 		seen[lane.ID] = true
 		out = append(out, lane.ID)
 	}
-	return out
+	return out, nil
 }
 
 // laneHoldRead is one lane's mouth rows as they came back, error included. The

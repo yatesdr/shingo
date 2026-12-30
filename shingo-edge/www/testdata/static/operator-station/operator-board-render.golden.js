@@ -163,12 +163,14 @@ function loadModule(name) {
 }
 ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js',
     'operator-util.js', 'operator-state.js', 'operator-window-state.js', 'operator-board-model.js', 'operator-board.js',
-    'operator-supply-refusal.js', 'operator-load-bin.js', 'operator-release.js', 'operator-modal.js',
-    'operator-instructions.js', 'operator-render.js', 'operator-robot-panel.js',
+    'operator-supply-refusal.js', 'operator-load-bin.js', 'operator-release.js', 'operator-tile.js', 'operator-modal.js',
+    'operator-render.js', 'operator-robot-panel.js',
 ].forEach(loadModule);
+ctx.openInstructions = function () {};
+ctx.wireInstructions = function () {};
 
 const loadView = async () => {};
-ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: ctx.openLoadBin, loadView: loadView });
+ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: ctx.openLoadBin, loadView: loadView, cardAction: ctx.cellCardAction });
 ctx.setModalLoadView(loadView);
 ctx.setLoadView(loadView);
 ctx.setReleaseRefs({ renderModal: ctx.renderModal, modalOpening: ctx.modalOpening, closeModalFrom: ctx.closeModalFrom,

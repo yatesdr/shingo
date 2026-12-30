@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -10,9 +11,12 @@ import (
 	"shingoedge/domain"
 	"shingoedge/orders"
 	ordertestutil "shingoedge/orders/testutil"
+	"shingoedge/plc"
 	"shingoedge/service"
 	"shingoedge/store"
+	"shingoedge/store/counters"
 	"shingoedge/store/processes"
+	"shingoedge/store/stationlog"
 )
 
 // seedProduceNode creates a process, process node, style, claim, and runtime
@@ -67,6 +71,19 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 	return processID, nodeID, styleID, claimID
 }
 
+// countStrokes counts a counter's strokes as the poll does (countRead), with no
+// row of the counter's own to write: a test of what strokes do names the
+// process, the style and how many. No Kind is today's part.
+func countStrokes(e *Engine, d CounterDeltaEvent) {
+	if d.Kind == "" {
+		d.Kind = plc.TickToday
+	}
+	e.countRead(plc.CountedRead{PointID: d.ReportingPointID, CounterID: d.CounterID, ProcessID: d.ProcessID,
+		Tags: []plc.TagRead{{Value: d.NewCount, Delta: d.Delta}}, Delta: d.Delta, Anomaly: d.Anomaly,
+		ID: plc.TickIdentity{StyleID: d.StyleID, CATID: d.CATID, Kind: d.Kind}, At: time.Now(),
+		Write: func(counters.DBTX, stationlog.Ref) (bool, error) { return true, nil }})
+}
+
 // testEngine creates a minimal Engine with a real order manager backed by the
 // given SQLite DB. The engine is suitable for testing RequestProduceSwap and
 // wiring handlers. No PLC manager or network services are created.
@@ -89,12 +106,21 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 		logFn:   func(string, ...any) {},
 		debugFn: func(string, ...any) {},
 	}
+	eng.link = newCoreLink(eng)
+	eng.copies = newCoreCopies(eng, "")
 	eng.hourlyTracker = NewHourlyTracker(db)
+	eng.coreSync = newCoreSyncService(eng)
 	// Each ask kind's answer applied as engine.New applies it.
 	eng.askAppliers = askAppliersByKind()
+	// A Core that answers a changeover's look and act, picking nothing: a
+	// START goes through Core's act as on a plant.
+	installChangeoverCore(t, eng)
 	// Core's release points, answered from the database (release_fake_points_test.go).
 	eng.points = dbPoints{db: db}
 	eng.stationService = service.NewStationService(db)
+	eng.stationService.SetOldOrdersResolver(eng.OldOrdersAt)
+	eng.stationService.SetCoreWaitResolver(cardCoreWait)
+	eng.stationService.SetWorksLineResolver(worksTheCell)
 	eng.changeoverService = service.NewChangeoverService(db)
 	// As engine.New wires them: a write that makes a seat asks the seat repair.
 	eng.stationService.SetSeatsMade(eng.askMadeSeats)
@@ -115,6 +141,9 @@ func testEngine(t *testing.T, db *store.DB) *Engine {
 	// recorded calls override it with eng.SetInventoryDeltaSink.
 	eng.SetInventoryDeltaSink(&fakeDeltaSink{db: db})
 	eng.loaderStore = newLoaderStore(eng)
+	// As engine.New wires it (wireEventHandlers): an order's end holds the
+	// keeper the order was for.
+	eng.orderMgr.KeeperOf = eng.keeperOf
 	// Its group's spawns are counted before any is made, so a test can wait
 	// until what a call handed off has finished (twiceWorld.settle).
 	eng.loops.seen = newSpawnWatch()
@@ -494,6 +523,7 @@ func TestReleaseStagedOrders_RejectsNonTwoRobot(t *testing.T) {
 		UOPCapacity:         100,
 		InboundStaging:      "PRODUCE-IN-STAGING",
 		OutboundStaging:     "PRODUCE-OUT-STAGING",
+		InboundSource:       "EMPTY-STORAGE",
 		OutboundDestination: "FILLED-STORAGE",
 	}); err != nil {
 		t.Fatalf("flip claim swap mode: %v", err)

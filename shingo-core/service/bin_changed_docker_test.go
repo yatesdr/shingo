@@ -23,13 +23,13 @@ func TestStationDoors_CallTheBinHook(t *testing.T) {
 	svc := NewBinService(db, manifest)
 	bin := countableBin(t, db, sd)
 
-	if _, _, err := manifest.LoadAtLine(bin.ID, `{"items":[]}`, "NO-SUCH-PART", nil); err == nil {
+	if _, _, err := manifest.LoadAtLine(bin.ID, `{"items":[]}`, "NO-SUCH-PART", nil, Beside{}); err == nil {
 		t.Fatal("fixture: a LOAD of an unknown payload was not refused")
 	}
 	if len(got) != 0 {
 		t.Errorf("a refused LOAD called the hook with %v", got)
 	}
-	if _, _, err := manifest.LoadAtLine(bin.ID, `{"items":[]}`, sd.Payload.Code, nil); err != nil {
+	if _, _, err := manifest.LoadAtLine(bin.ID, `{"items":[]}`, sd.Payload.Code, nil, Beside{}); err != nil {
 		t.Fatalf("LoadAtLine: %v", err)
 	}
 	loaded, err := db.GetBin(bin.ID)

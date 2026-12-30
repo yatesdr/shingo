@@ -29,11 +29,11 @@ type SSEEvent struct {
 
 // serverInstance is a per-process identifier emitted on every SSE
 // connect. The HMI compares it across reconnects: if it changes, the
-// edge has been restarted (likely with a new JS bundle) and the tab
+// edge has been restarted (perhaps with a new JS bundle) and the tab
 // hard-reloads. Without this, a long-lived operator-station tab keeps
 // the previously-cached ES module graph forever: a changed file answers a
 // new ETag (its content hash, static_assets.go), but only a fresh page load
-// asks for it again. It is the build id only: no asset's ETag carries it.
+// asks for it again. No asset's ETag carries it.
 var serverInstance = fmt.Sprintf("%x", time.Now().UnixNano())
 
 // sseKeepaliveInterval is the shipped heartbeat tick. NewEventHub copies it
@@ -592,14 +592,13 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 		case engine.EventCounterDelta:
 			if p, ok := evt.Payload.(engine.CounterDeltaEvent); ok {
 				sseEvt = SSEEvent{Type: "counter-update", Data: p}
-			}
-		case engine.EventLineCounterDelta:
-			// A station counter's strokes changed the bound positions' counts:
-			// the same refresh the production tick sends, from its own arm,
-			// not a re-emitted EventCounterDelta, which would run hourly and
-			// the production walk again.
-			if p, ok := evt.Payload.(engine.LineCounterDeltaEvent); ok {
-				sseEvt = SSEEvent{Type: "counter-update", Data: map[string]any{"process_id": p.ProcessID, "counter_id": p.CounterID}}
+				// A station counter's strokes moved the counts at its positions,
+				// so the boards read again. They are not the line's parts: the
+				// production page adds a counter-update's delta to its shift chart.
+				// PIN: TestCounterRecord (shingo-edge engine)
+				if p.CounterID != 0 {
+					sseEvt.Data = map[string]any{"process_id": p.ProcessID, "counter_id": p.CounterID}
+				}
 			}
 		case engine.EventUOPAdjusted:
 			if p, ok := evt.Payload.(engine.UOPAdjustedEvent); ok {
@@ -667,6 +666,13 @@ func (h *EventHub) SetupEngineListeners(eng *engine.Engine) {
 			// a new changeover): every station of the process takes the banner down.
 			if p, ok := evt.Payload.(engine.CATIDVerifyClearedEvent); ok {
 				sseEvt = SSEEvent{Type: "changeover-verify-cleared", Data: p}
+			}
+		case engine.EventChangeoverChanged:
+			// The engine changed a changeover with no door to say so (a cancel
+			// finished, or refused by Core, or a side a refused cutover put back
+			// to waiting): the door's own update, by one path.
+			if p, ok := evt.Payload.(engine.ChangeoverChangedEvent); ok {
+				sseEvt = SSEEvent{Type: "changeover-update", Data: changeoverAction(p.Action, p.ProcessID)}
 			}
 		case engine.EventContainmentUpdated:
 			// The held copy of Core's containment feed changed digest. The

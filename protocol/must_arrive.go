@@ -87,7 +87,7 @@ var mustArrive = []MustArrive{
 	// reports. A late copy cannot walk a carrier's epoch backward: the Edge
 	// store's epochAssignOnBind moves a bound carrier's stamp forward, and a
 	// bind into an empty slot refuses the carrier that last left it at an older
-	// stamp (BindEmptySlotUnlessDeparted). A late UOPAdjustment's count is safe
+	// stamp (processes.OntoEmpty). A late UOPAdjustment's count is safe
 	// when it names its row of the station's log, as this Core's copy to that
 	// station does (the Edge rebases it by its seat's rows since:
 	// Engine.countAtRow); one naming none is written as stated.
@@ -130,7 +130,7 @@ var mustArrive = []MustArrive{
 		Lost: "a seat left empty while a carrier stands on it, and every tick there held",
 		Late: "the bind refuses a landing not newer than the seat's placed_seq",
 	},
-	// The ask pair (ask.go): the ask keeps AskTTL; the answer never expires.
+	// The ask pair (ask.go): an ask expires after AskTTL, its answer never.
 	{
 		Name: SubjectEdgeAnswer, Sender: SentByCoreReply, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "the asking Edge's table and seat stay wrong until something else heals them",
@@ -151,7 +151,26 @@ var mustArrive = []MustArrive{
 	{
 		Name: SubjectDemandOrigin, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
 		Lost: "an episode's open or close is missing at Core until the episode next changes; a zero-order episode may never show",
-		Late: "Core upserts on origin_id under a strictly rising revision (UpsertDemandOrigin), so a late copy loses the comparison",
+		Late: "Core upserts on origin_id under a strictly rising revision (UpsertDemandOrigin), so a late copy loses the comparison, and an open closes only an episode opened before it (SupersedeOpenEpisode)",
+	},
+	// A REQUEST, in the two messages it goes as. Core asks which bin at the
+	// moment it sends the robot, so a late one is not stale: a move made for the
+	// bin that was there at the press names it (OrderRequest.BinID,
+	// ComplexOrderStep.BinID), and one posted by hand takes what stands at its
+	// source when it goes. An operator who no longer wants it cancels it, and the
+	// cancel takes it back when it is still unsent (shingo-edge orders sendCancel).
+	// The exp is stamped at enqueue, so the change ships in the Edge's release:
+	// an older Edge's request still expires, and an older Core runs a late one.
+	// PIN: TestOrderRequest_LateMixedVersion
+	{
+		Name: TypeOrderRequest, Type: true, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
+		Lost: "the station shows an order Core never had, and no robot comes for it",
+		Late: "Core picks the bin when it sends the robot, lifts a named bin or none, and answers a second copy of an order it holds with nothing (Dispatcher.requestHeld)",
+	},
+	{
+		Name: TypeComplexOrderRequest, Type: true, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
+		Lost: "the station shows a swap Core never had, and no robot comes for it",
+		Late: "as order.request's, by the bin each step names (ComplexOrderStep.BinID)",
 	},
 	// An ingest is a produced bin's count.
 	{
@@ -159,13 +178,14 @@ var mustArrive = []MustArrive{
 		Lost: "a full produce bin left unconfirmed and invisible to sourcing",
 		Late: "Core fences a late ingest by its bin_epoch",
 	},
-	// A release. Under a TTL, one dropped after a long outage would leave the
-	// Edge's leg in_transit (the Edge marks it so itself) and Core's staged: a
-	// robot nobody can release. A late copy releases the wait it was pressed
-	// for, because the robot cannot pass a station wait without it.
+	// A release. One lost leaves Core's leg staged and the Edge's released, so
+	// the board offers no RELEASE and the robot stands until the station asks
+	// Core about the leg and sends the release again (shingo-edge orders
+	// resendLostRelease). A late copy releases the wait it was pressed for,
+	// because the robot cannot pass a station wait without it.
 	{
 		Name: TypeOrderRelease, Type: true, Sender: SentByEdge, NeverExpires: true, NeverDeadLetters: true,
-		Lost: "a robot Core holds staged that nobody can release",
+		Lost: "a robot Core holds staged, and the station offers no RELEASE for it until its next ask of Core sends the release again",
 		Late: "the release echoes the wait it was pressed for (OrderRelease.StationWait), so a copy for a wait already passed is a no-op",
 	},
 	// A cancel. Under a TTL, one dropped after a long outage would leave the
@@ -196,8 +216,19 @@ var mustArrive = []MustArrive{
 	// 10-minute TTL (defaultTTLs): only the dead letter is lifted.
 	{
 		Name: TypeOrderUpdate, Type: true, Sender: SentByCore, NeverDeadLetters: true,
-		Lost: "the station shows a status Core has left, and nothing repairs it on a healthy link",
+		Lost: "the station shows a status Core has left until its next ask of Core about its live orders",
 		Late: "it carries the order's version, and a station applies only a newer one",
+	},
+	// Core's word that a robot stands at a wait, and at which. The status comes
+	// again in the station's ask of Core (OrderStatusSnapshot), the wait in no
+	// other message. Core stamps the exp and its outbox spends the retries, so
+	// the change ships in Core's release; an older Edge reads no exp as never
+	// expiring (IsExpiredHeader).
+	// PIN: TestLateStagedReachesTheEdge
+	{
+		Name: TypeOrderStaged, Type: true, Sender: SentByCore, NeverExpires: true, NeverDeadLetters: true,
+		Lost: "the station does not know which wait the robot stands at, and offers no RELEASE for a second one until it has asked Core again",
+		Late: "it moves no order Core has versioned, and a release for a wait the robot has left releases nothing and is answered with the wait it stands at (OrderRelease.StationWait)",
 	},
 }
 

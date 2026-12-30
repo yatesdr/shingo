@@ -2,16 +2,15 @@ package stationlog
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 
 	"shingo/protocol"
 )
 
 // ship.go: what the log's shipper (shingoedge/logship) reads of the log and
-// does to it: the rows after a key, the start rows of an era, the oldest row
-// held in an era, and the re-key of an era's rows into the next era. Each read
-// is a range of the primary key, so none scans the table.
+// does to it: the rows after a key, the start rows of an era, and the re-key of
+// an era's rows into the next era. Each read is a range of the primary key, so
+// none scans the table.
 
 // Row is a log row as the shipper reads it: its id in its era, its kind, and
 // its body as written (the row's JSON text).
@@ -21,45 +20,44 @@ type Row struct {
 	Body []byte
 }
 
-// RowsAfter returns up to limit rows of era with an id above after, in id
-// order, cut before the first row whose id is not its predecessor's plus one:
-// a page is rows after, after+1, ... with no hole. One statement.
-// PIN: TestStationLog_RowsAfterStopsAtAHole
-func RowsAfter(ex DBTX, era, after int64, limit int) ([]Row, error) {
+// RowsAfter returns the next run of rows of era above after, in id order, at most
+// limit of them: it starts at the first row held, which is not after+1 where the
+// purge took rows Core had not applied, and is cut before the next hole, so a page
+// is rows n, n+1, ... with none missing. more says that a row above the run may be
+// held. One statement.
+// PIN: TestStationLog_RowsAfterIsTheNextRunHeld
+func RowsAfter(ex DBTX, era, after int64, limit int) (run []Row, more bool, err error) {
 	rows, err := ex.Query(`SELECT id, kind, body FROM station_log WHERE era = ? AND id > ? ORDER BY id LIMIT ?`,
 		era, after, limit)
 	if err != nil {
-		return nil, fmt.Errorf("station log: rows of era %d after %d: %w", era, after, err)
+		return nil, false, fmt.Errorf("station log: rows of era %d after %d: %w", era, after, err)
 	}
 	defer rows.Close()
-	var out []Row
-	next := after + 1
 	for rows.Next() {
 		var r Row
 		var body string
 		if err := rows.Scan(&r.ID, &r.Kind, &body); err != nil {
-			return nil, fmt.Errorf("station log: rows of era %d after %d: %w", era, after, err)
+			return nil, false, fmt.Errorf("station log: rows of era %d after %d: %w", era, after, err)
 		}
-		if r.ID != next {
-			break
+		if n := len(run); n > 0 && r.ID != run[n-1].ID+1 {
+			return run, true, nil
 		}
 		r.Body = []byte(body)
-		out = append(out, r)
-		next++
+		run = append(run, r)
 	}
-	return out, rows.Err()
+	return run, len(run) == limit, rows.Err()
 }
 
-// Unsent counts era's point readings above after and below below that the old
-// tick shipper would have sent (HistoryShippable, a reporting point's), and
-// returns the oldest one's time ("" when none). One statement over that key
-// range.
+// Unsent counts era's point readings above after and below below that counted
+// parts of a style (a delta above zero and a style), and returns the oldest
+// one's time ("" when none). One statement over that key range.
 // PIN: TestLogShip_TheLagIsTheLiveReadsNotSent
 func Unsent(ex DBTX, era, after, below int64) (n int64, oldest string, err error) {
 	var at sql.NullString
 	err = ex.QueryRow(`SELECT COUNT(*), MIN(json_extract(body, '$.at')) FROM station_log
-		WHERE era = ? AND id > ? AND id < ? AND kind = ? AND json_extract(body, '$.point') IS NOT NULL AND `+
-		HistoryShippable, era, after, below, KindReading).Scan(&n, &at)
+		WHERE era = ? AND id > ? AND id < ? AND kind = ? AND json_extract(body, '$.point') IS NOT NULL
+		  AND json_extract(body, '$.delta') > 0 AND json_extract(body, '$.style') <> 0`,
+		era, after, below, KindReading).Scan(&n, &at)
 	if err != nil {
 		return 0, "", fmt.Errorf("station log: the readings of era %d in (%d, %d) not sent: %w", era, after, below, err)
 	}
@@ -87,27 +85,11 @@ func StartsIn(ex DBTX, era, after, upto int64) ([]protocol.LogStart, error) {
 	return out, rows.Err()
 }
 
-// Oldest is the lowest id held in era above after, 0 when it holds none. Not
-// the era's lowest: Purge keeps a closed seat's cart row below rows it takes.
-// One statement, on the primary key.
-// PIN: TestLogShip_ARowThePurgeKeepsHidesNoGap
-func Oldest(ex DBTX, era, after int64) (int64, error) {
-	var id int64
-	err := ex.QueryRow(`SELECT id FROM station_log WHERE era = ? AND id > ? ORDER BY id LIMIT 1`, era, after).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, fmt.Errorf("station log: oldest row of era %d: %w", era, err)
-	}
-	return id, nil
-}
-
 // Rekey moves era's rows from id from on into era to, as ids 1, 2, ... in id
 // order (a row's new id is its old one less from, plus one), in one
 // transaction of four statements, and returns how many it moved. The rows
-// below from stay in era. A reporting point's newest counted reading
-// (reporting_points.last_counted_era, last_counted_id) among the moved rows
+// below from stay in era. A production counter's newest counted reading
+// (line_counters.last_counted_era, last_counted_id) among the moved rows
 // moves with it, so the readers that start from it (LastCounted,
 // LatestWrongPartRun) find it. It refuses a from below 1, and a target era
 // that is not above era or already holds a row, moving nothing. Once a row is
@@ -142,9 +124,9 @@ func Rekey(db *sql.DB, era, from, to int64) (int64, error) {
 	if _, err := tx.Exec(`DELETE FROM station_log WHERE era = ? AND id >= ?`, era, from); err != nil {
 		return 0, fmt.Errorf("station log: re-key era %d: take the moved rows out: %w", era, err)
 	}
-	if _, err := tx.Exec(`UPDATE reporting_points SET last_counted_era = ?1, last_counted_id = last_counted_id - ?2 + 1
+	if _, err := tx.Exec(`UPDATE line_counters SET last_counted_era = ?1, last_counted_id = last_counted_id - ?2 + 1
 		WHERE last_counted_era = ?3 AND last_counted_id >= ?2`, to, from, era); err != nil {
-		return 0, fmt.Errorf("station log: re-key era %d: move the points' newest counted readings: %w", era, err)
+		return 0, fmt.Errorf("station log: re-key era %d: move the counters' newest counted readings: %w", era, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("station log: re-key era %d: %w", era, err)

@@ -68,11 +68,17 @@ type Leg struct {
 	PressCount bool
 
 	// NeedOrder
-	Intent      *Intent // the leg's release intent, if any
+	Intent *Intent // the leg's release intent, if any
+	// Kept is what a press on this leg is answered while an earlier one is
+	// remembered and has not gone (Intent.KeptAt): when that was made and what
+	// it waits on. "" for none.
+	Kept        string
 	ReadErr     error
 	Status      protocol.Status
 	QueueReason string
 	QueueCode   string
+	// CancelSent: the leg is live and its own cancel is out, unanswered (G10).
+	CancelSent bool
 	// HasProcessNode: the order names a process node. ProcessNodeID is it.
 	HasProcessNode bool
 	ProcessNodeID  int64
@@ -169,7 +175,8 @@ type Pair struct {
 }
 
 // Changeover is what the loader has read for the changeover's release of its
-// nodes (doors 5 and 6).
+// nodes (doors 5 and 6). Whether it is being cancelled is the act's fact
+// (ActFacts.Cancelling), read off the same row.
 type Changeover struct {
 	ReadErr error // the changeover or its tasks could not be read
 	Sweep   bool  // every node, not one
@@ -183,6 +190,9 @@ type Task struct {
 	CoreName  string // what the board names a declined node by
 	Situation string
 	InScope   bool
+	// Waiting: the changeover has ordered nothing for it yet, so it is out of
+	// scope, and a press at it alone is refused (NotOrderedAt).
+	Waiting bool
 	// Pulling / PullErr: whether the line pulls from the node (asked by a
 	// sweep only).
 	Pulling  bool

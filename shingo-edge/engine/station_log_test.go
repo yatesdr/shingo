@@ -144,7 +144,6 @@ func newPollRigOn(t *testing.T, wl *pollWarLink) *pollRig {
 	eng := New(ec)
 	eng.Start()
 	t.Cleanup(eng.Stop)
-	testutil.MustNoErr(t, eng.syncPrimaryPoint(processID, "", ""), "the counter's point")
 	r := &pollRig{eng: eng, db: db, processID: processID, nodeID: nodeID}
 	r.set = func(tag string, v float64) { eng.PLCManager().SetTagValueForTest("plc", tag, v) }
 	if wl != nil {
@@ -173,10 +172,7 @@ func newPollRigOn(t *testing.T, wl *pollWarLink) *pollRig {
 			r.step()
 		}
 	}
-	r.pass("the first read", 100, func() bool {
-		rp, err := db.GetReportingPointByTag("plc", "COUNTER")
-		return err == nil && rp.LastPollAt != nil
-	})
+	r.pass("the first read", 100, func() bool { return production(t, db, processID).LastPollAt != nil })
 	return r
 }
 
@@ -495,12 +491,20 @@ func TestCountedPoll_ASeedEndsTheStopsToldStamps(t *testing.T) {
 
 // TestCountedPoll_EveryCountedReadDropsItsStopsToldStamps: a counted read
 // with no catch-up drops any told stamps the engine kept for its tag, so no
-// later stop reuses them (noteCountStop keeps a stop's first).
+// later stop reuses them (noteCountStop keeps a stop's first). The stamps go
+// after the count's commit and before its strokes go on the bus (countRead), so
+// the test waits for the strokes: the seat's count shows the commit alone.
 func TestCountedPoll_EveryCountedReadDropsItsStopsToldStamps(t *testing.T) {
 	t.Parallel()
 	r := newPollRig(t)
 	r.eng.stopTold.Store(countStopKey("plc", "COUNTER"), processes.SeatStamps{})
-	r.pass("three strokes", 103, func() bool { return r.count(t) == 3 })
+	var counted atomic.Int64
+	r.eng.Events.SubscribeTypes(func(ev Event) {
+		if d, ok := ev.Payload.(CounterDeltaEvent); ok {
+			counted.Add(d.Delta)
+		}
+	}, EventCounterDelta)
+	r.pass("three strokes", 103, func() bool { return counted.Load() == 3 })
 	var rd stationlog.Reading
 	lastOf(t, r.db, stationlog.KindReading, &rd)
 	if rd.CatchUp != "" {
@@ -712,14 +716,14 @@ func TestSeatLog_CartWordsAndCountsWriteTheirRows(t *testing.T) {
 
 // TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames: the Material page's
 // RELEASE writes its move's count as a count row naming the seat's cart and
-// generation, in the move's transaction, and the move names the row. A typed
-// count is a person's, as the count door's: the row names them; at a seat with
-// the cart it sets the seat's count in that generation, before the row, drops
-// the hold and lifts the stop by edge:recount, and the screens hear of it. At
-// a seat with no cart it sets nothing and names no one. Untyped (door 3's
-// ReleaseNodePartial, which no page sends), the count is the seat's at the
-// row, setting nothing; a seat at no number writes no row;
-// a refusing outbox leaves no order, no row and the seat as it was.
+// generation, in the move's transaction, and the move names the row and the
+// cart. A typed count is a person's, as the count door's: the row names them;
+// at a seat with the cart it sets the seat's count in that generation, before
+// the row, drops the hold and lifts the stop by edge:recount, and the screens
+// hear of it. At a seat with no cart it sets nothing and names no one. Untyped
+// (ReleaseNodePartial, which no page sends), the count is the seat's at the
+// row, setting nothing; a seat at no number writes no row; a refusing outbox
+// leaves no order, no row and the seat as it was.
 func TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames(t *testing.T) {
 	t.Parallel()
 	const (
@@ -826,6 +830,15 @@ func TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames(t *testing.T) {
 				t.Fatalf("%d moves from the seat in the outbox, want the RELEASE's one", len(moves))
 			}
 			m := moves[0]
+			// The move names the seat's cart, so Core lifts that one or refuses;
+			// a seat with none names none, and Core lifts what stands there.
+			wantCart := int64(0)
+			if c.seated {
+				wantCart = bin
+			}
+			if m.BinID != wantCart {
+				t.Errorf("the move names bin %d (0 is none), want %d", m.BinID, wantCart)
+			}
 			rows := countsAfter(t, db, head)
 			person := c.typed != nil && c.seated
 			// The seat after the release: the person's count where it lands,
@@ -886,7 +899,7 @@ func TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames(t *testing.T) {
 					r.Seat, r.Cart, r.Gen, str(r.Count), r.By, nodeID, cart, gen, *c.want, by)
 			}
 			// The hold's drop and the stop's lift follow the count's row, as
-			// the count door's do (writeCountClearingHold).
+			// the count door's do (writeEndingHold).
 			if r.After == nil || r.After.Cart != cart || r.After.Count != seat || r.After.Held != c.held || r.After.Stopped != (c.held > 0) {
 				t.Errorf("the seat after the row: %+v, want cart %d at %d holding %d, stopped %t",
 					r.After, cart, seat, c.held, c.held > 0)
@@ -954,7 +967,7 @@ func TestSeatLog_TheReleaseRowRecordsReleaseFullAndTheSettingsItsRuleRead(t *tes
 	testutil.MustNoErr(t, err, "read the node")
 	want := protocol.CountSettings{Role: protocol.ClaimRoleProduce, Pack: 10, Strict: true}
 	for _, full := range []bool{false, true} {
-		eng.writeReleaseCount(node, runtimeOf(t, eng, nodeID), bin, 7, false, full)
+		eng.writeReleaseCount(0, node, runtimeOf(t, eng, nodeID), bin, 7, false, full)
 		var r stationlog.Release
 		lastOf(t, db, stationlog.KindRelease, &r)
 		declared := 0

@@ -17,6 +17,7 @@ package scenarios
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
@@ -171,14 +172,13 @@ func TestScenario_PressIndexSwap_BothLegsGoOutMutuallyPaired(t *testing.T) {
 }
 
 // TestScenario_PressIndexRelease_HoldsThenReleasesBothLegs: the release path,
-// through the engine surface the HTTP handler calls. With the supply leg
-// staged and the evac not, a release would drop a bin onto a press the other
-// robot has not cleared, so the click is refused, advisorily (the operator's
-// one action is to click again soon). With both staged it goes through, and
-// both legs release with no disposition: a produce press pushes a full bin
-// out, and ReleaseOrderWithLineside discards remaining_uop for the role. The
-// routing of the operator's answer is asserted on the consume node, the one
-// role where it shows.
+// through the engine surface the HTTP handler calls. With the supply leg staged
+// and the evac still on its way, a release would drop a bin onto a press the
+// other robot has not cleared, so the press is held, advisorily, and it stands:
+// Core's word that the evac is parked sends both legs with no second one. They go
+// with no disposition: a produce press pushes a full bin out, and
+// ReleaseOrderWithLineside discards remaining_uop for the role. The routing of the
+// operator's answer is asserted on the consume node, the one role where it shows.
 func TestScenario_PressIndexRelease_HoldsThenReleasesBothLegs(t *testing.T) {
 	t.Parallel()
 	edge := edgeharness.NewEdge(t, "edge.test")
@@ -208,19 +208,30 @@ func TestScenario_PressIndexRelease_HoldsThenReleasesBothLegs(t *testing.T) {
 	var advisory interface{ Advisory() bool }
 	if !asAdvisory(err, &advisory) || !advisory.Advisory() {
 		t.Errorf("the hold must report itself ADVISORY (%T) — rendered red it reads as a fault to "+
-			"escalate, when the right response is to click again once the other robot arrives", err)
+			"escalate, when the robots go by themselves once the other one arrives", err)
 	}
 	if got := pendingReleases(t, edge); len(got) != 0 {
-		t.Errorf("a refused release emitted %d OrderRelease envelope(s); want none", len(got))
+		t.Errorf("a held release emitted %d OrderRelease envelope(s); want none", len(got))
 	}
 
-	// ── Half two: the evac stages too, and the click goes through. ──
-	testutil.MustNoErr(t, edge.DB.UpdateOrderStatus(legA.ID, string(orders.StatusStaged)), "stage leg A")
-	testutil.MustNoErr(t, edge.Engine.ReleaseStagedOrders(cell.nodeID, disp), "release with both legs staged")
+	// ── Half two: Core says the evac is parked too, and the press goes. ──
+	env, err := protocol.NewEnvelope(protocol.TypeOrderStaged, protocol.Address{Role: protocol.RoleCore},
+		protocol.Address{Role: protocol.RoleEdge, Station: "edge.test"},
+		&protocol.OrderStaged{OrderUUID: legA.UUID, Detail: "parked", StationWait: new(int)})
+	testutil.MustNoErr(t, err, "Core's word that leg A is parked")
+	raw, err := env.Encode()
+	testutil.MustNoErr(t, err, "encode it")
+	edge.Ingestor.HandleRaw(raw)
 
-	releases := pendingReleases(t, edge)
+	// The station's release worker is a goroutine of its own. Ten seconds is less
+	// than its floor (engine.intentFloor), so it is Core's word that woke it.
+	var releases []protocol.OrderRelease
+	for until := time.Now().Add(10 * time.Second); len(releases) < 2 && time.Now().Before(until); {
+		time.Sleep(20 * time.Millisecond)
+		releases = append(releases, pendingReleases(t, edge)...)
+	}
 	if len(releases) != 2 {
-		t.Fatalf("OrderRelease envelopes = %d, want 2 (both legs)", len(releases))
+		t.Fatalf("OrderRelease envelopes = %d, want 2 (both legs), with no second press", len(releases))
 	}
 	byUUID := map[string]protocol.OrderRelease{}
 	for _, r := range releases {

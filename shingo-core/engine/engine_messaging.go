@@ -135,6 +135,7 @@ func (e *Engine) notifyBinChanged(binID int64) {
 }
 
 // notifyContainmentChanged calls the hook, if one is wired.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (e *Engine) notifyContainmentChanged() {
 	if fn := e.containmentChanged.Load(); fn != nil && *fn != nil {
 		(*fn)()

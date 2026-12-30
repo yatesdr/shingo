@@ -11,7 +11,6 @@ import (
 var defaultTTLs = withNeverExpires(map[string]time.Duration{
 	TypeData: 5 * time.Minute,
 
-	TypeOrderRequest:  10 * time.Minute,
 	TypeOrderRedirect: 10 * time.Minute,
 
 	TypeOrderAck:    10 * time.Minute,
@@ -67,9 +66,10 @@ var subjectTTLs = withNeverExpires(map[string]time.Duration{
 	// must-arrive.
 	SubjectEdgeCells: 5 * time.Minute,
 
-	// The ask pair (ask.go): an ask stays answerable for AskTTL, and Core
+	// The ask pair (ask.go): a question stays answerable for AskTTL, and Core
 	// answers one that arrives late instead of the ingestor dropping it
-	// (Ingestor.OnExpired); the answer never expires (must_arrive.go).
+	// (Ingestor.OnExpired); a press and an answer never expire
+	// (must_arrive.go).
 	SubjectEdgeAsk: AskTTL,
 }, false)
 

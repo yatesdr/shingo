@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -460,6 +461,44 @@ func TestRecipe_ANoStagingLineIsReadAsSaved(t *testing.T) {
 			if got.InboundStaging != "" && got.InboundStaging != got.InboundSource {
 				t.Errorf("the recipe reads the line staged at %q; the engineer saved No staging (the supply waits at %s)",
 					got.InboundStaging, got.InboundSource)
+			}
+		})
+	}
+}
+
+// TestRecipe_ASourceStoredByRoleSavesAndApplies: a recipe on a process with one
+// source stores the role in place of the node (domain.RecipeFollowsSource). It
+// is not a blank: for every line swap type the recipe saves with it, and the
+// style made from the recipe holds the process's source. The same recipe with
+// no source is refused at save, naming the cell and the field.
+func TestRecipe_ASourceStoredByRoleSavesAndApplies(t *testing.T) {
+	t.Parallel()
+	for _, mode := range swapModes {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			cell := pressCell("SYN_SRC_A", "SYN_DST_A")
+			cell.SwapMode = mode
+			if mode == protocol.SwapModeSingleRobot || mode == protocol.SwapModeTwoRobot {
+				cell.PairedCoreNode = ""
+			}
+			r := newRecipeRig(t, pressPositions, []domain.RoutingNodeInput{
+				recipeRouting("SYN_SRC_A", domain.RoutingRoleSource, 1), recipeRouting("SYN_DST_A", domain.RoutingRoleDestination, 2),
+			}, []domain.FlowCell{cell})
+			var stored string
+			testutil.MustNoErr(t, r.db.QueryRow(`SELECT flow_json FROM flow_presets WHERE id = ?`, r.preset).Scan(&stored), "the stored recipe")
+			if !strings.Contains(stored, `"inbound_source":"`+domain.RecipeFollowsSource+`"`) {
+				t.Fatalf("fixture: the recipe does not store its source by role: %s", stored)
+			}
+			res, err := r.mint("PANEL-A")
+			testutil.MustNoErr(t, err, "make a style from the recipe")
+			if c := r.claim(t, res.StyleID, "PLN_01"); c.InboundSource != "SYN_SRC_A" {
+				t.Errorf("the style's claim comes from %q, want the process's source SYN_SRC_A", c.InboundSource)
+			}
+
+			cell.InboundSource = ""
+			_, err = service.NewProcessService(r.db).CreateFromCells(r.pid, "No source", "test", []domain.FlowCell{cell}, nil)
+			if want := "cell 1 (PLN_01): " + swapModeWordFor(mode) + " requires an inbound source"; err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("a recipe with no source = %v, want refused: %q", err, want)
 			}
 		})
 	}

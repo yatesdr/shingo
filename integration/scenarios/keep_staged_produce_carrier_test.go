@@ -30,7 +30,7 @@ import (
 // carrier rule): through Core's complex intake and dispatch, the supply holds
 // while the old-type empty stands there and takes the new-type empty once one
 // does. It drives the steady keep-staged builders: a changeover's supply for a
-// keep-staged claim lifts the spare by the same spotPickup (engine refillPickup).
+// keep-staged claim names the spot by the same fetch (engine refillPickup).
 func TestScenario_KeepStagedProduceSupplyNeverTakesTheOldCarrier(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []protocol.SwapMode{protocol.SwapModeTwoRobot, protocol.SwapModeSingleRobot} {
@@ -97,9 +97,12 @@ func TestScenario_KeepStagedProduceSupplyNeverTakesTheOldCarrier(t *testing.T) {
 				submit(supplyUUID, p+"-evac", pNew.Code, a)
 				submit(p+"-evac", supplyUUID, pOld.Code, b)
 			} else {
-				// The single-robot order B carries the outgoing payload (its first
-				// pickup lifts the press's bin); its spot pickup names the incoming.
-				submit(supplyUUID, "", pOld.Code, edgeengine.BuildSingleSwapSteps(to))
+				// The single-robot order carries the outgoing payload (it lifts the
+				// line's bin), and a changeover names the incoming on its fetch
+				// (engine refillCarrierPayload).
+				steps := edgeengine.BuildSingleSwapSteps(to)
+				steps[0].PayloadCode = pNew.Code
+				submit(supplyUUID, "", pOld.Code, steps)
 			}
 			pass := func() {
 				for _, uuid := range legs {

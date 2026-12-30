@@ -19,7 +19,7 @@ type Data struct {
 
 // --- Edge lifecycle data schemas ---
 
-// CellProcessBinding is one reporting point inside a cell-catalog entry: the
+// CellProcessBinding is one production counter inside a cell-catalog entry: the
 // (process, style, PLC tag) tuple an edge scores.
 type CellProcessBinding struct {
 	ProcessID int64  `json:"process_id"`
@@ -28,7 +28,7 @@ type CellProcessBinding struct {
 	TagName   string `json:"tag_name"`
 }
 
-// CellCatalogEntry groups an edge's reporting points by PLC into a "cell" Core
+// CellCatalogEntry groups an edge's production counters by PLC into a "cell" Core
 // can offer in the cell picker. CellLabel is the grouping PLCName.
 type CellCatalogEntry struct {
 	CellLabel string               `json:"cell_label"`
@@ -116,6 +116,14 @@ type EdgeHeartbeat struct {
 	// and from one told no stamp.
 	// PIN: TestHeartbeat_AStampPastTheSequenceMovesItUp
 	PlacedSeqHigh int64 `json:"placed_seq_high,omitempty"`
+	// ClockOffsetMS is this Edge's clock minus Core's, as the Edge last measured
+	// it on a heartbeat Core answered within two seconds: out by one at most.
+	// This envelope's own ts cannot say it, as what the heartbeat waited on its
+	// way reads as the Edge being behind. Absent from an Edge whose run has had no
+	// such answer, and from an older one: Core keeps the reading it has.
+	// PIN: TestOnCoreAck_ItReadsItsClockOffAPromptAnswer
+	// PIN: TestHeartbeat_RecordsTheEdgesClockOffset
+	ClockOffsetMS *int64 `json:"clock_offset_ms,omitempty"`
 	// Log is this Edge's log as it stands (LogHead): its era, its head and
 	// its start rows. Core answers it on the ack (EdgeHeartbeatAck.Log). nil
 	// (absent) is an Edge on the old stream, an older Edge or one that writes
@@ -137,8 +145,8 @@ type EdgeRegistered struct {
 // EdgeHeartbeatAck acknowledges a heartbeat.
 type EdgeHeartbeatAck struct {
 	// ServerTS is Core's clock when it answered. The edge compares it with its
-	// own and shows the offset on /status; the offset includes Core's outbox
-	// delay.
+	// own and shows the offset on /status, Core's outbox delay in it, and
+	// measures the one it reports by it (EdgeHeartbeat.ClockOffsetMS).
 	ServerTS time.Time `json:"server_ts"`
 	// Timezone is the plant's IANA zone as explicitly configured on Core, empty
 	// when Core has not been told. It is not Core's resolved zone: that folds
@@ -174,9 +182,18 @@ type EdgeHeartbeatAck struct {
 	Owned map[string]OwnedAnswer `json:"owned"`
 	// Asks is every ask kind this Core answers (protocol.AskKinds, as
 	// registered), sorted. The Edge sends an ask of a kind only while the last
-	// ack named it, and refuses the act otherwise: nil (absent) is a Core
-	// without the ask pair. PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused
+	// ack named it, and refuses the act otherwise. nil (absent) is a Core without
+	// the ask pair.
+	// PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused
 	Asks []string `json:"asks,omitempty"`
+	// Acts is every kind of act this Core takes from a station's log (acts.go),
+	// sorted, on every ack, also one that could not answer the log. Absent from a
+	// Core that takes none: the station sends its presses as asks, and answers
+	// itself those that wait in its log. A Core that takes any checks an order that
+	// names the load it was pressed on (OrderRequest.Epoch) however late it comes, so
+	// a station may send one off what Core last told it. Additive: an older Edge
+	// ignores it.
+	Acts []string `json:"acts,omitempty"`
 	// EphemeralTopic is the ephemeral topic (ephemeral.go) this Core created
 	// and whose retention it read back and verified; absent when it has none.
 	// An Edge touches the topic only while the last ack or registration named
@@ -302,6 +319,25 @@ type OrderRequest struct {
 	// marker (the move still takes the bin to containment); an older Edge
 	// sends none and keeps its own hold call.
 	QualityHoldBy string `json:"quality_hold_by,omitempty"`
+	// QualityRelease asks Core to take the named bin (BinID) off quality hold: a
+	// station sending a verified bin out of containment. In the move's birth, as
+	// QualityHoldBy is, so a move that is refused leaves the hold on; one that
+	// ends before a robot lifts the bin puts it back as it was. Ignored
+	// without BinID and on any type but a move. Additive: an older Core ignores
+	// it and leaves the hold on (the containment screen's unhold takes it off);
+	// an older Edge sends none and asks for the clear by itself.
+	QualityRelease bool `json:"quality_release,omitempty"`
+	// Epoch is the load the named bin (BinID) held when the person pressed
+	// (bins.delta_epoch): SEND TO QUALITY HOLD, VERIFY GOOD, SEND BACK and a
+	// recall send it, and the order may reach Core long after. Core refuses the
+	// order once the bin has been loaded or cleared since. 0 names no load, and
+	// Core acts on what stands there. Additive: an older Core ignores it.
+	// PIN: TestLateButtons_CoreRefusesWhatChangedSinceThePress
+	Epoch int64 `json:"epoch,omitempty"`
+	// HoldAt is, on a QualityRelease that names its load, when the hold the
+	// person saw was put on, nil when they saw none: Core refuses to take off a
+	// later one. Additive, as Epoch is.
+	HoldAt *time.Time `json:"hold_at,omitempty"`
 }
 
 // Order origin classes (OrderRequest.OriginClass): how an order related to a
@@ -375,16 +411,15 @@ const CancelActorEdge = "edge"
 // accepted the half-swap: the partner evac the fleet has committed is not
 // cancelled in response, since Core cannot recall a robot mid-drive. Core's
 // swap-peer unwind switches on this exact reason; every other reason keeps
-// the fail-closed peer cancel.
+// the fail-closed peer cancel. Only an Edge from before its Accept Half-Swap
+// button was removed sends it; Core reads it for such an Edge.
 const CancelReasonAcceptHalfSwap = "accept_half_swap"
 
 // CancelReasonAbandonedPrefix opens the reason of a cancel made because an
 // order waited too long, not because anyone asked. The Edge's idle rule
 // writes it (CancelReasonLineIdle); a Core before v0.9.0 also wrote it, from a
-// stuck-order sweep, and no current Core does. The Edge reads it on a cancel
-// Core sends and switches the position's auto-reorder off rather than pausing
-// it (shingo-edge/orders.holdOnCoreCancel); from a current Core that cancel is
-// the echo of the Edge's own idle cancel.
+// stuck-order sweep, whose rows Core's telemetry still reads
+// (shingo-core/domain.ClassifyTermination).
 const CancelReasonAbandonedPrefix = "abandoned:"
 
 // CancelReasonLineIdle is the reason of the Edge's own cancel of the robots
@@ -511,6 +546,23 @@ type OrderUpdate struct {
 	// Core that does not version, and the station then applies as it always
 	// did. Additive: an older Edge ignores it.
 	Version int64 `json:"version,omitempty"`
+	// Steps is the order's plan, sent when Core changes a live order's plan
+	// in a way the station's copy should follow (Core's plan-change door);
+	// nil on every other update, and nil is not a clear. The station keeps
+	// its own copy of the steps and decides from it, so it is sent the steps,
+	// not a destination. Additive: an older Edge ignores it.
+	Steps *OrderSteps `json:"steps,omitempty"`
+}
+
+// OrderSteps is an order's plan as the station sees it, on an OrderUpdate.
+type OrderSteps struct {
+	// Steps is the plan with Core's own waits left out (a lane's, a turn's, a
+	// vacate's, a settle's): the steps the station built, as Core now holds
+	// them.
+	Steps []ComplexOrderStep `json:"steps"`
+	// Done is how many of Steps the fleet has finished. The steps still to
+	// run are Steps[Done:].
+	Done int `json:"done"`
 }
 
 // OrderDelivered signals fleet delivery complete. It closes the order; the
@@ -522,12 +574,12 @@ type OrderDelivered struct {
 	OrderUUID string `json:"order_uuid"`
 	// DeliveredAt is when the fleet reported the physical delivery.
 	DeliveredAt time.Time `json:"delivered_at"`
-	// BinID is the Core id of the carrier the order leaves at its process
-	// node: the order's one cart, or, for an order that carries several, the
-	// cart its plan sets down last at the process node (see BinDestNode). Nil
-	// when the order carries no cart at delivery, or when no cart of a
-	// multi-bin order rests at the process node. The Edge checks it against
-	// the carrier bound at that seat.
+	// BinID is the Core id of the carrier the order delivered: the order's
+	// one cart, wherever it rests, or, for an order that carries several, the
+	// cart its plan sets down last at the process node. BinDestNode says
+	// where it rests. Nil when the order carries no cart at delivery, or when
+	// no cart of a multi-bin order rests at the process node. The Edge checks
+	// it against the carrier bound at that seat when it rests there.
 	BinID *int64 `json:"bin_id,omitempty"`
 
 	// DeliveryNode is the Core dot-name of the destination, set on every order,
@@ -537,12 +589,12 @@ type OrderDelivered struct {
 	DeliveryNode string `json:"delivery_node,omitempty"`
 
 	// BinDestNode is the Core dot-name of the node BinID's cart comes to rest
-	// at, set only for an order that carries several carts. For a swap it is
-	// the authoritative per-bin landing node, unlike DeliveryNode (the last
-	// dropoff — the supermarket for the evac leg) or a steps-derived final
-	// dropoff. The Edge's check applies when BinDestNode equals its process
-	// node's CoreNodeName. Empty for a single-cart order, which the Edge gates
-	// on its steps' final dropoff or DeliveryNode.
+	// at. For a swap it is the authoritative per-bin landing node, unlike
+	// DeliveryNode (the last dropoff — the supermarket for the evac leg) or a
+	// steps-derived final dropoff. The Edge's check applies when BinDestNode
+	// equals its process node's CoreNodeName. Empty from an older Core for a
+	// single-cart order, which the Edge then gates on its steps' final dropoff
+	// or DeliveryNode.
 	BinDestNode string `json:"bin_dest_node,omitempty"`
 }
 
@@ -616,13 +668,16 @@ type BinLanded struct {
 	Repair *SeatSaw `json:"repair,omitempty"`
 }
 
-// BinReturn tells a station what became of the bin its cancelled order left
-// on a robot's deck. Sent on SubjectBinReturn, keyed by the cancelled order's
-// uuid, at most twice per episode: returning (the return order was dispatched
-// or parked), then returned (it completed); or held, when no return was made
-// or the return order ended without placing the bin. Destination is where the
-// return takes the bin and Reason the hold's sentence: display text the Edge
-// stores and shows, and decides nothing from.
+// BinReturn tells a station what became of a bin its cancelled or failed order
+// left on a robot's deck or short of its last drop. Sent on SubjectBinReturn,
+// keyed by that order's uuid, for each step of the bin's way home: held, while
+// no return could be made for it; returning, when the return order is
+// dispatched or parked; then returned, when it completed, or held, when it
+// ended without placing the bin.
+// Destination is where the return takes the bin and Reason the hold's
+// sentence, which says where the bin is when Core knows (on a robot, or set
+// down at a node): display text the Edge stores and shows, and decides nothing
+// from.
 type BinReturn struct {
 	OrderUUID   string    `json:"order_uuid"`
 	BinLabel    string    `json:"bin_label"`
@@ -633,8 +688,8 @@ type BinReturn struct {
 	At          time.Time `json:"at"`
 }
 
-// BinReturn states. returned and held are final for an episode; the Edge
-// keeps either over a late returning.
+// BinReturn states. returned is final; between the other two the Edge shows the
+// one with the later At.
 // PIN: TestUpsertBinReturn_OutOfOrderArrivalKeepsTheFinalState
 const (
 	BinReturnReturning = "returning"
@@ -680,16 +735,43 @@ type OrderCancelled struct {
 	OrderUUID string `json:"order_uuid"`
 	// Reason is the cancellation reason, echoed from the cancel.
 	Reason string `json:"reason"`
-	// PreviousStatus is the status Core held when it cancelled the order. A
-	// station acts on it where the cancel's moment matters, not its own copy
-	// of the status: an order cancelled while staged at a station wait left
-	// its carrier there, and the station sends it back. "" from an older Core,
-	// and on the cancel reply to a station's own cancel request (the
-	// cancellation notice that follows it carries it). Additive.
+	// PreviousStatus is the status Core held when it cancelled the order. No
+	// station reads it: a carrier the cancel left on staging is Core's to take
+	// home (shingocore's Engine.returnSetDownBins), not the station's to send
+	// back. "" from an older Core, and on the cancel reply to a station's own
+	// cancel request (the cancellation notice that follows it carries it).
+	// Additive.
 	PreviousStatus string `json:"previous_status,omitempty"`
+	// Code is why: the term code Core wrote on the order's cancelled row, ""
+	// when it wrote none. Additive: an older Core sends none.
+	Code TermCode `json:"code,omitempty"`
+	// ByPerson is who: true when a person cancelled the order (an operator's
+	// cancel at the station, an admin's on Core), false when Core or the
+	// system did (a swap partner's unwind, a recovery's own end, a teardown).
+	// The station holds a keeper only for a person's cancel. Additive: an
+	// older Core sends false.
+	ByPerson bool `json:"by_person,omitempty"`
 }
 
 // --- Complex order payloads ---
+
+// Takes says which bin a pickup of a swap or a tool change is for.
+// PIN: TestTakes_EveryPickupAStationWritesSaysWhichBinItIsFor (shingo-edge)
+type Takes string
+
+const (
+	// TakesOld is the line's old bin: lifted at a line position, it ends off the
+	// line.
+	TakesOld Takes = "old"
+	// TakesNew is a bin this plan has not set down before; it ends on a line
+	// position.
+	TakesNew Takes = "new"
+	// TakesOwn is the bin this plan set down at the same node before.
+	TakesOwn Takes = "own"
+	// TakesClear is what stands in the way at a node the robot is about to hold
+	// at. It ends off the line, and the lift is left out where nothing stands.
+	TakesClear Takes = "clear"
+)
 
 // ComplexOrderStep describes a single step in a complex (multi-leg) order.
 // Node can be a concrete node name or a group node name — Core auto-detects
@@ -713,10 +795,34 @@ type ComplexOrderStep struct {
 	// PIN: TestComplexOrderStep_PayloadCode_MixedVersion
 	PayloadCode string `json:"payload_code,omitempty"`
 	// BinID names the one bin a pickup takes: the operator's pick of a held
-	// partial to finish, from the list a finish-later claim's REQUEST shows.
-	// Core lifts that bin where it stands, or the leg waits. 0 for every other
-	// pickup, which Core sources as before.
+	// partial to finish, from the list a finish-later claim's REQUEST shows, or
+	// the bin a QUALITY HOLD at a curtained line was pressed for. Core lifts
+	// that bin where it stood when Core read the order, or the leg waits. 0 for
+	// every other pickup, which Core sources as before.
 	BinID int64 `json:"bin_id,omitempty"`
+	// SpareNode names the kept spot the bin a pickup fetches may already stand
+	// on. Core takes it there when a right one stands on it as the robots are
+	// sent, waits for one on its way, and otherwise fetches from Node. Ignored
+	// on a dropoff or wait. An older Core ignores it: the swap comes from the
+	// source, and stages at the spot like any staging.
+	// PIN: TestComplexOrderStep_SpareNode_MixedVersion
+	SpareNode string `json:"spare_node,omitempty"`
+	// ElseFrom names where a pickup's bin is fetched from when none is at Node
+	// and none is on its way there; Empty and PayloadCode say which bin. An
+	// index swap's lift off the back position names it, and so does the lift
+	// that brings a tool change's bin back. Ignored on a dropoff or wait. An
+	// older Core ignores it: a steady swap's back is fetched for as before, and
+	// any other such pickup waits for a bin at Node.
+	// PIN: TestComplexOrderStep_ElseFrom_MixedVersion
+	ElseFrom string `json:"else_from,omitempty"`
+	// Takes says which bin this pickup is for, and Core fits the plan to the
+	// floor by it. Core makes a clearing lift for a bin in the way, and takes
+	// that bin home, whatever set-down follows; it leaves the two out where no
+	// bin stands, or the one the order's own fetch takes (SpareNode). On a pickup
+	// only. Blank from an older station: Core fills it in. An older Core ignores
+	// it: a clearing lift takes the order's part there, or waits for it.
+	// PIN: TestComplexOrderStep_Takes_MixedVersion
+	Takes Takes `json:"takes,omitempty"`
 	// WaitKind declares who may advance a wait step, so a station can tell a
 	// wait it owns (one an operator ends) from one only Core advances, and
 	// Core's release fence keys on the same stamp. Values are WaitKindStation
@@ -727,9 +833,10 @@ type ComplexOrderStep struct {
 	WaitKind string `json:"wait_kind,omitempty"`
 	// Purpose names the station decision a station wait belongs to: which
 	// RELEASE lets the robot past it (the Edge's release.Purpose: swap, ready,
-	// tooling_done). The Edge authors it with the wait and reads it back from
-	// its own steps; Core carries steps as it receives them and decides nothing
-	// on it. Absent on a lane wait and on any step that is not a wait.
+	// tooling_done). The Edge authors it with the wait. Core leaves a swap's
+	// wait out when the line holds no bin to swap, and never another's. Absent
+	// on a lane wait and on any step that is not a wait.
+	// PIN: TestFit_IsTheEdgesPlanOrADifferenceWrittenDown
 	Purpose string `json:"purpose,omitempty"`
 	// ExclusiveSlot declares that this dropoff lands on a node that holds one
 	// bin at a time, so Core reserves it before the robot is sent. Core gates
@@ -787,10 +894,18 @@ type ComplexOrderRequest struct {
 	RemainingUOP *int `json:"remaining_uop,omitempty"`
 	// OriginID / OriginClass attribute this order to the demand episode that
 	// asked for it, as on OrderRequest. Both legs of a swap pair carry the same
-	// OriginID: one fire of applyConsumePlan is one demand served by two order
+	// OriginID: one request (Engine.sendSwap) is one demand served by two order
 	// rows, and counting two would read every swap-mode episode twice high.
 	OriginID    string `json:"origin_id,omitempty"`
 	OriginClass string `json:"origin_class,omitempty"`
+	// QualityHoldBy is OrderRequest.QualityHoldBy for the bin a pickup names
+	// (ComplexOrderStep.BinID): a station sending a bin to containment off a line
+	// with a light curtain, whose order waits before it lifts. Core refuses the
+	// order when that bin no longer stands where the pickup names, as it refuses a
+	// move's, and when no pickup names a bin. Additive, as there.
+	QualityHoldBy string `json:"quality_hold_by,omitempty"`
+	// Epoch is OrderRequest.Epoch for the bin QualityHoldBy holds.
+	Epoch int64 `json:"epoch,omitempty"`
 }
 
 // UOPDispositionKind names the operator's release-time intent, one per
@@ -1088,10 +1203,11 @@ type NodeListResponse struct {
 	// points Shingo gives a job to. A key route is in the vendor's universe (a
 	// plain waypoint, class LM, is its main use), so it is validated against
 	// these names, not the node list, which would refuse a correct route.
-	// Names come on every sync, because the key-route validator reads the full
-	// set; the coordinates and handles, the bulk of the message, come only when
-	// the request's SceneRevision does not match, and the Edge keeps them
-	// durably and quotes the revision back.
+	// Names come on every sync, because an older Edge's key-route validator
+	// reads them off each one; the coordinates and handles, the bulk of the
+	// message, come only when the request's SceneRevision does not match, and the
+	// Edge keeps them durably, reads the names off them and quotes the revision
+	// back.
 	ScenePoints []ScenePointInfo `json:"scene_points,omitempty"`
 	SceneEdges  []SceneEdgeInfo  `json:"scene_edges,omitempty"`
 	// SceneRevision identifies the scene the slices above were cut from. Empty
@@ -1211,14 +1327,14 @@ type LoaderInfo struct {
 	AutoPush bool `json:"auto_push,omitempty"`
 	// PulledDirectly marks a loader whose finished carriers the process pulls
 	// straight off its windows (a two-stage unloader's stage 2, or any loader
-	// but a stage 1): the Edge's CLEAR there sends the carrier nowhere,
+	// but a stage 1): a LOAD or a CLEAR there sends the carrier nowhere,
 	// quietly, and the board says it waits for the line. False, also what a
 	// Core predating this field sends, is the empty-out to OutboundDest.
 	PulledDirectly bool `json:"pulled_directly,omitempty"`
-	// HoldLoaded marks a stage-2 loader whose loaded carts hold until the
+	// HoldLoaded marks a produce loader whose loaded carts hold until the
 	// operator pushes them (or the dwell expires): the load registers, the
-	// tile says holding, and no demand fires until the push. False, also what
-	// a Core predating this field sends, is the load-and-source-at-once.
+	// tile says holding, and no order takes the cart until the push. False,
+	// also what a Core predating this field sends, holds nothing.
 	HoldLoaded bool `json:"hold_loaded,omitempty"`
 	// DwellMinutes is HoldLoaded's safety net, in minutes: the cart
 	// auto-releases this long after a load with no push. Zero, also what a
@@ -1607,12 +1723,13 @@ type UOPAdjustment struct {
 	AsOfStation string `json:"as_of_station,omitempty"`
 	// LogEra and LogID name the row of the addressee's station log the count
 	// was declared at: the declaration's own anchor (Core's appendDeclaration,
-	// the Edge's row a count names, else the row Core had applied), set only
-	// in the copy to the anchor's station; zero for none (no anchor, a
-	// placement, an older Core). The station applies the count at that row,
-	// rebased by the parts its seat's own rows after it moved the cart by,
-	// unless a later row set the cart's count (the Edge's countAtRow), as it
-	// applies the line count's reply. Additive: an older Edge ignores them.
+	// the Edge's row a count names, else the row Core had applied; behind a
+	// correction as of a later row, the row Core has applied, NewRemaining the
+	// bin's count as of it), set only in the copy to the anchor's station; zero
+	// for none. The station applies the count at that row, rebased by the parts
+	// its seat's own rows after it moved the cart by, unless a later row set the
+	// cart's count (the Edge's countAtRow), as it applies the line count's
+	// reply. Additive: an older Edge ignores them.
 	// PIN: TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt
 	// PIN: TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt
 	LogEra int64 `json:"log_era,omitempty"`
@@ -1888,7 +2005,7 @@ type DemandOriginState struct {
 	Threshold   int `json:"threshold"`
 	// ExpectedOrders is the system's own stated intent, stamped once at the
 	// falling edge and not recomputed or accumulated per re-fire. For a cell
-	// episode it is the plan's order count (BuildConsumePlan), not the 1 bin
+	// episode it is the orders its swap makes (Engine.sendSwap), not the 1 bin
 	// RequestNodeMaterial is asked for. Nullable on purpose: the threshold
 	// kind divides by the catalog's UOPCapacity, and Core's sizing
 	// (dispatch.BinsToReachThreshold) refuses a capacity at or below 0, so an
@@ -2058,6 +2175,9 @@ type HeldBinRow struct {
 	NodeName    string     `json:"node_name"`
 	HoldBy      string     `json:"hold_by"`
 	HoldAt      *time.Time `json:"hold_at"`
+	// Epoch is the load the bin holds (bins.delta_epoch), which an UNHOLD names
+	// (QualityHoldRequest). Absent from an older Core.
+	Epoch int64 `json:"epoch,omitempty"`
 }
 
 // ContainmentDestination is one node a containment claim sends contained bins
@@ -2077,6 +2197,11 @@ type ContainmentBin struct {
 	Label       string `json:"label"`
 	PayloadCode string `json:"payload_code"`
 	UOP         int    `json:"uop"`
+	// Epoch is the load the bin holds (bins.delta_epoch), and HoldAt when its
+	// quality hold was put on, nil while it is not held: what a VERIFY GOOD names
+	// (OrderRequest.Epoch, HoldAt). Epoch is absent from an older Core.
+	Epoch  int64      `json:"epoch,omitempty"`
+	HoldAt *time.Time `json:"hold_at,omitempty"`
 }
 
 // ContainmentSnapshot is Core's whole containment state, sent on

@@ -162,7 +162,7 @@ func (r *clockRig) facts() catidFacts { return r.cm.factsOf(r.pid, clock.Now()) 
 
 // open starts a changeover A → B, at the engine's time.
 func (r *clockRig) open() int64 {
-	id, err := r.eng.changeoverService.Create(r.pid, &r.a, r.b, "test", "", nil, nil, nil, nil)
+	id, err := r.eng.changeoverService.Create(r.pid, &r.a, r.b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(r.t, err, "start the changeover")
 	return id
 }
@@ -320,11 +320,8 @@ func countedSinceTheConfirm(t *testing.T, r *clockRig) {
 // strokes on it, one was counted before the monitor confirmed it. The strip
 // counts two.
 func partsSinceTheConfirm(t *testing.T, r *clockRig) {
-	testutil.MustNoErr(t, r.eng.syncPrimaryPoint(r.pid, "", ""), "the point")
-	rp, err := r.eng.db.GetReportingPointByTag("plc", "MES_Cell.Prod_Counter_01")
-	testutil.MustNoErr(t, err, "the point")
 	stroke := func(n int64) {
-		recordRead(t, r.eng.db, rp.ID, n, 1, readStamp{RecordedAt: clock.Now().UTC(),
+		recordRead(t, r.eng.db, n, 1, readStamp{RecordedAt: clock.Now().UTC(),
 			ProcessID: r.pid, StyleID: r.a, CATID: "1003"})
 	}
 	r.set(1003)
@@ -353,7 +350,7 @@ func verifyWindowInEngineTime(t *testing.T, r *clockRig) {
 	r.confirm(1002)
 	coID, err := r.eng.db.InsertCompletedChangeover(r.pid, &r.b, r.a, "test", "test", "")
 	testutil.MustNoErr(t, err, "the cutover")
-	r.eng.openPostCutoverVerify(r.pid, coID)
+	r.eng.openPostCutoverVerify(r.pid, coID, r.clk.Now())
 	r.step(plcPollInterval)
 	if _, ok := r.eng.PostCutoverFlag(r.pid); ok {
 		t.Fatal("flagged inside the window")
@@ -382,12 +379,13 @@ func slotWatchMinute(t *testing.T, r *clockRig) {
 var wallClock = regexp.MustCompile(`\btime\.(Now|NewTicker|Since)\(|datetime\('now'`)
 
 // noWallClock: the monitor's files take their times and tickers from the
-// process clock, and the counters' store stamps its rows with it (its
-// reporting point's last poll is differenced against a station counter's):
+// process clock, and the counters' store and the parts the PLC was seen on
+// stamp their rows with it (a production counter's last poll is differenced
+// against a station counter's, a part's last confirm against a landing):
 // neither Go's wall nor SQLite's datetime('now').
 func noWallClock(t *testing.T) {
 	for _, f := range []string{"plc_catid_monitor.go", "catid_attribute.go", "catid_holds.go", "admin_style_switch.go",
-		"catid_post_cutover.go", "catid_slot_watch.go", "../store/counters/counters.go"} {
+		"catid_post_cutover.go", "catid_slot_watch.go", "../store/counters/counters.go", "../store/plc_catid_observations.go"} {
 		src, err := os.ReadFile(f)
 		testutil.MustNoErr(t, err, f)
 		for i, line := range strings.Split(string(src), "\n") {

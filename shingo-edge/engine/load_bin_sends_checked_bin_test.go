@@ -20,7 +20,7 @@ func TestLoadBin_SendsTheBinItChecked(t *testing.T) {
 	eng, _, core, _, nodeID := scLoaderEngine(t, window)
 	core.set(window, true, "") // an empty carrier is at the window
 
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest), "LoadBin")
 
 	core.mu.Lock()
 	defer core.mu.Unlock()
@@ -40,7 +40,7 @@ func TestLoadBin_SendsWhatItRead(t *testing.T) {
 	eng, _, core, _, nodeID := scLoaderEngine(t, window)
 	core.set(window, true, "")
 
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest), "LoadBin")
 
 	core.mu.Lock()
 	defer core.mu.Unlock()
@@ -114,7 +114,7 @@ func TestLoadBin_BuildsTheManifestFromTheCatalog(t *testing.T) {
 			if tc.row != nil {
 				testutil.MustNoErr(t, db.UpsertPayloadCatalog(tc.row), "seed the catalog row")
 			}
-			err := eng.LoadBin(nodeID, "PART-SC", tc.uop, tc.sent)
+			err := eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-SC", tc.uop, tc.sent)
 			core.mu.Lock()
 			defer core.mu.Unlock()
 			if tc.want == nil {

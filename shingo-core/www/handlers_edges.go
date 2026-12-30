@@ -111,6 +111,16 @@ func (h *Handlers) handleEdgesAdmin(w http.ResponseWriter, r *http.Request) {
 			since[uid] = &at
 		}
 		data["NotHearingCore"] = since
+		// The presses a silent station left that keep no bin's robot waiting any
+		// more, under its status: one statement for every station. A read that
+		// fails is said above the table, and logged, as who hears Core is.
+		_, _, bootAt := runningBuild()
+		silent, err := h.engine.NodeService().SilentPresses(time.Since(bootAt))
+		if err != nil {
+			log.Printf("edges page: read the presses of silent stations: %v", err)
+			data["SilentPressesError"] = err.Error()
+		}
+		data["SilentPresses"] = silent
 		data["EdgeFloor"] = protocol.FloorEdge
 		data["FlushWindow"] = protocol.InventoryDeltaFlushWindow.String()
 	}

@@ -3,12 +3,15 @@ package engine
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"shingo/protocol"
+	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
+	ordermgr "shingoedge/orders"
 	"shingoedge/store/stationlog"
 )
 
@@ -32,7 +35,7 @@ func strokeDuringTheAct(t *testing.T) *relHarness {
 	h.core.mu.Lock()
 	answer := h.core.points
 	h.core.points = func(req protocol.ReleasePointsRequest) protocol.ReleasePointsResponse {
-		h.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: 1})
+		countStrokes(h.eng, CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: 1})
 		return answer(req)
 	}
 	h.core.mu.Unlock()
@@ -282,4 +285,166 @@ func TestRelease_TheSeatReadsTheReleasedCount(t *testing.T) {
 			t.Errorf("the seat after the produce release holds cart %v at %d, want none at 0", rt.ActiveBinID, rt.RemainingUOPCached)
 		}
 	})
+}
+
+// presses is a person's COUNT of n parts at the front node, which waits for Core.
+func presses(n int) func(h *relHarness) error {
+	return func(h *relHarness) error {
+		h.t.Helper()
+		err := h.eng.RecordBinCount(h.nodeID, ordermgr.SeenBin{ID: fxBin, Epoch: 1}, n, "pat")
+		if acts := actsIn(h.t, h.eng); !errors.Is(err, ErrAskPending) || len(acts) == 0 || acts[len(acts)-1].Answer != nil {
+			h.t.Fatalf("COUNT %d = %v with %d in the log, want it waiting there", n, err, len(acts))
+		}
+		return nil
+	}
+}
+
+// startsAgain is the station started again: Core's list of kinds comes after it.
+func startsAgain(h *relHarness) error {
+	h.restart()
+	coreIsAway(h)
+	return nil
+}
+
+// coreIsAway has h's Core one that takes presses as rows of the log, and answers none.
+func coreIsAway(h *relHarness) {
+	h.t.Helper()
+	bridge, ok := h.eng.asks.waitClock.(*askBridge)
+	if !ok {
+		h.t.Fatal("fixture: no stub Core is bridged")
+	}
+	bridge.url = ""
+	setAskClock(h.eng, waitRunOut{clock.Real()})
+	shipsItsLog(h.eng)
+	takesActs(h.eng, actKinds...)
+}
+
+// takesPresses is coreIsAway, the front node's bin drawn at generation 1.
+func takesPresses(h *relHarness) {
+	h.t.Helper()
+	holdActableBins(h.t, h.eng, protocol.NodeBinsRow{Node: fxPress, BinID: fxBin, PayloadCode: fxPart, Epoch: 1, Stocked: true, Occupied: true})
+	coreIsAway(h)
+}
+
+// TestRelease_ReadsThePressThatWaits: a person counts 31 in a bin the seat has at
+// 20, Core is away, the line draws, and RELEASE is pressed. The bin leaves with what
+// was counted, less what was drawn since: on the tile the person reads, on the
+// envelope, at the seat and in the row of the log. A number the person changes on
+// the RELEASE's screen is kept. A RELEASE Core refuses puts that number back, not the
+// seat's from before the COUNT, and the COUNT's late answer changes neither.
+func TestRelease_ReadsThePressThatWaits(t *testing.T) {
+	t.Parallel()
+	refused, typed := refuse("evac", "invalid_state"), 15
+	for _, c := range []struct {
+		name   string
+		before func(h *relHarness) error
+		typed  *int
+		tile   int // what the tile reads before the RELEASE
+		want   int // what the RELEASE declares
+		back   int // the seat, once Core has refused it
+	}{
+		{"none", ticks(3), nil, 17, 17, 17},
+		{"a COUNT", seq(presses(31), ticks(3)), nil, 28, 28, 28},
+		{"a COUNT, and another number at the RELEASE", seq(presses(31), ticks(3)), &typed, 28, 15, 28},
+		{"two COUNTs", seq(presses(31), ticks(3), presses(40), ticks(2)), nil, 38, 38, 38},
+		{"a COUNT, and the station started again", seq(presses(31), ticks(3), startsAgain, ticks(1)), nil, 27, 27, 27},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := versionedPairAtItsWaits(t)
+			takesPresses(h)
+			testutil.MustNoErr(t, c.before(h), "before the RELEASE")
+			if got := h.tile().Runtime.RemainingUOPCached; got != c.tile {
+				t.Errorf("before the RELEASE the tile reads %d, want %d", got, c.tile)
+			}
+			h.mark()
+			disp := ReleaseDisposition{Mode: DispositionSendPartialBack, PartialCount: c.typed, CalledBy: "operator"}
+			testutil.MustNoErr(t, h.eng.ReleaseOrderWithLineside(h.leg("evac"), disp), "the RELEASE")
+			rel := h.releaseEnvelopes()["evac"]
+			if len(rel) != 1 || rel[0].Disposition == nil {
+				t.Fatalf("the RELEASE sends %+v, want one with its disposition", rel)
+			}
+			if n, d := deref(rel[0].RemainingUOP), rel[0].Disposition.Count; n != c.want || d != c.want {
+				t.Errorf("the RELEASE sends %d and a partial of %d, want %d", n, d, c.want)
+			}
+			if seat, tile := remainingUOP(t, h.db, h.nodeID), h.tile().Runtime.RemainingUOPCached; seat != c.want || tile != c.want {
+				t.Errorf("after the RELEASE the seat reads %d and the tile %d, want %d", seat, tile, c.want)
+			}
+			if got := asPressed(startedSince(t, h.eng), runtimeOf(t, h.eng, h.nodeID)).RemainingUOPCached; got != c.want {
+				t.Errorf("the station started again after the RELEASE, the tile reads %d, want %d", got, c.want)
+			}
+			testutil.MustNoErr(t, refused(h), "Core refuses it")
+			if got := remainingUOP(t, h.db, h.nodeID); got != c.back {
+				t.Errorf("the RELEASE refused, the seat reads %d, want %d", got, c.back)
+			}
+			for _, act := range actsIn(t, h.eng) {
+				n := 31
+				if a, err := pressOfAct(&act); err == nil {
+					n = a.count.ActualUOP
+				}
+				actAnswered(t, h.eng, act, protocol.AnswerOK, protocol.BinCountResponse{Status: "ok", BinID: fxBin, DeltaEpoch: 1, UOPRemaining: n}, "", &n, act.Ref)
+			}
+			if got := remainingUOP(t, h.db, h.nodeID); got != c.back || len(h.eng.LocalNodeBins().Presses) != 0 {
+				t.Errorf("answered late, the seat reads %d with %d presses out, want %d and none", got, len(h.eng.LocalNodeBins().Presses), c.back)
+			}
+		})
+	}
+}
+
+// TestRelease_EveryDoorReadsThePressThatWaits: the other ways a bin leaves on the
+// seat's own count read a COUNT that waits as the evac's RELEASE does: the filled
+// bin a press lets go, the Material page's, and a changeover's of a bin the seat had
+// at none, which goes as a partial.
+func TestRelease_EveryDoorReadsThePressThatWaits(t *testing.T) {
+	t.Parallel()
+	consume, staged := protocol.ClaimRoleConsume, protocol.StatusStaged
+	for _, c := range []struct {
+		name  string
+		build func(h *relHarness)
+		door  func(h *relHarness) error
+		sends func(h *relHarness) []int
+		want  int
+	}{
+		{"a pair's, of a filled bin", pairAt(pairSpec{mode: protocol.SwapModeTwoRobot}, "evac", staged, "supply", staged),
+			func(h *relHarness) error { return h.eng.ReleaseStagedOrders(h.nodeID, dispNone) },
+			func(h *relHarness) (n []int) {
+				sent, _ := listIngests(h.t, h.db)
+				for _, in := range sent {
+					n = append(n, int(in.Quantity))
+				}
+				return n
+			}, 33},
+		{"the Material page's", func(h *relHarness) { h.seedNode(pairSpec{mode: protocol.SwapModeTwoRobot}) },
+			func(h *relHarness) error { _, err := h.eng.ReleaseNodePartial(h.nodeID, 1); return err },
+			func(h *relHarness) (n []int) {
+				for _, m := range sentMoves(h.t, h.db)[fxPress] {
+					n = append(n, deref(m.RemainingUOP))
+				}
+				return n
+			}, 33},
+		{"a changeover's", atCount(0, coAt(coSpec{mode: protocol.SwapModeTwoRobot, role: consume}, "evac", staged, "supply", staged)),
+			func(h *relHarness) error {
+				_, err := h.eng.ReleaseChangeoverWait(h.processID, dispNone)
+				return err
+			},
+			func(h *relHarness) (n []int) {
+				for _, rel := range h.releaseEnvelopes()["evac"] {
+					n = append(n, deref(rel.RemainingUOP))
+				}
+				return n
+			}, 29},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			c.build(h)
+			takesPresses(h)
+			testutil.MustNoErr(t, seq(presses(31), ticks(2))(h), "before the RELEASE")
+			h.mark()
+			testutil.MustNoErr(t, c.door(h), "the RELEASE")
+			if got := c.sends(h); len(got) != 1 || got[0] != c.want {
+				t.Errorf("the bin leaves with %v, want %d", got, c.want)
+			}
+		})
+	}
 }

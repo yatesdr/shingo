@@ -1,6 +1,6 @@
 # UI Guide
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 Shingo Edge serves its browser interface at `http://<host>:8081` (`web.port`). The navigation bar names the
 station after the brand: its name as Core sends it, with the uid beside it (the uid alone until Core has answered a
@@ -78,22 +78,21 @@ Manages the production line changeover workflow when switching from one job styl
 1. Select the target job style (the new product to produce). A style whose material cannot be sourced is rendered disabled, with the sourcing status and note beside its name.
 2. Click "Preview" to see the orders that would be created, or "Start Changeover" to begin.
 
-**The changeover itself has three states, not a step sequence.** The `process_changeovers` row is `active` from the moment it is created (`(*ChangeoverService).Create`), and moves once, to either `completed` or `cancelled` (`domain.ChangeoverState`). `completed` is written by the cutover door, `(*Engine).completeCutover`, and `cancelled` by "Cancel Changeover" (`(*Engine).CancelProcessChangeover`). Both are terminal (`ChangeoverState.IsTerminal`). The state appears on the page as a plain badge next to `From Style → To Style`; there is no "Advance" button anywhere on this page.
+**The changeover itself has four states, not a step sequence** (`domain.ChangeoverState`). The `process_changeovers` row is `active` from the moment it is created (`(*ChangeoverService).Create`). The cutover door, `(*Engine).completeCutover`, writes `completed`. "Cancel Changeover" (`(*Engine).CancelChangeover`), or a START Core refused, writes `cancelling`, and the row is `cancelled` once none of the changeover's own orders works the line; a cancel Core refuses puts it back to `active`. `completed` and `cancelled` are terminal (`ChangeoverState.IsTerminal`). The state appears on the page as a plain badge next to `From Style → To Style`; there is no "Advance" button anywhere on this page.
 
-The work is **per node**, not per changeover. START orders every robot for every node; the page shows one table per operator station (plus a table of central nodes), each row a node with its From payload, its To payload, and a Progress column that says in words where the node's orders stand. Two acts are on a row where a person decides: **Retry**, which plans that one node again the way START does (`(*Engine).ReplanChangeoverNode`), and **Skip**, which marks the node handled by hand (switch-node). The state is that node's `changeover_node_tasks` state (`domain.NodeTaskState`); the rendering is `shingo-edge/www/templates/partials/node-actions.html`:
+The work is **per node**, not per changeover. START puts every changing node in as `waiting`, and a node's robots are ordered once Core has answered, or the ask has lapsed, and no old robot works it (`(*Engine).planClearPositions`). The page shows one table per operator station (plus a table of central nodes), each row a node with its From payload, its To payload, and a Progress column that says in words where the node's orders stand. Where a person decides, a row offers **Skip**, which marks the node handled by hand (switch-node), and in some states **Retry**, which plans that one node again the way START does (`(*Engine).ReplanChangeoverNode`). The state is that node's `changeover_node_tasks` state (`domain.NodeTaskState`); the rendering is `shingo-edge/www/templates/partials/node-actions.html`:
 
 | Node task state | What the operator sees |
 |-----------------|------------------------|
-| `swap_required` | "Not ordered yet"; **Skip**. A Sequential A/B side waiting for its partner's cart reads so until its own order is made |
+| `waiting` | "Ordered once Core has answered and the robots already in process here are clear", the reason if it could not be planned, **Skip** |
+| `swap_required` | "Not ordered yet", the reason if there is one, **Retry**, **Skip**. A Sequential A/B side waiting for its partner reads "Ordered once *partner* has its new bin", with **Skip** alone |
 | `staging_requested` | "Robots ordered: in progress" |
 | `empty_requested` | "Old bin being taken away" (a drop marked for a tool change) |
 | `line_cleared` | a drop: "Line cleared"; otherwise "Line cleared: new bin to come", **Skip** |
-| `staged`, `release_requested` | "New bin staged" (**Skip**) / "New bin on its way": rows from before the hand-walked buttons went |
-| `released` / `switched` / `verified` | "Complete" |
+| `released` / `switched` | "Complete" |
 | `unchanged` | "No change needed" |
-| `error` | the reason START gave (the task's note), **Retry**, **Skip**. Retry is refused, saying why, while one of the node's orders is still live, and on a Sequential A/B side that waits for its partner |
+| `error` | the reason START gave (the task's note), **Retry**, **Skip**. Retry is refused, saying why, while one of the node's orders is still live. A Sequential A/B side waiting for its partner reads "Retry once *partner* has its new bin" in its place |
 | `capacity_blocked` | the reason, "Waiting for downstream capacity", **Retry**, **Skip** |
-| `awaiting_material` | "Waiting for material at the line…", **Abandon**, **Accept Half-Swap**. Core parked the supply order because the pool at the node is dry; it un-parks itself when material arrives |
 | `abandoned` | "Supply abandoned" |
 | `cancelled` | "Cancelled" |
 
@@ -103,9 +102,9 @@ The work is **per node**, not per changeover. START orders every robot for every
 
 Every completion goes through one door, `completeCutover`. A terminal-state event does not complete a changeover by itself: it pokes the CATID monitor, which cuts over through the same gate once the PLC reports the incoming part. The button is the operator's path to the same check, not a separate one.
 
-Each station card also carries a **Complete Station** button and its own state badge (`waiting` / `in_progress` / `switched` — `domain.StationTaskState`).
+Each station card also carries a **Complete Station** button and its own badge, derived from its positions' tasks by the cutover gate's rule (`stationBadge`): how many of the station's positions are done, "1 of 2 positions done", a released or unchanged one counted, or "no positions". It never says "waiting", a task's state in the rows below it. Nothing stores it.
 
-Cutover also flips the line's active style and clears the process's target style. **Cancel Changeover** — offered only while the row is `active` — clears the target style the same way, but leaves the active style where it was (`(*Engine).cancelProcessChangeoverInternal`). Cancelling can hand off directly into a new changeover to a different style (`(*Engine).CancelProcessChangeoverRedirect`); that opens a fresh row, not a continuation of this one.
+Cutover also flips the line's active style and clears the process's target style. **Cancel Changeover** — offered only while the row is `active` — clears the target style the same way, but leaves the active style where it was, and asks Core's act on the changeover's nodes as START does (`(*Engine).CancelChangeover`). A changeover to a different style is a new START after the cancel; it opens a fresh row, not a continuation of this one.
 
 While a changeover is active the process's `target_style_id` differs from its `active_style_id`. The screens derive their state words from those two pointers ("Changing over", "Running `<style>`", "No part running"); no state column is stored.
 
@@ -221,8 +220,8 @@ Opening a process gives two tabs, Styles and Settings, with Setup before them un
   ends with **Advanced** (**Advanced · N set** where it sets something), which opens that position's settings in a
   sheet, each with its value control, saved with the style. A row clicked opens its **robot work lists** under it: each robot, and the steps
   it is sent, as the Edge's own builders make them for the draft (the preview's `?steps=1`). The list is the
-  swap as configured: an empty line, an index press's back positions being primed, a keep-staged spot with no
-  spare and a held partial change what a request sends, and are not drawn. A swap not complete (a field its swap
+  swap as configured and as a request sends it: what Core leaves out or changes as it sends the robots (an empty line,
+  a keep-staged spot with no spare) and a held partial are not drawn. A swap not complete (a field its swap
   requires is blank) draws no robot, even where the builders would make a step to no node, and says what it needs. Changes are saved with **Save style**; **+ New style**
   puts parts on a recipe. A style row's menu holds rename, expected CATID, clone, delete and **Mark as
   running**, the admin's style switch for when the plant changed parts without shingo. A position's reorder
@@ -260,8 +259,8 @@ Opening a process gives two tabs, Styles and Settings, with Setup before them un
   position no loader holds is never written by the Edge. A dedicated loader's buffer spots are drawn from the loader
   itself and never need a line.
 
-A process's production counter is its reporting point: the Edge keeps the reporting point that binds that tag
-to the active style in step whenever the process is saved or changes over, and PLC polling reads it from there.
+A process's production counter counts under whichever style runs, and stands still while none does: the strokes made
+meanwhile come in as one count under the style set next.
 
 ### Manual Order
 

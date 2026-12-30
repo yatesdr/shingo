@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,11 +38,16 @@ type DB struct {
 	// driftAtBoot is the drift report Open took after migrating (SchemaDrift):
 	// written once, before Open returns, and read by the Core Health strip.
 	driftAtBoot []string
+	// logPageFaults is the page Core cannot apply (domain.LogPageFault) by
+	// station and era (logPageKey), while it cannot: noted by ApplyLogPage, read
+	// by the Core Health strip. A restart forgets it until the page comes again.
+	logPageFaults sync.Map
 }
 
 // Timeout bounds for the Postgres driver, as session defaults in the startup
 // packet so they bound every statement on any pool connection. Without them
-// libpq waits forever on a bad host or a lock.
+// libpq waits forever on a bad host or a lock, and a lock is held as long as
+// whoever holds it.
 //
 //	connect_timeout:   the initial TCP connect.
 //	statement_timeout: each statement.
@@ -49,29 +55,39 @@ type DB struct {
 //	                   meeting an open transaction fails fast as 55P03 (naming
 //	                   the cause) instead of queueing every other client of a
 //	                   shared database behind it for 30s as 57014.
+//	idle_in_transaction_session_timeout: the time an open transaction may run
+//	                   nothing, 10s: past it Postgres ends the session, and what
+//	                   it had locked is free (fault.Of: the connection's fault).
 //
 // 3s sits ten times under statement_timeout and above every lock this codebase
-// holds, so nothing that commits today stops committing.
+// holds, so nothing that commits today stops committing. No transaction of Core's
+// should wait for anything but the database: not the fleet, a channel, a Go lock
+// or a second connection of the pool. One cut at 10s is to be mended, not the limit.
 // PIN: TestSessionTimeouts_LockWaitAbortsAsLockTimeout
+// PIN: TestActs_ADoorThatHangsHoldsNoCount (messaging)
 const (
 	connectTimeoutSeconds   = 5
 	statementTimeoutSeconds = 30
 	lockTimeoutSeconds      = 3
+	idleInTxTimeoutSeconds  = 10
 )
 
 func dsn(cfg *config.PostgresConfig) string {
-	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s password=%s sslmode=%s connect_timeout=%d statement_timeout=%d lock_timeout=%d",
+	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s password=%s sslmode=%s connect_timeout=%d statement_timeout=%d lock_timeout=%d idle_in_transaction_session_timeout=%d",
 		cfg.Host, cfg.Port, cfg.Database, cfg.User, cfg.Password, cfg.SSLMode,
-		connectTimeoutSeconds, statementTimeoutSeconds*1000, lockTimeoutSeconds*1000)
+		connectTimeoutSeconds, statementTimeoutSeconds*1000, lockTimeoutSeconds*1000, idleInTxTimeoutSeconds*1000)
 }
 
-// pgxConnConfig parses the DSN and pins the session TimeZone to UTC. Postgres
-// reads a zoneless timestamp literal in the session's TimeZone, which otherwise
-// inherits the server's OS zone, so a literal would shift by the offset (the
-// class of bug once behind bins.ConfirmManifest and messaging.PurgeOldOutbox).
-// It is a per-connection default, so other clients are unaffected; code should
-// still bind time.Time rather than format zoneless strings.
-// PIN: TestPgxConnConfig_PinsUTCTimeZone
+// pgxConnConfig parses the DSN and pins two session settings. TimeZone is UTC:
+// Postgres reads a zoneless timestamp literal in the session's TimeZone, which
+// otherwise inherits the server's OS zone (the class of bug once behind
+// bins.ConfirmManifest and messaging.PurgeOldOutbox); code should still bind
+// time.Time. jit is off: Postgres compiles a statement whose estimated cost
+// passes jit_above_cost, and on a table never analyzed (a kanbans table of six
+// rows) the estimate is a guess: the keeper's loop read spent 3.7 s compiling
+// to run in 12 ms, and the fleet concurrency reads had the same fault at a
+// plant. Both are per-connection defaults, so other clients are unaffected.
+// PIN: TestPgxConnConfig_PinsUTCTimeZone, TestSessionSettings_JITIsOff
 func pgxConnConfig(cfg *config.PostgresConfig) (*pgx.ConnConfig, error) {
 	connConfig, err := pgx.ParseConfig(dsn(cfg))
 	if err != nil {
@@ -81,6 +97,7 @@ func pgxConnConfig(cfg *config.PostgresConfig) (*pgx.ConnConfig, error) {
 		connConfig.RuntimeParams = map[string]string{}
 	}
 	connConfig.RuntimeParams["timezone"] = "UTC"
+	connConfig.RuntimeParams["jit"] = "off"
 	return connConfig, nil
 }
 

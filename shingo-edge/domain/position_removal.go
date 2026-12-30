@@ -14,17 +14,17 @@ import (
 // makes a new row, so what a person set on the old ones does not come back.
 // Curtain: a light curtain interlock is set up at it. CountedAt: the station
 // counter it is counted at ("" is the production counter, nothing to lose).
-// ReorderOff: a person switched its auto-reorder off; the new row has no
-// hold, so the position asks again by itself.
+// Held: the keepers a person holds there (HoldPerson); the new row holds none,
+// so each runs again by itself.
 type PositionClaims struct {
 	Position string
 	Recipes  []string
 	Styles   []string
 	Active   string
 
-	Curtain    bool
-	CountedAt  string
-	ReorderOff bool
+	Curtain   bool
+	CountedAt string
+	Held      []Keeper
 }
 
 // PositionRemovalWarning is the screen sheet's warning before a save that
@@ -98,7 +98,7 @@ func takenSentence(c PositionClaims) string {
 }
 
 // takenPhrases is what c holds that a take-off clears, as the verb phrases
-// takenSentence lists: the curtain, the counter, a person's off.
+// takenSentence lists: the curtain, the counter, each keeper a person holds.
 func takenPhrases(c PositionClaims) []string {
 	var out []string
 	if c.Curtain {
@@ -107,8 +107,8 @@ func takenPhrases(c PositionClaims) []string {
 	if c.CountedAt != "" {
 		out = append(out, "is counted at "+c.CountedAt)
 	}
-	if c.ReorderOff {
-		out = append(out, "has auto-reorder switched off")
+	for _, k := range c.Held {
+		out = append(out, "has "+strings.ToLower(k.Words())+" stopped by a person")
 	}
 	return out
 }

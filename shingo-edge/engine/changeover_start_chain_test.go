@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"shingo/protocol"
@@ -10,16 +11,15 @@ import (
 	"shingoedge/store/processes"
 )
 
-// TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime: a press that changes
-// over has a queued swap's chain on its process node (W6: a clear of the
-// on-deck's carrier to the outbound, and a prime to the on-deck), and an index
-// leg that lifts at the same on-deck. START cancels the clear and the prime
-// with its other cancels, and leaves the index leg alone: it is the swap's, not
-// the chain's. On a press that also keeps a spot the line is in START's lock
-// set twice over (a spot line and a changing press) and is locked once
-// (lockCells): primeNodeLock is not re-entrant, so a second lock would hang the
+// TestChangeoverStart_CancelsWhatWorksThePositionBehindTheFront: an index line
+// that changes over has orders on its process node at the position behind its
+// front: a move off it, one bound for it (Robot 3's trip), and an index leg that
+// lifts there. START names the position to Core, whose act cancels all three:
+// Core judges by steps, not by whose order it is. On a line that also keeps a
+// spot, the line is in START's lock set twice over and is locked once
+// (lockCells): cellLockFor is not re-entrant, so a second lock would hang the
 // start here.
-func TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime(t *testing.T) {
+func TestChangeoverStart_CancelsWhatWorksThePositionBehindTheFront(t *testing.T) {
 	t.Parallel()
 	for _, spot := range []struct {
 		name string
@@ -34,10 +34,10 @@ func TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime(t *testing.T) {
 			nodeID := fx.nodeIDs["L1"]
 			deck := "KSCO-PAIR-L1"
 
-			clear, err := fx.eng.orderMgr.CreateMoveOrderForBin(&nodeID, deck, "KSCO-DEST", "OTHER", 77, orders.Origin{})
-			testutil.MustNoErr(t, err, "the queued clear")
-			prime, err := fx.eng.orderMgr.CreateMoveOrder(&nodeID, 1, "SRC-OLD", deck, false, orders.Origin{})
-			testutil.MustNoErr(t, err, "the queued prime")
+			off, err := fx.eng.orderMgr.CreateMoveOrderForBinServing("", &nodeID, deck, "KSCO-DEST", "OTHER", orders.SeenBin{ID: 77}, orders.Origin{})
+			testutil.MustNoErr(t, err, "a move off the position")
+			to, err := fx.eng.orderMgr.CreateMoveOrder(&nodeID, 1, "SRC-OLD", deck, false, orders.Origin{})
+			testutil.MustNoErr(t, err, "a move to the position")
 			index, err := fx.eng.orderMgr.CreateComplexOrder(&nodeID, 1, "KSCO-DEST", "L1",
 				[]protocol.ComplexOrderStep{{Action: protocol.ActionPickup, Node: deck}, {Action: protocol.ActionDropoff, Node: "KSCO-DEST"}},
 				orders.Origin{})
@@ -49,7 +49,7 @@ func TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime(t *testing.T) {
 				name      string
 				id        int64
 				cancelled bool
-			}{{"the clear", clear.ID, true}, {"the prime", prime.ID, true}, {"the index leg", index.ID, false}} {
+			}{{"the move off it", off.ID, true}, {"the move to it", to.ID, true}, {"the index leg", index.ID, true}} {
 				o, err := fx.db.GetOrder(c.id)
 				testutil.MustNoErr(t, err, c.name)
 				if got := o.Status == protocol.StatusCancelled; got != c.cancelled {
@@ -60,9 +60,8 @@ func TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime(t *testing.T) {
 	}
 }
 
-// TestPressRequest_ARequestLetInAfterAStartIsRefused: a press line with no
-// spot is in a start's lock set (it changes, and the start cancels its chain),
-// so a REQUEST on it that passed the changeover guard and then waited on the
+// TestPressRequest_ARequestLetInAfterAStartIsRefused: a line with no spot that a
+// changeover changes is in its start's lock set, so a REQUEST on it that passed the changeover guard and then waited on the
 // cell lock is asked again under it, as on a keep-staged line
 // (TestKeepStagedRequest_ARequestLetInAfterAStartIsRefused, whose choreography
 // this is: the changeover arms only once the request is parked on the lock).
@@ -76,7 +75,7 @@ func TestPressRequest_ARequestLetInAfterAStartIsRefused(t *testing.T) {
 	proc, err := fx.db.GetProcess(fx.processID)
 	testutil.MustNoErr(t, err, "process")
 
-	mu := fx.eng.primeNodeLock(&processes.NodeClaim{CoreNodeName: "L1"})
+	mu := fx.eng.cellLockFor(&processes.NodeClaim{CoreNodeName: "L1"})
 	mu.Lock()
 	done := make(chan error, 1)
 	gid := make(chan string, 1)
@@ -86,7 +85,7 @@ func TestPressRequest_ARequestLetInAfterAStartIsRefused(t *testing.T) {
 		done <- err
 	}()
 	waitParkedOnCellLock(t, <-gid, done)
-	_, err = fx.eng.changeoverService.Create(fx.processID, proc.ActiveStyleID, fx.toStyleID, "test", "", nil, nil, nil, nil)
+	_, err = fx.eng.changeoverService.Create(fx.processID, proc.ActiveStyleID, fx.toStyleID, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "arm the changeover")
 	mu.Unlock()
 
@@ -101,22 +100,35 @@ func TestPressRequest_ARequestLetInAfterAStartIsRefused(t *testing.T) {
 	}
 }
 
-// TestStartLocksLine_ThePredicateTheDoorsReCheck: the one predicate START's
-// lock set and both request doors' under-lock re-check share: a line that
-// keeps a spot, or a press; any other line is never locked by a start.
-func TestStartLocksLine_ThePredicateTheDoorsReCheck(t *testing.T) {
+// TestStartLockedLines_EveryChangingLineAndEverySpotLine: whatever its swap
+// type, a line the changeover changes is START's to hold, and so is a line that
+// keeps a spot though nothing changes at it; a line that is neither is not.
+func TestStartLockedLines_EveryChangingLineAndEverySpotLine(t *testing.T) {
 	t.Parallel()
-	_, _, press := pressIndexFixtures()
-	_, _, plain := produceFixtures(protocol.SwapModeTwoRobot)
-	spotted := *plain
-	spotted.KeepStagedNode = "SPOT"
-	for _, c := range []struct {
-		name  string
-		claim *processes.NodeClaim
-		want  bool
-	}{{"a press", press, true}, {"a line keeping a spot", &spotted, true}, {"any other line", plain, false}} {
-		if got := startLocksLine(c.claim); got != c.want {
-			t.Errorf("%s: startLocksLine = %v, want %v", c.name, got, c.want)
+	for _, mode := range protocol.ConfigurableSwapModes() {
+		from := []processes.NodeClaim{{CoreNodeName: "CHANGES", PayloadCode: "OLD", SwapMode: mode},
+			{CoreNodeName: "SPOTTED", PayloadCode: "P", SwapMode: mode, KeepStagedNode: "SPOT"},
+			{CoreNodeName: "SAME", PayloadCode: "P", SwapMode: mode}}
+		to := slices.Clone(from)
+		to[0].PayloadCode = "NEW"
+		got := startLockedLines(from, to)
+		slices.Sort(got)
+		if want := []string{"CHANGES", "SPOTTED"}; !slices.Equal(slices.Compact(got), want) {
+			t.Errorf("%s: START holds %v, want %v", mode, got, want)
+		}
+	}
+	// Whatever stands on the line, every node the plan changes is held: the
+	// locks are taken before the line is read.
+	for _, r := range append(rulesTableRows(), rulesAxisRows()...) {
+		leave, enter := r.claims()
+		held := startLockedLines(leave, enter)
+		for _, binTypes := range [][][2]string{{{"PART-L", "TOTE"}, {"PART-E", "TOTE"}}, {{"PART-L", "TOTE"}, {"PART-E", "RACK"}}} {
+			plan := &changeoverPlan{diffs: PlanPressPositions(DiffStyleClaims(leave, enter), rulesCatalog(binTypes), nil)}
+			for _, n := range changingNodeSet(plan) {
+				if !slices.Contains(held, n) {
+					t.Errorf("%s: the plan changes %s, which START does not hold (%v)", r.key(), n, held)
+				}
+			}
 		}
 	}
 }

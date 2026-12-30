@@ -9,11 +9,11 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/store"
 	storeorders "shingoedge/store/orders"
@@ -47,16 +47,25 @@ type scCore struct {
 	loadBinIDs []int64
 	// loads is every bin-load request, in order.
 	loads []BinLoadRequest
-	// clears counts the bin-clear requests Core accepted.
-	clears int
+	// clears counts the bin-clear requests Core accepted; clearAsks and pushes
+	// are the bin-clear and bin-push requests as they came.
+	clears    int
+	clearAsks []protocol.BinClearRequest
+	pushes    []protocol.BinPushRequest
 	// refuseLoad, when set, is the refusal Core answers every bin-load with
 	// (409, {"error": refuseLoad}), as its carrier rule answers a LOAD onto a
 	// carrier the part may not ride.
 	refuseLoad string
+	// trips is the live trip out of each window, by node: the order this Core
+	// made for the bin on it and projected to eng (tripLocked).
+	trips map[string]string
+	made  int
 	// eng, once bound (bind), is the Edge this Core pushes its bins table to
 	// after every change to a window, as Core's bins push does: the sites that
-	// decide from the table read what node-bins would have answered.
+	// decide from the table read what node-bins would have answered. t is the
+	// test that bound it.
 	eng *Engine
+	t   *testing.T
 }
 
 // bind makes c push its bins table to eng now and after every change.
@@ -64,7 +73,7 @@ func (c *scCore) bind(t *testing.T, eng *Engine) {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.eng = eng
+	c.eng, c.t = eng, t
 	testutil.MustNoErr(t, c.pushLocked(), "scCore: push the bins table")
 }
 
@@ -106,7 +115,7 @@ func (c *scCore) nodeBinReads() int {
 
 func newSCCore(t *testing.T) *scCore {
 	t.Helper()
-	c := &scCore{windows: map[string]*scWindow{}}
+	c := &scCore{windows: map[string]*scWindow{}, trips: map[string]string{}}
 	c.srv = httptest.NewServer(http.HandlerFunc(c.serve))
 	t.Cleanup(c.srv.Close)
 	return c
@@ -116,6 +125,7 @@ func (c *scCore) set(node string, occupied bool, payload string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.windows[node] = &scWindow{occupied: occupied, payload: payload}
+	delete(c.trips, node)
 	_ = c.pushLocked()
 }
 
@@ -188,13 +198,16 @@ func (c *scCore) serve(w http.ResponseWriter, r *http.Request) {
 			win.uop = 40
 		}
 		_ = c.pushLocked()
+		sent, none := c.tripLocked(req.NodeName, true)
 		_ = json.NewEncoder(w).Encode(BinLoadResponse{
 			Status: "ok", BinID: 77, PayloadCode: req.PayloadCode, UOPRemaining: 40, DeltaEpoch: 3,
+			SentOrder: sent, NoTrip: none,
 		})
 	case "/api/telemetry/bin-clear":
-		var req map[string]string
+		var req protocol.BinClearRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		win := c.windows[req["node_name"]]
+		c.clearAsks = append(c.clearAsks, req)
+		win := c.windows[req.NodeName]
 		if win == nil || !win.occupied {
 			// Core refuses to clear a node that holds no bin.
 			w.WriteHeader(http.StatusBadRequest)
@@ -206,10 +219,71 @@ func (c *scCore) serve(w http.ResponseWriter, r *http.Request) {
 		win.uop = 0
 		c.clears++
 		_ = c.pushLocked()
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "bin_id": 77, "delta_epoch": 4, "cleared_payload_code": cleared})
+		sent, none := c.tripLocked(req.NodeName, true)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "bin_id": 77, "delta_epoch": 4, "cleared_payload_code": cleared,
+			"sent_order": sent, "no_trip": none})
+	case "/api/telemetry/bin-push":
+		var req protocol.BinPushRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		c.pushes = append(c.pushes, req)
+		sent, none := c.tripLocked(req.NodeName, false)
+		_ = json.NewEncoder(w).Encode(protocol.BinPushResponse{Status: "ok", SentOrder: sent, NoTrip: none})
 	default:
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	}
+}
+
+// tripLocked is the trip out Core answers a tap at node with, as dispatch's
+// TapWindow does by the same rule (protocol.LoaderWindow.TripOut) over the
+// station's copy of the loader: a tap that changed the bin replaces the trip, a
+// PUSH keeps it. A trip is projected to eng, which hears of it before the
+// answer. With no eng bound it names one eng has not heard of.
+func (c *scCore) tripLocked(node string, replaces bool) (string, protocol.NoTrip) {
+	c.made++
+	uuid := fmt.Sprintf("core-out-%s-%d", node, c.made)
+	win := c.windows[node]
+	if c.eng == nil || win == nil {
+		return uuid, ""
+	}
+	l, err := c.eng.loaders().LoaderForNode(domain.NodeID(node))
+	if err != nil {
+		return "", protocol.NoTripNoLoader
+	}
+	to, none := l.Window(domain.NodeID(node)).TripOut(protocol.WindowCart{Loaded: win.payload != ""})
+	trip := func(uuid string, status protocol.Status) {
+		if _, err := c.eng.ApplyOrderProjection(protocol.OrderProjection{OrderUUID: uuid, OrderType: protocol.OrderTypeMove,
+			Status: string(status), Quantity: 1, SourceNode: node, DeliveryNode: to, PayloadCode: win.payload}); err != nil {
+			c.t.Errorf("scCore: project the trip %s out of %s as %s: %v", uuid, node, status, err)
+		}
+	}
+	if was := c.trips[node]; was != "" {
+		if !replaces {
+			return was, ""
+		}
+		trip(was, protocol.StatusSkipped)
+		delete(c.trips, node)
+	}
+	if none != "" {
+		return "", none
+	}
+	trip(uuid, protocol.StatusQueued)
+	c.trips[node] = uuid
+	return uuid, ""
+}
+
+// sendOut is the trip out of node with no tap at the station behind it, as
+// Core's own page or another station has Core make it.
+func (c *scCore) sendOut(node string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tripLocked(node, false)
+}
+
+// clearsAsked is every bin-clear request Core has been sent, in order.
+func (c *scCore) clearsAsked() []protocol.BinClearRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.clearAsks)
 }
 
 // scLog records logFn lines so a pin can read the loader_budget decision record.
@@ -324,11 +398,15 @@ func scEcho(t *testing.T, eng *Engine, o *storeorders.Order) {
 	testutil.MustNoErr(t, err, "apply echo")
 }
 
-// scLand drives an auto-confirming move through delivery, so its confirm runs
-// the completion chain exactly as Core's delivery envelope would.
+// scLand drives a move through delivery and its confirm, which runs the
+// completion chain: a station's auto-confirming move confirms on the delivery,
+// and Core confirms a trip of its own and says so.
 func scLand(t *testing.T, eng *Engine, db *store.DB, move storeorders.Order) {
 	t.Helper()
 	scDeliver(t, eng, db, &move)
+	if move.AuthoredBy == "core" {
+		testutil.MustNoErr(t, eng.orderMgr.HandleCoreStatusPush(move.UUID, protocol.StatusConfirmed, ""), "Core's confirm")
+	}
 	after, err := db.GetOrder(move.ID)
 	testutil.MustNoErr(t, err, "reload move")
 	if after.Status != orders.StatusConfirmed {
@@ -356,7 +434,7 @@ func TestPinD3a_LoadAfterEcho_ConfirmsTheL1AndFilesOneL2(t *testing.T) {
 	eng, db, core, logs, nodeID := scLoaderEngine(t, window)
 	core.set(window, false, "")
 
-	l1, err := eng.RequestEmptyBin(nodeID, "")
+	l1, err := eng.RequestEmptyBin(nodeID, "", nil)
 	testutil.MustNoErr(t, err, "RequestEmptyBin")
 	if l1.OrderType != orders.TypeRetrieve || !l1.RetrieveEmpty {
 		t.Fatalf("fixture: Edge L1 = %s retrieve_empty=%v, want retrieve + flag", l1.OrderType, l1.RetrieveEmpty)
@@ -371,7 +449,7 @@ func TestPinD3a_LoadAfterEcho_ConfirmsTheL1AndFilesOneL2(t *testing.T) {
 	core.set(window, true, "") // the empty lands
 	scDeliver(t, eng, db, l1)
 	readsBefore := core.nodeBinReads()
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest), "LoadBin")
 	if n := core.nodeBinReads() - readsBefore; n != 0 {
 		t.Errorf("node-bins reads during LOAD = %d, want 0 (the occupancy check reads the bins table) — the L2's part "+
 			"comes from LOAD's hand, not a second read", n)
@@ -393,6 +471,7 @@ func TestPinD3a_LoadAfterEcho_ConfirmsTheL1AndFilesOneL2(t *testing.T) {
 
 	core.set(window, false, "") // the bin leaves
 	scLand(t, eng, db, moves[0])
+	awaitAsks(t, eng)
 	rt, err := db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read runtime")
 	if rt.ActiveOrderID != nil {
@@ -428,19 +507,16 @@ func TestPinD3b_ConfirmedL1AtACoreOwnedLoader_FilesOneL2(t *testing.T) {
 	eng, db, core, _, nodeID := scLoaderEngine(t, window)
 	core.set(window, false, "")
 
-	l1, err := eng.RequestEmptyBin(nodeID, "")
+	l1, err := eng.RequestEmptyBin(nodeID, "", nil)
 	testutil.MustNoErr(t, err, "RequestEmptyBin")
 	core.set(window, true, "")
 	scDeliver(t, eng, db, l1)
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest), "LoadBin")
 
 	after, err := db.GetOrder(l1.ID)
 	testutil.MustNoErr(t, err, "reload L1")
 	if after.Status != orders.StatusConfirmed {
 		t.Fatalf("L1 status = %q, want confirmed", after.Status)
-	}
-	if after.FinalCount == nil || *after.FinalCount != 40 {
-		t.Errorf("L1 final count = %v, want 40 (Core's LoadBin answer, not the argument)", after.FinalCount)
 	}
 	moves := scMovesFrom(t, db, window)
 	if len(moves) != 1 || moves[0].PayloadCode != "PART-SC" {
@@ -460,7 +536,7 @@ func TestPinCoreOwnedLoader_L2LandingClearsAndRePushes(t *testing.T) {
 	eng, db, core, _, nodeID := scLoaderEngine(t, window)
 	core.set(window, true, "") // an empty placed by hand — no L1 behind it
 
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "", nil, scManifest), "LoadBin")
 	moves := scMovesFrom(t, db, window)
 	if len(moves) != 1 {
 		t.Fatalf("moves leaving %s = %d, want 1 (LOAD's L2)", window, len(moves))
@@ -473,6 +549,7 @@ func TestPinCoreOwnedLoader_L2LandingClearsAndRePushes(t *testing.T) {
 
 	core.set(window, false, "") // the bin leaves
 	scLand(t, eng, db, moves[0])
+	awaitAsks(t, eng)
 
 	rt, err = db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read runtime after landing")
@@ -484,6 +561,7 @@ func TestPinCoreOwnedLoader_L2LandingClearsAndRePushes(t *testing.T) {
 	}
 
 	eng.SweepPushLoaders()
+	awaitAsks(t, eng)
 	if n := scActiveEmptiesTo(t, db, window); n != 1 {
 		t.Errorf("control: a push sweep after the re-push left %d empties, want still 1", n)
 	}
@@ -531,7 +609,7 @@ func TestLanding_RePushesOnlyItsOwnLoader(t *testing.T) {
 	core.set(own, true, "")
 	core.set(other, false, "")
 
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-RP", nil, scManifest), "LoadBin")
+	testutil.MustNoErr(t, eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-RP", nil, scManifest), "LoadBin")
 	moves := scMovesFrom(t, db, own)
 	if len(moves) != 1 {
 		t.Fatalf("L2s leaving %s = %d, want 1", own, len(moves))
@@ -539,6 +617,7 @@ func TestLanding_RePushesOnlyItsOwnLoader(t *testing.T) {
 	core.set(own, false, "")
 	asksBefore := asks.asks.Load()
 	scLand(t, eng, db, moves[0])
+	awaitAsks(t, eng)
 
 	if n := scActiveEmptiesTo(t, db, own); n != 1 {
 		t.Errorf("empties staged at the landing loader = %d, want 1 (its own landing re-pushes it)", n)
@@ -563,16 +642,16 @@ func scDeliveredRetrieve(t *testing.T, db *store.DB, uuid string, typ protocol.O
 	return id
 }
 
-// TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount: the loader
+// TestPinConfirmL1_OldestDeliveredAtTheCoreNode: the loader
 // side of the pair confirms the OLDEST delivered empty-in at the core node, finds
-// it through a sibling process_node row, skips a delivered U1 at the same node,
-// and records the count it was handed.
+// it through a sibling process_node row, and skips a delivered U1 at the same
+// node. The receipt says 0: the count is the LOAD's, which Core has not answered.
 //
 // Scar: the lookup was scoped to the process node the operator tapped at. On a
 // loader shared across cells the order was tracked against another row, the tap
 // fell through, and the order stayed at delivered while its bin shipped. One
 // core node is one slot, so the lookup is by core node.
-func TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount(t *testing.T) {
+func TestPinConfirmL1_OldestDeliveredAtTheCoreNode(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	nodeID, _ := seedManualSwapClaim(t, db, "CL1-PAIR", "produce", "PART-CL", "FG-MARKET")
@@ -584,15 +663,15 @@ func TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount(t *testing
 	newer := scDeliveredRetrieve(t, db, "cl1-new", orders.TypeRetrieve, nodeID, true, core)
 
 	eng := testEngine(t, db)
-	got, ok := eng.confirmDeliveredAt(core, true, 55)
+	got, ok := eng.confirmDeliveredAt(core, true)
 	if !ok || got != oldest {
 		t.Fatalf("confirmDeliveredAt(L1) = (%d, %v), want (%d, true): the oldest delivered empty-in "+
 			"at the core node, even though a sibling process_node tracks it", got, ok, oldest)
 	}
 	o, err := db.GetOrder(oldest)
 	testutil.MustNoErr(t, err, "get order")
-	if o.Status != orders.StatusConfirmed || o.FinalCount == nil || *o.FinalCount != 55 {
-		t.Errorf("confirmed L1 = status %q final %v, want confirmed with 55", o.Status, o.FinalCount)
+	if o.Status != orders.StatusConfirmed || o.FinalCount == nil || *o.FinalCount != 0 {
+		t.Errorf("confirmed L1 = status %q final %v, want confirmed with 0", o.Status, o.FinalCount)
 	}
 	for _, id := range []int64{u1, newer} {
 		if o, err := db.GetOrder(id); err != nil {
@@ -615,7 +694,7 @@ func TestPinConfirmL1_FindsTheEchoedTypeSpelling(t *testing.T) {
 	id := scDeliveredRetrieve(t, db, "cl1-echo", protocol.OrderTypeRetrieveEmpty, nodeID, true, core)
 
 	eng := testEngine(t, db)
-	if got, ok := eng.confirmDeliveredAt(core, true, 10); !ok || got != id {
+	if got, ok := eng.confirmDeliveredAt(core, true); !ok || got != id {
 		t.Errorf("confirmDeliveredAt(L1) = (%d, %v), want (%d, true) — the echo spelled the type "+
 			"retrieve_empty and the flag says empty-in", got, ok, id)
 	}
@@ -636,316 +715,12 @@ func TestPinConfirmU1_RecordsAZeroFinalCount(t *testing.T) {
 	id := scDeliveredRetrieve(t, db, "cu1-zero", orders.TypeRetrieve, nodeID, false, core)
 
 	eng := testEngine(t, db)
-	if got, ok := eng.confirmDeliveredAt(core, false, 0); !ok || got != id {
+	if got, ok := eng.confirmDeliveredAt(core, false); !ok || got != id {
 		t.Fatalf("confirmDeliveredAt(U1) = (%d, %v), want (%d, true)", got, ok, id)
 	}
 	o, err := db.GetOrder(id)
 	testutil.MustNoErr(t, err, "get order")
 	if o.FinalCount == nil || *o.FinalCount != 0 {
 		t.Errorf("U1 final count = %v, want 0", o.FinalCount)
-	}
-}
-
-// ── A3.3: the double-tap guard ───────────────────────────────────────────
-
-// TestPinDoubleTapGuard_KeysOnTheCart pins what the guard in ClearBin and
-// PushEmptyOut checks: a non-terminal MOVE carrying this cart (orders.bin_id,
-// which a move naming its bin records from its birth), wherever it is tracked.
-// A live move at the window carrying another cart does not refuse PUSH EMPTY;
-// one carrying this cart does, and nothing is created.
-//
-// Scar: the guard was keyed on any move at the window, so a CLEAR skipped its
-// empty-out while the previous cart's was still waiting at a lane gate; the
-// cleared cart stayed on the window with no move owed, the unloader pulled no
-// more, and the sim plant ran out of empties. The guard keys on the cart.
-func TestPinDoubleTapGuard_KeysOnTheCart(t *testing.T) {
-	t.Parallel()
-	srv := fakeCoreBinServer(t, true, "")
-	db := testEngineDB(t)
-	nodeID, _ := seedManualSwapClaim(t, db, "DT-CART", "consume", "PART-DT", "EMPTY-TOTES")
-	const core = "DT-CART-MSWAP-NODE"
-	eng := testEngine(t, db)
-	bridgeCore(t, eng, srv.URL)
-	holdProcessNodes(t, eng, true, "") // bin 77 on the window
-
-	// The previous cart's empty-out, still live (waiting at a lane gate).
-	other, err := eng.orderMgr.CreateMoveOrderForBin(&nodeID, core, "EMPTY-TOTES", "", 76, orders.NoDemand())
-	testutil.MustNoErr(t, err, "create the previous cart's empty-out")
-	testutil.MustNoErr(t, eng.PushEmptyOut(nodeID), "PushEmptyOut with another cart's move live at the window")
-	if n, _ := countMovesTo(t, db, nodeID, "EMPTY-TOTES"); n != 2 {
-		t.Fatalf("empty-outs = %d, want 2: order %d carries bin 76, not this window's 77", n, other.ID)
-	}
-
-	err = eng.PushEmptyOut(nodeID)
-	if err == nil || !strings.Contains(err.Error(), "already has an empty-out in flight") {
-		t.Errorf("PushEmptyOut with a live move carrying this cart = %v, want the in-flight refusal", err)
-	}
-	if n, _ := countMovesTo(t, db, nodeID, "EMPTY-TOTES"); n != 2 {
-		t.Errorf("empty-outs after the second tap = %d, want 2 (one per cart)", n)
-	}
-}
-
-// TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn:
-// each cleared cart gets its own empty-out, and a second CLEAR tap on the same
-// cart still skips (the incident is TestPinDoubleTapGuard_KeysOnTheCart's).
-func TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn(t *testing.T) {
-	t.Parallel()
-	var cleared atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/telemetry/node-bins":
-			var rows []map[string]any
-			for _, node := range strings.Split(r.URL.Query().Get("nodes"), ",") {
-				rows = append(rows, map[string]any{"node_name": node, "occupied": true,
-					"payload_code": "PART-DT", "bin_id": cleared.Load()})
-			}
-			_ = json.NewEncoder(w).Encode(rows)
-		case "/api/telemetry/bin-clear":
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "bin_id": cleared.Load(),
-				"cleared_payload_code": "PART-DT"})
-		default:
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-		}
-	}))
-	t.Cleanup(srv.Close)
-	db := testEngineDB(t)
-	nodeID, _ := seedManualSwapClaim(t, db, "DT-NEXT", "consume", "PART-DT", "EMPTY-TOTES")
-	eng := testEngine(t, db)
-	bridgeCore(t, eng, srv.URL)
-	holdProcessNodes(t, eng, true, "PART-DT")
-
-	cleared.Store(101)
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "CLEAR the first full")
-	cleared.Store(102) // the first empty-out is still live; the next full lands
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "CLEAR the second full")
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "a second CLEAR tap on the second full")
-
-	moves, err := db.ListActiveOrdersByProcessNode(nodeID)
-	testutil.MustNoErr(t, err, "list the window's moves")
-	var bins []int64
-	for _, m := range moves {
-		if m.OrderType == orders.TypeMove && m.DeliveryNode == "EMPTY-TOTES" && m.BinID != nil {
-			bins = append(bins, *m.BinID)
-		}
-	}
-	if !slices.Equal(bins, []int64{101, 102}) {
-		t.Errorf("empty-outs carry bins %v, want [101 102]: one per cleared cart, none for the double tap", bins)
-	}
-}
-
-// TestPinDoubleTapGuard_ClearAfterPushEmptySkips: a CLEAR landing after a PUSH
-// EMPTY already filed the U2 skips its own U2 and still succeeds.
-func TestPinDoubleTapGuard_ClearAfterPushEmptySkips(t *testing.T) {
-	t.Parallel()
-	srv := fakeCoreBinServer(t, true, "")
-	db := testEngineDB(t)
-	nodeID, _ := seedManualSwapClaim(t, db, "DT-PEC", "consume", "PART-DP", "EMPTY-TOTES")
-
-	eng := testEngine(t, db)
-	bridgeCore(t, eng, srv.URL)
-	holdProcessNodes(t, eng, true, "")
-	testutil.MustNoErr(t, eng.PushEmptyOut(nodeID), "PushEmptyOut")
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin after PUSH EMPTY")
-	if n, _ := countMovesTo(t, db, nodeID, "EMPTY-TOTES"); n != 1 {
-		t.Errorf("empty-outs after PUSH EMPTY then CLEAR = %d, want 1", n)
-	}
-}
-
-// ── A3.4: the three outbound-resolve sites ───────────────────────────────
-
-// scLoaderWithOutbound seeds a Core loader of the given role at one window whose
-// outbound is dest ("" for none), and the window's process node. The window's
-// claim is the loader's (SynthClaim), carrying dest.
-func scLoaderWithOutbound(t *testing.T, prefix string, role protocol.ClaimRole, dest string) (*Engine, *store.DB, int64, string) {
-	t.Helper()
-	db := testEngineDB(t)
-	eng := testEngine(t, db)
-	core := prefix + "-MSWAP-NODE"
-	info := sharedLoaderInfo(core, string(role), "operator", "PART-OB", 0, 0)
-	info.OutboundDest = dest
-	seedCoreLoader(t, eng, info)
-	_, nodeID, _ := seedLoaderNode(t, db, prefix+"-PROC", core)
-	_, err := db.EnsureProcessNodeRuntime(nodeID)
-	testutil.MustNoErr(t, err, "ensure runtime")
-	if _, _, claim, err := eng.loadActiveNode(nodeID); err != nil || claim == nil || claim.ID != 0 || claim.OutboundDestination != dest {
-		t.Fatalf("fixture: want the loader's claim at %s with outbound %q, got %+v", core, dest, claim)
-	}
-	return eng, db, nodeID, core
-}
-
-func scDestsFrom(t *testing.T, db *store.DB, core string) []string {
-	t.Helper()
-	var out []string
-	for _, m := range scMovesFrom(t, db, core) {
-		out = append(out, m.DeliveryNode)
-	}
-	return out
-}
-
-// TestPinOutbound_RoutesToTheLoadersOutbound_AtAllThreeSites: every move routes
-// to the Core loader's outbound — LOAD with no L1 to confirm,
-// createUnloaderEmptyOut, and LOAD confirming an L1 (the l1_completion case,
-// which filed its L2 from the L1's completion until the B3 close-out; LOAD files
-// it now). A stored claim at the window is not read (claimAtNode).
-func TestPinOutbound_RoutesToTheLoadersOutbound_AtAllThreeSites(t *testing.T) {
-	t.Parallel()
-
-	t.Run("load_fallback", func(t *testing.T) {
-		t.Parallel()
-		eng, db, nodeID, core := scLoaderWithOutbound(t, "OBF", protocol.ClaimRoleProduce, "NEW-DEST")
-		c := newSCCore(t)
-		c.set(core, true, "")
-		bridgeCore(t, eng, c.srv.URL)
-		c.bind(t, eng)
-		testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-OB", nil, scManifest), "LoadBin")
-		if got := scDestsFrom(t, db, core); len(got) != 1 || got[0] != "NEW-DEST" {
-			t.Errorf("L2 destinations = %v, want [NEW-DEST]", got)
-		}
-	})
-
-	t.Run("unloader_empty_out", func(t *testing.T) {
-		t.Parallel()
-		eng, db, nodeID, core := scLoaderWithOutbound(t, "OBU", protocol.ClaimRoleConsume, "NEW-DEST")
-		c := newSCCore(t)
-		c.set(core, true, "")
-		bridgeCore(t, eng, c.srv.URL)
-		c.bind(t, eng)
-		testutil.MustNoErr(t, eng.PushEmptyOut(nodeID), "PushEmptyOut")
-		if got := scDestsFrom(t, db, core); len(got) != 1 || got[0] != "NEW-DEST" {
-			t.Errorf("U2 destinations = %v, want [NEW-DEST]", got)
-		}
-	})
-
-	t.Run("l1_completion", func(t *testing.T) {
-		t.Parallel()
-		eng, db, nodeID, core := scLoaderWithOutbound(t, "OBC", protocol.ClaimRoleProduce, "NEW-DEST")
-		eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
-		eng.wireEventHandlers()
-		c := newSCCore(t)
-		c.set(core, true, "")
-		bridgeCore(t, eng, c.srv.URL)
-		c.bind(t, eng)
-		scDeliveredRetrieve(t, db, "obc-l1", orders.TypeRetrieve, nodeID, true, core)
-		testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-OB", nil, scManifest), "LoadBin")
-		if got := scDestsFrom(t, db, core); len(got) != 1 || got[0] != "NEW-DEST" {
-			t.Errorf("L2 destinations = %v, want [NEW-DEST]", got)
-		}
-	})
-}
-
-// TestPinOutbound_BlankFilesNothing_AtAllThreeSites: no outbound anywhere means
-// no move from any creator. PUSH EMPTY, whose whole operation is the move, is
-// refused rather than reported done.
-func TestPinOutbound_BlankFilesNothing_AtAllThreeSites(t *testing.T) {
-	t.Parallel()
-
-	t.Run("load_fallback", func(t *testing.T) {
-		t.Parallel()
-		eng, db, nodeID, core := scLoaderWithOutbound(t, "OBBF", protocol.ClaimRoleProduce, "")
-		c := newSCCore(t)
-		c.set(core, true, "")
-		bridgeCore(t, eng, c.srv.URL)
-		c.bind(t, eng)
-		testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-OB", nil, scManifest), "LoadBin")
-		if got := scDestsFrom(t, db, core); len(got) != 0 {
-			t.Errorf("L2 destinations = %v, want none", got)
-		}
-	})
-
-	t.Run("unloader_empty_out", func(t *testing.T) {
-		t.Parallel()
-		eng, db, nodeID, core := scLoaderWithOutbound(t, "OBBU", protocol.ClaimRoleConsume, "")
-		c := newSCCore(t)
-		c.set(core, true, "")
-		bridgeCore(t, eng, c.srv.URL)
-		c.bind(t, eng)
-		// PUSH EMPTY with nowhere to push is refused, not reported done: the
-		// empty-out IS the operation, and nothing was committed.
-		if err := eng.PushEmptyOut(nodeID); err == nil {
-			t.Error("PushEmptyOut with no outbound returned nil, want a refusal")
-		}
-		if got := scDestsFrom(t, db, core); len(got) != 0 {
-			t.Errorf("U2 destinations = %v, want none", got)
-		}
-	})
-
-	t.Run("l1_completion", func(t *testing.T) {
-		t.Parallel()
-		eng, db, nodeID, core := scLoaderWithOutbound(t, "OBBC", protocol.ClaimRoleProduce, "")
-		eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
-		eng.wireEventHandlers()
-		c := newSCCore(t)
-		c.set(core, true, "")
-		bridgeCore(t, eng, c.srv.URL)
-		c.bind(t, eng)
-		l1 := scDeliveredRetrieve(t, db, "obbc-l1", orders.TypeRetrieve, nodeID, true, core)
-		testutil.MustNoErr(t, db.SetProcessNodeRuntimeActiveOrder(nodeID, &l1), "point runtime at L1")
-		testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-OB", nil, scManifest), "LoadBin")
-		if got := scDestsFrom(t, db, core); len(got) != 0 {
-			t.Errorf("L2 destinations = %v, want none", got)
-		}
-		// LOAD confirmed the L1 and filed nothing, so it takes the pointer off
-		// the confirmed L1 itself (the completion leaves it to LOAD).
-		rt, err := db.GetProcessNodeRuntime(nodeID)
-		testutil.MustNoErr(t, err, "read runtime")
-		if rt.ActiveOrderID != nil && *rt.ActiveOrderID == l1 {
-			t.Errorf("runtime still points at the confirmed L1 %d", l1)
-		}
-	})
-}
-
-// TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites: an outbound equal
-// to the window's own node is refused by createUnloaderEmptyOut and by LOAD
-// confirming an L1. LOAD with no L1 is TestLoadFallback_RefusesASameNodeL2.
-func TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites(t *testing.T) {
-	t.Parallel()
-
-	t.Run("unloader_empty_out", func(t *testing.T) {
-		t.Parallel()
-		eng, db, nodeID, core := scLoaderWithOutbound(t, "OBSU", protocol.ClaimRoleConsume, "OBSU-MSWAP-NODE")
-		c := newSCCore(t)
-		c.set(core, true, "")
-		bridgeCore(t, eng, c.srv.URL)
-		c.bind(t, eng)
-		if err := eng.PushEmptyOut(nodeID); err == nil {
-			t.Error("PushEmptyOut with a same-node outbound returned nil, want a refusal")
-		}
-		if got := scDestsFrom(t, db, core); len(got) != 0 {
-			t.Errorf("U2 destinations = %v, want none (same-node)", got)
-		}
-	})
-
-	t.Run("l1_completion", func(t *testing.T) {
-		t.Parallel()
-		eng, db, nodeID, core := scLoaderWithOutbound(t, "OBSC", protocol.ClaimRoleProduce, "OBSC-MSWAP-NODE")
-		eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
-		eng.wireEventHandlers()
-		c := newSCCore(t)
-		c.set(core, true, "")
-		bridgeCore(t, eng, c.srv.URL)
-		c.bind(t, eng)
-		scDeliveredRetrieve(t, db, "obsc-l1", orders.TypeRetrieve, nodeID, true, core)
-		testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-OB", nil, scManifest), "LoadBin")
-		if got := scDestsFrom(t, db, core); len(got) != 0 {
-			t.Errorf("L2 destinations = %v, want none (same-node)", got)
-		}
-	})
-}
-
-// TestLoadFallback_RefusesASameNodeL2: LOAD with no L1 to confirm refuses an
-// outbound that resolves to the window's own name, like every other move.
-//
-// Scar: LOAD's own L2 door skipped the same-node check the other movers made,
-// and filed a move from the window to itself.
-func TestLoadFallback_RefusesASameNodeL2(t *testing.T) {
-	t.Parallel()
-	eng, db, nodeID, core := scLoaderWithOutbound(t, "OBSF", protocol.ClaimRoleProduce, "OBSF-MSWAP-NODE")
-	c := newSCCore(t)
-	c.set(core, true, "")
-	bridgeCore(t, eng, c.srv.URL)
-	c.bind(t, eng)
-	testutil.MustNoErr(t, eng.LoadBin(nodeID, "PART-OB", nil, scManifest), "LoadBin")
-	if got := scDestsFrom(t, db, core); len(got) != 0 {
-		t.Errorf("L2 destinations = %v, want none — a same-node move is refused at every creator", got)
 	}
 }

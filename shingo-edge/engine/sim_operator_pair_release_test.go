@@ -152,32 +152,40 @@ func pressCountingOperator(h *relHarness, ops config.SimOperatorsConfig) (*simOp
 
 // TestSimOperator_PressesOnlyALegTheScreenOffers: the operator's RELEASE on a
 // two-robot pair Core holds staged at version 2 leaves both legs staged with
-// their release sent, and the screen lights no RELEASE for either
-// (isStationReleasable: release_sent). The operator's next look at either leg
-// presses nothing, where it used to press and have the door refuse it.
+// their release sent, or held while Core is away, and the screen lights no
+// RELEASE for either (isStationReleasable). The operator's next look at either
+// leg presses nothing: a second press sends nothing.
 func TestSimOperator_PressesOnlyALegTheScreenOffers(t *testing.T) {
 	t.Parallel()
-	h := versionedPairAtItsWaits(t)
-	op, presses, lines := pressCountingOperator(h, config.SimOperatorsConfig{})
+	for _, away := range []bool{false, true} {
+		t.Run(fmt.Sprintf("Core away %v", away), func(t *testing.T) {
+			t.Parallel()
+			h := versionedPairAtItsWaits(t)
+			if away {
+				testutil.MustNoErr(t, coreDown(h), "Core away")
+			}
+			op, presses, lines := pressCountingOperator(h, config.SimOperatorsConfig{})
 
-	op.release(h.leg("evac"), false)
-	if presses() != 1 {
-		t.Fatalf("control: the operator's first look pressed %d time(s), want the pair's one press; log %v", presses(), lines())
-	}
-	for _, leg := range []string{"evac", "supply"} {
-		if o := h.order(leg); o.Status != protocol.StatusStaged || !o.ReleaseSent {
-			t.Fatalf("fixture: after the press %s reads %s, release_sent %v; want staged and sent", leg, o.Status, o.ReleaseSent)
-		}
-	}
-	h.mark()
-	op.release(h.leg("evac"), false)
-	op.release(h.leg("supply"), false)
-	if n := presses() - 1; n != 0 {
-		t.Errorf("the operator pressed %d more time(s) for legs whose release is sent; the screen offers no "+
-			"RELEASE there, want none (simOperator.release, WHAT THE SCREEN OFFERS); log %v", n, lines())
-	}
-	if rel := h.releasedSinceMark(); len(rel) != 0 {
-		t.Errorf("released %v again; want nothing", rel)
+			op.release(h.leg("evac"), false)
+			if presses() != 1 {
+				t.Fatalf("control: the operator's first look pressed %d time(s), want the pair's one press; log %v", presses(), lines())
+			}
+			for _, leg := range []string{"evac", "supply"} {
+				if o := h.order(leg); o.Status != protocol.StatusStaged || o.ReleaseSent == away || o.ReleaseWaits != away {
+					t.Fatalf("fixture: after the press %s reads %s, release_sent %v, release_waits %v", leg, o.Status, o.ReleaseSent, o.ReleaseWaits)
+				}
+			}
+			h.mark()
+			op.release(h.leg("evac"), false)
+			op.release(h.leg("supply"), false)
+			if n := presses() - 1; n != 0 {
+				t.Errorf("the operator pressed %d more time(s) for legs released already; the screen offers no "+
+					"RELEASE there, want none (simOperator.release, WHAT THE SCREEN OFFERS); log %v", n, lines())
+			}
+			if rel := h.releasedSinceMark(); len(rel) != 0 {
+				t.Errorf("released %v again; want nothing", rel)
+			}
+		})
 	}
 }
 

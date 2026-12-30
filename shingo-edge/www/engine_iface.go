@@ -43,10 +43,10 @@ type ServiceAccess interface {
 	// delivers on each NodeListResponse. The engine and the station service
 	// read it (SetCarrierCatalog); no handler calls it through here.
 	PayloadBinTypes() []protocol.PayloadBinTypeInfo
-	// ScenePointNames is the vendor map's point set, delivered on the same
-	// sync. The universe a key route is expressed in — CoreNodes is only the
-	// subset Shingo gave a job to. Empty means "not received", never "the map
-	// is empty"; the key-route validator degrades to a warning on it.
+	// ScenePointNames is the vendor map's point set, off the map held. The
+	// universe a key route is expressed in — CoreNodes is only the subset
+	// Shingo gave a job to. Empty means "not received", not "the map is empty";
+	// the key-route validator degrades to a warning on it.
 	ScenePointNames() map[string]bool
 
 	// ── Service accessors ──────────────────────────────────────────
@@ -63,7 +63,7 @@ type ServiceAccess interface {
 	OrderService() *service.OrderService
 	// SourcingStateForProcess returns the cached sourceability verdicts for a
 	// process (by Name) so the changeover picker can annotate each style, and
-	// whether the feed's copy is current (CurrentAt).
+	// whether the feed's copy is current (corecopy.CurrentAt).
 	SourcingStateForProcess(process string) ([]protocol.SourcingState, bool)
 	// LocalContainment is the Edge's held copy of Core's containment feed
 	// with its received and confirmed times; false when nothing is held. The
@@ -95,32 +95,30 @@ type EngineOrchestration interface {
 
 	// ── Material orchestration ─────────────────────────────────────
 	RequestNodeMaterial(nodeID int64, quantity int64) (*engine.NodeOrderResult, error)
+	CancelRequest(nodeID int64) (int, error)
 	RefuseSupply(processNodeID int64, payloadCode, refusedBy string) error
 	UndoSupplyRefusal(processNodeID int64, payloadCode string) error
 	AckSupplyRefusal(processNodeID int64, loaderNode, payloadCode, choice string) error
 	ReleaseNodeWithRemainingUOP(nodeID int64, qty int64, remainingUOP int, actor string) (*domain.Order, error)
 	ReleaseOrderWithLineside(orderID int64, disp engine.ReleaseDisposition) error
 	ReleaseStagedOrders(nodeID int64, disp engine.ReleaseDisposition) error
-	ResumeKeepStaged(nodeID int64) error
+	RestartKeeper(nodeID int64, keeper domain.Keeper) error
 	FlipAutoReorder(processID int64, on bool, by, source string) error
-	SendBack(nodeID int64) (*engine.SendBackResult, error)
+	SendBack(nodeID int64, seen orders.SeenBin) (*engine.SendBackResult, error)
 	CancelSendBack(nodeID int64) (int, error)
 	ReleaseChangeoverWaitFor(processID, processNodeID int64, purpose release.Purpose, disp engine.ReleaseDisposition) (engine.ReleaseChangeoverWaitResult, error)
 	RequestProduceSwap(nodeID int64, pick int64) (*engine.NodeOrderResult, error)
-	LoadBin(nodeID int64, payloadCode string, uopCount *int64, manifest []protocol.IngestManifestItem) error
-	// PushBin releases a held cart: the bin hold's release (bin.push).
-	PushBin(binID int64) error
-	ClearBin(nodeID int64, binTypeCode string, unload bool, layers *int) error
-	RecordBinCount(nodeID int64, actualUOP int, actor string) error
-	ClearLoaderHome(nodeID int64) (string, error)
-	FetchMarketBins(nodeID int64) ([]engine.MarketBinInfo, error)
-	PullFromMarket(nodeID int64, sourceCoreName string) error
-	PushEmptyOut(nodeID int64) error
-	RequestEmptyBin(nodeID int64, payloadCode string) (*domain.Order, error)
-	RequestFullBin(nodeID int64, payloadCode string) (*domain.Order, error)
+	LoadBin(nodeID int64, seen orders.SeenBin, payloadCode string, uopCount *int64, manifest []protocol.IngestManifestItem) error
+	// PushBin sends a window's bin on its way: PUSH and PUSH EMPTY (bin.push).
+	PushBin(nodeID int64, seen orders.SeenBin) error
+	ClearBin(nodeID int64, seen orders.SeenBin, binTypeCode string, unload bool, layers *int) error
+	RecordBinCount(nodeID int64, seen orders.SeenBin, actualUOP int, actor string) error
+	ClearLoaderHome(nodeID int64, seen orders.SeenBin) (string, error)
+	RequestEmptyBin(nodeID int64, payloadCode string, tiles []domain.TileSeen) (*domain.Order, error)
+	RequestFullBin(nodeID int64, payloadCode string, tiles []domain.TileSeen) (*domain.Order, error)
 
 	// ── Quality containment ────────────────────────────────────────
-	// SendBinToQualityHold parks the bin standing at a produce node into its
+	// SendBinToQualityHold parks the bin its tile drew at a produce node into its
 	// claim's containment destination (the station's Send-to-Quality-Hold
 	// action). ReleaseFromContainment is the containment screen's Verify
 	// Good: the verified bin walks to the claim's ordinary outbound.
@@ -128,8 +126,8 @@ type EngineOrchestration interface {
 	// FG outbound nodes into containment — the in-transit/landed-before-the-
 	// flag window the divert deliberately does not chase. See
 	// engine/operator_quality_hold.go.
-	SendBinToQualityHold(nodeID int64, actor string) (*domain.Order, error)
-	ReleaseFromContainment(containmentNodeName string, binID int64, actor string) (*domain.Order, error)
+	SendBinToQualityHold(nodeID int64, seen orders.SeenBin, actor string) (*domain.Order, error)
+	ReleaseFromContainment(containmentNodeName string, seen orders.SeenBin, actor string) (*domain.Order, error)
 	RecallContainedPayload(payloadCode, actor string) (int, []string, error)
 	// CreateRetrieveForAPI is the HTTP order API's creation path. A
 	// destination a loader owns is asked of Core (loader.retrieve), which
@@ -139,7 +137,9 @@ type EngineOrchestration interface {
 
 	// ── Changeover orchestration ───────────────────────────────────
 	PreviewChangeoverPlan(processID, toStyleID int64) (changeover.Plan, error)
-	StartProcessChangeover(processID, toStyleID int64, calledBy, notes string) (*domain.Changeover, error)
+	// StartChangeover is START; unconfirmed, it returns *engine.ChangeoverConfirm
+	// having written nothing when Core would send a robot home with a bin.
+	StartChangeover(processID, toStyleID int64, calledBy, notes string, confirmed bool) (*domain.Changeover, error)
 	// The flow composer: PreviewFlow plans a draft without writing; SaveFlow
 	// writes it in one transaction under the fingerprint it was previewed
 	// with; FlowFingerprint is what a start compares its flow_fingerprint
@@ -161,9 +161,11 @@ type EngineOrchestration interface {
 	ListStationCounters(processID int64) ([]engine.StationCounterCard, error)
 	// CountingSlots is the setup page's Counting block's MES slots.
 	CountingSlots(processID int64) ([]engine.MESSlot, error)
-	CreateStationCounter(processID int64, label, tagName, tagName2 string) (*counters.LineCounter, error)
-	// UpdateStationCounter: tagName2 nil keeps the second tag, blank removes it.
-	UpdateStationCounter(id int64, label, tagName string, tagName2 *string) error
+	// CreateStationCounter: a blank plcName is the production counter's PLC.
+	CreateStationCounter(processID int64, label, plcName, tagName, tagName2 string) (*counters.LineCounter, error)
+	// UpdateStationCounter: plcName is blank or the counter's own (another is
+	// refused); tagName2 nil keeps the second tag, blank removes it.
+	UpdateStationCounter(id int64, label, plcName, tagName string, tagName2 *string) error
 	DeleteStationCounter(id int64) error
 	// SetCountedAtMany writes a process's bindings in one transaction, all or
 	// none (Position settings' Counted at save).
@@ -172,12 +174,14 @@ type EngineOrchestration interface {
 	// process, binding nothing, keyed by position id (nil: countable): the
 	// station card's dry run greys a refused box with its sentence.
 	StationCountables(processID int64) (map[int64]error, error)
-	CancelProcessChangeover(processID int64) error
-	CancelProcessChangeoverRedirect(processID int64, nextStyleID *int64) error
-	// AbandonChangeoverSupply is the operator exit from awaiting_material:
-	// cancel the parked supply half (both halves unless acceptHalf) and land
-	// the node task abandoned-terminal.
-	AbandonChangeoverSupply(processID, processNodeID int64, acceptHalf bool, calledBy string) error
+	// CancelChangeover is CANCEL; unconfirmed, it returns
+	// *engine.ChangeoverConfirm having written nothing when Core would send a
+	// robot home with a bin; engine.ErrCancelAwaitsCore when the changeover is
+	// cancelling, its own robots still in process.
+	CancelChangeover(processID int64, confirmed bool) error
+	// HeldForPartner is the Sequential partner whose new bin a changeover's
+	// task waits for, "" for none: Retry's door refuses it until then.
+	HeldForPartner(co *domain.Changeover, t *domain.NodeTask) string
 	// ChangeoverGateStatus is a pure read of the cutover gate — safe to poll.
 	ChangeoverGateStatus(processID int64) (bool, []domain.Blocker, error)
 	// CatidHealth and CatidHealthSummary are the part-identity health strip,
@@ -209,8 +213,8 @@ type EngineOrchestration interface {
 	ReplanChangeoverNode(processID, nodeID int64) error
 	SwitchOperatorStationToTarget(processID, stationID int64) error
 	// EditProcessCounter writes a process's counter and part-identity
-	// configuration: refused while a changeover is open, re-points the
-	// reporting point by tag, and re-primes the CATID monitor.
+	// configuration: refused while a changeover is open, moves its WarLink
+	// publishing, and re-primes the CATID monitor.
 	EditProcessCounter(processID int64, edit domain.ProcessCounterEdit) error
 	// SetProcessActiveStyle is the admin style flip. It is here rather than
 	// on ProcessService because a flip is a cutover: it strands the
@@ -229,9 +233,6 @@ type EngineOrchestration interface {
 	// deletes the pile, active or stranded, and sends its level (0) so
 	// Core's mirror loses it too. There is no qty edit.
 	AdminClearLinesideBucket(bucketID int64) error
-
-	// ── WarLink tag management ─────────────────────────────────────
-	EnsureTagPublished(rpID int64, plcName, tagName string)
 }
 
 // Compile-time assertions: *engine.Engine must satisfy both interfaces.

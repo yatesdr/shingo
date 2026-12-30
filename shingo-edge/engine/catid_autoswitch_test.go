@@ -273,12 +273,10 @@ func TestWrongPartItem_StandsUntilThePartReturnsOrTheConfirm(t *testing.T) {
 func TestWrongPartItem_RelightsAfterARestart(t *testing.T) {
 	t.Parallel()
 	const counter = "MES_Cell.Prod_Counter_01"
-	// run is the first Edge, counted by its own poll at its point, up to the
+	// run is the first Edge, counted by its own poll at its counter, up to the
 	// second read of the wrong part; at is the monitor's next read time.
 	run := func(wrong string) (eng *Engine, db *store.DB, pid, a, b int64, cm *catidMonitor, count func(float64), at time.Time) {
 		eng, db, pid, a, b, cm = switchRig(t, "off")
-		_, err := db.CreateReportingPoint("plc", counter, a)
-		testutil.MustNoErr(t, err, "the point")
 		for _, v := range []string{"1001", "1002"} {
 			testutil.MustNoErr(t, db.RecordPLCCATIDObservation(pid, "plc", v), "seen "+v)
 		}
@@ -442,7 +440,7 @@ func TestWrongPartItem_OffersTheChangeover(t *testing.T) {
 		}},
 		{name: "a changeover open", v: "1002", count: true, setup: func(t *testing.T, eng *Engine, _ *store.DB, pid, a, _ int64, _ *catidState) {
 			c := pinnedStyle(t, eng, pid, "STYLE-C", "1003")
-			_, err := eng.changeoverService.Create(pid, &a, c, "test", "", nil, nil, nil, nil)
+			_, err := eng.changeoverService.Create(pid, &a, c, "test", "", nil, nil, nil)
 			testutil.MustNoErr(t, err, "open A -> C")
 		}},
 	} {
@@ -475,7 +473,8 @@ func TestWrongPartItem_OffersTheChangeover(t *testing.T) {
 			if it.Headline != want {
 				t.Errorf("headline %q, want %q", it.Headline, want)
 			}
-			if it.Action == nil || *it.Action != (CatidHealthAction{Kind: catidActionStartChangeover, ToStyleID: b, ToStyleName: "STYLE-B"}) {
+			// Waits: this rig's Core has not been heard.
+			if it.Action == nil || *it.Action != (CatidHealthAction{Kind: catidActionStartChangeover, ToStyleID: b, ToStyleName: "STYLE-B", Waits: true}) {
 				t.Errorf("action %+v, want the changeover to STYLE-B", it.Action)
 			}
 		})

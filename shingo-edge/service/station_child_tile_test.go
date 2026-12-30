@@ -70,8 +70,8 @@ func positionScenario(t *testing.T) (db *store.DB, stationID, pressNodeID, posit
 			t.Fatalf("insert participant %s: %v", p.name, err)
 		}
 	}
-	// Deliberately no changeover_station_tasks row: its absence must not
-	// blank the station's task map.
+	// No station-level task: a station's task map comes from its nodes' tasks
+	// alone.
 	return db, stationID, pressNodeID, positionNodeID, changeoverID
 }
 
@@ -142,17 +142,14 @@ func TestBuildView_StationlessPositionRendersAsChildTile(t *testing.T) {
 	}
 }
 
-// TestBuildView_TaskAttachesWithoutAStationTaskRow: a station with no
-// changeover_station_tasks row still gets its nodes' tasks.
+// TestBuildView_TaskAttachesWithoutAStationTaskRow: a station's view gets its
+// nodes' tasks with no station-level task (none is kept since Edge v78).
 func TestBuildView_TaskAttachesWithoutAStationTaskRow(t *testing.T) {
 	db, stationID, pressNodeID, _, _ := positionScenario(t)
 	svc := NewStationService(db)
 
 	view, err := svc.BuildView(context.Background(), stationID)
 	testutil.MustNoErr(t, err, "BuildView")
-	if view.StationTask != nil {
-		t.Fatal("scenario invariant broken: this station should have no station-task row")
-	}
 
 	for i := range view.Nodes {
 		if view.Nodes[i].Node.ID != pressNodeID {
@@ -165,6 +162,37 @@ func TestBuildView_TaskAttachesWithoutAStationTaskRow(t *testing.T) {
 		return
 	}
 	t.Fatal("press node missing from its own station view")
+}
+
+// TestBuildView_ChangeoverDoneIsTheGatesAnswer: a tile's changeover_done is
+// the task's IsTerminal for its situation, what the cutover gate reads, so the
+// station footer's count and the gate agree: released is done, a swap's
+// line_cleared is not (its new bin is still to come), swap_required is not.
+func TestBuildView_ChangeoverDoneIsTheGatesAnswer(t *testing.T) {
+	db, stationID, pressNodeID, _, changeoverID := positionScenario(t)
+	svc := NewStationService(db)
+	for _, c := range []struct {
+		state domain.NodeTaskState
+		done  bool
+	}{{domain.NodeTaskSwapRequired, false}, {domain.NodeTaskLineCleared, false}, {domain.NodeTaskReleased, true}} {
+		_, err := db.Exec(`UPDATE changeover_node_tasks SET state=? WHERE process_changeover_id=? AND process_node_id=?`,
+			c.state, changeoverID, pressNodeID)
+		testutil.MustNoErr(t, err, "set the task's state")
+		view, err := svc.BuildView(context.Background(), stationID)
+		testutil.MustNoErr(t, err, "BuildView")
+		found := false
+		for _, n := range view.Nodes {
+			if n.Node.ID == pressNodeID {
+				found = true
+				if n.ChangeoverDone != c.done {
+					t.Errorf("%s: changeover_done = %v, want %v", c.state, n.ChangeoverDone, c.done)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s: the press node is not on its own station's view", c.state)
+		}
+	}
 }
 
 // fanOutScenario is the position scenario's sibling: the stationless position
@@ -273,11 +301,11 @@ func TestBuildView_FannedOutPositionStillRenders(t *testing.T) {
 		t.Fatal("fanned-out stationless position is absent from the board running its changeover — " +
 			"its parked robot would have no tile to release from (HK 2026-07-28)")
 	}
-	// It owns real work, so it must carry its task: isReleaseReady reads
-	// changeover_task and bails without it, so no task means no blue
-	// release-ready glow no matter how the tile renders.
+	// It owns real work, so it must carry its task: cellCardAction offers a
+	// changeover's RELEASE by changeover_task, so no task means no blue tile no
+	// matter what stands there.
 	if position.ChangeoverTask == nil {
-		t.Fatal("fanned-out position has no ChangeoverTask — the release-ready glow keys on it")
+		t.Fatal("fanned-out position has no ChangeoverTask — the tile's RELEASE keys on it")
 	}
 	// Owning its own task, it is nobody's child; naming itself its own parent
 	// would be meaningless.

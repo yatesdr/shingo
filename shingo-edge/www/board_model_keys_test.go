@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -82,14 +83,14 @@ func boardFixture() domain.OperatorStationView {
 				Role: "consume", Layout: "shared_window", Replenishment: "operator", OutboundDest: "EMPTY-SUPER",
 				Parts: []domain.TileLoaderPart{{Code: "PART-A"}}, Carriers: []string{"TOTE-1"},
 				LeavesBare: true, TakesBare: true, StageTwoSide: "consume", PartialParts: []string{"PART-A"},
-				FullParts: []string{"PART-A"}, PulledDirectly: true, NoClearPartials: true,
+				FullParts: []string{"PART-A"}, PulledDirectly: true, NoClearPartials: true, TripOwed: true,
 				DwellMinutes: 5,
 				Buffer:       []domain.BufferSpot{{Node: "SMN_F1", State: domain.SpotPartial}},
 			},
 			// An order with every field set: the station's JSON carries the keys the
 			// glass reads and no other.
 			Orders: []domain.Order{fullOrder()},
-			BinState: &domain.NodeBinState{BinID: 3, BinLabel: "BIN-3", BinTypeCode: "TOTE-1", Bare: true,
+			BinState: &domain.NodeBinState{BinID: 3, Epoch: 5, BinLabel: "BIN-3", BinTypeCode: "TOTE-1", Bare: true,
 				PayloadCode: "PART-A", UOPRemaining: 7, Manifest: &manifest, ManifestConfirmed: true, Occupied: true,
 				// A held partial: its line, its arrival and its count (held_uop).
 				UOPCapacity: 10, HeldSince: "2026-10-18T10:00:00Z", HeldFor: "PRESS-1", Partial: true,
@@ -103,9 +104,13 @@ func boardFixture() domain.OperatorStationView {
 			SupplyRefusals: map[string]domain.SupplyRefusal{"PART-A": {}},
 			// The board's alarm sentences: a card's note.
 			ContainmentFlagged: true,
-			AskPending:         "A full of PART-A is asked of Core; no answer yet",
+			AskPending:         "Request sent: PART-A",
+			Press:              &domain.TilePress{Text: "LOAD sent, waiting for Core since 10:42"},
+			RequestPress:       &domain.TilePress{Text: "REQUEST EMPTY refused: no window is free", Refused: true},
+			// A line's request Core has not taken (coreWaitAction).
+			CoreWait: &domain.CoreWait{CanCancel: true, Why: "w"},
 		}},
-		Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-A", Role: "produce", Carrier: "TOTE-1",
+		Serves: []domain.ServedRow{{Cell: "PRESS-1", Part: "PART-A", Role: "produce", Carriers: []string{"TOTE-1"}, Rides: []string{"TOTE-1"},
 			HaveUOP: &have, CapacityUOP: 10, Incoming: true, Node: "PLN_1", ProcessID: 2, ProcessNodeID: 3,
 			ReorderUOP: 5, Waiting: true}},
 		// The running banner's chips: the stage-2 board reads them (stageTwoBanner).
@@ -129,9 +134,22 @@ func objectKeys(t *testing.T, raw json.RawMessage) map[string]json.RawMessage {
 	return m
 }
 
+// jsonTags are a struct's own JSON keys, whatever a value of it leaves out.
+func jsonTags(typ reflect.Type) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	for i := 0; i < typ.NumField(); i++ {
+		if name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+			out[name] = nil
+		}
+	}
+	return out
+}
+
 // TestStationView_ModelReadsAreWireKeys is the check: every read the glass
 // makes of a loader tile is a key of the station's JSON, the loader tile
-// carries no claim, and its bin carries stocked and no count.
+// carries no claim, and its bin carries stocked and no count. What the node
+// grid's tile and the panel read of any tile (entry.x) is a key of
+// StationNodeView, a line's included.
 func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 	t.Parallel()
 	raw, err := json.Marshal(boardFixture())
@@ -148,6 +166,9 @@ func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 		"loader": objectKeys(t, tile["loader"]),
 		"row":    objectKeys(t, rows[0]),
 		"bin":    objectKeys(t, tile["bin_state"]),
+		"wait":   objectKeys(t, tile["core_wait"]),
+		"entry":  jsonTags(reflect.TypeOf(domain.StationNodeView{})),
+		"stuck":  jsonTags(reflect.TypeOf(domain.SpotBlocked{})),
 	}
 
 	if _, ok := tile["active_claim"]; ok {
@@ -167,12 +188,20 @@ func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 		`\bbin\.([a-z_]+)`:    "bin",
 		`\bview\.([a-z_]+)`:   "view",
 	})
-	for _, name := range []string{"operator-render.js", "operator-modal.js", "operator-window-state.js"} {
+	for _, name := range []string{"operator-render.js", "operator-modal.js", "operator-tile.js", "operator-window-state.js"} {
 		reads = append(reads, readsIn(readJS(t, name), map[string]string{
 			`\bloader\.([a-z_]+)`:                   "loader",
 			`loaderOf\([a-z]+\)\.([a-z_]+)`:         "loader",
 			`\b(?:entry|n|node)\.loader\.([a-z_]+)`: "loader",
 		})...)
+	}
+	reads = append(reads, readsIn(readJS(t, "operator-modal.js"), map[string]string{
+		`\bentry\.(core_wait)\b`: "tile",
+		`\bwait\.([a-z_]+)`:      "wait",
+		`\bstuck\.([a-z_]+)`:     "stuck",
+	})...)
+	for _, name := range []string{"operator-modal.js", "operator-tile.js"} {
+		reads = append(reads, readsIn(readJS(t, name), map[string]string{`\bentry\.([a-z_]+)`: "entry"})...)
 	}
 	if len(reads) < 10 {
 		t.Fatalf("found %d reads; the extraction has stopped seeing the model: %v", len(reads), reads)
@@ -216,23 +245,24 @@ func TestGlass_ReadsNoBinCount(t *testing.T) {
 	}
 }
 
-// fullOrder is an order row with every field the Go struct carries set.
+// fullOrder is an order row with every field the Go struct carries set but
+// Core's version: a row Core has not taken (awaits_core).
 func fullOrder() domain.Order {
 	s, n, at := "x", int64(1), time.Date(2026, 10, 17, 12, 0, 0, 0, time.UTC)
 	wait := 1
-	return domain.Order{ID: 1, UUID: "u-1", OrderType: "retrieve", Status: "in_transit", ProcessNodeID: &n,
+	return domain.Order{ID: 1, UUID: "u-1", OrderType: "retrieve", Status: "submitted", ProcessNodeID: &n,
 		RetrieveEmpty: true, Quantity: 1, DeliveryNode: "D", StagingNode: "S", SourceNode: "O",
-		WaybillID: &s, ExternalRef: &s, FinalCount: &n, CountConfirmed: true, ETA: &s, AutoConfirm: true,
+		WaybillID: &s, FinalCount: &n, CountConfirmed: true, ETA: &s, AutoConfirm: true,
 		StagedExpireAt: &at, BinID: &n, PayloadCode: "PART-A", PayloadDesc: "d", SiblingOrderID: &n,
 		QueueReason: "r", QueueCode: "c", FaultSince: &at, FaultDeadline: &at, FaultNoticeAfterS: 1,
 		AuthoredBy: "a", OriginID: "o", OriginClass: "c", LaneHeld: true, StationWait: &wait, WaitKind: "k",
-		ReleaseHeld: "h", DepartedAt: &at, Departed: true, CreatedAt: at, UpdatedAt: at, RobotID: "r", ReleaseSent: true,
-		ReleaseUnsettled: true, CancelSent: true, CancelRefused: "c",
+		ReleaseHeld: "h", DepartedAt: &at, Departed: true, Elsewhere: true, CreatedAt: at, UpdatedAt: at, RobotID: "r", ReleaseSent: true,
+		ReleaseUnsettled: true, ReleaseWaits: true, SentHome: true, CancelSent: true, CancelRefused: "c",
 		ProcessName: "p", ProcessNodeName: "pn", StationName: "sn"}
 }
 
 // stationOrderKeys are the keys of a tile's order row on the station's JSON:
-// the ones the glass reads (operator-modal.js, operator-window-state.js,
+// the ones the glass reads (operator-modal.js, operator-tile.js, operator-window-state.js,
 // operator-render.js, operator-board-model.js, operator-state.js,
 // operator-util.js, operator-robot-panel.js, operator-robot-map.js): robot_id
 // is the robot panel's (whether an order has a robot at all). destination,
@@ -241,10 +271,11 @@ func fullOrder() domain.Order {
 // the in-transit banner render. The rest of domain.Order stays on the Go tile
 // for the engine and the Production page's template.
 var stationOrderKeys = []string{
-	"auto_confirm", "cancel_refused", "cancel_sent", "created_at",
-	"delivers_empty", "delivers_here", "delivery_node", "departed", "destination", "eta", "fault_line", "id",
+	"auto_confirm", "awaits_core", "cancel_refused", "cancel_sent", "created_at",
+	"delivers_empty", "delivers_here", "delivery_node", "departed", "destination", "elsewhere", "eta", "fault_line", "id",
 	"lane_held", "order_type",
-	"payload_code", "queue_code", "queue_reason", "release_sent", "release_unsettled", "robot_id", "sibling_order_id", "source", "source_node", "status",
+	"payload_code", "queue_code", "queue_reason", "release_sent", "release_unsettled", "release_waits", "robot_id", "sent_home",
+	"sibling_order_id", "source", "source_node", "status",
 }
 
 // TestStationView_OrderRowsCarryTheKeysTheGlassReads: a tile's order on the
@@ -274,7 +305,7 @@ func TestStationView_OrderRowsCarryTheKeysTheGlassReads(t *testing.T) {
 	}
 	re := `\b(?:o|order|inFlight|blocker|anchor|sibling|delivered|leftover)\.([a-z_]+)\b(?:[^(a-zA-Z_]|$)`
 	reads := 0
-	for _, name := range []string{"operator-modal.js", "operator-window-state.js", "operator-render.js",
+	for _, name := range []string{"operator-modal.js", "operator-tile.js", "operator-window-state.js", "operator-render.js",
 		"operator-board-model.js", "operator-util.js", "operator-release.js"} {
 		for _, r := range readsIn(readJS(t, name), map[string]string{re: "order"}) {
 			reads++

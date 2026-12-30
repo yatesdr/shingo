@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"testing"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
 	"shingocore/store/orders"
+	"shingocore/store/payloads"
 )
 
 // The complex door's failures go through the plain path's one door
@@ -92,5 +94,41 @@ func TestC2bPin_AComplexOrderThatLosesItsCASIsLeftToItsOwner(t *testing.T) {
 	}
 	if len(violations) != 0 {
 		t.Fatalf("the loser touched the winner's order: %v", violations)
+	}
+}
+
+// TestComplexWait_NamesTheWaitingStepsOwnPart: a tool change takes the old part's
+// bin home and brings the new part's, on one order that carries the old part.
+// With none of the new part in the market the wait names the new part, not the
+// one the order carries; a step that names no part waits for the order's.
+func TestComplexWait_NamesTheWaitingStepsOwnPart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, step, want string }{
+		{"the step names its part", "CW-NEW", "Step 2: Waiting for material: CW-NEW in CW-GRP"},
+		{"the step names none", "", "Step 2: Waiting for material: CW-OLD in CW-GRP"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			d, _ := newTestDispatcherWithResolver(t, db)
+			grp, _, _, _ := staleDigLane(t, db, "CW")
+			for _, code := range []string{"CW-OLD", "CW-NEW"} {
+				testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: code, UOPCapacity: 100}), "payload")
+			}
+			line, home := lineNode(t, db, "CW-LINE"), lineNode(t, db, "CW-HOME")
+			testdb.CreateBinAtNode(t, db, "CW-OLD", line.ID, "CW-B1")
+			d.HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
+				OrderUUID: "cw", PayloadCode: "CW-OLD", ProcessNode: line.Name, Quantity: 1,
+				Steps: []protocol.ComplexOrderStep{
+					{Action: protocol.ActionPickup, Node: line.Name}, {Action: protocol.ActionDropoff, Node: home.Name},
+					{Action: protocol.ActionPickup, Node: grp.Name, PayloadCode: tc.step}, {Action: protocol.ActionDropoff, Node: line.Name},
+				},
+			})
+			o := testdb.RequireOrder(t, db, "cw")
+			_ = d.DispatchPreparedComplex(o) // the scanner's tick; a wait comes back as an error
+			if o = testdb.RequireOrder(t, db, "cw"); o.QueueReason != tc.want {
+				t.Errorf("the order reads %s, %q; want it waiting, %q", o.Status, o.QueueReason, tc.want)
+			}
+		})
 	}
 }

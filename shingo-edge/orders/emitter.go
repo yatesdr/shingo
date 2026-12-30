@@ -14,11 +14,11 @@ type EventEmitter interface {
 	// Edge order row may have no process node: a manual move order is made
 	// against a Core node name. The engine's delivered check prefers
 	// processNodeID and resolves the node by the name otherwise
-	// (handleFallbackDelivered); pass order.DeliveryNode. fromNotice says an
-	// order.delivered is behind the event (false for a version-0 reconcile
-	// snapshot).
+	// (handleFallbackDelivered); pass order.DeliveryNode. restsAt is the row's
+	// DeliveredDest: nil says no order.delivered is behind the event (a
+	// version-0 reconcile snapshot).
 	// PIN: TestDeliveredNotBound_TheCheckCoversEveryOrigin
-	EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, binDestNode, deliveryNode string, fromNotice bool)
+	EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, restsAt *string, deliveryNode string)
 	// EmitOrderDeliveredFallback is the order.delivered of a Core-admin order
 	// with no Edge order row (HandleDeliveredNotice did not find the UUID). The
 	// engine resolves the process node from deliveryNode for the check. The

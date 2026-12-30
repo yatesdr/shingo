@@ -17,14 +17,10 @@ type Ticker interface {
 // SlotWriter is the writes on process_node_runtime_states: each verb is one
 // store call, named for its plant event at the call site.
 type SlotWriter interface {
-	BindActiveBin(nodeID, binID int64, deltaEpoch int64) error
-	CountFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error)
-	BindStagedUnlessDeparted(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error)
+	CountFromCore(ex processes.DBTX, c processes.CoreCount) (bool, error)
 	LeaveSeat(ex processes.DBTX, nodeID int64, l processes.Leave) (landed, wasBound bool, err error)
 	SetClaim(nodeID int64, activeClaimID *int64) error
-	SetClaimCountAndEpoch(read processes.Carrier, activeClaimID *int64, uop int, binID, deltaEpoch int64, by string) (bool, error)
 	Land(ex processes.DBTX, nodeID int64, l processes.LandingBind) (landed, activePull bool, err error)
-	ManualLoad(ex processes.DBTX, read processes.Carrier, activeClaimID *int64, binID *int64, deltaEpoch int64, uop int) (bool, error)
 }
 
 // Capturer is a release click's capture: the piles' gain and the bin's

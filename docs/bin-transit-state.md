@@ -1,6 +1,6 @@
 # Bin Transit State
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 This document covers how Shingo tracks bins while they're physically in
 flight, and how dropoff capacity gates dispatch.
@@ -72,7 +72,13 @@ binary (no TTL) and emerges naturally:
 | Order failed/cancelled | NULL (cleared by atomic) | _TRANSIT | **Anomaly** — bin orphaned in flight |
 
 `bins.anomaly_at` is an optional sort key for the operator's anomaly
-view; the binary signal is what fires alerts.
+view; the binary signal is what fires alerts. It is stamped on a bin that goes
+missing: its order ends with it in the air, another bin lands on its spot, or a
+person sets it down away from any spot. It goes when the bin stands on a node
+again, whoever puts it there. On a bin that stands on a node the same column
+means its count is in doubt ([terminology.md](terminology.md#needs-a-count)),
+and a landing leaves a stamp from before the lift alone
+(`helpers.PlaceBinTx`).
 
 `bins.anomaly_note` (v96) is where the robot carrying the bin last was —
 coordinates, station names, and what its deck reported. Most of recovering a
@@ -249,7 +255,11 @@ concrete node, free            → not blocked
 
 `excludeOrderID` excludes the calling order's own row from the
 in-flight count, which counts orders holding a claimed bin
-(`orders.InFlightForDropoffSQL`). Callers dispatching an order pass its
+(`orders.InFlightForDropoffSQL`) that take the node: they will set the bin
+down there, at their last drop or on the way, or their robot will stand there
+with it until the station releases it (`orders.takingSpotSQL`). Who waits for a
+bin to land asks the narrower `orders.settingDownSQL`, the first half: a bin
+that stays on its robot never lands. Callers dispatching an order pass its
 `order.ID`, so an order re-checking after it has claimed does not count itself.
 Callers with no order of their own to exclude pass 0: the preview route.
 
@@ -259,7 +269,11 @@ The gate is consulted at:
   retrieve_empty, move)
 - `Scanner.fulfill` — every acquire of a plain order, queued replays included
 - complex dispatch (`complex_dispatch.go`) — the delivery node when it is a
-  storage dropoff (`isStorageDropoff`), and each declared-exclusive dropoff step
+  storage dropoff (`isStorageDropoff`), and each declared-exclusive dropoff step.
+  A node its robot is to hold a bin at has its own check (`holdBlocked`): only a
+  bin that is there to stay, or an order that ends there, keeps the robot from
+  going, since a tool change's robots all wait for one release
+  (`TestHold_TwoTripsThatHoldAtOneSpotBothGo`)
 - the loader placements (`loader_place.go`) and placement by contents
   (`place_by_contents.go`)
 - `Dispatcher.PreviewDropoffCapacity` — the read-only preview, with 0
@@ -277,8 +291,8 @@ The ladder an order climbs (`pending` → `dispatched`, or `pending` → `queued
 with a cause) and the doors that hold the scanner's lock across their issue and
 one acquire are [order-lifecycle.md](order-lifecycle.md). What makes the gate
 safe under that lock: the in-flight tally counts an order that HOLDS a claimed
-bin bound for the dropoff (`orders.InFlightForDropoffSQL` — a holder, not a
-status), so of two concurrent intakes for one dropoff the first to claim is
+bin and takes the dropoff with it (`orders.InFlightForDropoffSQL` — a holder,
+not a status), so of two concurrent intakes for one dropoff the first to claim is
 counted and the second sees in-flight=1 and waits.
 
 ### What re-asks a queued order
@@ -299,11 +313,20 @@ when the upstream order delivers.
 While a leg works a cell, the station card (`cellCardAction`) offers no new
 request; its disabled label says why:
 
+- `REQUEST SENT` — Core has not taken the order, or has taken one leg
+  of a pair (`Order.AwaitsCore`), with a CANCEL while the station can still call
+  the request off (`coreWaitAt`); a second press answers the same
 - `IN QUEUE: <reason>` — Core holds the order, with its queue reason
 - `ROBOT IN TRANSIT` — order dispatched, robot moving
-- `WAITING FOR OTHER ROBOT` — a pair released as one, not yet releasable: the
-  label says how many legs are parked, names the leg to watch, and lists every
-  distinct cause across the pair (`pairWaitingLabel`)
+- `ROBOT WAITING` — the robot stands at a wait Core owns
+- `1 OF 2 PARKED` — a pair released as one, not yet releasable: how many of its
+  robots are parked, or `ROBOTS COMING`, or `RELEASED · SENT` until a released
+  robot leaves, with every distinct cause across the pair under it
+  (`pairWaitAction`)
+- `RELEASED · HELD` — a RELEASE pressed here that has not gone
+  (`Order.ReleaseWaits`); the panel says when it was pressed and what it waits
+  on, and it goes by itself (`fireIntents`). A second press is answered with that
+  and changes nothing
 
 ### Anomaly recovery
 
@@ -334,7 +357,7 @@ POST /api/dispatch/clear-anomaly                 → {bin_id, to_node_id}
 
 | Column | Purpose |
 |---|---|
-| `bins.anomaly_at TIMESTAMPTZ NULL` | Optional sort/observability for anomaly view (v15) |
+| `bins.anomaly_at TIMESTAMPTZ NULL` | Off the floor, when the bin went missing: a sort key for the anomaly view (v15). On a node, since when its count is in doubt |
 | `bins.anomaly_note TEXT` | Where the robot carrying a stranded bin last was (v96) |
 | `orders.queue_reason TEXT NOT NULL DEFAULT ''` | The operator sentence for why an order is queued (v16) |
 | `orders.queue_code`, `orders.queue_cause` | The wait's wire code and Core cause, NULL when the order is not waiting |

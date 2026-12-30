@@ -103,10 +103,9 @@ func TestUpsertDemandOrigin_CloseAloneConverges(t *testing.T) {
 // SUPERSEDE: the gap between the two identities.
 //
 // The revision guard orders messages within one origin_id; the partial unique
-// index enforces one open episode per episode_key. A close for A that fails to
-// publish while B's open succeeds lands B at a key A still holds — and the
-// drainer does not stop at a failed message, so this is reachable rather than
-// theoretical.
+// index enforces one open episode per episode_key. The outbox steps past a
+// message the broker keeps refusing, so B's open can land at a key A still
+// holds, A's close not yet arrived.
 func TestSupersedeOpenEpisode_YieldsToTheRealClose(t *testing.T) {
 	db := testdb.Open(t)
 	key := "cell|PLANT.LINE1|99|PANEL-D|supply"

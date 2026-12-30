@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -49,79 +50,50 @@ type toolingChangeover struct {
 	// carrier hops out to clear the floor and returns on the tooling-done
 	// release. Empty for every other position.
 	roundTrip map[string]string
-	// decided is each line node's incoming claim as the changeover's legs
-	// decided it (legDiffs: with its kept spot where the spare standing there
-	// is the leg's to take, without it where it is not), and carryOut each
-	// hold node whose spare a leaving style kept there and the changeover sends
-	// back (spotReturns): the leg holding there carries it out first, and START
-	// orders no return for it (notCarried). Both set by withSpots from the
-	// spot reads START and the preview make; nil, the tool change reads its
-	// own claims and carries nothing.
-	decided  map[string]*processes.NodeClaim
-	carryOut map[string]spotChange
+	// carryOut is each kept spot a leg holds at (withCarryOuts), with where its
+	// bin is set down by a Core that does not choose that itself ("" for where
+	// the leg's own bin comes from): the leg takes what stands there off it first.
+	carryOut map[string]string
 	// toByNode is each incoming claim by the line node it stands on as its own
-	// (planToolingChangeover), for withSpots.
+	// (planToolingChangeover), for incomingAt.
 	toByNode map[string]*processes.NodeClaim
 }
 
-// withSpots is t with the changeover's spot decisions, for every swap type:
-// each entering claim that keeps a spot, decided from the spot reads as REQUEST
-// and every changeover leg decide it (requestClaim, as legDiffs asks it), so the
-// tool change takes the entering style's kept spare as the incoming bin where
-// the spare is right; and each leaving style's spare on a hold node the
-// changeover sends back (returns, spotReturns), carried out by the leg holding
-// there before its hold. It decides from the claims, not the plan's diffs: a
-// press's positions are synthesized with no spot, and the claim that stands on
-// the node is the one whose spare it is.
-func (t toolingChangeover) withSpots(reads map[string]spotRead, returns []spotChange) toolingChangeover {
-	if !t.active() {
-		return t
-	}
-	t.decided = map[string]*processes.NodeClaim{}
-	for node, c := range t.toByNode {
-		if spot := spotNode(c); spot != "" {
-			t.decided[node], _ = requestClaim(c, spotAtRequest{read: reads[spot]})
-		}
-	}
+// withCarryOuts is t with the kept spots its legs clear on their way in: each
+// spot of either style a leg holds at, but one whose keeping a person stopped
+// (stopped). The leg's robot waits there with its own bin on it, so the spot
+// should be bare. What stands there is Core's to read, as it sends the robot
+// (protocol.TakesClear).
+// PIN: TestToolChange_ItsLegClearsTheSpotItHoldsOn
+func (t toolingChangeover) withCarryOuts(spots []spotChange, stopped func(spotChange) bool) toolingChangeover {
 	holds := map[string]bool{}
 	for _, stage := range t.stageAt {
-		if stage != "" {
-			holds[stage] = true
-		}
+		holds[stage] = true
 	}
-	t.carryOut = map[string]spotChange{}
-	for _, ch := range returns {
-		if holds[ch.spot] && ch.leaver != nil && ch.leaver.InboundSource != "" {
-			t.carryOut[ch.spot] = ch
+	source := func(c *processes.NodeClaim) string {
+		if c == nil {
+			return ""
+		}
+		return c.InboundSource
+	}
+	t.carryOut = map[string]string{}
+	for _, ch := range spots {
+		if holds[ch.spot] && !stopped(ch) {
+			t.carryOut[ch.spot] = cmp.Or(source(ch.leaver), source(ch.keeper))
 		}
 	}
 	return t
 }
 
-// spotsAndReturns is withSpots and the returns START still orders itself
-// (notCarried), for START, which orders both.
-func (t toolingChangeover) spotsAndReturns(reads map[string]spotRead, returns []spotChange) (toolingChangeover, []spotChange) {
-	t = t.withSpots(reads, returns)
-	return t, t.notCarried(returns)
-}
-
-// notCarried is the returns START orders itself: every one but those a tool
-// change's leg carries out (carryOut).
-func (t toolingChangeover) notCarried(returns []spotChange) []spotChange {
-	var out []spotChange
-	for _, ch := range returns {
-		if _, carried := t.carryOut[ch.spot]; !carried {
-			out = append(out, ch)
-		}
-	}
-	return out
-}
-
-// incomingAt is the decided incoming claim that stands on position as its own
-// node and keeps a spot, nil when there is none (a press's paired position, a
-// claim with no spot, or no spot decisions made).
+// incomingAt is the incoming claim that stands on position as its own node and
+// keeps a spot, nil when there is none (a press's paired position, a claim with
+// no spot). A press's positions are planned from synthesized claims, which keep
+// no spot; the claim standing on the node is the one whose spare it is.
 func (t toolingChangeover) incomingAt(position string) *processes.NodeClaim {
-	return t.decided[position]
+	if c := t.toByNode[position]; spotNode(c) != "" {
+		return c
+	}
+	return nil
 }
 
 func (t toolingChangeover) active() bool { return len(t.presses) > 0 }
@@ -141,8 +113,8 @@ type toolingAt struct {
 	// source (toolChangeHolds).
 	held   bool
 	holdAt string
-	// incoming is the decided incoming claim standing on the position
-	// (incomingAt), nil for none.
+	// incoming is the incoming claim standing on the position that keeps a
+	// spot (incomingAt), nil for none.
 	incoming *processes.NodeClaim
 }
 
@@ -331,10 +303,10 @@ func outgoingPositions(fromClaims []processes.NodeClaim) map[string]bool {
 }
 
 // resolveToolingNodes makes sure every position the changeover acts on is a
-// node this plan can name. materialize splits the callers: Start writes here,
-// before planning, and re-reads for real ids; Preview writes nothing and
-// carries a missing position as an unsaved node. Start's writes: a derived
-// seat it acts on reads as a position on no screen from here on
+// node this plan can name. materialize splits the callers: START, once it has
+// decided (seatPlan), writes here and re-reads for real ids; a plan writes
+// nothing and carries a missing position as an unsaved node. The writes: a
+// derived seat it acts on reads as a position on no screen from here on
 // (processes.PromoteNode), as the row a mint leaves always has; a position
 // with no row at all (no derivation ran for its claims, or another process
 // holds it) gets one through the seat door (processes.InsertSeat), and the seat
@@ -425,17 +397,16 @@ func changeoverTouchedNodes(t toolingChangeover, participants []domain.Participa
 	return out
 }
 
-// carryOutFirst gives the leg holding on a carryOut node the leaving style's
-// spare to take out first: in front of the pickup that lifts the leg's own
-// incoming carrier, it lifts the spare off the node (spotPickup of the claim
-// that kept it) and sets it down where START's return would have taken it
-// (spotChange.returnTo's inbound source), so the hold that follows lands on an
-// empty node. One leg per node (carried); a leg whose hold is elsewhere is left
-// as it is.
+// carryOutFirst gives the leg holding on a carryOut node a lift to make first:
+// in front of the pickup of the leg's own incoming carrier, it takes what stands
+// in the way off the node (TakesClear), so the hold that follows lands on an empty
+// one. One leg per node (carried); a leg whose hold is elsewhere, or that is in
+// error and never ordered, is left as it is.
+// PIN: TestToolChange_ALeavingRowWithNoSourceStillHasItsSpotCleared, TestToolChange_ALegNotOrderedClearsNoSpot
 func (t toolingChangeover) carryOutFirst(a *changeover.NodeAction, carried map[string]bool) {
 	stage := t.stageAt[a.CoreNodeName]
-	ch, ok := t.carryOut[stage]
-	if stage == "" || !ok || carried[stage] {
+	to, holds := t.carryOut[stage]
+	if !holds || carried[stage] || a.Err != nil {
 		return
 	}
 	for _, spec := range []*changeover.OrderSpec{a.SupplyOrder, a.EvacOrder} {
@@ -443,29 +414,38 @@ func (t toolingChangeover) carryOutFirst(a *changeover.NodeAction, carried map[s
 			continue
 		}
 		steps := spec.Complex.Steps
-		last, pick := -1, -1
-		for i := range steps {
-			if steps[i].Action == protocol.ActionDropoff && steps[i].Node == a.CoreNodeName {
-				last = i
-			}
-		}
-		for i := last - 1; i >= 0; i-- {
-			if steps[i].Action == protocol.ActionPickup {
-				pick = i
-				break
-			}
-		}
+		last := lastSetDown(steps, a.CoreNodeName)
+		pick := liftBefore(steps, last)
 		if pick < 0 || !holdsAt(steps[pick:last], stage) {
 			continue
 		}
-		out := make([]protocol.ComplexOrderStep, 0, len(steps)+2)
-		out = append(out, steps[:pick]...)
-		out = append(out, spotPickup(ch.leaver), buildStep("dropoff", ch.leaver.InboundSource))
-		out = append(out, steps[pick:]...)
-		spec.Complex.Steps = out
+		spec.Complex.Steps = slices.Insert(slices.Clone(steps), pick,
+			protocol.ComplexOrderStep{Action: protocol.ActionPickup, Node: stage, Takes: protocol.TakesClear},
+			buildStep("dropoff", cmp.Or(to, steps[pick].Node)))
 		carried[stage] = true
 		return
 	}
+}
+
+// lastSetDown is the index of the last step that sets a carrier down at node, -1
+// for none.
+func lastSetDown(steps []protocol.ComplexOrderStep, node string) int {
+	for i := len(steps) - 1; i >= 0; i-- {
+		if steps[i].Action == protocol.ActionDropoff && steps[i].Node == node {
+			return i
+		}
+	}
+	return -1
+}
+
+// liftBefore is the index of the last lift before step i, -1 for none.
+func liftBefore(steps []protocol.ComplexOrderStep, i int) int {
+	for i--; i >= 0; i-- {
+		if steps[i].Action == protocol.ActionPickup {
+			return i
+		}
+	}
+	return -1
 }
 
 // holdsAt reports whether steps hold a carrier on node: a Tooling done wait
@@ -477,27 +457,6 @@ func holdsAt(steps []protocol.ComplexOrderStep, node string) bool {
 		}
 	}
 	return false
-}
-
-// holdSpareInbound is holdInbound for an Add held on its own claim's kept spot:
-// the spare standing there is its incoming bin (the tool change uses the
-// entering style's kept spare), so the leg lifts it there and holds it there
-// until Tooling done, then sets it down; no second carrier comes to the spot.
-// The keeper orders the next spare once the leg has moved it to the line
-// (legHoldsOnSpot).
-func holdSpareInbound(a *changeover.NodeAction, c *processes.NodeClaim) {
-	spot := spotNode(c)
-	steps := []protocol.ComplexOrderStep{
-		spotPickup(c),
-		stationWait(spot, release.PurposeToolingDone),
-		{Action: protocol.ActionDropoff, Node: a.CoreNodeName},
-	}
-	delivery, autoConfirm, payload := a.CoreNodeName, false, c.PayloadCode
-	if a.SupplyOrder != nil && a.SupplyOrder.Retrieve != nil {
-		r := a.SupplyOrder.Retrieve
-		delivery, autoConfirm, payload = r.DeliveryNode, r.AutoConfirm, r.PayloadCode
-	}
-	a.SupplyOrder = complexSpecWithPayload(delivery, a.CoreNodeName, steps, autoConfirm, payload)
 }
 
 // pressRoundTrips narrows the changeover-wide round-trip map to one press's
@@ -519,24 +478,29 @@ func pressRoundTrips(all map[string]string, positions []string) map[string]strin
 }
 
 // setCarryoverRoundTrip gives a carried-over position its trip
-// (planClearingAction): the same bin, naming payload, out to staging, held there
-// through the setup, and back on the tooling-done release.
+// (planClearingAction): the bin out to staging, held there through the setup,
+// and back on the tooling-done release.
 //
 //	pickup(position) -> dropoff(staging) -> wait(staging) -> pickup(staging) -> dropoff(position)
 //
-// One robot makes the whole trip: no outbound, no refill, no second order. The
-// wait is a station wait at the staging spot, on the same release as every
-// inbound leg of the press.
-func setCarryoverRoundTrip(a *changeover.NodeAction, staging, payload string) {
+// One robot makes the whole trip, and its wait is released with every inbound leg
+// of the line. Its set-down at staging is a bare dropoff, not stagingDropoff: Core
+// neither checks nor holds the spot for it. The lift back names its part, the
+// claim's source as where to fetch one (ElseFrom) and the claim's kept spot: Core
+// sends the robot there where the position holds no bin to carry out.
+// PIN: TestCarryover_TheTripBackNamesWhereToFetch
+func setCarryoverRoundTrip(a *changeover.NodeAction, staging string, from, to *processes.NodeClaim) {
 	position := a.CoreNodeName
+	back := liftOrFetch(staging, nil, to)
+	back.Takes, back.PayloadCode, back.SpareNode = protocol.TakesOwn, to.PayloadCode, spotNode(to)
 	steps := []protocol.ComplexOrderStep{
-		{Action: protocol.ActionPickup, Node: position},
+		takeOld(position),
 		{Action: protocol.ActionDropoff, Node: staging},
 		stationWait(staging, release.PurposeToolingDone),
-		{Action: protocol.ActionPickup, Node: staging},
+		back,
 		{Action: protocol.ActionDropoff, Node: position},
 	}
-	a.SupplyOrder = complexSpecWithPayload(position, position, steps, true, payload)
+	a.SupplyOrder = complexSpecWithPayload(position, position, steps, true, from.PayloadCode)
 	// It lifts at START too, so a live light curtain holds it as it holds the
 	// clearing leg. Its count is not locked there: the bin that leaves is the
 	// bin that comes back, its count carrying on.
@@ -547,33 +511,29 @@ func setCarryoverRoundTrip(a *changeover.NodeAction, staging, payload string) {
 // holdIncoming is the tool change's hold on an action that is not its trip: a
 // position the new style adds, or one a press torn down beside it holds
 // (toolChangeHolds). The leg that sets the incoming carrier down waits for
-// Tooling done at holdAt, holding the spare it lifted where holdAt is the
-// incoming claim's own kept spot (holdSpareInbound).
+// Tooling done at holdAt.
 func (at toolingAt) holdIncoming(a *changeover.NodeAction) {
-	switch {
-	case !at.held:
-	case at.holdAt != "" && at.incoming != nil && spotNode(at.incoming) == at.holdAt:
-		holdSpareInbound(a, at.incoming)
-	default:
-		holdInbound(a, at.holdAt)
+	if at.held {
+		holdInbound(a, at.holdAt, spotNode(at.incoming))
 	}
 }
 
-// holdInbound makes the leg that delivers to this position wait at `staging` first.
+// holdInbound makes the leg that delivers to this position wait at `staging`
+// first. The bin is HELD, not parked: the robot keeps it on the deck there and
+// moves in on release, so this is a wait step and not a dropoff/pickup pair.
 //
-// The bin is HELD, not parked: the robot keeps it on the deck at the staging
-// node and moves in on release, so the release is a short move rather than a
-// full fetch. That is why this is a wait step and not a dropoff/pickup pair.
-//
-// An Add's supply order is a plain retrieve, which has no steps to insert into
-// and no way to express a hold — a retrieve's StagingNode is a record, not a
-// gate. It becomes the equivalent complex order so the changeover's release can
-// reach it.
-func holdInbound(a *changeover.NodeAction, staging string) {
+// An Add's supply order is a plain retrieve, which has no steps to hold: it
+// becomes the equivalent complex order so the changeover's release can reach
+// it, its fetch wanting what the retrieve wanted and naming spare, the incoming
+// claim's kept spot ("" for none), as every fetch of the line does (refillPickup).
+// PIN: TestRefill_AProduceChangeoverAsksForAnEmptyWithOrWithoutASource
+func holdInbound(a *changeover.NodeAction, staging, spare string) {
 	if a.SupplyOrder != nil && a.SupplyOrder.Retrieve != nil {
 		r := a.SupplyOrder.Retrieve
+		fetch := protocol.ComplexOrderStep{Action: protocol.ActionPickup, Takes: protocol.TakesNew,
+			Node: r.SourceNode, Empty: r.RetrieveEmpty, SpareNode: spare}
 		steps := []protocol.ComplexOrderStep{
-			{Action: protocol.ActionPickup, Node: r.SourceNode},
+			fetch,
 			stationWait(staging, release.PurposeToolingDone),
 			{Action: protocol.ActionDropoff, Node: r.DeliveryNode},
 		}
@@ -583,70 +543,42 @@ func holdInbound(a *changeover.NodeAction, staging string) {
 			// shape (a wait, then the pickup at the same node).
 			steps = []protocol.ComplexOrderStep{
 				stationWait(r.SourceNode, release.PurposeToolingDone),
-				{Action: protocol.ActionPickup, Node: r.SourceNode},
+				fetch,
 				{Action: protocol.ActionDropoff, Node: r.DeliveryNode},
 			}
-		}
-		if r.RetrieveEmpty && r.SourceNode != "" {
-			markInboundEmpty(steps, r.SourceNode, "")
 		}
 		a.SupplyOrder = complexSpecWithPayload(
 			r.DeliveryNode, a.CoreNodeName, steps, r.AutoConfirm, r.PayloadCode)
 		return
 	}
-	holdComplexInbound(a.SupplyOrder, a.CoreNodeName, staging)
-	holdComplexInbound(a.EvacOrder, a.CoreNodeName, staging)
+	holdComplexInbound(a.SupplyOrder, a.CoreNodeName, staging, spare)
+	holdComplexInbound(a.EvacOrder, a.CoreNodeName, staging, spare)
 }
 
-// holdComplexAtSource is holdComplexInbound for a position held at its source
-// (toolChangeHoldAt): the wait goes in front of the pickup that lifts the
-// carrier the leg then sets down at step last, at that pickup's node, so the
-// robot waits under the bin where it sits and lifts it on the release.
-func holdComplexAtSource(spec *changeover.OrderSpec, last int) {
-	steps := spec.Complex.Steps
-	pick := -1
-	for i := last - 1; i >= 0; i-- {
-		if steps[i].Action == protocol.ActionPickup {
-			pick = i
-			break
-		}
-	}
-	if pick < 0 || steps[pick].Node == "" {
-		return
-	}
-	out := make([]protocol.ComplexOrderStep, 0, len(steps)+1)
-	out = append(out, steps[:pick]...)
-	out = append(out, stationWait(steps[pick].Node, release.PurposeToolingDone))
-	out = append(out, steps[pick:]...)
-	spec.Complex.Steps = out
-}
-
-// holdComplexInbound inserts the staging wait immediately before the LAST
-// dropoff at this position — the step that actually sets the new bin down on it.
-// A wait already there (a Ready, the release of another decision) is never
-// overwritten: the hold is inserted after it. It holds a leg the swap builders
-// made, which writes no Tooling done wait (TestToolChange_TheTable), once.
-func holdComplexInbound(spec *changeover.OrderSpec, node, staging string) {
+// holdComplexInbound makes a leg the swap builders made wait for Tooling done:
+// immediately before the last set-down at this position, the one that sets the
+// new bin down on it, or, held at its source (staging blank), in front of the
+// lift of that bin, at that lift's node. A wait already there (a Ready, the
+// release of another decision) is never overwritten: the hold goes after it. A
+// leg whose builder named no kept spot, a press position's (incomingAt), has
+// its fetch name spare. The builders write no Tooling done wait, so a leg is
+// held once.
+// PIN: TestToolChange_TheTable, TestToolChange_AHeldPositionsFetchNamesItsSpot
+func holdComplexInbound(spec *changeover.OrderSpec, node, staging, spare string) {
 	if spec == nil || spec.Complex == nil {
 		return
 	}
-	steps := spec.Complex.Steps
-	last := -1
-	for i := range steps {
-		if steps[i].Action == protocol.ActionDropoff && steps[i].Node == node {
-			last = i
-		}
+	steps := slices.Clone(spec.Complex.Steps)
+	at := lastSetDown(steps, node)
+	pick := liftBefore(steps, at)
+	if at < 0 || (staging == "" && (pick < 0 || steps[pick].Node == "")) {
+		return // this leg brings the position nothing, or waits nowhere
 	}
-	if last < 0 {
-		return // this leg does not deliver to the position; nothing inbound to hold
+	if pick >= 0 && spare != "" && !slices.ContainsFunc(steps, func(s protocol.ComplexOrderStep) bool { return s.SpareNode != "" }) {
+		steps[pick].SpareNode = spare
 	}
 	if staging == "" {
-		holdComplexAtSource(spec, last)
-		return
+		at, staging = pick, steps[pick].Node
 	}
-	out := make([]protocol.ComplexOrderStep, 0, len(steps)+1)
-	out = append(out, steps[:last]...)
-	out = append(out, stationWait(staging, release.PurposeToolingDone))
-	out = append(out, steps[last:]...)
-	spec.Complex.Steps = out
+	spec.Complex.Steps = slices.Insert(steps, at, stationWait(staging, release.PurposeToolingDone))
 }

@@ -38,6 +38,7 @@ func TestResolveNodeClaim_Precedence(t *testing.T) {
 			// (domain/claim_validation.go); this test is about which claim
 			// resolves, so the seed satisfies the mode.
 			InboundStaging: "PREC-IN", OutboundStaging: "PREC-OUT", OutboundDestination: "PREC-DEST",
+			InboundSource: "SRC-GROUP",
 		}); err != nil {
 			t.Fatalf("upsert claim %s: %v", payload, err)
 		}
@@ -82,6 +83,7 @@ func TestResolveNodeClaim_FallbackOnlyWhenTheFirstChoiceIsSilent(t *testing.T) {
 		StyleID: targetStyle, CoreNodeName: "PREC2-NODE", Role: "consume",
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PART-ONLY-TARGET", UOPCapacity: 100,
 		InboundStaging: "PREC2-IN", OutboundStaging: "PREC2-OUT", OutboundDestination: "PREC2-DEST",
+		InboundSource: "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("upsert target claim: %v", err)
 	}

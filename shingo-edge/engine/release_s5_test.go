@@ -139,7 +139,7 @@ func TestReleaseS5Pins(t *testing.T) {
 		// A bypass can last a shift, and the held legs are re-planned on every
 		// press and every floor: the sentence is written and noted once.
 		{name: "S5/a curtain hold is noted once, however often it is re-planned",
-			want:  "ok | evac=staged supply=staged | rel=- | ingest=1 capred=0 | click=held:G6 | click=held:G6 | notes:evac=1 | notes:supply=1",
+			want:  "ok | evac=staged supply=staged | rel=- | ingest=1 capred=0 | click=held:G6 | click=held:G11 | notes:evac=1 | notes:supply=1",
 			build: withCurtain(curtainLive, pairAt(twoRobot, "evac", S, "supply", S)),
 			act:   seq(held(pairClick(dispEmpty)), floor, floor, held(pairClick(dispEmpty)), floor),
 			probe: pCurtainNotes},
@@ -208,7 +208,7 @@ func TestReleaseS5Pins(t *testing.T) {
 		// supply keeps the intent the first press wrote. No envelope, no paperwork.
 		{name: "S5/a second pair press over a leg at a lane wait declares nothing",
 			gate:  "G2",
-			want:  "ok | evac=in_transit supply=staged | rel=- | ingest=0 capred=0 | intent:evac=sent@0 | intent:supply=held@0 | supply-pressed-by=first",
+			want:  "hold:pressed | evac=in_transit supply=staged | rel=- | ingest=0 capred=0 | intent:evac=sent@0 | intent:supply=held@0 | supply-pressed-by=first",
 			build: pairAt(twoRobot, "evac", S, "supply", S),
 			act: seq(stagesAtLane("supply"), pairClick(pressedBy(dispEmpty, "first")), remarks,
 				pairClick(pressedBy(dispEmpty, "second"))),
@@ -290,6 +290,50 @@ func intentWorkerRunning(eng *Engine) bool {
 	return eng.intents.running
 }
 
+// TestHeldRelease_SaysOnceWhatHoldsBothRobots: one RELEASE holds both robots of
+// a pair for one reason, and the person reads that reason once: at a line's
+// pair, and at the same pair inside a changeover, whose door is another.
+func TestHeldRelease_SaysOnceWhatHoldsBothRobots(t *testing.T) {
+	t.Parallel()
+	const S = protocol.StatusStaged
+	coreAway := func(h *relHarness) {
+		h.core.mu.Lock()
+		h.core.pointsDown = true
+		h.core.mu.Unlock()
+	}
+	pair := pairAt(pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleProduce}, "evac", S, "supply", S)
+	for _, c := range []struct {
+		name  string
+		build func(h *relHarness)
+		says  string
+	}{
+		{"Core away", func(h *relHarness) { pair(h); coreAway(h) }, "waiting for Core"},
+		{"the light curtain", withCurtain(curtainLive, pair),
+			"Release the light curtain at SYN-PRESS: the robot goes when it clears."},
+		{"Core away in a changeover", func(h *relHarness) {
+			coAt(coSpec{mode: protocol.SwapModeTwoRobot}, "evac", S, "supply", S)(h)
+			coreAway(h)
+		}, "waiting for Core"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			c.build(h)
+			err := h.eng.ReleaseStagedOrders(h.nodeID, ReleaseDisposition{CalledBy: "operator"})
+			var held *release.HeldError
+			if !errors.As(err, &held) || len(held.Sentences) != 2 {
+				t.Fatalf("fixture: RELEASE = %v, want both robots held", err)
+			}
+			if err.Error() != c.says {
+				t.Errorf("RELEASE says %q, want %q", err, c.says)
+			}
+		})
+	}
+	if got := release.NewHeldError(release.G3, []string{"one", "another", "one"}).Error(); got != "one; another" {
+		t.Errorf("two reasons read %q, want each once, in order", got)
+	}
+}
+
 // TestIntentWorker_AStoppedEngineReleasesNothing: Stop ends the release-intent
 // worker and its 15 s floor, and a wake on a stopped engine does nothing.
 // Engine A is started and stopped; engine B is started on the same database
@@ -318,7 +362,7 @@ func TestIntentWorker_AStoppedEngineReleasesNothing(t *testing.T) {
 	b, bSink, _ := h.startOn()
 	h.eng, h.mutator, h.handler = b, bSink, newEdgeHandlerFor(b)
 	for i := 0; i < 6; i++ {
-		b.handleCounterDelta(CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: 1})
+		countStrokes(b, CounterDeltaEvent{ProcessID: h.processID, StyleID: *style, Delta: 1})
 	}
 	h.core.mu.Lock()
 	h.core.pointsDown = true
@@ -376,5 +420,44 @@ func TestIntentWorker_AStoppedEngineReleasesNothing(t *testing.T) {
 	}
 	if rel.RemainingUOP == nil || *rel.RemainingUOP != fxCount-6 {
 		t.Errorf("the evac's declared count = %d, want %d", deref(rel.RemainingUOP), fxCount-6)
+	}
+}
+
+// TestRelease_ACoreThatDoesNotGiveThePoint: a RELEASE at a Core that is not heard
+// yet is held and goes when it is, as at one that is away. At a Core whose ack
+// names no release points no wait brings one, so it is refused, nothing is
+// remembered, and it says that Core must be updated.
+func TestRelease_ACoreThatDoesNotGiveThePoint(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		core, says, evac string
+		ack              func(*Engine)
+	}{
+		{"not heard yet", "waiting for Core", "held@0", beforeAnyAck},
+		{"older than this Edge", "cannot RELEASE — Core must be updated, nothing was done", "-",
+			func(e *Engine) { e.setAskKinds(kindsBut(protocol.AskReleasePoints)) }},
+	} {
+		t.Run(c.core, func(t *testing.T) {
+			t.Parallel()
+			h := newRelHarness(t)
+			pairAt(pairSpec{mode: protocol.SwapModeTwoRobot, role: protocol.ClaimRoleConsume},
+				"evac", protocol.StatusStaged, "supply", protocol.StatusStaged)(h)
+			h.eng.points = nil // the ask, as a plant's
+			c.ack(h.eng)
+			h.mark()
+
+			err := pairClick(dispEmpty)(h)
+
+			var held *release.HeldError
+			if err == nil || err.Error() != c.says || errors.As(err, &held) != (c.evac == "held@0") {
+				t.Errorf("RELEASE = %v, want %q", err, c.says)
+			}
+			if got := intentOf(h, "evac"); got != c.evac {
+				t.Errorf("the evac's intent = %s, want %s", got, c.evac)
+			}
+			if got := h.releasedSinceMark(); len(got) != 0 {
+				t.Errorf("released %v, want none", got)
+			}
+		})
 	}
 }

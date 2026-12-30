@@ -60,19 +60,20 @@ func failedTells(c *ksrCell, v0180 bool) *[]string {
 // empty (order.skipped). From this Core the failed order.update carries the
 // code and the station ends the task line_cleared, which opens the cutover;
 // from a v0.18.0 Core the update carries none (its order.error does), the task
-// ends at error and the cutover stays shut.
+// ends at error with Core's sentence as its reason, and the cutover stays shut.
 func TestScenario_ChangeoverDrop_CoresNoBinFailureClearsTheLine(t *testing.T) {
 	t.Parallel()
 	for _, m := range []struct {
 		name     string
 		v0180    bool
 		state    domain.NodeTaskState
-		note     string
+		note     string // before Core's sentence for the failure, where it is shown
+		reason   bool   // Core's sentence is shown
 		gateOpen bool
 	}{
 		{"this Core, which sends the code", false, domain.NodeTaskLineCleared,
-			"evac auto-cleared: no bin to remove at " + ksrLine, true},
-		{"a v0.18.0 Core, which sends none", true, domain.NodeTaskError, "", false},
+			"evac auto-cleared: no bin to remove at " + ksrLine, false, true},
+		{"a v0.18.0 Core, which sends none", true, domain.NodeTaskError, "order failed: ", true, false},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			t.Parallel()
@@ -99,9 +100,13 @@ func TestScenario_ChangeoverDrop_CoresNoBinFailureClearsTheLine(t *testing.T) {
 				return err == nil && core != nil && !protocol.IsTerminal(core.Status) && c.edgeRow(evac.ID).CoreVersion > 0
 			})
 
-			core := c.coreOf(evac)
-			mustNil(t, c.core.eng.Dispatcher().Lifecycle().Fail(core, core.Requester(), string(protocol.TermNoBin),
-				fmt.Sprintf("complex order %d has no source pickup", core.ID)), "Core fails the removal")
+			core, note := c.coreOf(evac), m.note
+			sentence := fmt.Sprintf("complex order %d has no source pickup", core.ID)
+			if m.reason {
+				note += sentence
+			}
+			mustNil(t, c.core.eng.Dispatcher().Lifecycle().Fail(core, core.Requester(), string(protocol.TermNoBin), sentence),
+				"Core fails the removal")
 			c.eventually(m.name+": the removal failed at the station", func() bool {
 				return c.edgeRow(evac.ID).Status == protocol.StatusFailed
 			})
@@ -113,10 +118,10 @@ func TestScenario_ChangeoverDrop_CoresNoBinFailureClearsTheLine(t *testing.T) {
 			}
 			task, err = c.edge.DB.GetChangeoverNodeTaskByNode(co.ID, c.nodeID)
 			mustNil(t, err, "the line's task after the failure")
-			if task.State != m.state || task.SkipNote != m.note {
+			if task.State != m.state || task.SkipNote != note {
 				c.dump(m.name)
 				t.Errorf("the line's task is %s with note %q, want %s with note %q", task.State, task.SkipNote,
-					m.state, m.note)
+					m.state, note)
 			}
 			ok, blockers, err := c.edge.Engine.ChangeoverGateStatus(c.processID)
 			mustNil(t, err, "the cutover gate")

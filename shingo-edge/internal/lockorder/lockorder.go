@@ -9,7 +9,7 @@
 //	ConfigSave     a config save                       config/config.go
 //	Cutover        the changeover door                  engine/operator_changeover_cutover.go
 //	Node           a release act's process nodes, by id   engine/release_act.go
-//	Prime          a keep-staged cell, by core node     engine/operator_produce.go
+//	Cell           a line, by core node                engine/operator_produce.go
 //	CATIDMonitor   the style changeover monitor         engine/plc_catid_monitor.go
 //	Count          the counter fence; a count's transaction begins under it (engine/count_tx.go)
 //	UOPFlush, UOPBucket           the unit accumulator  uop/accumulator.go
@@ -19,21 +19,21 @@
 //	NodeLocks      the release act's node-lock map      engine/release_act.go
 package lockorder
 
-// The ranks. Cutover is outer to Node and Prime: the door's delivered-order
-// pre-pass confirms orders on its own goroutine, and the completion cascade a
-// confirm runs takes a cell's lock (returnUnwantedLanding). Node and Prime are
-// keyed: a release act takes its nodes sorted by id and a keep-staged
-// changeover its cells sorted by name, so instances of each are held together
-// (Nests). Every lock ranked 100 or more should be a leaf, and a transaction
-// body should take no Go lock. The statement counters (QueryCount, the sim's
-// SimStatements) run inside the database driver, under whatever lock is held
-// across a query, so they rank above every other app lock; the protocol
-// packages' locks rank above those (protocol/lockcheck/ranks.go).
+// The ranks. Cutover is outer to Node and Cell: a changeover's START and its
+// CANCEL's writes take the cells' locks under the door's mutex
+// (confirmChangeover, cancelChangeoverWrites, through lockCells). Node and
+// Cell are keyed: a release act takes its nodes sorted by id and a
+// keep-staged changeover its cells sorted by name, so instances of each are held
+// together (Nests). A lock ranked 100 or more should be a leaf, but for CoreLink
+// under Asks; a transaction body should take none. The statement counters
+// (QueryCount, SimStatements) run inside the database driver, under any lock held
+// across a query, so they rank above the app's others; the protocol packages'
+// locks rank above those (protocol/lockcheck/ranks.go).
 type (
 	ConfigSave      struct{}
 	Cutover         struct{}
 	Node            struct{}
-	Prime           struct{}
+	Cell            struct{}
 	CATIDMonitor    struct{}
 	Count           struct{}
 	UOPFlush        struct{}
@@ -50,11 +50,12 @@ type (
 	StationBins     struct{}
 	CoreNodes       struct{}
 	PayloadBinTypes struct{}
-	SceneGraph      struct{}
 	SceneGeometry   struct{}
 	Feeds           struct{}
 	LogShip         struct{}
 	Asks            struct{}
+	CoreLink        struct{}
+	CoreCopy        struct{}
 	IntentQueue     struct{}
 	RobotWatch      struct{}
 	StationCurtain  struct{}
@@ -68,14 +69,13 @@ type (
 	SimStatements struct{}
 	SimPLC        struct{}
 
-	KeeperMarks struct{}
 	EngineLoops struct{}
 )
 
 func (ConfigSave) Rank() int      { return 5 }
 func (Cutover) Rank() int         { return 8 }
 func (Node) Rank() int            { return 10 }
-func (Prime) Rank() int           { return 20 }
+func (Cell) Rank() int            { return 20 }
 func (CATIDMonitor) Rank() int    { return 30 }
 func (Count) Rank() int           { return 35 }
 func (UOPFlush) Rank() int        { return 36 }
@@ -92,11 +92,12 @@ func (SpecChange) Rank() int      { return 102 }
 func (StationBins) Rank() int     { return 105 }
 func (CoreNodes) Rank() int       { return 110 }
 func (PayloadBinTypes) Rank() int { return 111 }
-func (SceneGraph) Rank() int      { return 112 }
 func (SceneGeometry) Rank() int   { return 113 }
 func (Feeds) Rank() int           { return 120 }
 func (LogShip) Rank() int         { return 121 }
 func (Asks) Rank() int            { return 122 }
+func (CoreLink) Rank() int        { return 123 }
+func (CoreCopy) Rank() int        { return 124 }
 func (IntentQueue) Rank() int     { return 122 }
 func (RobotWatch) Rank() int      { return 125 }
 func (StationCurtain) Rank() int  { return 131 }
@@ -110,25 +111,19 @@ func (SimOperator) Rank() int   { return 180 }
 func (SimStatements) Rank() int { return 991 }
 func (SimPLC) Rank() int        { return 184 }
 
-// Rank places the keep-staged keeper's marks lock (keeperQueue), held to add,
-// take or drop marks. markKeeper takes it inside a trigger's own section, and
-// the keeper's worker and a changeover's let-go under a cell's lock, so it
-// should rank above every lock such a caller holds.
-func (KeeperMarks) Rank() int { return 186 }
-
 // Rank places the engine's goroutine group lock (protocol/gogroup), held
 // across an Add and, in Spawn, the go statement. It should rank above every
 // lock a caller of spawn holds: the sim's are the highest such; QueryCount and
 // SimStatements are taken inside the database driver.
 func (EngineLoops) Rank() int { return 190 }
 
-func (Node) Nests() bool  { return true }
-func (Prime) Nests() bool { return true }
+func (Node) Nests() bool { return true }
+func (Cell) Nests() bool { return true }
 
 func (ConfigSave) Name() string      { return "config.Config.saveMu" }
 func (Cutover) Name() string         { return "engine.cutoverMu" }
 func (Node) Name() string            { return "engine.nodeLock(node)" }
-func (Prime) Name() string           { return "engine.primeNodeLock(cell)" }
+func (Cell) Name() string            { return "engine.cellLockFor(cell)" }
 func (CATIDMonitor) Name() string    { return "engine.catidMonitor.mu" }
 func (Count) Name() string           { return "engine.countMu" }
 func (UOPFlush) Name() string        { return "uop.Accumulator.flushMu" }
@@ -145,11 +140,12 @@ func (SpecChange) Name() string      { return "www.specChangeMu" }
 func (StationBins) Name() string     { return "service.binNodesMu" }
 func (CoreNodes) Name() string       { return "engine.coreNodesMu" }
 func (PayloadBinTypes) Name() string { return "engine.payloadBinTypesMu" }
-func (SceneGraph) Name() string      { return "engine.sceneGraphMu" }
 func (SceneGeometry) Name() string   { return "engine.sceneGeometryMu" }
 func (Feeds) Name() string           { return "engine.feedBook.mu" }
 func (LogShip) Name() string         { return "logship.Shipper.mu" }
 func (Asks) Name() string            { return "engine.askBook.mu" }
+func (CoreLink) Name() string        { return "corelink.Link.mu" }
+func (CoreCopy) Name() string        { return "corecopy.Copies.mu" }
 func (IntentQueue) Name() string     { return "engine.intentQueue.mu" }
 func (RobotWatch) Name() string      { return "engine.robotWatch.mu" }
 func (StationCurtain) Name() string  { return "service.curtainMu" }
@@ -162,7 +158,5 @@ func (QueryCount) Name() string      { return "store.queryCount.mu" }
 func (SimOperator) Name() string   { return "engine.simOperator.mu" }
 func (SimStatements) Name() string { return "main.stmtObserver.mu" }
 func (SimPLC) Name() string        { return "simwarlink.FakeClient.mu" }
-
-func (KeeperMarks) Name() string { return "engine.keeperQueue.mu" }
 
 func (EngineLoops) Name() string { return "engine.Engine.loops.mu" }

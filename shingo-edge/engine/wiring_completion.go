@@ -35,6 +35,9 @@ type orderCompletionCtx struct {
 	runtime   *processes.RuntimeState
 	toStyleID int64
 	nodeTask  *processes.NodeTask // nil when no active changeover
+	// changeover is the process's open changeover, nil when none: the one
+	// point decides it once the cascade has run (changeoverPointFor).
+	changeover *processes.Changeover
 
 	// e is the engine reference used by lazy field accessors below to
 	// perform their DB lookups on first access.
@@ -128,12 +131,57 @@ func (e *Engine) loadOrderCompletionCtx(completed OrderCompletedEvent) *orderCom
 	ctx := &orderCompletionCtx{order: order, node: node, runtime: runtime, e: e}
 
 	if changeover, err := e.db.GetActiveProcessChangeover(node.ProcessID); err == nil {
+		ctx.changeover = changeover
 		ctx.toStyleID = changeover.ToStyleID
-		if t, err := e.db.GetChangeoverNodeTaskByNode(changeover.ID, node.ID); err == nil {
+		if t, err := e.db.GetChangeoverNodeTaskByNode(changeover.ID, node.ID); err == nil &&
+			!e.redirectedOffItsTask(order.ID, t, node) {
 			ctx.nodeTask = t
 		}
 	}
 	return ctx
+}
+
+// redirectedOffItsTask reports whether orderID, task's next-material order,
+// no longer brings node its new carrier: its stored steps, Core's plan since it
+// sent the leg home (planRowOf applies it), are not arriving at any position
+// of the node's claim (protocol.Arriving). It is then no longer the task's
+// order: its delivery at home advances no task and makes no held leg. A leg
+// with no stored steps (a plain retrieve) keeps its task. One read of the
+// steps, then the claim's.
+// PIN: TestFollowOns_APartnerRedirectedHomeMakesNoHeldLeg
+func (e *Engine) redirectedOffItsTask(orderID int64, task *processes.NodeTask, node *processes.Node) bool {
+	if task.NextMaterialOrderID == nil || *task.NextMaterialOrderID != orderID {
+		return false
+	}
+	steps, err := e.storedStepsOf(orderID)
+	if err != nil || len(steps) == 0 {
+		return false
+	}
+	positions := append([]string{node.CoreNodeName}, e.claimAtNode(node).Positions()...)
+	if protocol.Arriving(steps, positions...) {
+		return false
+	}
+	log.Printf("changeover: order %d no longer brings %s its carrier (Core sent it home): it is not task %d's order",
+		orderID, node.CoreNodeName, task.ID)
+	return true
+}
+
+// decideChangeoverAfter is the open changeover's one point after an order's
+// end (changeoverPointFor). A cancelling changeover it may finish: the ctx then
+// forgets it, and the claims it read, so the keeper's kick that runs after it
+// keeps the spot for the style that stays. One read, only while cancelling.
+// PIN: TestCancelDoorPin_KeepStagedSpotAsksNoCancel
+func (e *Engine) decideChangeoverAfter(ctx *orderCompletionCtx) {
+	e.changeoverPointFor(ctx.changeover)
+	if ctx.changeover.State != domain.ChangeoverCancelling {
+		return
+	}
+	if co, err := e.db.GetActiveProcessChangeover(ctx.node.ProcessID); err == nil && co.ID == ctx.changeover.ID {
+		return
+	}
+	ctx.changeover, ctx.toStyleID, ctx.nodeTask = nil, 0, nil
+	ctx.claim, ctx.claimResolved = nil, false
+	ctx.toClaim, ctx.toClaimErr, ctx.toClaimResolved = nil, nil, false
 }
 
 func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
@@ -141,14 +189,15 @@ func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
 	if ctx == nil {
 		return
 	}
-	// Any order of a keep-staged line going terminal re-runs the spot's
-	// keeper once the cascade below has settled the line's slots
-	// (kickKeepSpot), except a cancel a deciding flow asked
-	// (domain.CancelByDecided: a changeover's START or CANCEL, which decides
-	// the spot itself and drops the pass as it lets go, letGoDecided).
-	// PIN: TestCancelDoorPin_KeepStagedSpotCancels
-	if completed.CancelBy != domain.CancelByDecided {
-		defer e.kickKeepSpot(ctx)
+	// Any order of a keep-staged line going terminal runs the spot's keeper
+	// once the cascade has settled the line's slots.
+	defer e.kickKeepSpot(ctx)
+	// Any end, any terminal status, can clear a changing position: the open
+	// changeover's one point decides once the cascade has run, ahead of the
+	// keeper. No changeover open: no statement (the ctx read it).
+	// PIN: TestChangeoverStart_APositionIsPlannedOnceNothingOldWorksTheCell
+	if ctx.changeover != nil {
+		defer e.decideChangeoverAfter(ctx)
 	}
 
 	// EmitOrderCompleted fires for any terminal status, and the success-path
@@ -165,6 +214,11 @@ func (e *Engine) handleNodeOrderCompleted(completed OrderCompletedEvent) {
 			if ctx.order.ProcessNodeID != nil {
 				e.reconcileActiveBinAfterCancel(*ctx.order.ProcessNodeID)
 			}
+		}
+		// A sequential line's removal that Core skipped had no bin to take away:
+		// its refill is made now, since no release will come for it.
+		if ctx.order.Status == orders.StatusSkipped {
+			e.ensureSequentialBackfill(ctx.order.ID)
 		}
 		// Release the node's order slot for any non-success terminal status,
 		// skipped included: the operator screen shows "Order in progress" off a
@@ -370,23 +424,14 @@ func matchLoaderEmptyIn(ctx *orderCompletionCtx) bool {
 }
 
 // applyLoaderEmptyIn is the L1's bookkeeping: no runtime pointer keeps naming
-// a confirmed order, and no outbound move is filed. The L2 is the operator's
-// LOAD's (fileLoadedOutbound), which knows what the carrier holds; Core
-// confirms a Core-born empty minutes after it lands, filled or not. When LOAD
-// is the confirmer it moves the pointer itself, so a known part on the row
-// (LOAD's hand) writes nothing here; any other confirmer clears the pointer
-// when it names the L1. It is its own row because normal_replenishment reads
-// the Edge's spelling of the type only, and an echoed L1 is retrieve_empty.
+// a confirmed order, and no outbound move is filed. The L2 is Core's, made with
+// the operator's LOAD (tookTrip), which knows what the carrier holds: a confirm,
+// the LOAD's own included, comes before the load. It is its own row because
+// normal_replenishment reads the Edge's spelling of the type only, and an
+// echoed L1 is retrieve_empty.
 // PIN: TestPinEcho_SharedWindowL1ToASiblingWindow, TestHandleLoaderEmptyInCompletion_FilesNoL2
 func applyLoaderEmptyIn(e *Engine, ctx *orderCompletionCtx) bool {
-	rt := ctx.runtime
-	if rt == nil || (rt.LinesidePayloadKnown && rt.LinesidePayloadCode != "") {
-		return true
-	}
 	id := ctx.order.ID
-	if (rt.ActiveOrderID == nil || *rt.ActiveOrderID != id) && (rt.StagedOrderID == nil || *rt.StagedOrderID != id) {
-		return true
-	}
 	if err := e.db.ClearProcessNodeRuntimeOrderRefs(id); err != nil {
 		log.Printf("side-cycle: clear runtime pointers to loader L1 %d: %v", id, err)
 	}
@@ -569,8 +614,8 @@ func (e *Engine) handleNormalReplenishment(ctx *orderCompletionCtx) {
 }
 
 // handleOrphanedTaskOrderCompleted reconciles a changeover_node_task whose
-// linked order reached cancelled or failed outside
-// cancelProcessChangeoverInternal (the per-order cancel, a Core-side cancel):
+// linked order reached cancelled or failed outside a changeover CANCEL (the
+// per-order cancel, a Core-side cancel):
 // the success path bails on a non-confirmed status, and EventOrderFailed fires
 // only for a failure. It looks the task up by order id
 // (FindChangeoverNodeTaskByOrderID), so a task whose changeover already
@@ -584,42 +629,29 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 		log.Printf("orphan: skip task %d stamp — changeover %d already %s", task.ID, task.ProcessChangeoverID, changeoverState)
 		return
 	}
-	// A cancelled task is the changeover cancel's own, aborting its legs: not an
-	// operator cancelling one order, and nothing for the changeover's completion
-	// (operator_changeover_cancel.go, which stamps its tasks before it aborts).
-	if task.State == domain.NodeTaskCancelled {
+	// A task whose changeover is cancelling is CANCEL's, read off the row
+	// across a restart: Core's act ends its legs, then the cancel's writes
+	// cancel the task (finishCancelIfClear); a cancelled task was CANCEL's.
+	// Not an operator cancelling one order, and nothing for the completion.
+	// PIN: TestChangeoverCancel_FinishesOnceItsOwnRobotsAreClear
+	if task.State == domain.NodeTaskCancelled || changeoverState == domain.ChangeoverCancelling {
 		return
 	}
 	// An operator-cancelled order lands the task abandoned, not cancelled: the
 	// changeover stays active and a cancelled task is not terminal, so cutover
 	// would block with no way out. A failed order lands NodeTaskError (it waits
-	// on a retry). The note is the order's own cancel reason from Core.
-	// PIN: TestChangeover_OrphanCancelStampsTask
+	// on a retry). The note is the order's own reason from Core, either way.
+	// PIN: TestChangeover_OrphanCancelStampsTask, TestChangeover_OrphanFailStampsTask
 	newState := domain.NodeTaskAbandoned
-	note := fmt.Sprintf("order %d cancelled", order.ID)
-	if why := e.orderEndReason(order.ID, orders.StatusCancelled); why != "" {
-		note += ": " + why
-	}
 	if order.Status == orders.StatusFailed {
 		newState = domain.NodeTaskError
-		note = ""
-	}
-	// Abandon's own supply, ended by Core's word after ABANDON stamped the
-	// task (AbandonChangeoverSupply): the note stays ABANDON's. Any other
-	// order of the task is stamped as above.
-	// PIN: TestCancelDoorPin_Abandon
-	if task.State == domain.NodeTaskAbandoned && order.Status == orders.StatusCancelled &&
-		task.NextMaterialOrderID != nil && *task.NextMaterialOrderID == order.ID {
-		note = ""
 	}
 	if err := e.db.UpdateChangeoverNodeTaskState(task.ID, newState); err != nil {
 		log.Printf("orphan: update task %d to %s: %v", task.ID, newState, err)
 		return
 	}
-	if note != "" {
-		if err := e.db.SetChangeoverNodeTaskSkipNote(task.ID, note); err != nil {
-			log.Printf("orphan: set skip note on task %d: %v", task.ID, err)
-		}
+	if err := e.db.SetChangeoverNodeTaskSkipNote(task.ID, e.orderEndNote(order.ID, order.Status)); err != nil {
+		log.Printf("orphan: set skip note on task %d: %v", task.ID, err)
 	}
 	log.Printf("orphan: task %d stamped %s for order %d (%s)", task.ID, newState, order.ID, order.Status)
 	node, err := e.db.GetProcessNode(task.ProcessNodeID)
@@ -627,6 +659,16 @@ func (e *Engine) handleOrphanedTaskOrderCompleted(order *storeorders.Order) {
 		return
 	}
 	e.pokeCutover(node.ProcessID)
+}
+
+// orderEndNote is the note a node task keeps of a leg of its that failed or was
+// cancelled: which, and why where Core said (orderEndReason).
+func (e *Engine) orderEndNote(orderID int64, status protocol.Status) string {
+	note := "order " + string(status)
+	if why := e.orderEndReason(orderID, status); why != "" {
+		note += ": " + why
+	}
+	return note
 }
 
 // orderEndReasonMax bounds the reason a chip line carries.
@@ -668,6 +710,10 @@ func (e *Engine) handleNodeOrderFailed(failed OrderFailedEvent) {
 	node, err := e.db.GetProcessNode(*order.ProcessNodeID)
 	if err != nil {
 		return
+	}
+
+	if order.CoreVersion == 0 { // Core has said nothing of it but this: refused at its birth
+		e.buttonRefused(node, order, failed.Reason)
 	}
 
 	// The failed order stays in runtime tracking: it gates nothing

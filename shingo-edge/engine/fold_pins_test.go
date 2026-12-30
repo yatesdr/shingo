@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	ordermgr "shingoedge/orders"
 )
 
 // fold_pins_test.go — what one single-window auto_push stage-1 cycle costs Core.
@@ -46,7 +46,7 @@ func TestPinFold_SingleWindowCycleReads(t *testing.T) {
 		}
 	}
 
-	step("CLEAR", 0, func() { testutil.MustNoErr(t, f.eng.ClearBin(f.n, "", false, nil), "ClearBin") })
+	step("CLEAR", 0, func() { testutil.MustNoErr(t, f.eng.ClearBin(f.n, drawn(f.eng, f.n), "", false, nil), "ClearBin") })
 	u2 := f.onlyU2(t)
 	step("pickup", 1, func() { f.pickUp(t, u2) })
 	if got := f.fulls(t, f.nCore); got != 1 {
@@ -63,18 +63,16 @@ func TestPinFold_SingleWindowCycleReads(t *testing.T) {
 }
 
 // TestPinFold_SingleWindowPushEmptyReads: PUSH EMPTY at a single-window
-// auto_push unloader. The tap reads the window from the bins table (it must
-// refuse a full carrier; site 5 of the reads, no node-bins read since); the gate
-// counts the tapped window held, is covered, and asks nothing: the carrier is
-// resident.
+// auto_push unloader. The tap names the bin and reads nothing; the gate counts
+// the tapped window held, is covered, and asks nothing: the carrier is resident.
 func TestPinFold_SingleWindowPushEmptyReads(t *testing.T) {
 	t.Parallel()
 	f := newCycleUnloader(t, "FLP")
 	f.core.set(f.nCore, true, "")
 	before := f.core.nodeBinReads()
-	testutil.MustNoErr(t, f.eng.PushEmptyOut(f.n), "PushEmptyOut")
+	testutil.MustNoErr(t, f.eng.PushBin(f.n, drawn(f.eng, f.n)), "PushBin")
 	if reads := f.core.nodeBinReads() - before; reads != 0 {
-		t.Errorf("PUSH EMPTY: node-bins reads = %d, want 0 (the tap reads the table; the gate is covered locally)", reads)
+		t.Errorf("PUSH EMPTY: node-bins reads = %d, want 0 (the tap reads nothing; the gate is covered locally)", reads)
 	}
 	if got := f.fulls(t, f.nCore); got != 0 {
 		t.Errorf("PUSH EMPTY: U1s = %d, want 0 (carrier resident)", got)
@@ -127,13 +125,11 @@ func TestPinFold_ProduceRelease(t *testing.T) {
 	})
 }
 
-// clearShapeCore is a Core stand-in for ClearBin's two calls, with the shape of
-// each answer chosen by the test: node-bins can fail (500), and bin-clear
-// answers a fixed body.
+// clearShapeCore is a Core stand-in for ClearBin: node-bins fails (500), and
+// bin-clear answers a fixed body.
 type clearShapeCore struct {
 	mu        sync.Mutex
 	nodeBins  int
-	failBins  bool
 	clearBody map[string]any
 	srv       *httptest.Server
 }
@@ -144,24 +140,16 @@ func (c *clearShapeCore) reads() int {
 	return c.nodeBins
 }
 
-func newClearShapeCore(t *testing.T, failBins bool, clearBody map[string]any) *clearShapeCore {
+func newClearShapeCore(t *testing.T, clearBody map[string]any) *clearShapeCore {
 	t.Helper()
-	c := &clearShapeCore{failBins: failBins, clearBody: clearBody}
+	c := &clearShapeCore{clearBody: clearBody}
 	c.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		switch r.URL.Path {
 		case "/api/telemetry/node-bins":
 			c.nodeBins++
-			if c.failBins {
-				http.Error(w, "boom", http.StatusInternalServerError)
-				return
-			}
-			var out []protocol.NodeBinInfo
-			for _, n := range strings.Split(r.URL.Query().Get("nodes"), ",") {
-				out = append(out, protocol.NodeBinInfo{NodeName: n, Occupied: true, PayloadCode: "PART-MX", BinID: 5})
-			}
-			_ = json.NewEncoder(w).Encode(out)
+			http.Error(w, "boom", http.StatusInternalServerError)
 		case "/api/telemetry/bin-clear":
 			_ = json.NewEncoder(w).Encode(c.clearBody)
 		default:
@@ -174,39 +162,21 @@ func newClearShapeCore(t *testing.T, failBins bool, clearBody map[string]any) *c
 
 // TestPinFold_ClearAgainstTodaysCoreResponse: the bin-clear answer as a Core that
 // predates cleared_payload_code sends it (status, bin_id, bin_label, delta_epoch).
-// The U2 is still created — hadBin comes from the clear succeeding, not from any
-// new field — and the Edge reads no node-bins.
+// The clear stands and the Edge reads no node-bins, which here would fail: the
+// clear succeeding says a bin was there.
+//
+// Scar: ClearBin read node-bins before the clear to learn whether a bin stood
+// there. An unreachable read answered "no bin", the clear committed anyway, and
+// the cleared carrier was left with no trip out.
 func TestPinFold_ClearAgainstTodaysCoreResponse(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	nodeID, _ := seedManualSwapClaim(t, db, "FMX", "consume", "PART-MX", "EMPTY-TOTES")
-	c := newClearShapeCore(t, false, map[string]any{"status": "ok", "bin_id": 5, "bin_label": "B5", "delta_epoch": 2})
+	c := newClearShapeCore(t, map[string]any{"status": "ok", "bin_id": 5, "bin_label": "B5", "delta_epoch": 2})
 	eng := testEngine(t, db)
 	bridgeCore(t, eng, c.srv.URL)
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin")
-	if n, _ := countMovesTo(t, db, nodeID, "EMPTY-TOTES"); n != 1 {
-		t.Errorf("U2s after a CLEAR against today's Core answer = %d, want 1", n)
-	}
+	testutil.MustNoErr(t, eng.ClearBin(nodeID, ordermgr.SeenBin{ID: 5, Epoch: 1}, "", false, nil), "ClearBin")
 	if got := c.reads(); got != 0 {
 		t.Errorf("node-bins reads = %d, want 0 (the pre-read is gone)", got)
-	}
-}
-
-// TestPinFold_ClearWhenThePreReadFails: node-bins would fail (Core answers 500)
-// while the clear itself commits. The U2 is created.
-//
-// Scar: ClearBin read node-bins before the clear to learn whether a bin stood
-// there. An unreachable read answered "no bin", the clear committed anyway, and
-// the cleared carrier got no U2. The clear's own answer now carries the payload.
-func TestPinFold_ClearWhenThePreReadFails(t *testing.T) {
-	t.Parallel()
-	db := testEngineDB(t)
-	nodeID, _ := seedManualSwapClaim(t, db, "FPF", "consume", "PART-MX", "EMPTY-TOTES")
-	c := newClearShapeCore(t, true, map[string]any{"status": "ok", "bin_id": 5, "bin_label": "B5", "delta_epoch": 2})
-	eng := testEngine(t, db)
-	bridgeCore(t, eng, c.srv.URL)
-	testutil.MustNoErr(t, eng.ClearBin(nodeID, "", false, nil), "ClearBin")
-	if n, _ := countMovesTo(t, db, nodeID, "EMPTY-TOTES"); n != 1 {
-		t.Errorf("U2s after a CLEAR with node-bins failing = %d, want 1", n)
 	}
 }

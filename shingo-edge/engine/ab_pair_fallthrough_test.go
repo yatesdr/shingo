@@ -48,7 +48,7 @@ func (r *pairRig) consume(core, partner string, mode protocol.SwapMode, lit bool
 		Sequence: r.seq, Enabled: true})
 	testutil.MustNoErr(r.t, err, "node "+core)
 	in := processes.NodeClaimInput{StyleID: r.style, CoreNodeName: core, Role: "consume", SwapMode: mode,
-		PayloadCode: "PART-P", UOPCapacity: 100, InboundSource: "SRC", PairedCoreNode: partner}
+		PayloadCode: "PART-P", UOPCapacity: 100, InboundSource: "SRC", PairedCoreNode: partner, OutboundDestination: "DST-GROUP"}
 	if mode == protocol.SwapModeTwoRobotPressIndex {
 		in.InboundStaging, in.OutboundStaging, in.OutboundDestination = "IN-"+core, "OUT-"+core, "DEST"
 	}
@@ -62,7 +62,7 @@ func (r *pairRig) consume(core, partner string, mode protocol.SwapMode, lit bool
 }
 
 func (r *pairRig) tick(delta int64) {
-	r.eng.handleCounterDelta(CounterDeltaEvent{ProcessID: r.pid, StyleID: r.style, Delta: delta})
+	countStrokes(r.eng, CounterDeltaEvent{ProcessID: r.pid, StyleID: r.style, Delta: delta})
 }
 
 func (r *pairRig) left(nodeID int64) int {

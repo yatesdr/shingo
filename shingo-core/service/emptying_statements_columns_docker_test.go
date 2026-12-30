@@ -17,7 +17,7 @@ import (
 )
 
 // emptying_statements_columns_docker_test.go: the columns each of the three
-// statements that empty a carrier writes (ClearForReuseTx, clearAndClaimTx and
+// statements that empty a carrier writes (ClearForReuseAtTx, clearAndClaimTx and
 // syncOrClearForReleased's zero arm), read off the row. Each runs on a bin
 // whose every column is off its default, and the changed columns are compared
 // by name with the set below, so a column a statement starts or stops writing
@@ -91,7 +91,7 @@ func withColumns(base []string, more ...string) []string {
 func TestEmptyingStatements_ColumnLists(t *testing.T) {
 	t.Parallel()
 
-	t.Run("ClearForReuseTx, type kept", func(t *testing.T) {
+	t.Run("ClearForReuseAtTx, type kept", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
 		sd := testdb.SetupStandardData(t, db)
@@ -106,7 +106,7 @@ func TestEmptyingStatements_ColumnLists(t *testing.T) {
 		}
 	})
 
-	t.Run("ClearForReuseTx, re-typed", func(t *testing.T) {
+	t.Run("ClearForReuseAtTx, re-typed", func(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
 		sd := testdb.SetupStandardData(t, db)

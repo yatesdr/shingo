@@ -1,46 +1,20 @@
 package engine
 
 import (
-	"errors"
 	"time"
 
 	"shingo/protocol"
+	"shingoedge/domain"
 )
 
 // core_answers.go — the shapes of Core's answers as the Edge reads them: the
 // asks' request and response types (protocol's, aliased so call sites read
-// short), a refusal, the occupancy outcome words, and the containment state.
+// short), a refusal, and the containment state.
 // There is no HTTP client to Core: the Edge reaches Core by the ask pair
 // (ask.go) and Core's feeds.
 
 // BinLoadItem is one line of a bin-load request: part number + physical count.
 type BinLoadItem = protocol.BinLoadItem
-
-// OccupancyOutcome names why an occupancy read could not be decided from, for
-// the station's occupied-check log (operator_stations.go). One word per outcome
-// so an over-ordering incident can be reconstructed from logs alone: not_actable
-// (BinsActable refused the table), unwatched (the table holds no row for the
-// name), or unverifiable. The loader budget's "ok" arm went with the budget:
-// a loader's carriers are Core's to count.
-func OccupancyOutcome(err error) string {
-	switch {
-	case asBinsNotCurrent(err) != nil && asBinsNotCurrent(err).Why == NotActableUnwatched:
-		return "unwatched"
-	case asBinsNotCurrent(err) != nil:
-		return "not_actable"
-	default:
-		return "unverifiable"
-	}
-}
-
-// asBinsNotCurrent is err's *BinsNotCurrent, nil when it carries none.
-func asBinsNotCurrent(err error) *BinsNotCurrent {
-	var nc *BinsNotCurrent
-	if errors.As(err, &nc) {
-		return nc
-	}
-	return nil
-}
 
 // BinLoadRequest is a LOAD's body.
 type BinLoadRequest = protocol.BinLoadRequest
@@ -79,13 +53,20 @@ type ContainmentState struct {
 	Containment  []ContainmentRow                  `json:"containment"`
 	HeldBins     []HeldBinRow                      `json:"held_bins"`
 	Destinations []protocol.ContainmentDestination `json:"destinations,omitempty"`
+	// Presses is what a held bin's row says of the last UNHOLD of it, by bin.
+	Presses map[int64]*domain.TilePress `json:"-"`
+	// Refused is the buttons that sent an order for a bin and Core refused.
+	Refused []domain.RefusedButton `json:"-"`
 	// ReceivedAt is when the held copy arrived from Core; ConfirmedAt when a
-	// heartbeat ack last quoted its digest back.
+	// heartbeat ack last quoted its digest back; Restored whether it is a
+	// restart's that Core has said nothing of (FeedTimes).
 	ReceivedAt  time.Time `json:"-"`
 	ConfirmedAt time.Time `json:"-"`
+	Restored    bool      `json:"-"`
 }
 
 // ContainmentRow is one payload's containment flag state.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 type ContainmentRow = protocol.PayloadContainmentRow
 
 // HeldBinRow is one bin carrying the hold marker.

@@ -234,10 +234,8 @@ func TestHandover_ACancelReadBeforeTheYesStopsTheFleetJob(t *testing.T) {
 	// The cancel door's read (HandleOrderCancel's first statement), then the
 	// dispatcher's: each sees `queued` and no fleet job.
 	env := &protocol.Envelope{Src: protocol.Address{Role: protocol.RoleEdge, Station: "line-1"}}
-	cancelCopy, ok := d.getOwnedOrder(env, o.EdgeUUID)
-	if !ok {
-		t.Fatal("the cancel door could not read the order (fixture broken)")
-	}
+	cancelCopy, err := d.getOwnedOrder(env, o.EdgeUUID)
+	testutil.MustNoErr(t, err, "the cancel door's read")
 	hand, err := db.GetOrder(o.ID)
 	testutil.MustNoErr(t, err, "load the dispatcher's copy")
 

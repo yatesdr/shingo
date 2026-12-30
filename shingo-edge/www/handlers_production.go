@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"html/template"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/engine"
 	"shingoedge/plc"
@@ -16,17 +18,16 @@ import (
 
 // enrichViewBinState stamps each tile's bin_state from the bins table this
 // Edge holds (held, LocalNodeBins) while the table is current by the screens'
-// rule (engine.CurrentAt): the row's carrier, and whether it holds parts
+// rule (corecopy.CurrentAt): the row's carrier, and whether it holds parts
 // (Stocked) and fewer than its part's capacity (Partial). Never a count: the
 // row carries none (a held partial's declared count excepted, HeldUOP). With
-// no table held, or one Core has not confirmed for longer than
-// engine.FeedAsOfAfter, no tile gets a bin_state, as when Core could not be
-// read: this page has no "as of" to draw beside an old one. No call to Core.
+// no table held, or an old one, no tile gets a bin_state, as when Core could
+// not be read: this page has no "as of" to draw beside it. No call to Core.
 func enrichViewBinState(held engine.NodeBinsState, now time.Time, views []domain.OperatorStationView) {
 	if !held.Held {
 		return
 	}
-	if _, old := engine.CurrentAt(held.ReceivedAt, held.ConfirmedAt, now); old {
+	if _, old := corecopy.CurrentAt(held.ReceivedAt, held.ConfirmedAt, held.Restored, now); old {
 		return
 	}
 	for i := range views {
@@ -46,6 +47,7 @@ func enrichViewBinState(held engine.NodeBinsState, now time.Time, views []domain
 			stocked := row.Stocked
 			views[i].Nodes[j].BinState = &domain.NodeBinState{
 				BinID:             row.BinID,
+				Epoch:             row.Epoch,
 				BinLabel:          row.BinLabel,
 				BinTypeCode:       binTypeCode,
 				Bare:              row.Bare,
@@ -124,13 +126,15 @@ func curtainPointReleased(cache curtainTagCache, p domain.CurtainPoint) bool {
 // enrichViewContainmentTargets stamps each node a producing claim names as a
 // containment destination with that claim's outbound (the release target a
 // verified bin walks to), and each tile whose bin's payload Core holds
-// contained with the CONTAINED chip. Claims disagreeing about the outbound
+// contained with the CONTAINED chip, and each with an order of its own quality
+// button or SEND BACK that waits for Core (ButtonWaits). Claims disagreeing about the outbound
 // stamp nothing; the release verb refuses the same shape on its own. Core's
 // half (group children, active flags) is read from the Edge's copy of the
 // containment feed, never from Core; with no copy held it reads nothing and,
 // when the Edge has containment claims, reports known false, which the
 // station view says (domain.ContainmentKnown) and the Production page ignores.
 // PIN: TestContainmentStamp_ReadsTheHeldCopyOnly
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStationView) (known bool) {
 	claims, err := eng.StyleService().ListContainmentClaims()
 	if err != nil {
@@ -140,18 +144,8 @@ func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStat
 	// GROUP-AWARE MATCHING: a destination may be a node GROUP, whose bins sit
 	// on the group's children (Core mints their names group-prefixed, so the
 	// suffix matches too).
-	kids, flagged, known := containmentFromCore(eng, coverage)
-	match := func(dest, nodeName string) bool {
-		if dest == nodeName {
-			return true
-		}
-		for _, k := range kids[dest] {
-			if k == nodeName || strings.HasSuffix(k, "."+nodeName) {
-				return true
-			}
-		}
-		return false
-	}
+	kids, flagged, holds, known := containmentFromCore(eng, coverage)
+	match := destinationHas(kids)
 	for i := range views {
 		for j := range views[i].Nodes {
 			name := views[i].Nodes[j].Node.CoreNodeName
@@ -169,6 +163,9 @@ func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStat
 				}
 				if out, ok := byPayload[binPayload]; ok {
 					views[i].Nodes[j].ContainmentReleaseTarget = out
+					if bs := views[i].Nodes[j].BinState; bs != nil {
+						views[i].Nodes[j].ContainmentHoldAt = holds[bs.BinID]
+					}
 					break
 				}
 			}
@@ -177,36 +174,60 @@ func enrichViewContainmentTargets(eng ServiceAccess, views []domain.OperatorStat
 			if binPayload != "" && flagged[binPayload] {
 				views[i].Nodes[j].ContainmentFlagged = true
 			}
+			if p := views[i].Nodes[j].Press; p == nil || p.Refused {
+				if waits := views[i].Nodes[j].ButtonWaits(claims, match); waits != nil {
+					views[i].Nodes[j].Press = waits
+				}
+			}
 		}
 	}
 	return known || len(coverage) == 0
 }
 
+// destinationHas reports whether a containment destination is a node, or a group
+// with it among kids, its children: Core names those by the group and the child,
+// and a node may carry the child's own name.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+func destinationHas(kids map[string][]string) func(dest, node string) bool {
+	return func(dest, node string) bool {
+		return dest == node || slices.ContainsFunc(kids[dest], func(k string) bool {
+			return k == node || strings.HasSuffix(k, "."+node)
+		})
+	}
+}
+
 // containmentFromCore is Core's half of the containment stamp: the children of
-// each covered destination that is a group, and the payloads Core holds
-// contained, from the Edge's copy of the containment feed and nothing else. No
+// each covered destination that is a group, the payloads Core holds contained and
+// when the hold on each bin at a destination was put on, from the Edge's copy of
+// the containment feed and nothing else. No
 // copy held is not known (a Core without the feed never sends one): no chip,
 // and a tile under a group destination has no target.
-func containmentFromCore(eng ServiceAccess, coverage map[string]map[string]string) (kids map[string][]string, flagged map[string]bool, known bool) {
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+func containmentFromCore(eng ServiceAccess, coverage map[string]map[string]string) (kids map[string][]string, flagged map[string]bool, holds map[int64]*time.Time, known bool) {
 	kids = make(map[string][]string, len(coverage))
 	flagged = make(map[string]bool)
+	holds = make(map[int64]*time.Time)
 	state, held := eng.LocalContainment()
 	if !held {
-		return kids, flagged, false
+		return kids, flagged, holds, false
 	}
 	for _, d := range state.Destinations {
+		for _, b := range d.Bins {
+			holds[b.BinID] = b.HoldAt
+		}
 		if _, covered := coverage[d.Node]; covered && len(d.Children) > 0 {
 			kids[d.Node] = d.Children
 		}
 	}
 	markFlagged(flagged, state.Containment)
-	return kids, flagged, true
+	return kids, flagged, holds, true
 }
 
 // markFlagged adds the payloads whose containment flag is active. A tile whose
 // bin's payload is flagged renders the CONTAINED chip: its next FG-bound
 // delivery diverts automatically, and the operator sees that coming instead of
 // being surprised by a robot headed somewhere unexpected.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func markFlagged(flagged map[string]bool, rows []engine.ContainmentRow) {
 	for _, row := range rows {
 		if row.Active {
@@ -218,6 +239,7 @@ func markFlagged(flagged map[string]bool, rows []engine.ContainmentRow) {
 // containmentCoverage maps each containment destination and payload to the
 // outbound destination its producing claims name, leaving out a payload whose
 // claims disagree.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func containmentCoverage(claims []domain.NodeClaim) map[string]map[string]string {
 	// Per (destination, payload): a shared hold group is legitimate, and the
 	// bin's payload picks the outbound shown, as the release verb resolves
@@ -433,10 +455,16 @@ func (h *Handlers) handleProduction(w http.ResponseWriter, r *http.Request) {
 		"ProcessNodes":     processNodes,
 		"NodesJSON":        nodesJSON,
 		"CoreNodesJSON":    coreNodesJSON,
+		"ManualRequests":   h.engine.LocalNodeBins().ManualRequests,
 	}
 	h.renderTemplate(w, r, "production.html", data)
 }
 
+// handleProductionPartial is the Production page's rows drawn again. The page asks
+// with names=bin, as its script's Clear Bin names the bin its row drew. One loaded
+// before the station was upgraded does not, and its script has no Clear Bin: its
+// button posts by itself, and is told to refresh (errOldPage).
+// PIN: TestBinPress_AnOldProductionPagesClearBin
 func (h *Handlers) handleProductionPartial(w http.ResponseWriter, r *http.Request) {
 	processes, _ := h.engine.ProcessService().List()
 	activeProcess := resolveProcessFromQuery(r, processes)
@@ -462,6 +490,7 @@ func (h *Handlers) handleProductionPartial(w http.ResponseWriter, r *http.Reques
 		"Processes":       processes,
 		"ActiveProcessID": activeProcessID,
 		"IsAll":           isAll,
+		"OldPage":         r.URL.Query().Get("names") != "bin",
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.tmpl.ExecuteTemplate(w, "production-body", data); err != nil {

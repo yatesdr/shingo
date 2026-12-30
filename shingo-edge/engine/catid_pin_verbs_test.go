@@ -23,7 +23,7 @@ func TestVerifyWatch_EmptySetRecordsEndCATID(t *testing.T) {
 	eng := testEngine(t, db)
 	co := seedChangeoverTo(t, eng, db, pid, styleA)
 	seedCatidMonitor(eng, pid, "PROC", "1003")
-	eng.openPostCutoverVerify(pid, co)
+	eng.openPostCutoverVerify(pid, co, time.Now())
 	cm := eng.catidMon
 	if _, open := cm.verify[pid]; !open {
 		t.Fatal("no watch on a changeover to a style with no CATIDs")
@@ -45,7 +45,7 @@ func TestVerifyWatch_NonIdentityIsNeverFlagged(t *testing.T) {
 	eng := testEngine(t, db)
 	co := seedChangeoverTo(t, eng, db, pid, styleA)
 	seedCatidMonitor(eng, pid, "PROC", "-1")
-	eng.openPostCutoverVerify(pid, co)
+	eng.openPostCutoverVerify(pid, co, time.Now())
 	eng.catidMon.checkPostCutoverVerify(pid, eng.catidMon.states[pid], time.Now().Add(postCutoverVerifyWindow+time.Second))
 	if row := changeoverRow(t, db, co); row.VerifyLiveCATID != "" || row.EndCATID != "" {
 		t.Errorf("row = flag %q end %q, want neither for -1", row.VerifyLiveCATID, row.EndCATID)
@@ -101,7 +101,7 @@ func TestSuggest_NeverFromTheActiveStyle(t *testing.T) {
 	if _, has := it.Data["suggestion"]; has {
 		t.Fatalf("a value seen with no changeover was suggested: %+v", it)
 	}
-	co, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	co, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "changeover")
 	testutil.MustNoErr(t, db.SetChangeoverStartCATID(co, "1001"), "start")
 	testutil.MustNoErr(t, eng.CompleteProcessProductionCutover(pid), "cut over")
@@ -154,6 +154,36 @@ func TestPostCutover_ASwitchOntoTheFlaggedStyleClearsTheFlag(t *testing.T) {
 	testutil.MustNoErr(t, eng.SetProcessActiveStyle(pid, &b), "mark B as running")
 	if f, ok := eng.PostCutoverFlag(pid); ok {
 		t.Errorf("flag after the switch onto B = %+v, want cleared", f)
+	}
+}
+
+// TestPostCutover_ARefusedStartLeavesTheFlagItsStart: the flag's one-tap
+// corrective changeover, refused by Core. The mismatch still stands, so the
+// flag still offers the same start; once Core takes one, the flag goes.
+func TestPostCutover_ARefusedStartLeavesTheFlagItsStart(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	pid, _, from, to, _, _ := seedChangeoverScenario(t, db)
+	eng := testEngineWithOrderBridge(t, db)
+	testutil.MustNoErr(t, db.SetStyleExpectedCATID(to, "1002"), "the entering style's part")
+	last, err := db.InsertCompletedChangeover(pid, &to, from, "test", triggeredManual, "")
+	testutil.MustNoErr(t, err, "the last changeover")
+	testutil.MustNoErr(t, db.SetChangeoverVerifyMismatch(last, "1002"), "flagged: the PLC still runs the other part")
+	core := coreFor(t, eng)
+	core.refuseAct = "Core is busy"
+	if _, err := eng.StartProcessChangeover(pid, to, "test", ""); err == nil {
+		t.Fatal("fixture: START was accepted")
+	}
+	if f, ok := eng.PostCutoverFlag(pid); !ok || f.ChangeoverID != last || !f.HasMapped || f.MappedStyleID != to {
+		t.Errorf("after Core refused the corrective START the flag reads %+v (%v), want its start of style %d still offered", f, ok, to)
+	}
+	core.mu.Lock()
+	core.refuseAct = ""
+	core.mu.Unlock()
+	_, err = eng.StartProcessChangeover(pid, to, "test", "")
+	testutil.MustNoErr(t, err, "START again")
+	if f, ok := eng.PostCutoverFlag(pid); ok {
+		t.Errorf("the corrective changeover is running and the flag still reads %+v", f)
 	}
 }
 

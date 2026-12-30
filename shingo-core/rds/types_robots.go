@@ -59,9 +59,8 @@ type RobotStatus struct {
 	// UndispatchableReason is RDS's own account of why a robot is not taking
 	// work (fleet.Undispatchable).
 	UndispatchableReason UndispatchableReason `json:"undispatchable_reason"`
-	// LockInfo is who holds control of the robot. A robot whose lock another
-	// holder has (undispatchable_reason.unlock != 0) stays undispatchable after
-	// being set dispatchable, until control is released to RDS.
+	// LockInfo is who holds control of the robot, the fleet manager included
+	// (fleet.Undispatchable.LockHolder).
 	LockInfo LockInfo `json:"lock_info"`
 }
 

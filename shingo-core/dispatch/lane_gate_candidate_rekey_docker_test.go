@@ -57,7 +57,7 @@ func TestRekey_MidPlanLaneIsFound(t *testing.T) {
 		o.DeliveryNode = to.Name
 		o.Status = protocol.StatusStaged
 	})
-	testutil.MustNoErr(t, db.UpdateOrderStepsJSON(order.ID, string(planJSON)), "persist plan")
+	testutil.MustNoErr(t, testdb.SeedPlan(db, order.ID, string(planJSON)), "persist plan")
 	testutil.MustNoErr(t, db.UpdateOrderVendor(order.ID, "REKEY-MID-V1", "CREATED", ""), "set vendor")
 
 	// The endpoint queries' own answer, asserted so the premise is not assumed:

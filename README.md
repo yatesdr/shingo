@@ -1,6 +1,6 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/shingo-banner-dark.svg"><source srcset="docs/assets/shingo-banner-light.svg"><img alt="Shingo" src="docs/assets/shingo-banner-dark.svg"></picture>
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 Material tracking and automated transport system for manufacturing plants. Shingo manages the flow of bins and materials between warehouse storage and production line stations using autonomous mobile robots. Named from the Japanese 信号 ("signal" / "instruction"), Shingo bridges the robot fleet manager and production processes, coordinating material requests and delivery.
 
@@ -24,7 +24,7 @@ When a production line switches styles, Shingo orchestrates the material changeo
 
 ### Plant Integration
 
-Edge integrates with plant-floor PLCs through **WarLink**, its PLC client. Reads drive consumption tracking — reporting-point counters tick whenever the line produces a unit. Writes drive plant-side signaling from the same tag surface.
+Edge integrates with plant-floor PLCs through **WarLink**, its PLC client. Reads drive consumption tracking — production counters tick whenever the line produces a unit. Writes drive plant-side signaling from the same tag surface.
 
 ### Decoupled Architecture
 

@@ -3,29 +3,30 @@ package store
 import (
 	"fmt"
 	"time"
+
+	"shingo/protocol/clock"
 )
 
-// RecordPLCCATIDObservation records that a press's PLC declared this part
-// identity, and when: one row per (process, cat id), with a first-seen, a
-// last-seen and a count. The monitor records every confirmed (debounced)
-// value, matching or not (catidMonitor.onConfirmedCATID), where every other
-// stored cat id was typed by a person. It is evidence for a person (the health
-// strip lists values no style holds) and feeds one decision: whether the
-// running style's set is proven, which gates off-plan attribution
-// (shingo-edge/engine/catid_attribute.go); a missing row keeps attribution as
-// it was. 0 and negative values are recorded as sent; readers filter them
-// (isIdentity).
+// RecordPLCCATIDObservation records that a process's PLC declared this part
+// identity, and when: one row per (process, cat id). The monitor records every
+// confirmed (debounced) value, matching or not (catidMonitor.onConfirmedCATID).
+// It is evidence for a person (the health strip lists values no style holds)
+// and feeds two decisions of the tick's attribution: whether the running
+// style's set is proven, and after a start which part has stood since the last
+// landing (landingReadBack). 0 and negative values are recorded as sent;
+// readers filter them (isIdentity). Both times are the process clock's, as a
+// changeover's are, since a start compares the two.
 func (db *DB) RecordPLCCATIDObservation(processID int64, plcName, catid string) error {
 	if processID <= 0 || catid == "" {
 		return nil
 	}
-	_, err := db.Exec(`INSERT INTO plc_catid_observations (process_id, plc_name, catid)
-		VALUES (?, ?, ?)
+	_, err := db.Exec(`INSERT INTO plc_catid_observations (process_id, plc_name, catid, first_seen, last_seen)
+		VALUES (?1, ?2, ?3, ?4, ?4)
 		ON CONFLICT (process_id, catid) DO UPDATE SET
 			plc_name     = excluded.plc_name,
-			last_seen    = datetime('now'),
+			last_seen    = excluded.last_seen,
 			observations = plc_catid_observations.observations + 1`,
-		processID, plcName, catid)
+		processID, plcName, catid, clock.Now().UTC().Format(time.DateTime))
 	if err != nil {
 		return fmt.Errorf("record plc catid observation (process=%d catid=%q): %w", processID, catid, err)
 	}

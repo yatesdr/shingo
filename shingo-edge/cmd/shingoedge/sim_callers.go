@@ -23,8 +23,8 @@ const (
 // by function name (fn) or by module-relative source file (file); exactly one
 // is set. A row with no tag is a pass-through: the frame decides nothing and
 // the walk continues outward. fn is a whole function name, which also matches
-// its closures ("....handleCounterDelta" matches "....handleCounterDelta.func1"
-// but not "....handleCounterDeltaX"), or a package or receiver prefix ending
+// its closures ("....pollCounter" matches "....pollCounter.func1" but not
+// "....pollCounterSafe"), or a package or receiver prefix ending
 // in "." ("shingoedge/orders." is every function of the order manager). file
 // is a prefix of the frame's "pkgdir/base.go" relative to its module
 // ("engine/operator_" is every operator action file).
@@ -62,8 +62,7 @@ var callerTable = []callerPattern{
 
 	// tick: the counter change, as the PLC manager writes it and as the
 	// engine and its subscribers apply it, and the flush of what it wrote.
-	{tag: tagTick, fn: "shingoedge/plc.(*Manager).pollReportingPoint"},
-	{tag: tagTick, fn: "shingoedge/engine.(*Engine).handleCounterDelta"},
+	{tag: tagTick, fn: "shingoedge/plc.(*Manager).pollCounter"},
 	{tag: tagTick, file: "engine/wiring_counter_delta.go"},
 	{tag: tagTick, fn: "shingoedge/engine.(*HourlyTracker).HandleDelta"},
 	{tag: tagTick, fn: "shingoedge/uop.(*accumulator)."},
@@ -72,6 +71,7 @@ var callerTable = []callerPattern{
 	{tag: tagOrder, fn: "shingoedge/messaging.(*EdgeHandler)."},
 	{tag: tagOrder, fn: "shingoedge/orders."},
 	{tag: tagOrder, fn: "shingoedge/engine.(*Engine).HandleOrderStatusSnapshots"},
+	{tag: tagOrder, fn: "shingoedge/engine.(*Engine).EndOrdersCoreDoesNotHold"},
 	{tag: tagOrder, fn: "shingoedge/engine.(*Engine).HandleUnlistedOrders"},
 	{tag: tagOrder, fn: "shingoedge/engine.(*Engine).drainIntents"},
 	{tag: tagOrder, file: "engine/operator_"},
@@ -99,15 +99,15 @@ var callerTable = []callerPattern{
 	{tag: tagLoop, file: "engine/reconciliation"},
 	{tag: tagLoop, file: "engine/core_sync_service.go"},
 	{tag: tagLoop, file: "engine/feeds"},
+	{tag: tagLoop, file: "corecopy/"}, // what the Edge holds of Core's feeds
 	{tag: tagLoop, file: "engine/node_feed.go"},
 	{tag: tagLoop, file: "engine/supply_refusal_feed.go"},
 	{tag: tagLoop, file: "engine/containment_feed.go"},
 	{tag: tagLoop, file: "engine/handler_sourcing_state.go"},
 	{tag: tagLoop, fn: "shingoedge/store.(*DB).CheckpointWAL"},
-	{tag: tagLoop, fn: "shingoedge/store.(*DB).VacuumIfFragmented"},
 
 	// poll: the PLC manager's own reads and the tag monitors. After the tick
-	// row for pollReportingPoint, which this package prefix would also match.
+	// row for pollCounter, which this package prefix would also match.
 	{tag: tagPoll, fn: "shingoedge/plc."},
 	{tag: tagPoll, file: "engine/plc_catid_monitor.go"},
 	{tag: tagPoll, file: "engine/plc_tag_poll.go"},

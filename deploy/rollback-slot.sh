@@ -1,5 +1,7 @@
 # rollback-slot.sh — sourced by install-core.sh and install-edge.sh; not run on
-# its own. The rollback slot and the way back it prints: one way for both sides.
+# its own. What both do around the new binary, one way for both sides: the
+# rollback slot, the database's conversion before the start (slot_migrate_up),
+# the way back they print, and which backups they keep (backup_prune).
 #
 # THE WAY BACK: stop the service, `migrate down N` with the new build for every
 # version this install's migrations added, newest first, then the saved binary
@@ -34,6 +36,7 @@
 #   SLOT_WHO         its name in a sentence: Core, the Edge
 #   DB_FROM, DB_TO   migrate check's versions (both empty when it did not run)
 #   BUILD_SHA        the sha256 of the binary this run built
+#   BACKUP_DIR, BACKUP_PATH   where the backups are, and this run's
 # and may set:
 #   SLOT_DOWN_FLOOR  the newest migration with no down step (0, none, unless
 #                    set): the down steps stop above it. The Edge's is v60,
@@ -46,6 +49,38 @@
 SLOT_DIR="${SLOT_DIR:-/opt/shingo}"
 SLOT_DOWN_FLOOR="${SLOT_DOWN_FLOOR:-0}"
 SLOT_FLOOR_NOTE="${SLOT_FLOOR_NOTE:-}"
+# Where the database stands: empty until slot_migrate_up, and then migrate
+# check's DB_FROM holds.
+DB_NOW=""
+
+# THE BACKUPS. The newest three are kept, and with them the one made before the
+# first try of the update under way, or the last one: a few retries would push
+# out the only copy of the database as the release before left it.
+# $BACKUP_DIR/before-update names it (backup=), and says once that update took
+# (took=yes). The next run that puts another build in place is a new update, and
+# names its own; a retry, with this build or a mended one, and a rerun of a
+# build that took leave the name alone.
+#   backup_prune         before a run makes its backup
+#   backup_update_named  from slot_fill, before the binary is replaced
+#   backup_update_done   at the end of a good install
+backup_prune() {
+    local first f
+    first=$(sed -n 's/^backup=//p' "$BACKUP_DIR/before-update" 2>/dev/null | head -1 || true)
+    { ls -1t "$BACKUP_DIR"/shingo-pre-install-*.tar.gz 2>/dev/null || true; } | tail -n +4 | while IFS= read -r f; do
+        if [ "$f" != "$first" ]; then rm -f "$f"; fi
+    done
+}
+backup_update_named() { # backup_update_named new|same: whether this run puts another build in place
+    local rec="$BACKUP_DIR/before-update"
+    if [ -f "$rec" ] && { [ "$1" = same ] || ! grep -qx 'took=yes' "$rec"; }; then return 0; fi
+    if [ -n "${BACKUP_PATH:-}" ] && [ -f "$BACKUP_PATH" ]; then
+        echo "backup=$BACKUP_PATH" > "$rec" || echo "    WARNING: failed to write $rec; copy $BACKUP_PATH away before the fourth retry"
+    fi
+}
+backup_update_done() {
+    local rec="$BACKUP_DIR/before-update"
+    if [ -f "$rec" ] && ! grep -qx 'took=yes' "$rec"; then echo "took=yes" >> "$rec"; fi
+}
 
 # slot_fill fills the rollback slot from the live binary, before the new one
 # replaces it (THE ROLLBACK SLOT, above).
@@ -55,8 +90,10 @@ slot_fill() {
     live_sha=$(sha256sum "$live" 2>/dev/null | cut -d' ' -f1 || true)
     if [ -n "$live_sha" ] && [ "$live_sha" = "$BUILD_SHA" ]; then
         echo "==> The live binary is this build (sha256 ${live_sha:0:16}): $prev and its record are kept as they are"
+        backup_update_named same
         return 0
     fi
+    backup_update_named new
     live_version=$("$live" -version 2>/dev/null | head -1 || true)
     if cp -p "$live" "$prev.tmp" && mv -f "$prev.tmp" "$prev"; then
         echo "==> Saved previous binary to $prev (${live_version:-its version unknown})"
@@ -92,12 +129,39 @@ slot_keep_next() {
     fi
 }
 
+# slot_migrate_up brings the database to this build's versions, by the new
+# binary's own `migrate up`, before the service starts: the wait for the service
+# is then a wait for a start, and a conversion that fails is said as that. It
+# runs as the service's user, from the service's working directory, against the
+# config the service starts with; a run that checked no database converts none.
+# DB_NOW is left at where the database stands: DB_TO, or, when a step failed,
+# what `migrate check` says (DB_TO when it cannot say, since a down step for a
+# version the database has not reached refuses). It returns false when it failed.
+slot_migrate_as() { (cd "$SLOT_DIR" && runuser -u shingo -- "$SLOT_DIR/$SLOT_BIN" migrate -config "/etc/shingo/$SLOT_BIN.yaml" "$1" 2>&1); }
+slot_migrate_up() {
+    local rc=0 began=$SECONDS
+    DB_NOW="$DB_FROM"
+    [ -n "$DB_FROM" ] || return 0
+    echo "==> Converting the database, v${DB_FROM} to v${DB_TO}, before $SLOT_WHO starts (each step says how long it took)..."
+    set -o pipefail
+    slot_migrate_as up | sed 's/^/    /' || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        DB_NOW="$DB_TO"
+        echo "    the database stands at v${DB_TO}, after $((SECONDS - began)) s"
+        return 0
+    fi
+    DB_NOW=$(slot_migrate_as check | sed -nE 's/^database v([0-9]+) -> v[0-9]+$/\1/p' | tail -1 || true)
+    [ -n "$DB_NOW" ] || DB_NOW="$DB_TO"
+    echo "ERROR: the database was not converted (the reason is above). It stands at v${DB_NOW}, and $SLOT_WHO was not started."
+    return 1
+}
+
 # print_rollback prints the way back to the build in the rollback slot. It reads
 # the slot's record and where the database stands, not what this run did: a
 # rerun of the same build leaves the slot holding the release it replaced, and
-# the way back is still that release's. The database stands at this run's DB_TO
-# once the service has started on the new build (its argument: yes), else where
-# migrate check found it (DB_FROM). The down steps go from there to the version
+# the way back is still that release's. The database stands at DB_NOW once
+# slot_migrate_up has run, else where migrate check found it (DB_FROM). The down
+# steps go from there to the version
 # the record says the slot's build was serving, newest first and never down to
 # SLOT_DOWN_FLOOR (a way back across it prints SLOT_FLOOR_NOTE), then the mv,
 # the start, and last the record's removal, so a record never outlives its
@@ -108,9 +172,9 @@ slot_keep_next() {
 # from the EXIT trap when the install fails after the binary swap, which is when
 # the operator needs it most.
 rollback_down_note() {
-    echo "   Run the down step(s) before the mv: they are in $SLOT_BIN.next only. If $SLOT_WHO stopped before it"
-    echo "   finished migrating, \`$SLOT_BIN.next migrate -config /etc/shingo/$SLOT_BIN.yaml check\` says where the"
-    echo "   database stands; a down step for a version it has not reached refuses and changes nothing."
+    echo "   Run the down step(s) before the mv: they are in $SLOT_BIN.next only."
+    echo "   \`$SLOT_BIN.next migrate -config /etc/shingo/$SLOT_BIN.yaml check\` says where the database stands;"
+    echo "   a down step for a version it has not reached refuses and changes nothing."
 }
 rollback_downs() { # rollback_downs FROM TO: the down steps from FROM down to TO+1, above the floor
     local v=$1
@@ -123,7 +187,7 @@ rollback_downs() { # rollback_downs FROM TO: the down steps from FROM down to TO
     done
 }
 print_rollback() {
-    local started="$1" cur="$DB_FROM" info="$SLOT_DIR/$SLOT_BIN.previous.info" prev="$SLOT_DIR/$SLOT_BIN.previous"
+    local cur="${DB_NOW:-$DB_FROM}" migrated=no info="$SLOT_DIR/$SLOT_BIN.previous.info" prev="$SLOT_DIR/$SLOT_BIN.previous"
     local rec_db="" rec_ver="" rec_at="" rec_sha="" prev_sha=""
     if [ ! -f "$prev" ]; then
         echo " Rollback: there is no $prev to go back to."
@@ -133,7 +197,7 @@ print_rollback() {
         echo " Rollback: this run created the database (born at v${DB_TO}); the previous build has none to return to."
         return
     fi
-    [ "$started" = yes ] && cur="$DB_TO"
+    if [[ "$cur" =~ ^[0-9]+$ ]] && [ "$cur" -gt "$DB_FROM" ]; then migrated=yes; fi
     if [ -f "$info" ]; then
         rec_db=$(sed -n 's/^db_version=//p' "$info" | head -1)
         rec_ver=$(sed -n 's/^version=//p' "$info" | head -1)
@@ -147,20 +211,16 @@ print_rollback() {
         echo "   sudo systemctl stop $SLOT_UNIT"
         rollback_downs "$cur" "$rec_db"
     else
-        if [ "$started" = yes ] && [ -n "$DB_FROM" ] && [ "$DB_TO" -gt "$DB_FROM" ]; then
-            echo " Rollback (this run takes the database from v${DB_FROM} to v${DB_TO}):"
+        if [ "$migrated" = yes ]; then
+            echo " Rollback (this run took the database from v${DB_FROM} to v${cur}):"
         else
             echo " Rollback (the database was not migrated by this run):"
         fi
         echo "   The database version $prev needs is not recorded (no record beside it, or one"
         echo "   that is not its own): the down steps below are this run's only. Check that release's schema first."
-        if [ "$started" = yes ] && [ -n "$DB_FROM" ] && [ "$DB_TO" -gt "$DB_FROM" ]; then
-            rollback_down_note
-        fi
+        if [ "$migrated" = yes ]; then rollback_down_note; fi
         echo "   sudo systemctl stop $SLOT_UNIT"
-        if [ "$started" = yes ] && [ -n "$DB_FROM" ]; then
-            rollback_downs "$DB_TO" "$DB_FROM"
-        fi
+        if [ "$migrated" = yes ]; then rollback_downs "$cur" "$DB_FROM"; fi
     fi
     echo "   sudo mv $prev $SLOT_DIR/$SLOT_BIN"
     echo "   sudo systemctl start $SLOT_UNIT"

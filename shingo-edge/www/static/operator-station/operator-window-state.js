@@ -79,11 +79,10 @@ export function nodeFacts(entry) {
 }
 
 // isOwnEmptyOut reports whether order o is this CONSUME node's own empty-out:
-// a move whose source_node is this node. The Edge sends the empty-out with no
-// part (createUnloaderEmptyOut), so it is attributed by where it leaves FROM;
-// matched by payload_code it would drop from every card while its carrier
-// leaves. Nothing broader: a blank move arriving at a produce home, or from
-// another node, is not this node's carrier leaving.
+// a move whose source_node is this node. The empty-out names no part, so it is
+// attributed by where it leaves FROM; matched by payload_code it would drop from
+// every card while its carrier leaves. Nothing broader: a blank move arriving at
+// a produce home, or from another node, is not this node's carrier leaving.
 // PIN: TestJSUnits/operator-window-state.test.js (cases 24 to 27)
 export function isOwnEmptyOut(entry, o) {
     const coreNode = (entry.node && entry.node.core_node_name) || '';
@@ -122,9 +121,19 @@ export function leavesAsDemand(entry, o) {
     return !!o.payload_code && short(o.source_node) === short(coreNode) && short(o.delivery_node) !== short(coreNode);
 }
 
+// forAnotherWindow reports whether a row on a window's tile has neither end
+// here: a request's order is on the tile that asked, and Core sent its bin to
+// another window of the loader.
+// PIN: TestJSUnits/operator-loader-station.test.js, section 2
+export function forAnotherWindow(entry, o) {
+    const coreNode = (entry.node && entry.node.core_node_name) || '';
+    const short = function (n) { return String(n || '').replace(/^.*\./, ''); };
+    return !!o.delivery_node && short(o.delivery_node) !== short(coreNode) && short(o.source_node) !== short(coreNode);
+}
+
 // CLEAR_RUNNING is a loader home's words while its clear runs and the emptied
 // carrier still stands on it: the job, in place of a LOAD the carrier's order
-// would have refused. The board's card and the node grid's tile both say it.
+// would have refused. The board's card and the home's panel both say it.
 export const CLEAR_RUNNING = 'Robot on its way for the empty · partial follows';
 
 // clearRunning reports whether a home's clear is running with its empty still

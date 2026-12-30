@@ -7,6 +7,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"time"
 
 	"shingocore/domain"
 	"shingocore/store/internal/helpers"
@@ -138,13 +139,6 @@ func (db *DB) OrderOwnsNoCargo(orderID int64) (bool, error) {
 	return owns, nil
 }
 
-// BindOrderTail writes a dwelling dig leg's destination, the plan's drop at
-// step drop and its open lift's set-down there, in one transaction
-// (orders.BindTail).
-func (db *DB) BindOrderTail(orderID int64, stepsJSON string, drop int, deliveryNode string) error {
-	return orders.BindTail(db.DB, orderID, stepsJSON, drop, deliveryNode)
-}
-
 // RecordAppendedLift writes the row of a lift the order's plan grew after its
 // rows were written (orders.RecordAppendedLift).
 func (db *DB) RecordAppendedLift(o *orders.Order, binID int64, pick int) error {
@@ -156,14 +150,17 @@ func (db *DB) RecordAppendedLift(o *orders.Order, binID int64, pick int) error {
 // store that read an order's rows as nodes.
 func StepNodeSQL(o, i string) string { return helpers.StepNodeSQL(o, i) }
 
+// SourceNodeSQL is where order o lifts from, in SQL (helpers.SourceNodeSQL), for
+// the same readers.
+func SourceNodeSQL(o string) string { return helpers.SourceNodeSQL(o) }
+
 // OrderTrips is where each order's bin is on its trip (domain.Trip): the one
 // question a door asks before it ends a live order. A row answers it when it
 // reads delivered or later or carries no cart (Order.TripFromRow); the rest are
-// asked of the bins in one statement whatever their number
-// (helpers.OrderTripSQL), and none when every row answers. Every order given has
-// an answer; one the statement does not find reads not lifted. Carried wins
-// over set down, so a door may still stop a robot holding a bin the order
-// claims.
+// asked of their bins in one statement whatever their number (OrderCartTrips),
+// and none when every row answers, then composed (domain.TripOf). Every order
+// given has an answer. Carried wins over set down, so a door may still stop a
+// robot holding a bin the order claims.
 func (db *DB) OrderTrips(list []*orders.Order) (map[int64]domain.Trip, error) {
 	trips := make(map[int64]domain.Trip, len(list))
 	var ask []int64
@@ -174,29 +171,64 @@ func (db *DB) OrderTrips(list []*orders.Order) (map[int64]domain.Trip, error) {
 			ask = append(ask, o.ID)
 		}
 	}
-	if len(ask) == 0 {
-		return trips, nil
-	}
-	rows, err := db.Query(helpers.OrderTripSQL, ask)
+	carts, err := db.cartTrips(ask)
 	if err != nil {
-		return nil, fmt.Errorf("where the bins of orders %v are: %w", ask, err)
+		return nil, err
+	}
+	for _, id := range ask {
+		trips[id] = domain.TripOf(carts[id])
+	}
+	return trips, nil
+}
+
+// OrderCartTrips is where each bin of each order is on its trip, for every bin
+// an order has a row for (helpers.OrderCartTripSQL): one statement whatever the
+// number of orders, live or ended. An order with no rows has no entry.
+// PIN: TestOrderCartTrips_EachBinsAnswer
+func (db *DB) OrderCartTrips(list []*orders.Order) (map[int64][]domain.CartTrip, error) {
+	ids := make([]int64, 0, len(list))
+	for _, o := range list {
+		ids = append(ids, o.ID)
+	}
+	return db.cartTrips(ids)
+}
+
+// EndedWithARelaySince is orders.EndedWithARelaySince: the orders the stranded
+// sweep asks OrderCartTrips of for a bin set down short.
+func (db *DB) EndedWithARelaySince(since time.Time) ([]*orders.Order, error) {
+	return orders.EndedWithARelaySince(db.DB, since)
+}
+
+// cartTrips runs helpers.OrderCartTripSQL over ids; none for no ids.
+func (db *DB) cartTrips(ids []int64) (map[int64][]domain.CartTrip, error) {
+	out := map[int64][]domain.CartTrip{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := db.Query(helpers.OrderCartTripSQL, ids)
+	if err != nil {
+		return nil, fmt.Errorf("where the bins of orders %v are: %w", ids, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
-		var carried, setDown bool
-		if err := rows.Scan(&id, &carried, &setDown); err != nil {
-			return nil, fmt.Errorf("where the bins of orders %v are: scan: %w", ask, err)
+		var c domain.CartTrip
+		var carried, atLast, short bool
+		if err := rows.Scan(&id, &c.BinID, &carried, &atLast, &short); err != nil {
+			return nil, fmt.Errorf("where the bins of orders %v are: scan: %w", ids, err)
 		}
 		switch {
 		case carried:
-			trips[id] = domain.TripCarried
-		case setDown:
-			trips[id] = domain.TripSetDown
+			c.Trip = domain.TripCarried
+		case atLast:
+			c.Trip = domain.TripSetDown
+		case short:
+			c.Trip = domain.TripSetDownShort
 		}
+		out[id] = append(out[id], c)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("where the bins of orders %v are: %w", ask, err)
+		return nil, fmt.Errorf("where the bins of orders %v are: %w", ids, err)
 	}
-	return trips, nil
+	return out, nil
 }

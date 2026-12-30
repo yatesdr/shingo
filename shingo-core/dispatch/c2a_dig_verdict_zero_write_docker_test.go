@@ -78,7 +78,7 @@ func TestC2aPin_TheDigVerdictWritesNothing(t *testing.T) {
 	// Four digs fit (owed 0..3 against four parks) and start; the fifth is short.
 	for i := range lanes[:4] {
 		demand := mkQueuedComplexParent(t, db, fmt.Sprintf("c2az-demand-%d", i+1), bp.Code)
-		d.planBuriedReshuffleAtIntake(demand, bp.Code, "line-1", targets[i])
+		d.handleComplexBurial(demand, targets[i])
 	}
 	fifth := mkQueuedComplexParent(t, db, "c2az-demand-5", bp.Code)
 	_, _, shortErr := planUnbury(cdb, targets[4].Bin, targets[4].Slot, lanes[4], grp.ID, digAskerFor(fifth), fifth.ID, domain.OwnDrop{}, nil)

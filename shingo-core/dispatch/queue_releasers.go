@@ -64,6 +64,12 @@ const (
 	// the fleet, so it re-drives it and floors it, for five minutes from the
 	// press; then the wait is handed back to the station (PopStationWait).
 	PopReleaseUnsettled WaitPopulation = "release-unsettled"
+	// PopRedirectHeld is an order whose robot Core is sending home from a
+	// station wait (redirect_home.go): the wait carries the redirect mark and Core
+	// holds the send of the new rest as it holds a station's release, for
+	// five minutes from the act; then the order is cancelled and the recovery
+	// takes its bins.
+	PopRedirectHeld WaitPopulation = "redirect-held"
 	// PopNone is the honest answer for a declared cause nothing produces. It is
 	// not a population; it is the absence of one, named so the totality test can
 	// tell "no orders wait under this" from "nobody wrote the row".
@@ -203,6 +209,17 @@ var waitPopulations = []populationReleaser{
 		population: PopReleaseUnsettled,
 		owner:      OwnerCore,
 		redriver:   "Dispatcher.RedriveUnsettledReleases",
+		events:     []string{"StatusStaged"},
+		floor:      "Dispatcher.SweepLaneWaiters (60s)",
+	},
+	{
+		// The same machinery for a redirect's send: the staged hook asks it,
+		// the floor re-reads the population from the plans, and a resend waits
+		// settleResendAfter. A redirect not yet written (the fleet had not said
+		// whether it held the old rest) is the act again.
+		population: PopRedirectHeld,
+		owner:      OwnerCore,
+		redriver:   "Dispatcher.RedriveRedirects",
 		events:     []string{"StatusStaged"},
 		floor:      "Dispatcher.SweepLaneWaiters (60s)",
 	},
@@ -432,6 +449,21 @@ var causeReleasers = []causeReleaser{
 			"group; the periodic floor if that pass is missed",
 	},
 	{
+		cause:       CauseCartLocked,
+		populations: []WaitPopulation{PopAcquiring},
+		what: "the lock comes off the order's cart: the window's PUSH or its dwell for a hold, a person's " +
+			"unlock for any other; each emits the bin update the scanner wakes on",
+	},
+	{
+		cause:       CausePressWaits,
+		populations: []WaitPopulation{PopAcquiring},
+		// No press that ends unbooked wakes the scanner: a refusal changes no bin.
+		what: "Core closes the press: its door's write to the cart wakes the scanner, and a press refused, given " +
+			"up or named no longer lets the trip go on the next periodic sweep; for a LOAD Core gave up, the " +
+			"next press on the cart or another load of it; for any other kind, three heartbeats of the " +
+			"station's silence, or its removal",
+	},
+	{
 		cause:       CauseBinTaken,
 		populations: []WaitPopulation{PopAcquiring},
 		// The take is the releaser's own trigger: the bin-move door runs one scan
@@ -641,7 +673,7 @@ var causeReleasers = []causeReleaser{
 			"operator pressed before this leg got here is kept on the row as the Edge's release intent " +
 			"and goes once the leg is moving: Core posts the blocks past the wait to the order, and the " +
 			"robot goes to its wait and drives in. A row standing under this cause with an intent was " +
-			"held by the Edge when it fired (the board's release chip says why); with none, a " +
+			"held by the Edge when it fired (the position's panel says why); with none, a " +
 			"person presses the leg's own RELEASE, or cancels it (Core's engineer " +
 			"release refuses a station wait). Core does not advance it and must not — a station wait is never " +
 			"floored, and a partner that finished does not change whose fact the precondition is. A " +
@@ -661,12 +693,13 @@ var causeReleasers = []causeReleaser{
 	},
 	{
 		cause:       CauseSegmentUnsettled,
-		populations: []WaitPopulation{PopGateStaged, PopReleaseUnsettled},
+		populations: []WaitPopulation{PopGateStaged, PopReleaseUnsettled, PopRedirectHeld},
 		what: "a later ask's read of the fleet: the next append's own compare, the robot reporting at a wait, " +
-			"a held station release's re-driver, or boot — held as sent, the row advances; held none, the " +
-			"order is released again (a held station release once its failed call is 70 s old, and handed " +
-			"back to the station, release-handed-back, when nothing settled five minutes from the press); " +
-			"held in part, segment-disagrees",
+			"a held station release's or a redirect's re-driver, or boot — held as sent, the row advances; " +
+			"held none, the order is released again (a held station release or a redirect once its failed " +
+			"call is 70 s old; when nothing settled five minutes from the press a station release is handed " +
+			"back to the station, release-handed-back, and a redirected order is cancelled for the " +
+			"recovery); held in part, segment-disagrees",
 	},
 	{
 		cause:       CauseSegmentDisagrees,
@@ -832,7 +865,7 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseHoldingForOutside,
 		populations: []WaitPopulation{PopAcquiring},
-		what:        "the carrier coming to the position lands, or the move naming the carrier there lifts it",
+		what:        "the carrier coming to the position lands, the move naming the carrier there lifts it, or a person moves the carrier Core has said it cannot",
 	},
 	{
 		cause:       CauseComplexSlotReserve,
@@ -959,7 +992,8 @@ var causeReleasers = []causeReleaser{
 	{
 		cause:       CauseDropoffInflight,
 		populations: []WaitPopulation{PopAcquiring},
-		what:        "the order already inbound to that destination places its bin",
+		what: "the order already inbound to that destination places its bin, or the robot that " +
+			"holds one there is released",
 	},
 	{
 		cause:       CauseNGRPFull,
@@ -970,13 +1004,6 @@ var causeReleasers = []causeReleaser{
 		cause:       CauseCapacityCheckFailed,
 		populations: []WaitPopulation{PopAcquiring},
 		what:        "the capacity read succeeds — undetermined, not full",
-	},
-
-	// ── Intake ────────────────────────────────────────────────────────────
-	{
-		cause:       CauseIntakeResolve,
-		populations: []WaitPopulation{PopAcquiring},
-		what:        "the step's node group resolves on a later scan",
 	},
 }
 

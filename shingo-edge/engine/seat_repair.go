@@ -5,8 +5,9 @@
 // nodes record a difference while the copy is actable (recordSeats; every seat
 // is on the watch list, PIN: TestBoot_EverySeatIsOnTheWatchList), so not a
 // restart's first snapshots, which come before Core's first ack (the boot burst
-// ends with the heartbeat). The floor pass records and asks
-// (strandedMonitor.sweepAtBoot) once two confirmed copies have stood, one ask
+// ends with the heartbeat); an ack that confirms the copy a restart read back
+// records every seat's. The floor pass records and asks
+// (strandedMonitor.sweep) once two confirmed copies have stood, one ask
 // per seat, seatRepairAskCap a pass; a delivery its landing did not bind asks
 // at once (checkDeliveredCarrier), or on Core's first ack (askOwedDeliveries),
 // as does a seat just made (askMadeSeats; one a claim write made, behind its
@@ -27,6 +28,7 @@ import (
 	"sort"
 
 	"shingo/protocol"
+	"shingoedge/corecopy"
 	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 )
@@ -74,13 +76,13 @@ type seatWatch struct {
 // (oweExpiredMadeSeatLocked).
 // PIN: TestSeatRepair_ANoneLeavesOnlyWhatTheAskSaw, TestSeatRepair_NotYoursIsNotAskedAgain
 // PIN: TestToldStamp_ARepairMovesItByItsStamp, TestSeatRepair_AMadeSeatsExpiredAskIsOwedToTheNextAck
-func applySeatRepair(e *Engine, a *protocol.EdgeAnswer, seat *seatAsk) {
+func applySeatRepair(e *Engine, a *protocol.EdgeAnswer, seat *seatAsk, _ *press) {
 	if seat != nil && a.Status != protocol.AnswerExpired && a.Status != protocol.AnswerFailed {
 		e.seatAnswered(seat)
 	}
 	if seat != nil && a.Status == protocol.AnswerExpired {
 		e.asks.mu.Lock()
-		e.oweExpiredMadeSeatLocked(protocol.AskSeatRepair, seat)
+		e.asks.oweExpiredMadeSeatLocked(protocol.AskSeatRepair, seat)
 		e.asks.mu.Unlock()
 	}
 	r, err := askInto[protocol.SeatRepairAnswer](a)
@@ -111,7 +113,9 @@ func applySeatRepair(e *Engine, a *protocol.EdgeAnswer, seat *seatAsk) {
 // is not asked about it again while it stands (seatAnsweredStandsLocked). The
 // answer does not say which: the seat refused a landing older than its own
 // placement (a restored Core's can be), or Core sent none, judging that the
-// seat holds the cart closed (heldClosed, Core's Reseat). One read.
+// seat holds the cart closed (heldClosed, Core's Reseat). It says what a person does:
+// Core refuses a count of a bin it has somewhere else. One read.
+// PIN: TestSeatRepair_WhatItCannotHealSaysWhatHelps
 func (e *Engine) sayUnhealed(seat *seatAsk, r *protocol.SeatRepairAnswer) {
 	rt, err := e.db.GetProcessNodeRuntime(seat.nodeID)
 	if err != nil || rt == nil {
@@ -127,8 +131,9 @@ func (e *Engine) sayUnhealed(seat *seatAsk, r *protocol.SeatRepairAnswer) {
 	if !answered {
 		return
 	}
-	log.Printf("seat repair: %s holds %s and Core has bin %d there, placed at stamp %d; no landing bound it at the "+
-		"seat, so the repair did not heal it and does not ask again while both stand — a person's count settles it",
+	log.Printf("seat repair: %[1]s holds %[2]s and Core has bin %[3]d there, placed at stamp %[4]d; no landing bound it at "+
+		"the seat, so the repair did not heal it and does not ask again while both stand — on Core's page, move the bin "+
+		"that stands at %[1]s there first, and bin %[3]d off it where that is another; then count it",
 		seat.node, sawText(saw), r.BinID, r.PlacedSeq)
 }
 
@@ -248,8 +253,8 @@ func (e *Engine) confirmAckedSeatWatches() {
 // whether the copy has a word on it: none for a name it holds no row for, an
 // unknown node, a group, or a node holding more than one bin, whose row names
 // only one of them (NodeBinsRow.Bins).
-func coreCartAt(c *nodeBinsCopy, node string) (cart int64, word bool) {
-	r, ok := c.rows[node]
+func coreCartAt(c *corecopy.Bins, node string) (cart int64, word bool) {
+	r, ok := c.Rows[node]
 	if !ok || r.Bins > 1 {
 		return 0, false
 	}
@@ -333,7 +338,7 @@ func (e *Engine) compareSeats(nodes []processes.Node, runtimes map[int64]*proces
 	}
 	for name, at := range byName {
 		core, word := coreCartAt(c, name)
-		row := c.rows[name]
+		row := c.Rows[name]
 		held := false
 		for _, i := range at {
 			held = held || seatHolds(seatSawOf(runtimes[nodes[i].ID]), core)
@@ -412,7 +417,7 @@ func (e *Engine) leaveDue(rest []dueSeat) {
 	e.asks.mu.Lock()
 	for _, d := range rest {
 		if d.owe {
-			e.oweSeatLocked(d.seat)
+			e.asks.oweSeatLocked(d.seat)
 			owed++
 		}
 	}
@@ -485,7 +490,7 @@ func (e *Engine) askSeatRepair(seat *seatAsk) bool {
 	if answered {
 		return false
 	}
-	_, err := e.ask(protocol.AskSeatRepair, protocol.SeatRepairRequest{Node: seat.node, Saw: seat.saw}, 0, nil, seat)
+	_, err := askCore(e, protocol.AskSeatRepair, protocol.SeatRepairRequest{Node: seat.node, Saw: seat.saw}, 0, nil, seat)
 	switch {
 	case err == nil, errors.Is(err, ErrAskPending):
 		stamp := ""
@@ -509,9 +514,9 @@ func (e *Engine) askSeatRepair(seat *seatAsk) bool {
 // landing did not bind (checkDeliveredCarrier): the order says binID came, so
 // no compare and no confirmations are waited for. rt is the seat as the check
 // read it, and order the UUID of the order that delivered it, which the ask
-// carries (seatAsk.order). Before any ack has named Core's kinds (a restarted
-// Edge) the ask is owed to the first ack (askOwedDeliveries); nothing while
-// Core does not answer the seat repair.
+// carries (seatAsk.order). Before the first ack since this Edge started the
+// ask is owed to it (askOwedDeliveries); nothing while Core does not answer the
+// seat repair.
 // PIN: TestSeatRepair_ADeliveredNotBoundAsksAtOnce, TestSeatRepair_ADeliveredNotBoundBeforeTheFirstAckAsksOnIt
 // PIN: TestRepairLanding_TheCartOurOrderDeliveredKeepsThePile
 func (e *Engine) askDeliveredSeat(node *processes.Node, rt *processes.RuntimeState, binID int64, order string) {
@@ -533,36 +538,37 @@ type owedDelivery struct {
 // oweExpiredMadeSeatLocked owes the seat repair about a seat just made whose
 // ask Core did not hear in its life (protocol.AskTTL: forgotten unanswered,
 // forgetExpiredLocked, or answered expired, applySeatRepair) to Core's next
-// ack (setAskKinds), as a seat made before the first ack is owed to that one.
-// Any other ask is not owed. Caller holds e.asks.mu.
+// ack (asksOnAck), as a seat made before the first ack is owed to that one.
+// Any other ask is not owed. Caller holds b.mu.
 // PIN: TestSeatRepair_AMadeSeatsExpiredAskIsOwedToTheNextAck
-func (e *Engine) oweExpiredMadeSeatLocked(kind string, seat *seatAsk) {
+func (b *askBook) oweExpiredMadeSeatLocked(kind string, seat *seatAsk) {
 	if kind != protocol.AskSeatRepair || seat == nil || !seat.made {
 		return
 	}
-	e.oweSeatLocked(seat)
+	b.oweSeatLocked(seat)
 }
 
 // oweSeatLocked owes the seat repair about seat to Core's next ack
-// (setAskKinds): its node, and the cart and order a delivery not bound names
+// (asksOnAck): its node, and the cart and order a delivery not bound names
 // (core, order), which a seat just made does not (bin 0: madeSeatAsk asks it).
-// Caller holds e.asks.mu.
-func (e *Engine) oweSeatLocked(seat *seatAsk) {
-	if e.asks.owed == nil {
-		e.asks.owed = map[int64]owedDelivery{}
+// Caller holds b.mu.
+func (b *askBook) oweSeatLocked(seat *seatAsk) {
+	if b.owed == nil {
+		b.owed = map[int64]owedDelivery{}
 	}
-	e.asks.owed[seat.nodeID] = owedDelivery{node: seat.node, bin: seat.core, order: seat.order}
+	b.owed[seat.nodeID] = owedDelivery{node: seat.node, bin: seat.core, order: seat.order}
 }
 
-// answersSeatRepairOrOwe reports whether the last ack named the seat repair.
-// While no ack has named Core's kinds it records binID's delivery at node by
-// order (bin 0, no order: the seat was just made) as owed to the first
-// (askBook.owed), in the lock setAskKinds takes it under.
+// answersSeatRepairOrOwe reports whether this run's last ack named the seat
+// repair. Until this run has one (corelink.Link.Heard) it records binID's
+// delivery at node by order (bin 0, no order: the seat was just made) as owed to
+// it (askBook.owed), in the lock asksOnAck takes it under. That is not whether Core answers the
+// kind (corelink.Link.Takes), which the run before's word may say.
 func (e *Engine) answersSeatRepairOrOwe(node *processes.Node, binID int64, order string) bool {
 	e.asks.mu.Lock()
 	defer e.asks.mu.Unlock()
-	if e.asks.kinds != nil {
-		return e.asks.kinds[protocol.AskSeatRepair]
+	if e.link.Heard() {
+		return e.link.Takes(protocol.AskSeatRepair) == nil
 	}
 	if e.asks.owed == nil {
 		e.asks.owed = map[int64]owedDelivery{}
@@ -605,7 +611,7 @@ func (e *Engine) askOwedDeliveries(owed map[int64]owedDelivery) {
 // (processes.EnsureRuntimeRow committed) by a write that changes no claim
 // (StationService.SetSeatsMade, ChangeoverService.SetSeatsMade,
 // resolveToolingNodes), and a claim write's once its claims report is out
-// (ClaimsSent; an ack's sweep, setAskKinds). A new seat has no told stamp, so
+// (ClaimsSent; an ack's sweep, asksOnAck). A new seat has no told stamp, so
 // Core lets its draws stand charged to nothing (DESIGN M6 row 0); Core's
 // answer binds the cart at its node at its placement's stamp (landRepair), or
 // tells the stamp of the placement that left it empty (carrierLeftAsSeen). An
@@ -715,17 +721,17 @@ func (e *Engine) publishAwaited() {
 // failed, or no write rang one), is taken to be asked now; the rest are marked
 // for the next ack. An ack is a minute apart, and the report waits a fraction
 // of a second, so the sweep asks only a seat whose report was lost. Caller
-// holds e.asks.mu.
-func (e *Engine) claimsWaitDueLocked() []int64 {
+// holds b.mu.
+func (b *askBook) claimsWaitDueLocked() []int64 {
 	var due []int64
-	for id, w := range e.asks.claimsWait {
+	for id, w := range b.claimsWait {
 		if w.acked {
 			due = append(due, id)
-			delete(e.asks.claimsWait, id)
+			delete(b.claimsWait, id)
 			continue
 		}
 		w.acked = true
-		e.asks.claimsWait[id] = w
+		b.claimsWait[id] = w
 	}
 	slices.Sort(due)
 	return due
@@ -792,8 +798,7 @@ func (e *Engine) notePlacedSeq(seq int64) {
 func (e *Engine) tellSeats(node string, seq int64, word string, cart int64) {
 	moved, err := e.db.TellProcessNodeSeats(e.countDB(), node, seq, word, cart)
 	if err != nil {
-		log.Printf("%s: tell the seats at %s stamp %d: %v", word, node, seq, err)
-		e.countFailed(err)
+		e.countFailed(fmt.Errorf("%s: tell the seats at %s stamp %d: %w", word, node, seq, err))
 		return
 	}
 	if moved {

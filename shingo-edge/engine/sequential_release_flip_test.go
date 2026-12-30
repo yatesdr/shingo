@@ -6,6 +6,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/store"
 	"shingoedge/store/processes"
@@ -286,6 +287,37 @@ func TestFlipCarry_ABucketMovesOntoTheBoundPartner(t *testing.T) {
 				t.Errorf("B's deltas = %v, want one produce_tick of 5", d)
 			}
 			assertDrops(t, eng.db)
+		})
+	}
+}
+
+// TestFlipCarry_AnEmptyBinOfAnotherPartTakesTheCarriedPart — B's bin is
+// recorded as WIDGET-OLD, another part. Empty (0), it takes A's 5 of WIDGET-C
+// and B records it as WIDGET-C, known, as a stroke filling it does; with parts
+// in it (3), it takes them and keeps its record, another part's parts.
+func TestFlipCarry_AnEmptyBinOfAnotherPartTakesTheCarriedPart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		bCount, after int
+		strictB       bool
+		part, source  string
+	}{
+		{"strict B at 0", 0, 5, true, "WIDGET-C", "stroke"},
+		{"non-strict B at 0", 0, 5, false, "WIDGET-C", "stroke"},
+		{"strict B at 3", 3, 8, true, "WIDGET-OLD", string(domain.CarrierFromLanding)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			eng, _, a, b := flipCarryPair(t, 5, "WIDGET-C", true, tc.bCount, 0, tc.strictB)
+			eng.recordLinesideCarrier(b.ID, b.CoreNodeName, domain.KnownCarrier("WIDGET-OLD"), domain.CarrierFromLanding)
+			testutil.MustNoErr(t, eng.releaseFlipPartner(a), "release A")
+			assertSeat(t, eng, b.ID, tc.after, 0, "")
+			rt := runtimeOf(t, eng, b.ID)
+			if string(rt.LinesidePayloadCode) != tc.part || !rt.LinesidePayloadKnown || rt.LinesideSource != tc.source {
+				t.Errorf("B records its bin as %q (known %t, from %q), want %q, known, from %q",
+					rt.LinesidePayloadCode, rt.LinesidePayloadKnown, rt.LinesideSource, tc.part, tc.source)
+			}
 		})
 	}
 }

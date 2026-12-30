@@ -3,9 +3,9 @@
 // A tick is an accumulator: it moves the count, records the bin delta and marks
 // each drained pile's level dirty. Whether a level is breached, and whether to
 // ask for material, is the demand reconciler's level sweep
-// (demand_reconciler.go), which still runs when a cell runs dry and stops
-// ticking. Subscribed via wireEventHandlers (wiring.go) on EventCounterDelta;
-// handleCounterDelta dispatches to the consume, produce and fallback handlers.
+// (demand_reconciler.go), which still runs when a line runs dry and stops
+// ticking. The poll's count calls countDelta (count_tx.go countRead); walkTick
+// dispatches to the consume, produce and fallback handlers.
 
 package engine
 
@@ -30,14 +30,15 @@ import (
 // counterDeltaRows reads, once per tick, what the walk needs for every node:
 // the process, the claims of its styles (the active, the target and the tick's
 // own, in one query) and the nodes' runtime rows: three statements, not three
-// per node, on the path every PLC count takes. Each failure is carried, not
-// returned, so the skip ladder still answers for each node: an unreadable
-// process or claims read gives every node no_claim, an unreadable runtimes read
-// gives every node no_runtime, and the caller's unattributed line names it.
-func (e *Engine) counterDeltaRows(processID, tickStyleID int64, nodes []processes.Node) (*processes.Process, *store.NodeClaimSet, map[int64]*processes.RuntimeState) {
+// per node, on the path every PLC count takes. A read that fails is an error;
+// a process that is not there is none, and the skip ladder answers no_claim
+// for each node.
+func (e *Engine) counterDeltaRows(processID, tickStyleID int64, nodes []processes.Node) (*processes.Process, *store.NodeClaimSet, map[int64]*processes.RuntimeState, error) {
 	process, err := processes.Get(e.countDB(), processID)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		process = nil
+	} else if err != nil {
+		return nil, nil, nil, fmt.Errorf("read process %d: %w", processID, err)
 	}
 	styles := store.ClaimStyleIDs(process)
 	if !slices.Contains(styles, tickStyleID) {
@@ -45,63 +46,66 @@ func (e *Engine) counterDeltaRows(processID, tickStyleID int64, nodes []processe
 	}
 	claims, err := store.NodeClaimsForStylesOn(e.countDB(), styles)
 	if err != nil {
-		claims = nil
+		return nil, nil, nil, fmt.Errorf("read the claims of process %d: %w", processID, err)
 	}
 	runtimes, err := processes.RuntimesForNodes(e.countDB(), nodeIDsOf(nodes))
 	if err != nil {
-		runtimes = nil
+		return nil, nil, nil, fmt.Errorf("read the seats of process %d: %w", processID, err)
 	}
-	return process, claims, runtimes
+	return process, claims, runtimes, nil
 }
 
-// handleCounterDelta processes a production counter tick: a consume node's
-// cart of the tick's part is drawn down, a produce node's bin is filled (up to
-// its pack when NodeClaim.StrictPackApplies). A consume stroke with no cart of
-// its part is logged in the ledger (chargeOrLog); a produce stroke with no bin
-// is held for the next (applyHoldAndReplay). The walk validates the tick,
-// resolves each node's claim under the tick's style, skips the A/B inactive
-// side, and hands each node to handleConsumeTick, handleProduceTick or the A/B
-// safety net handleABFallthrough. The tick is one count of its own
-// (inCountTx): a counted poll's count runs countDelta inside its own.
-func (e *Engine) handleCounterDelta(delta CounterDeltaEvent) {
-	if err := e.inCountTx(func() error {
-		e.countDelta(delta)
-		return nil
-	}); err != nil {
-		log.Printf("ERROR: counter delta rolled back: process=%d style=%d delta=%d: %v",
-			delta.ProcessID, delta.StyleID, delta.Delta, err)
-	}
-}
-
-// countDelta is handleCounterDelta inside the open count. Caller holds
+// countDelta charges a counter's strokes to the process's positions, inside
+// the open count: a production counter's to those no station counts, a station
+// counter's to those bound to it (countedAt). The walk (walkTick) draws a
+// consume node's bin of the tick's part down and fills a produce node's, up to
+// its pack when NodeClaim.StrictPackApplies. A jump or a reset is counted like
+// any tick. The station's health hears of both kinds once the count commits: a
+// production stroke is what its clicks are judged against. Caller holds
 // countMu.
 func (e *Engine) countDelta(delta CounterDeltaEvent) {
 	if delta.ProcessID == 0 || delta.StyleID == 0 || delta.Delta <= 0 {
-		// A malformed tick is not a quiet no-op: the PLC path only
-		// emits delta > 0 with both ids set (plc/manager.go), so
-		// anything landing here means the count moved somewhere
-		// upstream and arrived unusable.
-		log.Printf("ERROR: counter delta malformed, dropped: process=%d style=%d delta=%d",
-			delta.ProcessID, delta.StyleID, delta.Delta)
+		// A malformed tick is not a quiet no-op: the poll counts strokes with
+		// both ids set (plc pollCounter), so anything landing here moved
+		// somewhere upstream and arrived unusable.
+		log.Printf("ERROR: counter delta malformed, dropped: %s process=%d style=%d delta=%d",
+			delta.source(), delta.ProcessID, delta.StyleID, delta.Delta)
 		return
 	}
-	// A jump or a reset is counted like any tick (close-out 2b: the PLC is
-	// the truth). A reset's delta is newCount, the strokes since the counter
-	// restarted, and it used to be dropped here.
+	station := delta.CounterID != 0
+	if station {
+		e.afterCount(func() { e.stationHealth.onStationClick(delta.CounterID, delta.ProcessID, delta.Delta) })
+	}
 
 	nodes, err := processes.ListNodesByProcess(e.countDB(), delta.ProcessID)
 	if err != nil {
-		e.countFailed(err)
-		log.Printf("ERROR: counter delta dropped, cannot list nodes: process=%d style=%d delta=%d: %v",
-			delta.ProcessID, delta.StyleID, delta.Delta, err)
+		e.countFailed(fmt.Errorf("list the positions of process %d: %w", delta.ProcessID, err))
 		return
 	}
-	process, claims, runtimes := e.counterDeltaRows(delta.ProcessID, delta.StyleID, nodes)
+	if station {
+		nodes = slices.DeleteFunc(nodes, func(n processes.Node) bool {
+			return n.LineCounterID == nil || *n.LineCounterID != delta.CounterID
+		})
+		if len(nodes) == 0 {
+			e.debugFn("station counter %d: %d counted, no position counted at it", delta.CounterID, delta.Delta)
+			return
+		}
+	}
+	process, claims, runtimes, err := e.counterDeltaRows(delta.ProcessID, delta.StyleID, nodes)
+	if err != nil {
+		e.countFailed(err)
+		return
+	}
+	if !station {
+		judged := stationsJudged(process, nodes, claims, e.countTx.catchUp)
+		e.afterCount(func() { e.stationHealth.onProductionStroke(delta.ProcessID, delta.Delta, judged) })
+	}
 	e.walkTick(process, nodes, claims, runtimes, tickScope{
 		processID: delta.ProcessID,
 		styleID:   delta.StyleID,
 		delta:     int(delta.Delta),
-		source:    fmt.Sprintf("rp=%d", delta.ReportingPointID),
+		source:    delta.source(),
+		counter:   delta.CounterID,
 		catid:     delta.CATID,
 		kind:      delta.Kind,
 	})
@@ -113,7 +117,8 @@ type tickScope struct {
 	processID int64
 	styleID   int64
 	delta     int
-	// source names the counter, "rp=N" for the process's reporting point,
+	// source names the counter, "rp=N" for the process's production counter (N
+	// its point),
 	// "lc=N" for a station counter.
 	source string
 	// counter is the station counter the tick is from, 0 for the process's
@@ -138,19 +143,22 @@ func (t tickScope) consumeDraw(claim *processes.NodeClaim, ratio int) int {
 
 // seatRatio is the UOP ratio a consume seat draws at: the ratio of the part of
 // the bin bound there (RuntimeState.SeatPart), read from this Edge's catalog
-// copy when that part is not the claim's (StationService.PartRatio, held
+// copy when that part is not the claim's (StationService.PartRatioOn, held
 // between catalog writes: no statement on a tick between them); the claim's
 // (NodeClaim.PiecesPerCycle) when it is, when nothing is bound, or when the
-// copy has no row for the bin's part. Brief step 6: a seat with an empty
-// payload code drew 1 per cycle from any bin, and a seat holding another
-// allowed part drew at the claim's part's ratio. PIN:
-// TestConsume_DrawsAtTheBinsPart.
+// copy has no row for the bin's part. A copy that cannot be read fails the
+// count: the claim's ratio is another part's. Caller holds countMu.
+// PIN: TestConsume_DrawsAtTheBinsPart
 func (e *Engine) seatRatio(runtime *processes.RuntimeState, claim *processes.NodeClaim) int {
-	part := runtime.SeatPart(claim.PayloadCode)
+	part := e.asks.loading(runtime).SeatPart(claim.PayloadCode)
 	if part == "" || part == claim.PayloadCode || e.stationService == nil {
 		return claim.PiecesPerCycle
 	}
-	if r := e.partRatio(part); r > 0 {
+	r, err := e.stationService.PartRatioOn(e.countDB(), part)
+	if err != nil {
+		e.countFailed(fmt.Errorf("the ratio of part %s: %w", part, err))
+	}
+	if r > 0 {
 		return r
 	}
 	return claim.PiecesPerCycle
@@ -205,9 +213,9 @@ func (e *Engine) walkTick(process *processes.Process, nodes []processes.Node, cl
 			continue
 		}
 
-		// manual_swap nodes (loaders, unloaders) have no PLC tags tied to
-		// their bins (the line's PLC counts the parts), so they take no
-		// decrement and no bin delta, and a hand-loaded bin keeps its count.
+		// A loader's or an unloader's position, by the claim the tick's style has
+		// there, takes no decrement and no bin delta: the counter counts the
+		// line's parts, not its bins', so a hand-loaded bin keeps its count.
 		if claim.IsLoaderNode() {
 			attr.manualSwap++
 			continue
@@ -286,19 +294,21 @@ func (e *Engine) walkTick(process *processes.Process, nodes []processes.Node, cl
 	return attr
 }
 
-// logUnattributed names a tick no node took, and why each declined it: the
-// cell counted and nothing recorded where.
+// logUnattributed names a tick no node took, and why each declined it, once its
+// count commits: the cell counted and nothing recorded where.
 func (e *Engine) logUnattributed(tick tickScope, attr tickAttribution) {
 	if attr.landed() {
 		return
 	}
-	log.Printf("ERROR: counter delta unattributed: process=%d style=%d delta=%d %s %s — the cell counted and no node took it",
-		tick.processID, tick.styleID, tick.delta, tick.source, attr.skipReport())
-	// Also to the debug log, where it lands on the diagnostics page under the
-	// "engine" subsystem. The journal is the record; this is the copy a
-	// technician can reach from the UI without SSH.
-	e.debugFn("counter delta unattributed: process=%d style=%d delta=%d %s %s",
-		tick.processID, tick.styleID, tick.delta, tick.source, attr.skipReport())
+	e.afterCount(func() {
+		log.Printf("ERROR: counter delta unattributed: process=%d style=%d delta=%d %s %s — the cell counted and no node took it",
+			tick.processID, tick.styleID, tick.delta, tick.source, attr.skipReport())
+		// Also to the debug log, where it lands on the diagnostics page under the
+		// "engine" subsystem. The journal is the record; this is the copy a
+		// technician can reach from the UI without SSH.
+		e.debugFn("counter delta unattributed: process=%d style=%d delta=%d %s %s",
+			tick.processID, tick.styleID, tick.delta, tick.source, attr.skipReport())
+	})
 }
 
 // heldForItsPart asks the count rule whether the share is the wrong part at
@@ -312,7 +322,7 @@ func (e *Engine) logUnattributed(tick tickScope, attr tickAttribution) {
 // PIN: TestWrongPart_ACartAtTheSeatIsNotCharged, TestWrongPart_ACommonPositionsCartIsCharged
 func (e *Engine) heldForItsPart(tick tickScope, qty int, process *processes.Process, node *processes.Node,
 	runtime *processes.RuntimeState, claim *processes.NodeClaim, claims *store.NodeClaimSet) bool {
-	in := walkStroke(plcPartOf(tick.kind), qty, process, node, runtime, claim, claims)
+	in := walkStroke(plcPartOf(tick.kind), qty, process, node, e.asks.loading(runtime), claim, claims)
 	out := protocol.Stroke(in)
 	if out.Kind != protocol.StrokeWrongPart {
 		return false
@@ -485,72 +495,6 @@ func countedAt(node *processes.Node, claim *processes.NodeClaim) int64 {
 		return 0
 	}
 	return *node.LineCounterID
-}
-
-// handleLineCounterDelta charges a station counter's strokes to the positions
-// counted at it, under the attribution the poll gave them, as the production
-// walk takes a cell stroke: today's part under the active style, the target's
-// under the target (an incoming-only position is charged once the PLC runs
-// it), and a part Shingo cannot place by its style held — an off-plan share at
-// every position here whose part differs under the running style, a held
-// stroke's share at every position counted here (walkTick, holdHeldTick). With no identity (no
-// monitor, identity none, a stale read) the stroke is the active style's.
-// The strokes are one count of their own (inCountTx).
-func (e *Engine) handleLineCounterDelta(ev LineCounterDeltaEvent) {
-	if err := e.inCountTx(func() error {
-		e.countLineDelta(ev)
-		return nil
-	}); err != nil {
-		log.Printf("ERROR: station counter %d delta rolled back: process=%d delta=%d: %v",
-			ev.CounterID, ev.ProcessID, ev.Delta, err)
-	}
-}
-
-// countLineDelta is handleLineCounterDelta inside the open count. Caller holds
-// countMu.
-func (e *Engine) countLineDelta(ev LineCounterDeltaEvent) {
-	if ev.ProcessID == 0 || ev.CounterID == 0 || ev.Delta <= 0 {
-		log.Printf("ERROR: station counter delta malformed, dropped: counter=%d process=%d delta=%d",
-			ev.CounterID, ev.ProcessID, ev.Delta)
-		return
-	}
-	all, err := processes.ListNodesByProcess(e.countDB(), ev.ProcessID)
-	if err != nil {
-		e.countFailed(err)
-		log.Printf("ERROR: station counter %d delta dropped, cannot list nodes: process=%d delta=%d: %v",
-			ev.CounterID, ev.ProcessID, ev.Delta, err)
-		return
-	}
-	var nodes []processes.Node
-	for _, n := range all {
-		if n.LineCounterID != nil && *n.LineCounterID == ev.CounterID {
-			nodes = append(nodes, n)
-		}
-	}
-	if len(nodes) == 0 {
-		e.debugFn("station counter %d: %d counted, no position counted at it", ev.CounterID, ev.Delta)
-		return
-	}
-	styleID, kind := ev.StyleID, ev.Kind
-	if styleID == 0 {
-		p, err := processes.Get(e.countDB(), ev.ProcessID)
-		if err != nil || p == nil || p.ActiveStyleID == nil {
-			log.Printf("ERROR: station counter %d delta dropped, no active style: process=%d delta=%d: %v",
-				ev.CounterID, ev.ProcessID, ev.Delta, err)
-			return
-		}
-		styleID, kind = *p.ActiveStyleID, plc.TickToday
-	}
-	process, claims, runtimes := e.counterDeltaRows(ev.ProcessID, styleID, nodes)
-	e.walkTick(process, nodes, claims, runtimes, tickScope{
-		processID: ev.ProcessID,
-		styleID:   styleID,
-		delta:     int(ev.Delta),
-		source:    fmt.Sprintf("lc=%d", ev.CounterID),
-		counter:   ev.CounterID,
-		catid:     ev.CATID,
-		kind:      kind,
-	})
 }
 
 // holdHeldTick writes a held stroke's draw row, drawn from no cart and counted
@@ -726,9 +670,9 @@ func (e *Engine) applyHoldAndReplay(node *processes.Node, runtime *processes.Run
 			return rt, false, 0
 		}
 		fresh, err := processes.GetRuntime(e.countDB(), node.ID)
-		if err != nil || fresh == nil {
-			log.Printf("counter delta: node %s: the seat changed since the tick read it and cannot be re-read (%v); %d not charged or held",
-				node.CoreNodeName, err, input)
+		if err != nil {
+			e.countFailed(fmt.Errorf("counter delta: node %s: the seat changed since the tick read it and cannot be read again: %w",
+				node.CoreNodeName, err))
 			return rt, false, 0
 		}
 		rt = fresh
@@ -740,15 +684,15 @@ func (e *Engine) applyHoldAndReplay(node *processes.Node, runtime *processes.Run
 // coming asked only where the rule reads it (carrierComing, one statement),
 // and the arm's writer writes the outcome, and the stroke's draw (drawRow)
 // once it has landed. written is false only when the seat refused the write
-// (it changed since rt was read); a failed statement is logged, counts as
-// written, and fails the open count.
+// (it changed since rt was read); a failed statement counts as written, and
+// fails the open count.
 func (e *Engine) chargeOrHold(node *processes.Node, rt *processes.RuntimeState, input, sign int, parts tickParts) (bound bool, binAttributed int, written bool) {
 	in := parts.stroke(rt, input)
 	if in.NeedsCartComing() {
 		in.CartComing = e.carrierComing(node)
 	}
 	out := protocol.Stroke(in)
-	bound, binAttributed, written = e.produceArm(node, processes.SeatAsReadOf(rt), in, out, sign)
+	bound, binAttributed, written = e.produceArm(node, processes.SeatAsReadOf(rt), in, out, sign, parts.renameFor(out))
 	if written {
 		e.drawRow(node, in, out)
 	}
@@ -756,9 +700,10 @@ func (e *Engine) chargeOrHold(node *processes.Node, rt *processes.RuntimeState, 
 }
 
 // produceArm writes one produce stroke's outcome (out, of in) on the seat as
-// read: the arm's writer for each kind (chargeOrHold).
+// read: the arm's writer for each kind (chargeOrHold). rename is the part a
+// charge records its cart as (tickParts.renameFor), "" for none.
 func (e *Engine) produceArm(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome,
-	sign int) (bound bool, binAttributed int, written bool) {
+	sign int, rename string) (bound bool, binAttributed int, written bool) {
 	if in.Held == 0 {
 		e.endUnheldEpisode(node.ID)
 	}
@@ -769,11 +714,11 @@ func (e *Engine) produceArm(node *processes.Node, seat processes.SeatAsRead, in 
 	}
 	switch out.Kind {
 	case protocol.StrokeCharged:
-		return e.chargeBound(node, seat, out, sign)
+		return e.chargeBound(node, seat, out, sign, rename)
 	case protocol.StrokeStrict:
-		return e.chargeStrict(node, seat, in, out)
+		return e.chargeStrict(node, seat, in, out, rename)
 	case protocol.StrokeThrownAway:
-		return e.throwAway(node, seat, in, out)
+		return e.throwAway(node, seat, in, out, rename)
 	case protocol.StrokeHeld:
 		return e.holdStroke(node, seat, in, out)
 	case protocol.StrokeNotHeld:
@@ -791,13 +736,16 @@ func (e *Engine) produceArm(node *processes.Node, seat processes.SeatAsRead, in 
 
 // chargeBound writes the rule's charge to a bound cart the strict arm does not
 // cap (protocol.StrokeCharged): the stroke and, when the rule replays it, the
-// seat's hold, which the statement clears (processes.ChargeSeatUOP). Returns
-// the charge as binAttributed. Caller holds countMu.
-func (e *Engine) chargeBound(node *processes.Node, seat processes.SeatAsRead, out protocol.StrokeOutcome, sign int) (bound bool, binAttributed int, written bool) {
-	ok, err := processes.ChargeSeatUOP(e.countDB(), sign*out.Charge, out.Replay, seat)
+// seat's hold, which the statement clears (processes.ChargeSeatUOP), and the
+// cart's part where rename names one (writeCharge). Returns the charge as
+// binAttributed. Caller holds countMu.
+func (e *Engine) chargeBound(node *processes.Node, seat processes.SeatAsRead, out protocol.StrokeOutcome, sign int,
+	rename string) (bound bool, binAttributed int, written bool) {
+	ok, err := e.writeCharge(node, nil, rename, func(ex processes.DBTX) (bool, error) {
+		return processes.ChargeSeatUOP(ex, sign*out.Charge, out.Replay, seat)
+	})
 	if err != nil {
-		log.Printf("update UOP for node %d (replay %t): %v", node.ID, out.Replay, err)
-		e.countFailed(err)
+		e.countFailed(fmt.Errorf("update UOP for node %d (replay %t): %w", node.ID, out.Replay, err))
 		return true, out.Charge, true
 	}
 	if !ok {
@@ -809,14 +757,25 @@ func (e *Engine) chargeBound(node *processes.Node, seat processes.SeatAsRead, ou
 	return true, out.Charge, true
 }
 
+// writeCharge runs write, a produce stroke's charge to its bound cart, with
+// the stroke's drops (writeSeatWithDrops). With rename set the cart is
+// recorded as that part with the charge (chargeNaming), in one transaction
+// (writeSeatsInTx): a refused charge records neither. Caller holds countMu.
+func (e *Engine) writeCharge(node *processes.Node, drops []protocol.HoldDropped, rename string,
+	write func(processes.DBTX) (bool, error)) (bool, error) {
+	if rename == "" {
+		return e.writeSeatWithDrops(node, drops, write)
+	}
+	return e.writeSeatsInTx(node, drops, e.chargeNaming(node.ID, rename, write))
+}
+
 // holdStroke writes the rule's hold (protocol.StrokeHeld): the stroke joins the
 // seat's hold of its part for the next cart (processes.HoldSeatUOP). Caller
 // holds countMu.
 func (e *Engine) holdStroke(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome) (bound bool, binAttributed int, written bool) {
 	ok, err := processes.HoldSeatUOP(e.countDB(), out.Hold-in.Held, out.HoldPart, seat)
 	if err != nil {
-		log.Printf("hold pending UOP for node %d: %v", node.ID, err)
-		e.countFailed(err)
+		e.countFailed(fmt.Errorf("hold pending UOP for node %d: %w", node.ID, err))
 		return false, 0, true
 	}
 	return false, 0, ok
@@ -825,12 +784,25 @@ func (e *Engine) holdStroke(node *processes.Node, seat processes.SeatAsRead, in 
 // tickParts is what applyHoldAndReplay hands the count rule for one produce
 // tick besides the seat: the tick's part (the matched claim's: the part a hold
 // records and a bound carrier is filled with) and the claim's counting
-// settings, of which the rule decides the strict pack and the hold cap.
-// Carried per attempt, so a retry after a refused write decides again on the
-// fresh row. The zero value is a produce seat with no part and no pack.
+// settings, of which the rule decides the strict pack and the hold cap; and,
+// for the arm's writers, whether the seat's cart is an empty of another part
+// (renames, produceTickParts). Carried per attempt, so a retry after a refused
+// write decides again on the fresh row. The zero value is a produce seat with
+// no part and no pack.
 type tickParts struct {
 	part     string
 	settings protocol.CountSettings
+	renames  bool
+}
+
+// renameFor is the part a stroke that took out records its cart as: the
+// tick's part, where the seat's cart is an empty of another part (renames)
+// and the stroke puts parts into it; "" for none.
+func (p tickParts) renameFor(out protocol.StrokeOutcome) string {
+	if !p.renames || out.Charge <= 0 {
+		return ""
+	}
+	return p.part
 }
 
 // stroke is the rule's input for input strokes at the produce seat rt read
@@ -843,20 +815,10 @@ func (p tickParts) stroke(rt *processes.RuntimeState, input int) protocol.Stroke
 	return in
 }
 
-// claimTakes reports whether a carrier of part is the claim's part: its
-// primary or an allowed alternate (AllowedPayloads).
+// claimTakes reports whether a carrier of part is the claim's part
+// (NodeClaim.Takes).
 func claimTakes(claim *processes.NodeClaim, part string) bool {
-	return claim != nil && (part == claim.PayloadCode || slices.Contains(claim.AllowedPayloads(), part))
-}
-
-// recordedOtherPart is the consume stroke's other-part rule (chargeOrLog): the
-// seat's bound carrier records a part the claim does not take, known or assumed
-// at its bind, a known-empty carrier included, so the stroke does not draw it
-// and is logged. A cart assumed the departing part (bound under it) takes no
-// incoming stroke, before the flip and after it alike: the flip moves no seat.
-// A carrier that records no part is taken as the claim's part.
-func recordedOtherPart(rt *processes.RuntimeState, claim *processes.NodeClaim) bool {
-	return rt != nil && rt.ActiveBinID != nil && rt.PartRecorded() && !claimTakes(claim, string(rt.LinesidePayloadCode))
+	return claim.Takes(part)
 }
 
 // holdIsOf is the rule's protocol.HoldIsOf, for the hold's readers outside a
@@ -931,10 +893,10 @@ func (e *Engine) handleProduceTick(node *processes.Node, runtime *processes.Runt
 	// A fill's carrier is the part it is being filled with, the claim's
 	// (producedPayload): an empty arrives known-empty, so its resident part
 	// would never match the hold. The consume seat's other-part rule is not a
-	// produce seat's (tickParts).
-	parts := tickParts{part: producedPayload(claim), settings: claim.CountSettings()}
-	runtime, _, binAttributed := e.applyHoldAndReplay(node, runtime, delta, +1, func(*processes.RuntimeState) tickParts {
-		return parts
+	// produce seat's: an empty of another part takes the stroke and is
+	// recorded as the claim's part with it (produceTickParts).
+	runtime, _, binAttributed := e.applyHoldAndReplay(node, runtime, delta, +1, func(rt *processes.RuntimeState) tickParts {
+		return produceTickParts(claim, rt)
 	})
 
 	if sink := e.deltaSink(); sink != nil && binAttributed > 0 {
@@ -951,8 +913,8 @@ func (e *Engine) handleProduceTick(node *processes.Node, runtime *processes.Runt
 }
 
 // producedPayload is the part a produce tick is stamped with: the part of the
-// claim the tick was matched to (the claim.StyleID == delta.StyleID guard in
-// handleCounterDelta), the part the press just made. Not binAtNode's resident
+// claim the tick was matched to (walkTick resolves it under exactly the tick's
+// style), the part the line just made. Not binAtNode's resident
 // payload: a produce node is delivered a known-empty carrier, so the resident
 // payload is "" for the whole fill, and Core's first-delta bind
 // (shingo-core/uop/applier.go), which needs a part on the wire, would never
@@ -979,17 +941,17 @@ const holdDropByTick = "edge:tick"
 
 // chargeStrict writes the rule's strict charge (protocol.StrokeStrict) to a
 // bound cart: one guarded statement (strictWrite) and the stroke's drops
-// (backstop, foreign_hold) in the same transaction (writeSeatWithDrops). It
-// returns the charge as binAttributed. A refused write returns written false
-// and applyHoldAndReplay re-reads once; a failed write is logged and emits
-// nothing. A stopped seat's rest is set aside nowhere.
+// (backstop, foreign_hold) in the same transaction, with the cart's part where
+// rename names one (writeCharge). It returns the charge as binAttributed. A refused write returns written false
+// and applyHoldAndReplay re-reads once; a failed write fails the open count and
+// emits nothing. A stopped seat's rest is set aside nowhere.
 // The flip's carry (carryFlipBucket) takes the same arms, with a flip's
 // outcomes. Caller holds countMu.
-func (e *Engine) chargeStrict(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome) (bound bool, binAttributed int, written bool) {
-	ok, err := e.writeSeatWithDrops(node, out.Drops, strictWrite(seat, in, out))
+func (e *Engine) chargeStrict(node *processes.Node, seat processes.SeatAsRead, in protocol.StrokeInput, out protocol.StrokeOutcome,
+	rename string) (bound bool, binAttributed int, written bool) {
+	ok, err := e.writeCharge(node, out.Drops, rename, strictWrite(seat, in, out))
 	if err != nil {
-		log.Printf("counter delta: node %s: strict charge of %d (pack %d): %v", node.CoreNodeName, in.Parts, in.StrictPack(), err)
-		e.countFailed(err)
+		e.countFailed(fmt.Errorf("counter delta: node %s: strict charge of %d (pack %d): %w", node.CoreNodeName, in.Parts, in.StrictPack(), err))
 		return true, 0, true
 	}
 	if !ok {
@@ -1051,7 +1013,7 @@ func (e *Engine) writeSeatsInTx(node *processes.Node, drops []protocol.HoldDropp
 		e.afterCount(func() { dropsQueued(q) })
 		return true, nil
 	}
-	err := e.db.InTx(func(tx *sql.Tx) error {
+	err := e.db.Transaction(func(tx *sql.Tx) error {
 		ok, err := writeSeatAndDropsIn(tx, write, q)
 		if err == nil && !ok {
 			err = errSeatRefused
@@ -1135,15 +1097,17 @@ func dropsQueued(q queuedDrops) {
 // Fallthrough marks the drained piles; no operator action or active-pull state
 // surfaces a flush trigger here, so the periodic flush carries the levels.
 func (e *Engine) handleABFallthrough(tick tickScope, node *processes.Node, runtime *processes.RuntimeState, claim *processes.NodeClaim) {
-	log.Printf("A/B fallthrough: no active-pull node for process %d, decrementing fallback node %s",
-		tick.processID, node.Name)
+	e.afterCount(func() {
+		log.Printf("A/B fallthrough: no active-pull node for process %d, decrementing fallback node %s",
+			tick.processID, node.Name)
+	})
 	if claim == nil {
 		return
 	}
-	// claim is the one captured in handleCounterDelta's loop, past the
-	// claim.StyleID == delta.StyleID guard; requestedClaimAtNode would prefer
-	// the active style's claim, which mid-changeover mis-attributes the drain
-	// and the bin delta. The draw is pieces (consumeDraw).
+	// claim is the one walkTick resolved under exactly the tick's style;
+	// requestedClaimAtNode would prefer the active style's claim, which
+	// mid-changeover mis-attributes the drain and the bin delta. The draw is
+	// pieces (consumeDraw).
 	drains, binRemainder := e.drainLinesideFirst(node.ID, claim, tick.consumeDraw(claim, e.seatRatio(runtime, claim)))
 	runtime, binAttributed := e.chargeOrLog(node, runtime, claim, tick, binRemainder)
 	e.emitFallthroughDeltas(node, runtime, claim, drains, binAttributed)
@@ -1234,15 +1198,11 @@ func (e *Engine) drainLinesideFirst(nodeID int64, claim *processes.NodeClaim, de
 
 	// Primary part controls the node-counter math.
 	if primary := claim.PayloadCode; primary != "" {
-		drained, err := e.drainPile(nodeID, primary, delta)
-		if err != nil {
-			log.Printf("lineside: drain primary part %q on node %d: %v", primary, nodeID, err)
-		} else {
-			if drained > 0 {
-				drains[primary] = drained
-			}
-			binRemainder = delta - drained
+		drained := e.drainPile(nodeID, primary, delta)
+		if drained > 0 {
+			drains[primary] = drained
 		}
+		binRemainder = delta - drained
 	}
 
 	// Secondary parts: drain independently for UI honesty. Skip if they
@@ -1252,12 +1212,7 @@ func (e *Engine) drainLinesideFirst(nodeID int64, claim *processes.NodeClaim, de
 		if part == "" || part == claim.PayloadCode {
 			continue
 		}
-		drained, err := e.drainPile(nodeID, part, delta)
-		if err != nil {
-			log.Printf("lineside: drain secondary part %q on node %d: %v", part, nodeID, err)
-			continue
-		}
-		if drained > 0 {
+		if drained := e.drainPile(nodeID, part, delta); drained > 0 {
 			drains[part] = drained
 		}
 	}
@@ -1267,17 +1222,18 @@ func (e *Engine) drainLinesideFirst(nodeID int64, claim *processes.NodeClaim, de
 // drainPile drains up to delta of part from the node's active pile and, when
 // it drained any, writes the pile drain's row (stationlog.KindPileDrain) on
 // the same handle (countDB: the count's transaction inside one). A failed
-// statement fails the open count. Caller holds countMu.
-func (e *Engine) drainPile(nodeID int64, part string, delta int) (int, error) {
+// statement drains nothing and fails the open count. Caller holds countMu.
+func (e *Engine) drainPile(nodeID int64, part string, delta int) int {
 	drained, err := lineside.Drain(e.countDB(), nodeID, part, delta)
 	if err == nil && drained > 0 {
 		_, err = stationlog.Append(e.countDB(), stationlog.KindPileDrain, stationlog.Change{
 			Seat: nodeID, Part: part, Parts: int64(drained), Reason: e.drainReason()})
 	}
 	if err != nil {
-		e.countFailed(err)
+		e.countFailed(fmt.Errorf("lineside: drain part %q on node %d: %w", part, nodeID, err))
+		return 0
 	}
-	return drained, err
+	return drained
 }
 
 // drainReason is why a pile drained: the lift's late strokes ("lift"), in the

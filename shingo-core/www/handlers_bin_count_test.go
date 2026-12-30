@@ -4,14 +4,15 @@ package www
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"testing"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
+	"shingocore/store/nodes"
 	"shingocore/store/payloads"
 )
 
@@ -184,6 +185,33 @@ func TestBinCountDoor_Arms(t *testing.T) {
 				map[string]int{"bin_uop_ledger": ledger, "audit_log": 1}
 		}
 	}
+	onNode := func(t *testing.T, f *doorFix, b *bins.Bin, name string) {
+		t.Helper()
+		n, err := f.db.GetNodeByName(name)
+		if err != nil {
+			n = &nodes.Node{Name: name, IsSynthetic: true, Enabled: true}
+			testutil.MustNoErr(t, f.db.CreateNode(n), "the node "+name)
+		}
+		_, err = f.db.Exec(`UPDATE bins SET node_id = $2 WHERE id = $1`, b.ID, n.ID)
+		testutil.MustNoErr(t, err, b.Label+" to "+name)
+	}
+	// away is the count, at the storage node, of a bin that Core has where to puts it
+	// (nil: at the line), with another bin at the storage node or none.
+	away := func(name, label, has string, another bool, to func(t *testing.T, f *doorFix, b *bins.Bin)) doorArm {
+		return doorArm{name: name + " is refused",
+			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
+				b := testdb.CreateBinAtNode(t, f.db, f.sd.Payload.Code, f.sd.LineNode.ID, label)
+				if to != nil {
+					to(t, f, b)
+				}
+				watch := []int64{b.ID}
+				if another {
+					watch = append(watch, onStorage(t, f, f.sd.Payload.Code, label+"-HERE").ID)
+				}
+				return countBody(f, map[string]any{"bin_id": b.ID}), watch
+			},
+			answer: refusedAt(storage, http.StatusConflict, has+" If it is here, move it on Core's page first.")}
+	}
 	runDoorArms(t, func(h *Handlers) http.HandlerFunc { return h.apiBinCount }, "/api/telemetry/bin-count", []doorArm{
 		{name: "an undecodable body is refused",
 			arrange: func(*testing.T, *doorFix) (any, []int64) { return "{", nil },
@@ -204,14 +232,32 @@ func TestBinCountDoor_Arms(t *testing.T) {
 			answer: func(t *testing.T, f *doorFix) (int, string) {
 				return refusalAt(t, f, storage(f), http.StatusBadRequest, "no bin at node "+storage(f))
 			}},
-		{name: "a bin_id not at the node is refused",
+		{name: "a bin_id Core has no bin by is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, f.sd.Payload.Code, "CT-FOREIGNID")
 				return countBody(f, map[string]any{"bin_id": 987654321}), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusConflict, "bin 987654321 is not at node "+storage(f))
-			}},
+			answer: refusedAt(storage, http.StatusNotFound, "the bin is not known to Core — nothing was done")},
+		// A bin that Core has elsewhere than the person who counts it, as after Core was
+		// put back from an older copy: where Core has it, and what to do first. So it is
+		// with nothing at the node, or with another bin there.
+		away("a bin Core has at another node, and none here", "CT-AWAY-1", "Core has bin CT-AWAY-1 at LINE1-IN.", false, nil),
+		away("a bin Core has at another node, and another one here", "CT-AWAY-2", "Core has bin CT-AWAY-2 at LINE1-IN.", true, nil),
+		away("a bin Core has on a robot it knows", "CT-DECK", "Core has bin CT-DECK on robot AMR-09.", false,
+			func(t *testing.T, f *doorFix, b *bins.Bin) { onNode(t, f, b, "_ROBOT:AMR-09") }),
+		away("a bin an order has lifted", "CT-LIFTED", "Core has bin CT-LIFTED on a robot.", false,
+			func(t *testing.T, f *doorFix, b *bins.Bin) {
+				o := testdb.CreateOrder(t, f.db, stagedFor(f.sd.LineNode.Name, storage(f)))
+				testdb.ClaimBinForTest(t, f.db, b.ID, o.ID)
+				onNode(t, f, b, domain.TransitNodeName)
+			}),
+		away("a bin a robot lost", "CT-LOST", "Core does not know where bin CT-LOST is.", false,
+			func(t *testing.T, f *doorFix, b *bins.Bin) { onNode(t, f, b, domain.TransitNodeName) }),
+		away("a bin at no node", "CT-NOWHERE", "Core does not know where bin CT-NOWHERE is.", false,
+			func(t *testing.T, f *doorFix, b *bins.Bin) {
+				_, err := f.db.Exec(`UPDATE bins SET node_id = NULL WHERE id = $1`, b.ID)
+				testutil.MustNoErr(t, err, "a bin at no node")
+			}),
 		{name: "two bins and no bin_id is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				a, b := onStorage(t, f, f.sd.Payload.Code, "CT-AMB-1"), onStorage(t, f, f.sd.Payload.Code, "CT-AMB-2")
@@ -225,15 +271,13 @@ func TestBinCountDoor_Arms(t *testing.T) {
 				b := onStorage(t, f, "", "CT-EMPTY")
 				return countBody(f, nil), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				return refusalAt(t, f, storage(f), http.StatusBadRequest, fmt.Sprintf("cannot validate UOP capacity — bin %d has no payload", binIDOf(f, "CT-EMPTY")))
-			}},
+			answer: refusedAt(storage, http.StatusBadRequest, "cannot validate UOP capacity — bin CT-EMPTY has no payload")},
 		{name: "a payload Core has no template for is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, "CT-GHOST", "CT-GHOST-BIN")
 				return countBody(f, nil), []int64{b.ID}
 			},
-			answer: refusedAt(storage, http.StatusBadRequest, `lookup payload "CT-GHOST": sql: no rows in result set`)},
+			answer: refusedAt(storage, http.StatusBadRequest, `cannot validate UOP capacity — Core has no payload "CT-GHOST"`)},
 		{name: "a payload with no capacity is refused",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				testutil.MustNoErr(t, f.db.CreatePayload(&payloads.Payload{Code: "CT-NOCAP"}), "a payload with no capacity")
@@ -247,16 +291,13 @@ func TestBinCountDoor_Arms(t *testing.T) {
 				return countBody(f, map[string]any{"actual_uop": -1}), []int64{b.ID}
 			},
 			answer: refusedAt(storage, http.StatusBadRequest, "actual UOP must be 0 or more")},
-		{name: "a write the database refuses is answered 400",
+		{name: "a write the database refuses is a could not",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, f.sd.Payload.Code, "CT-FAULT")
 				failBinWrites(t, f.db, b.ID, "uop_remaining")
 				return countBody(f, nil), []int64{b.ID}
 			},
-			answer: func(t *testing.T, f *doorFix) (int, string) {
-				id := binIDOf(f, "CT-FAULT")
-				return refusalAt(t, f, storage(f), http.StatusBadRequest, fmt.Sprintf("record count bin %d: ERROR: door fault (SQLSTATE P0001)", id))
-			}},
+			answer: refusedAt(storage, http.StatusInternalServerError, "Core could not record the count of CT-FAULT. Press again.")},
 		{name: "a count records the number",
 			arrange: func(t *testing.T, f *doorFix) (any, []int64) {
 				b := onStorage(t, f, f.sd.Payload.Code, "CT-OK")

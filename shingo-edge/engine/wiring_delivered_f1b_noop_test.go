@@ -12,6 +12,14 @@ import (
 // entry condition. Returns the alarms the handler raised.
 func deliverLegWithSteps(t *testing.T, steps []protocol.ComplexOrderStep) []DeliveredNotBoundEvent {
 	t.Helper()
+	return deliverLegWithStepsAndBin(t, steps, "", nil)
+}
+
+// deliverLegWithStepsAndBin is deliverLegWithSteps for a leg stored with
+// deliveryNode whose delivered names binID (nil: no per-bin id), at an empty
+// seat at PRESS.
+func deliverLegWithStepsAndBin(t *testing.T, steps []protocol.ComplexOrderStep, deliveryNode string, binID *int64) []DeliveredNotBoundEvent {
+	t.Helper()
 	db := testEngineDB(t)
 	nodeID, _, _ := seedSwapClaim(t, db, protocol.SwapModeTwoRobotPressIndex)
 	_, err := db.EnsureProcessNodeRuntime(nodeID)
@@ -21,14 +29,16 @@ func deliverLegWithSteps(t *testing.T, steps []protocol.ComplexOrderStep) []Deli
 	eng.wireEventHandlers()
 	alarms := captureDeliveredNotBound(eng)
 
-	leg := mkSwapLeg(t, db, nodeID, "uuid-f1b-leg", steps, "")
+	leg := mkSwapLeg(t, db, nodeID, "uuid-f1b-leg", steps, deliveryNode)
 
 	eng.Events.Emit(Event{Type: EventOrderDelivered, Payload: OrderDeliveredEvent{
 		OrderID:       leg.ID,
 		OrderUUID:     leg.UUID,
 		OrderType:     protocol.OrderTypeComplex,
 		ProcessNodeID: &nodeID,
-		BinID:         nil,
+		BinID:         binID,
+		DeliveryNode:  deliveryNode,
+		FromNotice:    binID != nil,
 	}})
 	return *alarms
 }
@@ -122,5 +132,60 @@ func TestF1bBackstop_NoStepsStillAlarms(t *testing.T) {
 	if alarms := deliverLegWithSteps(t, nil); len(alarms) != 1 {
 		t.Fatalf("an order with no steps raised %d alarm(s), want 1 — undecidable must not silence: %+v",
 			len(alarms), alarms)
+	}
+}
+
+// TestDeliveredCheck_AComplexLegIsJudgedByItsStoredStepsLastDropoff: a complex
+// leg's delivered that names a bin is checked against the seat only when the
+// last dropoff of the steps this Edge stores is the seat (deliveredAtNode); its
+// delivery_node is not read. An empty seat then raises the alarm (and the seat
+// repair ask). The steps are the Edge's own copy, written at creation; a leg
+// whose stored last dropoff is elsewhere is not checked, whatever its
+// delivery_node says and whether or not it set a bin on the seat on the way.
+//
+// Scar: edge-engine-wiring-delivered-complex-dest
+func TestDeliveredCheck_AComplexLegIsJudgedByItsStoredStepsLastDropoff(t *testing.T) {
+	t.Parallel()
+	bin := int64(7701)
+	for _, c := range []struct {
+		name         string
+		steps        []protocol.ComplexOrderStep
+		deliveryNode string
+		alarms       int
+	}{
+		{"the stored steps end with a dropoff at the seat", []protocol.ComplexOrderStep{
+			{Action: protocol.ActionPickup, Node: "IN-STAGING"},
+			{Action: protocol.ActionDropoff, Node: "PRESS"},
+		}, "PRESS", 1},
+		{"the stored steps end at the seat, the delivery_node blank", []protocol.ComplexOrderStep{
+			{Action: protocol.ActionPickup, Node: "IN-STAGING"},
+			{Action: protocol.ActionDropoff, Node: "PRESS"},
+		}, "", 1},
+		{"the stored steps end elsewhere, the delivery_node the seat", []protocol.ComplexOrderStep{
+			{Action: protocol.ActionPickup, Node: "MARKET-EMPTIES"},
+			{Action: protocol.ActionDropoff, Node: "IN-STAGING"},
+			{Action: protocol.ActionWait, Node: "IN-STAGING"},
+			{Action: protocol.ActionPickup, Node: "IN-STAGING"},
+			{Action: protocol.ActionDropoff, Node: "MARKET"},
+		}, "PRESS", 0},
+		{"the stored steps set a bin on the seat, then end elsewhere", []protocol.ComplexOrderStep{
+			{Action: protocol.ActionPickup, Node: "INDEX-B"},
+			{Action: protocol.ActionDropoff, Node: "PRESS"},
+			{Action: protocol.ActionPickup, Node: "MARKET-EMPTIES"},
+			{Action: protocol.ActionDropoff, Node: "INDEX-B"},
+		}, "PRESS", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			alarms := deliverLegWithStepsAndBin(t, c.steps, c.deliveryNode, &bin)
+			if len(alarms) != c.alarms {
+				t.Fatalf("%d alarm(s), want %d: %+v", len(alarms), c.alarms, alarms)
+			}
+			for _, a := range alarms {
+				if a.CoreNodeName != "PRESS" {
+					t.Errorf("alarm node = %q, want PRESS", a.CoreNodeName)
+				}
+			}
+		})
 	}
 }

@@ -7,11 +7,10 @@ import (
 	"shingoedge/store/counters"
 )
 
-// CounterService owns the counters aggregate's surface: reporting points (PLC
-// tag to style mappings), the counter snapshots polled from those tags, and the
-// hourly counts aggregated for production reporting, one data flow grouped in
-// the store under store/counters. The engine's polling loops reach *store.DB
-// directly. A jump or a reset is counted at the poll like any delta: nothing
+// CounterService owns the counters aggregate's surface: the hourly counts
+// aggregated for production reporting (store/counters). The counters
+// themselves are written by the process's counter edit and the station
+// counters' doors (engine) and read by the poll, straight off *store.DB. A jump or a reset is counted at the poll like any delta: nothing
 // waits on an operator's confirmation.
 type CounterService struct {
 	db *store.DB
@@ -33,10 +32,6 @@ func NewCounterService(db *store.DB, loc *time.Location) *CounterService {
 	}
 	return &CounterService{db: db, loc: loc}
 }
-
-// No reporting-point CRUD here: reporting points are written by the counter
-// sync (engine/warlink.go) and read by PLC polling (cmd/shingoedge/main.go),
-// both straight off *store.DB.
 
 // ── Hourly counts ────────────────────────────────────────────────
 

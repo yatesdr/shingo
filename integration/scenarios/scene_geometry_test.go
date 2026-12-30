@@ -57,7 +57,6 @@ func TestScenario_SceneGeometryRoundTripsAndTheRevisionShortCircuits(t *testing.
 	edgeSubjects := router.NewSubject()
 	router.RegisterSubject(edgeSubjects, protocol.SubjectNodeListResponse, func(_ *protocol.Envelope, resp *protocol.NodeListResponse) {
 		last = resp
-		edge.Engine.SetSceneGraph(resp.ScenePoints)
 		edge.Engine.SetSceneGeometry(resp.SceneRevision, resp.ScenePoints, resp.SceneEdges)
 	})
 	edgeIngestor := protocol.NewIngestor(func(hdr *protocol.RawHeader) bool {
@@ -165,7 +164,7 @@ func TestScenario_SceneGeometryRoundTripsAndTheRevisionShortCircuits(t *testing.
 		t.Error("the name-only response disturbed the Edge cache")
 	}
 	if names := edge.Engine.ScenePointNames(); !names["PLN_ORIGIN"] {
-		t.Error("the validator name set was not refreshed by the name-only response")
+		t.Error("the name-only response took the validator's name set")
 	}
 
 	// 3. A stale revision gets the whole scene back.

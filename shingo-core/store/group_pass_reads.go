@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"log"
 
@@ -210,7 +211,7 @@ func (r *GroupPassReads) FindStoreSlotInLaneExcluding(laneID, owner int64) (*nod
 		if open {
 			return nil, fmt.Errorf("no empty slot in lane %d: %w", laneID, nodes.ErrLaneClosedByClaim)
 		}
-		return nil, fmt.Errorf("no empty slot in lane %d", laneID)
+		return nil, fmt.Errorf("no empty slot in lane %d: %w", laneID, sql.ErrNoRows)
 	}
 	c := *slot
 	return &c, nil

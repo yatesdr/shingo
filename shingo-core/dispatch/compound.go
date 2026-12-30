@@ -14,6 +14,7 @@ import (
 	dplan "shingocore/dispatch/plan"
 	"shingocore/domain"
 	"shingocore/store"
+	"shingocore/store/bins"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
@@ -435,7 +436,11 @@ func (d *Dispatcher) issueLegsTx(tx *sql.Tx, parentOrder *orders.Order, plan *Re
 	var displaced []store.DisplacedForCart
 	var stolen store.Steals
 	for _, step := range plan.Steps {
-		leg, _, err := issue(tx, d.legNeed(parentOrder, step), dplan.Plan{})
+		need, err := legNeed(tx, parentOrder, step)
+		if err != nil {
+			return nil, nil, err
+		}
+		leg, _, err := issue(tx, need, dplan.Plan{})
 		if err != nil {
 			return nil, nil, fmt.Errorf("issue the leg at sequence %d: %w", step.Sequence, err)
 		}
@@ -459,15 +464,18 @@ func (d *Dispatcher) issueLegsTx(tx *sql.Tx, parentOrder *orders.Order, plan *Re
 }
 
 // legNeed is one dig leg as its issue writes it: a move of the step's bin, for
-// its parent, at its turn (Leg), holding no bin row.
-func (d *Dispatcher) legNeed(parentOrder *orders.Order, step ReshuffleStep) Need {
-	// The payload the leg moves, read off the bin it names: the dispatcher picks
-	// the robot's bin-task sequence from PayloadCode. A missing bin loses only
-	// the label, not the leg.
+// its parent, at its turn (Leg), holding no bin row. The payload the leg moves is
+// read off the bin it names, on the issue's own transaction: the dispatcher picks
+// the robot's bin-task sequence from PayloadCode. A bin that is not there loses
+// only the label, not the leg; one that does not read fails the issue.
+// PIN: TestDigIssue_ReadsNothingPastItsTransaction
+func legNeed(tx *sql.Tx, parentOrder *orders.Order, step ReshuffleStep) (Need, error) {
 	var payloadCode string
-	if bin, err := d.db.GetBin(step.BinID); err != nil {
-		log.Printf("dispatch: compound child for bin %d: cannot read payload code: %v", step.BinID, err)
-	} else if bin != nil {
+	bin, err := bins.Get(tx, step.BinID)
+	if readFailed(err) {
+		return Need{}, fmt.Errorf("read bin %d for the leg at sequence %d: %w", step.BinID, step.Sequence, err)
+	}
+	if err == nil {
 		payloadCode = bin.PayloadCode
 	}
 	need := Need{
@@ -509,7 +517,7 @@ func (d *Dispatcher) legNeed(parentOrder *orders.Order, step ReshuffleStep) Need
 	if step.StepType == protocol.StepRetrieve && need.Delivery == "" {
 		need.Delivery = parentOrder.DeliveryNode
 	}
-	return need
+	return need, nil
 }
 
 // legProjects is the station a dig leg's material notices go to: its parent's
@@ -638,9 +646,8 @@ func (d *Dispatcher) advanceCompound(parentOrderID int64, dispatched *bool) erro
 	if next.SourceNode == "" {
 		detail, err := d.emptyPickupDetail(next)
 		if err != nil {
-			log.Printf("dispatch: compound %d child %d — has no pickup, and its bin's slot could not be read: "+
-				"%v (holding the child)", parentOrderID, next.ID, err)
-			d.setQueueReason(next, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
+			d.parkUnread(next, protocol.QueueWaitingForSlot,
+				fmt.Errorf("compound %d: the leg has no pickup, and its bin's slot did not read: %w", parentOrderID, err))
 			return nil
 		}
 		return d.failLegThatCannotBeBuilt(parentOrderID, next, detail)
@@ -653,9 +660,7 @@ func (d *Dispatcher) advanceCompound(parentOrderID int64, dispatched *bool) erro
 	// PIN: TestCompoundLeg_UnreadableNode_HoldsTheLegInsteadOfFailingIt
 	sourceNode, err := d.db.GetNodeByDotName(next.SourceNode)
 	if readFailed(err) {
-		log.Printf("dispatch: compound %d child %d — could not read source node %q: %v (holding the child)",
-			parentOrderID, next.ID, next.SourceNode, err)
-		d.setQueueReason(next, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
+		d.parkUnread(next, protocol.QueueWaitingForSlot, fmt.Errorf("compound %d: read source node %q: %w", parentOrderID, next.SourceNode, err))
 		return nil
 	}
 	if err != nil || sourceNode == nil {
@@ -669,9 +674,7 @@ func (d *Dispatcher) advanceCompound(parentOrderID int64, dispatched *bool) erro
 	if next.DeliveryNode != "" {
 		destNode, err = d.db.GetNodeByDotName(next.DeliveryNode)
 		if readFailed(err) {
-			log.Printf("dispatch: compound %d child %d — could not read delivery node %q: %v (holding the child)",
-				parentOrderID, next.ID, next.DeliveryNode, err)
-			d.setQueueReason(next, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
+			d.parkUnread(next, protocol.QueueWaitingForSlot, fmt.Errorf("compound %d: read delivery node %q: %w", parentOrderID, next.DeliveryNode, err))
 			return nil
 		}
 		if err != nil || destNode == nil {
@@ -786,15 +789,10 @@ func (d *Dispatcher) advanceCompound(parentOrderID int64, dispatched *bool) erro
 		if errors.Is(err, ErrNoDwellSlot) {
 			return d.failLegThatCannotBeBuilt(parentOrderID, next, dplan.ConfigFailure("dwell slot", next.SourceNode))
 		}
-		var swf *StatusWriteFailed
-		if errors.As(err, &swf) {
-			// THE CLAIM COULD NOT BE WRITTEN, which is not the fleet saying no: the
-			// fleet was never asked, and the hand rolled back whole, so nothing is
-			// held. The leg rests `pending` under a read-failed cause for the
-			// re-drive.
-			log.Printf("dispatch: child order %d → dispatched could not be written: %v — NOT dispatching",
-				next.ID, err)
-			d.setQueueReason(next, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{Destination: destName})
+		if IsStatusWriteFailed(err) {
+			// The fleet was not asked, and the hand rolled back whole, so nothing is
+			// held. The leg rests `pending` for the re-drive.
+			d.parkUnread(next, protocol.QueueWaitingForSlot, err)
 			return nil
 		}
 		if ref, ok := AsHandRefusal(err); ok {
@@ -1035,13 +1033,15 @@ func (d *Dispatcher) advanceCompoundChapterEnd(parentOrderID int64) error {
 // quiet lane with no sibling in flight has no floor to re-ask it.
 // PIN: TestCompound_FleetRefusalParksTheLegAndKeepsTheDemand
 func (d *Dispatcher) parkLegOnFleetRefusal(parentOrderID int64, leg *orders.Order, destNode *nodes.Node, cause error) {
-	// A LOST CAS OWNS NOTHING. Another caller won this leg and is dispatching it;
-	// rolling its status back or writing a cause on it would describe the loser's
-	// failure on the winner's live row. Same rule, same reason, as the occupancy
-	// release in commitToFleet.
-	if IsConcurrentTransition(cause) {
-		log.Printf("dispatch: compound %d child %d — fleet handover lost the CAS: %v (another caller "+
-			"owns this leg; leaving it alone)", parentOrderID, leg.ID, cause)
+	// A LOST CAS OR A REFUSED PLAN WRITE OWNS NOTHING (MovedUnderThePass): another
+	// caller won the leg, or it was cancelled or re-planned since the pass read
+	// it, and a status or cause written here would land on a row that moved on.
+	// The occupancy release in commitToFleet holds the same rule. It is ahead of
+	// the trade arm, so a moved leg never ends a trade.
+	// PIN: TestMovedUnderThePass
+	if MovedUnderThePass(cause) {
+		log.Printf("dispatch: compound %d child %d — moved under its fleet handover: %v (leaving it alone)",
+			parentOrderID, leg.ID, cause)
 		return
 	}
 
@@ -1503,12 +1503,18 @@ func (d *Dispatcher) HandleChildOrderFailure(parentOrderID, childOrderID int64) 
 // holds them (TerminalizeOrder deletes its reservations, so a later snapshot
 // is empty and wakes nobody); cancel the parent before the children (so a
 // child's re-drive cannot dissolve the dig and race the parent to `failed`);
-// cascade; then release the lanes from the snapshot.
-// PIN: TestCancelOrder_CascadesAfterResume
-func (d *Dispatcher) CancelOrderWithCascade(order *orders.Order, stationID, reason string, cause CancelCause) {
+// cascade; then release the lanes from the snapshot. The error is the order's
+// own cancel, not written (LifecycleService.CancelOrder): the order is live, and so
+// are its legs, unless another writer ended it first (IsConcurrentTransition).
+// PIN: TestCancelOrder_CascadesAfterResume, TestCancelOrder_ALegEndsOnlyWithItsParent
+func (d *Dispatcher) CancelOrderWithCascade(order *orders.Order, stationID, reason string, cause CancelCause) error {
 	heldLanes := d.digLanesHeld(order.ID)
-	d.lifecycle.CancelOrder(order, stationID, reason, cause)
+	err := d.lifecycle.CancelOrder(order, stationID, reason, cause)
+	if err != nil && !IsConcurrentTransition(err) {
+		return err
+	}
 	d.cancelCompoundChildren(order, stationID, reason, cause, heldLanes)
+	return err
 }
 
 // cancelCompoundChildren cancels the non-terminal children of a compound whose

@@ -320,33 +320,38 @@ type OverflowReader interface {
 
 // OverflowGroupOf is a group's configured overflow destination: the node it
 // names, or nil. With nil, why is "" when none is configured (a real answer, not
-// a missing one) and a sentence when one is configured and unusable. A plain
-// group's overflow is the name in its overflow_destination property, which may
-// not resolve; a kanban has none, whatever a stale copy of the property says
-// (OverflowTargetOf). It is the one lookup behind plan.Planner's
-// OverflowDestination, the cancel-return policy (engine/cancel_return.go) and
-// the loader drains (service/loader_drains.go), so the three read one answer.
+// a missing one) and a sentence when one is configured and unusable, or did not
+// read, err then being the read's. A plain group's overflow is the name in its
+// overflow_destination property, which may not resolve; a kanban has none,
+// whatever a stale copy of the property says (OverflowTargetOf). It is the one
+// lookup behind plan.Planner's OverflowDestination, the home chooser
+// (dispatch/bin_home.go) and the loader drains (service/loader_drains.go), so the
+// three read one answer.
 // PIN: TestOverflow_APlainGroupKeepsItsProperty
-func OverflowGroupOf(db OverflowReader, group *Node) (*Node, string) {
+func OverflowGroupOf(db OverflowReader, group *Node) (dest *Node, why string, err error) {
 	target, err := db.OverflowTargetOf(group.ID)
 	if err != nil {
-		return nil, fmt.Sprintf("overflow of %s could not be read (%v)", group.Name, err)
+		return nil, fmt.Sprintf("overflow of %s could not be read (%v)", group.Name, err), err
 	}
 	if target.Name == "" {
-		return nil, ""
+		return nil, "", nil
 	}
-	dest, err := db.GetNodeByDotName(target.Name)
+	dest, err = db.GetNodeByDotName(target.Name)
 	if err != nil || dest == nil {
-		return nil, fmt.Sprintf("overflow %q of %s does not resolve (%v)", target.Name, group.Name, err)
+		why = fmt.Sprintf("overflow %q of %s does not resolve (%v)", target.Name, group.Name, err)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = nil
+		}
+		return nil, why, err
 	}
 	if dest.ID == group.ID {
 		// A group naming itself is the one-hop rule's degenerate case, and it is
 		// worth refusing explicitly: without this it would re-resolve the same
 		// full group and return the same capacity error, which reads as a
 		// mysterious no-op rather than a configuration mistake.
-		return nil, fmt.Sprintf("overflow of %s names itself", group.Name)
+		return nil, fmt.Sprintf("overflow of %s names itself", group.Name), nil
 	}
-	return dest, ""
+	return dest, "", nil
 }
 
 // ResolveDotNameID is GetByDotName's resolution of a name to a node id, on any

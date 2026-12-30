@@ -7,6 +7,7 @@ import (
 
 	"shingo/protocol"
 	"shingocore/store"
+	storemessaging "shingocore/store/messaging"
 )
 
 // CoreHandler handles the order-channel inbound messages, handing each to the
@@ -76,16 +77,18 @@ func (h *CoreHandler) enqueueEnvelope(msgType, stationID string, env interface{ 
 	return h.db.EnqueueOutbox(h.dispatchTopic, data, msgType, stationID)
 }
 
-// replyData builds and publishes a data reply envelope to the requesting edge station.
+// replyData builds and publishes a data reply envelope to the requesting edge
+// station, its CorID the id of the envelope it answers: the Edge takes a
+// heartbeat ack or a registered reply only when that names an ask of its own
+// process.
+// PIN: TestCoreHandler_TheAckAndTheRegisteredReplyNameTheirAsk
 func (h *CoreHandler) replyData(env *protocol.Envelope, subject string, payload any) {
-	dst := protocol.Address{Role: protocol.RoleEdge, Station: env.Src.Station}
-	reply, err := protocol.NewDataReply(subject, h.coreAddr(), dst, env.ID, payload)
+	data, msgType, err := storemessaging.BuildDataReply(subject, h.stationID, env.Src.Station, env.ID, payload)
 	if err != nil {
-		log.Printf("core_handler: build reply %s: %v", subject, err)
+		log.Printf("core_handler: %v", err)
 		return
 	}
-	msgType := "data.reply." + subject
-	if err := h.enqueueEnvelope(msgType, env.Src.Station, reply); err != nil {
+	if err := h.db.EnqueueOutbox(h.dispatchTopic, data, msgType, env.Src.Station); err != nil {
 		log.Printf("core_handler: enqueue reply %s: %v", subject, err)
 	}
 }
@@ -211,14 +214,21 @@ func (h *CoreHandler) sendStaleNotification(stationID string) {
 // the ask server (shingo-core asks) records it for a kind whose repeat is
 // answered by replaying the first answer.
 func (h *CoreHandler) ReplyAnswer(env *protocol.Envelope, answer *protocol.EdgeAnswer) (int64, error) {
-	dst := protocol.Address{Role: protocol.RoleEdge, Station: env.Src.Station}
-	reply, err := protocol.NewDataReply(protocol.SubjectEdgeAnswer, h.coreAddr(), dst, env.ID, answer)
+	data, msgType, err := storemessaging.BuildDataReply(protocol.SubjectEdgeAnswer, h.stationID, env.Src.Station, env.ID, answer)
 	if err != nil {
 		return 0, err
 	}
-	data, err := reply.Encode()
+	return h.db.EnqueueOutboxReturningID(h.dispatchTopic, data, msgType, env.Src.Station)
+}
+
+// ReplyAct writes the answer to an act of station's log on ex, a row of the
+// outbox: ReplyAnswer's reply, its correlation id the act's uuid, for an act has
+// no envelope of its own. In the transaction that closes the act, the station is
+// told of it if and only if it is closed (acts.Runner).
+func (h *CoreHandler) ReplyAct(ex storemessaging.Execer, station, act string, answer *protocol.EdgeAnswer) error {
+	data, msgType, err := storemessaging.BuildDataReply(protocol.SubjectEdgeAnswer, h.stationID, station, act, answer)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return h.db.EnqueueOutboxReturningID(h.dispatchTopic, data, "data.reply."+protocol.SubjectEdgeAnswer, env.Src.Station)
+	return storemessaging.EnqueueOutbox(ex, h.dispatchTopic, data, msgType, station)
 }

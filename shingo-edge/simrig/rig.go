@@ -58,7 +58,7 @@ const KillExitCode = 3
 const LogPrefix = "sim rig:"
 
 // Spec is one rig: what it does, and the words it acts on. Kind is required;
-// Node, Bin and Order narrow it, each only when set.
+// Node, Bin, Order and Ask narrow it, each only when set.
 type Spec struct {
 	Action Action `json:"action"`
 	// Kind is the envelope's type (order.delivered), or a data word's
@@ -72,6 +72,10 @@ type Spec struct {
 	Bin int64 `json:"bin,omitempty"`
 	// Order is the word body's order_uuid.
 	Order string `json:"order,omitempty"`
+	// Ask narrows an edge.answer rig to the answers of one ask kind, the
+	// answer body's kind (changeover.act): an Edge hears several answers a
+	// second, and a rig on the kind alone takes whichever comes first.
+	Ask string `json:"ask,omitempty"`
 	// Count is how many matching words the rig acts on; 0 is 1. A kill acts
 	// on one.
 	Count int `json:"count,omitempty"`
@@ -133,6 +137,10 @@ func (r *Rig) Arm(spec Spec) (Status, error) {
 	spec.Kind = strings.TrimSpace(spec.Kind)
 	spec.Node = strings.TrimSpace(spec.Node)
 	spec.Order = strings.TrimSpace(spec.Order)
+	spec.Ask = strings.TrimSpace(spec.Ask)
+	if spec.Ask != "" && spec.Kind != protocol.SubjectEdgeAnswer {
+		return Status{}, fmt.Errorf("ask %q narrows an %s rig, not kind %q", spec.Ask, protocol.SubjectEdgeAnswer, spec.Kind)
+	}
 	if spec.Action == ActionKillMidPoll {
 		if err := pollSpec(&spec); err != nil {
 			return Status{}, err
@@ -265,8 +273,8 @@ func (r *Rig) take(w word) (Status, bool) {
 
 // word is what a rig matches a word on.
 type word struct {
-	kind, id, node, order string
-	bin                   int64
+	kind, id, node, order, ask string
+	bin                        int64
 }
 
 func (w word) String() string {
@@ -279,6 +287,9 @@ func (w word) String() string {
 	}
 	if w.order != "" {
 		s += " order=" + w.order
+	}
+	if w.ask != "" {
+		s += " ask=" + w.ask
 	}
 	return s
 }
@@ -302,6 +313,7 @@ func readWord(env *protocol.Envelope) word {
 		DeliveryNode string `json:"delivery_node"`
 		BinID        int64  `json:"bin_id"`
 		OrderUUID    string `json:"order_uuid"`
+		Kind         string `json:"kind"`
 	}
 	_ = json.Unmarshal(body, &f)
 	for _, n := range []string{f.CoreNodeName, f.Location, f.Node, f.DeliveryNode} {
@@ -311,6 +323,9 @@ func readWord(env *protocol.Envelope) word {
 		}
 	}
 	w.bin, w.order = f.BinID, f.OrderUUID
+	if w.kind == protocol.SubjectEdgeAnswer {
+		w.ask = f.Kind
+	}
 	return w
 }
 
@@ -318,7 +333,8 @@ func matches(s Spec, w word) bool {
 	return s.Kind == w.kind &&
 		(s.Node == "" || s.Node == w.node) &&
 		(s.Bin == 0 || s.Bin == w.bin) &&
-		(s.Order == "" || s.Order == w.order)
+		(s.Order == "" || s.Order == w.order) &&
+		(s.Ask == "" || s.Ask == w.ask)
 }
 
 func describeSpec(s Spec) string {
@@ -331,6 +347,9 @@ func describeSpec(s Spec) string {
 	}
 	if s.Order != "" {
 		d += " order=" + s.Order
+	}
+	if s.Ask != "" {
+		d += " ask=" + s.Ask
 	}
 	if s.Delay > 0 {
 		d += " delay=" + s.Delay.String()

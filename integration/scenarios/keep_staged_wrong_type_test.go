@@ -2,11 +2,10 @@
 // the state it leaves and the person's way out of it.
 //
 // The Edge did not order this bin, so no landing kick sees it, and the Edge
-// reads any unstamped empty as right for a produce claim, so the request takes
-// it and no reconcile sends it back. Core refuses it for the swap's pickup. The
-// exit is a Core manual move of the empty off the spot, then the keeper — the
-// board's RESUME at once, or its sweep within a minute — refills the spot with a
-// right-type empty, and the swap takes it.
+// reads any unstamped empty as right for a produce claim, so no reconcile
+// sends it back. Core refuses it as the swap's spare, and the swap waits to set
+// its own bin down there. The exit is a Core manual move of the empty off the
+// spot: the swap then fetches a right-type empty from the market.
 //
 //go:build docker
 
@@ -151,8 +150,8 @@ func TestScenario_KeepStagedWrongTypeEmpty_CoreMoveIsTheExit(t *testing.T) {
 		}
 	}
 	if len(legs) != 2 || len(refills) != 0 {
-		t.Fatalf("the call made legs=%d refills=%d, want 2 and 0: Edge reads the wrong empty as a standing spare, "+
-			"and a request orders nothing for the spot", len(legs), len(refills))
+		t.Fatalf("the call made legs=%d refills=%d, want 2 and 0: a request orders nothing for the spot", len(legs),
+			len(refills))
 	}
 
 	// THE STATE. What the station and Core's order page say about it.
@@ -194,32 +193,6 @@ func TestScenario_KeepStagedWrongTypeEmpty_CoreMoveIsTheExit(t *testing.T) {
 	}
 	sim.DriveSimpleLifecycle(move.VendorOrderID)
 	settle()
-	// The keeper refills the cleared spot: the board's RESUME runs it at once.
-	mustNil(t, edge.Engine.ResumeKeepStaged(nodeID), "RESUME")
-	settle()
-	all, err = edge.DB.ListOrdersByProcess(processID)
-	mustNil(t, err, "edge rows")
-	refills = nil
-	for _, o := range all {
-		if o.OrderType != protocol.OrderTypeComplex && o.DeliveryNode == spot {
-			refills = append(refills, o)
-		}
-	}
-	if len(refills) != 1 {
-		t.Fatalf("refills after RESUME = %d, want the keeper's 1", len(refills))
-	}
-	var landed *coreorders.Order
-	eventually("the refill to go once the spot clears", func() bool {
-		if c := coreOf(refills[0]); c.VendorOrderID != "" {
-			landed = c
-			return true
-		}
-		return false
-	})
-	if coreCart(landed) == nil || *coreCart(landed) != rightEmpty.ID {
-		t.Fatalf("the refill holds bin %v, want the right-type empty %d", coreCart(landed), rightEmpty.ID)
-	}
-	sim.DriveSimpleLifecycle(landed.VendorOrderID)
 	eventually("the swap to take the right empty", func() bool {
 		for _, l := range legs {
 			if c := coreOf(l); c.VendorOrderID != "" && coreCart(c) != nil && *coreCart(c) == rightEmpty.ID {

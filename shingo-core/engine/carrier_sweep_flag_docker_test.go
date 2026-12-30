@@ -4,6 +4,7 @@ package engine
 
 import (
 	"testing"
+	"time"
 
 	"shingo/protocol/testutil"
 	"shingocore/internal/testdb"
@@ -75,6 +76,45 @@ func TestSweepCarriedBins_TheTickStopsWhenNoCarrierNodeIsLeft(t *testing.T) {
 	eng.sweepCarriedBins()
 	if nodeNamed(t, db, bins.CarrierNodePrefix+"AMR-FLAG") {
 		t.Error("the tick did not retire the empty carrier node it was told about")
+	}
+}
+
+// A bin on its way onto its robot's carrier node keeps the node: the node is
+// made before the bin's move commits, and is empty until then. The bin's row is
+// held here, so the move waits with the node made, and a sweep runs in between.
+// The sweep leaves every carrier node; the next one retires the empty ones.
+func TestSweepCarriedBins_LeavesTheNodeABinIsMovingOnto(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	eng := newUnstartedEngine(t, db, testdb.NewTrackingBackend())
+	bin, ord := seedStranded(t, db, "AMR-PARK")
+	cacheRobot(eng, loadedDeck("AMR-PARK"))
+	stray := &nodes.Node{Name: bins.CarrierNodePrefix + "STRAY", IsSynthetic: true, Enabled: true}
+	testutil.MustNoErr(t, db.CreateNode(stray), "create stray carrier")
+
+	tx, err := db.Begin()
+	testutil.MustNoErr(t, err, "begin")
+	defer tx.Rollback() //nolint:errcheck // rolled back below
+	_, err = tx.Exec(`SELECT 1 FROM bins WHERE id=$1 FOR UPDATE`, bin.ID)
+	testutil.MustNoErr(t, err, "hold the bin's row")
+	parked := make(chan struct{})
+	go func() { defer close(parked); eng.inferStrandedTransitBin(ord.ID) }()
+	testutil.AssertEventually(t, 5*time.Millisecond, 10*time.Second, func() bool {
+		var waiting int
+		testutil.MustNoErr(t, db.QueryRow(`SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting), "lock waiters")
+		return waiting > 0 && nodeNamed(t, db, bins.CarrierNodePrefix+"AMR-PARK")
+	})
+	eng.sweepCarriedBinsAll()
+	testutil.MustNoErr(t, tx.Rollback(), "let the bin's row go")
+	<-parked
+
+	if got := binNodeName(t, db, bin.ID); got != bins.CarrierNodePrefix+"AMR-PARK" {
+		t.Errorf("the bin is at %s (%q), want on its robot, whose deck is loaded", got, binNote(t, db, bin.ID))
+	}
+	eng.sweepCarriedBins()
+	if nodeNamed(t, db, stray.Name) {
+		t.Error("the next sweep left an empty carrier node")
 	}
 }
 

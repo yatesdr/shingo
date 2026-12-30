@@ -677,6 +677,12 @@ async function open(opts) {
         vm.runInContext(read(path.join(STATIC, rel)), ctx, { filename: rel });
     }
     vm.runInContext(read(path.join(SHARED, 'esc.js')).replace(/^export\s+/mg, ''), ctx, { filename: 'esc.js' });
+    // START's confirm (changeover-start.js) runs here for real, its names on
+    // the realm as the page's blanked import of it expects. The harness opens
+    // no event stream, so its onSSE is a subscription no event reaches.
+    ctx.onSSE = () => () => {};
+    vm.runInContext(read(path.join(STATIC, 'js', 'changeover-start.js')).replace(/^import[^;]+;[ \t]*$/mg, '')
+        .replace(/^export\s+/mg, ''), ctx, { filename: 'changeover-start.js' });
     const flow = loadFlow();
     Object.assign(ctx, {
         renderFlowPicture: flow.renderFlowPicture, pictureRows: flow.pictureRows,

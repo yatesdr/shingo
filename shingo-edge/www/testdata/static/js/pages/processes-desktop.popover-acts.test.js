@@ -4344,7 +4344,7 @@ async function settingsSectionsPins(h) {
     const page = o => {
         o = o || {};
         const writes = [];
-        let sw = o.autoReorder || { positions: 4, switched_off: 0 };
+        let sw = o.autoReorder || { on: true };
         const ctx = loadPage(Object.assign(o.stations ? { stations: o.stations, stationNodes: o.stationNodes } : {},
             o.composer ? { composer: o.composer } : {}, o.processes ? { processes: o.processes } : {}, {
             allowSheet: true, hash: '#tab=settings', extraIds: { 'sp-st': pickerHost('sp-st'), 'pd-scrlines': pickerHost('pd-scrlines') },
@@ -4356,7 +4356,7 @@ async function settingsSectionsPins(h) {
                 if (method === 'GET') return null;
                 writes.push({ method: method, url: url, body: init.body ? JSON.parse(init.body) : null });
                 if (url === '/api/processes/1/auto-reorder') {
-                    sw = { positions: 4, switched_off: 4,
+                    sw = { on: false,
                         last_flip: { turned_on: false, by: 's.brown', source: 'processes', at: '2026-11-14T10:32:00Z' } };
                 }
                 return okJSON({ ok: true });
@@ -4394,6 +4394,39 @@ async function settingsSectionsPins(h) {
             '<h2>Screens and positions</h2>', '<h2>Routing set</h2>', '<h2>Position settings</h2>', '<h2>Changeover</h2>']) {
             if (html.indexOf(gone) >= 0) throw new Error('Settings still draws ' + gone);
         }
+    });
+
+    // THE OFFERED START LIGHTS WITHOUT A RELOAD: greyed until the Edge has
+    // the bins, its item is read again on the page's timer, and the tab is
+    // drawn once, when it lights. With nothing greyed the timer reads nothing.
+    await pin('a health item\'s START greyed until the bins are known lights by itself', async () => {
+        const intervals = [];
+        let waits = true;
+        let reads = 0;
+        const ctx = loadPage({
+            allowSheet: true, hash: '#tab=settings', intervals,
+            extraIds: { 'sp-st': pickerHost('sp-st'), 'pd-scrlines': pickerHost('pd-scrlines') },
+            fetch: url => {
+                if (url !== '/api/processes/1/catid-health') return null;
+                reads++;
+                return okJSON({ items: [{ kind: 'wrong_part', severity: 'red', headline: 'The PLC is on 1002',
+                    action: Object.assign({ kind: 'start_changeover', to_style_id: 20, to_style_name: 'ALT' }, waits ? { waits: true } : {}) }] });
+            },
+        });
+        ctx.win.CatidHealth = require(path.join(SRC_DIR, 'catid-health.js'));
+        const start = () => (ctx.root.innerHTML.match(/<button[^>]*data-act="ch-start"[^>]*>/) || [''])[0];
+        await settle();
+        intervals[0]();
+        await settle();
+        if (start().indexOf(' disabled') < 0) throw new Error('Core not heard, the item\'s START reads ' + JSON.stringify(start()));
+        waits = false;
+        intervals[0]();
+        await settle();
+        if (!start() || start().indexOf(' disabled') >= 0) throw new Error('Core heard, the item\'s START reads ' + JSON.stringify(start()));
+        const was = reads;
+        intervals[0]();
+        await settle();
+        if (reads !== was) throw new Error('nothing is greyed, and the timer read the items again');
     });
 
     // A DOT WHERE SOMETHING STILL NEEDS FILLING IN, with why, said where it is
@@ -4484,7 +4517,7 @@ async function settingsSectionsPins(h) {
         if (ctx.writes.length) throw new Error('the switch wrote before Save: ' + JSON.stringify(ctx.writes));
         if (prov(ctx) !== 'Unsaved changes') throw new Error('the switch is not in the draft: ' + prov(ctx));
         const off = '<button class="pd-chk" data-act="ar-toggle" role="switch" aria-checked="false"></button>' +
-            '<span class="pd-swmean">Off · no position asks on its own</span>';
+            '<span class="pd-swmean">Off · no position asks on its own, and no spare is kept staged</span>';
         if (lineRow(ctx.root.innerHTML) !== off) throw new Error('pressed, the line reads ' + JSON.stringify(lineRow(ctx.root.innerHTML)));
         findIn(ctx.root, '[data-set="save"]')[0].click();
         for (let i = 0; i < 3; i++) await settle();
@@ -4496,12 +4529,13 @@ async function settingsSectionsPins(h) {
         if (prov(ctx) !== 'No unsaved changes') throw new Error('the bar after Save reads ' + prov(ctx));
     });
 
-    // A LINE SWITCHED OFF AT SOME OF ITS POSITIONS says so while the switch
-    // stands where it was read.
-    await pin('a line off at some positions says how many, until the switch is pressed', async () => {
-        const ctx = page({ autoReorder: { positions: 4, switched_off: 2 } });
+    // A LINE READ OFF stands off, the switch where it was read, until it is
+    // pressed. Before the switch was the line's setting, a line off at some
+    // of its positions said how many.
+    await pin('a line read off says it is off, until the switch is pressed', async () => {
+        const ctx = page({ autoReorder: { on: false } });
         await settle();
-        if (lineRow(ctx.root.innerHTML).indexOf('<span class="pd-swmean">Off at 2 of 4 positions</span>') < 0) {
+        if (lineRow(ctx.root.innerHTML).indexOf('<span class="pd-swmean">Off · no position asks on its own, and no spare is kept staged</span>') < 0) {
             throw new Error('the line reads ' + JSON.stringify(lineRow(ctx.root.innerHTML)));
         }
         click(ctx.root, ctx.doc, { act: 'ar-toggle' });

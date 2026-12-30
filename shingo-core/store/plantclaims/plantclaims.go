@@ -424,6 +424,30 @@ func ProcessesByNode(db *sql.DB) (map[string][]string, error) {
 	return out, rows.Err()
 }
 
+// PairedPositions returns node and every position a claim at node names as its
+// pair (style_claims.paired_core_node: an Index press's back), node first, each
+// once: the process's positions a swap at node acts on. A node no claim names
+// returns node alone. One statement.
+// PIN: TestPairedPositions
+func PairedPositions(db *sql.DB, node string) ([]string, error) {
+	out := []string{node}
+	rows, err := db.Query(`SELECT DISTINCT paired_core_node FROM style_claims
+		WHERE core_node_name = $1 AND paired_core_node <> '' AND paired_core_node <> $1
+		ORDER BY 1`, node)
+	if err != nil {
+		return nil, fmt.Errorf("plantclaims paired positions of %s: %w", node, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("plantclaims paired positions of %s: scan: %w", node, err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // ProcessStations maps each process to the station that published it
 // (process_styles.station_uid). A process with no recorded station is absent:
 // the sourceability feed sends those to every station.

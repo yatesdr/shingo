@@ -34,19 +34,14 @@ type fakeDeltaSink struct {
 	flushCount    int
 	boundaryCalls []int64
 
-	// bindCalls / clearActiveCalls record BindActiveBin and
-	// LeaveSeat invocations for tests that assert on slot-pointer
-	// lifecycle.
-	bindCalls        []fakeBindCall
-	clearActiveCalls []int64
-	setClaimCalls    []fakeSetClaimCall
-	//nolint:unused // asserted by the clear-route epoch tests
-	setClaimCountAndEpochCalls []fakeSetClaimCountAndEpochCall
-	countFromCoreCalls         []fakeManualLoadCall
-	landCalls                  []fakeLandCall
-	manualLoadCalls            []fakeManualLoadCall
-	onBinPickedUpCalls         []*int64
-	captureToLinesideCalls     []uop.CaptureEvent
+	// clearActiveCalls records LeaveSeat invocations for tests that assert
+	// on slot-pointer lifecycle.
+	clearActiveCalls       []int64
+	setClaimCalls          []fakeSetClaimCall
+	countFromCoreCalls     []processes.CoreCount
+	landCalls              []fakeLandCall
+	onBinPickedUpCalls     []*int64
+	captureToLinesideCalls []uop.CaptureEvent
 
 	// db (optional) — when set, the slot verbs and the capture also
 	// perform the underlying write via *store.DB so tests asserting on
@@ -65,14 +60,9 @@ type writeActiveBinIDer interface {
 	SetProcessNodeActiveBinID(processNodeID int64, activeBinID *int64) error
 	ClearProcessNodeActiveBinAndCount(processNodeID int64) error
 	LeaveProcessNodeSeat(ex processes.DBTX, processNodeID int64, l processes.Leave) (bool, error)
-	SetProcessNodeActiveBinIDAndEpoch(processNodeID int64, activeBinID *int64, deltaEpoch int64) error
 	SetProcessNodeRuntimeWithBinAndEpoch(processNodeID int64, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOP int) error
-	SetProcessNodeRuntimeForLoadIn(ex processes.DBTX, read processes.Carrier, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOP int) (bool, error)
 	SetProcessNodeActiveClaim(processNodeID int64, activeClaimID *int64) error
-	SetProcessNodeRuntimeClaimCountAndEpoch(read processes.Carrier, activeClaimID *int64, remainingUOP int, binID, deltaEpoch int64, by string) (bool, error)
-	SetProcessNodeCountFromCoreIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error)
-	BindEmptySlotUnlessDeparted(processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error)
-	BindEmptySlotUnlessDepartedIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error)
+	SetProcessNodeCountFromCoreIn(ex processes.DBTX, c processes.CoreCount) (bool, error)
 	BindLandingAt(processNodeID int64, l processes.LandingBind) (bool, bool, error)
 	BindLandingIn(ex processes.DBTX, processNodeID int64, l processes.LandingBind) (bool, bool, error)
 	CaptureLinesideBucket(nodeID int64, payloadCode string, qty int) (int, error)
@@ -118,27 +108,6 @@ func (s *fakeDeltaSink) MarkAttributionBoundary(nodeID int64) error {
 	return nil
 }
 
-// fakeBindCall is one BindActiveBin call the fake recorded. Tests asserting on
-// slot lifecycle can read bindCalls / clearActiveCalls to verify which (nodeID,
-// binID) pairs were bound or cleared.
-type fakeBindCall struct {
-	NodeID int64
-	BinID  int64
-	Epoch  int64
-}
-
-// BindActiveBin records the pointer write, and with a db makes it.
-func (s *fakeDeltaSink) BindActiveBin(nodeID, binID int64, deltaEpoch int64) error {
-	s.mu.Lock()
-	s.bindCalls = append(s.bindCalls, fakeBindCall{nodeID, binID, deltaEpoch})
-	db := s.db
-	s.mu.Unlock()
-	if db != nil {
-		return db.SetProcessNodeActiveBinIDAndEpoch(nodeID, &binID, deltaEpoch)
-	}
-	return nil
-}
-
 // LeaveSeat records the leave as a clear and, with a db, runs the real
 // statement; with no db it reports a cart bound and left: the
 // recorded-calls-only fixtures call the verb to say a cart left.
@@ -170,28 +139,6 @@ func (s *fakeDeltaSink) SetClaim(nodeID int64, activeClaimID *int64) error {
 	return nil
 }
 
-type fakeSetClaimCountAndEpochCall struct {
-	NodeID  int64
-	ClaimID *int64
-	UOP     int
-	BinID   int64
-	Epoch   int64
-}
-
-// SetClaimCountAndEpoch records the call and, with a db, makes the guarded
-// write; with no db it reports the count landed.
-func (s *fakeDeltaSink) SetClaimCountAndEpoch(read processes.Carrier, activeClaimID *int64, uop int, binID, deltaEpoch int64, by string) (bool, error) {
-	s.mu.Lock()
-	s.setClaimCountAndEpochCalls = append(s.setClaimCountAndEpochCalls,
-		fakeSetClaimCountAndEpochCall{read.NodeID(), activeClaimID, uop, binID, deltaEpoch})
-	db := s.db
-	s.mu.Unlock()
-	if db != nil {
-		return db.SetProcessNodeRuntimeClaimCountAndEpoch(read, activeClaimID, uop, binID, deltaEpoch, by)
-	}
-	return true, nil
-}
-
 type fakeLandCall struct {
 	NodeID int64
 	Bind   processes.LandingBind
@@ -210,48 +157,15 @@ func (s *fakeDeltaSink) Land(ex processes.DBTX, nodeID int64, l processes.Landin
 	return true, true, nil
 }
 
-type fakeManualLoadCall struct {
-	NodeID  int64
-	ClaimID *int64
-	BinID   *int64
-	Epoch   int64
-	UOP     int
-}
-
-// ManualLoad records the call and, with a db, makes the LOAD's guarded write;
-// with no db it reports the write landed.
-func (s *fakeDeltaSink) ManualLoad(ex processes.DBTX, read processes.Carrier, activeClaimID *int64, binID *int64, deltaEpoch int64, uop int) (bool, error) {
+// CountFromCore records the count and, with a db, makes the guarded write;
+// with no db it reports it landed.
+func (s *fakeDeltaSink) CountFromCore(ex processes.DBTX, c processes.CoreCount) (bool, error) {
 	s.mu.Lock()
-	s.manualLoadCalls = append(s.manualLoadCalls, fakeManualLoadCall{read.NodeID(), activeClaimID, binID, deltaEpoch, uop})
+	s.countFromCoreCalls = append(s.countFromCoreCalls, c)
 	db := s.db
 	s.mu.Unlock()
 	if db != nil {
-		return db.SetProcessNodeRuntimeForLoadIn(ex, read, activeClaimID, binID, deltaEpoch, uop)
-	}
-	return true, nil
-}
-
-// CountFromCore records the call and, with a db, makes the guarded count
-// write; with no db it reports the count landed.
-func (s *fakeDeltaSink) CountFromCore(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error) {
-	s.mu.Lock()
-	s.countFromCoreCalls = append(s.countFromCoreCalls, fakeManualLoadCall{nodeID, activeClaimID, &binID, deltaEpoch, uop})
-	db := s.db
-	s.mu.Unlock()
-	if db != nil {
-		return db.SetProcessNodeCountFromCoreIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop, by)
-	}
-	return true, nil
-}
-
-// BindStagedUnlessDeparted delegates to the store's guarded bind; with no db
-// it reports a bind, as the recorded-calls-only tests expect a clean path.
-func (s *fakeDeltaSink) BindStagedUnlessDeparted(ex processes.DBTX, nodeID int64, activeClaimID *int64, binID, deltaEpoch int64, uop int, by string) (bool, error) {
-	s.mu.Lock()
-	db := s.db
-	s.mu.Unlock()
-	if db != nil {
-		return db.BindEmptySlotUnlessDepartedIn(ex, nodeID, activeClaimID, binID, deltaEpoch, uop, by)
+		return db.SetProcessNodeCountFromCoreIn(ex, c)
 	}
 	return true, nil
 }
@@ -386,9 +300,9 @@ func TestRegression_RuntimeUOPGoesNegativeOnOverpack(t *testing.T) {
 	eng.SetInventoryDeltaSink(sink)
 
 	// One overpack tick of 8 against a runtime of 3 → -5.
-	eng.Events.Emit(Event{Type: EventCounterDelta, Payload: CounterDeltaEvent{
+	countStrokes(eng, CounterDeltaEvent{
 		ProcessID: processID, StyleID: styleID, Delta: 8,
-	}})
+	})
 
 	rtRt, errRt := db.GetProcessNodeRuntime(nodeID)
 	rt := testutil.Must(t, rtRt, errRt, "load node runtime")
@@ -446,13 +360,10 @@ func TestRegression_DrainLinesideAttribution(t *testing.T) {
 	sink := &fakeDeltaSink{}
 	eng.SetInventoryDeltaSink(sink)
 
-	eng.Events.Emit(Event{
-		Type: EventCounterDelta,
-		Payload: CounterDeltaEvent{
-			ProcessID: processID,
-			StyleID:   styleID,
-			Delta:     10,
-		},
+	countStrokes(eng, CounterDeltaEvent{
+		ProcessID: processID,
+		StyleID:   styleID,
+		Delta:     10,
 	})
 
 	// Pile: one dirty mark carrying the drain of 7.
@@ -514,13 +425,10 @@ func TestRegression_NoBucketAllToBin(t *testing.T) {
 	sink := &fakeDeltaSink{}
 	eng.SetInventoryDeltaSink(sink)
 
-	eng.Events.Emit(Event{
-		Type: EventCounterDelta,
-		Payload: CounterDeltaEvent{
-			ProcessID: processID,
-			StyleID:   styleID,
-			Delta:     5,
-		},
+	countStrokes(eng, CounterDeltaEvent{
+		ProcessID: processID,
+		StyleID:   styleID,
+		Delta:     5,
 	})
 
 	if len(sink.bucketCalls) != 0 {
@@ -552,13 +460,10 @@ func TestRegression_NoSinkNoEmissionDoesNotPanic(t *testing.T) {
 	eng.wireEventHandlers()
 	// Deliberately do NOT call SetInventoryDeltaSink.
 
-	eng.Events.Emit(Event{
-		Type: EventCounterDelta,
-		Payload: CounterDeltaEvent{
-			ProcessID: processID,
-			StyleID:   styleID,
-			Delta:     1,
-		},
+	countStrokes(eng, CounterDeltaEvent{
+		ProcessID: processID,
+		StyleID:   styleID,
+		Delta:     1,
 	})
 
 	runtimeRt, errRt := db.GetProcessNodeRuntime(nodeID)
@@ -599,13 +504,10 @@ func TestRegression_BinAttributionRequiresActiveBinID(t *testing.T) {
 	sink := &fakeDeltaSink{}
 	eng.SetInventoryDeltaSink(sink)
 
-	eng.Events.Emit(Event{
-		Type: EventCounterDelta,
-		Payload: CounterDeltaEvent{
-			ProcessID: processID,
-			StyleID:   styleID,
-			Delta:     2,
-		},
+	countStrokes(eng, CounterDeltaEvent{
+		ProcessID: processID,
+		StyleID:   styleID,
+		Delta:     2,
 	})
 
 	if len(sink.binCalls) != 0 {
@@ -654,8 +556,8 @@ func TestConsume_DrawsPiecesPerCycleAtEveryConsumePath(t *testing.T) {
 	eng := testEngine(t, db)
 
 	for range 100 {
-		eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
-		eng.handleLineCounterDelta(LineCounterDeltaEvent{ProcessID: f.ProcessID, CounterID: lc, StyleID: f.StyleID,
+		countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
+		countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, CounterID: lc, StyleID: f.StyleID,
 			Kind: plc.TickToday, Delta: 1})
 	}
 	got := tickOutcomes(t, db, f)
@@ -666,7 +568,7 @@ func TestConsume_DrawsPiecesPerCycleAtEveryConsumePath(t *testing.T) {
 	}
 
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(f.node(t, "CELL"), binPtr(f.ClaimIDs["CELL"]), &b1, 5), "5 left")
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
 	if got := runtimeOf(t, eng, f.node(t, "CELL")).RemainingUOPCached; got != -3 {
 		t.Errorf("8 against 5 = %d, want -3: the draw takes the count below 0", got)
 	}
@@ -695,12 +597,12 @@ func TestConsume_DrawsAtTheBinsPart(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.recordLinesideCarrier(f.node(t, "CELL"), "SEAT_CELL", domain.KnownCarrier("SYN-S2"), domain.CarrierFromOperator)
 
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
 	if got := runtimeOf(t, eng, f.node(t, "CELL")).RemainingUOPCached; got != 398 {
 		t.Errorf("a cart of SYN-S2 at a claim of SYN-S8 after a cycle = %d, want 398: it draws its own part's 2", got)
 	}
 	eng.recordLinesideCarrier(f.node(t, "CELL"), "SEAT_CELL", domain.KnownCarrier("SYN-S8"), domain.CarrierFromOperator)
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
 	if got := runtimeOf(t, eng, f.node(t, "CELL")).RemainingUOPCached; got != 390 {
 		t.Errorf("a cart of the claim's own part after a cycle = %d, want 390: it draws the claim's 8", got)
 	}
@@ -757,7 +659,7 @@ func TestProduce_TwoSpotsOfOnePartShareTheStep(t *testing.T) {
 	})
 	eng := testEngine(t, db)
 	for _, step := range []int64{2, 4, 1} {
-		eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: step})
+		countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: step})
 	}
 	got := tickOutcomes(t, db, f)
 	for suffix, want := range map[string]int{"A": 4, "B": 3, "LH": 7, "RH": 7} {
@@ -794,7 +696,7 @@ func TestProduce_AnABPairIsOneSpot(t *testing.T) {
 		}
 		f := seedWalkerProcess(t, db, "ABP", spots)
 		eng := testEngine(t, db)
-		eng.handleCounterDelta(CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 4})
+		countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 4})
 		got := tickOutcomes(t, db, f)
 		if got["PA"].Remaining != c.wantLit || got["PB"].Remaining != 0 {
 			t.Errorf("%s: the pair = %d / %d, want %d at its first lit side and 0 at its second", c.name,

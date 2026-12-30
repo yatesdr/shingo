@@ -306,6 +306,7 @@ func TestApiOrders_CreateComplexOrder_NamesItsNodesPress(t *testing.T) {
 		StyleID: sid, CoreNodeName: "API-PRESS", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeSingleRobot, InboundStaging: "API-IN", OutboundStaging: "API-OUT",
 		OutboundDestination: "API-DEST", PayloadCode: "API-PART",
+		InboundSource: "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("claim: %v", err)
 	}
@@ -852,11 +853,11 @@ func TestApiOrders_DecodeHelper_StringInsteadOfInt(t *testing.T) {
 	}
 }
 
-// TestApiOrders_AbortPausesThePositionsAutoReorder: the Orders page's cancel
-// is a person's cancel door. It cancels the order and pauses its position's
-// auto-reorder (orders.Manager.CancelOrderByPerson), so the sweep does not ask
-// again a minute after a person said stop.
-func TestApiOrders_AbortPausesThePositionsAutoReorder(t *testing.T) {
+// TestApiOrders_ACancelHoldsThePositionsAutoReorder: the Orders page's cancel
+// is a person's cancel door. It cancels the order and holds its position's
+// auto-reorder as a person's (orders.Manager.CancelOrderByPerson), so nothing
+// asks there again until a person restarts it.
+func TestApiOrders_ACancelHoldsThePositionsAutoReorder(t *testing.T) {
 	t.Parallel()
 	h, r := newTestHandlers(t)
 	r.Post("/api/orders/{orderID}/cancel", h.apiCancelOrder)
@@ -879,8 +880,8 @@ func TestApiOrders_AbortPausesThePositionsAutoReorder(t *testing.T) {
 	}
 	rt, err := db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read runtime")
-	if rt.ReorderHold != domain.ReorderHoldPaused {
-		t.Errorf("after a person's abort the position holds %q, want paused", rt.ReorderHold)
+	if rt.AutoReorder.Held != domain.HoldPerson {
+		t.Errorf("after a person's cancel the position holds %q, want a person's hold", rt.AutoReorder.Held)
 	}
 }
 

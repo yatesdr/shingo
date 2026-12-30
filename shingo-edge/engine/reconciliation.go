@@ -17,3 +17,7 @@ func (e *Engine) HandleOrderStatusSnapshots(items []protocol.OrderStatusSnapshot
 func (e *Engine) HandleUnlistedOrders(items []protocol.OrderProjection) {
 	e.coreSync.HandleUnlistedOrders(items)
 }
+
+func (e *Engine) EndOrdersCoreDoesNotHold(corID string, items []protocol.OrderStatusSnapshot) {
+	e.coreSync.EndOrdersCoreDoesNotHold(corID, items)
+}

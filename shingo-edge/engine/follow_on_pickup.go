@@ -15,10 +15,10 @@ import (
 // (carrierToPosition), on the lifting leg's origin, which the pair's plan
 // counted. The pair's stored steps decide (followOnPositions), not the refill
 // setting, so an edit between dispatch and lift neither doubles nor starves the
-// back. It orders once: under the cell's prime lock, tried and not waited for
+// back. It orders once: under the cell's lock, tried and not waited for
 // (this runs in the message handler), and only when nothing already places a
 // carrier there (LiveOrderPlacing, unreadable counting as placing); a miss is
-// logged and the next REQUEST primes the back. The claim is read target first.
+// logged, and Core brings the back its bin as it sends the next swap. The claim is read target first.
 // PIN: TestRobot3_TheStepsDecideNotTheSetting, TestRobot3_RobotTwosLiftOrdersTheBackItsCarrierOnce
 func (e *Engine) followOnOnPickup(order *domain.Order, location string) {
 	if order == nil || order.ProcessNodeID == nil || location == "" || order.OrderType != protocol.OrderTypeComplex {
@@ -40,10 +40,19 @@ func (e *Engine) followOnOnPickup(order *domain.Order, location string) {
 	if len(followOnPositions([]string{location}, legs...)) == 0 {
 		return
 	}
-	mu := e.primeNodeLock(claim)
+	// At a changing position (changingTask) only the changeover's own legs,
+	// the pair its task links, whose plan counts their follow-ons, make one,
+	// and none while the changeover is cancelling (its row).
+	// PIN: TestRobot3_AChangingPositionGetsOnlyTheChangeoversFollowOn
+	if task, co := e.changingTask(node); task != nil && (!taskLinksLeg(task, order) || co.State == domain.ChangeoverCancelling) {
+		e.logFn("follow-on: order %d lifted %s, but %s is changing in changeover %d — no carrier made",
+			order.ID, location, claim.CoreNodeName, task.ProcessChangeoverID)
+		return
+	}
+	mu := e.cellLockFor(claim)
 	if !mu.TryLock() {
 		e.logFn("follow-on: order %d lifted %s, but %s's cell is being decided (its lock is held) — "+
-			"no carrier made; the next REQUEST primes %s", order.ID, location, claim.CoreNodeName, location)
+			"no carrier made; Core brings %s one for the next swap", order.ID, location, claim.CoreNodeName, location)
 		return
 	}
 	defer mu.Unlock()
@@ -53,11 +62,11 @@ func (e *Engine) followOnOnPickup(order *domain.Order, location string) {
 			order.ID, location, err)
 		return
 	}
-	if placing[location] != orders.PlacingNone {
+	if placing != orders.PlacingNone {
 		e.debugFn("follow-on: order %d lifted %s; a carrier is already coming there", order.ID, location)
 		return
 	}
-	made, err := e.carrierToPosition(node.ID, claim, location, 1, e.liftingLegOrigin(order))
+	made, err := e.carrierToPosition(node, claim, location, 1, e.liftingLegOrigin(order))
 	if err != nil {
 		e.logFn("follow-on: order %d lifted %s: the next carrier could not be ordered: %v", order.ID, location, err)
 		return

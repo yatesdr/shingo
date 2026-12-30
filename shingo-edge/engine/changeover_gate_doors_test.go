@@ -59,7 +59,7 @@ func gateDoorRig(t *testing.T) (eng *Engine, pid, a, b int64, nodes map[string]*
 		parts = append(parts, domain.ParticipantInput{CoreNodeName: node, Role: domain.ParticipantRoleTask})
 	}
 	parts = append(parts, domain.ParticipantInput{CoreNodeName: "N-INDEXED", Role: domain.ParticipantRoleIndexedOver})
-	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, in, parts, ns)
+	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", in, parts, ns)
 	testutil.MustNoErr(t, err, "the changeover A -> B")
 	nodes = map[string]*processes.Node{}
 	for i := range ns {

@@ -110,9 +110,8 @@ func TestBurialGuard_ClaimClearEventRedrivesAParkedStore(t *testing.T) {
 	testdb.CreateBinAtNode(t, db, sd.Payload.Code, sd.LineNode.ID, "BGRD-STORED")
 
 	eng := newTestEngine(t, db, simulator.New())
-	// Intake parks its own wait decision (intake-resolve) without an acquire; the
-	// scan that follows offers the order the group and re-parks it under the
-	// resolver's cause (C1: that scan is the next pass, not one inside the door).
+	// The door's one acquire offers the order the group and parks it under the
+	// resolver's cause; the scan that follows finds the same wait.
 	eng.Dispatcher().HandleComplexOrderRequest(testEnvelope(), &protocol.ComplexOrderRequest{
 		OrderUUID:   "bgrd-store",
 		PayloadCode: sd.Payload.Code,

@@ -11,8 +11,7 @@ import (
 
 // recordLinesideCarrier is the doorway for the lineside identity, the carrier
 // standing on a node (process_node_runtime_states.lineside_payload_code): every
-// write should come through it (or its In and Undoably forms) and name its
-// source. A count never reaches it, because a count is about parts. An
+// write should come through it (or its In form) and name its source. A count never reaches it, because a count is about parts. An
 // operator's answer is recorded like any other: on a manual load no envelope
 // arrives ahead of the person. An unknown carrier clears the field, since a
 // held-over identity is a confident wrong answer about the next occupant. The
@@ -38,38 +37,28 @@ func (e *Engine) recordLinesideCarrier(nodeID int64, nodeName string, carrier do
 	}
 }
 
-// recordLinesideCarrierUndoably is the doorway for a write made ahead of the
-// step it describes (a LOAD's part before the L1's confirm): it records
-// carrier and returns the write's undo (nil when nothing was written), which
-// puts back the identity it replaced unless one was written since.
-// PIN: TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote
-func (e *Engine) recordLinesideCarrierUndoably(nodeID int64, nodeName string, carrier domain.LinesideCarrier, src domain.CarrierSource) (undo func()) {
-	payload, known := carrier.Recorded()
-	was, wrote, err := processes.SwapRuntimeLinesidePayload(e.db.DB, nodeID, string(payload), known, string(src))
-	if err != nil {
-		e.logFn("lineside carrier: record node=%d (%s) source=%s: %v", nodeID, nodeName, src, err)
-		return nil
-	}
-	e.debugFn("lineside carrier: node=%d (%s) is %s (known=%v), source=%s", nodeID, nodeName, payload, known, src)
-	return func() {
-		put, err := processes.RestoreRuntimeLinesidePayload(e.db.DB, nodeID, was, wrote)
-		switch {
-		case err != nil:
-			e.logFn("lineside carrier: put back node=%d (%s) %q from %s: %v", nodeID, nodeName, was.Code, was.Source, err)
-		case put:
-			e.debugFn("lineside carrier: node=%d (%s) put back to %q from %s", nodeID, nodeName, was.Code, was.Source)
-		default:
-			e.debugFn("lineside carrier: node=%d (%s) not put back: written since", nodeID, nodeName)
-		}
-	}
-}
-
 // recordLinesideCarrierIn is the doorway on a caller's transaction, for an
 // identity write that must land with a seat write or not at all. It logs
 // nothing: the caller logs after its commit.
 func (e *Engine) recordLinesideCarrierIn(ex processes.DBTX, nodeID int64, carrier domain.LinesideCarrier, src domain.CarrierSource) error {
 	payload, known := carrier.Recorded()
 	return processes.SetRuntimeLinesidePayload(ex, nodeID, string(payload), known, string(src))
+}
+
+// chargeNaming is write, a charge to the seat's bound cart, then the cart
+// recorded as part, known, from the stroke (CarrierFromStroke), on write's
+// handle (recordLinesideCarrierIn): a produce stroke filling an empty of
+// another part (RuntimeState.EmptyOfAnotherPart). A refused or failed write
+// records nothing.
+// PIN: TestProduceStroke_AnEmptyBinOfAnotherPartTakesTheClaimsPart, TestFlipCarry_AnEmptyBinOfAnotherPartTakesTheCarriedPart
+func (e *Engine) chargeNaming(nodeID int64, part string, write func(processes.DBTX) (bool, error)) func(processes.DBTX) (bool, error) {
+	return func(ex processes.DBTX) (bool, error) {
+		if ok, err := write(ex); err != nil || !ok {
+			return ok, err
+		}
+		return true, e.recordLinesideCarrierIn(ex, nodeID, domain.KnownCarrier(domain.LinesidePayloadCode(part)),
+			domain.CarrierFromStroke)
+	}
 }
 
 // recordBoundCarrier is the doorway at a bind: what the bind knows (carrier,

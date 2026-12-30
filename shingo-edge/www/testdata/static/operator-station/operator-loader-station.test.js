@@ -27,12 +27,21 @@ const SRC_DIR = path.join(__dirname, '..', '..', '..', 'static', 'operator-stati
 const STATION_LOAD_REFUSAL = 'Type the count first: a LOAD needs 1 or more';
 
 let passed = 0, failed = 0;
+// A tap whose promise never settles drains the event loop, and node exits 0
+// with nothing said: that is a failure, not a pass.
+let finished = false;
+process.on('exit', function (code) {
+    if (!finished && code === 0) { console.error('FAIL: the test did not reach its end'); process.exitCode = 1; }
+});
 function eq(got, want, label) {
     const g = JSON.stringify(got), w = JSON.stringify(want);
     if (g === w) { passed++; return; }
     failed++;
     console.error('FAIL: ' + label + '\n   got:  ' + g + '\n   want: ' + w);
 }
+
+// census: every request that sends leaves from a button marked for it.
+const census = require('./sends-census.js')();
 
 // ── a small fake DOM ─────────────────────────────────────────────────────────
 
@@ -99,6 +108,7 @@ class FakeEl {
     addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
     click() {
         const evt = { target: this, currentTarget: this, stopPropagation() {}, preventDefault() {} };
+        census.tapped(this);
         return Promise.all((this.listeners.click || []).map(fn => fn.call(this, evt)));
     }
     descendants() {
@@ -126,6 +136,7 @@ function actionsInHTML(html) {
         const n = new FakeEl(m[1]);
         n.dataset.action = m[3].replace(/&amp;/g, '&');
         n.disabled = /\sdisabled\b/.test(m[2] + m[4]);
+        if (/\bdata-sends="1"/.test(m[2] + m[4])) n.dataset.sends = '1';
         if (m[1] === 'button') {
             const end = html.indexOf('</button>', re.lastIndex);
             n._text = html.slice(re.lastIndex, end).replace(/&amp;/g, '&');
@@ -154,7 +165,6 @@ const document = {
 // ── the network: every request is captured, and answered ─────────────────────
 
 let requests = [];
-const marketBins = [{ node_name: 'MARKET-GROUP.SMN_M1', payload_code: 'PART-A', stocked: true, partial: true, uop_capacity: 48 }];
 const manifests = {
     'PART-A': { uop_capacity: 24, items: [{ part_number: 'PN-A1', parts_per_cycle: 2, description: 'left' }] },
     'PART-K': { uop_capacity: 132, items: [{ part_number: 'PN-K1', parts_per_cycle: 1, description: 'right' }] },
@@ -175,7 +185,6 @@ function fetchStub(url, opts) {
     let answer = {};
     let status = 200;
     if (method === 'GET') {
-        if (/\/market-bins$/.test(url)) answer = marketBins;
         const mm = /^\/api\/payload\/([^/]+)\/manifest$/.exec(url);
         if (mm && manifestBroken.has(decodeURIComponent(mm[1]))) {
             status = 500;
@@ -185,6 +194,7 @@ function fetchStub(url, opts) {
         }
     }
     requests.push({ method: method, url: url, body: opts.body === undefined ? undefined : JSON.parse(opts.body) });
+    census.sent(method, url);
     // The home's clear, as handlers_operator_bins.go answers it: 200 and one
     // sentence (here the none arm's), or Core's fence refusal (409).
     if (method === 'POST' && /\/clear-loader-home$/.test(url)) {
@@ -255,6 +265,11 @@ const mods = {};
 function loadModule(name) {
     let src = fs.readFileSync(path.join(SRC_DIR, name), 'utf8');
     src = src.replace(/^import\s[\s\S]*?from\s+['"][^'"]+['"];?[ \t]*$/gm, '');
+    // vm has no module loader: a module the station imports on first use is
+    // one loaded here, its exports already this vm's globals, until a case
+    // drops the file (startFileLost).
+    src = src.replace(/\bimport\((['"])\/static\/js\/changeover-start\.js\1\)/g,
+        "(globalThis.startFileLost ? Promise.reject(new TypeError('Failed to fetch dynamically imported module')) : Promise.resolve(globalThis))");
     const exported = [];
     src = src.replace(/^export\s+(async\s+function|function|const|let)\s+(\w+)/gm, function (_, kw, n) {
         exported.push(n);
@@ -271,13 +286,13 @@ function loadModule(name) {
     mods[name] = out.fns;
 }
 ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
-    'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js', 'operator-modal.js',
-    'operator-render.js',
+    'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js', 'operator-tile.js', 'operator-modal.js',
+    '../js/changeover-start.js', 'operator-render.js',
 ].forEach(loadModule);
 
 const R = mods['operator-render.js'];
 let viewLoads = 0;
-ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: ctx.openLoadBin, loadView: async () => { viewLoads++; } });
+ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: ctx.openLoadBin, loadView: async () => { viewLoads++; }, cardAction: ctx.cellCardAction });
 ctx.setModalLoadView(async () => { viewLoads++; });
 
 // ── view builders ────────────────────────────────────────────────────────────
@@ -328,14 +343,14 @@ function loaderTile(id, core, o) {
     if (role === 'consume') t.loader.carriers = carriersFor(parts);
     if (o.buffer) t.loader.buffer = o.buffer;
     if (o.bin !== undefined) t.bin_state = o.bin;
-    ['buffer_partial', 'supply_refusals'].forEach(k => { if (o[k] !== undefined) t[k] = o[k]; });
+    ['buffer_partial', 'supply_refusals', 'press', 'request_press'].forEach(k => { if (o[k] !== undefined) t[k] = o[k]; });
     return t;
 }
 
 // row builds one served row (view.serves) of a running consume claim, as the
 // served pass ships it.
 function row(cell, part, have, o) {
-    return Object.assign({ cell: cell, part: part, role: 'consume', carrier: '', have_uop: have,
+    return Object.assign({ cell: cell, part: part, role: 'consume', have_uop: have,
         capacity_uop: 100, incoming: false, node: 'WLN_' + cell, process_id: 2, process_node_id: 2,
         reorder_uop: 0, waiting: false }, o || {});
 }
@@ -346,9 +361,12 @@ function order(id, status, o) {
         source_node: '', delivery_node: '', created_at: new Date(Date.now() - 5 * 60000).toISOString() }, o);
 }
 
-const FULL = (part, uop) => ({ occupied: true, payload_code: part, stocked: (uop == null ? 12 : uop) > 0, bin_label: 'BIN-' + part, bin_type_code: 'TOTE-1' });
-const EMPTY = { occupied: true, payload_code: '', stocked: false, bin_label: 'BIN-E', bin_type_code: 'TOTE-1' };
+const FULL = (part, uop) => ({ bin_id: 71, epoch: 3, occupied: true, payload_code: part, stocked: (uop == null ? 12 : uop) > 0, bin_label: 'BIN-' + part, bin_type_code: 'TOTE-1' });
+const EMPTY = { bin_id: 88, epoch: 4, occupied: true, payload_code: '', stocked: false, bin_label: 'BIN-E', bin_type_code: 'TOTE-1' };
 const NONE = { occupied: false };
+// sawOf is a drawn bin as a press on it names it: which bin, and which load.
+const sawOf = b => ({ bin_id: b.bin_id, epoch: b.epoch });
+const SAW_FULL = sawOf(FULL('')), SAW_EMPTY = sawOf(EMPTY), SAW_NONE = { bin_id: 0, epoch: 0 };
 
 function setView(nodes, extra) {
     const view = Object.assign({
@@ -374,6 +392,7 @@ const header = document.getElementById('os-header-actions');
 function resetDOM() {
     body.children = [];
     requests = [];
+    census.fresh();
     loadOpens = [];
     viewLoads = 0;
     ctx.closeModal();
@@ -394,6 +413,12 @@ function part(card, cls) {
 function slotTiles() { return grid.children.filter(n => n.classList.contains('os-node-btn')); }
 function slotTile(name) {
     return slotTiles().find(t => t.children.some(k => k.classList.contains('os-node-name') && k.textContent === name)) || null;
+}
+// What a tile of the node grid is filled as, and its statuses, an amber one starred.
+function tileFill(name) { return (/os-node-btn--(\w+)/.exec(slotTile(name).className) || ['', ''])[1]; }
+function tileSays(name) {
+    return slotTile(name).descendants().filter(k => k.classList.contains('os-node-say'))
+        .map(k => (k.classList.contains('os-node-say--warn') ? '*' : '') + k.textContent);
 }
 // The board (operator-board.js): its cards, its zones, its top line and bar.
 function pcCards() { return grid.descendants().filter(n => n.classList.contains('os-pc-card') && !n.classList.contains('os-pc-more')); }
@@ -457,6 +482,7 @@ function modalActions() {
 async function tapModal(match) {
     const a = modalActions().find(n => n.dataset.action === match || n.textContent === match);
     if (!a) throw new Error('no modal action ' + match + ' in ' + JSON.stringify(modalActions().map(n => n.dataset.action)));
+    census.tapped(a);
     await ctx.handleModalAction({ currentTarget: a });
     await flush();
 }
@@ -472,22 +498,22 @@ let loadOpens = [];
 const realOpenLoadBin = ctx.openLoadBin;
 function spyLoadBin() {
     loadOpens = [];
-    const spy = function (nodeID, codes, cap, opts) {
-        const rec = { node: nodeID, codes: codes, cap: cap };
+    const spy = function (nodeID, codes, saw, opts) {
+        const rec = { node: nodeID, codes: codes, saw: saw };
         if (opts) rec.opts = opts;
         loadOpens.push(rec);
-        return realOpenLoadBin(nodeID, codes, cap, opts);
+        return realOpenLoadBin(nodeID, codes, saw, opts);
     };
     // The board reaches it through setRenderRefs, the node modal through its
     // import (a global here).
     ctx.openLoadBin = spy;
-    ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: spy, loadView: async () => { viewLoads++; } });
+    ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: spy, loadView: async () => { viewLoads++; }, cardAction: ctx.cellCardAction });
 }
 spyLoadBin();
 
-// A LOAD posts the part and the count and no manifest; the Edge builds the
-// bin's lines from its catalog copy (section 14).
-const loadBody = { payload_code: 'PART-A', uop_count: 24 };
+// A LOAD posts the part, the count and the bin its tile drew, and no manifest;
+// the Edge builds the bin's lines from its catalog copy (section 14).
+const loadBody = saw => Object.assign({ payload_code: 'PART-A', uop_count: 24 }, saw);
 
 // ═════════════════════════════════════════════════════════════════════════════
 (async function main() {
@@ -506,17 +532,17 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // are its cards and its bar).
     eq(headerButtons(), [], 'board: the header carries no buttons (it was REFRESH)');
     eq(topLine(), ['Loader station', '1 to load', 'Show all 1'], 'board: the top line, its counts and Show all');
-    eq(barButtons().map(b => b.textContent), ['Request empty — bin already inbound', 'Pull from market'],
-        'board bar: Request empty greyed while an order is live; Pull from market beside it (sentence case)');
+    eq(barButtons().map(b => b.textContent), ['Request empty — bin already inbound'],
+        'board bar: Request empty alone, greyed while an order is live (sentence case)');
     eq(barButtons()[0].disabled, true, 'board bar: the greyed Request empty is disabled');
     const c = pcCard('PART-A');
     eq(cardText(c), ['SMN_A1', ' · no bin', 'PART-A', '· CELL-1 has 15 UoP left (30 parts)'.slice(2)],
         'Load card: the spot, the part, the cell it serves');
     eq(pcCard('PART-B'), null, 'a part no running style uses on a threshold loader draws no card');
     await tap(c);
-    eq(loadOpens, [{ node: 1, codes: ['PART-A'], cap: 0 }], 'LOAD: the card opens the load modal for that part, capacity 0 (the synthesised claim has none)');
+    eq(loadOpens, [{ node: 1, codes: ['PART-A'], saw: SAW_NONE }], 'LOAD: the card opens the load modal for that part, on a tile that drew no bin');
     await confirmLoad();
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody(SAW_NONE) }],
         'LOAD: CONFIRM LOAD posts load-bin with the part and the UoP count (changed: no manifest)');
 }
 {
@@ -526,24 +552,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const req = barButtons()[0];
     eq(req.textContent, 'Request empty', 'REQUEST EMPTY: offered with no bin and no live order');
     await tap(req);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: {} }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { seen: [] } }],
         'REQUEST EMPTY: posts request-empty with no payload code');
-
-    // PULL FROM MARKET: a picker filled from market-bins; a bin's tap posts its node.
-    render();
-    await tap(barButtons()[1]);
-    eq(requests.map(r => r.method + ' ' + r.url), ['GET /api/process-nodes/1/market-bins'],
-        'PULL FROM MARKET: the picker reads the market');
-    // CHANGED (the bins table carries no count): the bin says Partial.
-    await tapOverlay('SMN_M1PART-APartial');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/pull-from-market',
-        body: { source_core_node: 'MARKET-GROUP.SMN_M1' } }],
-    'PULL FROM MARKET: a bin\'s tap posts pull-from-market with its full node name');
-
-    // No outbound destination on the claim: no PULL FROM MARKET.
-    setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE, outbound: '' })]);
-    render();
-    eq(barButtons().map(b => b.textContent), ['Request empty'], 'PULL FROM MARKET: absent without an outbound destination');
 
     // A bin parked: Request empty greyed for that reason.
     setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: EMPTY })]);
@@ -559,7 +569,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([pcCards().length, part(c, 'os-pc-also')], [1, 'Also PART-B'],
         'a shared window: one card listing the parts called for (changed: a card per part)');
     await tap(c);
-    eq(loadOpens, [{ node: 1, codes: ['PART-A', 'PART-B'], cap: 0 }],
+    eq(loadOpens, [{ node: 1, codes: ['PART-A', 'PART-B'], saw: SAW_EMPTY }],
         'a shared window\'s card opens the load modal with the parts called for; the pick posts as before');
     // A window with nothing to do draws no card; Show all draws it, and its
     // tap opens the node modal.
@@ -590,11 +600,11 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(pcCards().map(c => cardText(c).slice(0, 2)), [['SMN_B2', ' · holds an empty']],
         'two windows: the window with an act draws its card, naming the window and what stands there');
     await tap(pcCard('PART-A', 'SMN_B2'));
-    eq(loadOpens, [{ node: 2, codes: ['PART-A'], cap: 0 }], 'two windows: the second window\'s LOAD opens its load modal');
+    eq(loadOpens, [{ node: 2, codes: ['PART-A'], saw: SAW_EMPTY }], 'two windows: the second window\'s LOAD opens its load modal');
     render();
     eq(barButtons()[0].textContent, 'Request empty', 'two windows: Request empty offered while a window of the loader is free');
     await tap(barButtons()[0]);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: {} }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { seen: [] } }],
         'two windows: REQUEST EMPTY posts for the first window (the server stages at a free one)');
     setView([loaderTile(1, 'SMN_B1', { parts: ['PART-A'], bin: EMPTY, operator: true }), two[1]], serves);
     render();
@@ -603,6 +613,24 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         orders: [order(202, 'in_transit', { delivery_node: 'SMN_B1' })] }), two[1]], serves);
     render();
     eq(barButtons()[0].textContent, 'Request empty — bin already inbound', 'two windows: greyed with an empty on its way to the free one');
+
+    // The first window asks for the board, so its tile holds the order Core sent
+    // to the second. That order is the second's: it does not keep the first,
+    // free, from being asked at, and it does keep the second.
+    const theirs = status => ({ parts: ['PART-A'], operator: true, orders: [order(203, status, { delivery_node: 'SMN_B2' })] });
+    setView([loaderTile(1, 'SMN_B1', Object.assign(theirs('delivered'), { bin: NONE })),
+        loaderTile(2, 'SMN_B2', { parts: ['PART-A'], bin: EMPTY, operator: true })], serves);
+    render();
+    eq([barButtons()[0].textContent, barButtons()[0].disabled], ['Request empty', false],
+        'two windows: offered at the free one while the bin it asked for stands at the other');
+    resetDOM();
+    ctx.openModal(1);
+    eq(modalActions().map(a => a.dataset.action).filter(a => /request-empty|demand-card/.test(a)), ['/api/process-nodes/1/request-empty|PART-A'],
+        'two windows: and the free one\'s panel offers it');
+    setView([loaderTile(1, 'SMN_B1', Object.assign(theirs('in_transit'), { bin: EMPTY })),
+        loaderTile(2, 'SMN_B2', { parts: ['PART-A'], bin: NONE, operator: true })], serves);
+    render();
+    eq(barButtons()[0].textContent, 'Request empty — bin already inbound', 'two windows: greyed with the bin the other asked for on its way');
 }
 
 // ── 3. Dedicated homes (produce) ───────────────────────────────────────────
@@ -630,7 +658,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         'Clear partials opened by a tap: the numbered card, the home act, where the partial comes from');
 
     // The card's tap: the confirm, naming the home and the spot, then
-    // clear-loader-home with an empty body. The server's one sentence says what
+    // clear-loader-home of the bin the card drew. The server's one sentence says what
     // brings the partial home (here the none arm), and the confirm closes as a
     // done act does: that sentence as the success toast, the view refreshed.
     //
@@ -646,7 +674,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     let confirmBox = overlay();
     const loadsBefore = viewLoads;
     await tapOverlay('BIN IS OFF · CONFIRM');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-loader-home', body: {} }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-loader-home', body: SAW_FULL }],
         'CLEAR: posts clear-loader-home for the card\'s home');
     eq([confirmBox.removed, toasts().slice(-1), viewLoads - loadsBefore], [true, [CLEAR_DONE], 1],
         'CLEAR recorded: the confirm closes, the board says the server\'s one sentence, the view refreshes');
@@ -662,12 +690,24 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         'CLEAR refused: the confirm stays and shows the refusal in place of its buttons');
     requests = [];
     overlay().remove();
+    // Core is silent: the station keeps the press, and one more while it waits is
+    // not taken. Either way the confirm closes on what the tile says.
+    const WAITS = 'BRING PARTIAL HOME sent, waiting for Core since 10:42';
+    for (const [name, answer] of [['kept', { status: 202, body: { status: 'pending', pending: true, kept: true, notice: WAITS } }],
+        ['not taken', { status: 400, body: { error: WAITS, notice: true, kept: true } }]]) {
+        await tap(h1);
+        confirmBox = overlay();
+        scripted.push(answer);
+        await tapOverlay('BIN IS OFF · CONFIRM');
+        eq([posts().length, confirmBox.removed, toasts().slice(-1)], [1, true, [WAITS]], 'CLEAR ' + name + ': the confirm closes on what it waits for');
+        requests = [];
+    }
     await tap(zoneButton('Bring partials home', 'Hide'));
 
     // LOAD from an empty home.
     render();
     await tap(pcCard('PART-B', 'SMN_H2'));
-    eq(loadOpens, [{ node: 2, codes: ['PART-B'], cap: 0 }], 'homes: LOAD on an empty home opens the load modal for its part');
+    eq(loadOpens, [{ node: 2, codes: ['PART-B'], saw: SAW_EMPTY }], 'homes: LOAD on an empty home opens the load modal for its part');
 
     // PULL FULL FROM HOME stays on a station that mixes a home with a press
     // (the node grid keeps its header), and ends in the same post.
@@ -676,7 +716,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         active_claim: { id: 4, core_node_name: 'PLN_X1', role: 'produce', swap_mode: 'single_robot', payload_code: 'PART-A', uop_capacity: 20 } };
     setView([pressTile].concat(homes), homeServes);
     render();
-    eq(headerButtons(), ['FULL BIN OFF HOME', 'REFRESH', 'Instructions'], 'a home beside a press: the node grid keeps PULL FULL FROM HOME');
+    eq(headerButtons(), ['FULL BIN OFF HOME', 'Instructions', 'REFRESH'], 'a home beside a press: the node grid keeps PULL FULL FROM HOME');
     await tap(headerButton('FULL BIN OFF HOME'));
     eq(overlayButtons(), ['SMN_H1PART-A', 'CANCEL'], 'PULL FULL FROM HOME: only the home with a buffer partial is listed');
     await tapOverlay('SMN_H1PART-A');
@@ -684,7 +724,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         'PULL FULL FROM HOME: the confirm names no spot');
     confirmBox = overlay();
     await tapOverlay('BIN IS OFF · CONFIRM');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-loader-home', body: {} }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-loader-home', body: SAW_FULL }],
         'PULL FULL FROM HOME: posts clear-loader-home for the picked home');
     eq([confirmBox.removed, toasts().slice(-1)], [true, [CLEAR_DONE]],
         'PULL FULL FROM HOME recorded: the confirm closes on the same sentence');
@@ -781,9 +821,9 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(overlayTexts()[0], 'Full pulled, empty filled?', 'cart full: the CLEAR panel');
     eq(overlayButtons(), ['TOTE-1', 'TOTE-2', 'CANCEL'], 'cart full: a type per part');
     // PART-A runs 2 a cycle here: the count reads its UoP, its parts in brackets.
-    eq(overlayTexts().indexOf('This slot still counts 3 UoP (7 parts). Confirming writes it to zero.') >= 0, true, 'cart full: the discard count');
+    eq(overlayTexts().indexOf('This bin still counts 3 UoP (7 parts). Confirming writes it to zero.') >= 0, true, 'cart full: the discard count');
     await tapOverlay('TOTE-2');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: { bin_type_code: 'TOTE-2' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: Object.assign({ bin_type_code: 'TOTE-2' }, SAW_FULL) }],
         'cart full: a type\'s tap posts clear-bin with it');
 
     // An empty: PUSH EMPTY and PUSH AS.
@@ -791,11 +831,11 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await tap(winCard('ULN_A2'));
     eq(overlayButtons(), ['PUSH EMPTY', 'PUSH AS TOTE-1', 'PUSH AS TOTE-2', 'CANCEL'], 'cart empty: PUSH EMPTY and PUSH AS');
     await tapOverlay('PUSH EMPTY');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/push-empty', body: {} }], 'PUSH EMPTY posts push-empty');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/push-bin', body: SAW_EMPTY }], 'PUSH EMPTY posts push-bin with the bin on the card');
     render();
     await tap(winCard('ULN_A2'));
     await tapOverlay('PUSH AS TOTE-1');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/clear-bin', body: { bin_type_code: 'TOTE-1' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/clear-bin', body: Object.assign({ bin_type_code: 'TOTE-1' }, SAW_EMPTY) }],
         'PUSH AS posts clear-bin with the type');
 
     // No bin: no card; Show all draws it and opens the node modal (changed:
@@ -809,12 +849,12 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await tap(pcCards()[0]);
     eq(overlayButtons(), ['CONFIRM SWAP', 'CANCEL'], 'cart full, one type: CONFIRM SWAP');
     await tapOverlay('CONFIRM SWAP');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: { bin_type_code: 'TOTE-1' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: Object.assign({ bin_type_code: 'TOTE-1' }, SAW_FULL) }],
         'CONFIRM SWAP posts the one type');
 
     // A press waiting on another bin type: the note says change, the panel
     // lights it, every button still there.
-    setView(slots, { serves: [row('P1', 'PART-A', 40, { role: 'produce', carrier: 'TOTE-2', capacity_uop: 40, waiting: true })] });
+    setView(slots, { serves: [row('P1', 'PART-A', 40, { role: 'produce', carriers: ['TOTE-2'], rides: ['TOTE-2'], capacity_uop: 40, waiting: true })] });
     render();
     const red = pcCards()[0];
     eq([cardText(red), red.className], [['ULN_A2', 'NOW', 'TOTE-1 · empty', 'Change to TOTE-2'], 'os-pc-card os-pc-card--window os-pc-card--red'],
@@ -849,12 +889,12 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await tap(winCard('ST1_A1'));
     eq(overlayButtons(), ['BIN OFF', 'CANCEL'], 'stage 1 full: one tap, BIN OFF');
     await tapOverlay('BIN OFF');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: {} }], 'BIN OFF posts clear-bin with no type');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: SAW_FULL }], 'BIN OFF posts clear-bin with no type');
     render();
     await tap(pcCards().find(c => cardText(c)[0] === 'ST2_A1'));
     eq(overlayButtons(), ['Send on', 'CANCEL'], 'stage 2 bare cart: one tap, Send on');
     await tapOverlay('Send on');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/clear-bin', body: {} }], 'Send on posts clear-bin with no type');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/clear-bin', body: SAW_EMPTY }], 'Send on posts clear-bin with no type');
     render();
     await tap(winCard('ST2_A2'));
     eq(overlayButtons(), ['PUSH EMPTY', 'PUSH AS TOTE-1', 'CANCEL'], 'stage 2 empty that is not bare: PUSH EMPTY');
@@ -871,7 +911,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(headerButtons(), [], 'mixed roles: no header buttons');
     eq(barButtons().map(b => b.textContent), ['Request full'], 'mixed roles: the first window\'s bar, an unloader: Request full');
     await tap(barButtons()[0]);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A', seen: [] } }],
         'REQUEST FULL posts request-full with the first part the board lists (sorted on an operator-driven board)');
     // A delivered full on that board: the card's tap is the CLEAR panel.
     setView([
@@ -881,7 +921,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     render();
     await tap(winCard('ULN_M1'));
     await tapOverlay('CONFIRM SWAP');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: { bin_type_code: 'TOTE-1' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: Object.assign({ bin_type_code: 'TOTE-1' }, SAW_FULL) }],
         'consume card: the unload tap posts clear-bin through the panel');
     // An empty parked there: the old board's card opened the CLEAR, and still does.
     setView([
@@ -910,7 +950,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // That station's header keeps CHANGEOVER (the board's does not). The
     // composer is not loaded here, so its tap opens nothing and posts
     // nothing: the screen says it did not load.
-    eq(headerButtons(), ['CHANGEOVER', 'REFRESH', 'Instructions'], 'loader beside a press: the header keeps CHANGEOVER');
+    eq(headerButtons(), ['CHANGEOVER', 'Instructions', 'REFRESH'], 'loader beside a press: the header keeps CHANGEOVER');
     render();
     await tap(headerButton('CHANGEOVER'));
     const toasts = toastsUp().map(toastWords);
@@ -921,7 +961,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         { active_changeover: { id: 5, to_style_name: 'STYLE-2', from_style_name: 'STYLE-1' },
             process: { id: 1, name: 'LDR', active_style_id: 11, target_style_id: 12 } });
     render();
-    eq(headerButtons(), ['CUTOVER', 'CANCEL', 'REFRESH', 'Instructions'], 'during a changeover: CUTOVER and CANCEL');
+    eq(headerButtons(), ['CUTOVER', 'CANCEL', 'Instructions', 'REFRESH'], 'during a changeover: CUTOVER and CANCEL');
     const toastsAfter = (seen) => toastsUp().filter(n => seen.indexOf(n) < 0)
         .map(n => [(/notice-toast--(\w+)/.exec(n.className) || [])[1], toastWords(n)]);
     let seen = toastsUp();
@@ -940,9 +980,86 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(toastsAfter(seen), [['error', 'no changeover is open on this process: nothing to cut over']],
         'CUTOVER refused: the error toast with its sentence, not Cutover complete');
     render();
+    seen = toastsUp();
     await tap(headerButton('CANCEL'));
+    eq([overlayTexts(), overlayButtons()], [['Cancel changeover to STYLE-2?', "Only this changeover's robots are " +
+        'called off. A robot with a bin is sent home with it. Other robots keep their jobs.'],
+    ['CANCEL CHANGEOVER', 'KEEP CHANGEOVER']], "CANCEL's confirm says what it does: only its own robots, a bin goes home");
     await tapOverlay('CANCEL CHANGEOVER');
     eq(posts(), [{ method: 'POST', url: '/api/processes/1/changeover/cancel', body: {} }], 'CANCEL posts changeover/cancel');
+    eq(toastsAfter(seen), [['success', 'Changeover cancelled']], 'CANCEL answered: Changeover cancelled');
+    // Core's look sends a robot home with its bin: its sentence, CONFIRM or
+    // KEEP CHANGEOVER (changeover-start.js cancelChangeover); KEEP posts
+    // nothing more and says nothing.
+    const SENT_HOME = '1 robot in process. It will be sent home with its bin.';
+    const asks = () => ({ status: 409, body: { error: 'confirm the cancel', confirm: SENT_HOME, orders: [] } });
+    // The tap that asks Core's confirm waits on it: pressed, not awaited.
+    const pressOverlay = async (label) => {
+        overlay().descendants().find(n => n.tagName === 'BUTTON' && n.textContent === label).click();
+        await flush();
+    };
+    render();
+    seen = toastsUp();
+    scripted = [asks()];
+    await tap(headerButton('CANCEL'));
+    await pressOverlay('CANCEL CHANGEOVER');
+    eq([overlayTexts(), overlayButtons()], [['Confirm the cancel', SENT_HOME], ['CONFIRM', 'KEEP CHANGEOVER']],
+        "Core's confirm: its sentence, CONFIRM and KEEP CHANGEOVER");
+    await tapOverlay('KEEP CHANGEOVER');
+    eq([posts().length, toastsAfter(seen)], [1, []], 'KEEP CHANGEOVER: nothing more posted, nothing said');
+    // Another overlay put in the confirm's place (CUTOVER's here) answers it
+    // as KEEP CHANGEOVER: the CANCEL that asked (an exit toast's, or the
+    // header's) is answered, kept, nothing more posted, nothing said.
+    render();
+    seen = toastsUp();
+    scripted = [asks()];
+    const asked = ctx.cancelChangeoverAt('/api/processes/1/changeover/cancel');
+    await flush();
+    eq(overlayTexts(), ['Confirm the cancel', SENT_HOME], "Core's confirm is up");
+    await tap(headerButton('CUTOVER'));
+    eq([overlayButtons(), await Promise.race([asked, flush().then(() => 'unanswered')])],
+        [['CONFIRM CUTOVER', 'CANCEL'], false], "Core's confirm replaced by CUTOVER's: the CANCEL answered, kept");
+    eq([posts().length, toastsAfter(seen)], [1, []], 'replaced: nothing more posted, nothing said');
+    // CONFIRM posts confirmed; Core not answered in the tap's wait is the
+    // door's notice (202 pending), neither done nor an error.
+    const PENDING = 'Cancel sent — the changeover is cancelled once its robots in process are clear';
+    render();
+    seen = toastsUp();
+    scripted = [asks(), { status: 202, body: { status: 'pending', pending: true, notice: PENDING } }];
+    await tap(headerButton('CANCEL'));
+    await pressOverlay('CANCEL CHANGEOVER');
+    await tapOverlay('CONFIRM');
+    eq(posts().map(p => p.body), [{}, { confirm: true }], 'CONFIRM: posted again, confirmed');
+    eq(toastsAfter(seen), [['info', PENDING]], 'Core not answered yet: its notice');
+    // Refused: nothing changed, the door's sentence.
+    const REFUSED = 'cannot cancel changeover — Core refused it (Core is busy); nothing was changed';
+    render();
+    seen = toastsUp();
+    scripted = [{ status: 400, body: { error: REFUSED } }];
+    await tap(headerButton('CANCEL'));
+    await tapOverlay('CANCEL CHANGEOVER');
+    eq(toastsAfter(seen), [['error', REFUSED]], 'CANCEL refused: the error toast with its sentence');
+    // Its file lost on the way: nothing was posted and the question is already
+    // down, so the lost-tap notice is up, and a refused request that offered it
+    // is not sent again.
+    render();
+    seen = toastsUp();
+    ctx.startFileLost = true;
+    await tap(headerButton('CANCEL'));
+    await tapOverlay('CANCEL CHANGEOVER').catch(() => {});
+    const LOST = [['warning', 'That tap may not have gone through. Check the tile.']];
+    eq([posts().length, toastsAfter(seen)], [0, LOST], 'CANCEL whose file was lost: nothing posted, the lost-tap notice');
+    eq(await ctx.cancelChangeoverAt('/api/processes/1/changeover/cancel').catch(() => 'threw'), false, 'its exit: not cancelled');
+    ctx.startFileLost = false;
+    toastsUp().filter(n => seen.indexOf(n) < 0).forEach(n => n.remove());
+    // No answer: the lost-tap notice, and no second sentence calling it refused.
+    render();
+    seen = toastsUp();
+    scripted = ['reject'];
+    await tap(headerButton('CANCEL'));
+    await tapOverlay('CANCEL CHANGEOVER');
+    eq([posts().length, toastsAfter(seen)], [1, LOST],
+        'CANCEL not answered: sent once, the lost-tap notice alone');
 }
 {
     // A loader home beside a press (the node grid, not the board) follows the
@@ -957,13 +1074,11 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const parent = order(300, 'reshuffling', { order_type: 'move', source_node: 'SMN_A1', delivery_node: 'SMN_A1', payload_code: 'PART-A' });
     const partialMove = order(302, 'queued', { order_type: 'move', source_node: 'LDR.SMN_B1', delivery_node: 'SMN_A1', payload_code: 'PART-A' });
     const home = loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: EMPTY, orders: [parent, partialMove] });
-    const tileWords = (name) => slotTile(name).children.filter(k => k.classList.contains('os-node-remaining') ||
-        k.classList.contains('os-node-partial')).map(k => k.textContent);
+    const tileWords = (name) => [part(slotTile(name), 'os-node-remaining')].concat(tileSays(name));
     setView([press, home]);
     render();
     eq(slotTiles().length, 2, 'clear on a home beside a press: the node grid');
-    eq(tileWords('SMN_A1'), ['CLEARING', CLEAR_RUNNING_WORDS],
-        'clear on a home beside a press: the tile says the job (changed: AWAITING BIN)');
+    eq(tileWords('SMN_A1'), ['CLEARING'], 'clear on a home beside a press: the tile says it');
     let m = ctx.cardModel(home, 'PART-A');
     eq([m.statusText, m.action, m.loadNow, m.detail], ['CLEARING', '', false, CLEAR_RUNNING_WORDS],
         'clear on a home beside a press: cardModel offers no LOAD and says the job (changed: LOAD)');
@@ -971,12 +1086,14 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     ctx.openModal(1);
     eq(modalActions().map(a => a.dataset.action).filter(a => a.indexOf('demand-card') === 0), [],
         'clear on a home beside a press: the node modal offers no load on the held empty');
+    eq(document.getElementById('node-modal-content').innerHTML.includes('<div class="os-panel-why">' + CLEAR_RUNNING_WORDS + '</div>'), true,
+        'and says the job (changed: the tile did)');
 
-    // The empty lifted: nothing held, so no job words (the clear's rows still
-    // run, so the tile awaits a bin as before).
+    // The empty lifted: nothing held, so no CLEARING; the clear's partial is
+    // still to come.
     setView([press, Object.assign({}, home, { bin_state: NONE })]);
     render();
-    eq(tileWords('SMN_A1'), ['AWAITING BIN'], 'clear on a home beside a press, empty lifted: AWAITING BIN, as before');
+    eq(tileWords('SMN_A1'), ['NO BIN', 'In queue'], 'clear on a home beside a press, empty lifted: its partial waits in the queue (changed: AWAITING BIN)');
 
     // A delivered empty pull's carrier: no hold, LOAD is back.
     const l1 = order(310, 'delivered', { order_type: 'retrieve_empty', source_node: 'LDR.SUPER', delivery_node: 'SMN_A1', payload_code: 'PART-A' });
@@ -985,7 +1102,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([m.statusText, m.action], ['DELIVERED', 'load'], 'a delivered pull beside a press: LOAD is back');
     setView([press, delivered]);
     render();
-    eq(tileWords('SMN_A1'), ['AWAITING BIN'], 'a delivered pull beside a press: no job words');
+    eq(tileWords('SMN_A1'), ['EMPTY', 'Tap to load'], 'a delivered pull beside a press: an empty to load (changed: AWAITING BIN)');
     resetDOM();
     ctx.openModal(1);
     eq(modalActions().map(a => a.dataset.action).filter(a => a.indexOf('demand-card') === 0), ['demand-card:PART-A'],
@@ -1003,7 +1120,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     ], 'modal, idle loader: a request card per part, CLOSE, and the refusal controls');
     eq(modalButtons(), ['CLOSE', 'NO PARTS AVAILABLE — PART-A', 'UNDO — I CAN SUPPLY — PART-B'], 'modal: the refusal labels');
     await tapModal('/api/process-nodes/1/request-empty|PART-A');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A', seen: [] } }],
         'modal request card: posts request-empty WITH the part (the board bar posts none)');
 
     resetDOM();
@@ -1020,6 +1137,13 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(posts(), [{ method: 'DELETE', url: '/api/process-nodes/1/supply-refusal', body: { payload_code: 'PART-B' } }],
         'UNDO deletes supply-refusal with the part');
 
+    // The part's own card says a call Core has not taken in the tile's words.
+    setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE,
+        orders: [order(400, 'submitted', { payload_code: 'PART-A', awaits_core: true })] })]);
+    resetDOM();
+    ctx.openModal(1);
+    eq(/REQUEST SENT|QUEUED/.exec(document.getElementById('node-modal-content').innerHTML), ['REQUEST SENT'], 'a call Core has not taken: the part card');
+
     // Delivered empty: the demand card loads, CONFIRM DELIVERY posts its order.
     setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE,
         orders: [order(401, 'delivered', { payload_code: 'PART-A' })] })]);
@@ -1027,9 +1151,9 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     ctx.openModal(1);
     eq(modalButtons(), ['CONFIRM DELIVERY', 'CLOSE', 'NO PARTS AVAILABLE'], 'modal, delivered: CONFIRM DELIVERY');
     await tapModal('demand-card:PART-A');
-    eq(loadOpens, [{ node: 1, codes: ['PART-A'], cap: 0 }], 'modal demand card: opens the load modal');
+    eq(loadOpens, [{ node: 1, codes: ['PART-A'], saw: SAW_NONE }], 'modal demand card: opens the load modal');
     await confirmLoad();
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody }], 'modal demand card: LOAD posts load-bin');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody(SAW_NONE) }], 'modal demand card: LOAD posts load-bin');
     resetDOM();
     ctx.openModal(1);
     await tapModal('CONFIRM DELIVERY');
@@ -1037,7 +1161,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 
     // The load modal carries the same refusal control for the part picked.
     resetDOM();
-    ctx.openLoadBin(1, ['PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-A'], SAW_NONE);
     await flush();
     eq(document.getElementById('load-bin-refuse').textContent, 'NO PARTS AVAILABLE', 'load modal: the refusal control');
     await document.getElementById('load-bin-refuse').click();
@@ -1051,7 +1175,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     ctx.openModal(1);
     eq(modalButtons(), ['CLEAR BIN', 'CLOSE', 'NO PARTS AVAILABLE'], 'modal, loaded loader: CLEAR BIN');
     await tapModal('CLEAR BIN');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: {} }], 'modal CLEAR BIN (loader): clear-bin, no type');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: SAW_FULL }], 'modal CLEAR BIN (loader): clear-bin, no type');
 
     // The unloader: the modal's CLEAR BIN goes through the panel the board's
     // tap opens. Fixed: it posted clear-bin with no carrier type, around it.
@@ -1063,13 +1187,13 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await tapModal('CLEAR BIN');
     eq(overlayButtons(), ['CONFIRM SWAP', 'CANCEL'], 'modal CLEAR BIN (unloader), fixed: the CLEAR panel');
     await tapOverlay('CONFIRM SWAP');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: { bin_type_code: 'TOTE-1' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: Object.assign({ bin_type_code: 'TOTE-1' }, SAW_FULL) }],
         'modal CLEAR BIN (unloader), fixed: clear-bin with the carrier type');
     // An idle unloader window: the request card asks for a full of the part.
     resetDOM();
     ctx.openModal(2);
     await tapModal('/api/process-nodes/2/request-full|PART-A');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/request-full', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/request-full', body: { payload_code: 'PART-A', seen: [] } }],
         'modal request card (unloader): posts request-full with the part');
 }
 
@@ -1094,7 +1218,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(zoneTitles(), ['At the windows', 'Unload'], 'a delivered full with no cart read: the catch-all zone, titled by its act');
     await tap(pcCard('PART-A'));
     await tapOverlay('CONFIRM SWAP');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: { bin_type_code: 'TOTE-1' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-bin', body: Object.assign({ bin_type_code: 'TOTE-1' }, SAW_NONE) }],
         'the catch-all Unload card opens the CLEAR panel, as the old card did');
 
     // A queued call with nothing coming draws no card (changed: the QUEUED
@@ -1110,7 +1234,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // The board has no changeover banner: a cell changing over to a part it has
     // none of is a red card where a tile
     // can fill it, and the top line names the cell either way.
-    const waiting = { serves: [row('CELL-C', 'PART-A', 0, { incoming: true, waiting: true, carrier: 'TOTE-1', node: 'WLN_C1' })] };
+    const waiting = { serves: [row('CELL-C', 'PART-A', 0, { incoming: true, waiting: true, carriers: ['TOTE-1'], rides: ['TOTE-1'], node: 'WLN_C1' })] };
     setView([loaderTile(1, 'SMN_C1', { parts: ['PART-A', 'PART-B'], bin: NONE })], waiting);
     render();
     eq(topLine()[1], '0 to load · CELL-C out', 'the cell changing over with none of the part is named in the top line');
@@ -1187,7 +1311,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     ctx.renderGrid();
     eq(grid.children.map((n, i) => n === before[i]), [true, false, true], 'a moved count replaces the cells row only');
     await tap(pcCard('PART-A', 'SMN_K1'));
-    eq(loadOpens, [{ node: 1, codes: ['PART-A'], cap: 0 }], 'a kept card still opens its act');
+    eq(loadOpens, [{ node: 1, codes: ['PART-A'], saw: SAW_EMPTY }], 'a kept card still opens its act');
     // The board grows with the screen: the scale is the grid's
     // (--os-pc-scale, boardViewport), set beside the step. A screen twice the
     // tablet's draws the same bands at twice the size, so none is replaced;
@@ -1247,7 +1371,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 
     setView([tile], { load_templates: twoLines });
     resetDOM();
-    ctx.openLoadBin(1, ['PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-A'], SAW_NONE);
     await flush();
     eq([reads(), shown().indexOf('PN-V1') >= 0, shown().indexOf('PN-V2') >= 0, shown().indexOf('>200<') >= 0],
         [[], true, true, true],
@@ -1261,22 +1385,22 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([lineCount('PN-V1'), lineCount('PN-V2')], [200, 100],
         'load modal, a kit of two lines: each line is the count times its ratio, as it always was');
     await confirmLoad();
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: { payload_code: 'PART-A', uop_count: 100 } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: { payload_code: 'PART-A', uop_count: 100, bin_id: 0, epoch: 0 } }],
         'load modal, from the view: LOAD posts the part and the capacity, no manifest');
 
     resetDOM();
-    ctx.openLoadBin(1, ['PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-A'], SAW_NONE);
     await flush();
     await document.getElementById('os-load-uop-display').click();
     await keypad.onOk(0, 90);
     await confirmLoad();
-    eq([reads(), posts()], [[], [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: { payload_code: 'PART-A', uop_count: 90 } }]],
+    eq([reads(), posts()], [[], [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: { payload_code: 'PART-A', uop_count: 90, bin_id: 0, epoch: 0 } }]],
         'load modal, from the view: a count typed below the capacity is the count posted');
 
     // The fallback: the view carries no template for the part.
     setView([tile], { load_templates: undefined });
     resetDOM();
-    ctx.openLoadBin(1, ['PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-A'], SAW_NONE);
     await flush();
     eq([reads(), shown().indexOf('PN-A1') >= 0, shown().indexOf('No manifest template') >= 0],
         [['/api/payload/PART-A/manifest'], true, false],
@@ -1287,16 +1411,16 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(lineCount('PN-A1'), 24,
         'load modal, a part of one line at ratio 2: its line shows the count (24), not 24 x 2');
     await confirmLoad();
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody(SAW_NONE) }],
         'load modal, from the read: LOAD posts the part and the read\'s capacity, no manifest');
-    ctx.openLoadBin(1, ['PART-NONE'], 0);
+    ctx.openLoadBin(1, ['PART-NONE'], SAW_NONE);
     await flush();
-    eq(rowsText(), 'No manifest template for this payload',
+    eq(rowsText(), 'No manifest template for this part',
         'load modal: no row in the copy reads as no template');
     manifestBroken.add('PART-A');
-    ctx.openLoadBin(1, ['PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-A'], SAW_NONE);
     await flush();
-    eq(rowsText(), 'Failed to load manifest — tap the payload again to retry',
+    eq(rowsText(), 'Failed to load manifest — tap the part again to retry',
         'load modal: a failed read says so, with the retry, not "no template"');
     manifestBroken.delete('PART-A');
     ctx.openKeypad = realKeypad;
@@ -1319,8 +1443,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const tiles = () => grid.descendants().filter(n => n.classList.contains('os-pc-tile'));
     const barText = () => cellbar().descendants().filter(n => n.classList.contains('os-pc-cellbar-name')
         || n.classList.contains('os-pc-cellbar-words') || n.classList.contains('os-pc-cellbar-toggle')).map(n => n.textContent);
-    eq([barText(), tiles().length], [['CELL-L', 'waiting', 'CELL-M', '300 left', 'Show'], 0],
-        'cells: one line, folded, each cell with its words; no tile drawn');
+    eq([part(cellbar(), 'os-pc-cellbar-label'), barText(), tiles().length], ['Lines', ['CELL-L', 'waiting', 'CELL-M', '300 left', 'Show'], 0],
+        'cells: one line under the word Lines, folded, each cell with its words; no tile drawn');
     await tap(cellbar());
     eq([barText().slice(-1), tiles().length, grid.classList.contains('os-pc-cellsopen')], [['Hide'], 2, true],
         'cells: a tap opens the tiles under the line, and the board may scroll');
@@ -1343,7 +1467,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         loaderTile(1, 'ULN_P1', { role: 'consume', parts: ['PART-A'], bin: FULL('PART-A'), uop: 12, operator: true }),
         loaderTile(2, 'ULN_P2', { role: 'consume', parts: ['PART-A'], bin: EMPTY, operator: true, orders: [leaving] }),
     ];
-    setView(windows, { serves: [row('PRESS-1', 'PART-A', 120, { role: 'produce', carrier: 'TOTE-1', node: 'PLN_1', capacity_uop: 400 })] });
+    setView(windows, { serves: [row('PRESS-1', 'PART-A', 120, { role: 'produce', carriers: ['TOTE-1'], rides: ['TOTE-1'], node: 'PLN_1', capacity_uop: 400 })] });
     render();
     const bar = () => grid.descendants().find(n => n.classList.contains('os-pc-cellbar'));
     const presses = () => grid.descendants().filter(n => n.classList.contains('os-pc-press'));
@@ -1384,8 +1508,8 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         if (o && (o.stage_two_side || o.partial_parts)) t.loader.stage_two_side = o.stage_two_side || 'produce';
         return t;
     };
-    const BARE = { occupied: true, payload_code: '', stocked: false, bare: true, bin_label: 'CART-1', bin_type_code: 'TOTE-1' };
-    const HELD = { occupied: true, payload_code: 'PART-K', stocked: true, bin_label: 'CART-2', bin_type_code: 'TOTE-1',
+    const BARE = { bin_id: 90, epoch: 6, occupied: true, payload_code: '', stocked: false, bare: true, bin_label: 'CART-1', bin_type_code: 'TOTE-1' };
+    const HELD = { bin_id: 91, epoch: 7, occupied: true, payload_code: 'PART-K', stocked: true, bin_label: 'CART-2', bin_type_code: 'TOTE-1',
         held_since: '2026-10-29T10:00:00Z', held_for: 'P400', held_uop: 113, uop_capacity: 132 };
     const stage1 = loaderTile(1, 'ST1_B1', { role: 'consume', parts: ['PART-K'], bin: NONE, leaves_bare: true, operator: true });
     const bare = stageTwoTile(2, 'ST2_B1', { pulled_directly: true, bin: BARE, partial_parts: ['PART-K'] });
@@ -1405,7 +1529,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         [['Cart, no bin', 'Put an empty on, or a partial — type the count.'], ['EMPTY ON', 'PARTIAL ON', 'CANCEL']],
         'stage 2, a bare cart: EMPTY ON or PARTIAL ON');
     await tapOverlay('EMPTY ON');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/clear-bin', body: {} }], 'EMPTY ON posts clear-bin, no type (Send on)');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/clear-bin', body: sawOf(BARE) }], 'EMPTY ON posts clear-bin, no type (Send on)');
 
     // PARTIAL ON: the LOAD door with the parts the lines source from here and
     // a count the person types; 0 (nothing typed) posts nothing.
@@ -1413,7 +1537,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     loadOpens = [];
     await tap(pcCards().find(c => cardText(c)[0] === 'ST2_B1'));
     await tapOverlay('PARTIAL ON');
-    eq(loadOpens, [{ node: 2, codes: ['PART-K'], cap: 0, opts: { typedCount: true } }],
+    eq(loadOpens, [{ node: 2, codes: ['PART-K'], saw: sawOf(BARE), opts: { typedCount: true } }],
         'PARTIAL ON opens the load modal for the lines\' parts, the count to be typed');
     await confirmLoad();
     eq([posts(), toastsUp().map(toastWords).slice(-1)], [[], [STATION_LOAD_REFUSAL]],
@@ -1425,7 +1549,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await keypad.onOk(0, 37);
     ctx.openKeypad = realKeypad;
     await confirmLoad();
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/load-bin', body: { payload_code: 'PART-K', uop_count: 37 } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/load-bin', body: { payload_code: 'PART-K', uop_count: 37, bin_id: 90, epoch: 6 } }],
         'PARTIAL ON posts load-bin with the part and the typed count');
 
     // No line sources from here: EMPTY ON alone.
@@ -1448,9 +1572,9 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         'stage 2 on a consume side, a bare cart: FULL ON or PARTIAL ON, no EMPTY ON');
     loadOpens = [];
     await tapOverlay('FULL ON');
-    eq(loadOpens, [{ node: 2, codes: ['PART-K'], cap: 0 }], 'FULL ON opens the load modal for the cells\' parts');
+    eq(loadOpens, [{ node: 2, codes: ['PART-K'], saw: sawOf(BARE) }], 'FULL ON opens the load modal for the cells\' parts');
     await confirmLoad();
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/load-bin', body: { payload_code: 'PART-K', uop_count: 132 } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/load-bin', body: { payload_code: 'PART-K', uop_count: 132, bin_id: 90, epoch: 6 } }],
         'FULL ON posts load-bin at the pack, nothing typed');
 
     // Both sides source from here: EMPTY ON, FULL ON and PARTIAL ON.
@@ -1469,7 +1593,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     // One primary, PARTIAL OFF · EMPTY ON, with COUNT small beside it.
     eq(overlayButtons(), ['PARTIAL OFF · EMPTY ON', 'COUNT', 'CANCEL'], 'stage 2, a held partial: PARTIAL OFF · EMPTY ON, COUNT, CANCEL');
     await tapOverlay('PARTIAL OFF · EMPTY ON');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/3/clear-bin', body: { unload: true } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/3/clear-bin', body: { unload: true, bin_id: 91, epoch: 7 } }],
         'stage 2, a held partial: PARTIAL OFF · EMPTY ON posts clear-bin with unload');
 
     // A stage 2 that lists a part, first on a board beside a loader: no bar,
@@ -1510,9 +1634,9 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         orders: [order(1702, 'in_transit', { order_type: 'move', source_node: 'ST1_B1', delivery_node: 'ST2_B4' })] });
     setView([press, bare, held, idle, coming]);
     render();
-    const words = (name) => slotTile(name).children.filter(k => k.classList.contains('os-node-remaining')).map(k => k.textContent);
-    eq([slotTile('ST2_B1').className, words('ST2_B3'), words('ST2_B4')], ['os-node-btn os-drain-idle', ['NO BIN'], ['AWAITING FULL']],
-        'stage 2 beside a press: an unloader slot, its words');
+    const words = (name) => [part(slotTile(name), 'os-node-remaining')].concat(tileSays(name));
+    eq([tileFill('ST2_B1'), words('ST2_B1'), words('ST2_B3'), words('ST2_B4')], ['act', ['EMPTY', 'Tap to load'], ['NO BIN'], ['NO BIN', 'Bin on its way']],
+        'stage 2 beside a press: an unloader slot, its words (changed: AWAITING FULL)');
     await tap(slotTile('ST2_B2'));
     eq(overlayButtons(), ['PARTIAL OFF · EMPTY ON', 'COUNT', 'CANCEL'], 'stage 2 slot, a held partial: PARTIAL OFF · EMPTY ON (changed)');
     render();
@@ -1528,15 +1652,15 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const realKeypad = ctx.openKeypad;
     ctx.openKeypad = function (_node, _value, opts) { keypad = opts; };
     resetDOM();
-    ctx.openLoadBin(1, ['PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-A'], SAW_NONE);
     await flush();
     await document.getElementById('os-load-uop-display').click();
     await keypad.onOk(0, 37);
     await confirmLoad();
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: { payload_code: 'PART-A', uop_count: 37 } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: { payload_code: 'PART-A', uop_count: 37, bin_id: 0, epoch: 0 } }],
         'LOAD: the typed count');
     resetDOM();
-    ctx.openLoadBin(1, ['PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-A'], SAW_NONE);
     await flush();
     await document.getElementById('os-load-uop-display').click();
     await keypad.onOk(0, 0);
@@ -1578,7 +1702,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([reqActs(), cardWords(modalHTML())], [['/api/process-nodes/1/request-empty|PART-A'], ['TAP TO REQUEST EMPTY']],
         'loader tile, one part: one TAP TO REQUEST EMPTY card');
     await tapModal('/api/process-nodes/1/request-empty|PART-A');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A', seen: [] } }],
         'loader tile, one part: the card posts its part');
 
     // Several: a card per part in the loader's order, and the SECOND card posts
@@ -1589,19 +1713,19 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq(reqActs(), ['/api/process-nodes/1/request-empty|PART-B', '/api/process-nodes/1/request-empty|PART-A',
         '/api/process-nodes/1/request-empty|PART-C'], 'loader tile, three parts: a card per part, in the loader\'s order');
     await tapModal('/api/process-nodes/1/request-empty|PART-A');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { payload_code: 'PART-A', seen: [] } }],
         'loader tile, three parts: the second card posts the second part');
 
     // None: no card, the sentence, and the board bar still asks with no part.
     setView([loaderTile(1, 'SMN_A1', { parts: [], bin: NONE })]);
     resetDOM();
     ctx.openModal(1);
-    eq([reqActs(), modalHTML().includes('No payloads configured')], [[], true],
-        'loader tile, no parts: no request card, "No payloads configured"');
+    eq([reqActs(), modalHTML().includes('No parts configured')], [[], true],
+        'loader tile, no parts: no request card, "No parts configured"');
     render();
-    eq(barButtons().map(b => b.textContent), ['Request empty', 'Pull from market'], 'loader tile, no parts: the bar still offers Request empty');
+    eq(barButtons().map(b => b.textContent), ['Request empty'], 'loader tile, no parts: the bar still offers Request empty');
     await tap(barButtons()[0]);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: {} }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { seen: [] } }],
         'loader tile, no parts: the bar posts no part');
 
     // An unloader's card asks for a full of its part.
@@ -1611,7 +1735,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([reqActs(), cardWords(modalHTML())], [['/api/process-nodes/1/request-full|PART-A'], ['TAP TO REQUEST FULL']],
         'unloader tile: the card asks for a full of its part');
     await tapModal('/api/process-nodes/1/request-full|PART-A');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A', seen: [] } }],
         'unloader tile: the card posts request-full with its part');
 
     // A claim tile at 0 left, nothing live: cellCardAction's REQUEST EMPTY.
@@ -1648,7 +1772,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         if (!acts.length) continue;
         eq(modalButtons().includes('REQUEST EMPTY'), true, 'claim tile, ' + what + ': labelled REQUEST EMPTY');
         await tapModal(acts[0]);
-        eq(posts(), [{ method: 'POST', url: '/api/process-nodes/5/request-empty', body: body }], 'claim tile, ' + what + ': the body');
+        eq(posts(), [{ method: 'POST', url: '/api/process-nodes/5/request-empty', body: Object.assign({}, body, { seen: [] }) }], 'claim tile, ' + what + ': the body');
     }
 
     // The answers, on the loader tile's PART-A card.
@@ -1657,9 +1781,10 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
         ['refused (writeError 400)', { status: 400, body: { error: 'payload "PART-A" not in allowed list for node SMN_A1' } },
             [['error', 'payload "PART-A" not in allowed list for node SMN_A1']], true, 0],
         ['500 from a panic (Recoverer, empty body): a sentence, never an empty toast', { status: 500, raw: '' }, [['error', 'Server error (500)']], true, 0],
-        ['fetch rejects', 'reject', [['error', 'Network error']], true, 0],
-        ['pending (writeAskPending 202)', { status: 202, body: { status: 'pending', pending: true, notice: 'sent — waiting for Core' } },
-            [['info', 'sent — waiting for Core']], false, 1],
+        ['fetch rejects: the lost-tap notice, and the board read again', 'reject',
+            [['warning', 'That tap may not have gone through. Check the tile.']], true, 1],
+        ['pending (writeAskPending 202)', { status: 202, body: { status: 'pending', pending: true, notice: 'Request sent' } },
+            [['info', 'Request sent']], false, 1],
     ];
     for (const [what, answer, shown, stillOpen, loads] of answers) {
         setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE })]);
@@ -1677,7 +1802,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     const seen = toastEls();
     ctx.openModal(1);
     await tapModal(ASK);
-    eq([posts(), toastsSince(seen)], [[], [['info', 'sent — waiting for Core']]],
+    eq([posts(), toastsSince(seen)], [[], [['info', 'Request sent']]],
         'REQUEST EMPTY pending: the same card inside the hold posts nothing and says the notice');
     scripted = [];
 }
@@ -1685,115 +1810,132 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 // ── 20. The load modal's part buttons ──────────────────────────────────────
 {
     // One part: one button, selected on open (its template drawn). Several: a
-    // button per part in the order given, none selected, "Select a payload
+    // button per part in the order given, none selected, "Select a part
     // above" until one is tapped.
     const buttons = () => document.getElementById('load-bin-payload').children.map(b => b.textContent);
     const rowsText = () => document.getElementById('load-bin-rows').innerHTML.replace(/<[^>]*>/g, '');
     setView([loaderTile(1, 'SMN_A1', { parts: ['PART-A', 'PART-B'], bin: EMPTY })]);
     resetDOM();
-    ctx.openLoadBin(1, ['PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-A'], SAW_NONE);
     await flush();
-    eq([buttons(), rowsText().includes('Select a payload above')], [['PART-A'], false],
+    eq([buttons(), rowsText().includes('Select a part above')], [['PART-A'], false],
         'load modal, one part: one button, selected on open');
     resetDOM();
-    ctx.openLoadBin(1, ['PART-B', 'PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-B', 'PART-A'], SAW_NONE);
     await flush();
-    eq([buttons(), rowsText()], [['PART-B', 'PART-A'], 'Select a payload above'],
+    eq([buttons(), rowsText()], [['PART-B', 'PART-A'], 'Select a part above'],
         'load modal, two parts: a button each in the order given, none selected');
     resetDOM();
-    ctx.openLoadBin(1, [], 0);
+    ctx.openLoadBin(1, [], SAW_NONE);
     await flush();
-    eq([buttons(), rowsText()], [[], 'Select a payload above'], 'load modal, no parts: no button');
+    eq([buttons(), rowsText()], [[], 'Select a part above'], 'load modal, no parts: no button');
 }
 
-// ── 21. A press tile's chips, its panel and the line's switch ─────────────
+// ── 21. A line's tile, its panel and the line's switch ────────────────────
 {
-    // The node grid's press tiles beside a loader: the chips a tile draws,
-    // what its tap's panel says, the header's switch for the line, and the
-    // partial line; each "changed" below names what the board drew before.
-    // The chip's words are the server's (auto_reorder_chip,
-    // domain.ReorderHoldChip): the board draws them and spells no rule.
-    const pressTile = (id, core, o) => Object.assign({
+    // The node grid's line tiles beside a loader: what holds a line's two
+    // keepers on the tile and in the panel its tap opens, each with its RESTART,
+    // and the header's switch for the line. The words are the server's
+    // (auto_reorder_chip and _note, keep_staged_chip and _note: domain.KeeperChip,
+    // domain.KeeperHeld); the board draws them and spells no rule. Which status a
+    // tile picks is operator-tile.test.js's.
+    const lineTile = (id, core, o) => Object.assign({
         node: { id: id, process_id: 1, core_node_name: core, name: core },
         runtime: { remaining_uop_cached: 10, active_bin_id: 1 }, orders: [],
         active_claim: { id: id, core_node_name: core, role: 'consume', swap_mode: 'single_robot',
             payload_code: 'PART-A', uop_capacity: 20, reorder_point: 6, auto_reorder: true },
     }, o || {});
-    const chips = name => slotTile(name).children.filter(k => k.classList.contains('os-node-alarm'))
-        .map(k => [k.textContent, k.title || '']);
-    const partials = name => slotTile(name).children.filter(k => k.classList.contains('os-node-partial'))
-        .map(k => k.textContent);
     const modalHTML = () => document.getElementById('node-modal-content').innerHTML;
-    const OFF_NOTE = 'Auto-reorder is off: the line counted no part for 1 hour and the robots waiting here were sent back. ' +
-        'It comes back on when the line counts a part after a stop, or on REQUEST.';
-    const PERSON_NOTE = 'Auto-reorder was switched off here by LINE-OPS at 13:24.';
-    const PARTIAL_BIN = { occupied: true, payload_code: 'PART-A', stocked: true, bin_label: 'BIN-A', bin_type_code: 'TOTE-1',
-        uop_capacity: 20 };
-    const HELD_BIN = Object.assign({}, PARTIAL_BIN, { bin_label: 'BIN-H', held_since: '2026-10-29T10:00:00Z',
-        held_for: 'P400', held_uop: 8 });
+    // rows is the panel's lines as drawn: [bold, why, then..., RESTART's url].
+    const rows = () => modalHTML().split('<div class="os-panel-row').slice(1).map(r => {
+        const said = (r.match(/<div class="os-panel-(?:bold|why)">[^<]*/g) || []).map(x => x.replace(/^[^>]*>/, ''));
+        const url = /class="os-panel-restart" data-sends="1" data-action="restart:([^"]*)"/.exec(r);
+        return (/^ os-panel-row--stop/.test(r) ? ['STOP'] : []).concat(said, url ? [url[1]] : []);
+    });
+    const panel = id => { resetDOM(); ctx.openModal(id); return rows(); };
+    const LINE_NOTE = 'Switched off for the line by LINE-OPS at 13:24.';
 
-    // The idle rule's off at one position, a person's off at the other, the
-    // line's switch on the header reading off. The server sends the person's
-    // off no chip there: the header says it.
-    const idle = pressTile(21, 'WLN_21', { bin_state: PARTIAL_BIN, auto_reorder_chip: 'REORDER AT 6: LINE IDLE',
-        auto_reorder_note: OFF_NOTE });
-    const person = pressTile(22, 'WLN_22', { auto_reorder_note: PERSON_NOTE });
-    const home = loaderTile(23, 'SMN_H1', { bin: HELD_BIN });
-    setView([idle, person, home], { auto_reorder_switch: { on: false } });
+    // The idle rule's hold at one position, the other held only by the line's
+    // switch, the header reading off: the server sends the second no word for its
+    // tile, since the header says it. Its panel says it all the same.
+    const idle = lineTile(21, 'WLN_21', { auto_reorder_chip: 'off', auto_reorder_restart: true,
+        auto_reorder_note: 'No parts counted for an hour. Reorder point 6.' });
+    const switched = lineTile(22, 'WLN_22', { auto_reorder_note: LINE_NOTE + ' Reorder point 6.', keep_staged_note: LINE_NOTE });
+    setView([idle, switched, loaderTile(23, 'SMN_H1')], { auto_reorder_switch: { on: false } });
     render();
-    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: OFF', 'REFRESH', 'Instructions'],
-        'the line switched off: the header names the line\'s switch (changed: AUTO-REORDER: OFF)');
-    eq(chips('WLN_21'), [['REORDER AT 6: LINE IDLE', '']],
-        'an idle off: the chip is the server\'s, its point and cause, no hover (changed: AUTO-REORDER OFF, the sentence on hover)');
-    eq(chips('WLN_22'), [],
-        'a person\'s off under a header that says off: no chip (changed: AUTO-REORDER SWITCHED OFF, the sentence on hover)');
-    eq(partials('WLN_21'), [], 'a partial at its line: no tile line (changed: PARTIAL — 10 of PART-A, finishing)');
-    eq(partials('SMN_H1'), [], 'a held partial at a home: no tile line (changed: PARTIAL — 8 of PART-A, held for P400, since …)');
-    resetDOM();
-    ctx.openModal(21);
-    eq(modalHTML().includes(ctx.esc(OFF_NOTE)), true, 'an idle off: the tap\'s panel says the sentence (changed: it did not)');
-    resetDOM();
-    ctx.openModal(22);
-    eq(modalHTML().includes(ctx.esc(PERSON_NOTE)), true, 'a person\'s off: the panel says who and when, the chip gone');
+    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: OFF', 'Instructions', 'REFRESH'], 'the line switched off: the header names the line\'s switch');
+    eq([tileFill('WLN_21'), tileSays('WLN_21')], ['', ['*Auto-reorder off']], 'an idle off: amber words on a dark tile (changed: a chip over its name)');
+    eq(tileSays('WLN_22'), [], 'the line switched off under a header that says off: nothing on the tile');
+    eq(panel(21), [['Auto-reorder is off', 'No parts counted for an hour. Reorder point 6.', '/api/process-nodes/21/keepers/auto_reorder/restart']],
+        'its panel: what, why, and RESTART beside it (changed: a paragraph, and the restart on the chip)');
+    eq(panel(22), [['Auto-reorder and keep-staged are off', LINE_NOTE + ' Reorder point 6.']],
+        'one switch stopped both: said once, and with no RESTART, which is the header\'s');
     render();
     await tap(headerButton('LINE AUTO-REORDER: OFF'));
-    eq(overlayTexts()[0], 'Turn line auto-reorder on for LDR?',
-        'the switch\'s confirm names the line\'s (changed: Turn auto-reorder on for …)');
+    eq(overlayTexts()[0], 'Turn line auto-reorder on for LDR?', 'the switch\'s confirm names the line\'s');
     await tapOverlay('CANCEL');
 
-    // The switch not on the board: the person's off is the board's only word
-    // for it, so the server sends its chip.
-    setView([pressTile(22, 'WLN_22', { auto_reorder_chip: 'REORDER AT 6: SWITCHED OFF', auto_reorder_note: PERSON_NOTE })]);
+    // The switch not on the board: the tile is the board's only word that the
+    // line is switched off, so the server sends it one.
+    setView([lineTile(22, 'WLN_22', { auto_reorder_chip: 'off', auto_reorder_note: LINE_NOTE })]);
     render();
-    eq([headerButtons(), chips('WLN_22')], [['CHANGEOVER', 'REFRESH', 'Instructions'], [['REORDER AT 6: SWITCHED OFF', '']]],
-        'a person\'s off with no switch on the header: the chip says it');
-
-    setView([idle, person], { auto_reorder_switch: { on: true } });
+    eq([headerButtons(), tileSays('WLN_22')], [['CHANGEOVER', 'Instructions', 'REFRESH'], ['*Auto-reorder off']],
+        'the line switched off with no switch on the header: the tile says it');
+    setView([idle], { auto_reorder_switch: { on: true } });
     render();
-    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: ON', 'REFRESH', 'Instructions'], 'the line on: the header (changed: AUTO-REORDER: ON)');
+    eq(headerButtons(), ['CHANGEOVER', 'LINE AUTO-REORDER: ON', 'Instructions', 'REFRESH'], 'the line on: the header');
 
-    // Every other chip on a tile: no hover; each reason is in the panel.
-    const REFUSAL = { loader_node: 'SMN_A1', payload_code: 'PART-A', refused_by: 'Loader one', answered: true };
-    const KEEPER = 'Keep-staged cannot keep SLN_1: its spot is blocked.';
-    const WAITS = 'The line is on WLN_24; its parts wait for WLN_24\'s bin lands.';
-    const CONTAINED = 'This payload is quality-contained — its finished-goods deliveries divert to the hold spot until released.';
-    const busy = pressTile(24, 'WLN_24', { supply_refused_for_me: REFUSAL, keep_staged_note: KEEPER, count_waits: WAITS,
-        containment_flagged: true, send_back: { state: 'disabled', outside: 'OUT-1', outbound: 'DOCK' } });
+    // Both held at one position: the pair on the tile, a line and a RESTART each.
+    setView([lineTile(25, 'WLN_25', { keep_staged_note: 'Stopped by Pat at 13:42.', keep_staged_chip: 'off', keep_staged_restart: true,
+        auto_reorder_note: 'Until 13:52. An order failed. Reorder point 6.', auto_reorder_chip: 'paused', auto_reorder_restart: true })]);
+    render();
+    eq(tileSays('WLN_25'), ['*Auto-reorder paused', '*Keep-staged off'], 'both held: both on the tile');
+    eq(panel(25), [['Auto-reorder is paused', 'Until 13:52. An order failed. Reorder point 6.', '/api/process-nodes/25/keepers/auto_reorder/restart'],
+        ['Keep-staged is off', 'Stopped by Pat at 13:42.', '/api/process-nodes/25/keepers/keep_staged/restart']], 'each with its own RESTART');
+    await tapModal('restart:/api/process-nodes/25/keepers/keep_staged/restart');
+    eq([posts(), overlayButtons()], [[{ method: 'POST', url: '/api/process-nodes/25/keepers/keep_staged/restart', body: {} }], []],
+        'RESTART posts to the keeper\'s restart, with nothing asked first: two taps from the board, as from the chip');
+
+    // A bin only a person can move off the spot: which, where, why, and what to
+    // do after, on the one red line. Its order waits for the spot, which is not
+    // said again under the button.
+    const stuck = 'Bin BIN-9 on SPOT-1 is locked. Move it by hand.';
+    setView([lineTile(26, 'WLN_26', { spot_blocked: { bin: 'BIN-9', spot: 'SPOT-1', why: 'It is locked.' },
+        orders: [order(601, 'queued', { order_type: 'complex', queue_code: 'waiting_for_outside', queue_reason: stuck })] })]);
+    render();
+    eq([tileFill('WLN_26'), tileSays('WLN_26')], ['stop', ['Move bin off spot']], 'a blocked spot: a red tile');
+    eq(panel(26), [['STOP', 'Move bin BIN-9 off SPOT-1', 'It is locked.', 'Then record the move in Core.']],
+        'its panel: which bin, which spot, why, and what to do after');
+    eq(modalHTML().includes('os-action-why'), false, 'and the reason once, not under the button too');
+
+    // The last press there, waiting for Core or refused: one line, in the
+    // station's words, and no empty one under it.
+    const LOAD = 'LOAD sent, waiting for Core since 10:42';
+    setView([loaderTile(27, 'SMN_L7', { parts: ['PART-A'], bin: EMPTY, press: { text: LOAD } })]);
+    eq([panel(27), modalHTML().includes('<div class="os-panel-why"></div>')], [[[LOAD]], false], 'a press waiting for Core: its panel');
+    const ASKED = 'REQUEST EMPTY refused: every window is spoken for';
+    setView([loaderTile(27, 'SMN_L7', { parts: ['PART-A'], bin: EMPTY, press: { text: LOAD }, request_press: { text: ASKED, refused: true } })]);
+    eq(panel(27), [[LOAD], [ASKED]], 'and a request made there, on a line of its own');
+
+    // Every other reason a line's tile can have, each its own line.
+    const busy = lineTile(24, 'WLN_24', {
+        supply_refused_for_me: { loader_node: 'SMN_A1', payload_code: 'PART-A', refused_by: 'Loader one', answered: true },
+        keep_staged_note: 'Core must be updated.', keep_staged_chip: 'waiting', count_waits: 'The line is on WLN_25 and no bin has landed.',
+        containment_flagged: true, release_press: { text: 'RELEASE refused: no', refused: true },
+        send_back: { state: 'disabled', outside: 'OUT-1', outbound: 'DOCK' } });
     setView([busy]);
     render();
-    eq(chips('WLN_24'), [['NO PART-A', ''], ['SPOT BLOCKED', ''], ['NO BIN: STROKES LOGGED', ''], ['CONTAINED', '']],
-        'every other chip: no hover (changed: each carried its reason as a title)');
-    resetDOM();
-    ctx.openModal(24);
-    eq([KEEPER, WAITS, 'SMN_A1 cannot supply PART-A — Loader one', CONTAINED].map(s => modalHTML().includes(ctx.esc(s))),
-        [true, true, true, true], 'the panel says every chip\'s sentence (changed: count_waits\'s alone)');
+    eq(tileSays('WLN_24'), ['*No parts at loader', '*RELEASE refused: no'], 'many reasons: the most important on the tile (changed: four chips), and what became of a press');
+    eq(panel(24), [['RELEASE refused: no'], ['Keep-staged is waiting', 'Core must be updated.'],
+        ['No parts at loader', 'PART-A at SMN_A1, said by Loader one'], ['Parts are logged', 'The line is on WLN_25 and no bin has landed.'],
+        ['Goes to quality hold', 'This part goes to the hold spot until it is released.']], 'and every one in the panel');
     eq([modalHTML().includes(' title='),
         modalHTML().includes('<div class="os-action-why">A swap or another delivery is on its way to this position or its outside</div>')],
-        [false, true], 'a disabled SEND BACK: its reason under it (changed: on hover)');
-    setView([pressTile(24, 'WLN_24', { send_back: { state: 'enabled', outside: 'OUT-1', outbound: 'DOCK' } })]);
-    resetDOM();
-    ctx.openModal(24);
+        [false, true], 'a disabled SEND BACK: its reason under it');
+    setView([lineTile(24, 'WLN_24', { send_back: { state: 'enabled', outside: 'OUT-1', outbound: 'DOCK' } })]);
+    panel(24);
     eq(modalHTML().includes('os-action-why'), false, 'an enabled SEND BACK: no reason line');
+    eq(modalHTML().includes('[REP]'), false, 'no [REP] on the panel');
 }
 
 // ── 22. The node grid's rows hold every tile (the HOP 4X2 fifth tile) ─────
@@ -1838,7 +1980,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     await tap(pcCards()[0]);
     eq(modalButtons().indexOf('REPLACE PARTIAL') >= 0, true, 'Show all: the modal of the spot offers REPLACE PARTIAL');
     await tapModal('replace-partial:PART-A');
-    eq(loadOpens, [{ node: 1, codes: ['PART-A'], cap: 0, opts: { replace: true } }],
+    eq(loadOpens, [{ node: 1, codes: ['PART-A'], saw: SAW_FULL, opts: { replace: true } }],
         'REPLACE PARTIAL opens the load modal as a replace');
     await flush();
     eq([document.getElementById('load-bin-title').textContent, document.getElementById('load-bin-note').textContent,
@@ -1846,7 +1988,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     ['Replace partial · SMN_029', 'Partial off, full on, then CONFIRM LOAD', ''],
     'REPLACE PARTIAL: the title names the spot (its group dropped), one line says what to do');
     await confirmLoad();
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody(SAW_FULL) }],
         'REPLACE PARTIAL: CONFIRM LOAD posts load-bin with the part and the count at the pack (24), as a LOAD');
     const toasts = toastsUp().map(toastWords);
     eq(toasts.slice(-1), ['Partial replaced'], 'REPLACE PARTIAL: the toast says the partial was replaced');
@@ -1854,7 +1996,7 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
 
     // A plain LOAD afterwards: the screen is the LOAD's again.
     resetDOM();
-    ctx.openLoadBin(1, ['PART-A'], 0);
+    ctx.openLoadBin(1, ['PART-A'], SAW_NONE);
     await flush();
     eq([document.getElementById('load-bin-title').textContent, document.getElementById('load-bin-note').style.display],
         ['Load Bin', 'none'], 'a LOAD after a replace: titled Load Bin, no line');
@@ -1865,6 +2007,35 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     render();
     ctx.openModal(1);
     eq(modalButtons().indexOf('REPLACE PARTIAL'), -1, 'a full: no REPLACE PARTIAL in the node modal');
+}
+
+// ── 23b. What the panel of a loader's window says is in its bin ──────────────
+{
+    // The seat's count, where the bin is the seat's: the server gives it with what
+    // the presses there left. A bin the seat does not have, as one the station was
+    // not told of, is said as its row has it, which the tile draws: a LOAD that
+    // waits is loaded there. Nothing is said where the row has no count.
+    const head = (bin, seat) => {
+        const t = loaderTile(1, 'GRP.SMN_029', { dedicated: true, outbound: '', parts: ['PART-A'], bin: bin,
+            press: { text: 'LOAD sent, waiting for Core since 10:42' } });
+        Object.assign(t.runtime, seat);
+        setView([t], { serves: [row('CELL-1', 'PART-A', 30)] });
+        render();
+        ctx.openModal(1);
+        const said = /<div class="modal-fill-text"[^>]*>([^<]*)</.exec(document.getElementById('node-modal-content').innerHTML);
+        return said && said[1];
+    };
+    const LOADED = n => Object.assign(FULL('PART-A'), { partial: n < 24, uop_capacity: 24, display_uop: n });
+    eq(head(LOADED(24), { active_bin_id: null }), 'LOADED (12 UoP · 24 parts)', 'a bin the seat does not have: its row\'s count');
+    eq(head(LOADED(24), { active_bin_id: 60, remaining_uop_cached: 5 }), 'LOADED (12 UoP · 24 parts)', 'a seat that still has the bin before it: the row\'s count');
+    eq(head(FULL('PART-A'), { active_bin_id: null }), null, 'a row with no count: nothing said');
+    eq(head(EMPTY, { active_bin_id: null }), 'EMPTY', 'a bin with no part');
+    eq(head(LOADED(24), { active_bin_id: 71, remaining_uop_cached: 9 }), 'LOADED (4 UoP · 9 parts)', 'the seat\'s bin: the seat\'s count');
+    eq(head(LOADED(24), { active_bin_id: 71 }), 'EMPTY', 'the seat\'s bin at 0: EMPTY, whatever the row has');
+    // Core does a LOAD behind another in its turn, so a wrong count is put right
+    // while the first waits.
+    head(LOADED(12), { active_bin_id: 71, remaining_uop_cached: 12 });
+    eq(modalButtons().indexOf('REPLACE PARTIAL') >= 0, true, 'a partial whose LOAD waits: REPLACE PARTIAL');
 }
 
 // ── 24. Show all: a partial home that can bring a buffer partial home ──────
@@ -1893,13 +2064,272 @@ const loadBody = { payload_code: 'PART-A', uop_count: 24 };
     eq([overlayTexts()[0], overlayButtons()], ['Partial bin off SMN_029?', ['BIN IS OFF · CONFIRM', 'CANCEL']],
         'BRING PARTIAL HOME: the board card\'s confirm, naming the home');
     await tapOverlay('BIN IS OFF · CONFIRM');
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-loader-home', body: {} }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/clear-loader-home', body: SAW_FULL }],
         'BRING PARTIAL HOME: posts clear-loader-home for the home');
     requests = [];
     await tap(showAllButton());
 }
 
+// ── 25. A door the Edge would refuse until Core answers is drawn waiting ────
+{
+    // While the bins are not known, or the doors wait on Core (view.bins) and
+    // the station has seen no bin at the window, the Edge refuses a LOAD with
+    // "Core has not answered…" (engine BinsNotCurrent), so the load form every
+    // LOAD card opens (here the No parts available card and the node modal's
+    // demand card) draws CONFIRM LOAD as CORE HAS NOT ANSWERED. The next view
+    // once Core answers lights it, the form still open (syncLoadDoor, from
+    // operator.js renderAll). On a bin the station has seen the LOAD goes, for
+    // Core to decide on. The bar's Request empty asks Core and is not gated on
+    // it while the bins are known.
+    const submit = () => document.getElementById('load-bin-submit');
+    const door = () => [submit().textContent, submit().disabled];
+    const closeForm = () => document.getElementById('load-bin-cancel').click();
+    const bar = () => barButtons().map(b => [b.textContent, b.disabled]);
+    const notYet = [
+        ['bins not known', { known: false }, [['Request empty — could not look', true]]],
+        ['Core not answering', { known: true, waiting: true }, [['Request empty', false]]],
+    ];
+    const idle = () => [loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE })];
+    for (const [said, bins, want] of notYet) {
+        setView(idle(), { bins: bins });
+        render();
+        eq(bar(), want, 'Request empty, ' + said);
+    }
+
+    // The No parts available card: a refused part a cell runs.
+    const refused = () => [loaderTile(2, 'SMN_L2', { parts: ['PART-A'], bin: EMPTY, dedicated: true,
+        supply_refusals: { 'PART-A': { refused_at: new Date().toISOString() } } })];
+    const cells = [row('CELL-M', 'PART-A', 300)];
+    for (const [said, bins] of notYet) {
+        setView(refused(), { serves: cells, bins: bins });
+        render();
+        const c = pcCard('PART-A');
+        eq(c && c.classList.contains('os-pc-card--red'), true, 'No parts available, ' + said + ': the card is drawn');
+        if (!c) continue;
+        await tap(c);
+        eq(loadOpens.slice(-1), [{ node: 2, codes: ['PART-A'], saw: SAW_EMPTY }], 'No parts available, ' + said + ': the card opens the load form');
+        eq(door(), bins.known ? ['CONFIRM LOAD', false] : ['CORE HAS NOT ANSWERED', true],
+            'No parts available, ' + said + ': CONFIRM LOAD is pressable on the bin last seen there, and says why where none is known');
+        closeForm();
+    }
+    // The node modal's demand card, on a delivered empty.
+    const delivered = () => [loaderTile(1, 'SMN_A1', { parts: ['PART-A'], bin: NONE,
+        orders: [order(401, 'delivered', { payload_code: 'PART-A' })] })];
+    for (const [said, bins] of notYet) {
+        setView(delivered(), { bins: bins });
+        resetDOM();
+        ctx.openModal(1);
+        await tapModal('demand-card:PART-A');
+        eq(loadOpens.slice(-1), [{ node: 1, codes: ['PART-A'], saw: SAW_NONE }], 'demand card, ' + said + ': the card opens the load form');
+        eq(door(), ['CORE HAS NOT ANSWERED', true], 'demand card, ' + said + ': CONFIRM LOAD is not pressable, and why');
+        closeForm();
+    }
+    setView(delivered(), { bins: { known: true } });
+    resetDOM();
+    ctx.openModal(1);
+    await tapModal('demand-card:PART-A');
+    eq(door(), ['CONFIRM LOAD', false], 'demand card, bins known: CONFIRM LOAD is pressable');
+    await confirmLoad();
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/load-bin', body: loadBody(SAW_NONE) }],
+        'demand card, bins known: CONFIRM LOAD posts load-bin');
+
+    // The No parts available card's form, opened before the bins are known:
+    // Core answers.
+    setView(refused(), { serves: cells, bins: { known: false } });
+    render();
+    await tap(pcCard('PART-A'));
+    const before = door();
+    setView(refused(), { serves: cells, bins: { known: true } });
+    ctx.syncLoadDoor();
+    eq([before, door()], [['CORE HAS NOT ANSWERED', true], ['CONFIRM LOAD', false]],
+        'No parts available: Core answers and CONFIRM LOAD lights, the form still open');
+    await confirmLoad();
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/load-bin', body: loadBody(SAW_EMPTY) }],
+        'No parts available, bins known: CONFIRM LOAD posts load-bin');
+
+    // Pressed while Core is silent: the form closes on what the LOAD waits for,
+    // and never says the bin was loaded.
+    const WAITS = 'LOAD sent, waiting for Core since 10:42';
+    setView(refused(), { serves: cells, bins: { known: true, waiting: true } });
+    render();
+    await tap(pcCard('PART-A'));
+    resetDOM();
+    const seen = toastsUp();
+    scripted = [{ status: 202, body: { status: 'pending', pending: true, kept: true, notice: WAITS } }];
+    await confirmLoad();
+    eq([posts().length, toastsUp().filter(n => seen.indexOf(n) < 0).map(toastWords), document.getElementById('load-bin-modal').classList.contains('active')],
+        [1, [WAITS], false], 'CONFIRM LOAD while Core is silent: sent, and it says what it waits for');
+}
+
+// ── 26. PUSH EMPTY asks Core, so it does not wait on the bins copy ─────────
+{
+    // The Edge reads nothing of its bins copy for PUSH: Core looks at the bin
+    // and answers. Changed: while the doors waited on Core the panel drew it
+    // "PUSH EMPTY — CORE HAS NOT ANSWERED", not pressable. While the bins are
+    // not known the board draws no window card, so no panel opens.
+    const windows = (bins) => setView([
+        loaderTile(1, 'ULN_A1', { role: 'consume', parts: ['PART-A', 'PART-B'], bin: NONE, operator: true }),
+        loaderTile(2, 'ULN_A2', { role: 'consume', parts: ['PART-A', 'PART-B'], bin: EMPTY, operator: true }),
+    ], { bins: bins });
+    windows({ known: false });
+    render();
+    eq(winCard('ULN_A2'), null, 'PUSH EMPTY, bins not known: no window card opens its panel (as before)');
+    windows({ known: true, waiting: true });
+    render();
+    await tap(winCard('ULN_A2'));
+    await tapOverlay('PUSH EMPTY');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/2/push-bin', body: SAW_EMPTY }],
+        'PUSH EMPTY, Core not answering: pressed, and Core is asked');
+}
+
+// ── 27. PUSH in the node modal, and on a station with other tiles beside it ──
+{
+    // A loader's full its window holds, or that nothing takes away, has its
+    // PUSH where every node's acts are: the modal, one tap from the panel the
+    // board's card opens.
+    const full = FULL('PART-A');
+    const seat = (bin, owed) => {
+        const t = loaderTile(1, 'LDR_A1', { parts: ['PART-A'], bin: bin });
+        t.loader.trip_owed = owed;
+        return t;
+    };
+    const pressed = async (t) => {
+        setView([t]);
+        resetDOM();
+        ctx.openModal(1);
+        if (modalButtons().indexOf('PUSH') === -1) return null;
+        await tapModal('push');
+        await tapOverlay('PUSH · TOTE-1');
+        return posts();
+    };
+    const sent = [{ method: 'POST', url: '/api/process-nodes/1/push-bin', body: SAW_FULL }];
+    eq(await pressed(seat(full, true)), sent, 'the modal of a full nothing takes away: PUSH, the panel, push-bin with its bin');
+    eq(await pressed(seat(Object.assign({ locked_at: new Date().toISOString() }, full), false)), sent, 'the modal of a full its window holds: the same');
+    eq(await pressed(seat(full, false)), null, 'the modal of a full whose trip is out: no PUSH');
+
+    // An unloader's window beside a press is a tile of the node grid: its tap
+    // is the board card's (windowAct).
+    const press = { node: { id: 9, process_id: 1, core_node_name: 'PLN_X1', name: 'PLN_X1' },
+        runtime: { remaining_uop_cached: 10, active_bin_id: 1 }, orders: [],
+        active_claim: { id: 4, core_node_name: 'PLN_X1', role: 'produce', swap_mode: 'single_robot',
+            payload_code: 'PART-A', uop_capacity: 20 } };
+    const beside = (bin, owed) => {
+        const t = loaderTile(1, 'ULN_A1', { role: 'consume', parts: ['PART-A'], bin: bin });
+        t.loader.trip_owed = owed;
+        setView([t, press]);
+        render();
+    };
+    beside(Object.assign(FULL('PART-A'), { bin_id: 72 }), false);
+    await tap(slotTile('ULN_A1'));
+    eq(overlayTexts()[0], 'Full pulled, empty filled?', 'an unloader beside a press, a full: the CLEAR panel');
+    beside(EMPTY, true);
+    await tap(slotTile('ULN_A1'));
+    await tapOverlay('PUSH EMPTY');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/push-bin', body: SAW_EMPTY }], 'an unloader beside a press, an empty: PUSH EMPTY');
+    resetDOM();
+    beside(NONE, false);
+    await tap(slotTile('ULN_A1'));
+    eq(document.getElementById('node-modal-content').innerHTML.includes('TAP TO REQUEST FULL'), true, 'an unloader beside a press, no bin: its panel, where a full is asked for');
+}
+
+// ── 28. A press names the bin its tile drew, whatever the tile draws by then ──
+{
+    // Each panel and form is opened on one bin; another bin, or the same bin
+    // loaded again, stands there before its button is pressed, and the view and
+    // the board have drawn it. The press names the one the person opened it on.
+    const swapped = b => Object.assign({}, b, { bin_id: 200, epoch: 1 });
+    const loadedAgain = b => Object.assign({}, b, { epoch: b.epoch + 1 });
+    const loader = bin => loaderTile(1, 'WIN_1', { parts: ['PART-A'], uop: 12, bin: bin, orders: [order(601, 'delivered', { payload_code: 'PART-A' })] });
+    const unloader = bin => loaderTile(1, 'WIN_1', { role: 'consume', parts: ['PART-A'], uop: 12, bin: bin });
+    const owed = bin => { const t = loaderTile(1, 'WIN_1', { parts: ['PART-A'], bin: bin }); t.loader.trip_owed = true; return t; };
+    const home = bin => loaderTile(1, 'WIN_1', { dedicated: true, outbound: '', parts: ['PART-A'], bin: bin,
+        buffer_partial: { node: 'SMN_F1', uop: 3 } });
+    const held = Object.assign(FULL('PART-A'), { held_since: '2026-10-29T10:00:00Z', held_for: 'CELL-1', held_uop: 5 });
+    const card = async () => { await tap(pcCards()[0]); };
+    const modal = action => async () => { ctx.openModal(1); await tapModal(action); };
+    const counts = async () => {
+        let keypad = null;
+        const real = ctx.openKeypad;
+        ctx.openKeypad = function (_node, _value, opts) { keypad = opts; };
+        await tapOverlay('COUNT');
+        ctx.openKeypad = real;
+        // The keypad's own OK sends the count, not COUNT.
+        return () => { census.fresh(); return keypad.onOk(0, 7); };
+    };
+    const cases = [
+        ['LOAD', loader, EMPTY, card, confirmLoad, 'load-bin', { payload_code: 'PART-A', uop_count: 24 }],
+        ['REPLACE PARTIAL', home, Object.assign(FULL('PART-A'), { partial: true }), modal('replace-partial:PART-A'), confirmLoad,
+            'load-bin', { payload_code: 'PART-A', uop_count: 24 }],
+        ['CLEAR', unloader, FULL('PART-A'), card, () => tapOverlay('CONFIRM SWAP'), 'clear-bin', { bin_type_code: 'TOTE-1' }],
+        ['the modal\'s CLEAR BIN at an unloader', unloader, FULL('PART-A'), modal('CLEAR BIN'), () => tapOverlay('CONFIRM SWAP'),
+            'clear-bin', { bin_type_code: 'TOTE-1' }],
+        ['the modal\'s CLEAR BIN at a loader', loader, FULL('PART-A'), async () => { ctx.openModal(1); }, () => tapModal('CLEAR BIN'),
+            'clear-bin', {}],
+        ['PUSH EMPTY', unloader, EMPTY, card, () => tapOverlay('PUSH EMPTY'), 'push-bin', {}],
+        ['PUSH AS', unloader, EMPTY, card, () => tapOverlay('PUSH AS TOTE-1'), 'clear-bin', { bin_type_code: 'TOTE-1' }],
+        ['PUSH', owed, FULL('PART-A'), modal('push'), () => tapOverlay('PUSH · TOTE-1'), 'push-bin', {}],
+        ['UNLOAD', unloader, held, card, () => tapOverlay('UNLOAD'), 'clear-bin', { unload: true }],
+        ['COUNT', unloader, held, async () => { await card(); cases.ok = await counts(); }, () => cases.ok(), 'record-count', { actual_uop: 7 }],
+        ['BRING PARTIAL HOME', home, FULL('PART-A'), modal('bring-home'), () => tapOverlay('BIN IS OFF · CONFIRM'), 'clear-loader-home', {}],
+    ];
+    for (const [name, tile, bin, open, press, door, body] of cases) {
+        for (const [since, next] of [['another bin came', swapped], ['the same bin was loaded again', loadedAgain]]) {
+            setView([tile(bin)], { serves: [row('CELL-1', 'PART-A', 4)] });
+            render();
+            await open();
+            setView([tile(next(bin))], { serves: [row('CELL-1', 'PART-A', 4)] });
+            ctx.renderGrid();
+            await press();
+            eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/' + door, body: Object.assign({}, body, sawOf(bin)) }],
+                name + ', ' + since + ' since it was opened: it names the bin it was opened on');
+        }
+    }
+
+    // A request at a loader names every tile of the loader as the screen drew it
+    // when the button was drawn: another window's order counts as much as its own.
+    const windows = (role, orders) => [11, 12].map(id => Object.assign(
+        loaderTile(id, 'WIN_' + id, { role: id === 11 ? role : 'produce', parts: ['PART-A'], bin: NONE, operator: true }),
+        { seen: { node_id: id, node: 'WIN_' + id, bin_id: 0, orders: orders } }));
+    for (const [role, door] of [['produce', 'request-empty'], ['consume', 'request-full']]) {
+        const url = '/api/process-nodes/11/' + door;
+        for (const [name, open, press, extra] of [
+            ['on the board\'s bar', async () => {}, btn => btn.click(), role === 'produce' ? {} : { payload_code: 'PART-A' }],
+            ['on the panel\'s card', async () => ctx.openModal(11), () => tapModal(url + '|PART-A'), { payload_code: 'PART-A' }],
+        ]) {
+            setView(windows(role, []), { serves: [row('CELL-1', 'PART-A', 4)] });
+            render();
+            await open();
+            const drew = barButtons()[0];
+            setView(windows(role, [901]), { serves: [row('CELL-1', 'PART-A', 4)] });
+            await press(drew);
+            await flush();
+            eq(posts(), [{ method: 'POST', url: url, body: Object.assign({}, extra, { seen: windows(role, []).map(t => t.seen) }) }],
+                door + ' ' + name + ', an order came since it was drawn: it names the tiles as drawn');
+        }
+    }
+
+    // A refused LOAD whose bin has gone: no retry could stand, so the form
+    // closes on the tile as it now is. Refused with its bin still there, it
+    // stays, to be put right and pressed again.
+    const open = () => [document.getElementById('load-bin-modal').classList.contains('active'),
+        document.getElementById('load-bin-submit').disabled];
+    for (const [name, next, want] of [['its bin gone', swapped, [false]], ['its bin still there', b => b, [true, false]]]) {
+        setView([loader(EMPTY)], { serves: [row('CELL-1', 'PART-A', 4)] });
+        render();
+        await card();
+        ctx.setLoadView(async () => { setView([loader(next(EMPTY))]); });
+        scripted = [{ status: 400, body: { error: 'load bin: the bin changed since you looked' } }];
+        await confirmLoad();
+        eq([toastsUp().map(toastWords).slice(-1), open().slice(0, want.length)], [['load bin: the bin changed since you looked'], want],
+            'a refused LOAD, ' + name);
+    }
+    ctx.setLoadView(null);
+}
+
+eq(census.unmarked(), [], 'every button whose tap sent a request is marked data-sends');
+
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }
 console.log('operator loader station: ' + passed + ' passed');
+finished = true;
 process.exit(0);
 })().catch(function (err) { console.error(err && err.stack || err); process.exit(1); });

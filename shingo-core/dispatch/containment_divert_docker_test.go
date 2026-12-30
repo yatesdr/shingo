@@ -1,3 +1,5 @@
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+
 //go:build docker
 
 package dispatch
@@ -327,18 +329,23 @@ func TestPartialHome_GroupHomeTakesAFreeWindowOrKeepsTheDrop(t *testing.T) {
 
 	b := makeLoaderBin(t, db, "PART-PH", fgn.ID, "ph-partial", 4, time.Now().UTC())
 	o := containmentOrder(t, db, "ph-partial-1", fgn.Name, "PROD-PH", &b.ID)
-	got := partialHome(db, d.pure, o, b, 4, "PROD-PH", fgn.Name, binresolver.NoBinType)
+	got, err := partialHome(db, d.pure, o, b, 4, "PROD-PH", fgn.Name, binresolver.NoBinType)
+	testutil.MustNoErr(t, err, "read the partial's home")
 	if got != windows[0].Name && got != windows[1].Name {
 		t.Errorf("group home with free windows: the partial goes to %q, want a window of %s", got, grp.Name)
 	}
 	makeLoaderBin(t, db, "PART-PH", windows[0].ID, "ph-taken-1", 10, time.Now().UTC())
 	makeLoaderBin(t, db, "PART-PH", windows[1].ID, "ph-taken-2", 10, time.Now().UTC())
-	if got := partialHome(db, d.pure, o, b, 4, "PROD-PH", fgn.Name, binresolver.NoBinType); got != "" {
+	got, err = partialHome(db, d.pure, o, b, 4, "PROD-PH", fgn.Name, binresolver.NoBinType)
+	testutil.MustNoErr(t, err, "read the partial's home")
+	if got != "" {
 		t.Errorf("group home full: the partial goes to %q, want its authored drop kept", got)
 	}
 	_, err = db.DB.Exec(`UPDATE style_claims SET partial_destination = 'PH-W1' WHERE core_node_name = 'PROD-PH'`)
 	testutil.MustNoErr(t, err, "name one window as the home")
-	if got := partialHome(db, d.pure, o, b, 4, "PROD-PH", fgn.Name, binresolver.NoBinType); got != windows[0].Name {
+	got, err = partialHome(db, d.pure, o, b, 4, "PROD-PH", fgn.Name, binresolver.NoBinType)
+	testutil.MustNoErr(t, err, "read the partial's home")
+	if got != windows[0].Name {
 		t.Errorf("single-node home holding a cart: the partial goes to %q, want %s (no room check)", got, windows[0].Name)
 	}
 }
@@ -358,11 +365,15 @@ func TestPartialHome_ContainmentGoesFirst(t *testing.T) {
 
 	b := makeLoaderBin(t, db, "PART-QC", fgn.ID, "qc-partial", 4, time.Now().UTC())
 	o := containmentOrder(t, db, "qc-partial-1", fgn.Name, "PROD-QC", &b.ID)
-	if got := partialHome(db, nil, o, b, 4, "PROD-QC", fgn.Name, binresolver.NoBinType); got != "" {
+	got, err := partialHome(db, nil, o, b, 4, "PROD-QC", fgn.Name, binresolver.NoBinType)
+	testutil.MustNoErr(t, err, "read the partial's home")
+	if got != "" {
 		t.Errorf("contained: the partial goes to %q, want containment's drop kept", got)
 	}
 	testutil.MustNoErr(t, db.SetPayloadContainment("PART-QC", "", "tester", false), "lift containment")
-	if got := partialHome(db, nil, o, b, 4, "PROD-QC", fgn.Name, binresolver.NoBinType); got != home.Name {
+	got, err = partialHome(db, nil, o, b, 4, "PROD-QC", fgn.Name, binresolver.NoBinType)
+	testutil.MustNoErr(t, err, "read the partial's home")
+	if got != home.Name {
 		t.Errorf("not contained: the partial goes to %q, want its home %s", got, home.Name)
 	}
 }

@@ -33,7 +33,7 @@ func lastDrawAt(t *testing.T, eng *Engine) (seat, cart, told int64, charge int) 
 
 // TestToldCensus_APersonsCountAtAnEmptySeatBindsItsCartUntold: a person's
 // count Core announces for a cart standing at an empty seat binds the cart
-// with the count (bindStagedByCount) and tells no stamp, so a seat no cart
+// with the count (takeCount) and tells no stamp, so a seat no cart
 // word reached holds Core's cart with none, and its next stroke draws on the
 // cart with no told stamp. Core counts such a draw: the count at Core is the
 // cart's latest declaration, made at the station alone claiming the node
@@ -49,7 +49,7 @@ func TestToldCensus_APersonsCountAtAnEmptySeatBindsItsCartUntold(t *testing.T) {
 		t.Fatalf("after a person's count of %d at the empty seat it holds %d told %d, want %d told none (-1)",
 			x, cart, told, x)
 	}
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1})
 	if seat, cart, told, charge := lastDrawAt(t, eng); seat != nodeID || cart != x || told != -1 || charge != 1 {
 		t.Errorf("the stroke after draws at seat %d on cart %d told %d charging %d; want seat %d, cart %d, told "+
 			"none (-1), charging 1", seat, cart, told, charge, nodeID, x)
@@ -58,7 +58,7 @@ func TestToldCensus_APersonsCountAtAnEmptySeatBindsItsCartUntold(t *testing.T) {
 
 // TestToldCensus_AHandLoadAtAnEmptySeatBindsItsCartUntold: a LOAD with no
 // delivered L1 (a cart set down by hand) binds Core's answer's cart at an empty
-// seat (seatManuallyLoadedBin) and tells no stamp, so a seat no cart word
+// seat (seatPressed) and tells no stamp, so a seat no cart word
 // reached draws on the cart with none. Core counts such a draw: the LOAD is
 // the cart's latest declaration at Core (BinManifestService.LoadAtLine), made
 // at the station alone claiming the node.
@@ -67,16 +67,12 @@ func TestToldCensus_AHandLoadAtAnEmptySeatBindsItsCartUntold(t *testing.T) {
 	const x = int64(9611)
 	eng := testEngine(t, testEngineDB(t))
 	processID, nodeID, styleID, _ := emptySeat(t, eng, "TCL", "PART-TCL", 100)
-	node, err := eng.db.GetProcessNode(nodeID)
-	testutil.MustNoErr(t, err, "read the seat's node")
-	rt := runtimeOf(t, eng, nodeID)
-	bin := x
-	eng.seatManuallyLoadedBin(node, rt, rt.ActiveClaimID, &bin, 2, 40, "PART-TCL")
+	eng.seatPressed(atSeat(eng, nodeID, loadCount(x, 2, 40)), "PART-TCL")
 	if cart, told := cartOf(runtimeOf(t, eng, nodeID).ActiveBinID), toldOf(t, eng, nodeID); cart != x || told != -1 {
 		t.Fatalf("after a hand LOAD of %d at the empty seat it holds %d told %d, want %d told none (-1)",
 			x, cart, told, x)
 	}
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1})
 	if seat, cart, told, charge := lastDrawAt(t, eng); seat != nodeID || cart != x || told != -1 || charge != 1 {
 		t.Errorf("the stroke after draws at seat %d on cart %d told %d charging %d; want seat %d, cart %d, told "+
 			"none (-1), charging 1", seat, cart, told, charge, nodeID, x)
@@ -111,7 +107,7 @@ func TestToldCensus_ARestoredSeatHoldingCoresCartIsNeverAskedAndDrawsUntold(t *t
 		t.Fatalf("three floor passes over the restored seat asked %d time(s) and left it told %d; want 0 asks, "+
 			"told none (-1)", asks, told)
 	}
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1})
 	if seat, cart, told, charge := lastDrawAt(t, eng); seat != nodeID || cart != x || told != -1 || charge != 1 {
 		t.Errorf("the restored seat's stroke draws at seat %d on cart %d told %d charging %d; want seat %d, cart "+
 			"%d, told none (-1), charging 1", seat, cart, told, charge, nodeID, x)

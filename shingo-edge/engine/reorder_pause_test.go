@@ -9,12 +9,14 @@ import (
 	"shingoedge/domain"
 	"shingoedge/orders"
 	storeorders "shingoedge/store/orders"
+	"shingoedge/store/processes"
 )
 
 // reorder_pause_test.go — what ends an order at an armed position, and whether
-// the sweep asks again at once: the three writers of a pause (a cancel Core
-// sends, a person's abort, a failure), an off from an old Core's abandon, and
-// the ends that pause nothing (a skip, the Edge's own aborts).
+// the sweep asks again at once: the writers of auto-reorder's hold (a retry
+// for a cancel Core sends or a failure, a person's for a person's cancel, an
+// idle hold for an old Core's abandon), and the ends that hold nothing (a
+// skip, the Edge's own aborts).
 
 // sweptOrder is the order the first sweep of a keeperFixture cell at 0 asks.
 func sweptOrder(t *testing.T, eng *Engine) *storeorders.Order {
@@ -31,26 +33,31 @@ func sweptOrder(t *testing.T, eng *Engine) *storeorders.Order {
 }
 
 // TestReask_AfterEachKindOfEnd: an armed cell at 0 is asked for, the order
-// ends, and the next sweep re-asks unless the end held the position.
+// ends, and the next sweep re-asks unless the end held the position, and the
+// row says who held it.
 func TestReask_AfterEachKindOfEnd(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		end  func(t *testing.T, eng *Engine, o *storeorders.Order)
-		hold domain.ReorderHold
+		hold domain.KeeperHold
+		by   string
 	}{
-		{name: "Core cancels it", hold: domain.ReorderHoldPaused, end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
+		{name: "Core cancels it", hold: domain.HoldRetry, by: "Core", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
 			testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyCancelled, "", "", "fleet refused the order"), "Core cancels")
 		}},
-		{name: "an old Core abandons it", hold: domain.ReorderHoldOff, end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
+		{name: "a Core before v0.9.0 abandons it", hold: domain.HoldRetry, by: "Core", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
 			testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyCancelled, "", "",
 				"abandoned: stuck in dispatched past 1h0m0s"), "Core abandons")
 		}},
-		{name: "it fails", hold: domain.ReorderHoldPaused, end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
-			testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyError, "", "", "no route"), "Core fails it")
+		{name: "Core refuses it at its birth", hold: domain.HoldRetry, by: "Core", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
+			testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyError, "", "", "no route"), "Core refuses it")
 		}},
-		{name: "a person aborts it on the Orders page", hold: domain.ReorderHoldPaused, end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
-			testutil.MustNoErr(t, eng.orderMgr.CancelOrderByPerson(o.ID), "a person aborts")
+		{name: "Core takes it and fails it", hold: domain.HoldRetry, by: "Core", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
+			failMove(t, eng, o.UUID, "no route")
+		}},
+		{name: "a person cancels it on the Orders page", hold: domain.HoldPerson, by: "Pat", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
+			testutil.MustNoErr(t, eng.orderMgr.CancelOrderByPerson(o.ID, "Pat"), "a person cancels")
 		}},
 		{name: "the Edge aborts it for a changeover", end: func(t *testing.T, eng *Engine, o *storeorders.Order) {
 			testutil.MustNoErr(t, eng.orderMgr.CancelOrderWithReason(o.ID, "cancelled at changeover start"), "the Edge aborts")
@@ -76,103 +83,77 @@ func TestReask_AfterEachKindOfEnd(t *testing.T) {
 			}
 			rt, err := db.GetProcessNodeRuntime(nodeID)
 			testutil.MustNoErr(t, err, "read the runtime row")
-			if rt.ReorderHold != tc.hold {
-				t.Errorf("the position holds %q, want %q", rt.ReorderHold, tc.hold)
+			if rt.AutoReorder.Held != tc.hold || rt.AutoReorder.By != tc.by {
+				t.Errorf("the position holds %q by %q, want %q by %q", rt.AutoReorder.Held, rt.AutoReorder.By, tc.hold, tc.by)
 			}
 		})
 	}
 }
 
-// TestCoreCancel_AnAbandonedSwapEndsOff: an old Core gives up on one leg of a
-// swap ("abandoned: ...") and cancels its partner in the same call stack
-// ("coordinated swap ..."), which is a pause by its words. The position ends
-// off whichever arrives first: the rank keeps the pause from stepping it down.
-func TestCoreCancel_AnAbandonedSwapEndsOff(t *testing.T) {
+// TestGo_ARequestEndsEveryHoldButTheLines: a person's REQUEST restarts
+// auto-reorder at its position (processes.RestartKeepers): it ends every kind
+// of hold on the row, a person's included, and stamps the restart. It does
+// not turn the line's switch on. The sweep's own ask is not a restart.
+func TestGo_ARequestEndsEveryHoldButTheLines(t *testing.T) {
 	t.Parallel()
-	const abandoned = "abandoned: operator-gated staging past 4h0m0s"
-	const partner = "coordinated swap evac (order 1) cancelled; cancelling supply so it cannot drop onto an un-cleared line"
-	for _, tc := range []struct {
-		name  string
-		order [2]string
-	}{
-		{name: "the abandon first, as Core sends it", order: [2]string{abandoned, partner}},
-		{name: "the partner's first", order: [2]string{partner, abandoned}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			eng, db, nodeID, _ := keeperFixture(t)
-			for i, reason := range tc.order {
-				id, err := db.CreateOrder("swap-leg-"+string(rune('a'+i)), orders.TypeRetrieve, &nodeID, false, 1,
-					"ALN_003", "", "SYN_MARKET", protocol.Height{}, false, "PANEL-B", "", "")
-				testutil.MustNoErr(t, err, "create a leg")
-				testutil.MustNoErr(t, db.UpdateOrderStatus(id, string(orders.StatusStaged)), "stage the leg")
-				o, err := db.GetOrder(id)
-				testutil.MustNoErr(t, err, "read the leg")
-				testutil.MustNoErr(t, eng.orderMgr.HandleDispatchReply(o.UUID, orders.ReplyCancelled, "", "", reason), "Core cancels a leg")
-			}
-			rt, err := db.GetProcessNodeRuntime(nodeID)
-			testutil.MustNoErr(t, err, "read the runtime row")
-			if rt.ReorderHold != domain.ReorderHoldOff {
-				t.Fatalf("after both cancels the position holds %q, want off", rt.ReorderHold)
-			}
-		})
-	}
-}
-
-// TestGo_RequestClearsAPauseAndAnOffNotAPersonsOff: a person's REQUEST clears a
-// pause or an off and stamps the go, in one statement; a person's off stays,
-// and the go is stamped under it. The sweep's own ask is not a go.
-func TestGo_RequestClearsAPauseAndAnOffNotAPersonsOff(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		held  domain.ReorderHold
-		stays bool
-	}{
-		{held: domain.ReorderHoldPaused},
-		{held: domain.ReorderHoldOff},
-		{held: domain.ReorderHoldPersonOff, stays: true},
-	} {
-		t.Run(string(tc.held), func(t *testing.T) {
+	for _, held := range domain.KeeperHolds {
+		t.Run(string(held), func(t *testing.T) {
 			t.Parallel()
 			eng, db, nodeID, claimID := keeperFixture(t)
 			setLevel(t, db, nodeID, claimID, 0)
-			holdAt(t, eng, nodeID, tc.held, time.Now(), "fixture")
+			holdAt(t, eng, nodeID, domain.KeeperAutoReorder, held, time.Now(), "fixture")
 			before := time.Now().Add(-time.Second)
 			if _, err := eng.RequestNodeMaterial(nodeID, 1); err != nil {
 				t.Fatalf("REQUEST: %v", err)
 			}
 			rt, err := db.GetProcessNodeRuntime(nodeID)
 			testutil.MustNoErr(t, err, "read the runtime row")
-			want := domain.ReorderHoldNone
-			if tc.stays {
-				want = tc.held
+			if rt.AutoReorder.Held != domain.HoldNone {
+				t.Errorf("after REQUEST the position holds %q, want none", rt.AutoReorder.Held)
 			}
-			if rt.ReorderHold != want {
-				t.Errorf("after REQUEST the position holds %q, want %q", rt.ReorderHold, want)
-			}
-			if rt.ReorderGoAt.Before(before) {
-				t.Errorf("REQUEST stamped the go at %v, want at or after %v", rt.ReorderGoAt, before)
+			if rt.AutoReorder.RestartedAt.Before(before) {
+				t.Errorf("REQUEST stamped the restart at %v, want at or after %v", rt.AutoReorder.RestartedAt, before)
 			}
 		})
 	}
+
+	t.Run("the line switched off", func(t *testing.T) {
+		t.Parallel()
+		eng, db, nodeID, claimID := keeperFixture(t)
+		setLevel(t, db, nodeID, claimID, 0)
+		node, err := db.GetProcessNode(nodeID)
+		testutil.MustNoErr(t, err, "read the node")
+		testutil.MustNoErr(t, processes.FlipAutoReorder(db.DB, node.ProcessID, false, "LINE-OPS", domain.FlipFromProcesses,
+			time.Now()), "switch the line off")
+		if _, err := eng.RequestNodeMaterial(nodeID, 1); err != nil {
+			t.Fatalf("REQUEST: %v", err)
+		}
+		p, err := db.GetProcess(node.ProcessID)
+		testutil.MustNoErr(t, err, "read the process")
+		if p.AutoReorderOff() == nil {
+			t.Error("a REQUEST turned the line's switch on; only the switch does")
+		}
+	})
 
 	t.Run("the sweep's ask", func(t *testing.T) {
 		t.Parallel()
 		eng, db, nodeID, claimID := keeperFixture(t)
 		setLevel(t, db, nodeID, claimID, 0)
-		holdAt(t, eng, nodeID, domain.ReorderHoldPaused, time.Now().Add(-domain.ReorderPause-time.Minute), "a pause run out")
+		holdAt(t, eng, nodeID, domain.KeeperAutoReorder, domain.HoldRetry, time.Now().Add(-domain.KeeperRetry-time.Minute),
+			"a retry run out")
 		eng.sweepCellLevels()
 		rt, err := db.GetProcessNodeRuntime(nodeID)
 		testutil.MustNoErr(t, err, "read the runtime row")
-		if !rt.ReorderGoAt.IsZero() || rt.ReorderHold != domain.ReorderHoldPaused {
-			t.Errorf("the sweep's ask wrote a go (go %v, hold %q); only a person's REQUEST is one", rt.ReorderGoAt, rt.ReorderHold)
+		if !rt.AutoReorder.RestartedAt.IsZero() || rt.AutoReorder.Held != domain.HoldRetry {
+			t.Errorf("the sweep's ask restarted auto-reorder (at %v, hold %q); only a person's REQUEST does",
+				rt.AutoReorder.RestartedAt, rt.AutoReorder.Held)
 		}
 	})
 }
 
 // TestGo_TurningAutoReorderOnInProcesses: a save that turns a claim's
-// auto-reorder on clears its position's pause and stamps the go; a save that
-// leaves it on writes nothing.
+// auto-reorder on restarts the keeper at its position (ends its hold, stamps
+// the restart); a save that leaves it on writes nothing.
 func TestGo_TurningAutoReorderOnInProcesses(t *testing.T) {
 	t.Parallel()
 	eng, db, nodeID, claimID := keeperFixture(t)
@@ -181,8 +162,7 @@ func TestGo_TurningAutoReorderOnInProcesses(t *testing.T) {
 	_, err = db.DB.Exec(`UPDATE style_node_claims SET auto_reorder=0 WHERE id=?`, claimID)
 	testutil.MustNoErr(t, err, "turn the claim off")
 	// Arming needs the line's counter (TestArming_ProcessesRefusesTurningItOnWithNoCounter).
-	_, err = db.DB.Exec(`UPDATE processes SET counter_plc_name='PLC1', counter_tag_name='COUNT', counter_enabled=1 WHERE id=?`, node.ProcessID)
-	testutil.MustNoErr(t, err, "give the line a counter")
+	testutil.MustNoErr(t, db.SetProcessCounter(node.ProcessID, "PLC1", "COUNT", true, "", false), "give the line a counter")
 
 	save := func(on bool) {
 		t.Helper()
@@ -200,20 +180,21 @@ func TestGo_TurningAutoReorderOnInProcesses(t *testing.T) {
 		testutil.MustNoErr(t, err, "save the flow")
 	}
 
-	holdAt(t, eng, nodeID, domain.ReorderHoldPaused, time.Now(), "fixture")
+	holdAt(t, eng, nodeID, domain.KeeperAutoReorder, domain.HoldPerson, time.Now(), "fixture")
 	save(true)
 	rt, err := db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read the runtime row")
-	if rt.ReorderHold != domain.ReorderHoldNone || rt.ReorderGoAt.IsZero() {
-		t.Fatalf("turning auto-reorder on left hold %q, go %v; want cleared and stamped", rt.ReorderHold, rt.ReorderGoAt)
+	if rt.AutoReorder.Held != domain.HoldNone || rt.AutoReorder.RestartedAt.IsZero() {
+		t.Fatalf("turning auto-reorder on left hold %q, restart %v; want ended and stamped", rt.AutoReorder.Held,
+			rt.AutoReorder.RestartedAt)
 	}
 
-	holdAt(t, eng, nodeID, domain.ReorderHoldPaused, time.Now(), "again")
+	holdAt(t, eng, nodeID, domain.KeeperAutoReorder, domain.HoldRetry, time.Now(), "again")
 	save(true)
 	rt, err = db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read the runtime row")
-	if rt.ReorderHold != domain.ReorderHoldPaused {
-		t.Errorf("a save that left auto-reorder on cleared the pause (hold %q)", rt.ReorderHold)
+	if rt.AutoReorder.Held != domain.HoldRetry {
+		t.Errorf("a save that left auto-reorder on ended the retry (hold %q)", rt.AutoReorder.Held)
 	}
 }
 

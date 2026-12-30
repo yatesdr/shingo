@@ -307,6 +307,7 @@ type transportDecision struct {
 	picked bool
 	pick   SourceResult
 	// destNode: the destination row, read once the pick found a bin.
+	// destErr is that read's failure, or the same read's before the gate.
 	destNode *nodes.Node
 	destErr  error
 	// byContents: a move that names its bin, its drop chosen by what the bin
@@ -323,9 +324,19 @@ type transportDecision struct {
 	groupErr error
 }
 
+// unread is the read that failed where the decision stopped at one; nil for what it
+// found, and for a wait it has already, whose read the scanner asks again.
+func (d transportDecision) unread() error {
+	if d.refused != nil {
+		return failedIn(d.refused.Err)
+	}
+	return failedIn(d.destErr)
+}
+
 // containedDrop is the plain move's containment divert (containmentDivert):
 // the containment node the gate then asks about, else gateNode as it was. A
 // containment destination inside a group parks the move (d.blocked).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (s *PlanningService) containedDrop(d *transportDecision, order *orders.Order, gateNode string) string {
 	c, memberOf := containmentDivert(s.db, order, gateNode, s.dbg)
 	switch {
@@ -362,6 +373,26 @@ func (d transportDecision) Plan() plan.Plan {
 	return p
 }
 
+// moveSource is a move's named source. A move that names none, one that is not there,
+// or the node it goes to is refused; unread is either end's read that failed.
+func (s *PlanningService) moveSource(order *orders.Order) (src *nodes.Node, refused *planningError, unread error) {
+	if order.SourceNode == "" {
+		return nil, &planningError{Code: codeMissingSource, Detail: "move order requires source_node"}, nil
+	}
+	src, err := s.db.GetNodeByDotName(order.SourceNode)
+	if err != nil {
+		return nil, &planningError{Code: codeInvalidNode, Detail: fmt.Sprintf("source node %q not found", order.SourceNode), Err: err}, nil
+	}
+	dest, err := s.db.GetNodeByDotName(order.DeliveryNode)
+	if readFailed(err) {
+		return nil, nil, err
+	}
+	if err == nil && src.ID == dest.ID {
+		return nil, &planningError{Code: codeSameNode, Detail: fmt.Sprintf("source and destination are the same node (%s)", src.Name)}, nil
+	}
+	return src, nil, nil
+}
+
 // decideTransport asks planTransport's questions and writes nothing, so a door
 // can ask them before its row exists. An order with no id yet asks as nobody's
 // dig, which is what a fresh id is too: no dig names it.
@@ -396,18 +427,7 @@ func (s *PlanningService) decideTransport(order *orders.Order, payloadCode strin
 	// cancels). Failing fast surfaces the bug at submit time rather than letting
 	// the order sit queued forever on a reason that would never clear.
 	if isMove {
-		if order.SourceNode == "" {
-			d.refused = &planningError{Code: codeMissingSource, Detail: "move order requires source_node"}
-			return d
-		}
-		var err error
-		moveSrc, err = s.db.GetNodeByDotName(order.SourceNode)
-		if err != nil {
-			d.refused = &planningError{Code: codeInvalidNode, Detail: fmt.Sprintf("source node %q not found", order.SourceNode), Err: err}
-			return d
-		}
-		if destPreCheck, dErr := s.db.GetNodeByDotName(order.DeliveryNode); dErr == nil && destPreCheck != nil && moveSrc.ID == destPreCheck.ID {
-			d.refused = &planningError{Code: codeSameNode, Detail: fmt.Sprintf("source and destination are the same node (%s)", moveSrc.Name)}
+		if moveSrc, d.refused, d.destErr = s.moveSource(order); moveSrc == nil {
 			return d
 		}
 	}
@@ -418,7 +438,7 @@ func (s *PlanningService) decideTransport(order *orders.Order, payloadCode strin
 	// A move that names its bin has its drop chosen first (byContentsDrop).
 	// PIN: TestDeadlockGate_PlainRetrieveToOccupiedLine_Gated
 	gateNode := order.DeliveryNode
-	if isMove {
+	if isMove && order.NamedBinID != nil {
 		if d.byContents, d.byContentsWhy = s.byContentsDrop(order, cart); d.byContents != nil {
 			gateNode = d.byContents.Name
 		}
@@ -513,20 +533,15 @@ func (s *PlanningService) holdFullOnForeignCarrier(pick SourceResult) {
 	}
 }
 
-// applyTransport disposes of a decision on the born row: every write
-// planTransport makes, in the order it made them.
-func (s *PlanningService) applyTransport(order *orders.Order, env *protocol.Envelope, d transportDecision) (*PlanningResult, *planningError) {
-	isEmpty := SourcesEmpty(order.SourceIntent)
-	isMove := order.SourceIntent == SourceIntentLocal
-
-	// Persist the operator's declared release-correction count, with the row
-	// of the station's log it stands at, so the scanner, the claim point with
-	// no envelope, seeds the same claim and manifest sync (ClaimForDispatch:
-	// nil plain, >0 syncs, <=0 clears). Only a move carries it; an empty
-	// carrier forces nil.
+// keepDeclaredCount writes the operator's declared release-correction count, with the
+// row of the station's log it stands at, so the scanner, the claim point with
+// no envelope, seeds the same claim and manifest sync (ClaimForDispatch:
+// nil plain, >0 syncs, <=0 clears). Only a move carries it; an empty
+// carrier forces nil.
+func (s *PlanningService) keepDeclaredCount(order *orders.Order, env *protocol.Envelope) {
 	var remainingUOP *int
 	var logEra, logID int64
-	if !isEmpty {
+	if !SourcesEmpty(order.SourceIntent) {
 		remainingUOP = extractRemainingUOP(env)
 	}
 	if remainingUOP != nil {
@@ -536,7 +551,20 @@ func (s *PlanningService) applyTransport(order *orders.Order, env *protocol.Enve
 	if err := s.db.UpdateOrderRemainingUOP(order.ID, remainingUOP, logEra, logID); err != nil {
 		log.Printf("dispatch: persist remaining_uop for order %d: %v", order.ID, err)
 	}
+}
 
+// applyTransport disposes of a decision on the born row: every write
+// planTransport makes, in the order it made them.
+func (s *PlanningService) applyTransport(order *orders.Order, env *protocol.Envelope, d transportDecision) (*PlanningResult, *planningError) {
+	isEmpty := SourcesEmpty(order.SourceIntent)
+	isMove := order.SourceIntent == SourceIntentLocal
+
+	s.keepDeclaredCount(order, env)
+
+	if err := d.unread(); err != nil {
+		ParkUnread(s.db, log.Printf, "dispatch", order, protocol.QueueWaitingForSlot, err)
+		return &PlanningResult{Queued: true}, nil
+	}
 	if d.refused != nil {
 		return nil, d.refused
 	}
@@ -564,11 +592,15 @@ func (s *PlanningService) applyTransport(order *orders.Order, env *protocol.Enve
 
 	if isMove || isEmpty {
 		if d.groupErr != nil {
-			s.dbg("move: dest group %s unresolved (%v), queuing order %d", order.DeliveryNode, d.groupErr, order.ID)
-			// And the row says why (CauseNGRPResolve, the complex path's cause
-			// for the same fact): a blank row is a wait nobody can explain.
-			s.setQueueReason(order, protocol.QueueWaitingForSlot, CauseNGRPResolve,
-				QueueParams{Destination: order.DeliveryNode})
+			// The row says why (CauseNGRPResolve, the complex path's cause for the
+			// same fact): a blank row is a wait nobody can explain.
+			if databaseFault(d.groupErr) {
+				ParkUnread(s.db, log.Printf, "dispatch", order, protocol.QueueWaitingForSlot, d.groupErr)
+			} else {
+				s.dbg("move: dest group %s unresolved (%v), queuing order %d", order.DeliveryNode, d.groupErr, order.ID)
+				s.setQueueReason(order, protocol.QueueWaitingForSlot, CauseNGRPResolve,
+					QueueParams{Destination: order.DeliveryNode})
+			}
 			return &PlanningResult{Queued: true}, nil
 		}
 		if d.group != nil {
@@ -656,7 +688,7 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 	// re-drives it), a lane that is not there is terminal, a lane goes on.
 	lane, err := s.db.GetNode(buried.LaneID)
 	if readFailed(err) {
-		s.setQueueReason(order, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
+		ParkUnread(s.db, log.Printf, "dispatch", order, protocol.QueueWaitingForSlot, err)
 		return nil, &planningError{
 			Code:   codeReadFailed,
 			Detail: fmt.Sprintf("could not read lane %d, retrying: %v", buried.LaneID, err),
@@ -682,7 +714,7 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 	// A destination that does not resolve excludes nothing.
 	deliverTo, err := s.db.GetNodeByDotName(order.DeliveryNode)
 	if readFailed(err) {
-		s.setQueueReason(order, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
+		ParkUnread(s.db, log.Printf, "dispatch", order, protocol.QueueWaitingForSlot, err)
 		return nil, &planningError{
 			Code:   codeReadFailed,
 			Detail: fmt.Sprintf("could not read destination %q while planning the dig, retrying: %v", order.DeliveryNode, err),
@@ -738,7 +770,7 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 		// any non-nil error that is not sql.ErrNoRows, so the genuine configuration
 		// fault would otherwise park forever under a cause nothing can clear.
 		if !errors.Is(err, ErrSlotNotInLane) && readFailed(err) {
-			s.setQueueReason(order, protocol.QueueWaitingForSlot, CauseReadFailed, QueueParams{})
+			ParkUnread(s.db, log.Printf, "dispatch", order, protocol.QueueWaitingForSlot, err)
 			return nil, &planningError{
 				Code:   codeReadFailed,
 				Detail: fmt.Sprintf("could not read the lane while planning the dig, retrying: %v", err),

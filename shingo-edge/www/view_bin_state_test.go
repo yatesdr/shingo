@@ -9,6 +9,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/engine"
 )
@@ -54,7 +55,7 @@ func TestEnrichViewBinState_CopiesTheNodeBinsRow(t *testing.T) {
 		got = append(got, k)
 	}
 	sort.Strings(got)
-	want := []string{"bare", "bin_id", "bin_label", "manifest_confirmed", "occupied", "stocked", "uop_remaining"}
+	want := []string{"bare", "bin_id", "bin_label", "epoch", "manifest_confirmed", "occupied", "stocked", "uop_remaining"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("bin_state keys = %v, want %v", got, want)
 	}
@@ -123,7 +124,7 @@ func TestEnrichViewBinState_ProductionTileJSONIsPinned(t *testing.T) {
 	if again := build(); again != got {
 		t.Fatalf("two builds differ:\n%s\n%s", got, again)
 	}
-	want := `{"bin_id":9,"bin_label":"CART-9","bin_type_code":"TOTE-1","payload_code":"PART-A","uop_remaining":0,"manifest":"{\"items\":[]}","manifest_confirmed":true,"occupied":true,"stocked":false}` + "\n" +
+	want := `{"bin_id":9,"epoch":4,"bin_label":"CART-9","bin_type_code":"TOTE-1","payload_code":"PART-A","uop_remaining":0,"manifest":"{\"items\":[]}","manifest_confirmed":true,"occupied":true,"stocked":false}` + "\n" +
 		`{"bin_id":10,"bin_label":"BIN-10","bin_type_code":"KD-1","payload_code":"PART-B","uop_remaining":0,"manifest_confirmed":false,"occupied":true,"uop_capacity":60,"stocked":true,"partial":true}` + "\n" +
 		`{"bin_id":11,"bin_label":"BIN-11","bin_type_code":"KD-1","payload_code":"PART-B","uop_remaining":12,"manifest_confirmed":false,"occupied":true,"uop_capacity":60,"held_since":"2026-10-19T08:00:00Z","held_for":"LINE-1","stocked":true,"partial":true}`
 	if got != want {
@@ -152,7 +153,7 @@ func TestEnrichViewBinState_OnlyACurrentTable(t *testing.T) {
 	enrichViewBinState(engine.NodeBinsState{}, time.Now(), nil)
 
 	views = tiles()
-	enrichViewBinState(heldBins(row), time.Now().Add(engine.FeedAsOfAfter+time.Second), views)
+	enrichViewBinState(heldBins(row), time.Now().Add(corecopy.FeedAsOfAfter+time.Second), views)
 	if views[0].Nodes[0].BinState != nil {
 		t.Error("a table older than the screens' limit: a tile got a bin_state")
 	}

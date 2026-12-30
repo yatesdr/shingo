@@ -20,11 +20,10 @@ import (
 // ReplaceSourcingState makes the cache equal a full snapshot atomically: rows
 // whose verdict differs are upserted, rows Core no longer reports are deleted,
 // and rows whose verdict is unchanged are not written at all: a snapshot that
-// heals one lost delta rewrites that row, not the cache. computed_at and
-// synced_at are left out of the compare
-// (they move on every snapshot), which makes the stored computed_at "when this
-// verdict last changed"; nothing on the Edge displays it. On any error the tx
-// rolls back and the last-known-good cache survives.
+// heals one lost delta rewrites that row, not the cache. computed_at is left
+// out of the compare (it moves on every snapshot), which makes the stored one
+// "when this verdict last changed"; nothing on the Edge displays it. On any
+// error the tx rolls back and the last-known-good cache survives.
 func (db *DB) ReplaceSourcingState(states []protocol.SourcingState) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -62,7 +61,7 @@ func (db *DB) ReplaceSourcingState(states []protocol.SourcingState) error {
 type sourcingKey struct{ process, style string }
 
 // sourcingVerdict is the part of a row a snapshot compares: everything but
-// computed_at and synced_at, with the lists in their stored JSON form.
+// computed_at, with the lists in their stored JSON form.
 type sourcingVerdict struct{ status, missing, absent, atRisk, reason string }
 
 // sourcingVerdictOf encodes a state exactly as upsertSourcingRow stores it, so
@@ -128,11 +127,11 @@ func upsertSourcingRow(tx *sql.Tx, s protocol.SourcingState) error {
 		computedAt = s.ComputedAt.UTC().Format(time.RFC3339)
 	}
 	_, err = tx.Exec(`
-		INSERT INTO sourcing_state (process_id, style_id, status, missing, absent, at_risk, reason, computed_at, synced_at)
-		VALUES (?,?,?,?,?,?,?,?,datetime('now'))
+		INSERT INTO sourcing_state (process_id, style_id, status, missing, absent, at_risk, reason, computed_at)
+		VALUES (?,?,?,?,?,?,?,?)
 		ON CONFLICT(process_id, style_id) DO UPDATE SET
 			status=excluded.status, missing=excluded.missing, absent=excluded.absent, at_risk=excluded.at_risk,
-			reason=excluded.reason, computed_at=excluded.computed_at, synced_at=datetime('now')`,
+			reason=excluded.reason, computed_at=excluded.computed_at`,
 		s.ProcessID, s.StyleID, v.status, v.missing, v.absent, v.atRisk, v.reason, computedAt,
 	)
 	if err != nil {

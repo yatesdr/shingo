@@ -105,30 +105,30 @@ func TestCoreNodeKinds_DerivedOncePerList(t *testing.T) {
 	}
 }
 
-// TestOccupancyKnownNodesOnly_ReadsTheListHeld: REQUEST's check that each
-// vacant position is a node Core knows, read from the names derived when the
+// TestRecordKnownNodesOnly_ReadsTheListHeld: START's check that each position
+// its record reads empty is a node Core knows, from the names derived when the
 // list arrived. An empty list checks nothing; a name Core knows (bare, or the
 // bare name of a group child kept qualified because two children collided)
-// keeps its reading; a vacant name Core does not know reads occupied. It runs
-// under the cell's lock on every REQUEST, so its cost must not grow with Core's
-// list: the same allocations for a list of 4 nodes and of 400.
+// keeps its reading; an empty name Core does not know cannot answer. It runs
+// under the line's lock, so its cost must not grow with Core's list: the same
+// allocations for a list of 4 nodes and of 400.
 //
 // Not parallel: testing.AllocsPerRun refuses a parallel test.
-func TestOccupancyKnownNodesOnly_ReadsTheListHeld(t *testing.T) {
+func TestRecordKnownNodesOnly_ReadsTheListHeld(t *testing.T) {
 	e := &Engine{Events: NewEventBus()}
-	occ := map[string]bool{"LINE": true, "SMN_01": false, "TYPO": false}
-	if got := e.occupancyKnownNodesOnly(occ, "LINE"); !reflect.DeepEqual(got, occ) {
+	rec := map[string]binAnswer{"LINE": binThere, "SMN_01": binNone, "TYPO": binNone, "UNREAD": binUnanswered}
+	if got := e.recordKnownNodesOnly(rec); !reflect.DeepEqual(got, rec) {
 		t.Errorf("with no list heard the reading changed: %v", got)
 	}
 	small := []protocol.NodeInfo{{Name: "LINE"}, {Name: "G1.SMN_01"}, {Name: "G2.SMN_01"}, {Name: "PLN_01"}}
 	e.SetCoreNodes(small, false)
-	want := map[string]bool{"LINE": true, "SMN_01": false, "TYPO": true}
-	if got := e.occupancyKnownNodesOnly(occ, "LINE"); !reflect.DeepEqual(got, want) {
-		t.Errorf("reading = %v, want %v: a known vacant name keeps its reading, an unknown one reads occupied", got, want)
+	want := map[string]binAnswer{"LINE": binThere, "SMN_01": binNone, "TYPO": binUnanswered, "UNREAD": binUnanswered}
+	if got := e.recordKnownNodesOnly(rec); !reflect.DeepEqual(got, want) {
+		t.Errorf("reading = %v, want %v: a known empty name keeps its reading, an unknown one cannot answer", got, want)
 	}
-	occKnown := map[string]bool{"LINE": true, "SMN_01": false}
+	known := map[string]binAnswer{"LINE": binThere, "SMN_01": binNone}
 	cost := func() float64 {
-		return testing.AllocsPerRun(50, func() { _ = e.occupancyKnownNodesOnly(occKnown, "LINE") })
+		return testing.AllocsPerRun(50, func() { _ = e.recordKnownNodesOnly(known) })
 	}
 	few := cost()
 	big := append([]protocol.NodeInfo(nil), small...)

@@ -27,10 +27,9 @@ func TestProductionTick_NoOutboxRow(t *testing.T) {
 }
 
 // TestProductionTick_PollPassStatementBudget pins the Pi cost of a poll pass,
-// counted at the driver seam: the reporting-point list, the reporting-point
-// UPDATE, and the station-counter list (one per pass, whether or not the plant
-// has one). The poll writes no row per tick of its own (the mock emitter's
-// count writes no reading row).
+// counted at the driver seam: the counters' one list, of both kinds, and the
+// UPDATE of the counter that ticked. The poll writes no row per tick of its own
+// (the mock emitter's count writes no reading row).
 func TestProductionTick_PollPassStatementBudget(t *testing.T) {
 	t.Parallel()
 	db, qc, err := store.OpenCounting(filepath.Join(t.TempDir(), "count.db"))
@@ -43,21 +42,19 @@ func TestProductionTick_PollPassStatementBudget(t *testing.T) {
 	testutil.MustNoErr(t, err, "")
 	sty, err := db.CreateStyle("STYLE-A", "", proc)
 	testutil.MustNoErr(t, err, "")
-	if _, err := db.CreateReportingPoint(rigPLC, rigTag, sty); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(proc, &sty), "")
 	mgr.plcs[rigPLC] = &ManagedPLC{Name: rigPLC, Status: "Connected", Values: map[string]TagValue{}}
 	r := &tickRig{t: t, db: db, mgr: mgr}
 
 	r.pass(1)
 	qc.Reset()
 	r.pass(2)
-	if got := qc.Count(); got != 3 {
-		t.Errorf("poll pass with one tick = %d statements, want 3 (list + reporting-point UPDATE + station list)", got)
+	if got := qc.Count(); got != 2 {
+		t.Errorf("poll pass with one tick = %d statements, want 2 (the list and the counter's UPDATE)", got)
 	}
 	qc.Reset()
 	r.pass(2)
-	if got := qc.Count(); got != 2 {
-		t.Errorf("poll pass with no change = %d statements, want 2 (the two lists)", got)
+	if got := qc.Count(); got != 1 {
+		t.Errorf("poll pass with no change = %d statements, want 1 (the list)", got)
 	}
 }

@@ -23,8 +23,16 @@ func TestDerive_MatchesTheGolden(t *testing.T) {
 	}
 }
 
+// putBack is the flags a fixture is there for, put back as recorded after the
+// derivation had made them 0: a robot on the network that a person drives.
+var putBack = map[string]*strings.Replacer{
+	"robotsstatus_person_driving_2026-12-23.json": strings.NewReplacer(
+		`"connection_status": 1`, `"connection_status": 0`, `"type": 2`, `"type": 0`, `"unlock": 1`, `"unlock": 0`),
+}
+
 // A committed fixture regenerates from itself: the derivation is a fixed
 // point, so the wire-drift fixtures can be re-derived without the capture.
+// A fixture in putBack is one but for its flags.
 func TestDerive_TheCommittedFixturesAreFixedPoints(t *testing.T) {
 	paths, err := filepath.Glob("../../../shingo-core/fleet/seerrds/testdata/robotsstatus_*.json")
 	if err != nil || len(paths) == 0 {
@@ -37,7 +45,11 @@ func TestDerive_TheCommittedFixturesAreFixedPoints(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", p, err)
 		}
-		if got != string(data) {
+		want := string(data)
+		if r := putBack[filepath.Base(p)]; r != nil {
+			want = r.Replace(want)
+		}
+		if got != want {
 			t.Errorf("%s is not a fixed point", p)
 		}
 	}

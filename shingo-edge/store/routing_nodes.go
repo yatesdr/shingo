@@ -72,7 +72,7 @@ func (db *DB) PutRoutingNodes(kinds domain.CoreNodeKinds, processID int64, rows,
 		seq[rows[i].Role]++
 	}
 	var gone []processes.RoutingDeletion
-	err := db.InTx(func(tx *sql.Tx) error {
+	err := db.Transaction(func(tx *sql.Tx) error {
 		// Naming a row here adopts it: the upsert's ON CONFLICT writes enabled,
 		// origin and called_by from the input, so a backfilled row named here
 		// comes back on, stamped 'engineer', with the session user on it.

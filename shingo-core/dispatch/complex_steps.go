@@ -54,7 +54,9 @@ func stepsAsResolved(steps []protocol.ComplexOrderStep) []resolvedStep {
 	out := make([]resolvedStep, 0, len(steps))
 	for _, s := range steps {
 		out = append(out, resolvedStep{Action: s.Action, Node: s.Node, Empty: s.Empty,
-			PayloadCode: s.PayloadCode, BinID: s.BinID, ExclusiveSlot: s.ExclusiveSlot, WaitKind: s.WaitKind})
+			PayloadCode: s.PayloadCode, BinID: s.BinID, SpareNode: s.SpareNode, ElseFrom: s.ElseFrom, Takes: s.Takes,
+			ExclusiveSlot: s.ExclusiveSlot,
+			WaitKind:      s.WaitKind, Purpose: s.Purpose})
 	}
 	return out
 }
@@ -346,13 +348,15 @@ func blockActions(blocks []fleet.OrderBlock) map[string]string {
 // widenSupplyPickups lets a complex supply pickup see the loader pool, not one
 // node: a pool hit rewrites the step to the bin's real node, and a dry pool is
 // returned for the caller to hold under a scoped cause. Not widened: an Empty
-// pickup, a removal (it clears whatever sits at the line), and one anchored at a
-// lane. One anchored at a node group is the group pick's, moved only when the
-// swap's return has nowhere to land (returnLiftFrom). The anchor is the step's
-// Group if set, else its Node, re-derived every pass; a rewrite stamps Group, and
-// changed is set for a Group-only stamp too, since the caller persists on it. It
-// returns the first non-Found result of a widened need, nil when all resolved.
+// pickup, a removal (it clears whatever sits at the line), one anchored at a
+// lane, and one at a paired position with nothing to take (the reserve's). One
+// anchored at a node group is the group pick's, moved only when the swap's
+// return has nowhere to land (returnLiftFrom). The anchor is the step's Group if
+// set, else its Node, re-derived every pass; a rewrite stamps Group, and changed
+// is set for a Group-only stamp too, since the caller persists on it. It returns
+// the first non-Found result of a widened need, nil when all resolved.
 // PIN: TestWidenSupplyPickups_ScopeMatrix, TestSwapThroughBuffer_AWaitingPairPicksAgain
+// PIN: TestScenario_BarePairedPosition_AnIndexSwapStillFillsTheLine (integration)
 func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedStep) ([]resolvedStep, bool, *SourceResult) {
 	if d.finder == nil {
 		return steps, false, nil
@@ -360,17 +364,12 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 	// A need the order already holds is the reconcile's: the finder is owner-blind
 	// and would park the order on its own bin. If the holds cannot be read, no
 	// widening this pass. PIN: TestWidenSupplyPickups_OwnHoldSkipsFinder
-	rows, rerr := d.db.ListReservationsByOrder(order.ID)
+	held, rerr := d.allocator.heldReservations(order.ID)
 	if rerr != nil {
-		log.Printf("dispatch: widen order %d: list own reservations: %v (skipping widening this tick)", order.ID, rerr)
+		log.Printf("dispatch: widen order %d: %v (skipping widening this tick)", order.ID, rerr)
 		return steps, false, nil
 	}
-	var held []*heldReservation
-	if len(rows) > 0 {
-		held = d.allocator.resolveHeldReservations(rows)
-	}
-	out := make([]resolvedStep, len(steps))
-	copy(out, steps)
+	out := slices.Clone(steps)
 	changed := false
 	var (
 		liftFrom []int64
@@ -387,7 +386,7 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 			// PIN: TestWidenStopsAtAStationOrVacateWait
 			break
 		}
-		if step.Action != protocol.ActionPickup || step.Empty || isRemovalPickup(step, order.ProcessNode) {
+		if step.Action != protocol.ActionPickup || step.Empty || step.Takes == protocol.TakesOld {
 			continue
 		}
 		if hb := matchHeldToNeed(held, step, pickupPartSupply); hb != nil {
@@ -416,7 +415,7 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 			continue
 		}
 		anchor := anchorFor(step)
-		if anchor == "" {
+		if anchor == "" || step.BinID != 0 { // a bin it names is looked for nowhere else
 			continue
 		}
 		n, err := d.db.GetNodeByDotName(anchor)
@@ -446,6 +445,11 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 		if n.IsSynthetic && (MapFinderOutcome(res) != OutcomeFound || !slices.Contains(liftFrom, res.Node.ID)) {
 			continue // no cart to lift where the return could land: the group pick's choice stands, and the return waits
 		}
+		if MapFinderOutcome(res) == OutcomeWait {
+			if src, _ := d.allocator.elseFrom(order, step); src != "" {
+				continue // a paired position with nothing to take: the reserve waits for its bin or fetches one (missPickup)
+			}
+		}
 		switch MapFinderOutcome(res) {
 		case OutcomeFound:
 			if res.PassedOver != nil {
@@ -468,8 +472,7 @@ func (d *Dispatcher) widenSupplyPickups(order *orders.Order, steps []resolvedSte
 		default:
 			// Wait / Reshuffle / Structural — the caller disposes. First
 			// blocked need wins; steps rewritten so far still persist.
-			resCopy := res
-			return out, changed, &resCopy
+			return out, changed, &res
 		}
 	}
 	return out, changed, nil

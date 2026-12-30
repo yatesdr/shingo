@@ -1,6 +1,6 @@
 # Sweeps, monitors and re-evaluation paths
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 The inventory of every recurring or event-driven thing that can cause
 replenishment to be re-evaluated, or that sweeps state on a timer. This is the
@@ -173,7 +173,7 @@ Every loop Edge's `Engine.Start` starts, in the order it starts them.
 |---|---|---|---|---|
 | `Manager.sseLoop` | `shingo-edge/plc/sse.go` | `Manager.StartWarLinkPoller` | no ticker | sseLoop is the top-level goroutine for SSE mode. |
 | `Manager.warlinkPollLoop` | `shingo-edge/plc/manager.go` | `Manager.StartWarLinkPoller` | `WarLinkConfig.PollRate`, else 2s | warlinkPollLoop is the poll-mode goroutine: one WarLink fetch now, then one each WarLink poll rate until the poller or the manager stops. |
-| `Manager.pollLoop` | `shingo-edge/plc/manager.go` | `Manager.StartPolling` | config `poll_rate`, else 1s (`config.DefaultPollRate`) | pollLoop reads every polled reporting point each counter poll interval until the manager stops. |
+| `Manager.pollLoop` | `shingo-edge/plc/manager.go` | `Manager.StartPolling` | config `poll_rate`, else 1s (`config.DefaultPollRate`) | pollLoop reads every polled counter each counter poll interval until the manager stops. |
 | `Watch.Run` | `protocol/liveness/liveness.go` | `Engine.Start` | 5s (`checkEvery`) | Run reads the loops every 5 s until stop closes. |
 | `strandedMonitor.run` | `shingo-edge/engine/uop_stranded_monitor.go` | `startStrandedMonitor` | 60s (`strandedScanInterval`) | run sweeps once at boot, then scans every node each strandedScanInterval until the engine stops. |
 | `runDemandReconciler` | `shingo-edge/engine/demand_reconciler.go` | `startDemandReconciler` | 60s (`demandReconcileInterval`) | runDemandReconciler runs reconcileDemand every demandReconcileInterval until the engine stops. |
@@ -181,7 +181,6 @@ Every loop Edge's `Engine.Start` starts, in the order it starts them.
 | `catidMonitor.run` | `shingo-edge/engine/plc_catid_monitor.go` | `startCatidMonitor` | 500ms (`plcPollInterval`) | run is the monitor's goroutine: a read every plcPollInterval on the process clock, each stamped with it, so every time the monitor writes (a read, a confirm, the declaration's window, a refusal, the verify deadline) is on the clock the engine stamps its rows and changeovers with. |
 | `catidMonitor.runSlotWatch` | `shingo-edge/engine/catid_slot_watch.go` | `startCatidMonitor` | 1m (`slotWatchInterval`) | runSlotWatch is the watch's goroutine: a pass a minute of the process clock until the engine stops, apart from the monitor's tick. |
 | `startIntentWorker` | `shingo-edge/engine/release_act.go` | `Engine.Start` | 15s (`intentFloor`) | startIntentWorker runs the worker goroutine, the 15 s floor, and the boot sweep of every node holding an intent. |
-| `runKeeperWorker` | `shingo-edge/engine/keep_staged_keeper.go` | `startKeeperWorker` | no ticker | runKeeperWorker is the keeper's worker: one drain of the marked passes per wake, until the engine stops (startKeeperWorker). |
 | `robotWatchLoop` | `shingo-edge/engine/robot_watch.go` | `startRobotWatchLoop` | 5s (`protocol.RobotWatchInterval`) | robotWatchLoop opens and closes the ephemeral link as Core names the topic, and sends robot.watch at once when the shown orders change and again each interval (every) while any are shown, until the engine stops. |
 
 <!-- /generated -->
@@ -195,38 +194,40 @@ Every loop Edge's `Engine.Start` starts, in the order it starts them.
 | `MaybeCreateUnloaderFullIn` | `engine/operator_demand_unloader.go` | produce release carrying `capture_lineside` (changeover evac at 0, sim operator, API client; not the station HMI) | per event |
 | plant-claims snapshot | `messaging/plant_claims_publisher.go` | Start | **60m**; skipped while Core speaks feeds |
 | `restoreChangeoverState` | `engine/changeover_restore.go` | Start | boot once |
+| `sweepChangeovers` / `actAskedAgain` | `engine/changeover_act_again.go` | `reconcileDemand` looks: a waiting position nothing old works is planned once START's act is answered or has lapsed, and a changeover with an old order at a position it changes owes its act / the next heartbeat ack asks Core for it again | 60s / per ack that finds one owed |
 | `applyHoldAndReplay` | `engine/wiring_counter_delta.go` | counter delta with no bound bin | per tick |
+| `askAboutLiveOrders` / `EndOrdersCoreDoesNotHold` | `engine/core_sync_service.go` | `reconcileDemand` asks Core about the live orders / its answer ends one Core says twice, a pass apart, it does not hold, once its request has left the outbox | **5m** (`orderAskEvery`) while an order is live and Core is heard, and each pass while a release may be lost (`orders.UnansweredRelease`), whose answer ends nothing / per answer |
 | `StartupReconcile` (the order reconcile alone) | `engine/reconciliation.go` | boot, Core's register request, `edge.stale`, the first ack after `feedAckGap` | per event |
 | owned-map floor (`buildAllOwned`) | `engine/owned.go` | Start, then the heartbeat's quote (`OwnedDigests`) | boot once; **5m** (`ownedFloor`): every Edge-owned family (claims, watch list, cells) read again, under their save hooks |
 
 ## Edge — the idle cancel rule
 
 When a line has counted no part for its idle hour (`idle_cancel.go`), the Edge sends back the robots parked at that
-line waiting on a person, tells Core, and the positions they were parked at go off until the line counts a part
-after the stop or someone gives a go. On a running line nothing is cancelled. Core keeps no clock of its own for
-this: the Edge has the counter.
+line waiting on a person, tells Core, and the positions they were parked at hold their auto-reorder idle until the
+line counts a part or a person restarts it. On a running line nothing is cancelled. Core keeps no clock of its own
+for this: the Edge has the counter.
 
-- **The line's clock** is `reporting_points.last_poll_at`, the engine's clock at the last read that counted, stamped
-  before the stroke reaches the engine, so a stroke the strict-pack hold sets aside still moves it. One reporting
-  point per process (`counters.ListPolledReportingPoints`); a process with no counter is outside the rule.
+- **The line's clock** is its production counter's `line_counters.last_poll_at`, the engine's clock at the last read
+  that counted, stamped before the stroke reaches the engine, so a stroke the strict-pack hold sets aside still moves
+  it. One production counter per process (`counters.ListPolledLineCounters`); a process with none is outside the rule.
 - **The hour starts** at the latest of the line's last counted part, the end of its last changeover, the position's
-  last go (a REQUEST, or turning auto-reorder on: `reorder_go_at`), and when the group parked (the latest
-  `orders.staged_at` among its legs). `orders.created_at` is never read: it is SQLite's wall clock.
+  last restart (a person's REQUEST, or turning auto-reorder on in Processes: the keeper row's `restarted_at`), the
+  line's switch turned on, and when the group parked (the latest `orders.staged_at` among its legs).
+  `orders.created_at` is never read: it is SQLite's wall clock.
 - **It stands down**, with no limit, while a changeover is open, and while the counter has not read since this Edge
   started or has failed since (`stationHealthTracker.readSinceBoot`): a silence it cannot hear is not a stopped line.
 - **What it sends back** is a parked group, a lone order or a whole swap pair, every live leg staged at a station
   wait this Edge authored (`parkedLeg`): never an order no robot has reached, one moving, one Core released, or a leg
   Core made. Cancelling a leg makes Core cancel its partner, so a pair goes back only whole.
-- **Within a pass** it runs first (`reconcileDemand`) and writes the off at a group's position before it cancels, so
-  the level pass after it asks for nothing. The cancels go through `orders.Manager.AskCancel`, with
+- **Within a pass** it runs first (`reconcileDemand`) and writes the idle hold at a group's position before it
+  cancels, so the level pass after it asks for nothing. The cancels go through `orders.Manager.AskCancel`, with
   `protocol.CancelReasonLineIdle` and `protocol.CancelActorEdge`; the cancel never expires.
-- **A part after a stop ends an off.** The rule's own off (`domain.IsIdleOff`) ends when the line's last counted part
-  (`reporting_points.last_part_at`) passes the off's `reorder_hold_at`, read from the database, so a restart while
-  the Edge was down ends it too. An off an older Core wrote may have been written at a running line, so for that one
-  the rule remembers in memory whether the line was stopped at the last pass (`lineStops`); a go still ends it.
-- **Cost per pass:** one statement (the polled points); per line silent for its hour, one more (`ChangeoverBounds`)
-  and its live orders when no changeover is open; only for a group parked past its hour, the line's nodes and a
-  re-read under the locks. Nothing per PLC tick.
+- **A counted part ends an idle hold**, when the line's last counted part (`line_counters.last_part_at`) passes its
+  `held_at`, read from the database, so a restart while the Edge was down ends it too (`processes.EndIdleHolds`). A
+  person's restart ends it too. The rule is the only writer of an idle hold: a cancel Core sends holds for a retry.
+- **Cost per pass:** one statement (the polled counters); per line silent for its hour, one more
+  (`ChangeoverBounds`) and its live orders when no changeover is open; only for a group parked past its hour, the
+  line's nodes and a re-read under the locks. Nothing per PLC tick.
 
 ## Edge — the anomaly board's staleness bounds
 

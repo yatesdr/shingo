@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"shingo/protocol"
+	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/plc"
 	"shingoedge/release"
@@ -158,15 +159,21 @@ type legLoad struct {
 	order   *storeorders.Order
 	node    *processes.Node
 	runtime *processes.RuntimeState
-	// toClaim is the claim the release resets against and its offer is decided
-	// against (service.OfferClaimAt), read at NeedKind; claimErr, it could not
-	// be read.
+	// claims are the claims the release's offer is decided against
+	// (service.OfferClaimsAt), read at NeedKind, and toClaim the one of them it
+	// resets against (service.OfferClaim); claimErr, they could not be read.
+	claims   service.OfferClaimFacts
 	toClaim  *processes.NodeClaim
 	claimErr error
 	nodeTask *processes.NodeTask
-	partner  *processes.Node // the flip's target
-	press    string
-	point    release.StaticPoint
+	// coTask is the node's task in its process's open changeover, nil with
+	// none, as the act's changeover group read it (loadEnding); coRead,
+	// it did, so NeedKind takes it rather than reading the rows again.
+	coTask  *processes.NodeTask
+	coRead  bool
+	partner *processes.Node // the flip's target
+	press   string
+	point   release.StaticPoint
 	// flipped / finalized: the act's press paperwork already did these.
 	flipped, finalized bool
 }
@@ -253,18 +260,22 @@ func (e *Engine) loadLeg(act *releaseAct, ll *legLoad, need release.Need) {
 			s.RuntimeErr = err
 			break
 		}
-		ll.runtime = runtime
+		ll.runtime = asPressed(e, runtime)
 		s.ActiveClaim = "<nil>"
 		if runtime != nil && runtime.ActiveClaimID != nil {
 			s.ActiveClaim = fmt.Sprintf("%d", *runtime.ActiveClaimID)
 		}
 	case release.NeedKind:
-		ll.toClaim, ll.claimErr = e.stationService.OfferClaimAt(ll.node, ll.runtime)
+		if ll.claims, ll.claimErr = e.stationService.OfferClaimsAt(ll.node, ll.runtime); ll.claimErr == nil {
+			ll.toClaim = service.OfferClaim(ll.claims)
+		}
 		if task, _ := e.db.GetChangeoverNodeTaskByEvacOrderID(s.OrderID); task != nil && task.Situation == "drop" {
 			s.Drop = true
 			break
 		}
-		if co, err := e.db.GetActiveProcessChangeover(ll.node.ProcessID); err == nil {
+		if ll.coRead {
+			ll.nodeTask = ll.coTask
+		} else if co, err := e.db.GetActiveProcessChangeover(ll.node.ProcessID); err == nil {
 			ll.nodeTask, _ = e.db.GetChangeoverNodeTaskByNode(co.ID, ll.node.ID)
 		}
 		s.ClaimResolved = ll.toClaim != nil
@@ -285,6 +296,82 @@ func (e *Engine) loadLeg(act *releaseAct, ll *legLoad, need release.Need) {
 	s.Loaded |= need
 }
 
+// loadEnding is the act's changeover group (release.NeedChangeover): each leg's
+// node (its NeedNode, read once for both), and once per node its process's
+// changeover and its task there (positionTask), the task kept on the leg for
+// NeedKind. Cancelling is domain.Changeover.CancellingAt over them, OldAt
+// whether the changeover still clears one of the legs (oldOrdersOf: an act's
+// legs are of one process); a row that cannot be read is ChangeoverErr, never
+// "not cancelling" or "nothing old".
+func (e *Engine) loadEnding(act *releaseAct, lls []*legLoad) {
+	type rows struct {
+		co   *processes.Changeover
+		task *processes.NodeTask
+	}
+	byNode := map[int64]rows{}
+	var co *processes.Changeover
+	var legs []domain.Order
+	for _, ll := range lls {
+		s := &ll.snap
+		if s.ReadErr != nil || !s.HasProcessNode {
+			continue
+		}
+		if !s.Loaded.Has(release.NeedNode) {
+			e.loadLeg(act, ll, release.NeedNode)
+		}
+		if ll.node == nil {
+			continue // the trunk refuses it (G4)
+		}
+		r, read := byNode[ll.node.ID]
+		if !read {
+			var err error
+			if r.co, r.task, err = e.positionTask(ll.node); err != nil {
+				act.actFacts.ChangeoverErr = err
+				return
+			}
+			byNode[ll.node.ID] = r
+		}
+		ll.coTask, ll.coRead = r.task, true
+		act.actFacts.Cancelling = act.actFacts.Cancelling || r.co.CancellingAt(r.task)
+		if r.co != nil {
+			co, legs = r.co, append(legs, *ll.order)
+		}
+	}
+	old, err := e.oldOrdersOf(co, legs)
+	if err != nil {
+		act.actFacts.ChangeoverErr = fmt.Errorf("read what the changeover still clears: %w", err)
+		return
+	}
+	for i := range legs {
+		if at := old.at[legs[i].ID]; at != "" {
+			act.actFacts.OldAt = at
+			return
+		}
+	}
+}
+
+// positionTask is node's process's open changeover, else its last, and node's
+// task in an open one, each nil when there is none, and an error when either
+// cannot be read. The last one is read for what a forced cutover left at the
+// position (oldOrdersOf), in the one read that finds none open.
+func (e *Engine) positionTask(node *processes.Node) (*processes.Changeover, *processes.NodeTask, error) {
+	co, err := e.db.LatestProcessChangeover(node.ProcessID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("node %s: read its process's changeover: %w", node.Name, err)
+	}
+	if co == nil || co.State.IsTerminal() {
+		return co, nil, nil
+	}
+	task, err := e.db.GetChangeoverNodeTaskByNode(co.ID, node.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return co, nil, nil
+	}
+	if err != nil {
+		return co, nil, fmt.Errorf("node %s: read its changeover task: %w", node.Name, err)
+	}
+	return co, task, nil
+}
+
 // takeOrder is the order group (release.NeedOrder) from the leg's row: what
 // the plan reads of it, and the point it is at. loadLeg reads the row first; a
 // door that already read it (the intent worker, heldIntentLegs) hands it to
@@ -293,6 +380,7 @@ func (e *Engine) takeOrder(act *releaseAct, ll *legLoad, order *storeorders.Orde
 	s := &ll.snap
 	ll.order = order
 	s.Status, s.QueueReason, s.QueueCode = order.Status, order.QueueReason, order.QueueCode
+	s.CancelSent = order.CancelSent && !protocol.IsTerminal(order.Status)
 	if order.ProcessNodeID != nil {
 		s.HasProcessNode, s.ProcessNodeID = true, *order.ProcessNodeID
 	}
@@ -302,6 +390,11 @@ func (e *Engine) takeOrder(act *releaseAct, ll *legLoad, order *storeorders.Orde
 	}
 	s.Intent = in
 	ll.point = release.PointOf(order.Status, order.StationWait, order.WaitKind, in, e.legFactsOf(act, order).facts.Purposes)
+	// An order at no position is on no intent worker's round: a press on it is
+	// taken, as its row says (Order.ReleaseWaits).
+	if s.HasProcessNode && in.KeptAt(ll.point) {
+		s.Kept = domain.PressHeld("RELEASE", in.PressedAt, order.ReleaseHeld)
+	}
 }
 
 // loadFlip reads the sequential partner a release on the feeding side moves
@@ -880,6 +973,10 @@ func (e *Engine) loadChangeover(act *releaseAct, processID, onlyNodeID int64, di
 		return cl
 	}
 	cl.coID = changeover.ID
+	// The act's G10 fact, off this row: the act is the changeover's own
+	// release, so it is being cancelled wherever the act releases.
+	act.actFacts.Cancelling = changeover.State == domain.ChangeoverCancelling
+	act.actFacts.Loaded |= release.NeedChangeover
 	tasks, err := e.db.ListChangeoverNodeTasks(changeover.ID)
 	if err != nil {
 		cl.snap.ReadErr = err
@@ -888,10 +985,14 @@ func (e *Engine) loadChangeover(act *releaseAct, processID, onlyNodeID int64, di
 	cl.tasks = tasks
 	cl.countDisp = make([]ReleaseDisposition, len(tasks))
 	for i, task := range tasks {
+		clicked := task.Situation != "unchanged" && (onlyNodeID == 0 || task.ProcessNodeID == onlyNodeID)
 		t := release.Task{
 			NodeID: task.ProcessNodeID, NodeName: task.NodeName, Situation: task.Situation,
-			InScope: task.Situation != "unchanged" && (onlyNodeID == 0 || task.ProcessNodeID == onlyNodeID),
-			Evac:    task.OldMaterialReleaseOrderID, Supply: task.NextMaterialOrderID,
+			InScope: clicked && task.State != domain.NodeTaskWaiting, Waiting: clicked && task.State == domain.NodeTaskWaiting,
+			Evac: task.OldMaterialReleaseOrderID, Supply: task.NextMaterialOrderID,
+		}
+		if t.Waiting && onlyNodeID != 0 {
+			t.CoreName = coreNameOf(e, task)
 		}
 		if t.InScope {
 			if onlyNodeID == 0 {
@@ -944,7 +1045,7 @@ func evacDispositionForTask(e *Engine, task processes.NodeTask, override Release
 	if err != nil {
 		return ReleaseDisposition{}, fmt.Errorf("node %s: read its count: %w", task.NodeName, err)
 	}
-	if runtime != nil && runtime.RemainingUOPCached > 0 {
+	if runtime = asPressed(e, runtime); runtime != nil && runtime.RemainingUOPCached > 0 {
 		return ReleaseDisposition{Mode: DispositionSendPartialBack, CalledBy: override.CalledBy}, nil
 	}
 	return ReleaseDisposition{Mode: DispositionCaptureLineside, CalledBy: override.CalledBy}, nil
@@ -1014,12 +1115,12 @@ func (e *Engine) lineRelease(act *releaseAct, order *storeorders.Order, node *pr
 }
 
 // offerFacts is what the door decides a leg's offer from (release.OfferFor,
-// in PlanLeg's G9 and count check): the seat's facts against the claim the
-// release resets against, NeedKind's (service.OfferClaimAt, the view's too),
-// then the changeover task that names the leg, and for a changeover's leg
-// only, what its release does at the line. A steady release's offer reads
-// neither, so its steps are not read here. A claim, task or steps that cannot
-// be read are an error, and PlanLeg refuses on it under G4.
+// in PlanLeg's G9 and count check): the seat's facts against NeedKind's claims
+// (service.OfferClaimsAt, the view's too), then the changeover task that names
+// the leg, and for a changeover's leg only, what its release does at the line.
+// A steady release's offer reads neither, so its steps are not read here. A
+// claim, task or steps that cannot be read are an error, and PlanLeg refuses
+// on it under G4.
 // PIN: TestReleaseMatrix
 // PIN: TestPlanGolden
 // PIN: TestReleaseOffers_TheViewOffersWhatTheDoorDecides
@@ -1030,8 +1131,8 @@ func (e *Engine) offerFacts(act *releaseAct, ll *legLoad) (release.OfferFacts, e
 	if ll.claimErr != nil {
 		return release.OfferFacts{}, ll.claimErr
 	}
-	f := service.SeatOfferFacts(ll.toClaim, ll.runtime)
-	co, err := e.changeoverLeg(ll)
+	f := e.stationService.SeatOfferFacts(ll.node.CoreNodeName, ll.claims, ll.runtime)
+	co, err := e.changeoverLeg(ll.order.ID)
 	if err != nil || !co {
 		return f, err
 	}
@@ -1042,16 +1143,19 @@ func (e *Engine) offerFacts(act *releaseAct, ll *legLoad) (release.OfferFacts, e
 	return f, nil
 }
 
-// changeoverLeg is the offer's changeover fact (offerFacts): an active
-// changeover's task names the order, under either pointer, in any situation
-// but unchanged. A task that cannot be read is returned as an error.
-func (e *Engine) changeoverLeg(ll *legLoad) (bool, error) {
-	task, state, err := e.db.FindChangeoverNodeTaskByOrderID(ll.order.ID)
+// changeoverLeg reports whether the changeover changes the position with this
+// order: an active changeover's task names it, under either pointer, in any
+// situation but unchanged. The offer (offerFacts) and the count a produce
+// release declares (declaredFull) both ask it, so a RELEASE does what its
+// button says. A task that cannot be read is returned as an error.
+// PIN: TestStrictPack_TheStampIsAStationsAlone
+func (e *Engine) changeoverLeg(orderID int64) (bool, error) {
+	task, state, err := e.db.FindChangeoverNodeTaskByOrderID(orderID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("order %d: read its changeover task: %w", ll.order.ID, err)
+		return false, fmt.Errorf("order %d: read its changeover task: %w", orderID, err)
 	}
 	return !state.IsTerminal() && task.Situation != string(SituationUnchanged), nil
 }

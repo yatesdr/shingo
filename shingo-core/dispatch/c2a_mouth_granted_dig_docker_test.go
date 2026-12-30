@@ -18,10 +18,10 @@ import (
 // refused at plan time while the lane's mouth is claimed by a released store
 // not yet landed: the demand parks under CauseLaneLocked (ErrLaneMouthHeld,
 // classifyPlanError's laneClearLaneBusy). Once the store lands, the demand's
-// re-ask (handleComplexBuriedOnReplay) starts the dig, lifting S1 first.
+// re-ask (handleComplexBurial) starts the dig, lifting S1 first.
 // Fixture: a dug lane (S1 granted to a live in-transit store and empty, S2 a
 // blocker, S3 the target), a three-slot sibling lane for parking, no occupancy
-// row; the buried complex demand asks for its dig at intake.
+// row; the buried complex demand asks for its dig.
 //
 // Scar: the occupancy row goes with the drop, and a re-bound store's drop read
 // as its final one, so the mouth was claimed, empty and unoccupied in every row
@@ -58,7 +58,7 @@ func TestC2aPin_ADigIsNotAdmittedOnALaneWhoseMouthIsGranted(t *testing.T) {
 	// The ask: a buried complex demand wants its dig.
 	demand := mkQueuedComplexParent(t, db, "c2am-demand", bp.Code)
 	buried := &BuriedError{Bin: target, Slot: deep, LaneID: dug.ID}
-	d.planBuriedReshuffleAtIntake(demand, bp.Code, "line-1", buried)
+	d.handleComplexBurial(demand, buried)
 
 	after, err := db.GetOrder(demand.ID)
 	testutil.MustNoErr(t, err, "read the demand back")
@@ -88,7 +88,7 @@ func TestC2aPin_ADigIsNotAdmittedOnALaneWhoseMouthIsGranted(t *testing.T) {
 		// ...and the dig starts after, lifting the landed bin first.
 		parked, gErr := db.GetOrder(demand.ID)
 		testutil.MustNoErr(t, gErr, "reload the parked demand")
-		d.handleComplexBuriedOnReplay(parked, buried)
+		d.handleComplexBurial(parked, buried)
 		legs = legsOf(t, db, demand.ID)
 		if len(legs) != 2 || legs[0].SourceNode != mouth.Name {
 			t.Fatalf("after the store landed, the dig for demand %d has %d leg(s) (want 2, the first lifting "+

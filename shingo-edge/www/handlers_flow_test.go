@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -575,6 +576,75 @@ func TestChangeoverStart_FlowFingerprintIsCheckedFirst(t *testing.T) {
 	stub.flowFingerprintErr = errors.New("sql: no rows in result set")
 	resp = doRequest(t, router, "POST", "/api/processes/1/changeover/start", map[string]any{"to_style_id": 7, "flow_fingerprint": "current"}, nil)
 	assertStatus(t, resp, http.StatusBadRequest)
+}
+
+// TestChangeoverStart_UnconfirmedAnswersTheConfirm: a START the engine wants
+// confirmed (engine.ChangeoverConfirm) is 409 with the sentence and Core's
+// orders, the refusal's error sentence beside them; confirm:true reaches the
+// engine as the operator's word and starts.
+func TestChangeoverStart_UnconfirmedAnswersTheConfirm(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	stub := h.orchestration.(*stubEngine)
+	stub.startConfirm = &engine.ChangeoverConfirm{Sentence: "1 robot in process. It will be sent home with its bin.",
+		Orders: []protocol.ChangeoverOrder{{Robot: "AMR-1", Verdict: protocol.ChangeoverRedirect}}}
+
+	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/start", map[string]any{"to_style_id": 7}, nil)
+	assertStatus(t, resp, http.StatusConflict)
+	b := flowBody(t, resp)
+	if b["confirm"] != stub.startConfirm.Sentence || b["error"] == nil {
+		t.Errorf("unconfirmed start body = %v, want the confirm sentence and an error", b)
+	}
+	if orders, _ := b["orders"].([]any); len(orders) != 1 {
+		t.Errorf("unconfirmed start orders = %v, want Core's one", b["orders"])
+	}
+
+	resp = doRequest(t, router, "POST", "/api/processes/1/changeover/start", map[string]any{"to_style_id": 7, "confirm": true}, nil)
+	assertStatus(t, resp, http.StatusOK)
+}
+
+// TestOperatorStations_CancelChangeover_UnconfirmedAnswersTheConfirm: CANCEL's
+// door answers as START's (writeChangeoverConfirm): unconfirmed, the engine's
+// ChangeoverConfirm is 409 with the sentence and Core's orders and no
+// broadcast; confirm:true reaches the engine as the operator's word, and the
+// door answers ok. Core not answering in the tap's wait is 202 pending with
+// the engine's sentence, no broadcast: the changeover is not cancelled yet.
+func TestOperatorStations_CancelChangeover_UnconfirmedAnswersTheConfirm(t *testing.T) {
+	t.Parallel()
+	h, router := newOperatorStationsRouter(t)
+	stub := h.orchestration.(*stubEngine)
+	stub.cancelConfirm = &engine.ChangeoverConfirm{Sentence: "1 robot in process. It will be sent home with its bin.",
+		Orders: []protocol.ChangeoverOrder{{Robot: "AMR-1", Verdict: protocol.ChangeoverRedirect}}}
+
+	resp := doRequest(t, router, "POST", "/api/processes/1/changeover/cancel", nil, nil)
+	assertStatus(t, resp, http.StatusConflict)
+	b := flowBody(t, resp)
+	if b["confirm"] != stub.cancelConfirm.Sentence || b["error"] == nil {
+		t.Errorf("unconfirmed cancel body = %v, want the confirm sentence and an error", b)
+	}
+	if orders, _ := b["orders"].([]any); len(orders) != 1 {
+		t.Errorf("unconfirmed cancel orders = %v, want Core's one", b["orders"])
+	}
+	if n := len(h.eventHub.broadcast); n != 0 {
+		t.Errorf("broadcasts = %d after the unconfirmed cancel, want none", n)
+	}
+
+	resp = doRequest(t, router, "POST", "/api/processes/1/changeover/cancel", map[string]any{"confirm": true}, nil)
+	assertStatus(t, resp, http.StatusOK)
+	if !slices.Equal(stub.cancelCalls, []bool{false, true}) {
+		t.Errorf("the engine was asked to cancel with confirmed %v, want [false true]", stub.cancelCalls)
+	}
+
+	stub.cancelErr = engine.ErrCancelAwaitsCore
+	sent := len(h.eventHub.broadcast)
+	resp = doRequest(t, router, "POST", "/api/processes/1/changeover/cancel", map[string]any{"confirm": true}, nil)
+	assertStatus(t, resp, http.StatusAccepted)
+	if b := flowBody(t, resp); b["pending"] != true || b["notice"] != engine.ErrCancelAwaitsCore.Error() {
+		t.Errorf("a CANCEL Core has not answered = %v, want pending with the engine's sentence", b)
+	}
+	if n := len(h.eventHub.broadcast) - sent; n != 0 {
+		t.Errorf("broadcasts = %d after a CANCEL Core has not answered, want none", n)
+	}
 }
 
 // publishRecorder hooks an existing Handlers' spec-change coalescer so a

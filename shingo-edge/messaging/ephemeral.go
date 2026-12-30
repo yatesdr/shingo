@@ -34,24 +34,6 @@ type ephemeralWriter interface {
 	Close() error
 }
 
-// newEphemeralReader opens a reader of the topic's one partition with NO
-// consumer group, positioned at the LAST offset: it sees only what is published
-// after it starts, so an Edge that comes back from an outage replays nothing.
-//
-// The reader positions itself (SetOffset): kafka-go reads the start offset in a
-// reader's config only for a consumer group, and a reader without one starts
-// at the FIRST offset.
-func newEphemeralReader(brokers []string, topic string) *kafkago.Reader {
-	r := kafkago.NewReader(kafkago.ReaderConfig{
-		Brokers:   brokers,
-		Topic:     topic,
-		Partition: 0,
-	})
-	// Cannot fail on a reader that has not started (no group, not closed).
-	_ = r.SetOffset(kafkago.LastOffset)
-	return r
-}
-
 // newEphemeralWriter is the topic's writer: one attempt per message, so a
 // failed one is dropped, not retried (the feed has no outbox and no retry).
 // Only the run's sender drives it, never a publisher: kafka-go looks up the

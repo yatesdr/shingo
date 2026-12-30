@@ -94,6 +94,7 @@ import (
 	"shingocore/dispatch"
 	"shingocore/domain"
 	"shingocore/engine"
+	"shingocore/store"
 	"shingocore/store/orders"
 	"shingocore/store/reservations"
 )
@@ -266,8 +267,8 @@ func takeLedgerSample(db *sql.DB, n int, wall time.Time, simS *float64) (*ledger
 func (r *ledgerReader) readOrders() error {
 	rows, err := r.query(fmt.Sprintf(`
 		SELECT id, order_type, status, COALESCE(queue_code, ''), COALESCE(queue_cause, ''), parent_order_id,
-		       source_node, delivery_node, vendor_order_id <> '', coordinated, asked_vendor_order_id
-		FROM orders WHERE status NOT IN (%s) ORDER BY id`, protocol.TerminalStatusSQLList()))
+		       %s, delivery_node, vendor_order_id <> '', coordinated, asked_vendor_order_id
+		FROM orders WHERE status NOT IN (%s) ORDER BY id`, store.SourceNodeSQL("orders"), protocol.TerminalStatusSQLList()))
 	if err != nil {
 		return fmt.Errorf("ledger orders: %w", err)
 	}

@@ -49,7 +49,7 @@ CREATE TABLE node_lineside_bucket (
 CREATE TABLE station_log (era INTEGER NOT NULL, id INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
     PRIMARY KEY (era, id)) WITHOUT ROWID;
 CREATE TABLE process_node_runtime_states (
-    process_node_id INTEGER PRIMARY KEY, active_bin_id INTEGER, closed_bin_id INTEGER,
+    process_node_id INTEGER PRIMARY KEY, active_bin_id INTEGER, closed_cart INTEGER,
     remaining_uop_cached INTEGER NOT NULL DEFAULT 0, pending_uop_delta INTEGER NOT NULL DEFAULT 0,
     pending_uop_payload TEXT NOT NULL DEFAULT '', hold_stopped INTEGER NOT NULL DEFAULT 0, told_seq INTEGER
 );
@@ -90,7 +90,7 @@ func TestCaptureCreatesActiveBucket(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 
-	qty, err := Capture(db, 100, "P-500", 60)
+	qty, err := Capture(db, 100, 0, "P-500", 60)
 	testutil.MustNoErr(t, err, "Capture")
 	if qty != 60 {
 		t.Fatalf("Capture returned qty %d, want 60", qty)
@@ -103,7 +103,7 @@ func TestCaptureCreatesActiveBucket(t *testing.T) {
 func TestCaptureZeroIsNoop(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
-	qty, err := Capture(db, 100, "P-500", 0)
+	qty, err := Capture(db, 100, 0, "P-500", 0)
 	testutil.MustNoErr(t, err, "Capture 0")
 	if qty != 0 {
 		t.Fatalf("Capture 0 returned %d, want 0", qty)
@@ -118,9 +118,9 @@ func TestCaptureZeroIsNoop(t *testing.T) {
 func TestCaptureMergesWithExistingActive(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
-	_, err := Capture(db, 100, "P-500", 60)
+	_, err := Capture(db, 100, 0, "P-500", 60)
 	testutil.MustNoErr(t, err, "first Capture")
-	qty, err := Capture(db, 100, "P-500", 25)
+	qty, err := Capture(db, 100, 0, "P-500", 25)
 	testutil.MustNoErr(t, err, "merge Capture")
 	if qty != 85 {
 		t.Fatalf("merged qty = %d, want 85", qty)
@@ -140,7 +140,7 @@ func TestCapture_NeverTouchesAStrandedPile(t *testing.T) {
 	db := openTestDB(t)
 	seedStranded(t, db, 100, "P-500", 30)
 
-	qty, err := Capture(db, 100, "P-500", 4)
+	qty, err := Capture(db, 100, 0, "P-500", 4)
 	testutil.MustNoErr(t, err, "Capture")
 	if qty != 4 {
 		t.Errorf("Capture returned %d, want 4: the new active pile, not 34", qty)
@@ -161,7 +161,7 @@ func TestCapture_TheRowNamesTheSeatAndItsNode(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	for _, seat := range []int64{100, 102, 200} {
-		_, err := Capture(db, seat, "P-500", 4)
+		_, err := Capture(db, seat, 0, "P-500", 4)
 		testutil.MustNoErr(t, err, "Capture")
 	}
 	rows, err := db.Query(`SELECT json_extract(body, '$.seat'), COALESCE(json_extract(body, '$.node'), '')
@@ -188,7 +188,7 @@ func TestCapture_TheRowNamesTheSeatAndItsNode(t *testing.T) {
 func TestDrainDecrementsBucketFirst(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
-	_, err := Capture(db, 100, "P-500", 60)
+	_, err := Capture(db, 100, 0, "P-500", 60)
 	testutil.MustNoErr(t, err, "Capture")
 
 	drained, err := Drain(db, 100, "P-500", 15)
@@ -204,7 +204,7 @@ func TestDrainDecrementsBucketFirst(t *testing.T) {
 func TestDrainCarriesRemainderWhenBucketEmpty(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
-	_, err := Capture(db, 100, "P-500", 10)
+	_, err := Capture(db, 100, 0, "P-500", 10)
 	testutil.MustNoErr(t, err, "Capture")
 
 	drained, err := Drain(db, 100, "P-500", 25)
@@ -230,7 +230,7 @@ func TestDrainWithNoBucketReturnsZero(t *testing.T) {
 func TestDrainZeroIsNoop(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
-	_, err := Capture(db, 100, "P-500", 10)
+	_, err := Capture(db, 100, 0, "P-500", 10)
 	testutil.MustNoErr(t, err, "Capture")
 	drained, err := Drain(db, 100, "P-500", 0)
 	testutil.MustNoErr(t, err, "Drain 0")
@@ -264,7 +264,7 @@ func TestListForNodeActiveFirst(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
 	seedStranded(t, db, 100, "P-500", 60)
-	_, err := Capture(db, 100, "P-600", 40)
+	_, err := Capture(db, 100, 0, "P-600", 40)
 	testutil.MustNoErr(t, err, "Capture")
 
 	list, err := ListForNode(db, 100)
@@ -281,7 +281,7 @@ func TestListForNodeActiveFirst(t *testing.T) {
 func TestUniquePerNodePayloadState(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
-	_, err := Capture(db, 100, "P-500", 60)
+	_, err := Capture(db, 100, 0, "P-500", 60)
 	testutil.MustNoErr(t, err, "Capture")
 	if _, err := db.Exec(`INSERT INTO node_lineside_bucket (node_id, payload_code, qty, state) VALUES (100, 'P-500', 5, 'active')`); err == nil {
 		t.Error("a second active P-500 pile at node 100 was accepted")
@@ -304,7 +304,7 @@ func TestStrandProcess_FoldsEveryActivePileIntoItsStrandedRow(t *testing.T) {
 		part string
 		qty  int
 	}{{100, "P-500", 10}, {101, "P-700", 8}, {200, "P-900", 3}} {
-		_, err := Capture(db, c.node, c.part, c.qty)
+		_, err := Capture(db, c.node, 0, c.part, c.qty)
 		testutil.MustNoErr(t, err, "Capture")
 	}
 	seedStranded(t, db, 100, "P-500", 5) // from an earlier cutover
@@ -344,9 +344,9 @@ func TestStrandProcess_FoldsEveryActivePileIntoItsStrandedRow(t *testing.T) {
 func TestLevel_SumsNodesSharingACoreName(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
-	_, err := Capture(db, 100, "P-500", 10)
+	_, err := Capture(db, 100, 0, "P-500", 10)
 	testutil.MustNoErr(t, err, "Capture 100")
-	_, err = Capture(db, 102, "P-500", 7)
+	_, err = Capture(db, 102, 0, "P-500", 7)
 	testutil.MustNoErr(t, err, "Capture 102")
 	seedStranded(t, db, 100, "P-500", 40)
 
@@ -372,10 +372,10 @@ func TestLevel_SumsNodesSharingACoreName(t *testing.T) {
 func TestListKeys_NamesEveryRow(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
-	_, err := Capture(db, 100, "P-500", 10)
+	_, err := Capture(db, 100, 0, "P-500", 10)
 	testutil.MustNoErr(t, err, "Capture")
 	seedStranded(t, db, 101, "P-700", 2)
-	_, err = Capture(db, 200, "P-900", 3)
+	_, err = Capture(db, 200, 0, "P-900", 3)
 	testutil.MustNoErr(t, err, "Capture")
 
 	all, err := ListKeys(db)

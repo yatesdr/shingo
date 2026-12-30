@@ -73,9 +73,19 @@ func rlLeg(t *testing.T, db *store.DB, uuid string, status protocol.Status, wait
 // orderErrorCodes lists the order.error codes enqueued for one order, in order.
 func orderErrorCodes(t *testing.T, db *store.DB, uuid string) []string {
 	t.Helper()
+	var codes []string
+	for _, p := range orderErrors(t, db, uuid) {
+		codes = append(codes, p.ErrorCode)
+	}
+	return codes
+}
+
+// orderErrors is each order.error in the outbox for uuid, in the order queued.
+func orderErrors(t *testing.T, db *store.DB, uuid string) []protocol.OrderError {
+	t.Helper()
 	msgs, err := db.ListPendingOutbox(500)
 	testutil.MustNoErr(t, err, "list outbox")
-	var codes []string
+	var out []protocol.OrderError
 	for _, m := range msgs {
 		if m.MsgType != protocol.TypeOrderError {
 			continue
@@ -85,10 +95,10 @@ func orderErrorCodes(t *testing.T, db *store.DB, uuid string) []string {
 		var p protocol.OrderError
 		testutil.MustNoErr(t, json.Unmarshal(env.Payload, &p), "unmarshal order.error")
 		if p.OrderUUID == uuid {
-			codes = append(codes, p.ErrorCode)
+			out = append(out, p)
 		}
 	}
-	return codes
+	return out
 }
 
 // releaseOutcome presses RELEASE once for uuid and reads back what it did.

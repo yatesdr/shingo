@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"database/sql"
+	"errors"
 	"testing"
 
 	"shingo/protocol"
@@ -38,7 +39,7 @@ func TestHandoverIDWrite_TheYesRefusesAnEndedRow(t *testing.T) {
 	}
 
 	// The fleet said yes.
-	_, moved, err := db.FleetYes(o.ID, protocol.StatusPending, "sg-hiw-1", "", nil, "vendor order sg-hiw-1 created",
+	_, moved, err := db.FleetYes(o.ID, protocol.StatusPending, "sg-hiw-1", "", "", nil, "vendor order sg-hiw-1 created",
 		store.HistoryReason{}, protocol.OrderUpdate{})
 	testutil.MustNoErr(t, err, "the yes write")
 	after, err := db.GetOrder(o.ID)
@@ -78,7 +79,7 @@ func TestBlockRecord_TheYesReplacesAndTheAppendMerges(t *testing.T) {
 	yes := func(id int64, job string, actions map[string]string, what string) {
 		t.Helper()
 		testdb.SeedAsk(t, db, id, protocol.StatusQueued, job)
-		_, moved, err := db.FleetYes(id, protocol.StatusQueued, job, "", actions, "vendor order "+job+" created",
+		_, moved, err := db.FleetYes(id, protocol.StatusQueued, job, "", "", actions, "vendor order "+job+" created",
 			store.HistoryReason{}, protocol.OrderUpdate{})
 		if err != nil || !moved {
 			t.Fatalf("%s: moved=%v err=%v", what, moved, err)
@@ -113,5 +114,63 @@ func TestBlockRecord_TheYesReplacesAndTheAppendMerges(t *testing.T) {
 	yes(old.ID, "V-old2", map[string]string{"V-old2-b1": "pickup"}, "the create of an order born before the record")
 	if got := read(old.ID); len(got) != 1 || got["V-old2-b1"] != "pickup" {
 		t.Errorf("an order sent after the record reads %v, want the one block its create sent", got)
+	}
+}
+
+// TestPlanWrite_AStalePlanOrAnEndedOrdersPlanIsRefused: a live order's plan is
+// written only through the door (ChangePlan), compare-and-set on the wait and
+// the plan the writer read and on the order being live. A plan cut from a read
+// older than the stored one is refused and the newer plan stands, so the append
+// cut from it is owed; a cancelled order's plan is refused. The destination's
+// own writer (UpdateOrderDeliveryNode) still names only the id and writes a
+// cancelled order's destination.
+//
+// MUTATION: drop the terminal guard from ChangePlanTx's WHERE and this fails.
+func TestPlanWrite_AStalePlanOrAnEndedOrdersPlanIsRefused(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	// The plans are opaque to the store: three that differ.
+	const read = `[{"action":"pickup","node":"PW-A"},{"action":"wait","node":"PW-A"},{"action":"dropoff","node":"PW-B"}]`
+	const newer = `[{"action":"pickup","node":"PW-A"},{"action":"wait","node":"PW-A"},{"action":"dropoff","node":"PW-C"}]`
+	const stale = `[{"action":"pickup","node":"PW-A"},{"action":"wait","node":"PW-A","wait_kind":"settle"},{"action":"dropoff","node":"PW-B"}]`
+	o := testdb.CreateOrder(t, db, func(o *orders.Order) {
+		o.EdgeUUID, o.OrderType, o.Status, o.StepsJSON, o.DeliveryNode = "pw-1", "complex", protocol.StatusStaged, read, "PW-B"
+	})
+	plan := func() (string, string) {
+		t.Helper()
+		got, err := db.GetOrder(o.ID)
+		testutil.MustNoErr(t, err, "read the order")
+		return got.StepsJSON, got.DeliveryNode
+	}
+
+	testutil.MustNoErr(t, db.ChangePlan(orders.PlanChange{ID: o.ID, StepsWas: read, StepsNow: newer}), "the newer plan")
+	if err := db.ChangePlan(orders.PlanChange{ID: o.ID, StepsWas: read, StepsNow: stale}); !errors.Is(err, orders.ErrPlanChangeRefused) {
+		t.Errorf("a write cut from the plan read before the newer one: %v; want %v", err, orders.ErrPlanChangeRefused)
+	}
+	if got, _ := plan(); got != newer {
+		t.Fatalf("after a newer plan and a write cut from the older read, the plan is %s; want the newer", got)
+	}
+	if owed, err := db.ClaimAppend(o.ID, 0, newer, nil); err != nil || !owed {
+		t.Errorf("an append cut from the newer plan: owed %v (%v); want owed", owed, err)
+	}
+
+	won, err := db.TerminalizeOrder(o.ID, protocol.StatusCancelled, "cancelled by an operator")
+	if err != nil || !won {
+		t.Fatalf("the cancel: won=%v err=%v", won, err)
+	}
+	const tail = `[{"action":"pickup","node":"PW-A"},{"action":"wait","node":"PW-A"},{"action":"dropoff","node":"PW-D"}]`
+	dn := "PW-D"
+	if err := db.ChangePlan(orders.PlanChange{ID: o.ID, StepsWas: newer, StepsNow: tail, DeliveryNode: &dn}); !errors.Is(err, orders.ErrPlanChangeRefused) {
+		t.Errorf("a plan write on the cancelled order: %v; want %v", err, orders.ErrPlanChangeRefused)
+	}
+	if got, dn := plan(); got != newer || dn != "PW-B" {
+		t.Errorf("a refused plan write on a cancelled order left plan %s to %s; want %s to PW-B", got, dn, newer)
+	}
+	testutil.MustNoErr(t, db.UpdateOrderDeliveryNode(o.ID, "PW-E"), "a destination write on the cancelled order")
+	if _, dn := plan(); dn != "PW-E" {
+		t.Errorf("UpdateOrderDeliveryNode on a cancelled order left %s; want it written", dn)
+	}
+	if owed, err := db.ClaimAppend(o.ID, 0, newer, nil); err != nil || owed {
+		t.Errorf("ClaimAppend on the cancelled order: owed %v (%v); want refused", owed, err)
 	}
 }

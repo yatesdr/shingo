@@ -127,14 +127,15 @@ func (e *Engine) handleVendorStatusChange(ev OrderStatusChangedEvent) {
 		if err := lc.MarkDelivered(order, "fleet", tell); err != nil {
 			e.logFn("engine: mark delivered order %d: %v", order.ID, err)
 		}
-		// A compound child (a reshuffle, buried-bin or restock leg) has no
-		// operator at the destination to file a receipt, so it is confirmed at
-		// once rather than waiting on the reconciliation sweep, leg by leg.
-		// ParentOrderID is the discriminator: restock children deliver to a real
-		// lane slot. Idempotent: a later receipt is a no-op (CompletedAt set).
-		if order.ParentOrderID != nil {
+		// A compound child (a reshuffle, buried-bin or restock leg: restock
+		// children deliver to a real lane slot) and an order Core redirected
+		// home (dispatch.RedirectedHome) have nobody to file a receipt, so each
+		// is confirmed at once, not by the reconciliation sweep. Idempotent: a
+		// later receipt is a no-op (CompletedAt set).
+		// PIN: TestCancelCensus_WhereEachBinEnds (its redirect rows end confirmed)
+		if order.ParentOrderID != nil || dispatch.RedirectedHome(order) {
 			if _, err := lc.ConfirmReceipt(order, order.Requester(), "auto_confirm_internal", 0); err != nil {
-				e.logFn("engine: auto-confirm child order %d: %v", order.ID, err)
+				e.logFn("engine: auto-confirm order %d: %v", order.ID, err)
 			}
 		}
 	case dispatch.StatusAcknowledged:
@@ -204,6 +205,10 @@ func (e *Engine) handleVendorStatusChange(ev OrderStatusChangedEvent) {
 		// after the fleet has been read.
 		if e.dispatcher.HoldsUnsettledRelease(order) {
 			e.dispatcher.RedriveUnsettledReleases(order.ID)
+		}
+		// And so is a redirect's send Core holds (dispatch/redirect_home.go).
+		if dispatch.RedirectedHome(order) {
+			e.dispatcher.RedriveRedirects(order.ID)
 		}
 		// And put the reason on the row for a station-owned wait: with no code,
 		// cause or sentence it reads as an order nobody has evaluated. Only for

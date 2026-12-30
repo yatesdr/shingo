@@ -183,7 +183,10 @@ func TestStragglers(t *testing.T) {
 		// stamp is for tasks the finalize left mid-flight.
 		tasks, _ := db.ListChangeoverNodeTasks(changeoverID)
 		for _, tk := range tasks {
-			testutil.MustNoErr(t, db.UpdateChangeoverNodeTaskState(tk.ID, domain.NodeTaskReleaseRequested), "rewind task")
+			// A rewind the transition table refuses (switched is finished), so
+			// the fixture writes the row itself.
+			_, err := db.Exec(`UPDATE changeover_node_tasks SET state=? WHERE id=?`, domain.NodeTaskStagingRequested, tk.ID)
+			testutil.MustNoErr(t, err, "rewind task")
 		}
 		testutil.MustNoErr(t, db.UpdateOrderStatus(evacID, string(orders.StatusFailed)), "fail evac")
 		eng.handleNodeOrderFailed(OrderFailedEvent{OrderID: evacID, Reason: "fleet: FAILED"})

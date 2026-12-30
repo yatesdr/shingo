@@ -15,6 +15,7 @@ import (
 	"shingoedge/config"
 	"shingoedge/domain"
 	"shingoedge/internal/lockorder"
+	ordermgr "shingoedge/orders"
 	"shingoedge/release"
 	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
@@ -158,8 +159,7 @@ func (op *simOperator) onDelivered(ev Event) {
 // process node it is tracked against. A move whose source is this slot is the
 // slot's bin leaving (an unloader's U2 is tracked at its window), so its
 // delivery schedules no CLEAR; anything else (a delivery here, a complex leg
-// with no delivery_node, an unreadable row) schedules as before, by the test
-// outboundMoveInFlight uses on the order side.
+// with no delivery_node, an unreadable row) schedules as before.
 // PIN: TestSimOperator_OutboundDeliveryDoesNotScheduleAClear, TestSimOperator_ReconcileOutboundDeliveryDoesNotScheduleAClear
 func (op *simOperator) deliveryLandedHere(d OrderDeliveredEvent) bool {
 	if op.e == nil || op.e.db == nil {
@@ -471,11 +471,12 @@ func (op *simOperator) reconcile() {
 // hand, a restart mid-swap) is acted on within a reconcile tick, and run()'s
 // give-up is not permanent. It reads bins before it schedules, since a node
 // with nothing to do costs eight retries per tick. The read is the board's
-// (LocalNodeBins), as a person reads it; nothing held, nothing swept.
+// (LocalNodeBins, Reading), as a person reads the sign: nothing swept while
+// the bins are not known or the doors wait on Core.
 // PIN: TestStageTwoPin_G17_TheSimClearsAtStageTwo
 func (op *simOperator) sweepManualSwapNodes() {
 	held := op.e.LocalNodeBins()
-	if !held.Held {
+	if known, waiting := held.Reading(); !known || waiting {
 		return
 	}
 	nodes, err := op.e.db.ListProcessNodes()
@@ -671,20 +672,6 @@ func (op *simOperator) collectMarketSlots() []string {
 // once the bin is done (binNotDone).
 func (op *simOperator) runRelease(orderID int64) { op.release(orderID, true) }
 
-// pressReleaseNow presses an order's RELEASE after the reaction delay whatever
-// the bin holds: the changeover START's refusal asked for it ("Release the
-// wait"). Deduped with the swap-ready release.
-func (op *simOperator) pressReleaseNow(orderID int64) {
-	op.mu.Lock()
-	if op.releasing[orderID] {
-		op.mu.Unlock()
-		return
-	}
-	op.releasing[orderID] = true
-	op.mu.Unlock()
-	go op.release(orderID, false)
-}
-
 func (op *simOperator) release(orderID int64, whenDone bool) {
 	defer func() {
 		op.mu.Lock()
@@ -715,14 +702,14 @@ func (op *simOperator) release(orderID int64, whenDone bool) {
 		return
 	}
 	// WHAT THE SCREEN OFFERS: a leg's RELEASE while it stands staged with no
-	// release out for its wait (isStationReleasable in operator-modal.js). A
-	// staged sibling is pressed on its own trigger. With release_once, a leg
-	// pressed at this wait already is not pressed again.
+	// release pressed for its wait, sent or held (isStationReleasable in
+	// operator-modal.js). A staged sibling is pressed on its own trigger. With
+	// release_once, a leg pressed at this wait already is not pressed again.
 	// PIN: TestSimOperator_PressesOnlyALegTheScreenOffers, TestSimOperator_ReleaseOncePressesARolledBackReleaseOnce
 	if o, err := op.e.db.GetOrder(orderID); err == nil {
-		if o.Status != protocol.StatusStaged || o.ReleaseSent {
-			op.e.debugFn("[sim] operator leaves order %d: the screen offers no RELEASE for it (%s, release sent %v)",
-				orderID, o.Status, o.ReleaseSent)
+		if o.Status != protocol.StatusStaged || o.ReleaseSent || o.ReleaseWaits {
+			op.e.debugFn("[sim] operator leaves order %d: the screen offers no RELEASE for it (%s, release sent %v, held %v)",
+				orderID, o.Status, o.ReleaseSent, o.ReleaseWaits)
 			return
 		}
 		if op.pressedAtThisWait(o) {
@@ -979,7 +966,7 @@ func (op *simOperator) releaseAsPair(orderID int64) {
 		// is a run nobody can tell a wedge from.
 		var held *release.HeldError
 		if errors.As(err, &held) {
-			op.e.logFn("[sim] operator pair-release node %d HELD: %v — will retry", nodeID, err)
+			op.e.logFn("[sim] operator pair-release node %d HELD: %v — it goes by itself", nodeID, err)
 			return
 		}
 		op.e.debugFn("[sim] operator pair-release node %d rejected: %v", nodeID, err)
@@ -1015,16 +1002,16 @@ func (op *simOperator) classifyFromClaim(nodeID int64) (time.Duration, string, f
 	case claim.TakesBare && op.fullOnPart(node.CoreNodeName) != "": // a consume side's stage 2: a bare cart → FULL ON
 		c := *claim
 		c.PayloadCode = op.fullOnPart(node.CoreNodeName)
-		return op.unloaderDelay(), "full on", func() error { return op.loadBin(nodeID, &c) }, true
+		return op.unloaderDelay(), "full on", func() error { return op.loadBin(nodeID, node.CoreNodeName, &c) }, true
 	case claim.ActsAsUnloader(): // unloader: full bin arrived → CLEAR it; at a stage 2 a bare cart → Send on
 		if mode := op.unloaderTapAt(node); mode != "" { // the panel's lit choice (sim_operator_tap.go)
 			name := node.CoreNodeName
 			return op.unloaderDelay(), "tap", func() error { return op.tapUnloader(nodeID, name, mode) }, true
 		}
-		return op.unloaderDelay(), "clear", func() error { return op.e.ClearBin(nodeID, "", false, nil) }, true
+		return op.unloaderDelay(), "clear", func() error { return op.e.ClearBin(nodeID, op.sees(node.CoreNodeName), "", false, nil) }, true
 	case claim.Role == protocol.ClaimRoleProduce: // loader: empty bin arrived → LOAD it
 		c := claim
-		return op.loaderDelay(), "load", func() error { return op.loadBin(nodeID, c) }, true
+		return op.loaderDelay(), "load", func() error { return op.loadBin(nodeID, node.CoreNodeName, c) }, true
 	}
 	return 0, "", nil, false
 }
@@ -1045,13 +1032,24 @@ func (op *simOperator) fullOnPart(coreNode string) string {
 	return domain.StageTwoPartCodes(parts, protocol.ClaimRoleConsume)[0]
 }
 
+// sees is the bin at coreNode as a page's tile draws it, off the bins copy: a
+// page sends it with a press, and this operator, which has no page, looks as it
+// taps.
+func (op *simOperator) sees(coreNode string) ordermgr.SeenBin {
+	row, ok := op.e.copies.BinsRow(coreNode)
+	if !ok || !row.Occupied {
+		return ordermgr.SeenBin{}
+	}
+	return ordermgr.SeenBin{ID: row.BinID, Epoch: row.Epoch}
+}
+
 // loadBin loads the claim's payload at its capacity, with a one-item manifest
 // (a person scans a card; the sim fills the configured payload). A Core-owned
 // loader's synthesized claim carries neither, so each falls back: the payload
 // to the first of the claim's allowed set (SynthClaim scopes it to this node,
 // the list the load gate accepts), the capacity to payload_catalog's standard
 // pack, else 1. A stored claim's own values win.
-func (op *simOperator) loadBin(nodeID int64, claim *processes.NodeClaim) error {
+func (op *simOperator) loadBin(nodeID int64, coreNode string, claim *processes.NodeClaim) error {
 	payload := claim.PayloadCode
 	if payload == "" {
 		if codes := claim.AllowedPayloads(); len(codes) > 0 {
@@ -1070,11 +1068,11 @@ func (op *simOperator) loadBin(nodeID int64, claim *processes.NodeClaim) error {
 	manifest := []protocol.IngestManifestItem{{PartNumber: payload, Quantity: capacity}}
 	// The sim declares a count, so it travels as a value rather than as the
 	// absence that asks Core for the standard pack.
-	err := op.e.LoadBin(nodeID, payload, &capacity, manifest)
+	err := op.e.LoadBin(nodeID, op.sees(coreNode), payload, &capacity, manifest)
 	if err == nil || !op.clearedLabelledAtZero(nodeID) {
 		return err
 	}
-	return op.e.LoadBin(nodeID, payload, &capacity, manifest)
+	return op.e.LoadBin(nodeID, op.sees(coreNode), payload, &capacity, manifest)
 }
 
 // clearedLabelledAtZero is what a trained person at the loader does with a
@@ -1092,7 +1090,7 @@ func (op *simOperator) clearedLabelledAtZero(nodeID int64) bool {
 	if !ok || !b.Occupied || b.PayloadCode == "" || b.Stocked {
 		return false
 	}
-	if cerr := op.e.ClearBin(nodeID, "", false, nil); cerr != nil {
+	if cerr := op.e.ClearBin(nodeID, ordermgr.SeenBin{ID: b.BinID, Epoch: b.Epoch}, "", false, nil); cerr != nil {
 		op.e.debugFn("[sim] operator: clear labelled carrier at 0 on %s: %v", node.CoreNodeName, cerr)
 		return false
 	}

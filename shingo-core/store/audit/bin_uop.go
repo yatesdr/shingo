@@ -330,7 +330,7 @@ func AppendBinUOP(execer BinUOPExecer, binID int64, beforeUOP *int, afterUOP int
 // AppendBinUOPDeclared is AppendBinUOP answering the row of a station's log
 // its count was declared at (appendDeclaration's anchor), nil for none: the
 // row a door's announcement of the count names where the wire carries it
-// (service's countStand.at: not era 0, row 0), read from the declaration
+// (service's countStand), read from the declaration
 // itself rather than a second read that could disagree with it.
 // PIN: TestAnnouncement_EveryCountMadeAtCoreNamesItsDeclarationsRow
 func AppendBinUOPDeclared(execer BinUOPExecer, binID int64, beforeUOP *int, afterUOP int, op, source string, orderID *int64, payloadCode, actor string, ctx BinUOPContext) (*LogAnchor, error) {

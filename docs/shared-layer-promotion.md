@@ -1,6 +1,6 @@
 # When code may be promoted to a shared layer
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 The rule for moving code into `protocol/` or `shared/`. It is deliberately the
 strict version: a shared layer is far cheaper to decline than to reverse.
@@ -85,6 +85,6 @@ drift guard (`protocol/wire_vocabulary_drift_test.go`) shipped with it.
 `shared/` holds the UI assets both services serve, cross-surface answers and
 rules (`windoworder`, `planttime`, `clockglobals`, `claimrules`), and
 cross-module case tables and fixtures (`loadervectors`, `fedshape`,
-`comingvectors`, `parkvectors`, `scenefixtures`, `saverules`). It is **not** the
-home for infrastructure — that is `protocol/` — and it is not a place to put
-something because two files look alike.
+`comingvectors`, `parkvectors`, `carriervectors`, `fitvectors`,
+`scenefixtures`, `saverules`). It is **not** the home for infrastructure — that is `protocol/` —
+and it is not a place to put something because two files look alike.

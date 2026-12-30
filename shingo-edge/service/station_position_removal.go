@@ -76,10 +76,10 @@ func (s *StationService) removalImpact(processID, stationID int64, nodeNames []s
 // positionSettings fills in, on claims (one per position of removed, in the
 // same order), what a person set at each position that the save's retire
 // clears for good: its light curtain, the station counter it is counted at,
-// and a person's auto-reorder off (domain.PositionClaims says why each is
+// and each keeper a person holds there (domain.PositionClaims says why each is
 // lost and not moved). The curtain and the counter binding are on the rows in
-// hand; a person's off is one runtime read for every removed position; a
-// counter's name is one read, only when one is counted. A position the save
+// hand; the holds are one read of the keeper rows for every removed position;
+// a counter's name is one read, only when one is counted. A position the save
 // keeps for a running order loses nothing, which this read cannot know ahead;
 // the save's reply names it in kept.
 func (s *StationService) positionSettings(processID int64, removed []processes.Node, claims []domain.PositionClaims) error {
@@ -89,7 +89,7 @@ func (s *StationService) positionSettings(processID int64, removed []processes.N
 		ids[i] = n.ID
 		counted = counted || n.LineCounterID != nil
 	}
-	runtimes, err := s.db.ProcessNodeRuntimes(ids)
+	held, err := processes.PersonHolds(s.db.DB, ids)
 	if err != nil {
 		return err
 	}
@@ -112,9 +112,7 @@ func (s *StationService) positionSettings(processID int64, removed []processes.N
 				c.CountedAt = fmt.Sprintf("station counter %d", *n.LineCounterID)
 			}
 		}
-		if rt := runtimes[n.ID]; rt != nil && rt.ReorderHold == domain.ReorderHoldPersonOff {
-			c.ReorderOff = true
-		}
+		c.Held = held[n.ID]
 	}
 	return nil
 }

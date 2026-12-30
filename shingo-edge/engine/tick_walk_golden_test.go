@@ -171,7 +171,7 @@ func (g *golden) tick(c *gwCell, label string, ev CounterDeltaEvent) {
 	if ev.StyleID == 0 {
 		ev.StyleID = c.style
 	}
-	g.eng.handleCounterDelta(ev)
+	countStrokes(g.eng, ev)
 	g.print(c, label)
 }
 
@@ -347,7 +347,7 @@ func (g *golden) stationCounter() {
 		testutil.MustNoErr(g.t, g.db.SetNodeLineCounter(c.nodes[n], &lc), "bind "+n)
 	}
 	g.tick(c, "cell stroke 2", CounterDeltaEvent{Delta: 2})
-	g.eng.handleLineCounterDelta(LineCounterDeltaEvent{ProcessID: c.pid, CounterID: lc, StyleID: c.style,
+	countStrokes(g.eng, CounterDeltaEvent{ProcessID: c.pid, CounterID: lc, StyleID: c.style,
 		Kind: plc.TickToday, Delta: 3})
 	g.print(c, "station stroke 3")
 }

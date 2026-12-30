@@ -569,28 +569,10 @@ func readGroupMembers(tx *sql.Tx, groupID int64) (map[int64]layoutNode, map[int6
 // in (directly, or in one of its lanes), and returns those lanes the write
 // takes a slot from.
 func lockDonorGroups(tx *sql.Tx, groupID int64, listed map[int64]layoutNode, c *LayoutChange) ([]int64, error) {
-	var parents []int64
-	for _, n := range listed {
-		if n.parent.Valid {
-			parents = append(parents, n.parent.Int64)
-		}
-	}
-	ps, err := readLayoutNodes(tx, parents)
+	ids, donorLanes, err := donorGroups(tx, groupID, listed)
 	if err != nil {
 		return nil, err
 	}
-	donors := map[int64]bool{}
-	var donorLanes []int64
-	for _, p := range ps {
-		switch {
-		case p.typeCode == protocol.NodeClassNGRP && p.id != groupID:
-			donors[p.id] = true
-		case p.typeCode == protocol.NodeClassLANE && p.parent.Valid && p.parent.Int64 != groupID:
-			donors[p.parent.Int64] = true
-			donorLanes = append(donorLanes, p.id)
-		}
-	}
-	ids := slices.Sorted(maps.Keys(donors))
 	for _, id := range ids {
 		var locked int64
 		if err := tx.QueryRow(`SELECT id FROM nodes WHERE id = $1 FOR NO KEY UPDATE`, id).Scan(&locked); err != nil {
@@ -598,8 +580,49 @@ func lockDonorGroups(tx *sql.Tx, groupID int64, listed map[int64]layoutNode, c *
 		}
 	}
 	c.FromGroups = ids
-	slices.Sort(donorLanes)
-	return slices.Compact(donorLanes), nil
+	return donorLanes, nil
+}
+
+// donorGroups is every other group a listed node stands in, directly or in one
+// of its lanes, and those lanes, each in id order.
+func donorGroups(q layoutQuerier, groupID int64, listed map[int64]layoutNode) (groups, lanes []int64, err error) {
+	var parents []int64
+	for _, n := range listed {
+		if n.parent.Valid {
+			parents = append(parents, n.parent.Int64)
+		}
+	}
+	ps, err := readLayoutNodes(q, parents)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, p := range ps {
+		switch {
+		case p.typeCode == protocol.NodeClassNGRP && p.id != groupID:
+			groups = append(groups, p.id)
+		case p.typeCode == protocol.NodeClassLANE && p.parent.Valid && p.parent.Int64 != groupID:
+			groups = append(groups, p.parent.Int64)
+			lanes = append(lanes, p.id)
+		}
+	}
+	slices.Sort(groups)
+	slices.Sort(lanes)
+	return slices.Compact(groups), slices.Compact(lanes), nil
+}
+
+// LayoutDonors is the groups w takes a node out of, as the layout stands
+// (LayoutChange.FromGroups, once it is written).
+func (db *DB) LayoutDonors(w GroupLayoutWrite) ([]int64, error) {
+	ids := slices.Clone(w.Direct)
+	for _, l := range w.Lanes {
+		ids = append(ids, l.Slots...)
+	}
+	listed, err := readLayoutNodes(db.DB, ids)
+	if err != nil {
+		return nil, err
+	}
+	groups, _, err := donorGroups(db.DB, w.GroupID, listed)
+	return groups, err
 }
 
 // makeAndRenameLanes makes the ID-0 lanes (recording their ids in

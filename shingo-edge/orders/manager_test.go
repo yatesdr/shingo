@@ -20,7 +20,7 @@ func (testEmitter) EmitOrderStatusChanged(orderID int64, orderUUID string, order
 }
 func (testEmitter) EmitOrderCompleted(orderID int64, orderUUID string, orderType protocol.OrderType, payloadID, processNodeID *int64, cancelBy string) {
 }
-func (testEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, binDestNode, deliveryNode string, fromNotice bool) {
+func (testEmitter) EmitOrderDelivered(orderID int64, orderUUID string, orderType protocol.OrderType, processNodeID, binID *int64, restsAt *string, deliveryNode string) {
 }
 func (testEmitter) EmitOrderDeliveredFallback(binID int64, deliveryNode string) {
 }

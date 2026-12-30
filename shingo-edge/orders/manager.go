@@ -14,9 +14,12 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/types"
+	"shingoedge/domain"
+	"shingoedge/release"
 	"shingoedge/store"
 	"shingoedge/store/catalog"
 	storemessaging "shingoedge/store/messaging"
+	"shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
 
@@ -36,22 +39,34 @@ type Manager struct {
 	// OnStagedMessage is the release layer's wake on Core's OrderStaged
 	// (engine.onStagedMessage); nil until the engine wires it.
 	OnStagedMessage func(orderID int64, stationWait *int)
-	// OnDeliveredMessage and OnCancelledMessage are the follow-ons that hang on
-	// Core's order.delivered and order.cancelled for an order whose status is
-	// Core's versioned word (the engine's held pulling leg and carrier return),
-	// on the message that carries their cause rather than on a status change.
-	// previous is Core's status when it cancelled (protocol.OrderCancelled.
-	// PreviousStatus). nil until the engine wires them.
+	// OnReleaseLost is the release layer's re-send of a release Core did not
+	// take (engine.onReleaseLost), in the intent it went out with; nil until the
+	// engine wires it.
+	OnReleaseLost func(order *orders.Order, in *release.Intent)
+	// OnReleaseRefused puts back the count a release Core did not take wrote over
+	// at its seat (engine releaseRefused); nil until the engine wires it.
+	OnReleaseRefused func(took release.Took)
+	// OnDeliveredMessage is the follow-on that hangs on Core's order.delivered
+	// for an order whose status is Core's versioned word (the engine's held
+	// pulling leg), on the message that carries its cause rather than on a
+	// status change. nil until the engine wires it.
 	OnDeliveredMessage func(orderID int64, processNodeID *int64)
-	OnCancelledMessage func(orderID int64, previous protocol.Status)
-
-	// deliveredFacts and deliveredAwaiting are the two halves of a versioned
-	// delivery, keyed by order id: order.delivered's carrier facts waiting for
-	// Core's delivered, and Core's delivered waiting for the facts. Whichever
-	// lands second runs the follow-ons (core_word.go, coreDelivered). Facts are
-	// not held for an ended order, which Core's delivered can no longer reach.
-	deliveredFacts    sync.Map
-	deliveredAwaiting sync.Map
+	// PlanRowOf is the engine's reading of a new plan Core sent for a complex
+	// order (engine.planRowOf): what the row keeps from it, written with the
+	// word (core_word.go, planRow). nil until the engine wires it, and a
+	// word's plan is then not applied.
+	PlanRowOf func(order *orders.Order, plan protocol.OrderSteps) (orders.PlanRow, error)
+	// OnDeparted is what a live order's new plan does when it newly departs
+	// the order's cell (PlanRow.Departed), run once the word is written
+	// (applyCoreWord): the engine's changeover point (engine.onCoreDeparted).
+	// nil until the engine wires it.
+	OnDeparted func(order *orders.Order)
+	// KeeperOf is the engine's answer to which keeper an order of a position
+	// was for (engine.keeperOf): keep-staged for its spot's refill or return,
+	// auto-reorder for any other. What the order's end holds is that keeper's
+	// (keeper_hold.go). nil until the engine wires it, and every order is
+	// auto-reorder's.
+	KeeperOf func(order *orders.Order) domain.Keeper
 
 	// cancelWaits is the taps waiting on Core's answer to a cancel they asked
 	// (cancel_wait.go), keyed by order id: memory only.
@@ -185,7 +200,7 @@ func (m *Manager) createAndQueue(env *protocol.Envelope, envErr error, write fun
 		return 0, fmt.Errorf("marshal envelope: %w", err)
 	}
 	var orderID int64
-	if err := m.db.InTx(func(tx *sql.Tx) error {
+	if err := m.db.Transaction(func(tx *sql.Tx) error {
 		id, err := write(tx)
 		if err != nil {
 			return err

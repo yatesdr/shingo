@@ -57,7 +57,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Slots",
         "role": "consume",
         "layout": "shared_window",
         "replenishment": "operator",
@@ -76,7 +75,6 @@
         "dwell_minutes": 5,
         "board_shows_all_parts": false
       },
-      "can_skip": false,
       "swap_ready": false,
       "releases_as_pair": false,
       "release_offers": {
@@ -128,7 +126,15 @@
           "delivers_empty": false,
           "source": ""
         }
-      ]
+      ],
+      "seen": {
+        "node_id": 1,
+        "node": "ULN_A1",
+        "bin_id": null,
+        "orders": [
+          1
+        ]
+      }
     },
     {
       "node": {
@@ -157,7 +163,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Slots",
         "role": "consume",
         "layout": "shared_window",
         "replenishment": "operator",
@@ -176,10 +181,15 @@
         "dwell_minutes": 5,
         "board_shows_all_parts": false
       },
-      "can_skip": false,
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 2,
+        "node": "ULN_A2",
+        "bin_id": null,
+        "orders": []
+      }
     },
     {
       "node": {
@@ -208,7 +218,6 @@
         "updated_at": "<ts>"
       },
       "loader": {
-        "name": "Slots",
         "role": "consume",
         "layout": "shared_window",
         "replenishment": "operator",
@@ -227,10 +236,15 @@
         "dwell_minutes": 5,
         "board_shows_all_parts": false
       },
-      "can_skip": false,
       "swap_ready": false,
       "releases_as_pair": false,
-      "orders": null
+      "orders": null,
+      "seen": {
+        "node_id": 3,
+        "node": "ULN_A3",
+        "bin_id": null,
+        "orders": []
+      }
     }
   ],
   "cell_version": "<version>",

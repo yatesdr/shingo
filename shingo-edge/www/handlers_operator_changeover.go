@@ -1,6 +1,6 @@
 // handlers_operator_changeover.go — changeover ACTION endpoints: preview,
 // start, cancel, the changeover-wide release, cutover, the post-cutover
-// flag, a node's Retry and abandon, switch-to-target, the gate status and
+// flag, a node's Retry, switch-to-target, the gate status and
 // the part-identity health reads. A sequential press has no cutover endpoint
 // of its own: it cuts over through the per-node release, which flips the
 // pair. handlers_changeover.go renders the changeover PAGE and holds its
@@ -42,7 +42,7 @@ func (h *Handlers) apiPreviewProcessChangeover(w http.ResponseWriter, r *http.Re
 	}
 	plan, err := h.orchestration.PreviewChangeoverPlan(processID, req.ToStyleID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	dto := struct {
@@ -64,6 +64,10 @@ func (h *Handlers) apiStartProcessChangeover(w http.ResponseWriter, r *http.Requ
 		ToStyleID int64  `json:"to_style_id"`
 		CalledBy  string `json:"called_by"`
 		Notes     string `json:"notes"`
+		// Confirm is the operator's word on Core's look: a START unconfirmed
+		// that would send a robot home with a bin is answered 409 with the
+		// confirm sentence, having written nothing (engine.StartChangeover).
+		Confirm bool `json:"confirm"`
 		// FlowFingerprint is optional: the flow composer sends the fingerprint
 		// its save returned, and the start is refused 409 stale — with zero
 		// side effects — when the stored rows no longer match it. Absent,
@@ -75,8 +79,8 @@ func (h *Handlers) apiStartProcessChangeover(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if req.FlowFingerprint != "" {
-		// BEFORE StartProcessChangeover: its first step clears the
-		// post-cutover flag, and a stale start must not run it.
+		// BEFORE StartChangeover: a stale start must not ask Core or
+		// write anything.
 		current, err := h.orchestration.FlowFingerprint(processID, req.ToStyleID)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -87,44 +91,69 @@ func (h *Handlers) apiStartProcessChangeover(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	co, err := h.orchestration.StartProcessChangeover(processID, req.ToStyleID, req.CalledBy, req.Notes)
+	co, err := h.orchestration.StartChangeover(processID, req.ToStyleID, req.CalledBy, req.Notes, req.Confirm)
+	if writeChangeoverConfirm(w, err) {
+		return
+	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: co})
 	writeJSONWithTrigger(w, r, co, "refreshChangeover")
 }
 
+// writeChangeoverConfirm answers an unconfirmed START or CANCEL that Core's
+// look says would send a robot home with a bin (engine.ChangeoverConfirm):
+// 409 with the refusal, the confirm sentence and Core's orders, the one body
+// the operator's confirm dialog reads. It reports whether it answered.
+func writeChangeoverConfirm(w http.ResponseWriter, err error) bool {
+	var confirm *engine.ChangeoverConfirm
+	if !errors.As(err, &confirm) {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "confirm": confirm.Sentence, "orders": confirm.Orders})
+	return true
+}
+
+// apiCancelProcessChangeover is the changeover's CANCEL (engine.CancelChangeover).
+// Unconfirmed, a CANCEL that would send a robot home with a bin is answered
+// 409 with START's confirm body, having written nothing; confirm is the
+// operator's word on it. A cancel not finished in the tap, the changeover's
+// own robots still in process, is 202 pending with the engine's notice
+// (ErrCancelAwaitsCore), as an ask's tap is (writeAskPending): the changeover
+// is cancelled once they are clear.
+// PIN: TestOperatorStations_CancelChangeover_UnconfirmedAnswersTheConfirm
 func (h *Handlers) apiCancelProcessChangeover(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid process id")
 		return
 	}
-
-	// Parse optional next_style_id for cancel-as-redirect
 	var req struct {
-		NextStyleID *int64 `json:"next_style_id,omitempty"`
+		Confirm bool `json:"confirm"`
 	}
-	// Body is optional — plain cancel has no body
+	// Body is optional — an unconfirmed cancel has no body
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
-	if req.NextStyleID != nil {
-		if err := h.orchestration.CancelProcessChangeoverRedirect(processID, req.NextStyleID); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("redirected", processID)})
-		writeJSONWithTrigger(w, r, map[string]string{"status": "ok", "action": "redirected"}, "refreshChangeover")
+	err = h.orchestration.CancelChangeover(processID, req.Confirm)
+	if writeChangeoverConfirm(w, err) {
 		return
 	}
-
-	if err := h.orchestration.CancelProcessChangeover(processID); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+	if errors.Is(err, engine.ErrCancelAwaitsCore) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "pending", "pending": true, "notice": err.Error()})
 		return
 	}
-	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("cancelled", processID)})
+	if err != nil {
+		writeRefusal(w, http.StatusBadRequest, err)
+		return
+	}
+	// The stations are told by the engine as it finishes the cancel
+	// (EventChangeoverChanged), in the tap or after it.
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshChangeover")
 }
 
@@ -147,7 +176,8 @@ func (h *Handlers) apiGetPostCutoverFlag(w http.ResponseWriter, r *http.Request)
 
 // apiConfirmPostCutoverFlag is the flag's Update CATID: the reported part joins
 // the style the changeover set, and the flag clears. The corrective-changeover
-// exit clears it on its own via StartProcessChangeover. The clear's event
+// exit clears nothing: the changeover it starts is read as acting on the flag
+// (processes.LatestFlaggedChangeover). The clear's event
 // (EventChangeoverVerifyCleared) takes the banner down on every station.
 func (h *Handlers) apiConfirmPostCutoverFlag(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
@@ -203,8 +233,8 @@ func (h *Handlers) apiReleaseChangeoverProcess(w http.ResponseWriter, r *http.Re
 	if err != nil {
 		// Partial failure surfaces as an error with the failing nodes named —
 		// the engine joins them rather than reporting a success that left one
-		// cell's material where it was.
-		writeError(w, http.StatusBadRequest, err.Error())
+		// cell's material where it was. A press already made there is a notice.
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("release", processID)})
@@ -348,7 +378,7 @@ func (h *Handlers) apiReplanChangeoverNode(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if err := h.orchestration.ReplanChangeoverNode(processID, nodeID); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeRefusal(w, http.StatusBadRequest, err)
 		return
 	}
 	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("replan-node", processID)})
@@ -371,38 +401,6 @@ func (h *Handlers) apiSwitchNodeToTarget(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("switch-to-target", processID)})
-	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshChangeover")
-}
-
-// apiAbandonChangeoverNode is the operator exit from awaiting_material — a
-// node task whose supply order Core parked for lack of material. Plain POST
-// abandons both halves (refused 409 while the partner evac is fleet-active);
-// ?accept_half=1 keeps the evac and cancels only the supply. Body-less by
-// design so the template buttons can hx-post it like their siblings.
-func (h *Handlers) apiAbandonChangeoverNode(w http.ResponseWriter, r *http.Request) {
-	processID, err := parseID(r, "id")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid process id")
-		return
-	}
-	nodeID, err := parseID(r, "nodeID")
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid node id")
-		return
-	}
-	acceptHalf := r.URL.Query().Get("accept_half") == "1"
-	if err := h.orchestration.AbandonChangeoverSupply(processID, nodeID, acceptHalf, "operator"); err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, engine.ErrPartnerInFlight) {
-			// Conflict, not a bad request: the request was well-formed but the
-			// floor state forbids it right now. The toast tells the operator
-			// their two real options (wait, or accept the half-swap).
-			status = http.StatusConflict
-		}
-		writeError(w, status, err.Error())
-		return
-	}
-	h.eventHub.Broadcast(SSEEvent{Type: "changeover-update", Data: changeoverAction("supply-abandoned", processID)})
 	writeJSONWithTrigger(w, r, map[string]string{"status": "ok"}, "refreshChangeover")
 }
 

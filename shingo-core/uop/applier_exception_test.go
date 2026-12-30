@@ -119,7 +119,7 @@ func TestExceptionLedger_BoundaryWrittenForEveryBumpOp(t *testing.T) {
 	if _, err := mSvc.SetFromTemplate(bin.ID, sd.Payload.Code, nil, protocol.DeclaredByLifecycle); err != nil {
 		t.Fatalf("set for production: %v", err)
 	}
-	if _, err := mSvc.ClearForReuse(bin.ID, nil, protocol.DeclaredByLifecycle); err != nil {
+	if _, err := mSvc.ClearForReuseResolved(bin.ID, func(*sql.Tx) (*int64, error) { return nil, nil }, protocol.DeclaredByLifecycle, nil, service.Beside{}); err != nil {
 		t.Fatalf("clear for reuse: %v", err)
 	}
 

@@ -75,15 +75,15 @@ const (
 	intakeDoorNoWindow = 8
 	// parkedArm is a scanner pass with one push parked at K, no slot of K free, that Z45 takes, however
 	// many of its positions are free, from the pass's start to the re-aim: the order
-	// list and read, K's node, the cart, the door's one read, Z45's properties, slot
-	// state and children's types.
-	parkedArm = 8
+	// list and read, the cart for its lock, K's node, the cart, the door's one read,
+	// Z45's properties, slot state and children's types.
+	parkedArm = 9
 	// parkedPass is that whole pass: the arm, then the acquire's lane admission and
 	// the hand to the fleet. The tail reads an order's cart from order_bins; the
 	// hand writes the ask and the dispatch's tell (one INSERT outbox) in its
 	// transaction, and the fleet's yes writes `dispatched`, its history and its
 	// tell in a transaction of its own. The lane questions ask LaneOf of the nodes
-	// the pass holds, and the destination's settle reads its node once
+	// the pass holds, and the destination's node is read once, by its settle
 	// (dispatch.settleDropoff).
 	parkedPass = 47
 	// cancelReturnDoor is the cancel-return's store of a window's cancelled push into
@@ -252,7 +252,7 @@ func TestKanbanCost_KeeperTick(t *testing.T) {
 	m := r.eng.KanbanKeeper()
 
 	r.counter.Reset()
-	m.Tick()
+	m.Tick(t.Context())
 	n := r.counter.Count()
 	t.Logf("STATEMENTS: keeper tick, steady: %d\n%s", n, testutil.StatementBreakdown(r.counter.Statements()))
 	for _, st := range m.Snapshot() {
@@ -274,7 +274,7 @@ func TestKanbanCost_KeeperTick(t *testing.T) {
 	testdb.KanbanKeeper(t, r.db, more.ID, "kc-edge")
 	testutil.MustNoErr(t, r.db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: more.ID, BinTypeID: r.small, Want: 0}), "a level")
 	r.counter.Reset()
-	m.Tick()
+	m.Tick(t.Context())
 	if got := r.counter.Count(); got != keeperTickSteady {
 		t.Errorf("the same tick with more of the plant: %d statements, want %d\n%s", got, keeperTickSteady,
 			testutil.StatementBreakdown(r.counter.Statements()))
@@ -285,7 +285,7 @@ func TestKanbanCost_KeeperTick(t *testing.T) {
 	testutil.MustNoErr(t, err, "clear the windows")
 	testutil.MustNoErr(t, r.db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: r.k.ID, BinTypeID: r.small, Want: 3}), "the burst")
 	r.counter.Reset()
-	m.Tick()
+	m.Tick(t.Context())
 	got := r.counter.Count()
 	if st := mntState(t, m, "KC-K", "KC-SMALL"); st.Created != 2 {
 		t.Fatalf("fixture drift: the burst asked %d: %+v", st.Created, st)
@@ -327,7 +327,7 @@ func TestKanbanCost_SurplusArm(t *testing.T) {
 
 	// One window open (W4): the read says so, and the arm reads nothing to learn it.
 	r.counter.Reset()
-	m.Tick()
+	m.Tick(t.Context())
 	stmts := r.counter.Statements()
 	t.Logf("STATEMENTS: surplus arm, one window open: %d\n%s", len(stmts), testutil.StatementBreakdown(stmts))
 	if st := mntState(t, m, "KC-K", "KC-BIG"); !strings.Contains(st.SurplusCause, "last one free") {
@@ -341,7 +341,7 @@ func TestKanbanCost_SurplusArm(t *testing.T) {
 	_, err = r.db.Exec(`DELETE FROM bins WHERE label = 'KC-W3-EMPTY'`)
 	testutil.MustNoErr(t, err, "free a window")
 	r.counter.Reset()
-	m.Tick()
+	m.Tick(t.Context())
 	stmts = r.counter.Statements()
 	n := testutil.FirstBegin(stmts)
 	t.Logf("STATEMENTS: surplus arm, two open: %d, the first %d to the move's birth\n%s", len(stmts), n, testutil.StatementBreakdown(stmts))
@@ -455,7 +455,8 @@ func TestKanbanCost_CancelReturn(t *testing.T) {
 	testutil.MustNoErr(t, err, "the cart")
 	carrier := &orders.Order{SourceIntent: dispatch.SourceIntentLocal, SourceNode: r.windows[1].Name, NamedBinID: &r.push}
 	r.counter.Reset()
-	slot, why := r.eng.storeInto(r.k, bin, carrier)
+	slot, why, err := r.eng.dispatcher.StoreInto(r.k, bin, carrier)
+	testutil.MustNoErr(t, err, "StoreInto K")
 	if slot == nil || !r.inGroup(t, slot.Name, r.k) {
 		t.Fatalf("fixture drift: the return took %+v (%s)", slot, why)
 	}

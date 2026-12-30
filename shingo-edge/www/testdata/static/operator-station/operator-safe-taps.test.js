@@ -33,6 +33,9 @@ function eq(got, want, label) {
     console.error('FAIL: ' + label + '\n   got:  ' + g + '\n   want: ' + w);
 }
 
+// census: every request that sends leaves from a button marked for it.
+const census = require('./sends-census.js')();
+
 // ── a small fake DOM ─────────────────────────────────────────────────────────
 
 function escapeText(s) {
@@ -101,6 +104,7 @@ class FakeEl {
     addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
     click(target) {
         const evt = { target: target || this, currentTarget: this, stopPropagation() {}, preventDefault() {} };
+        if (evt.target === this) census.tapped(this);
         return Promise.all((this.listeners.click || []).map(fn => fn.call(this, evt)));
     }
     descendants() {
@@ -133,6 +137,7 @@ function actionsInHTML(html) {
         const n = new FakeEl(m[1]);
         n.dataset.action = unescapeAttr(m[3]);
         n.disabled = /\sdisabled\b/.test(m[2] + m[4]);
+        if (/\bdata-sends="1"/.test(m[2] + m[4])) n.dataset.sends = '1';
         if (m[1] === 'button') {
             const end = html.indexOf('</button>', re.lastIndex);
             n._text = unescapeAttr(html.slice(re.lastIndex, end));
@@ -165,24 +170,33 @@ let requests = [];
 // answers are a refusal (409 with an error).
 let held = false;
 let failNext = 0;
+// lostNext: the next answers never come (the fetch rejects).
+let lostNext = 0;
 // pendingNext: the next answers are 202 pending (an ask Core has not answered
 // within the tap's wait).
 let pendingNext = 0;
+// keptNext: the next answers are 202 pending for a press the Edge keeps until
+// Core answers.
+let keptNext = 0;
 // refusals: the bodies the next refused answers carry, in order (else
 // {"error":"refused"}).
 let refusals = [];
+// done: the bodies the next answers that are not refused carry, in order (else
+// {}).
+let done = [];
 let waiting = [];
-function pendingAnswer() {
-    const body = { status: 'pending', pending: true, notice: 'sent — waiting for Core' };
+function pendingAnswer(kept) {
+    const body = kept ? { status: 'pending', pending: true, kept: true, notice: 'COUNT sent, waiting for Core since 10:42' }
+        : { status: 'pending', pending: true, notice: 'Request sent' };
     const res = { ok: true, status: 202, json: async () => body, text: async () => JSON.stringify(body), clone() { return res; } };
     return res;
 }
-function answer(ok, refusal) {
-    const no = refusal || { error: 'refused' };
+function answer(ok, said) {
+    const no = said || { error: 'refused' };
     const res = {
         ok: ok, status: ok ? 200 : 409,
-        json: async () => (ok ? {} : no),
-        text: async () => (ok ? '{}' : JSON.stringify(no)),
+        json: async () => (ok ? said || {} : no),
+        text: async () => JSON.stringify(ok ? said || {} : no),
         clone() { return res; },
     };
     return res;
@@ -191,13 +205,16 @@ function fetchStub(url, opts) {
     opts = opts || {};
     const method = opts.method || 'GET';
     requests.push({ method: method, url: url, body: opts.body === undefined ? undefined : JSON.parse(opts.body) });
+    census.sent(method, url);
     if (method === 'GET') return Promise.resolve(answer(true));
+    if (lostNext > 0) { lostNext--; return Promise.reject(new TypeError('Failed to fetch')); }
     if (pendingNext > 0) { pendingNext--; return Promise.resolve(pendingAnswer()); }
+    if (keptNext > 0) { keptNext--; return Promise.resolve(pendingAnswer(true)); }
     const ok = failNext > 0 ? (failNext--, false) : true;
-    const refusal = ok ? undefined : refusals.shift();
-    if (!held) return Promise.resolve(answer(ok, refusal));
+    const said = ok ? done.shift() : refusals.shift();
+    if (!held) return Promise.resolve(answer(ok, said));
     return new Promise(function (resolve, reject) {
-        waiting.push(function () { resolve(answer(ok, refusal)); });
+        waiting.push(function () { resolve(answer(ok, said)); });
         if (opts.signal) {
             opts.signal.addEventListener('abort', function () {
                 const e = new Error('aborted'); e.name = 'AbortError'; reject(e);
@@ -249,7 +266,6 @@ const ctx = vm.createContext({
     mountFlowPanel() {}, openFlowPanel() {}, syncFlowPanel() {},
     // The composer's picker, as the header's CHANGEOVER opens it.
     ensureComposer: async () => ({ openPicker() { composerOpens++; } }),
-    openKeypad() {},
 });
 ctx.globalThis = ctx;
 
@@ -269,6 +285,11 @@ function toastsUp() {
     return stack ? stack.children.filter(t => !t.removed) : [];
 }
 function toastWords(t) { return t.querySelector('.notice-text').textContent; }
+
+// The keypad's module wires its key grid as it loads.
+const keys = new FakeEl('div');
+keys.className = 'os-keypad-grid';
+body.appendChild(keys);
 
 const mods = {};
 function loadModule(name) {
@@ -290,20 +311,27 @@ function loadModule(name) {
     mods[name] = out.fns;
 }
 ['../../../../shared/esc.js', '../../../../shared/count.js', '../../../../shared/count-words.js', 'order-status.js', 'operator-util.js', 'operator-state.js', 'operator-window-state.js',
-    'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-load-bin.js',
-    'operator-release.js', 'operator-modal.js', 'operator-instructions.js', 'operator-render.js',
+    'operator-board-model.js', 'operator-board.js', 'operator-supply-refusal.js', 'operator-keypad.js', 'operator-load-bin.js',
+    'operator-release.js', 'operator-tile.js', 'operator-modal.js', 'operator-render.js',
 ].forEach(loadModule);
+ctx.openInstructions = function () {};
+ctx.wireInstructions = function () {};
 
 // Wired as operator.js wires them.
 let viewLoads = 0;
 const loadView = async () => { viewLoads++; };
-ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: ctx.openLoadBin, loadView: loadView });
+ctx.setRenderRefs({ openModal: ctx.openModal, openLoadBin: ctx.openLoadBin, loadView: loadView, cardAction: ctx.cellCardAction });
 ctx.setModalLoadView(loadView);
 ctx.setLoadView(loadView);
 ctx.setReleaseRefs({ renderModal: ctx.renderModal, modalOpening: ctx.modalOpening, closeModalFrom: ctx.closeModalFrom,
     loadView: loadView });
 
 const REL = mods['operator-release.js'];
+// A modal's handler called as its listener would be is a tap too.
+for (const [on, name] of [[ctx, 'handleModalAction'], [REL, 'handleReleasePromptAction']]) {
+    const real = on[name];
+    on[name] = (evt) => { census.tapped(evt.currentTarget); return real(evt); };
+}
 
 // ── views ────────────────────────────────────────────────────────────────────
 
@@ -367,10 +395,13 @@ const content = document.getElementById('node-modal-content');
 function resetDOM() {
     body.children = [];
     requests = [];
+    census.fresh();
     viewLoads = 0;
     held = false;
     failNext = 0;
+    lostNext = 0;
     refusals = [];
+    done = [];
     waiting = [];
     ctx.closeModal();
     content.innerHTML = '';
@@ -466,6 +497,73 @@ async function tap(node) { await node.click(); await flush(); }
         'the prompt\'s release answered after another modal opened: that modal stays');
 }
 
+// ── PULL PARTS asks first where the offer says so ────────────────────────────
+{
+    const SUBMIT = 'release-submit-parts', YES = 'release-parts-confirmed';
+    const says = (html, words) => html.replace(/<[^>]*>/g, '').indexOf(words) >= 0;
+    // open opens the prompt on a line whose bin counts 300, with the offer's
+    // pull_asks as given and the tile's own facts over the plain tile's.
+    const open = async (asks, over) => {
+        resetDOM();
+        const tile = Object.assign(pressTile(1, 'consume', { uop: 300, orders: [staged(501, 'PLN_1')] }), over || {});
+        tile.release_offers['501'].pull_asks = asks;
+        setView([tile]);
+        ctx.openModal(1);
+        await tapModal('release-prompt:');
+    };
+    // pullOf types the chip to n on the station's keypad.
+    const pullOf = async (n) => {
+        await tapPrompt('release-pick:PART-A');
+        await tapPrompt('release-qty-edit:PART-A');
+        for (const key of String(n)) await keys.click({ dataset: { key: key } });
+        await tap(document.getElementById('keypad-ok'));
+        await tapPrompt('release-back');
+    };
+
+    await open(false);
+    await tapPrompt(SUBMIT);
+    eq(posts().map(p => [p.body.disposition, p.body.qty_by_part]), [['capture_lineside', { 'PART-A': 300 }]],
+        'an offer that does not ask: PULL PARTS posts at one tap');
+
+    await open(true);
+    eq(!!action(SUBMIT).dataset.sends, false, 'an offer that asks: PULL PARTS opens a screen, so the page does not grey it');
+    await tapPrompt(SUBMIT);
+    eq([posts().length, ctx.isReleasePromptOpen(), actions().map(a => a.textContent)], [0, true, ['BACK', 'PULL PARTS LINESIDE, RELEASE']],
+        'an offer that asks: PULL PARTS sends nothing and shows BACK and its own words');
+    eq(says(content.innerHTML, 'System shows 300 UoP remaining.'), true, 'with the count the station has of the bin');
+    eq([says(content.innerHTML, 'This will record 300 units at lineside and the bin as empty.'), says(content.innerHTML, 'missing')],
+        [true, false], 'the whole bin pulled: it says the bin is booked empty, and nothing of missing inventory');
+    await tapPrompt('release-back');
+    eq([posts().length, action('release-pick:PART-A').textContent], [0, 'PART-A (300)'], 'BACK returns to the parts and sends nothing');
+
+    // Typed down, it asks all the same, and says what that does to the bin.
+    await pullOf(20);
+    await tapPrompt(SUBMIT);
+    eq([posts().length, says(content.innerHTML, 'System shows 300 UoP remaining.'),
+        says(content.innerHTML, 'This will record 20 units at lineside. The rest stays in the bin.')], [0, true, true],
+        'the chip typed down on a full bin: it asks, on the station\'s count');
+    failNext = 1;
+    await tapPrompt(YES);
+    eq([posts().length, action(YES).disabled], [1, false], 'refused: the same screen stays, live');
+    await tapPrompt(YES);
+    eq(posts().map(p => [p.body.qty_by_part, p.body.qty_by_part_suggested]).pop(), [{ 'PART-A': 20 }, { 'PART-A': 300 }],
+        'the yes posts what the chips say');
+
+    // Nothing left on the chips is RELEASE EMPTY's body: the bin is booked empty.
+    await open(true);
+    await pullOf(0);
+    await tapPrompt(SUBMIT);
+    eq(says(content.innerHTML, 'This will record nothing at lineside and the bin as empty.'), true, 'the chip typed to 0: it says so');
+
+    // The bin's part is not the claim's: its count reads at its own ratio.
+    const other = { bin_ratio: 2, active_claim: { payload_code: 'PART-B', pieces_per_cycle: 8, role: 'consume', swap_mode: 'single_robot' } };
+    await open(true, other);
+    eq(action('release-pick:PART-A').textContent, 'PART-A (150 UoP \u00b7 300 parts)', 'the chip of a bin of another part than the claim\'s');
+    await tapPrompt(SUBMIT);
+    eq([says(content.innerHTML, 'System shows 150 UoP (300 parts) remaining.'), says(content.innerHTML, 'This will record 300 parts at lineside')],
+        [true, true], 'and its warning, in UoP and parts');
+}
+
 // ── One request per tap ────────────────────────────────────────────────────
 {
     // A node modal button stays disabled across a repaint while its POST is in
@@ -548,7 +646,7 @@ async function tap(node) { await node.click(); await flush(); }
     const again = btn.click();
     await release();
     await Promise.all([one, again]);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: {} }], 'Request empty: two taps, one request');
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-empty', body: { seen: [] } }], 'Request empty: two taps, one request');
     eq(bar()[0].disabled, false, 'Request empty is live again once it is answered');
 
     // Request full, on a board whose first window is an unloader's.
@@ -563,7 +661,7 @@ async function tap(node) { await node.click(); await flush(); }
     const twice = full.click();
     await release();
     await Promise.all([two, twice]);
-    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A' } }],
+    eq(posts(), [{ method: 'POST', url: '/api/process-nodes/1/request-full', body: { payload_code: 'PART-A', seen: [] } }],
         'Request full: two taps, one request');
 }
 {
@@ -679,6 +777,85 @@ async function tap(node) { await node.click(); await flush(); }
     eq(action('release-qty-ok:').dataset.action, 'release-qty-ok:PART"A&B', 'the release prompt carries the part whole');
 }
 
+// ── A request sent that Core has not taken ─────────────────────────────────
+{
+    const CANCEL = '/api/process-nodes/1/request/cancel';
+    const MODES = ['sequential', 'single_robot', 'two_robot', 'two_robot_press_index'];
+    const order = (id, status, o) => Object.assign({ id: id, order_type: 'complex', status: status, payload_code: 'PART-A',
+        source_node: '', delivery_node: 'PLN_1', created_at: new Date().toISOString() },
+        status === 'submitted' ? { awaits_core: true } : {}, o || {});
+    // offered is the card's own buttons as [label, live], and the why under
+    // the first when it carries one.
+    const offered = function () {
+        const why = /<div class="os-action-why">([^<]*)<\/div>/.exec(content.innerHTML);
+        return actions().filter(a => a.dataset.action !== 'close').map(a => [a.textContent, !a.disabled])
+            .concat(why ? [unescapeAttr(why[1])] : []);
+    };
+    const show = function (role, mode, orders, extra) {
+        resetDOM();
+        const t = pressTile(1, role, { orders: orders });
+        t.active_claim.swap_mode = mode;
+        t.releases_as_pair = mode === 'two_robot' || mode === 'two_robot_press_index';
+        setView([Object.assign(t, extra || {})]);
+        ctx.openModal(1);
+        return offered();
+    };
+    const SENT = 'REQUEST SENT';
+    const canCancel = { core_wait: { can_cancel: true } };
+    for (const role of ['consume', 'produce']) {
+        for (const mode of MODES) {
+            const label = role + ' ' + mode + ': ';
+            const pair = mode === 'two_robot' || mode === 'two_robot_press_index';
+            const legs = pair ? [order(701, 'submitted', { sibling_order_id: 702 }), order(702, 'submitted', { sibling_order_id: 701 })]
+                : [order(701, 'submitted')];
+            eq(show(role, mode, legs, canCancel), [[SENT, false], ['CANCEL', true]],
+                label + 'a swap Core has not taken says so, with CANCEL');
+            eq(show(role, mode, [order(703, 'submitted', { order_type: 'retrieve' })], canCancel), [[SENT, false], ['CANCEL', true]],
+                label + 'a plain delivery Core has not taken says so, with CANCEL');
+            eq(show(role, mode, legs, { core_wait: { can_cancel: false, why: "It is the changeover's" } }),
+                [[SENT, false], "It is the changeover's"], label + 'a changeover leg says so with no CANCEL, and why');
+            if (!pair) continue;
+            eq(show(role, mode, [Object.assign({}, legs[0], { status: 'queued', awaits_core: undefined }), legs[1]], canCancel),
+                [[SENT, false], ['CANCEL', true]], label + 'a pair of which Core took one leg reads the same');
+            eq(show(role, mode, [Object.assign({}, legs[0], { status: 'staged', awaits_core: undefined }), legs[1]],
+                { core_wait: { can_cancel: false, why: 'A robot is already moving' } }),
+            [[SENT, false], 'A robot is already moving'], label + 'one leg parked and the other not taken: no RELEASE, no CANCEL');
+        }
+    }
+    // What the operator can do now goes first: a staged leg's RELEASE and a
+    // delivered bin's CONFIRM stand over an order still to be taken.
+    eq(show('consume', 'sequential', [staged(711, 'PLN_1'), order(712, 'submitted')], canCancel)[0], ['RELEASE', true],
+        'a leg parked for its RELEASE keeps its button');
+    eq(show('consume', 'sequential', [order(713, 'delivered'), order(714, 'submitted')], canCancel)[0], ['CONFIRM', true],
+        'a delivered bin keeps its CONFIRM');
+    // An order for another position (a keep-staged spot's refill or take-home)
+    // holds no button of the line's, however long it takes.
+    for (const status of ['queued', 'in_transit', 'delivered']) {
+        eq(show('consume', 'two_robot', [order(715, status, { order_type: 'retrieve', delivery_node: 'SPOT', elsewhere: true })]),
+            [['REQUEST MATERIAL', true]], 'a refill for the spot, ' + status + ': the line keeps its REQUEST');
+    }
+    // After CANCEL, a pair's taken leg stays until Core ends it.
+    eq(show('consume', 'two_robot', [order(716, 'queued', { cancel_sent: true, sibling_order_id: 717 })]),
+        [['CANCEL SENT', false]], 'the leg whose cancel is out says that');
+    // The grid's tile says it too, once, and the panel does not say it again.
+    show('consume', 'two_robot', [order(701, 'submitted', { sibling_order_id: 702 }), order(702, 'submitted', { sibling_order_id: 701 })], canCancel);
+    eq([content.innerHTML.split('REQUEST SENT').length - 1, /class="modal-status"/.test(content.innerHTML)], [1, false],
+        'the panel says it once, on the button (changed: again for each order above it)');
+    ctx.renderGrid();
+    eq(document.getElementById('os-grid').descendants().filter(n => n.classList.contains('os-node-say')).map(n => n.textContent),
+        ['Request sent'], 'the tile says it once for the pair');
+
+    // CANCEL posts once, and the card closes on its answer.
+    held = true;
+    const tapped = ctx.handleModalAction({ currentTarget: action(CANCEL) });
+    await flush();
+    await ctx.handleModalAction({ currentTarget: action(CANCEL) });
+    eq(posts().map(p => p.url), [CANCEL], 'a double tap on CANCEL sends one cancel');
+    await release();
+    await tapped;
+    eq(modal.classList.contains('active'), false, 'CANCEL answered: the card closes');
+}
+
 // ── A request with no answer ───────────────────────────────────────────────
 {
     // postAction gives up on a request with no answer, as the view fetch does
@@ -693,9 +870,134 @@ async function tap(node) { await node.click(); await flush(); }
     ]);
     fastTimers = false;
     eq(outcome, false, 'a POST with no answer gives up: false');
-    eq(toastsUp().map(toastWords), ['No answer — check the board before trying again'],
+    eq(toastsUp().map(toastWords), ['That tap may not have gone through. Check the tile.'],
         'and says so');
     waiting = [];
+}
+
+// ── A tap the Edge never answered ──────────────────────────────────────────
+{
+    // Whatever button sent it: one request, one notice that stays, the screen
+    // it was on live again, the board read again, and nothing sent twice.
+    const LOST = 'That tap may not have gone through. Check the tile.';
+    const lost = () => toastsUp().map(t => [toastWords(t), t.classList.contains('is-sticky')]);
+    const refused = () => { const t = loaderTile(1, 'SMN_L1', { bin: { occupied: false } });
+        t.supply_refusals = { 'PART-A': { refused_by: 'Loader' } }; return t; };
+    const cases = [
+        ['a REQUEST card', [loaderTile(1, 'SMN_L1', { bin: { occupied: false } })], () => tapModal('/api/process-nodes/1/request-empty')],
+        ['a RELEASE prompt', [pressTile(1, 'consume', { orders: [staged(501, 'PLN_1')] })], async () => {
+            await tapModal('release-prompt:'); lostNext = 1; await tapPrompt('release-submit-parts'); }],
+        ['a refusal withdrawn', [refused()], async () => {
+            await tapModal('supply-undo:PART-A'); await tap(overlayButton('YES — I CAN SUPPLY')); }],
+    ];
+    for (const [what, nodes, send] of cases) {
+        resetDOM();
+        setView(nodes);
+        ctx.openModal(1);
+        lostNext = 1;
+        await send();
+        lostNext = 0;
+        eq([posts().length, lost(), modal.classList.contains('active'), actions().some(a => a.disabled)], [1, [[LOST, true]], true, false],
+            what + ' not answered: sent once, one notice that stays, its screen live');
+        await tap(toastsUp()[0].querySelector('.notice-dismiss'));
+        eq([lost(), posts().length], [[], 1], what + ': the notice goes on its ×, and nothing is sent again');
+    }
+    resetDOM();
+    lostNext = 1;
+    eq([await ctx.postAnswer('/api/processes/1/changeover/cancel', {}), lost()],
+        [{ ok: false, status: 0, said: true, body: {} }, [[LOST, true]]], 'postAnswer: no answer, already said');
+    lostNext = 2;
+    await ctx.postAction('/api/process-nodes/1/request', {}, loadView);
+    await ctx.postAction('/api/process-nodes/2/request', {}, loadView);
+    eq([lost(), viewLoads], [[[LOST, true]], 2], 'more of them are still one notice, and each reads the board again');
+}
+
+// ── While the Edge is away ─────────────────────────────────────────────────
+{
+    // Every button that sends is marked, so the page greys it (operator.css);
+    // one that opens a panel, moves about or edits a number on this screen is
+    // not. sends is the marked labels of a screen, opens the live rest.
+    const split = (buttons) => {
+        const at = (on) => buttons.filter(b => !b.disabled && !!b.dataset.sends === on).map(b => b.textContent);
+        return { sends: at(true), opens: at(false) };
+    };
+    const css = fs.readFileSync(path.join(SRC_DIR, 'operator.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    eq(/body\.os-edge-away \[data-sends\] \{[^}]*grayscale[^}]*pointer-events: none/.test(css), true, 'the page greys a marked button, and it takes no tap');
+    const buttonsIn = (n) => n.descendants().filter(x => x.tagName === 'BUTTON');
+    const panel = () => split(buttonsIn(overlays()[overlays().length - 1]));
+    const modalOf = (nodes, id) => { resetDOM(); setView(nodes); ctx.openModal(id || 1); return split(actions().filter(a => a.tagName === 'BUTTON')); };
+    const delivered = { id: 701, uuid: 'u-701', order_type: 'retrieve', status: 'delivered', payload_code: 'PART-A',
+        source_node: '', delivery_node: 'PLN_1', created_at: new Date().toISOString() };
+    const plain = pressTile(1, 'consume');
+    eq(modalOf([plain]), { sends: ['REQUEST MATERIAL'], opens: ['CLOSE'] }, 'REQUEST');
+    eq(modalOf([pressTile(1, 'consume', { orders: [delivered] })]), { sends: ['CONFIRM'], opens: ['CLOSE'] }, 'CONFIRM');
+    eq(modalOf([pressTile(1, 'produce', { orders: [staged(2, 'PLN_1')] })]).sends, ['RELEASE'], 'a RELEASE that posts at the press');
+    eq(modalOf([pressTile(1, 'consume', { orders: [staged(2, 'PLN_1')] })]), { sends: [], opens: ['RELEASE', 'CLOSE'] }, 'a RELEASE that asks');
+    await tapModal('release-prompt:');
+    eq(split(actions()), { sends: ['PULL PARTS LINESIDE, RELEASE', 'RELEASE PARTIAL'],
+        opens: ['PART-A (5)', '5 UoP', 'BIN IS EMPTY — THE COUNT IS WRONG', 'CANCEL'] }, 'the release prompt');
+    await tapPrompt('release-underpack-confirm');
+    eq(split(actions()), { sends: ['DECLARE EMPTY'], opens: ['BACK'] }, 'its confirm');
+    const short = pressTile(1, 'produce', { orders: [staged(3, 'PLN_1')] });
+    short.release_offers['3'] = { header: 'short', pull: false, count: false, buttons: [], asks: true };
+    eq(modalOf([short]).sends, [], 'RELEASE SHORT opens its screen');
+    await tapModal('release-prompt:');
+    eq(split(actions()), { sends: ['RELEASE PARTIAL', 'RELEASE FULL'], opens: ['CANCEL'] }, 'RELEASE SHORT\'s answers');
+    const loader = loaderTile(1, 'SMN_L1', { bin: { occupied: false } });
+    eq(modalOf([loader]), { sends: [], opens: ['CLOSE', 'NO PARTS AVAILABLE'] }, 'a loader\'s panel');
+    eq(!!action('/api/process-nodes/1/request-empty').dataset.sends, true, 'its request card, which is not a button');
+    await tapModal('supply-refuse:');
+    eq(panel(), { sends: ['YES — TELL THEM'], opens: ['CANCEL'] }, 'the refusal\'s confirm');
+
+    // The header opens; its confirms send.
+    const headerTap = async (label) => {
+        ctx.renderHeader();
+        await tap(buttonsIn(document.getElementById('os-header-actions')).find(b => b.textContent === label));
+    };
+    resetDOM();
+    setView([plain], { auto_reorder_switch: { on: true } });
+    ctx.renderHeader();
+    eq(split(buttonsIn(document.getElementById('os-header-actions'))),
+        { sends: [], opens: ['CHANGEOVER', 'LINE AUTO-REORDER: ON', 'Instructions', 'REFRESH'] }, 'the header');
+    await headerTap('LINE AUTO-REORDER: ON');
+    eq(panel(), { sends: ['TURN OFF'], opens: ['CANCEL'] }, 'the auto-reorder confirm');
+    setView([plain], { active_changeover: { id: 5, to_style_name: 'STYLE-2' } });
+    await headerTap('CUTOVER');
+    eq(panel(), { sends: ['CONFIRM CUTOVER'], opens: ['CANCEL'] }, 'CUTOVER\'s confirm');
+    await headerTap('CANCEL');
+    eq(panel(), { sends: ['CANCEL CHANGEOVER'], opens: ['KEEP CHANGEOVER'] }, 'CANCEL\'s confirm');
+
+    // The board's bar, and the keypad: OK sends only where the number is the act.
+    resetDOM();
+    const bar = loaderTile(1, 'SMN_B1', { bin: { occupied: false } });
+    setView([bar]);
+    ctx.renderGrid();
+    eq(split(document.getElementById('os-grid').descendants().find(n => n.classList.contains('os-pc-bar')).children),
+        { sends: ['Request empty'], opens: [] }, 'the board\'s bar');
+    const ok = document.getElementById('keypad-ok');
+    resetDOM();
+    mods['operator-render.js'].confirmUnloadHeld(1, { bin_id: 7, epoch: 3 }, 'PRESS', 4, false, 20, 'PART-A');
+    eq(panel(), { sends: ['UNLOAD'], opens: ['COUNT', 'CANCEL'] }, 'a held partial\'s panel');
+    await tap(overlayButton('COUNT'));
+    eq(!!ok.dataset.sends, true, 'COUNT\'s keypad: OK sends');
+    ctx.openLoadBin(1, ['PART-A'], { bin_id: 7, epoch: 3 });
+    eq(!!document.getElementById('load-bin-submit').dataset.sends, true, 'the load form: CONFIRM LOAD sends');
+    ctx.openKeypad(1, 5, { onOk() {} });
+    eq(!!ok.dataset.sends, false, 'a count typed for a form or a prompt: OK stays live');
+    mods['operator-load-bin.js'].closeLoadBin();
+
+    // Greyed or not, nothing leaves the page: a tap that beat the grey says so.
+    resetDOM();
+    ctx.setEdgeAway(ctx.RESTARTING);
+    eq(body.classList.contains('os-edge-away'), true, 'away: the page is marked');
+    eq([await ctx.postAction('/api/process-nodes/1/request', {}, null), await ctx.postAnswer('/api/processes/1/changeover/cancel', {})],
+        [false, { ok: false, status: 0, said: true, body: {} }], 'away: neither door answers yes');
+    mods['operator-supply-refusal.js'].doUndo(1, 'PART-A', null);
+    await flush();
+    eq([posts(), toastsUp().map(toastWords)], [[], Array(3).fill('Station restarting, nothing was sent')], 'away: nothing sent, and it says so');
+    ctx.setEdgeAway('');
+    eq(body.classList.contains('os-edge-away'), false, 'back: the mark goes');
+    eq([await ctx.postAction('/api/process-nodes/1/request', {}, null), posts().length], [true, 1], 'back: a tap is sent, the old ones are not');
 }
 
 // ── A tap whose ask is still out ─────────────────────────────────────────────
@@ -706,11 +1008,116 @@ async function tap(node) { await node.click(); await flush(); }
     resetDOM();
     pendingNext = 1;
     const before = posts().length;
-    eq(await ctx.postAction('/api/process-nodes/1/record-count', { actual_uop: 3 }, loadView), true, 'a pending answer: true');
+    eq(await ctx.postAction('/api/process-nodes/1/record-count', { actual_uop: 3 }, loadView), 'pending', 'a pending answer: pending');
     eq(await ctx.postAction('/api/process-nodes/1/record-count', { actual_uop: 3 }, loadView), false, 'the same action again: held');
     eq(posts().length - before, 1, 'the held tap sent nothing');
-    eq(toastsUp().map(toastWords), ['sent — waiting for Core', 'sent — waiting for Core'], 'both say it was sent');
+    eq(toastsUp().map(toastWords), ['Request sent', 'Request sent'], 'both say it was sent');
     eq(await ctx.postAction('/api/process-nodes/2/record-count', { actual_uop: 3 }, loadView), true, 'another node is not held');
+
+    // A press the Edge keeps until Core answers is not held by the page: the
+    // Edge says whether the window takes the next one.
+    resetDOM();
+    keptNext = 1;
+    const sent = posts().length;
+    eq([await ctx.postAction('/api/process-nodes/3/record-count', { actual_uop: 3 }, loadView),
+        await ctx.postAction('/api/process-nodes/3/record-count', { actual_uop: 4 }, loadView)], ['pending', true],
+        'a kept press: pending, and the next press at the window goes to the Edge');
+    eq(posts().length - sent, 2, 'both were sent');
+    eq(toastsUp().map(toastWords), ['COUNT sent, waiting for Core since 10:42'], 'and the first said what it waits for');
+}
+
+// ── The homes' picker, with the bins not known ───────────────────────────────
+{
+    // The homes' picker reads the view's bins: not known, it does not say that
+    // no home has a partial ready.
+    const homes = async (bins) => {
+        resetDOM();
+        const home = loaderTile(4, 'HOME-1', { bin: { occupied: false } });
+        home.loader.layout = 'dedicated_positions';
+        setView([home, pressTile(5, 'produce')], { bins: bins });
+        ctx.renderHeader();
+        const btn = document.getElementById('os-header-actions').descendants().find(n => n.textContent === 'FULL BIN OFF HOME');
+        await tap(btn);
+        return overlays()[0].descendants().map(n => n.textContent).filter(t => /partial ready|not answered/.test(t) && !/Pick the home/.test(t)).pop();
+    };
+    eq([await homes({ known: true }), await homes({ known: false })],
+        ['No home has a matching buffer partial ready right now.', 'Core has not answered, so what stands on the homes is not known.'],
+        'the homes\' picker: none ready, or not known');
+    overlays().forEach(n => n.remove());
+}
+
+// ── A panel door the Edge would refuse until Core answers ─────────────────────
+{
+    // While the bins are not known (view.bins) the Edge refuses SEND TO QUALITY
+    // HOLD, VERIFY GOOD and SEND BACK (engine pressedRow, containedBin:
+    // BinsNotCurrent), and the panel draws each disabled with "Core has not
+    // answered" under it; its next draw once they are known lights it. While Core
+    // only does not answer, each is pressable on the bin last seen: the order
+    // names its load, and Core decides.
+    const holding = (bin) => {
+        const t = pressTile(1, 'produce');
+        t.active_claim.containment_destination = 'QH_1';
+        t.bin_state = { occupied: true, bin_id: bin || 76, epoch: 5, payload_code: 'PART-A', stocked: true };
+        return t;
+    };
+    const sendsBack = (bin) => {
+        const t = pressTile(2, 'consume');
+        t.send_back = { state: 'enabled', outside: 'P7-OUT', bin: 'CART-12', outbound: 'UNLOAD-A', bin_id: bin || 78, epoch: 5 };
+        return t;
+    };
+    const SB = '/api/process-nodes/2/send-back';
+    const contained = (bin) => ({ node: { id: 3, process_id: 1, core_node_name: 'QH_1', name: 'QH_1' }, runtime: {}, orders: [],
+        containment_release_target: 'FG-DROP', containment_hold_at: '2026-10-29T10:00:00.123456Z', swap_ready: false, releases_as_pair: false,
+        bin_state: { occupied: true, bin_id: bin || 77, epoch: 5, payload_code: 'PART-A', stocked: true } });
+    const door = (match) => {
+        const a = action(match);
+        return [a.textContent, a.disabled, content.innerHTML.indexOf('os-action-why">Core has not answered<') >= 0];
+    };
+    const QH = 'SEND TO QUALITY HOLD', VG = 'VERIFY GOOD — RELEASE TO FG';
+    for (const [said, bins, waits] of [['bins not known', { known: false }, true], ['Core not answering', { known: true, waiting: true }, false]]) {
+        const drawn = waits ? 'not pressable, "Core has not answered" under it' : 'pressable';
+        resetDOM();
+        setView([holding()], { bins: bins });
+        ctx.openModal(1);
+        eq(door(QH), [QH, waits, waits], 'quality hold, ' + said + ': ' + drawn);
+        resetDOM();
+        setView([contained()], { bins: bins });
+        ctx.openModal(3);
+        eq(door('release-containment:'), [VG, waits, waits], 'Verify Good, ' + said + ': ' + drawn);
+        resetDOM();
+        setView([sendsBack()], { bins: bins });
+        ctx.openModal(2);
+        eq(door(SB), ['SEND BACK', waits, waits], 'SEND BACK, ' + said + ': ' + drawn);
+    }
+    resetDOM();
+    setView([sendsBack()], { bins: { known: true } });
+    ctx.openModal(2);
+    eq(door(SB), ['SEND BACK', false, false], 'SEND BACK, bins known: pressable');
+    resetDOM();
+    setView([holding()], { bins: { known: true } });
+    ctx.openModal(1);
+    eq(door(QH), [QH, false, false], 'quality hold, bins known: pressable');
+    await tapModal(QH);
+    resetDOM();
+    setView([contained()], { bins: { known: false } });
+    ctx.openModal(3);
+    setView([contained()], { bins: { known: true } });
+    ctx.renderModal(ctx.findNodeByID(3));
+    eq(door('release-containment:'), [VG, false, false], 'Verify Good: the bins known and the panel\'s next draw lights it');
+    // Each names the bin its panel drew, though another stands there by the tap.
+    for (const [name, id, tile, press, url, body] of [
+        ['quality hold', 1, holding, QH, '/api/process-nodes/1/quality-hold', { bin_id: 76, epoch: 5 }],
+        ['Verify Good', 3, contained, 'release-containment:', '/api/containment/release',
+            { bin_id: 77, epoch: 5, hold_at: '2026-10-29T10:00:00.123456Z', node_name: 'QH_1', actor: 'station-7' }],
+        ['SEND BACK', 2, sendsBack, SB, SB, { bin_id: 78, epoch: 5 }],
+    ]) {
+        resetDOM();
+        setView([tile()], { bins: { known: true } });
+        ctx.openModal(id);
+        setView([tile(200)], { bins: { known: true } });
+        await tapModal(press);
+        eq(posts(), [{ method: 'POST', url: url, body: body }], name + ': it names the bin its panel drew');
+    }
 }
 
 // ── A refusal with a way out: the exit toast ─────────────────────────────────
@@ -782,7 +1189,39 @@ async function tap(node) { await node.click(); await flush(); }
     n = posts().length;
     await press(closeOf(up()[0]));
     eq([up().map(words), sentSince(n)], [['refused two', 'refused three'], []], 'its × takes it down and sends nothing');
+
+    // An exit whose kind the boot gave a taker (takeExitAs: the station's
+    // CANCEL, which may ask Core's confirm) goes to it in place of the plain
+    // post; the request is re-sent only once the taker says it is done.
+    const took = [];
+    let stopped = false;
+    ctx.takeExitAs('cancel_changeover', async (url) => { took.push(url); return stopped; });
+    for (const [answer, resent] of [[false, []], [true, [REQ + ' {"quantity":1}']]]) {
+        resetDOM();
+        stopped = answer;
+        failNext = 1;
+        refusals = [refusedWithExit()];
+        await ctx.postAction(REQ, { quantity: 1 }, loadView);
+        n = posts().length;
+        await press(buttonOf(up()[0]));
+        eq([took.pop(), sentSince(n)], [EXIT, resent], 'the exit through its taker, done ' + answer + ': nothing posted ' +
+            'for the exit itself, the request re-sent only when done');
+    }
+    ctx.takeExitAs('cancel_changeover', undefined);
 }
+
+// ── A tap that stood, and what else the person needs to know (www writeTap) ──
+{
+    resetDOM();
+    const CLEAR = '/api/process-nodes/1/clear-bin';
+    const up = () => toastsUp().map(t => [toastWords(t), t.classList.contains('notice-toast--warning')]);
+    done = [{ message: 'bin cleared, but nothing takes it away', warn: true }, { message: 'the line takes the bin straight off WIN-1' }, { status: 'ok' }];
+    for (let i = 0; i < 3; i++) eq(await ctx.postAction(CLEAR, {}, loadView), true, 'the tap stood: true');
+    eq(up(), [['bin cleared, but nothing takes it away', true], ['the line takes the bin straight off WIN-1', false]],
+        'an answer\'s message is said, a warning as one; an answer with none says nothing');
+}
+
+eq(census.unmarked(), [], 'every button whose tap sent a request is marked data-sends');
 
 if (failed) { console.error(passed + ' passed, ' + failed + ' FAILED'); process.exit(1); }
 console.log('operator safe taps: ' + passed + ' passed');

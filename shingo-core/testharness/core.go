@@ -11,6 +11,7 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/debuglog"
 	"shingo/protocol/router"
+	"shingocore/acts"
 	"shingocore/asks"
 	"shingocore/config"
 	"shingocore/engine"
@@ -37,6 +38,7 @@ type Core struct {
 	Handler  *messaging.CoreHandler
 	Data     *messaging.CoreDataService
 	Doors    *www.Doors
+	Acts     *acts.Runner
 	AskKinds []string
 	Ingestor *protocol.Ingestor
 	Web      http.Handler
@@ -63,6 +65,7 @@ const (
 	HookLevelChanged       Hook = "level changed"       // eng.SetLevelChangedFunc
 	HookBinsFeed           Hook = "bins feed"           // eng.SubscribeBinsFeed
 	HookAskKinds           Hook = "ask kinds"           // coreDataService.SetAskKinds
+	HookActs               Hook = "acts"                // coreDataService.SetActs
 	HookCellTick           Hook = "cell tick"           // coreDataService.SetCellTickEmitter
 	HookBinCount           Hook = "bin count"           // coreDataService.SetBinCountEmitter
 )
@@ -70,8 +73,9 @@ const (
 // FeedHooks are the hooks of a cell on Core's real bins feed (the scenario
 // rig's StartBinsFeed): the feed's subscriptions and the doors main ties it to
 // (a station door's bin write, a refusal's rows, a levelled group's line, a
-// level save), and the ask kinds the heartbeat's ack names.
-var FeedHooks = []Hook{HookBinChanged, HookBinsRows, HookGroupLines, HookLevelChanged, HookBinsFeed, HookAskKinds}
+// level save), and the kinds of ask and of act the heartbeat's ack names. An
+// Edge with no log shipper sends its presses as asks all the same.
+var FeedHooks = []Hook{HookBinChanged, HookBinsRows, HookGroupLines, HookLevelChanged, HookBinsFeed, HookAskKinds, HookActs}
 
 // CoreOption narrows NewCore's composition for one cell.
 type CoreOption func(*coreOptions)
@@ -173,6 +177,12 @@ func NewCore(t testing.TB, eng *engine.Engine, opts ...CoreOption) *Core {
 	if o.on(HookAskKinds) {
 		coreDataService.SetAskKinds(askServer.Kinds)
 	}
+	actRunner := acts.NewRunner(db, coreHandler.ReplyAct, coreDataService.NodeBinsRows)
+	actRunner.Register(doors.ActDoors())
+	if o.on(HookActs) {
+		coreDataService.SetActs(actRunner)
+	}
+	t.Cleanup(actRunner.Stop)
 	subjectRouter := buildSubjectRouter(coreDataService, askServer, o)
 	tapSubjects(t, subjectRouter, o)
 	if o.on(HookCellTick) {
@@ -192,7 +202,7 @@ func NewCore(t testing.TB, eng *engine.Engine, opts ...CoreOption) *Core {
 	}
 	var dedup router.Middleware
 	if !o.noDedup {
-		dedup = middleware.NewInboxDedup(db, nil)
+		dedup = middleware.NewInboxDedup(db, nil, nil)
 	}
 	protoRouter := buildProtocolRouter(coreHandler, subjectRouter, dedup, nil, o)
 	ingestor.Dispatch = func(env *protocol.Envelope) {
@@ -204,7 +214,7 @@ func NewCore(t testing.TB, eng *engine.Engine, opts ...CoreOption) *Core {
 		t.Fatalf("testharness.NewCore: build router: %v", err)
 	}
 	t.Cleanup(stopWeb)
-	return &Core{Engine: eng, Handler: coreHandler, Data: coreDataService, Doors: doors, AskKinds: askServer.Kinds(),
+	return &Core{Engine: eng, Handler: coreHandler, Data: coreDataService, Doors: doors, Acts: actRunner, AskKinds: askServer.Kinds(),
 		Ingestor: ingestor, Web: handler}
 }
 
@@ -304,7 +314,7 @@ func NewTables(t testing.TB, db *store.DB, d messaging.Dispatcher, opts ...CoreO
 	ingestor := protocol.NewIngestor(func(_ *protocol.RawHeader) bool { return true })
 	var dedup router.Middleware
 	if !o.noDedup {
-		dedup = middleware.NewInboxDedup(db, nil)
+		dedup = middleware.NewInboxDedup(db, nil, nil)
 	}
 	protoRouter := buildProtocolRouter(coreHandler, subjectRouter, dedup, nil, o)
 	ingestor.Dispatch = func(env *protocol.Envelope) {

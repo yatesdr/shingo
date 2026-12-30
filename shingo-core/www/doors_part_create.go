@@ -3,7 +3,6 @@ package www
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"shingo/protocol"
@@ -31,8 +30,9 @@ func (d *Doors) partCreate(station string, req protocol.PartCreateRequest) asks.
 	}
 	row, binTypes, err := parts.CatalogRow(p.Code)
 	if err != nil {
-		return refused(http.StatusInternalServerError,
-			fmt.Sprintf("Core made part %s but could not read it back (%v). Send it again.", p.Code, err))
+		// The part is made, and a repeat of the submit is answered with it.
+		return asks.Result{Status: protocol.AnswerFailed, Err: err,
+			Sentence: fmt.Sprintf("Core made part %s but could not read it back. Send it again.", p.Code)}
 	}
 	return accepted(protocol.PartCreateResponse{ProcessID: req.ProcessID, Payload: row, BinTypes: binTypes, Repeat: repeat})
 }
@@ -40,7 +40,7 @@ func (d *Doors) partCreate(station string, req protocol.PartCreateRequest) asks.
 // partCreateRefusal is the sentence the operator reads for each refusal of a
 // part made at the floor, at AnswerRefused. The checks are the service's, the
 // desktop's among them; the words are the floor's. Anything the service did
-// not refuse by name is Core's failure (AnswerFailed), its own text.
+// not refuse by name is Core's failure (asks.CouldNot).
 func partCreateRefusal(req protocol.PartCreateRequest, err error) asks.Result {
 	number := strings.TrimSpace(req.PartNumber)
 	carrier := strings.TrimSpace(req.BinTypeCode)
@@ -69,7 +69,7 @@ func partCreateRefusal(req protocol.PartCreateRequest, err error) asks.Result {
 		sentence = fmt.Sprintf("Core knows part %s with CATID %s. Leave CATID blank to keep it, or ask an engineer.",
 			number, conflict.Existing)
 	default:
-		return refused(protocol.AnswerFailed, err.Error())
+		return asks.CouldNot("make part "+number, err)
 	}
 	return refused(protocol.AnswerRefused, sentence)
 }

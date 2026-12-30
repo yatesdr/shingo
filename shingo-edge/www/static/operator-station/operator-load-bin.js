@@ -2,9 +2,10 @@ import { esc } from '/static/shared/esc.js';
 import { countBoxLabel, typedNote } from '/static/shared/count-words.js';
 import { linePieces, uopRatio } from '/static/shared/count.js';
 import { toast } from '/static/shared/notice.js';
-import { postAction, STATION_TOASTS, fetchWithTimeout } from './operator-util.js';
+import { postAction, SENDS, STATION_TOASTS, fetchWithTimeout } from './operator-util.js';
 import { openKeypad } from './operator-keypad.js';
 import { findNodeByID, getView } from './operator-state.js';
+import { binSeen, binsActable, binsKnown, CORE_NOT_ANSWERED } from './operator-board-model.js';
 import {
     confirmRefuseSupply, confirmUndoSupplyRefusal, standingRefusalFor,
     REFUSE_LABEL, UNDO_LABEL,
@@ -20,18 +21,20 @@ export function setLoadView(fn) { loadViewRef = fn; }
 export const REPLACE_NOTE = 'Partial off, full on, then CONFIRM LOAD';
 
 // openLoadBin opens the Load Bin screen on nodeID for allowedCodes (a single
-// code is selected at once). opts.typedCount: the count starts at 0, not the
-// part's capacity, so the person must type it (a stage 2's PARTIAL ON: a
-// partial is less than a pack, and CONFIRM LOAD refuses 0). opts.replace:
-// REPLACE PARTIAL on a home holding a partial of its part, the same screen and
-// LOAD titled "Replace partial · <spot>" with one line of what to do
-// (REPLACE_NOTE); the count starts at the full pack unless typedCount. The
-// Edge sends the LOAD to Core as a replace: the partial leaves the spot and
-// the full is new stock (engine LoadBin).
-export function openLoadBin(nodeID, allowedCodes, defaultCapacity, opts) {
+// code is selected at once). saw is the bin the tile it was opened from drew
+// (binSeen): the LOAD names it, whatever the tile draws by then.
+// opts.typedCount: the count starts at 0, not the part's capacity, so the person
+// must type it (a stage 2's PARTIAL ON: a partial is less than a pack, and
+// CONFIRM LOAD refuses 0). opts.replace: REPLACE PARTIAL on a home holding a
+// partial of its part, the same screen and LOAD titled "Replace partial ·
+// <spot>" with one line of what to do (REPLACE_NOTE); the count starts at the
+// full pack unless typedCount. The Edge sends the LOAD to Core as a replace: the
+// partial leaves the spot and the full is new stock (engine LoadBin).
+export function openLoadBin(nodeID, allowedCodes, saw, opts) {
     const replace = !!(opts && opts.replace);
     loadBinState = {
         nodeID: nodeID,
+        saw: saw,
         payloadCode: '',
         uopCount: 0,
         manifest: [],
@@ -43,7 +46,7 @@ export function openLoadBin(nodeID, allowedCodes, defaultCapacity, opts) {
     const payloadEl = document.getElementById('load-bin-payload');
     payloadEl.innerHTML = '';
     const rows = document.getElementById('load-bin-rows');
-    rows.innerHTML = '<div style="color:#999;text-align:center;padding:12px">Select a payload above</div>';
+    rows.innerHTML = '<div style="color:#999;text-align:center;padding:12px">Select a part above</div>';
     (allowedCodes || []).forEach(function(code) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -138,7 +141,7 @@ function applyTemplate(data) {
     // No lines: the Edge's catalog copy has no row for the payload
     // (apiPayloadManifest; the view then carries no template for it).
     if (items.length === 0) {
-        rows.innerHTML = '<div style="color:#f66;padding:8px">No manifest template for this payload</div>';
+        rows.innerHTML = '<div style="color:#f66;padding:8px">No manifest template for this part</div>';
         return;
     }
     renderRows();
@@ -176,7 +179,7 @@ async function selectLoadPayload(code) {
         // The Edge answers from its catalog copy; a failed read is not "no
         // template". PIN: TestJSUnits/operator-loader-station.test.js (section 14)
         if (!data) {
-            rows.innerHTML = '<div style="color:#f66;padding:8px">Failed to load manifest — tap the payload again to retry</div>';
+            rows.innerHTML = '<div style="color:#f66;padding:8px">Failed to load manifest — tap the part again to retry</div>';
             return;
         }
         applyTemplate(data);
@@ -184,8 +187,8 @@ async function selectLoadPayload(code) {
         console.error('selectLoadPayload manifest fetch', err);
         if (!loadBinState || loadBinState.payloadCode !== code) return;
         const msg = err && err.name === 'AbortError'
-            ? 'Manifest timed out — tap the payload again to retry'
-            : 'Failed to load manifest — tap the payload again to retry';
+            ? 'Manifest timed out — tap the part again to retry'
+            : 'Failed to load manifest — tap the part again to retry';
         rows.innerHTML = '<div style="color:#f66;padding:8px">' + msg + '</div>';
     }
 }
@@ -261,23 +264,46 @@ function closeLoadBin() {
 
 function setSubmittingUI(submitting) {
     if (loadBinState) loadBinState.submitting = submitting;
-    const submit = document.getElementById('load-bin-submit');
+    drawSubmit();
     const cancel = document.getElementById('load-bin-cancel');
-    if (submit) {
-        submit.disabled = submitting;
-        submit.textContent = submitting ? 'LOADING...' : 'CONFIRM LOAD';
-        submit.style.opacity = submitting ? '0.6' : '';
-    }
     if (cancel) cancel.disabled = submitting;
     const display = document.getElementById('os-load-uop-display');
     if (display) display.disabled = submitting;
+}
+
+// drawSubmit draws CONFIRM LOAD: LOADING... while it posts. While Core has not
+// answered (binsActable) it is pressable on a bin the station last saw at the
+// window, which the Edge sends for Core to decide on; with none, it says CORE
+// HAS NOT ANSWERED, since the Edge cannot say what the LOAD would be of and
+// refuses it (engine pressedRow, BinsNotCurrent). Every LOAD door
+// opens this form: a board card, the No parts available card, the demand
+// card, REPLACE PARTIAL, FULL ON and PARTIAL ON. The rest of the form stays
+// live. PIN: TestJSUnits/operator-loader-station.test.js (section 25)
+function drawSubmit() {
+    const submit = document.getElementById('load-bin-submit');
+    if (!submit) return;
+    const submitting = !!(loadBinState && loadBinState.submitting);
+    const view = getView();
+    const entry = loadBinState && findNodeByID(loadBinState.nodeID);
+    const seen = binsKnown(view) && !!(entry && entry.bin_state && entry.bin_state.occupied);
+    const waits = !submitting && !seen && !binsActable(view);
+    submit.disabled = submitting || waits;
+    submit.textContent = submitting ? 'LOADING...' : (waits ? CORE_NOT_ANSWERED.toUpperCase() : 'CONFIRM LOAD');
+    submit.style.opacity = submitting ? '0.6' : '';
+}
+
+// syncLoadDoor redraws an open form's CONFIRM LOAD from the view now held, so
+// it lights once Core answers without the form being opened again (operator.js
+// renderAll, on every view). PIN: TestJSUnits/operator-refresh.test.js
+export function syncLoadDoor() {
+    if (loadBinState) drawSubmit();
 }
 
 async function submitLoadBin() {
     const state = loadBinState;
     if (!state || state.submitting) return;
     if (!state.payloadCode) {
-        toast('Select a payload first', 'warning', STATION_TOASTS);
+        toast('Select a part first', 'warning', STATION_TOASTS);
         return;
     }
     // No template shown (the fallback read failed or is still out): the
@@ -300,20 +326,24 @@ async function submitLoadBin() {
     // The part and the count, and no manifest: the Edge builds the bin's lines
     // from its catalog copy, each template line's ratio times this count
     // (engine loadManifest), the lines this modal showed.
-    const body = {
-        payload_code: state.payloadCode,
-        uop_count: state.uopCount,
-    };
+    const body = Object.assign({ payload_code: state.payloadCode, uop_count: state.uopCount }, state.saw);
     const nodeID = state.nodeID;
     setSubmittingUI(true);
     const ok = await postAction('/api/process-nodes/' + nodeID + '/load-bin', body, loadViewRef);
     if (ok) {
-        toast(state.replace ? 'Partial replaced' : 'Bin loaded', 'success', STATION_TOASTS);
+        // Not said of a LOAD Core has not answered: the tile says that it waits.
+        if (ok !== 'pending') toast(state.replace ? 'Partial replaced' : 'Bin loaded', 'success', STATION_TOASTS);
         closeLoadBin();
     } else {
         // postAction already toasted the server error — re-enable so the
-        // operator can correct UoP and retry without dismissing the modal.
-        setSubmittingUI(false);
+        // operator can correct UoP and retry without dismissing the modal. But
+        // where the bin the form was opened on has gone or changed, every retry
+        // would be refused: the form closes on the tile as it now is.
+        if (loadViewRef) await loadViewRef();
+        if (loadBinState !== state) return;
+        const now = binSeen(findNodeByID(nodeID) || {});
+        if (now.bin_id !== state.saw.bin_id || now.epoch !== state.saw.epoch) closeLoadBin();
+        else setSubmittingUI(false);
     }
 }
 
@@ -322,6 +352,7 @@ document.getElementById('load-bin-cancel').addEventListener('click', function() 
     closeLoadBin();
 });
 document.getElementById('load-bin-submit').addEventListener('click', submitLoadBin);
+Object.assign(document.getElementById('load-bin-submit').dataset, SENDS);
 
 // The refusal control closes the modal on success. Reporting no parts and
 // loading a bin are opposite statements about the same card, so leaving the load

@@ -67,8 +67,8 @@ func TestBaseline_AFailureLateInItLeavesNoTable(t *testing.T) {
 
 // TestBaseline_PoolKeepsCoresSessionCaps: after a database is born on the
 // baseline, every connection in the pool still carries Core's session caps,
-// statement_timeout 30s and lock_timeout 3s (store.dsn). A pg_dump preamble
-// turns both off with SET; one left in the baseline would outlive it on the
+// statement_timeout 30s, lock_timeout 3s and a transaction idle for 10s
+// (store.dsn). A pg_dump preamble turns them off with SET; one left in the baseline would outlive it on the
 // connection that ran it, and that connection serves the plant afterwards.
 func TestBaseline_PoolKeepsCoresSessionCaps(t *testing.T) {
 	t.Parallel()
@@ -93,14 +93,63 @@ func TestBaseline_PoolKeepsCoresSessionCaps(t *testing.T) {
 		}
 	}()
 	for i, c := range conns {
-		var stmt, lock string
-		if err := c.QueryRowContext(ctx, `SELECT current_setting('statement_timeout'), current_setting('lock_timeout')`).Scan(&stmt, &lock); err != nil {
+		var stmt, lock, idle string
+		if err := c.QueryRowContext(ctx, `SELECT current_setting('statement_timeout'), current_setting('lock_timeout'),
+			current_setting('idle_in_transaction_session_timeout')`).Scan(&stmt, &lock, &idle); err != nil {
 			t.Fatalf("read connection %d's settings: %v", i+1, err)
 		}
-		if stmt != "30s" || lock != "3s" {
-			t.Errorf("pool connection %d of %d has statement_timeout=%s lock_timeout=%s, want 30s and 3s: "+
-				"the baseline changed a session setting", i+1, open, stmt, lock)
+		if stmt != "30s" || lock != "3s" || idle != "10s" {
+			t.Errorf("pool connection %d of %d has statement_timeout=%s lock_timeout=%s idle_in_transaction_session_timeout=%s, "+
+				"want 30s, 3s and 10s: the baseline changed a session setting", i+1, open, stmt, lock, idle)
 		}
+	}
+}
+
+// TestMigrate_AStepRunsPastTheStatementLimit: a migration takes as long as it
+// takes, up and down. The session's limit on a statement is lowered under what
+// the probe's one statement needs, and both ways it ends; the limit on a wait
+// for a lock stands inside it, and the session has its own limits back after.
+//
+// Scar: the limit was 100 ms and stood after the test. On a loaded machine the
+// sweep testdb runs at the end took longer, and the test failed for it.
+func TestMigrate_AStepRunsPastTheStatementLimit(t *testing.T) {
+	t.Parallel()
+	db, _ := testdb.OpenWithConfig(t)
+	db.SetMaxOpenConns(1) // so the lowered limit is the migration's own session's
+	_, err := db.Exec(`SET statement_timeout = 1000`)
+	testutil.MustNoErr(t, err, "lower the limit")
+	t.Cleanup(func() { // before the sweep testdb registered: that one reads under the pool's own limit
+		_, err := db.Exec(`RESET statement_timeout`)
+		testutil.MustNoErr(t, err, "give the limit back")
+	})
+	limits := func(q interface {
+		QueryRow(string, ...any) *sql.Row
+	}) string {
+		var s string
+		testutil.MustNoErr(t, q.QueryRow(`SELECT 'a statement ' || current_setting('statement_timeout') || ', a lock ' || current_setting('lock_timeout')`).Scan(&s), "read the limits")
+		return s
+	}
+	slow := func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`SELECT pg_sleep(1.2)`); err != nil {
+			return err
+		}
+		if got := limits(tx); got != "a statement 0, a lock 3s" {
+			t.Errorf("inside a step: %s, want no limit on a statement and the lock's as it was", got)
+		}
+		return nil
+	}
+	next := store.LatestMigrationVersion() + 1
+	probe := store.ForRunnerForTest(next, "a slow one", slow, slow)
+	if err := migrate.Run(db.DB, migrate.Postgres, 0, probe); err != nil {
+		t.Errorf("up: %v", err)
+	}
+	_, err = db.Exec(`INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING`, next)
+	testutil.MustNoErr(t, err, "record the probe, whatever became of up")
+	if err := migrate.Down(db.DB, migrate.Postgres, next, probe); err != nil {
+		t.Errorf("down: %v", err)
+	}
+	if got := limits(db); got != "a statement 1s, a lock 3s" {
+		t.Errorf("after both: %s, want the session's own limits back", got)
 	}
 }
 
@@ -401,7 +450,8 @@ func TestV185_AHeldReaderStopsUpAndDown(t *testing.T) {
 		t.Helper()
 		tx, err := raw.Begin()
 		testutil.MustNoErr(t, err, "")
-		if _, err := tx.Exec(`LOCK TABLE audit_log IN ACCESS SHARE MODE`); err != nil {
+		// The reader is no session of Core's, and has not its limit on standing idle (dsn).
+		if _, err := tx.Exec(`SET LOCAL idle_in_transaction_session_timeout = 0; LOCK TABLE audit_log IN ACCESS SHARE MODE`); err != nil {
 			tx.Rollback()
 			t.Fatal(err)
 		}

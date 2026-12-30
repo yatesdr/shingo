@@ -1,6 +1,6 @@
 # Shingo Wire Protocol Specification
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 **Protocol version:** 1
 
@@ -108,10 +108,28 @@ version is [the rule](#the-rule) at the bottom.
 
 ### The hole
 
-**The drainer does not head-of-line block.** On a publish error it counts a retry and moves to the next
-message, so message A failing while message B succeeds in the same pass delivers B first and A on a later pass.
-What reorders is a *per-message* failure: a context timeout, an oversized payload, a broker error that recovers
-mid-pass.
+**A refused message holds the ones behind it on its topic.** On a publish error the pass sends no more of that
+topic, and the next pass begins with the refused message. Two things end the hold:
+
+- **An ordinary message is dead-lettered** at its tenth refusal (`outbox.MaxRetries`), and the next pass begins
+  with the message behind it. It never arrives, so it does not arrive late either.
+- **A must-arrive message is stepped past.** It is never dead-lettered (the table below). At every tenth refusal
+  the pass also offers the message behind it. If the broker refuses that one too, it is the broker that is out:
+  nothing is stepped past and the order holds. If the broker takes it, the must-arrive message holds nothing from
+  then on, the pass ends, and every later pass offers it first, ahead of the rest, until it goes.
+
+So what may arrive early, once a must-arrive message has been refused ten times, is **one message** where the
+refusals were an outage that ended between the two offers, and **every message behind it** where the broker takes
+others and goes on refusing that one. The messages that went past it keep their own order. Before the tenth
+refusal nothing goes past. The count of a must-arrive message's refusals is the process's own: after a restart it
+holds the ones behind it for ten more. Two such messages one behind the other take a hundred passes, as the second
+is offered at every tenth: each is stepped past in the end, and an outage risks no more for how long it lasts.
+
+The order is a topic's. Each side writes one topic (the Edge `orders_topic`, Core `dispatch_topic` on every row),
+so on Core one refused message holds every station's; a row left on a topic that was since renamed holds only the
+rows of that topic. A pass lists 50 rows, so fifty stepped-past ones would leave no room behind them. What is
+published without an outbox row (an Edge's registration and heartbeat, the ephemeral topic) has no place in the
+order.
 
 `IsConnected()` gates the whole pass, so on Core a disconnect before the first successful connect publishes
 nothing. On the Edge the gate fires only before the first `Connect()` (which runs on the connect-retry goroutine
@@ -121,19 +139,19 @@ exists, not that a broker is reachable — `kafka_last_publish_ok` on the edge's
 It stays that way on purpose: a pass returns early on a false, so a "reachable now" answer would stop retrying
 at exactly the moment retrying is the point.
 
-The part to design against: once a message has failed `outbox.MaxRetries` (10) publishes it is dead-lettered,
-and the `retries < N` filter drops it from the stream **permanently** while everything behind it keeps flowing.
-That is not a delay, it is a hole.
+The part to design against: once an ordinary message has failed `outbox.MaxRetries` (10) publishes it is
+dead-lettered, and the `retries < N` filter drops it from the stream **permanently** while everything behind it
+keeps flowing. That is not a delay, it is a hole. An outage makes them one at a time, in order, ten passes each.
 
-- **Exempt messages.** The must-arrive table's never-dead-letter rows (below) spend no retry on a failed publish;
-  they are offered on every pass until the broker takes them. A message that panics the publisher is still
-  dead-lettered, exempt or not.
+- **Exempt messages.** The must-arrive table's never-dead-letter rows (below) spend no retry on a failed publish
+  and stay pending until the broker takes them. A message that panics the publisher is dead-lettered at once,
+  exempt or not, and holds nothing.
 - **The wake arm mutes on failure.** `(*Drainer).Notify` drains on each enqueue after a 50 ms settle
-  (`wakeSettle`), and a drain retries every pending row. After a failed publish the wake arm stands down until a
+  (`wakeSettle`), and a drain offers a refused row again. After a failed publish the wake arm stands down until a
   ticker pass succeeds, so a transport failure costs a row at most one retry per tick
   (`messaging.outbox_drain_interval`, 5 s by default).
-- **`MaxRetries` is a count, not a duration.** How long a row takes to die depends on the tick and on how many
-  failing rows share its passes, since each failed publish can take the client's timeout.
+- **`MaxRetries` is a count, not a duration.** Ten passes are 50 s at the default tick, and longer where a failed
+  publish takes the client's 10 s timeout.
 - **Dead letters are kept seven days** (`DeadLetterRetentionPeriod`), delivered rows one
   (`MessageRetentionPeriod`); the purge runs every `PurgeCycleInterval` ticker passes.
 
@@ -157,12 +175,15 @@ what makes a late copy safe at its receiver. Guards: `TestNoExpiry_ExactMembersh
 | `transit.bin_landed` | Core | yes | yes | `data.transit.bin_landed` | a seat left empty while a carrier stands on it, and every tick there held | the bind refuses a landing not newer than the seat's placed_seq |
 | `edge.answer` | Core | yes | yes | `data.reply.edge.answer` | the asking Edge's table and seat stay wrong until something else heals them | an answer is a fact already true at Core |
 | `log.correction` | Core | yes | yes | `data.log.correction` | the station keeps a count or a cart Core corrected, and nothing sends the correction again | the station keeps each correction it took as a row of its log, so a copy writes nothing; a count applies as of its row, re-applying the station's own rows after it, and one older than a count the seat took since applies nothing |
-| `demand.origin` | Edge | yes | yes | `demand.origin` | an episode's open or close is missing at Core until the episode next changes; a zero-order episode may never show | Core upserts on origin_id under a strictly rising revision (UpsertDemandOrigin), so a late copy loses the comparison |
+| `demand.origin` | Edge | yes | yes | `demand.origin` | an episode's open or close is missing at Core until the episode next changes; a zero-order episode may never show | Core upserts on origin_id under a strictly rising revision (UpsertDemandOrigin), so a late copy loses the comparison, and an open closes only an episode opened before it (SupersedeOpenEpisode) |
+| `order.request` | Edge | yes | yes | `order.request` | the station shows an order Core never had, and no robot comes for it | Core picks the bin when it sends the robot, lifts a named bin or none, and answers a second copy of an order it holds with nothing (Dispatcher.requestHeld) |
+| `order.complex_request` | Edge | yes | yes | `order.complex_request` | the station shows a swap Core never had, and no robot comes for it | as order.request's, by the bin each step names (ComplexOrderStep.BinID) |
 | `order.ingest` | Edge | yes | yes | `order.ingest` | a full produce bin left unconfirmed and invisible to sourcing | Core fences a late ingest by its bin_epoch |
-| `order.release` | Edge | yes | yes | `order.release` | a robot Core holds staged that nobody can release | the release echoes the wait it was pressed for (OrderRelease.StationWait), so a copy for a wait already passed is a no-op |
+| `order.release` | Edge | yes | yes | `order.release` | a robot Core holds staged, and the station offers no RELEASE for it until its next ask of Core sends the release again | the release echoes the wait it was pressed for (OrderRelease.StationWait), so a copy for a wait already passed is a no-op |
 | `order.cancel` | Edge | yes | yes | `order.cancel` | a robot keeps working an order its operator ended | one that does not ask cancels what is still live, and one that asks (OrderCancel.Intent) only an order still on its way; either writes nothing at Core on an order that has ended (dispatch.HandleOrderCancel) |
 | `order.receipt` | Edge | yes | yes | `order.receipt` | a cart confirmed at the station that Core reads delivered until its sweep confirms it, and for good on an order the sweep skips | Core confirms only a delivered order, and a confirmed one is a no-op (dispatch.HandleOrderReceipt, LifecycleService.ConfirmReceipt) |
-| `order.update` | Core | no | yes | `order.update` | the station shows a status Core has left, and nothing repairs it on a healthy link | it carries the order's version, and a station applies only a newer one |
+| `order.update` | Core | no | yes | `order.update` | the station shows a status Core has left until its next ask of Core about its live orders | it carries the order's version, and a station applies only a newer one |
+| `order.staged` | Core | yes | yes | `order.staged` | the station does not know which wait the robot stands at, and offers no RELEASE for a second one until it has asked Core again | it moves no order Core has versioned, and a release for a wait the robot has left releases nothing and is answered with the wait it stands at (OrderRelease.StationWait) |
 
 <!-- /generated -->
 
@@ -181,8 +202,9 @@ enqueue time to commit before the wake drain runs; it is best-effort, and the ti
 ### The rule
 
 If two messages about the same order are enqueued in sequence from one code path,
-they arrive in that order. **Do not build on that alone.** A consumer must
-tolerate arriving second-first, because one failed publish is all it takes.
+they arrive in that order, or the first does not arrive, or it is a must-arrive message the broker refused ten
+times. **Do not build on the order alone.** A consumer must tolerate arriving second-first: it takes an outage of
+ten passes, not one failed publish, but it does happen.
 
 A consumer that mirrors orders treats "a status arrived for an order I have never seen" as an ordinary case,
 not an impossible one. The Edge's order reconcile (`order.status_request`, whose response carries `unlisted`)
@@ -202,7 +224,7 @@ Every message on both topics is a single JSON object with the following structur
   "src":  {"role": "edge", "station": "stn-4f8a1c02b7e39d15"},
   "dst":  {"role": "core", "station": ""},
   "ts":   "2026-02-18T10:00:00Z",
-  "exp":  "2026-02-18T10:10:00Z",
+  "exp":  "0001-01-01T00:00:00Z",
   "cor":  "previous-message-id",
   "p":    { ... }
 }
@@ -270,7 +292,7 @@ Parse only the routing fields needed for filtering and expiry checks. In the ref
   "id":   "550e8400-...",
   "src":  {"role": "edge", "station": "stn-4f8a1c02b7e39d15"},
   "dst":  {"role": "core", "station": ""},
-  "exp":  "2026-02-18T10:10:00Z"
+  "exp":  "0001-01-01T00:00:00Z"
 }
 ```
 
@@ -527,7 +549,8 @@ A subject not listed gets the `data` type's TTL (5 min).
 step with `protocol/expiry.go`). Every other data subject is a snapshot whose successor carries the same truth
 seconds later, so discarding a late copy costs nothing. For these nine a dropped copy costs more than a late one,
 and each is a row of the [must-arrive table](#must-arrive), which says what a dropped copy costs and why a late or
-repeated copy is safe at its receiver.
+repeated copy is safe at its receiver. An `edge.ask` that carries a press the edge keeps has none either
+([EdgeAsk](#edgeask)).
 
 A no-expiry message carries the zero time (`"0001-01-01T00:00:00Z"`) in `exp`, which a receiver reads as never
 expiring — not `now`, which would read as already expired on the next tick. Both stamping sites go through
@@ -554,11 +577,11 @@ These are the TTLs applied by the sender when creating a message. The `exp` fiel
 | Type | TTL |
 |---|---|
 | `data` | 5 min |
-| `order.request` | 10 min |
+| `order.request` | **none** |
 | `order.cancel` | **none** |
 | `order.receipt` | **none** |
 | `order.redirect` | 10 min |
-| `order.complex_request` | 10 min |
+| `order.complex_request` | **none** |
 | `order.release` | **none** |
 | `order.ingest` | **none** |
 | `order.ack` | 10 min |
@@ -567,7 +590,7 @@ These are the TTLs applied by the sender when creating a message. The `exp` fiel
 | `order.delivered` | 60 min |
 | `order.error` | 30 min |
 | `order.cancelled` | 30 min |
-| `order.staged` | 10 min |
+| `order.staged` | **none** |
 | `order.skipped` | 30 min |
 
 A type not listed gets `FallbackTTL` (10 min). A `data` envelope's TTL is its subject's (below).
@@ -577,6 +600,11 @@ A type not listed gets `FallbackTTL` (10 min). A `data` envelope's TTL is its su
 `order.release` and `order.ingest` carry no expiry: a dropped release strands a staged robot; a dropped ingest
 leaves a full bin unconfirmed. Core fences a late ingest by its `bin_epoch`, and the release's `station_wait` echo
 makes a late release for a passed wait a no-op. Neither is dead-lettered.
+
+`order.request` and `order.complex_request` carry none either, and are not dead-lettered: a dropped one is a robot
+the operator asked for and never gets. A message offered again is the same bytes, so its `ts` stays the press's
+however late it arrives. An Edge older than this stamps ten minutes on both, and Core drops one read later than
+that; an older Core reads the zero time as no expiry and runs a late one as it was sent.
 
 ### Why Absolute Timestamps
 
@@ -690,6 +718,7 @@ Sent every 60 seconds by each edge node via `data` message with subject `edge.he
 | `feeds` | object (string → string) |  | Feeds names, per Core feed this Edge holds (FeedContainment, ...), the digest it holds — "" when it holds nothing yet. Core answers each key on the ack and sends the feed where they differ (see feeds.go). Core answers only the keys named, so null and {} alike (an Edge that predates feeds) are sent no feed; not omitempty, so a new Edge sends at least {}. |
 | `owned` | object (string → string) |  | Owned is the other direction of THE RULE (feeds.go): per family of data this Edge owns and Core holds a copy of (AllOwned), the family's digest as this Edge holds it, OwnedDigest of its members. Core answers each family on the ack (EdgeHeartbeatAck.Owned) and the Edge sends the members that differ. Absence, three ways. nil (null; not omitempty, so a new Edge sends at least {}) quotes no map, and Core answers no Owned. A family left off is one this Edge could not read: Core answers nothing for it and nothing is sent for it. A family that holds none is present at OwnedDigest of no members, a real digest, never "". |
 | `placed_seq_high` | integer | omitempty | PlacedSeqHigh is the highest placement stamp a seat of this Edge was told, 0 for none: of a landing, a lift or a Released applied at its node (BinLanded, BinPickedUp, UOPAdjustment PlacedSeq), each a value Core drew. A Core whose placement sequence is behind it (restored from a backup) moves the sequence up to it and logs it, so its next placement outranks every stamp an Edge holds. Absent from an Edge older than it and from one told no stamp. PIN: TestHeartbeat_AStampPastTheSequenceMovesItUp |
+| `clock_offset_ms` | integer | omitempty | ClockOffsetMS is this Edge's clock minus Core's, as the Edge last measured it on a heartbeat Core answered within two seconds: out by one at most. This envelope's own ts cannot say it, as what the heartbeat waited on its way reads as the Edge being behind. Absent from an Edge whose run has had no such answer, and from an older one: Core keeps the reading it has. PIN: TestOnCoreAck_ItReadsItsClockOffAPromptAnswer PIN: TestHeartbeat_RecordsTheEdgesClockOffset |
 | `log` | [`LogHead`](#loghead) | omitempty | Log is this Edge's log as it stands (LogHead): its era, its head and its start rows. Core answers it on the ack (EdgeHeartbeatAck.Log). nil (absent) is an Edge on the old stream, an older Edge or one that writes no log: Core answers no Log and leaves the station's applied row alone. PIN: TestLogHeartbeat_AnOlderEdgeIsOnTheOldStream |
 
 <!-- /generated -->
@@ -704,7 +733,8 @@ next era on the ack (`LogAnswer`). An id Core holds no readable row at is no evi
 above Core's has it taken at row 0, and Core holds the era it leaves open. An Edge in a live era below Core's that
 Core did not close has that era held open (at the highest row Core holds there, if Core kept no record of it) and
 judged as Core's own: a file that went back there closes it, and Core names the era above its own for the re-key.
-Absent: the station is on the old stream, and Core answers no `log`.
+Absent: the station is on the old stream, and Core answers no `log`. `acts` is the list of the person's presses that
+wait for Core's answer, read after the head (`LogActs`).
 
 <!-- generated: protocol struct LogHead -->
 
@@ -713,6 +743,42 @@ Absent: the station is on the old stream, and Core answers no `log`.
 | `era` | integer |  |  |
 | `head` | integer |  |  |
 | `starts` | [`LogStart`](#logstart)[] | omitempty |  |
+| `acts` | [`LogActs`](#logacts) | omitempty |  |
+
+<!-- /generated -->
+
+##### LogActs
+
+Every act of the station's log (`LogPage`, kind `act`) that waits for its answer at or below row `row` of era `era`, on
+each heartbeat (`log.acts`) and on each page that carries an act. It says nothing of an act above that row, so a
+list read before a press, and taken after it, ends nothing. An act that a heartbeat's list names, and Core answered 55
+seconds ago or more, is answered again. For a page's list none is: a station sends the pages of a backlog without
+waiting for Core, so each names acts whose answers are on their way.
+One it does not name, that Core has not run, is closed unrun: the station holds its answer. One it names whose row Core
+has passed and does not hold is answered "Core could not read this press". Absent: the station cannot say, and Core
+runs and closes nothing.
+
+<!-- generated: protocol struct LogActs -->
+
+| Field | Type | Omitted when zero | Description |
+|---|---|---|---|
+| `era` | integer |  |  |
+| `row` | integer |  |  |
+| `acts` | [`LogActWait`](#logactwait)[] |  |  |
+
+<!-- /generated -->
+
+##### LogActWait
+
+<!-- generated: protocol struct LogActWait -->
+
+| Field | Type | Omitted when zero | Description |
+|---|---|---|---|
+| `act` | string |  |  |
+| `kind` | string |  |  |
+| `era` | integer |  |  |
+| `row` | integer |  |  |
+| `bin` | integer | omitempty |  |
 
 <!-- /generated -->
 
@@ -761,12 +827,13 @@ Acknowledges a heartbeat via `data` message with subject `edge.heartbeat_ack`. P
 
 | Field | Type | Omitted when zero | Description |
 |---|---|---|---|
-| `server_ts` | timestamp |  | ServerTS is Core's clock when it answered. The edge compares it with its own and shows the offset on /status; the offset includes Core's outbox delay. |
+| `server_ts` | timestamp |  | ServerTS is Core's clock when it answered. The edge compares it with its own and shows the offset on /status, Core's outbox delay in it, and measures the one it reports by it (EdgeHeartbeat.ClockOffsetMS). |
 | `timezone` | string | omitempty | Timezone is the plant's IANA zone as explicitly configured on Core, empty when Core has not been told. It is not Core's resolved zone: that folds in Core's own default, which would reach every edge as if chosen and clear the blank-zone warnings. An edge adopts it only to fill a blank, never over a zone typed locally (shingo-edge adoptPlantTimezone). Additive: an older edge ignores the field, and an older Core sends nothing, which a new edge reads as "Core has no opinion". |
 | `display_name` | string | omitempty | DisplayName is the station's name for people, as Core's registry holds it (edge_registry.display_name, set on Core's Stations page). Core owns it; the Edge shows it and has no control that edits it. A pointer, because absent and empty differ: nil (no key) is no answer (an older Core, or a registry write for this heartbeat that failed or found no row), and the Edge keeps the name it holds; "" is Core holding no name, and the Edge shows the uid. Additive: an older Edge ignores the key. |
 | `feeds` | object (string → string) |  | Feeds is Core's current digest for each key the heartbeat named that Core could read. A key Core failed to read is absent, not "" (a digest of nothing), so the Edge confirms nothing it was not told. Not omitempty: a new Core sends at least {}, and nil is how the Edge recognises an older Core and keeps its own timers running. |
 | `owned` | object (string → [`OwnedAnswer`](#ownedanswer)) |  | Owned answers the heartbeat's Owned: per family it named that Core could read, Core's digest of what it holds from this Edge and, only when that differs from the heartbeat's, the members (OwnedAnswer). The Edge sends each member it holds that differs or that Core lacks, sends empty each member Core holds that it lacks, and confirms the rest. Absence, three ways, as on the heartbeat. nil (null; not omitempty) is no answer: the Edge sends and settles nothing. A family left off is one Core could not read (or does not serve): the Edge sends and confirms nothing for it. A family whose answer holds no members is Core holding none. |
-| `asks` | string[] | omitempty | Asks is every ask kind this Core answers (protocol.AskKinds, as registered), sorted. The Edge sends an ask of a kind only while the last ack named it, and refuses the act otherwise: nil (absent) is a Core without the ask pair. PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused |
+| `asks` | string[] | omitempty | Asks is every ask kind this Core answers (protocol.AskKinds, as registered), sorted. The Edge sends an ask of a kind only while the last ack named it, and refuses the act otherwise. nil (absent) is a Core without the ask pair. PIN: TestAskOrRefuse_ACoreWithoutTheKindIsRefused |
+| `acts` | string[] | omitempty | Acts is every kind of act this Core takes from a station's log (acts.go), sorted, on every ack, also one that could not answer the log. Absent from a Core that takes none: the station sends its presses as asks, and answers itself those that wait in its log. A Core that takes any checks an order that names the load it was pressed on (OrderRequest.Epoch) however late it comes, so a station may send one off what Core last told it. Additive: an older Edge ignores it. |
 | `ephemeral_topic` | string | omitempty | EphemeralTopic is the ephemeral topic (ephemeral.go) this Core created and whose retention it read back and verified; absent when it has none. An Edge touches the topic only while the last ack or registration named it: absent from a later one (an older Core, or one that could not verify it) stops the Edge's reader and writer. Additive: an older Edge ignores the key and does not read the topic. PIN: TestRobotWatch_SentOnlyWhileShownAndNamed |
 | `log` | [`LogAnswer`](#loganswer) | omitempty | Log answers the heartbeat's Log (LogAnswer): the log's capability, the station's era at Core and the row Core has applied in it. Absent when the heartbeat named no log, or Core could not read its applied row. An Edge should ship pages only while the last ack names the capability and an era. Additive: an older Edge ignores the key. |
 
@@ -939,9 +1006,10 @@ The contract, as the edge reads it:
   (an unloader window, a loader spot, a held partial) that is the count while the cart stands; at a seat that
   draws it is stale. A screen may show it; nothing decides on it. No time that moves and nothing about who asked
   is in a row, so two edges watching the same nodes are sent the same rows.
-- **Currency.** The edge holds the copy in memory only. A screen shows a row as current while its confirmation is
-  younger than `FeedAsOfAfter` (150 s). A decision acts on the copy only under the decision rule (`Actable`,
-  `shingo-edge/engine/feeds.go`): a snapshot is held, it answers the edge's current watch list, the last heartbeat
+- **Currency.** The edge keeps the copy across a restart (`feed_copy`, as it keeps containment's) and draws it as of
+  its time until Core is heard. A screen shows a row as current while its confirmation is younger than
+  `FeedAsOfAfter` (150 s). A decision acts on the copy only under the decision rule (`Actable`,
+  `shingo-edge/corecopy`): a snapshot is held, it answers the edge's current watch list, the last heartbeat
   ack confirmed it or came before it, and that ack is younger than `ActableAckWithin`; otherwise the decision
   refuses with a sentence.
 - **Ordering.** The snapshot and the order messages leave Core's one outbox, drained in id order onto one topic of
@@ -971,7 +1039,7 @@ list with that edge's `bins` snapshot.
 
 Sent on `bins.snapshot`: the bins at the nodes one edge watches, under feed key `bins`. Sent to that edge alone on
 receipt of its watch list, after a change at a watched node, and when its heartbeat quotes a different `bins`
-digest. The edge holds it in memory only.
+digest. The edge keeps it across a restart (`feed_copy`).
 
 Rows come one per watched name, in the list's order, each watched group's member rows directly after it. A row's
 `state` is `unknown` (Core has no node by the name), `group`, `empty` or `occupied`; only an occupied row names the
@@ -1030,7 +1098,7 @@ know them ignores them, and Core deploys first. A plant with no levels sends `gr
 | `held_uop` | integer | omitempty | See `uop_capacity`. |
 | `locked_at` | string | omitempty | LockedAt is the bin hold's lock timestamp (RFC 3339) - the tile's countdown reads it against the loader's dwell; empty is not held. Set only for hold locks (locked_by 'hold'): a person's lock travels as nothing. |
 | `display_uop` | integer | omitempty | DisplayUOP is the carrier's count (bins.uop_remaining) as this row was built, for a screen to show beside its part and for nothing to decide on: NodeBinsDigest leaves it out, so a count tick pushes nothing and it is as of the row's last push. Set on an occupied row whose carrier has a part; nil from a Core that sends none, which a screen shows as no count, never as 0. |
-| `inbound` | [`NodeBinsInbound`](#nodebinsinbound)[] | omitempty | Inbound is the live orders whose delivery resolves at this node, in order id order. |
+| `inbound` | [`NodeBinsInbound`](#nodebinsinbound)[] | omitempty | Inbound is the live orders that will set a bin down at this node, at their last drop or on the way to it, in order id order. This Edge does not read it: Core asks what is coming as it sends the robots. An older Edge does, for whether a keep-staged refill is on its way. |
 
 <!-- /generated -->
 
@@ -1162,7 +1230,7 @@ digest and `scene_revision` is the `scene` feed's value.
 | `loaders` | [`LoaderInfo`](#loaderinfo)[] | omitempty | Loaders is the Core-owned bin-loader aggregate (each loader with its positions and payloads), which the Edge caches in core_loaders and its loader resolvers read. |
 | `payload_bin_types` | [`PayloadBinTypeInfo`](#payloadbintypeinfo)[] | omitempty |  |
 | `family` | object (string → string) | omitempty | Family is each bin type's carrier family, by bin-type code: two types are one physical cart exactly when their strings are equal, and a CLEAR offers only those. Per type, not per PayloadBinTypes row, because a type's family does not vary by payload. Bare markers are not in it: nobody chooses one. Absent from an older Core, and an older Edge ignores it; an Edge holding none does not filter its picker. |
-| `scene_points` | [`ScenePointInfo`](#scenepointinfo)[] | omitempty | ScenePoints and SceneEdges are the vendor map's own locations and the drivable segments between them; the node list is only the subset of points Shingo gives a job to. A key route is in the vendor's universe (a plain waypoint, class LM, is its main use), so it is validated against these names, not the node list, which would refuse a correct route. Names come on every sync, because the key-route validator reads the full set; the coordinates and handles, the bulk of the message, come only when the request's SceneRevision does not match, and the Edge keeps them durably and quotes the revision back. |
+| `scene_points` | [`ScenePointInfo`](#scenepointinfo)[] | omitempty | ScenePoints and SceneEdges are the vendor map's own locations and the drivable segments between them; the node list is only the subset of points Shingo gives a job to. A key route is in the vendor's universe (a plain waypoint, class LM, is its main use), so it is validated against these names, not the node list, which would refuse a correct route. Names come on every sync, because an older Edge's key-route validator reads them off each one; the coordinates and handles, the bulk of the message, come only when the request's SceneRevision does not match, and the Edge keeps them durably, reads the names off them and quotes the revision back. |
 | `scene_edges` | [`SceneEdgeInfo`](#sceneedgeinfo)[] | omitempty | See `scene_points`. |
 | `scene_revision` | string | omitempty | SceneRevision identifies the scene the slices above were cut from. Empty when the scene could not be read in full, in which case the Edge must keep whatever geometry it already has. It is a hash of the rows, not a counter: two Cores, or one Core restarted, answer the same scene with the same revision. |
 | `plant_wide` | boolean | omitempty | PlantWide says Nodes is Core's plant-wide list: the station has no nodes of its own, so Core sent every root and every physical child of a node group. False for a station-scoped list (the station's own nodes) and from an older Core. The Edge refuses a name its list does not hold, in a role where Core picks, only from a plant-wide list: a station-scoped one leaves out names the station may still route to. |
@@ -1202,8 +1270,8 @@ digest and `scene_revision` is the `scene` feed's value.
 | `leaves_bare` | boolean | omitempty | LeavesBare marks the stage-1 half of a two-stage unloader: its CLEAR leaves the cart with no bin on it, and Core stamps the cart's own bare marker, derived from the cart's type. The Edge posts a blank code there and shows a one-tap panel with no type on it: the marker is Core's bookkeeping, not the operator's. False, also what an older Core sends, is an ordinary unloader. |
 | `takes_bare` | boolean | omitempty | TakesBare marks the stage-2 half of a two-stage unloader, LeavesBare's mirror: its windows take the bare carts stage 1 leaves, and a person there puts a bin back on. Core sets it for any loader a stage 1 names as its second stage. The Edge draws its windows as an unloader's whatever its role, and asks for nothing into them: stage 1 or Core's stage-2 pull brings every cart. False, also what an older Core sends, is any other loader. |
 | `auto_push` | boolean | omitempty | AutoPush re-pulls this unloader's next full when a CLEAR, a PUSH EMPTY or its own empty-out landing frees a window. It is the loader's own setting (bin_loaders.auto_push). False — also what a Core predating this field sends — re-pulls nothing. |
-| `pulled_directly` | boolean | omitempty | PulledDirectly marks a loader whose finished carriers the process pulls straight off its windows (a two-stage unloader's stage 2, or any loader but a stage 1): the Edge's CLEAR there sends the carrier nowhere, quietly, and the board says it waits for the line. False, also what a Core predating this field sends, is the empty-out to OutboundDest. |
-| `hold_loaded` | boolean | omitempty | HoldLoaded marks a stage-2 loader whose loaded carts hold until the operator pushes them (or the dwell expires): the load registers, the tile says holding, and no demand fires until the push. False, also what a Core predating this field sends, is the load-and-source-at-once. |
+| `pulled_directly` | boolean | omitempty | PulledDirectly marks a loader whose finished carriers the process pulls straight off its windows (a two-stage unloader's stage 2, or any loader but a stage 1): a LOAD or a CLEAR there sends the carrier nowhere, quietly, and the board says it waits for the line. False, also what a Core predating this field sends, is the empty-out to OutboundDest. |
+| `hold_loaded` | boolean | omitempty | HoldLoaded marks a produce loader whose loaded carts hold until the operator pushes them (or the dwell expires): the load registers, the tile says holding, and no order takes the cart until the push. False, also what a Core predating this field sends, holds nothing. |
 | `dwell_minutes` | integer | omitempty | DwellMinutes is HoldLoaded's safety net, in minutes: the cart auto-releases this long after a load with no push. Zero, also what a Core predating this field sends, reads as the default 5. |
 | `board_hides_idle` | boolean | omitempty | BoardHidesIdle: the station's board leaves off cards and homes with nothing to do (an operator-ordered station still shows an empty spot). BoardShowsAllParts: the board lists every part the station takes, not only what a running style needs. Display only. A Core predating these fields sends both false, so deploy Core first. |
 | `board_shows_all_parts` | boolean | omitempty | See `board_hides_idle`. |
@@ -1570,6 +1638,7 @@ different `containment` digest. An Edge older than the subject logs "no handler"
 | `node_name` | string |  |  |
 | `hold_by` | string |  |  |
 | `hold_at` | timestamp |  |  |
+| `epoch` | integer | omitempty | Epoch is the load the bin holds (bins.delta_epoch), which an UNHOLD names (QualityHoldRequest). Absent from an older Core. |
 
 <!-- /generated -->
 
@@ -1596,6 +1665,8 @@ different `containment` digest. An Edge older than the subject logs "no handler"
 | `label` | string |  |  |
 | `payload_code` | string |  |  |
 | `uop` | integer |  |  |
+| `epoch` | integer | omitempty | Epoch is the load the bin holds (bins.delta_epoch), and HoldAt when its quality hold was put on, nil while it is not held: what a VERIFY GOOD names (OrderRequest.Epoch, HoldAt). Epoch is absent from an older Core. |
+| `hold_at` | timestamp | omitempty | See `epoch`. |
 
 <!-- /generated -->
 
@@ -1645,9 +1716,51 @@ with `SeatRepairAnswer`: the cart at the node, or `not_yours` where the landing'
 station or none. A cart sent to the asker is a `BinLanded` with no stamp that echoes the saw (`repair`), on Core's
 outbox ahead of the answer. `reseat`, its older form, answers with a stamped landing and refuses a cart that is not
 the asker's (409); Core keeps it for Edges that do not ask `seat.repair`.
+`changeover.look` and `changeover.act` carry `ChangeoverAsk` (the process, the Edge's changeover, its episode
+`origin` and the changing `nodes`) and are answered with `ChangeoverOrders`, per order what Core would do or did.
+START's and a forced cutover's leave `origin`'s orders alone; a CANCEL's sets `only_origin` and Core takes
+`origin`'s orders alone. The answer echoes the changeover and `only_origin`, so an edge applies a CANCEL's answer
+as a CANCEL however late it comes.
+`spare.keep` carries `SpareKeepRequest`, a kept spot and what belongs there, and is answered with
+`SpareKeepResponse` (both in `protocol/ask.go`): Core reads its rows, makes at most one order (a retrieve to a bare
+spot, or the take-home of a bin that is not the spare), and answers its UUID, or the operator's sentence when it
+made none for a spot that is not right. Asked again it makes nothing twice.
+A LOAD, a CLEAR, a count, a PUSH and a home's clear (`bin.load`, `bin.clear`, `bin.count`, `bin.push`, `clear_home`)
+name the bin they were made on (`bin_id`) and its generation (`epoch`), both as the page drew them when the person
+opened the button, whatever stands there by the tap: the edge fills in neither, and refuses a page that says neither
+or drew no bin. Core refuses one whose load has ended, and answers a second copy of one with its first answer where it
+holds that answer. One that names no generation, an older edge's, acts on what stands there.
+`bin.quality_hold` carries `QualityHoldRequest`. An UNHOLD names the held bin's generation (`epoch`) and when its hold
+was put on (`hold_at`), both as the page's row drew them (`HeldBinRow`): Core takes the hold off only while it is that
+one on that load, and leaves a bin no longer held as it is. One that names neither acts on what stands there.
+A person's `loader.retrieve` says what the screen had drawn (`seen`, a `LoaderSeen`): the orders coming to the loader's
+windows and the bin at each; a window the screen does not show is as the station had it. The edge refuses a page that
+does not say what it drew. Core makes none for a carrier ordered to those windows for that station since, on its way or
+standing there, and says so (`skipped`).
+One with no `seen`, an older edge's or one no person pressed, is judged on what is coming when it arrives.
 An edge sends a kind only while Core's last heartbeat ack named it (`asks`). The ask rides the edge outbox and
 expires after `AskTTL` (25 s); Core answers it with `edge.answer` (a reply carrying the ask's envelope ID as
 `cor`), and answers one that arrives expired with status 408 (`AnswerExpired`) and does nothing.
+The kinds a person's button sends about a bin, or to order one to a loader, are presses. A Core that takes a press from
+the station's log (`acts`) gets it there and not as an ask ([LogPage](#logpage)). To any other Core a press goes as
+every other kind does, a question. The last ack is kept across a restart, and until an ack of this run comes the edge
+sends the kinds it named, and says of any other that Core has not answered. Once an ack of this run does not name a
+kind, the edge sends none of it and says that Core must be updated. A Core put back to an older version meanwhile
+answers a kind it does not have with status 501 (`AnswerUnknownKind`). A `loader.retrieve` the edge sends by itself (a
+freed window's, a release's) names nothing the screen drew and goes as a question to every Core.
+
+What is a question to every Core, and why:
+
+| Kind | Asked by | Why it is no row of the log |
+|---|---|---|
+| `preflight`, `release_points`, `held_partials` | a screen or a decision, for what it shows or decides now | it writes nothing, and an answer an hour old is about an hour ago |
+| `changeover.look` | START and CANCEL, before the person confirms | the person confirms the answer: which orders end, and which robots turn back. It writes nothing |
+| `changeover.act` | START's CONFIRM, CANCEL, a forced cutover | the station's changeover row is its record: while a position still waits on an order the act would end, the next ack asks it again |
+| `part.create` | Add part, in the changeover picker | it acts on no bin and orders none. The form stays open with what was typed for the ask's whole life, its answer opens the next screen, and a part sent twice is made once |
+| `seat.repair` (and `reseat`, its older form), `spare.keep` | the station itself | nobody pressed it, and the station asks again from its own rows while it is owed |
+| `loader.retrieve` with no `seen` | the station itself, for a window that came free | nobody pressed it. It is asked again when the next window comes free and on the next register |
+
+The changeover picker's save asks Core nothing: it writes the station's own rows.
 
 <!-- generated: protocol struct EdgeAsk -->
 
@@ -1663,7 +1776,22 @@ expires after `AskTTL` (25 s); Core answers it with `edge.answer` (a reply carry
 Sent on `edge.answer`: Core's answer to one ask, a reply whose `cor` is the ask's envelope ID — the kind, the
 door's status and sentence, its response body, and Core's bins rows for the nodes the act touched. It never
 expires. The edge applies it by its kind (rows into its bins table, then the kind's own fact) whether or not a tap
-is still waiting.
+is still waiting. The answer to an act of the station's log (`LogPage`, kind `act`) is the same body with `act` set and
+the act's uuid as its `cor`; the edge applies it only while the act waits. What it sets at the seat and the row that
+ends the act in the station's log (`answer`) are one transaction there: where that fails, the act waits on. Core sends
+the answer again on each heartbeat that still names the act 55 seconds or more after Core closed it (`LogActs`).
+
+A door answers one of three things:
+
+| Answer | Status | What it means |
+|---|---|---|
+| taken | 200 | the press was done and is committed; what follows from it (a robot sent, a screen told) is Core's to finish |
+| refused | 400, 404, 409 | what was asked, or what stands there, says no, and the sentence says which |
+| could not | 500 | a read or a write of Core's failed. It says nothing of what stands there, nothing is known to have been done, and the sentence says what Core could not do and to press again. The error itself is in Core's log |
+
+A door that panics answers "could not" too. Two failures that come after the press's own commit say what was done
+instead: a part that was made and could not be read back (500, send it again) and a home's clear whose bin is recorded
+empty and whose robots could not be arranged (409).
 
 <!-- generated: protocol struct EdgeAnswer -->
 
@@ -1674,6 +1802,7 @@ is still waiting.
 | `sentence` | string | omitempty |  |
 | `body` | JSON | omitempty |  |
 | `rows` | [`NodeBinsRow`](#nodebinsrow)[] | omitempty |  |
+| `act` | [`ActAnswer`](#actanswer) | omitempty | Act is set on the answer to an act of the station's log (acts.go): the act it answers, which is the envelope's CorID too, and the count for its seat. Absent on the answer to an ask. Additive: an older Edge writes no act. |
 
 <!-- /generated -->
 
@@ -1734,8 +1863,10 @@ only while that seat still holds exactly this.
 
 #### BinReturn
 
-Sent on `transit.bin_return`, notice only: the bin a cancelled order left on a robot is returning, returned, or
-held — keyed by the cancelled order's uuid. No status or count changes.
+Sent on `transit.bin_return`, notice only: the bin a cancelled or failed order left on a robot, or set down short of
+its last drop, is returning, returned, or held — keyed by that order's uuid, naming the bin by its label. The Edge
+keeps one per bin and prints a line for each. A hold's `reason` says where the bin is when Core knows; the station's
+line names no place. No status or count changes.
 
 <!-- generated: protocol struct BinReturn -->
 
@@ -1782,7 +1913,7 @@ Sent on `inventory.uop_adjustment`: an operator's UoP correction on Core, pushed
 | `as_of_net` | integer | omitempty | AsOfNet and AsOfSeq are Core's applied_net and last_seq for (AsOfStation, BinID, Epoch), read in the transaction that wrote NewRemaining. An Edge below the floor holding BinID at Epoch rebases: remaining = NewRemaining + (flushed_net - AsOfNet) + unflushed ignoring an AsOfSeq below the last it took for the (bin, epoch). A current Edge writes the count as stated, the fence telling only a current Core's lifecycle copy from an older one's. Set on every copy naming no row (net 0 at seq 0 with no cursor, as after a reset); nil on the row's copy, a cursor with no net, a placement, and an older Core's. PIN: TestAnnouncement_EveryCountMadeAtCoreNamesItsDeclarationsRow PIN: TestCount_ACountWithNoRowIsWrittenAsStated |
 | `as_of_seq` | integer | omitempty | See `as_of_net`. |
 | `as_of_station` | string | omitempty | AsOfStation is the station whose stream AsOfNet measures: the copy's own addressee. Any other station modelling the node takes NewRemaining as is. |
-| `log_era` | integer | omitempty | LogEra and LogID name the row of the addressee's station log the count was declared at: the declaration's own anchor (Core's appendDeclaration, the Edge's row a count names, else the row Core had applied), set only in the copy to the anchor's station; zero for none (no anchor, a placement, an older Core). The station applies the count at that row, rebased by the parts its seat's own rows after it moved the cart by, unless a later row set the cart's count (the Edge's countAtRow), as it applies the line count's reply. Additive: an older Edge ignores them. PIN: TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt PIN: TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt |
+| `log_era` | integer | omitempty | LogEra and LogID name the row of the addressee's station log the count was declared at: the declaration's own anchor (Core's appendDeclaration, the Edge's row a count names, else the row Core had applied; behind a correction as of a later row, the row Core has applied, NewRemaining the bin's count as of it), set only in the copy to the anchor's station; zero for none. The station applies the count at that row, rebased by the parts its seat's own rows after it moved the cart by, unless a later row set the cart's count (the Edge's countAtRow), as it applies the line count's reply. Additive: an older Edge ignores them. PIN: TestHandleUOPAdjustment_ACountAtItsRowIsRebasedByTheRowsAfterIt PIN: TestPeerWire_AnAddedKeyIsTodaysAndThePeersIgnoreIt |
 | `log_id` | integer | omitempty | See `log_era`. |
 | `payload_code` | string | omitempty | PayloadCode and PayloadKnown name what the carrier holds after a reset a person declared (an admin Load Payload or Clear, a non-lifecycle Actor): the part, or a known-empty carrier for a clear. The station records it as the carrier standing at the node, so the counts it sends carry the part the carrier now holds. PayloadKnown is false on every other adjustment: a count does not assert identity, and a lifecycle reset's carrier is named by its own landing or departure. Older Edges ignore the fields. |
 | `payload_known` | boolean | omitempty | See `payload_code`. |
@@ -1895,7 +2026,7 @@ Sent on `demand.origin`: the demand episodes the Edge owns, one whole episode ro
 | `opened_at` | timestamp |  |  |
 | `opened_total` | integer |  | OpenedTotal is the reading at the falling edge — the number the decision was made from, whatever its quality. |
 | `threshold` | integer |  |  |
-| `expected_orders` | integer | omitempty | ExpectedOrders is the system's own stated intent, stamped once at the falling edge and not recomputed or accumulated per re-fire. For a cell episode it is the plan's order count (BuildConsumePlan), not the 1 bin RequestNodeMaterial is asked for. Nullable on purpose: the threshold kind divides by the catalog's UOPCapacity, and Core's sizing (dispatch.BinsToReachThreshold) refuses a capacity at or below 0, so an unknowable denominator is nil, shown as "—", never a 0 or 1 that would read as a real ratio. |
+| `expected_orders` | integer | omitempty | ExpectedOrders is the system's own stated intent, stamped once at the falling edge and not recomputed or accumulated per re-fire. For a cell episode it is the orders its swap makes (Engine.sendSwap), not the 1 bin RequestNodeMaterial is asked for. Nullable on purpose: the threshold kind divides by the catalog's UOPCapacity, and Core's sizing (dispatch.BinsToReachThreshold) refuses a capacity at or below 0, so an unknowable denominator is nil, shown as "—", never a 0 or 1 that would read as a real ratio. |
 | `expected_unknown_reason` | string | omitempty | ExpectedUnknownReason says WHY the denominator is unknowable, when it is. A NULL with no reason is indistinguishable from a bug. |
 | `rerequest_count` | integer | omitempty | RerequestCount is operator pushes that JOINED this episode. |
 | `discretionary` | boolean | omitempty | Discretionary marks an operator request with no open episode on a node the system reads as fine. Either the ledger is wrong, or the reorder point is, or the operator knows something the count does not. FLAG, DO NOT CONCLUDE. |
@@ -1924,6 +2055,23 @@ writer; Core mirrors it.
 
 <!-- /generated -->
 
+##### ActAnswer
+
+The act an `edge.answer` answers and the count for its seat: `count` as of row `as_of` of era `as_of_era`, which is the
+act's own row, or a later one where the seat was already told a count as of that. The edge adds its seat's rows after
+the row named. No `count`: the act tells its seat no number.
+
+<!-- generated: protocol struct ActAnswer -->
+
+| Field | Type | Omitted when zero | Description |
+|---|---|---|---|
+| `act` | string |  |  |
+| `count` | integer | omitempty |  |
+| `as_of_era` | integer | omitempty |  |
+| `as_of` | integer | omitempty |  |
+
+<!-- /generated -->
+
 #### LogPage
 
 Sent on `log.page`: rows `first`, `first`+1, ... of the sending station's log in era `era`, in id order. The
@@ -1931,9 +2079,26 @@ station is the envelope's `src.station`; the body names none. Each element of `r
 (`protocol.LogRow`): `{"id": <integer>, "kind": "<string>", "body": {...}}`, the body being the row's JSON object
 as the Edge wrote it. A start row (kind `start`) carries its mark in its body (`{"mark": "..."}`). Core keys each
 row by its place in the page and applies a page in one transaction only from the station's applied row plus one
-in its era: a page that leaves a gap is refused, and the rows of a page at or below the applied row, which Core
-holds, are skipped; a row it cannot store is kept, with the bytes received and why, in `station_log_exceptions`,
-and the page's other rows apply.
+in its era, and the rows of a page at or below the applied row, which Core holds, are skipped; a row it cannot read,
+store, judge or count is kept, with the bytes received and why, in `station_log_exceptions`, and the page's other rows
+apply. A page whose cutover row Core cannot store writes nothing, and the station's log waits there. A page that leaves
+a gap it does not name is refused.
+
+`gone` names the gap: how many rows just below `first` the station no longer holds, since its purge took them or its
+file lost them. Core takes such a page where its applied row plus one is one of those rows, and keeps the rows from
+there to `first` as one lost range (one row of `station_log_exceptions`, whose `rows` says how many), which Core Health
+names. The station sends no more of that era until Core has answered for the page, so an older Core, which refuses it,
+gets one a heartbeat.
+
+A row of kind `act` is a person's press
+(`protocol.LogAct`): a uuid, the ask kind that says the same and its request body, the node, bin and placement stamp the
+person's tile showed, the seat and its count, when it was pressed, and the uuid of a press that still waited there
+(`behind`), on whose outcome Core judges it. Core runs it after the earlier presses at its node, on its bin and the one
+in `behind`, and waits for no other ([uop-architecture.md](uop-architecture.md#presses-in-the-stations-log)).
+The page that carries one carries the list of those that wait (`acts`, `LogActs`). An edge writes one only while Core's
+last ack named its kind (`acts`). Before the first ack after its start it writes one to a Core that took any kind in the
+run before, or to one it has no word of whose held list names a bin's load. One that waits when an ack does not name its
+kind, the edge answers itself (`shingo-edge/engine/acts.go`, `answerUntaken`).
 
 <!-- generated: protocol struct LogPage -->
 
@@ -1941,7 +2106,9 @@ and the page's other rows apply.
 |---|---|---|---|
 | `era` | integer |  |  |
 | `first` | integer |  |  |
+| `gone` | integer | omitempty |  |
 | `rows` | JSON[] |  |  |
+| `acts` | [`LogActs`](#logacts) | omitempty |  |
 
 <!-- /generated -->
 
@@ -2049,6 +2216,9 @@ Submits a new transport order. The `order_uuid` is generated by the edge and use
 | `origin_class` | string | omitempty | See `origin_id`. |
 | `bin_id` | integer | omitempty | BinID names the one bin a move is for: Core's bin id, as the Edge read it on the move's source node. Core lifts that bin and no other, and only while it stands on the source: one not there at intake is refused (order.error, "not at that source"), and once it has left, a born move ends skipped. 0 names no bin, and Core takes whatever stands there. Sent only on a move whose decision read the bin (shingo-edge orders namedBin). Additive: an older Core ignores it and lifts whatever stands there; an older Edge sends none. PIN: TestNamedBin_EveryClaimRefusesTheBinOnceItHasLeft |
 | `quality_hold_by` | string | omitempty | QualityHoldBy asks Core to put the named bin (BinID) on quality hold, attributed to this: a station sending the bin to containment. The source check, the hold marker and the move's birth are one transaction, so the move is born with its hold or not at all. Ignored without BinID and on any type but a move. Additive: an older Core ignores it and sets no marker (the move still takes the bin to containment); an older Edge sends none and keeps its own hold call. |
+| `quality_release` | boolean | omitempty | QualityRelease asks Core to take the named bin (BinID) off quality hold: a station sending a verified bin out of containment. In the move's birth, as QualityHoldBy is, so a move that is refused leaves the hold on; one that ends before a robot lifts the bin puts it back as it was. Ignored without BinID and on any type but a move. Additive: an older Core ignores it and leaves the hold on (the containment screen's unhold takes it off); an older Edge sends none and asks for the clear by itself. |
+| `epoch` | integer | omitempty | Epoch is the load the named bin (BinID) held when the person pressed (bins.delta_epoch): SEND TO QUALITY HOLD, VERIFY GOOD, SEND BACK and a recall send it, and the order may reach Core long after. Core refuses the order once the bin has been loaded or cleared since. 0 names no load, and Core acts on what stands there. Additive: an older Core ignores it. PIN: TestLateButtons_CoreRefusesWhatChangedSinceThePress |
+| `hold_at` | timestamp | omitempty | HoldAt is, on a QualityRelease that names its load, when the hold the person saw was put on, nil when they saw none: Core refuses to take off a later one. Additive, as Epoch is. |
 
 <!-- /generated -->
 
@@ -2077,7 +2247,8 @@ Requests cancellation of an in-progress order. With `intent` the cancel asks: th
 and waits for Core's word, which is the terminal write's own `order.update` when Core cancels, or one `order.error`
 (`cancel_refused_set_down`, `cancel_refused_ended`) with a sentence for a person when it does not: Core refuses an
 order whose cart is set down or that had already ended, and cancels one still on its way. Without it the station
-ended its row before it sent, and Core follows the cancel, answering `order.cancelled`.
+ended its row before it sent, and Core follows the cancel, answering `order.cancelled`. A cancel that Core's
+database did not answer for gets no answer: the order is as it was, and the station asks again.
 
 ```json
 {
@@ -2217,6 +2388,18 @@ Status change or ETA update for an in-progress order. May be sent multiple times
 | `fault_notice_after_s` | integer | omitempty | FaultNoticeAfterS is Core's threshold in whole seconds (config rds.fault_notice_after), echoed so the Edge flips its sentence from "Replanning" to "Fault" as its clock passes it, without owning the rule or waiting for another push; no Edge release reads a notice Core decided, and an older Core's fault_notice key is dropped by the decoder. Whole seconds because a browser does millisecond arithmetic on it. |
 | `fault_ref` | [`TermRef`](#termref) | omitempty | FaultRef is the fleet's reason, the reference stored on the faulted history row; nil when the fleet gave none, the common case. The reference crosses, not the sentence: Detail is written as the order faults, under the threshold, so it reads "Replanning" and no later push reveals the reason. With the ref the Edge calls FormatFaultSentence, Core's own code, and crosses the threshold on its own clock. |
 | `version` | integer | omitempty | Version is the order's version at Core when this was written (orders.version): one counter, bumped in the same statement as every write Core tells the station about (its status, its robot, its wait). A station applies a message only when its version is newer than the one it last applied, so a late or repeated copy cannot move the row back. Every order Core holds is at 1 or more; 0 (absent) is an older Core that does not version, and the station then applies as it always did. Additive: an older Edge ignores it. |
+| `steps` | [`OrderSteps`](#ordersteps) | omitempty | Steps is the order's plan, sent when Core changes a live order's plan in a way the station's copy should follow (Core's plan-change door); nil on every other update, and nil is not a clear. The station keeps its own copy of the steps and decides from it, so it is sent the steps, not a destination. Additive: an older Edge ignores it. |
+
+<!-- /generated -->
+
+##### OrderSteps
+
+<!-- generated: protocol struct OrderSteps -->
+
+| Field | Type | Omitted when zero | Description |
+|---|---|---|---|
+| `steps` | [`ComplexOrderStep`](#complexorderstep)[] |  | Steps is the plan with Core's own waits left out (a lane's, a turn's, a vacate's, a settle's): the steps the station built, as Core now holds them. |
+| `done` | integer |  | Done is how many of Steps the fleet has finished. The steps still to run are Steps[Done:]. |
 
 <!-- /generated -->
 
@@ -2254,9 +2437,9 @@ Fleet reports that the robot has completed delivery at the destination node. The
 |---|---|---|---|
 | `order_uuid` | string |  | OrderUUID is the edge's order UUID; for a dig's retrieve leg, the leg's parent, the station's order, as on BinPickedUp. The parent never goes to the fleet itself, so the station's order is told delivered once. |
 | `delivered_at` | timestamp |  | DeliveredAt is when the fleet reported the physical delivery. |
-| `bin_id` | integer | omitempty | BinID is the Core id of the carrier the order leaves at its process node: the order's one cart, or, for an order that carries several, the cart its plan sets down last at the process node (see BinDestNode). Nil when the order carries no cart at delivery, or when no cart of a multi-bin order rests at the process node. The Edge checks it against the carrier bound at that seat. |
+| `bin_id` | integer | omitempty | BinID is the Core id of the carrier the order delivered: the order's one cart, wherever it rests, or, for an order that carries several, the cart its plan sets down last at the process node. BinDestNode says where it rests. Nil when the order carries no cart at delivery, or when no cart of a multi-bin order rests at the process node. The Edge checks it against the carrier bound at that seat when it rests there. |
 | `delivery_node` | string | omitempty | DeliveryNode is the Core dot-name of the destination, set on every order, so the Edge can find the seat to check by name when it holds no row for the order or a row with no process node. An order with no requester goes to every Edge (StationBroadcast). Additive: an older Edge ignores it. |
-| `bin_dest_node` | string | omitempty | BinDestNode is the Core dot-name of the node BinID's cart comes to rest at, set only for an order that carries several carts. For a swap it is the authoritative per-bin landing node, unlike DeliveryNode (the last dropoff — the supermarket for the evac leg) or a steps-derived final dropoff. The Edge's check applies when BinDestNode equals its process node's CoreNodeName. Empty for a single-cart order, which the Edge gates on its steps' final dropoff or DeliveryNode. |
+| `bin_dest_node` | string | omitempty | BinDestNode is the Core dot-name of the node BinID's cart comes to rest at. For a swap it is the authoritative per-bin landing node, unlike DeliveryNode (the last dropoff — the supermarket for the evac leg) or a steps-derived final dropoff. The Edge's check applies when BinDestNode equals its process node's CoreNodeName. Empty from an older Core for a single-cart order, which the Edge then gates on its steps' final dropoff or DeliveryNode. |
 
 <!-- /generated -->
 
@@ -2302,7 +2485,9 @@ Confirms that an order has been successfully cancelled on the core side.
 |---|---|---|---|
 | `order_uuid` | string |  | OrderUUID is the cancelled order's UUID. |
 | `reason` | string |  | Reason is the cancellation reason, echoed from the cancel. |
-| `previous_status` | string | omitempty | PreviousStatus is the status Core held when it cancelled the order. A station acts on it where the cancel's moment matters, not its own copy of the status: an order cancelled while staged at a station wait left its carrier there, and the station sends it back. "" from an older Core, and on the cancel reply to a station's own cancel request (the cancellation notice that follows it carries it). Additive. |
+| `previous_status` | string | omitempty | PreviousStatus is the status Core held when it cancelled the order. No station reads it: a carrier the cancel left on staging is Core's to take home (shingocore's Engine.returnSetDownBins), not the station's to send back. "" from an older Core, and on the cancel reply to a station's own cancel request (the cancellation notice that follows it carries it). Additive. |
+| `code` | string (`TermCode`) | omitempty | Code is why: the term code Core wrote on the order's cancelled row, "" when it wrote none. Additive: an older Core sends none. |
+| `by_person` | boolean | omitempty | ByPerson is who: true when a person cancelled the order (an operator's cancel at the station, an admin's on Core), false when Core or the system did (a swap partner's unwind, a recovery's own end, a teardown). The station holds a keeper only for a person's cancel. Additive: an older Core sends false. |
 
 <!-- /generated -->
 
@@ -2358,8 +2543,10 @@ Submits a multi-step transport order. Used wherever one order chains pickup, dro
 | `key_route` | string[] | omitempty | KeyRoute and KeyTask are SEER robot-selection hints Core carries to fleet.CreateOrderRequest (see that type for the vendor semantics). The Edge sends KeyRoute from the claim's routing and sends no KeyTask; both are empty until a claim configures them. Additive: an older Core ignores them. |
 | `key_task` | string | omitempty | See `key_route`. |
 | `remaining_uop` | integer | omitempty | RemainingUOP has OrderRequest.RemainingUOP's meaning. No Edge sets it on a complex order. |
-| `origin_id` | string | omitempty | OriginID / OriginClass attribute this order to the demand episode that asked for it, as on OrderRequest. Both legs of a swap pair carry the same OriginID: one fire of applyConsumePlan is one demand served by two order rows, and counting two would read every swap-mode episode twice high. |
+| `origin_id` | string | omitempty | OriginID / OriginClass attribute this order to the demand episode that asked for it, as on OrderRequest. Both legs of a swap pair carry the same OriginID: one request (Engine.sendSwap) is one demand served by two order rows, and counting two would read every swap-mode episode twice high. |
 | `origin_class` | string | omitempty | See `origin_id`. |
+| `quality_hold_by` | string | omitempty | QualityHoldBy is OrderRequest.QualityHoldBy for the bin a pickup names (ComplexOrderStep.BinID): a station sending a bin to containment off a line with a light curtain, whose order waits before it lifts. Core refuses the order when that bin no longer stands where the pickup names, as it refuses a move's, and when no pickup names a bin. Additive, as there. |
+| `epoch` | integer | omitempty | Epoch is OrderRequest.Epoch for the bin QualityHoldBy holds. |
 
 <!-- /generated -->
 
@@ -2373,9 +2560,12 @@ Submits a multi-step transport order. Used wherever one order chains pickup, dro
 | `node` | string | omitempty | node or group name (Core auto-resolves groups) |
 | `empty` | boolean | omitempty | Empty marks a pickup that fetches an empty carrier rather than a payload-matching full: the produce node's "bring an empty to fill" leg. On a pickup Core resolves an NGRP source to a slot holding an empty bin and claims an empty carrier; ignored on a dropoff or wait. Absent or false is a full retrieve, which is also what an older Core does. |
 | `payload_code` | string | omitempty | PayloadCode is the payload this step's bin selection resolves against, for this leg only; empty is the order's. A changeover swap carries the outgoing payload, so its opening pickup finds the bin that is there, and its refill leg names the incoming payload here, so the carrier it fetches is a bin type that payload may ride on. Deploy Core first: an older Core ignores it and fetches by the order's payload, on a changeover the wrong carrier. PIN: TestComplexOrderStep_PayloadCode_MixedVersion |
-| `bin_id` | integer | omitempty | BinID names the one bin a pickup takes: the operator's pick of a held partial to finish, from the list a finish-later claim's REQUEST shows. Core lifts that bin where it stands, or the leg waits. 0 for every other pickup, which Core sources as before. |
+| `bin_id` | integer | omitempty | BinID names the one bin a pickup takes: the operator's pick of a held partial to finish, from the list a finish-later claim's REQUEST shows, or the bin a QUALITY HOLD at a curtained line was pressed for. Core lifts that bin where it stood when Core read the order, or the leg waits. 0 for every other pickup, which Core sources as before. |
+| `spare_node` | string | omitempty | SpareNode names the kept spot the bin a pickup fetches may already stand on. Core takes it there when a right one stands on it as the robots are sent, waits for one on its way, and otherwise fetches from Node. Ignored on a dropoff or wait. An older Core ignores it: the swap comes from the source, and stages at the spot like any staging. PIN: TestComplexOrderStep_SpareNode_MixedVersion |
+| `else_from` | string | omitempty | ElseFrom names where a pickup's bin is fetched from when none is at Node and none is on its way there; Empty and PayloadCode say which bin. An index swap's lift off the back position names it, and so does the lift that brings a tool change's bin back. Ignored on a dropoff or wait. An older Core ignores it: a steady swap's back is fetched for as before, and any other such pickup waits for a bin at Node. PIN: TestComplexOrderStep_ElseFrom_MixedVersion |
+| `takes` | string (`Takes`) | omitempty | Takes says which bin this pickup is for, and Core fits the plan to the floor by it. Core makes a clearing lift for a bin in the way, and takes that bin home, whatever set-down follows; it leaves the two out where no bin stands, or the one the order's own fetch takes (SpareNode). On a pickup only. Blank from an older station: Core fills it in. An older Core ignores it: a clearing lift takes the order's part there, or waits for it. PIN: TestComplexOrderStep_Takes_MixedVersion |
 | `wait_kind` | string | omitempty | WaitKind declares who may advance a wait step, so a station can tell a wait it owns (one an operator ends) from one only Core advances, and Core's release fence keys on the same stamp. Values are WaitKindStation and, on a plan Core authors, WaitKindLane, WaitKindVacate and WaitKindTurn, all Core's; they are declared once, in waitkind.go. Empty is not another kind: it is an order authored before the field, read as station-owned. |
-| `purpose` | string | omitempty | Purpose names the station decision a station wait belongs to: which RELEASE lets the robot past it (the Edge's release.Purpose: swap, ready, tooling_done). The Edge authors it with the wait and reads it back from its own steps; Core carries steps as it receives them and decides nothing on it. Absent on a lane wait and on any step that is not a wait. |
+| `purpose` | string | omitempty | Purpose names the station decision a station wait belongs to: which RELEASE lets the robot past it (the Edge's release.Purpose: swap, ready, tooling_done). The Edge authors it with the wait. Core leaves a swap's wait out when the line holds no bin to swap, and never another's. Absent on a lane wait and on any step that is not a wait. PIN: TestFit_IsTheEdgesPlanOrADifferenceWrittenDown |
 | `exclusive_slot` | boolean | omitempty | ExclusiveSlot declares that this dropoff lands on a node that holds one bin at a time, so Core reserves it before the robot is sent. Core gates a dropoff by node role (a storage slot: storageDropoffOf in shingo-core/dispatch/store_slot.go); a staging node is a parentless station, and only the Edge's cell config knows it is staging, so without this flag two orders can take it. Ignored on a pickup or wait; absent leaves the dropoff ungated, as an older Core does. It should not be set on a line node: a two-robot supply leg delivers to a line node its sibling evac clears, and gating that deadlocks the pair. PIN: TestDeclaredStagingDropoffIsReserved |
 
 <!-- /generated -->
@@ -2660,8 +2850,9 @@ Edge registration and heartbeat messages are sent via the [Data Channel](#data-c
 
 1. Edge publishes `edge.heartbeat` every **60 seconds** on `shingo.orders`.
 2. Core updates the station's `edge_registry` row (`registry.UpdateHeartbeat`): `last_heartbeat`, status
-   `"active"`, timezone, the tick shipper's lag and the edge's clock offset. A heartbeat never creates a row: from
-   a uid Core holds no row for, Core answers with `edge.register_request` instead.
+   `"active"`, timezone, the tick shipper's lag and the edge's clock offset, as the edge measured it
+   (`clock_offset_ms`) and not as the envelope's `ts` reads. A heartbeat never creates a row: from a uid Core holds
+   no row for, Core answers with `edge.register_request` instead.
 3. Core publishes `edge.heartbeat_ack` on `shingo.dispatch`: its clock, the station's display name as its
    registry row holds it (read back by the heartbeat's own registry write), its digest for each feed the heartbeat
    named, the plant-claims digests, the bins watch digest and the ask kinds it answers. Core sends each feed whose
@@ -2962,7 +3153,7 @@ shingo.dispatch -+--> filter(type="order.delivered") -+--> deliveries_per_hour
   "src": {"role": "edge", "station": "stn-4f8a1c02b7e39d15"},
   "dst": {"role": "core", "station": ""},
   "ts": "2026-02-18T10:05:00Z",
-  "exp": "2026-02-18T10:15:00Z",
+  "exp": "0001-01-01T00:00:00Z",
   "p": {
     "order_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     "order_type": "retrieve",

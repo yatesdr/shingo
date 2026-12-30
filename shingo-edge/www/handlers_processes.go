@@ -111,6 +111,7 @@ func (h *Handlers) apiListProcesses(w http.ResponseWriter, r *http.Request) {
 // the containment destination on every live style's produce claims of the
 // process. The claim stays the storage (the divert reads it); this endpoint
 // is the batch editor. Fires the coalesced Core spec sync on any change.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 func (h *Handlers) apiProcessContainmentSetting(w http.ResponseWriter, r *http.Request) {
 	processID, err := parseID(r, "id")
 	if err != nil {
@@ -192,6 +193,10 @@ func (h *Handlers) apiCreateProcess(w http.ResponseWriter, r *http.Request) {
 		writeNameTaken(w, req.Name)
 		return
 	}
+	if errors.Is(err, service.ErrCounterTaken) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -260,9 +265,9 @@ func (h *Handlers) apiUpdateProcess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The counter and identity first: the engine refuses a re-point while a
-	// changeover is open, and a refused save writes nothing. It re-points the
-	// reporting point by tag (blank names disable it) and re-primes the CATID
-	// monitor when the identity tag moved — no restart.
+	// changeover is open, and a refused save writes nothing. Blank names stop
+	// the count, and it re-primes the CATID monitor when the identity tag moved
+	// — no restart.
 	if err := h.orchestration.EditProcessCounter(id, domain.ProcessCounterEdit{
 		PLCName: req.CounterPLCName, TagName: req.CounterTagName, Enabled: req.CounterEnabled,
 		IdentityTagName: req.IdentityTagName, IdentityNone: req.IdentityNone,
@@ -385,9 +390,9 @@ func (h *Handlers) apiSetActiveStyle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// The engine dispatches the switch by the process's changeover state and
-	// syncs the reporting point inside the flip (admin_style_switch.go). A
-	// switch refused because of that state is a conflict, not a fault.
+	// The engine dispatches the switch by the process's changeover state
+	// (admin_style_switch.go). A switch refused because of that state is a
+	// conflict, not a fault.
 	if err := h.orchestration.SetProcessActiveStyle(id, req.StyleID); err != nil {
 		status := http.StatusInternalServerError
 		var refused *engine.SwitchRefused

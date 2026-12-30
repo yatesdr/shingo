@@ -40,3 +40,29 @@ func TestProcessesByNode(t *testing.T) {
 		t.Errorf("ProcessesByNode = %v, want %v", got, want)
 	}
 }
+
+// TestPairedPositions: a node's own name first, then every position a claim at
+// it names as its pair, each once, from any style; a node no claim names is
+// itself alone.
+func TestPairedPositions(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t).DB
+	if _, err := db.Exec(`INSERT INTO style_claims (process_id, style_id, core_node_name, role, swap_mode, paired_core_node) VALUES
+		('PRESS-A', 'S1', 'FRONT', 'consume', 'two_robot_press_index', 'BACK'),
+		('PRESS-A', 'S2', 'FRONT', 'consume', 'two_robot_press_index', 'BACK'),
+		('PRESS-A', 'S3', 'FRONT', 'consume', 'two_robot', ''),
+		('LINE-B', 'S4', 'LINE', 'consume', 'two_robot', '')`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	for node, want := range map[string][]string{
+		"FRONT":   {"FRONT", "BACK"},
+		"LINE":    {"LINE"},
+		"NOWHERE": {"NOWHERE"},
+	} {
+		got, err := plantclaims.PairedPositions(db, node)
+		testutil.MustNoErr(t, err, "PairedPositions "+node)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("PairedPositions(%s) = %v, want %v", node, got, want)
+		}
+	}
+}

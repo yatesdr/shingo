@@ -126,10 +126,11 @@ func (s *StationService) rowsOf(claims []processes.ServedClaim, nodes []processe
 			if !parts[part] {
 				continue
 			}
+			carriers, _ := s.carriersOf(part)
 			for _, n := range nodesAt[nodeKey{sc.ProcessID, c.CoreNodeName}] {
 				rows = append(rows, domain.ServedRow{
 					Cell: sc.ProcessName, Part: part, Role: string(c.Role),
-					Carrier: s.binTypeForPayload(part), CapacityUOP: c.UOPCapacity,
+					Carriers: carriers, CapacityUOP: c.UOPCapacity,
 					Incoming: sc.Incoming, Node: c.CoreNodeName, ProcessID: sc.ProcessID,
 					ProcessNodeID: n.ID, ReorderUOP: c.DemandLevel(),
 				})
@@ -296,7 +297,8 @@ func (s *StationService) stageTwoBannerRows(tiles []store.StationNodeView, rows 
 		}
 		line := sc.ProcessName
 		for _, part := range c.AllowedPayloads() {
-			carrier := s.binTypeForPayload(part)
+			carriers, _ := s.carriersOf(part)
+			carrier := strings.Join(carriers, " or ")
 			if carrier == "" {
 				continue
 			}

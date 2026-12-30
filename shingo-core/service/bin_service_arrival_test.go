@@ -3,14 +3,17 @@
 package service
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store/bins"
 	"shingocore/store/nodes"
+	"shingocore/store/orders"
 )
 
 // TestApplyArrival pins BinService.ApplyArrival's two branches, staged and
@@ -184,6 +187,52 @@ func TestApplyArrival_EvictsStaleGhostOnOccupiedPhysicalNode(t *testing.T) {
 	}
 	if !found {
 		t.Error("evicted ghost not in ListAnomalies — operator can't recover it")
+	}
+}
+
+// TestLanding_ABinBroughtBackIsNoLongerLost pins what the anomaly stamp
+// means on a bin that stands on a node: its count is in doubt. A bin whose order
+// ended in the air is stamped as lost; the order that brings it back ends that,
+// as the hand's move and the watch's placement do. A bin stamped for its count
+// before the lift keeps the stamp to its new node, also through such an end, and
+// so does one stamped after its last lift that moves with no lift recorded.
+func TestLanding_ABinBroughtBackIsNoLongerLost(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	svc := newBinSvc(db)
+	for name, inDoubt := range map[string]bool{"LOST": false, "RECOUNT": true, "NEVER-LIFTED": true} {
+		from, to := &nodes.Node{Name: "F-BACK-" + name + "-1", Enabled: true}, &nodes.Node{Name: "F-BACK-" + name + "-2", Enabled: true}
+		testutil.MustNoErr(t, errors.Join(db.CreateNode(from), db.CreateNode(to)), "two nodes")
+		bin := testdb.CreateBinAtNode(t, db, "PART-BACK", from.ID, "F-BACK-"+name)
+		if inDoubt {
+			_, err := db.Exec(`UPDATE bins SET anomaly_at=NOW() - interval '1 hour' WHERE id=$1`, bin.ID)
+			testutil.MustNoErr(t, err, "put its count in doubt")
+		}
+		if name == "NEVER-LIFTED" {
+			_, err := db.Exec(`UPDATE bins SET last_lift_at=NOW() - interval '1 day' WHERE id=$1`, bin.ID)
+			testutil.MustNoErr(t, err, "its last lift was before the stamp")
+		} else {
+			first := testdb.CreateOrder(t, db)
+			testdb.ClaimBinForTest(t, db, bin.ID, first.ID)
+			_, err := svc.Lift(bin.ID, PickupNotice{})
+			testutil.MustNoErr(t, err, "the first order's robot lifts it")
+			_, err = db.TerminalizeOrder(first.ID, protocol.StatusCancelled, "cancelled by operator")
+			testutil.MustNoErr(t, err, "end the first order")
+			testutil.MustNoErr(t, db.MarkBinAnomalyWithNote(bin.ID, "last seen near bay 4"), "the note of where its robot was")
+		}
+		if b, err := db.GetBin(bin.ID); err != nil || b.AnomalyAt == nil {
+			t.Fatalf("%s: fixture: %+v, %v; want it stamped", name, b, err)
+		}
+		back := testdb.CreateOrder(t, db)
+		testdb.ClaimBinForTest(t, db, bin.ID, back.ID)
+		_, err := svc.ApplyMultiBinArrival(back.ID, []orders.BinArrivalInstruction{{BinID: bin.ID, ToNodeID: to.ID}})
+		testutil.MustNoErr(t, err, "the order that brings it back sets it down")
+		b, err := db.GetBin(bin.ID)
+		testutil.MustNoErr(t, err, "read the bin")
+		if b.NodeName != to.Name || (b.AnomalyAt != nil) != inDoubt || b.AnomalyNote != "" {
+			t.Errorf("%s: brought back to %s with its anomaly stamp %v and the note %q; want it on %s, stamped: %v, no note",
+				name, b.NodeName, b.AnomalyAt, b.AnomalyNote, to.Name, inDoubt)
+		}
 	}
 }
 

@@ -10,10 +10,10 @@ import (
 	"shingoedge/store/processes"
 )
 
-// The admission guards, and the one thing they must never do: disagree.
-// CanAcceptOrders and hasActiveSwap read the runtime SLOTS;
-// the bare-line gate (bareLineGate) reads the durable ROWS at the node. All
-// three ask orderWorksTheCell.
+// The admission guards, and the one thing they must not do: disagree.
+// CanAcceptOrders and hasActiveSwap read the runtime slots (orderWorksTheCell);
+// the request gate (guardLineRequest) asks hasActiveSwap, then the order rows at
+// the line (binComing), which pass a departed leg over too.
 
 // seedGuardRuntime creates the node's runtime row and points it at the claim —
 // what a live cell always has, and what UpdateProcessNodeRuntimeOrders needs to
@@ -43,14 +43,14 @@ func assertGuards(t *testing.T, eng *Engine, db *store.DB, nodeID int64,
 		t.Errorf("hasActiveSwap says busy=%v, want busy=%v — %s", !gotSwap, !want, why)
 	}
 
-	gerr := bareLineGate(eng, node, rt, claim)
+	gerr := eng.guardLineRequest(node, rt, claim)
 	gotGuard := gerr == nil
 	if gotGuard != want {
-		t.Errorf("bare-line gate = %v, want admit=%v — %s", gerr, want, why)
+		t.Errorf("request gate = %v, want admit=%v — %s", gerr, want, why)
 	}
 
 	if gotAccept != gotSwap || gotAccept != gotGuard {
-		t.Fatalf("THE THREE GUARDS DISAGREE (CanAcceptOrders=%v, notBusy=%v, bare-line gate=%v). "+
+		t.Fatalf("THE THREE GUARDS DISAGREE (CanAcceptOrders=%v, notBusy=%v, request gate=%v). "+
 			"The slot check and the durable-row check answer the same question about the same cell and "+
 			"must never differ: %s", gotAccept, gotSwap, gotGuard, why)
 	}
@@ -115,8 +115,8 @@ func TestDepartedLegAdmitsTheNextSwap_AllThreeGuardsAgree(t *testing.T) {
 // slot the old bin is in) and every guard refuses; from step 8 the robot drives
 // away from a full cell and every guard admits, once the step-7 placement is on
 // the books. The robot's departure does not prove the carrier it set down is
-// recorded, and until it is the cell reads empty to Core, the level sweep and
-// the downgrade, so the record is driven here; the sibling below runs without.
+// recorded, and until it is the cell reads empty to Core and the level sweep,
+// so the record is driven here; the sibling below runs without.
 func TestSingleRobotWindow_RefusedAt4_AdmittedAt8OnceThePlacementIsRecorded(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)

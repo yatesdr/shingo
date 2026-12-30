@@ -4,12 +4,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
+	"shingoedge/corelink"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
@@ -142,34 +146,84 @@ func TestNodeBins_ApplyHoldsTheDigestAndNamesWhatChanged(t *testing.T) {
 	}
 }
 
-// TestNodeBins_NoSQLiteWrite: a bins delivery, Core's confirmation of it (with
-// the confirmation persist interval long past) and a watch-list publish write
-// nothing to SQLite.
-func TestNodeBins_NoSQLiteWrite(t *testing.T) {
-	t.Parallel()
-	db, counter := testEngineDBCounting(t)
-	eng, sent := binsEngine(t, db)
-	eng.stationService.WatchedBinNodes() // the list read, before the count
-	snap := binsSnapshot(t, []protocol.NodeBinsRow{{Node: "SMN_F1"}, {Node: "SMN_H1"}}, nil)
+// restartedEdge is another run of the Edge on eng's database, as Start reads
+// its copies back.
+func restartedEdge(t *testing.T, eng *Engine) *Engine {
+	t.Helper()
+	again := testEngine(t, eng.db)
+	readsCopiesBack(again)
+	return again
+}
 
-	counter.Reset()
-	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply")
-	eng.feeds.mu.Lock()
-	eng.feeds.held[protocol.FeedBins].persistedAt = time.Now().Add(-time.Hour)
-	eng.feeds.mu.Unlock()
-	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: snap.Digest}, Owned: ownedBinWatch("")})
-	// Writes, not every statement: the process-node generation is shared by
-	// every test in the package, so a parallel test's node write can make the
-	// watch list rebuild (one read) inside this window.
-	if counter.Writes() != 0 {
-		t.Errorf("a delivery, a confirmation and a publish wrote %d statements (%v), want none",
-			counter.Writes(), counter.Statements())
+// readsCopiesBack has eng read what its database keeps of Core's feeds, as Start
+// does: no ack has come yet.
+func readsCopiesBack(eng *Engine) {
+	eng.copies = newCoreCopies(eng, "")
+	eng.copies.Load()
+}
+
+// heldFeeds is the digest eng holds of each Core feed.
+func heldFeeds(eng *Engine) map[string]string {
+	feeds := map[string]string{}
+	for _, key := range protocol.AllFeeds() {
+		feeds[key] = eng.copies.Digest(key)
 	}
-	if len(watchLists(t, *sent)) != 1 {
-		t.Errorf("published %d watch lists, want 1", len(watchLists(t, *sent)))
+	return feeds
+}
+
+// TestNodeBinsCopy_SurvivesARestart: a restarted Edge draws the bins it held,
+// as of their time, with Core still to be heard, and quotes their digest. It
+// decides from them only once Core confirms them: not before an ack, and not
+// after one that quotes other bins, though the copy is dated after that ack (a
+// Pi that came up with its clock behind).
+func TestNodeBinsCopy_SurvivesARestart(t *testing.T) {
+	t.Parallel()
+	first := testEngine(t, testEngineDB(t))
+	testutil.MustNoErr(t, pushBins(first, occupiedRow("SYN-A1", 7101, 2)), "Core's bins")
+	ackHeld(first)
+	held := first.LocalNodeBins()
+
+	eng := restartedEdge(t, first)
+	st := eng.LocalNodeBins()
+	if known, waiting := st.Reading(); !known || !waiting || !reflect.DeepEqual(st.Rows, held.Rows) {
+		t.Fatalf("after a restart: known %v, waiting on Core %v, rows %+v; want %+v drawn, the load a press names with them, and waiting",
+			known, waiting, st.Rows, held.Rows)
 	}
-	if _, confirmed := eng.FeedTimes(protocol.FeedBins); confirmed.IsZero() {
-		t.Error("the ack quoting the held digest did not confirm it")
+	if !st.ReceivedAt.Equal(held.ReceivedAt) {
+		t.Errorf("after a restart the bins arrived at %v, want %v", st.ReceivedAt, held.ReceivedAt)
+	}
+	digest := eng.FeedDigests()[protocol.FeedBins]
+	if digest == "" || digest != first.copies.Digest(protocol.FeedBins) {
+		t.Errorf("after a restart the heartbeat quotes %q, want the held %q", digest, first.copies.Digest(protocol.FeedBins))
+	}
+	if _, err := eng.binsRowAt("SYN-A1"); err == nil {
+		t.Error("the restarted Edge decides from its bins before any ack")
+	}
+	eng.feeds.now = func() time.Time { return held.ReceivedAt.Add(-time.Hour) }
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: "other-bins"}})
+	if _, err := eng.binsRowAt("SYN-A1"); err == nil {
+		t.Error("the restarted Edge decides from bins the ack says Core has no longer")
+	}
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: digest}})
+	if row, err := eng.binsRowAt("SYN-A1"); err != nil || row.BinID != 7101 {
+		t.Errorf("confirmed by Core: SYN-A1 %+v (%v), want bin 7101 decided from", row, err)
+	}
+}
+
+// TestNodeBinsCopy_ARefusalsRowsAreNotKept: the rows a refusal brings patch the
+// bins in memory alone. A restart reads the last whole snapshot, which is what
+// its digest names, so Core sends the newer one.
+func TestNodeBinsCopy_ARefusalsRowsAreNotKept(t *testing.T) {
+	t.Parallel()
+	first := testEngine(t, testEngineDB(t))
+	testutil.MustNoErr(t, pushBins(first, occupiedRow("SYN-A1", 7201, 1)), "Core's bins")
+	first.ApplyNodeBinsRows([]protocol.NodeBinsRow{occupiedRow("SYN-A1", 7202, 1)})
+	if got := first.LocalNodeBins().Rows["SYN-A1"].BinID; got != 7202 {
+		t.Fatalf("fixture: the refusal's row left bin %d there, want 7202", got)
+	}
+	eng := restartedEdge(t, first)
+	if got := eng.LocalNodeBins().Rows["SYN-A1"].BinID; got != 7201 {
+		t.Errorf("after a restart SYN-A1 holds bin %d, want 7201, the bin of the snapshot the digest names", got)
 	}
 }
 
@@ -406,7 +460,7 @@ func TestBinWatch_AListThatMovedBeforeTheFirstAckGoesOnIt(t *testing.T) {
 	ack(quote, snap.Digest) // Core holds the boot list: equal to the quote
 	if lists := watchLists(t, *sent); len(lists) != 1 || lists[0].Digest != movedDigest || !slices.Equal(lists[0].Nodes, moved) {
 		t.Fatalf("the first ack, equal to the boot quote, sent %+v; want the moved list %v once: a list that moved "+
-			"before the first ack waits for the next heartbeat, and the copy reads %q until then", lists, moved, NotActableOtherList)
+			"before the first ack waits for the next heartbeat, and the copy reads %q until then", lists, moved, corecopy.NotActableOtherList)
 	}
 
 	// Core answers the moved list: the copy is actable.
@@ -444,7 +498,7 @@ func TestBinsActable_FromTheBook(t *testing.T) {
 	eng.feeds.now = func() time.Time { return clock }
 	own, err := protocol.BinWatchDigest([]string{"SMN_F1", "SMN_H1"})
 	testutil.MustNoErr(t, err, "digest")
-	if ok, why := eng.BinsActable(); ok || why != NotActableNothingHeld {
+	if ok, why := eng.BinsActable(); ok || why != corecopy.NotActableNothingHeld {
 		t.Fatalf("before any snapshot: %v %q", ok, why)
 	}
 	snap := binsSnapshot(t, []protocol.NodeBinsRow{{Node: "SMN_F1"}, {Node: "SMN_H1"}}, nil)
@@ -453,19 +507,19 @@ func TestBinsActable_FromTheBook(t *testing.T) {
 		t.Fatalf("digest: %v", err)
 	}
 	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply")
-	if ok, why := eng.BinsActable(); ok || why != NotActableNoAck {
+	if ok, why := eng.BinsActable(); ok || why != corecopy.NotActableNoAck {
 		t.Errorf("held, no ack yet: %v %q", ok, why)
 	}
 	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: snap.Digest}, Owned: ownedBinWatch(own)})
 	if ok, why := eng.BinsActable(); !ok {
 		t.Errorf("confirmed by the last ack: not actable (%q)", why)
 	}
-	clock = clock.Add(ActableAckWithin + time.Second)
-	if ok, why := eng.BinsActable(); ok || why != NotActableAckOld {
-		t.Errorf("no ack for %v: %v %q", ActableAckWithin, ok, why)
+	clock = clock.Add(corecopy.ActableAckWithin + time.Second)
+	if ok, why := eng.BinsActable(); ok || why != corecopy.NotActableAckOld {
+		t.Errorf("no ack for %v: %v %q", corecopy.ActableAckWithin, ok, why)
 	}
 	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: "a-different-digest"}, Owned: ownedBinWatch(own)})
-	if ok, why := eng.BinsActable(); ok || why != NotActableNotConfirmed {
+	if ok, why := eng.BinsActable(); ok || why != corecopy.NotActableNotConfirmed {
 		t.Errorf("a Core that restarted (quotes another digest): %v %q", ok, why)
 	}
 }
@@ -483,24 +537,6 @@ func holdGroupRow(t *testing.T, eng *Engine, group string, members ...string) {
 		t.Fatalf("digest: %v", err)
 	}
 	testutil.MustNoErr(t, eng.ApplyNodeBinsSnapshot(snap), "apply")
-}
-
-// TestGroupMembers_FromTheGroupRow: a group's members come from its group row
-// on the bins copy; a name with no group row there is not known, and the miss
-// rebuilds the station lists so an unwatched group is watched from then on.
-func TestGroupMembers_FromTheGroupRow(t *testing.T) {
-	t.Parallel()
-	eng, _ := binsEngine(t, testEngineDB(t))
-	if _, known := eng.groupMembers("MKT"); known {
-		t.Error("nothing held: a group read as known")
-	}
-	holdGroupRow(t, eng, "MKT", "MKT.S1", "MKT.S2")
-	if got, known := eng.groupMembers("MKT"); !known || !slices.Equal(got, []string{"MKT.S1", "MKT.S2"}) {
-		t.Errorf("members = %v (known %v), want [MKT.S1 MKT.S2]", got, known)
-	}
-	if _, known := eng.groupMembers("MKT.S1"); known {
-		t.Error("a member row (not a group) read as a group")
-	}
 }
 
 // TestContainmentNodeMatches_FromTheContainmentCopy: a group containment
@@ -630,10 +666,10 @@ func TestBinsForDecision_FailsClosed(t *testing.T) {
 	eng := testEngine(t, testEngineDB(t))
 	_, err := eng.binsForDecision("SMN_A1")
 	var nc *BinsNotCurrent
-	if !errors.As(err, &nc) || nc.Node != "SMN_A1" || nc.Why != NotActableNothingHeld {
-		t.Fatalf("nothing held: err = %v, want BinsNotCurrent{SMN_A1, %q}", err, NotActableNothingHeld)
+	if !errors.As(err, &nc) || nc.Node != "SMN_A1" || nc.Why != corecopy.NotActableNothingHeld {
+		t.Fatalf("nothing held: err = %v, want BinsNotCurrent{SMN_A1, %q}", err, corecopy.NotActableNothingHeld)
 	}
-	if got, want := err.Error(), "Core's picture of SMN_A1 is not current — try again"; got != want {
+	if got, want := err.Error(), "Core has not answered for SMN_A1, nothing was done"; got != want {
 		t.Errorf("sentence = %q, want %q", got, want)
 	}
 	holdActableBins(t, eng,
@@ -650,9 +686,97 @@ func TestBinsForDecision_FailsClosed(t *testing.T) {
 	if _, err := eng.binsRowAt("SMN_NOT_WATCHED"); !errors.As(err, &nc) || nc.Why != NotActableUnwatched {
 		t.Errorf("binsRowAt unwatched: %v, want BinsNotCurrent{%q}", err, NotActableUnwatched)
 	}
-	eng.feeds.now = func() time.Time { return time.Now().Add(ActableAckWithin + time.Second) }
-	if _, err := eng.binsRowAt("SMN_A1"); !errors.As(err, &nc) || nc.Why != NotActableAckOld {
-		t.Errorf("ack aged out: %v, want BinsNotCurrent{%q}", err, NotActableAckOld)
+	eng.feeds.now = func() time.Time { return time.Now().Add(corecopy.ActableAckWithin + time.Second) }
+	if _, err := eng.binsRowAt("SMN_A1"); !errors.As(err, &nc) || nc.Why != corecopy.NotActableAckOld {
+		t.Errorf("ack aged out: %v, want BinsNotCurrent{%q}", err, corecopy.NotActableAckOld)
+	}
+}
+
+// TestLocalNodeBins_TheSignReadsTheDoorsRule: the state the station's sign
+// reads carries the doors' rule (Actable): nothing held on a fresh Edge, no
+// reason while the doors may decide, and Actable's reason once
+// the ack is 100 s old, where the display rule (CurrentAt) still calls the copy
+// current. The boards are told each turn once (lookAtSign), so an idle
+// station's sign moves.
+func TestLocalNodeBins_TheSignReadsTheDoorsRule(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	if st := eng.LocalNodeBins(); st.Held || st.Why != corecopy.NotActableNothingHeld {
+		t.Fatalf("a fresh Edge: %+v, want nothing held, %q", st, corecopy.NotActableNothingHeld)
+	}
+	at := time.Now()
+	eng.feeds.now = func() time.Time { return at }
+	holdActableBins(t, eng, protocol.NodeBinsRow{Node: "SMN_A1", Occupied: true, BinID: 7})
+	if st := eng.LocalNodeBins(); !st.Held || st.Why != "" {
+		t.Fatalf("held and acked: %+v, want the doors free to decide", st)
+	}
+	nudges, _ := agingEvents(eng)
+	eng.lookAtSign()
+	if *nudges != 0 {
+		t.Errorf("%d board nudges with the sign as it was told at the ack, want 0", *nudges)
+	}
+	at = at.Add(corecopy.ActableAckWithin + 25*time.Second)
+	st := eng.LocalNodeBins()
+	if st.Why != corecopy.NotActableAckOld {
+		t.Errorf("the ack 100 s old: %+v, want %q", st, corecopy.NotActableAckOld)
+	}
+	if _, old := corecopy.CurrentAt(st.ReceivedAt, st.ConfirmedAt, st.Restored, at); old {
+		t.Fatalf("fixture: the display rule already calls the copy old at 100 s; the window is not tested")
+	}
+	eng.lookAtSign()
+	eng.lookAtSign()
+	if *nudges != 1 {
+		t.Errorf("%d board nudges as the copy aged, want 1", *nudges)
+	}
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: eng.copies.Digest(protocol.FeedBins)}})
+	if *nudges != 2 {
+		t.Errorf("%d board nudges once Core answers again, want 2", *nudges)
+	}
+}
+
+// TestWaitsOnCore_TheRefusalsThatEndWhenCoreAnswers: the one reading of "the
+// Edge is waiting on Core" (WaitsOnCore) is true for the bins copy's refusal,
+// for a Core not yet heard at a changeover's act, and for an ask still out,
+// wrapped or bare, and false for a refusal a person must act on. None of the
+// waiting sentences asks for a second press, and only one with something out
+// at Core says it waits: where nothing was sent or held, the sentence is that
+// Core has not answered and nothing was done.
+func TestWaitsOnCore_TheRefusalsThatEndWhenCoreAnswers(t *testing.T) {
+	t.Parallel()
+	eng := testEngine(t, testEngineDB(t))
+	_, unread := eng.binsRowAt("SMN_A1")
+	beforeAnyAck(eng)
+	notHeard := corelink.Cannot(startDoor, eng.link.Takes(protocol.AskChangeoverAct))
+	waiting := map[string]error{
+		"the bins copy":           unread,
+		"wrapped":                 fmt.Errorf("node X: %w", unread),
+		"no ack at the act":       notHeard,
+		"an ask out":              ErrAskPending,
+		"a start already waiting": errNoAnswerYet("cannot start changeover — a start or cancel for this process is already waiting on Core"),
+	}
+	for name, err := range waiting {
+		if !WaitsOnCore(err) {
+			t.Errorf("%s: WaitsOnCore(%v) = false, want true", name, err)
+		}
+		if s := strings.ToLower(err.Error()); strings.Contains(s, "again") {
+			t.Errorf("%s: %q asks for a second press", name, err)
+		}
+		out := name == "an ask out" || name == "a start already waiting"
+		if s := err.Error(); !out && (!strings.Contains(s, "Core has not answered") ||
+			!strings.HasSuffix(s, ", nothing was done") || strings.Contains(strings.ToLower(s), "wait")) {
+			t.Errorf("%s: %q, want it to say Core has not answered and nothing was done, and not to say it waits", name, err)
+		}
+	}
+	for name, err := range map[string]error{
+		"nil":            nil,
+		"a person's":     errors.New("node X: order 1 is already bringing a bin to X — wait for it to land"),
+		"core refused":   &CoreRefusal{Status: 409, Sentence: "no"},
+		"an older Core":  corelink.Cannot(startDoor, corelink.ErrCoreOlder),
+		"a running move": fmt.Errorf("%w: X holds BIN-1.", ErrRunningPositionMove),
+	} {
+		if WaitsOnCore(err) {
+			t.Errorf("%s: WaitsOnCore(%v) = true, want false", name, err)
+		}
 	}
 }
 
@@ -676,21 +800,11 @@ func holdActableContainment(t *testing.T, eng *Engine, dests ...protocol.Contain
 // ackHeld is a heartbeat ack, taken now, from a Core that holds every feed
 // digest eng holds and eng's watch list: each held copy is confirmed by it.
 func ackHeld(eng *Engine) {
-	feeds := map[string]string{}
-	eng.feeds.mu.Lock()
-	for key, h := range eng.feeds.held {
-		feeds[key] = h.digest
-	}
-	eng.feeds.mu.Unlock()
-	// The same Core: the kinds it answered, it still answers.
-	asks := []string{}
-	eng.asks.mu.Lock()
-	for k := range eng.asks.kinds {
-		asks = append(asks, k)
-	}
-	eng.asks.mu.Unlock()
+	// The same Core: the kinds it answered, it still answers, and it takes
+	// presses from the log if it did.
 	_, own, _ := eng.binWatchList()
-	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: feeds, Owned: ownedBinWatch(own), Asks: asks})
+	acts := actsOf(slices.DeleteFunc(slices.Clone(actKinds), func(kind string) bool { return !eng.link.TakesAct(kind) }), eng.link.ChecksLate())
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: heldFeeds(eng), Owned: ownedBinWatch(own), Asks: kindsNow(eng), Acts: acts})
 }
 
 // binsRowsOf is what Core's bins table says for rows written as node-bins

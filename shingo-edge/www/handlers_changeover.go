@@ -1,6 +1,7 @@
 package www
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -18,9 +19,13 @@ type changeoverNodeView struct {
 	FromRole       protocol.ClaimRole `json:"from_role"`
 	ToRole         protocol.ClaimRole `json:"to_role"`
 	LastOrderError string             `json:"last_order_error,omitempty"`
-	// BinReturn is the one line for a linked order that was cancelled with a
-	// bin on a robot's deck: Core's notice of where that bin went. Display only.
+	// BinReturn is, for the first linked order Core sent a bin-return notice
+	// for, where each bin it left went: a line per bin, joined with " · ".
+	// Display only.
 	BinReturn string `json:"bin_return,omitempty"`
+	// HeldFor is the Sequential partner whose new bin this position waits for,
+	// which the row says in place of Retry (Engine.HeldForPartner).
+	HeldFor string `json:"held_for,omitempty"`
 }
 
 // styleSourcingView is the changeover picker's per-style sourceability
@@ -40,7 +45,7 @@ type styleSourcingView struct {
 }
 
 // stockNotChecked is the annotation for a verdict from a sourcing copy that is
-// not current (CurrentAt): it says nothing about stock now. Not blocked,
+// not current (corecopy.CurrentAt): it says nothing about stock now. Not blocked,
 // whatever the verdict was: the start proceeds on it, as on no verdict.
 var stockNotChecked = styleSourcingView{
 	// OWNER-WORDS
@@ -98,12 +103,41 @@ func styleSourcingViewFrom(s protocol.SourcingState) styleSourcingView {
 	return v
 }
 
+// changeoverStationView is a station's card on the Changeover page. Its badge
+// is derived from its positions' tasks (stationBadge); nothing stores it.
+type changeoverStationView struct {
+	OperatorStationID int64
+	StationName       string
+	Badge             string
+}
+
+// stationBadge is a station card's words: how many of its positions are done
+// by the cutover gate's rule (IsNodeTaskStateTerminal, so a released or an
+// unchanged position counts), "1 of 2 positions done", or "no positions".
+// Never "waiting", a node task's state on the rows beside it.
+// PIN: TestStationBadge
+func stationBadge(tasks []changeoverNodeView) string {
+	done := 0
+	for _, t := range tasks {
+		if domain.IsNodeTaskStateTerminal(t.State, t.Situation) {
+			done++
+		}
+	}
+	switch len(tasks) {
+	case 0:
+		return "no positions"
+	case 1:
+		return fmt.Sprintf("%d of 1 position done", done)
+	}
+	return fmt.Sprintf("%d of %d positions done", done, len(tasks))
+}
+
 // changeoverViewData holds the common data loaded for changeover views.
 type changeoverViewData struct {
 	Styles           []domain.Style
 	CurrentStyleName string
 	ActiveChangeover *domain.Changeover
-	StationTasks     []domain.StationTask
+	Stations         []changeoverStationView
 	NodeTaskMap      map[int64][]changeoverNodeView
 	CentralNodeTasks []changeoverNodeView
 	AllNodesComplete bool
@@ -121,6 +155,10 @@ type changeoverViewData struct {
 	// source of truth for the same computation. The endpoint's one caller is
 	// the desktop Processes page.
 	GateBlockers []domain.Blocker
+	// BinsKnown is the station sign's reading of the bins (NodeBinsState.
+	// Reading): Start Changeover is grey until it holds. After a restart it
+	// holds from the kept copy, and START asks Core.
+	BinsKnown bool
 }
 
 func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) changeoverViewData {
@@ -132,6 +170,7 @@ func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) change
 		return d
 	}
 
+	d.BinsKnown, _ = h.engine.LocalNodeBins().Reading()
 	d.Styles, _ = h.engine.StyleService().ListByProcess(activeProcess.ID)
 	// Annotate each style with its sourceability verdict from Edge's local cache
 	// (the picker shows green/yellow selectable, red shown-but-blocked).
@@ -147,7 +186,6 @@ func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) change
 		// cutover click runs. Errors are swallowed to nil: a failed read means
 		// the panel shows nothing, never that the page breaks.
 		_, d.GateBlockers, _ = h.orchestration.ChangeoverGateStatus(activeProcess.ID)
-		d.StationTasks, _ = h.engine.ChangeoverService().ListStationTasks(d.ActiveChangeover.ID)
 		allNodeTasks, _ := h.engine.ChangeoverService().ListNodeTasks(d.ActiveChangeover.ID)
 
 		// Build map of processNodeID -> operatorStationID from process nodes
@@ -162,6 +200,7 @@ func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) change
 				NodeTask:  task,
 				ProcessID: activeProcess.ID,
 				Situation: task.Situation,
+				HeldFor:   h.orchestration.HeldForPartner(d.ActiveChangeover, &task),
 			}
 			if task.FromClaimID != nil {
 				if claim, err := h.engine.StyleService().GetClaim(*task.FromClaimID); err == nil {
@@ -190,8 +229,8 @@ func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) change
 			}
 			lines := h.engine.OrderService().BinReturnLines(linked)
 			for _, o := range linked {
-				if line, ok := lines[o.ID]; ok {
-					view.BinReturn = line
+				if ls := lines[o.ID]; len(ls) > 0 {
+					view.BinReturn = strings.Join(ls, " · ")
 					break
 				}
 			}
@@ -201,6 +240,11 @@ func (h *Handlers) buildChangeoverViewData(activeProcess *domain.Process) change
 			} else {
 				d.CentralNodeTasks = append(d.CentralNodeTasks, view)
 			}
+		}
+		stationList, _ := h.engine.StationService().ListByProcess(activeProcess.ID)
+		for _, st := range stationList {
+			d.Stations = append(d.Stations, changeoverStationView{OperatorStationID: st.ID,
+				StationName: st.Name, Badge: stationBadge(d.NodeTaskMap[st.ID])})
 		}
 	}
 
@@ -252,11 +296,12 @@ func (h *Handlers) handleChangeover(w http.ResponseWriter, r *http.Request) {
 		"Styles":            d.Styles,
 		"CurrentStyle":      d.CurrentStyleName,
 		"ActiveChangeover":  d.ActiveChangeover,
-		"StationTasks":      d.StationTasks,
+		"Stations":          d.Stations,
 		"NodeTaskMap":       d.NodeTaskMap,
 		"CentralNodeTasks":  d.CentralNodeTasks,
 		"AllNodesComplete":  d.AllNodesComplete,
 		"GateBlockers":      d.GateBlockers,
+		"BinsKnown":         d.BinsKnown,
 		"SourcingByStyle":   d.SourcingByStyle,
 		"ChangeoverHistory": changeoverHistory,
 	}
@@ -280,11 +325,12 @@ func (h *Handlers) handleChangeoverPartial(w http.ResponseWriter, r *http.Reques
 		"Styles":           d.Styles,
 		"CurrentStyle":     d.CurrentStyleName,
 		"ActiveChangeover": d.ActiveChangeover,
-		"StationTasks":     d.StationTasks,
+		"Stations":         d.Stations,
 		"NodeTaskMap":      d.NodeTaskMap,
 		"CentralNodeTasks": d.CentralNodeTasks,
 		"AllNodesComplete": d.AllNodesComplete,
 		"GateBlockers":     d.GateBlockers,
+		"BinsKnown":        d.BinsKnown,
 		"SourcingByStyle":  d.SourcingByStyle,
 	}
 

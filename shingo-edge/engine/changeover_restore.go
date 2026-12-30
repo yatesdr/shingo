@@ -5,20 +5,21 @@ import (
 	"errors"
 	"log"
 
-	"shingo/protocol"
 	"shingoedge/domain"
 	"shingoedge/orders"
+	storeorders "shingoedge/store/orders"
 	"shingoedge/store/processes"
 )
 
-// restoreChangeoverState runs on engine startup after wireEventHandlers.
-// It reconciles changeover node task states against order statuses for any
-// active changeover that was in progress when Edge last shut down.
-//
-// Timing: StartupReconcile (order status sync with Core) runs asynchronously.
-// This function runs synchronously during startup and does a best-effort
-// catch-up for orders that already completed. Orders that haven't synced yet
-// will be caught later by the normal wiring when the async sync completes.
+// restoreChangeoverState runs at startup after wireEventHandlers: it
+// reconciles the open changeover's task states against its orders' statuses,
+// then looks at it as an ack its act is owed to does (actAskedAgain): an act
+// still unsent is held for its answer, and otherwise a waiting position nothing
+// old works is planned, a cancelling changeover nothing of its own works is
+// cancelled, and one still waiting on an order has its act asked again.
+// StartupReconcile, Core's status sync, runs async: this catches up the orders
+// already ended, and the wiring catches the rest as the sync lands.
+// PIN: TestChangeoverStart_AcrossARestartAPositionIsPlannedOnceClear
 func (e *Engine) restoreChangeoverState() {
 	processes, err := e.db.ListProcesses()
 	if err != nil {
@@ -59,13 +60,15 @@ func (e *Engine) restoreChangeoverState() {
 		// door's flip and its finalize. The monitor starts after this restore
 		// (Start: restoreChangeoverState, then startCatidMonitor), so nothing would
 		// poke it: call the door, gated. A red gate leaves the row open for the
-		// operator's CUTOVER.
-		if process.ActiveStyleID == nil || *process.ActiveStyleID != changeover.ToStyleID {
-			continue
-		}
-		if _, err := e.completeCutover(process.ID, changeover.ID, triggeredRestore, CutoverGated); err != nil {
+		// operator's CUTOVER, and its positions to the one point.
+		if process.ActiveStyleID != nil && *process.ActiveStyleID == changeover.ToStyleID {
+			_, err := e.completeCutover(process.ID, changeover.ID, triggeredRestore, CutoverGated)
+			if err == nil {
+				continue
+			}
 			log.Printf("changeover restore: process %d changeover %d flipped but not finalized: %v", process.ID, changeover.ID, err)
 		}
+		e.actAskedAgain(changeover.ID)
 	}
 }
 
@@ -83,7 +86,7 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 
 	// The new cart's order at staging_requested, the state START leaves a node
 	// in with its legs out (planSwapAction, planAddAction, planClearingAction),
-	// ends as START means it (startLegEnded): confirmed, the claim advances and
+	// ends as START means it (endStartLeg): confirmed, the claim advances and
 	// the node is released, as applyChangeoverRelease does live.
 	// PIN: TestRestore_AnEndedStartLegReadsAsStartMeansIt
 	if task.NextMaterialOrderID != nil && task.State == domain.NodeTaskStagingRequested {
@@ -91,10 +94,7 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 			if order.Status == orders.StatusConfirmed {
 				e.restoreClaimAdvance(task, toStyleID, coreNodeName)
 			}
-			next := startLegEnded(order.Status, domain.NodeTaskReleased)
-			if err := e.db.UpdateChangeoverNodeTaskState(task.ID, next); err != nil {
-				log.Printf("changeover: update node task %d to %s: %v", task.ID, next, err)
-			}
+			e.endStartLeg(task, order, domain.NodeTaskReleased)
 			advanced = true
 		}
 	}
@@ -105,10 +105,7 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 	if task.OldMaterialReleaseOrderID != nil {
 		if order, err := e.db.GetOrder(*task.OldMaterialReleaseOrderID); err == nil {
 			if orders.IsTerminal(order.Status) && task.State == domain.NodeTaskEmptyRequested {
-				next := startLegEnded(order.Status, domain.NodeTaskLineCleared)
-				if err := e.db.UpdateChangeoverNodeTaskState(task.ID, next); err != nil {
-					log.Printf("changeover: update node task %d to %s: %v", task.ID, next, err)
-				}
+				e.endStartLeg(task, order, domain.NodeTaskLineCleared)
 				advanced = true
 			}
 		}
@@ -117,15 +114,25 @@ func (e *Engine) reconcileNodeTask(task *processes.NodeTask, toStyleID int64) bo
 	return advanced
 }
 
-// startLegEnded is the state a node task takes when a leg START made ended
+// endStartLeg writes the state a node task takes when a leg START made ended
 // while the Edge was down: done when the leg ran (confirmed) or Core found it
-// unneeded (skipped, as HandleSkipped reads it); error, for Retry or Skip, when
-// it failed or was cancelled.
-func startLegEnded(status protocol.Status, done domain.NodeTaskState) domain.NodeTaskState {
-	if status == orders.StatusFailed || status == orders.StatusCancelled {
-		return domain.NodeTaskError
+// unneeded (skipped, as HandleSkipped reads it); error, with why, for Retry or
+// Skip, when it failed or was cancelled.
+func (e *Engine) endStartLeg(task *processes.NodeTask, leg *storeorders.Order, done domain.NodeTaskState) {
+	ended := leg.Status == orders.StatusFailed || leg.Status == orders.StatusCancelled
+	next := done
+	if ended {
+		next = domain.NodeTaskError
 	}
-	return done
+	if err := e.db.UpdateChangeoverNodeTaskState(task.ID, next); err != nil {
+		log.Printf("changeover: update node task %d to %s: %v", task.ID, next, err)
+	}
+	if !ended {
+		return
+	}
+	if err := e.db.SetChangeoverNodeTaskSkipNote(task.ID, e.orderEndNote(leg.ID, leg.Status)); err != nil {
+		log.Printf("changeover: the reason on node task %d: %v", task.ID, err)
+	}
 }
 
 // restoreClaimAdvance points the node at the incoming style's claim, as a

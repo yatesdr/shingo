@@ -141,12 +141,13 @@ func (s *OrderService) EndReasons(list []orders.Order) map[int64]string {
 	return out
 }
 
-// BinReturnLines answers "what became of the bin this cancelled order left on
-// a robot" for every order in the list that has a bin_returns row — one line
-// of display text, keyed by order id. Absent means no notice, which renders as
-// nothing. One read for the whole list. The notice changes nothing about the
-// order (store/bin_returns.go); this is display only.
-func (s *OrderService) BinReturnLines(list []orders.Order) map[int64]string {
+// BinReturnLines answers "what became of the bins this ended order left" for
+// every order in the list that has a bin_returns row: a line of display text
+// per bin, in bin-label order, keyed by order id. Absent means no notice,
+// which renders as nothing. One read for the whole list. The notice changes
+// nothing about the order (store/bin_returns.go); this is display only.
+// PIN: TestEdgeOrders_AnOrderThatLeftTwoBinsShowsALinePerBin
+func (s *OrderService) BinReturnLines(list []orders.Order) map[int64][]string {
 	if len(list) == 0 {
 		return nil
 	}
@@ -162,18 +163,21 @@ func (s *OrderService) BinReturnLines(list []orders.Order) map[int64]string {
 	if len(returns) == 0 {
 		return nil
 	}
-	out := make(map[int64]string, len(returns))
+	out := make(map[int64][]string, len(returns))
 	for _, o := range list {
-		if r, ok := returns[o.UUID]; ok {
+		for _, r := range returns[o.UUID] {
 			if line := BinReturnLine(r); line != "" {
-				out[o.ID] = line
+				out[o.ID] = append(out[o.ID], line)
 			}
 		}
 	}
 	return out
 }
 
-// BinReturnLine is the one sentence a bin-return notice prints as.
+// BinReturnLine is the one sentence a bin-return notice prints as. A held
+// line names no place: the bin may be on a robot or set down at a node, and
+// Core's reason says which when Core knows.
+// PIN: TestBinReturnLine
 func BinReturnLine(r store.BinReturn) string {
 	bin := "Bin"
 	if r.BinLabel != "" {
@@ -192,9 +196,9 @@ func BinReturnLine(r store.BinReturn) string {
 		return bin + " returned to storage"
 	case protocol.BinReturnHeld:
 		if r.Reason != "" {
-			return bin + " held on the robot: " + r.Reason
+			return bin + " held: " + r.Reason
 		}
-		return bin + " held on the robot"
+		return bin + " held"
 	}
 	return ""
 }

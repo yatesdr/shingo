@@ -12,7 +12,10 @@ import (
 // into a StationNodeView: what is loaded, whether it holds parts, whether the
 // manifest has been confirmed.
 type NodeBinState struct {
-	BinID       int64  `json:"bin_id,omitempty"`
+	BinID int64 `json:"bin_id,omitempty"`
+	// Epoch is the bin's load (protocol.NodeBinsRow.Epoch), which the page sends
+	// with the bin when a button acts on it (operator-board-model.js binSeen).
+	Epoch       int64  `json:"epoch,omitempty"`
 	BinLabel    string `json:"bin_label,omitempty"`
 	BinTypeCode string `json:"bin_type_code,omitempty"`
 	// Bare is Core's bin_types.bare for the carrier: it holds no container. The
@@ -54,14 +57,18 @@ type CurtainPoint struct {
 // StationNodeView is the per-node section of an OperatorStationView —
 // pairs the persisted process Node and its RuntimeState with the
 // claim-and-orders context needed for the HMI's node tile, plus the
-// release sentence surfaced as a chip when a leg has one.
+// release sentence, a line in the tile's panel when a leg has one.
 type StationNodeView struct {
 	Node    Node          `json:"node"`
 	Runtime *RuntimeState `json:"runtime,omitempty"`
 	// BinRatio is the UOP ratio of the bin bound here when it is another part
-	// than the claim's and reads at another ratio (StationService.stampBinRatios);
+	// than the claim's and reads at another ratio (StationService.stampBinParts);
 	// absent otherwise, where the claim's pieces_per_cycle is the bin's.
 	BinRatio int `json:"bin_ratio,omitempty"`
+	// BinPart is the part of the bin bound here when it is another part than
+	// the claim's (RuntimeState.SeatPart, StationService.stampBinParts), what
+	// the tile names in place of the claim's part (Part); absent otherwise.
+	BinPart string `json:"bin_part,omitempty"`
 	// ActiveClaim is the claim the node answers to. On a loader tile it is the
 	// loader's synthesised claim, kept on the Go tile for the engine and the
 	// Production page's template; the station's JSON leaves it off a loader
@@ -73,13 +80,12 @@ type StationNodeView struct {
 	Loader         *TileLoader `json:"loader,omitempty"`
 	TargetClaim    *NodeClaim  `json:"target_claim,omitempty"`
 	ChangeoverTask *NodeTask   `json:"changeover_task,omitempty"`
-	// CanSkip offers the operator's ABANDON - SKIP THIS STEP on this node: its
-	// changeover task is waiting for material, its supply is still queued, and
-	// nothing is moving at the node. Decided by domain.AbandonRefusal, the same
-	// rule the abandon refuses on, so the button is never offered for a step
-	// the server would refuse.
-	CanSkip bool    `json:"can_skip"`
-	Orders  []Order `json:"orders"`
+	// ChangeoverDone is whether ChangeoverTask has finished its work
+	// (NodeTaskState.IsTerminal for its situation, the cutover gate's own
+	// answer); the station footer counts it.
+	// PIN: TestBuildView_ChangeoverDoneIsTheGatesAnswer
+	ChangeoverDone bool    `json:"changeover_done,omitempty"`
+	Orders         []Order `json:"orders"`
 	// BinState is Core's bin at the node. The Production page marshals it
 	// whole and shows whether it holds parts (Stocked, Partial); the station's
 	// JSON carries its own shape (stationBinState: stocked in place of the count).
@@ -121,9 +127,10 @@ type StationNodeView struct {
 	// and single_robot link their legs too, and release them one at a time.
 	ReleasesAsPair bool `json:"releases_as_pair"`
 	// ReleaseShort is true when a station's RELEASE of this node's bin, at the
-	// seat's count now, would ship it short: its claim is strict, the bin is
-	// short of its pack, and outside the claim's pack tolerance
-	// (NodeClaim.ReleaseShort, the helper the release's declaration reads).
+	// seat's count now, would ship it short: the claim the bin is counted under
+	// (service.CountClaim) is strict, the bin is short of its pack, and outside
+	// that claim's pack tolerance (NodeClaim.ReleaseShort, the helper the
+	// release's declaration reads).
 	// The produce RELEASE button reads RELEASE SHORT then, so the operator can
 	// wait for the pack. Omitted when false, which is every other tile.
 	ReleaseShort bool `json:"release_short,omitempty"`
@@ -137,6 +144,22 @@ type StationNodeView struct {
 	// for the pair released as one, and each live leg's order ID for its
 	// own RELEASE. The page renders an offer and decides nothing of it.
 	ReleaseOffers map[string]release.Offer `json:"release_offers,omitempty"`
+	// ReleaseRefused is why nothing at the node is offered RELEASE, in the
+	// words its door refuses a tap with: its changeover is being cancelled
+	// (release.ErrChangeoverCancelling), or is still clearing the robots there
+	// (release.OldOrderAt). The card greys a staged leg's RELEASE with it
+	// (operator-modal.js cellCardAction). Omitted when "".
+	ReleaseRefused string `json:"release_refused,omitempty"`
+	// StartRefused is the sentence of a START Core refused, for some minutes
+	// after it, on the nodes that START would have changed
+	// (Changeover.StartRefused). The panel's notice line. Omitted when "".
+	StartRefused string `json:"start_refused,omitempty"`
+	// CoreWait is set while an order working this node's line has been sent and
+	// Core has not taken it (Order.AwaitsCore): the card's button says so, and
+	// whether CANCEL can call it off. Decided by the engine, which answers the
+	// CANCEL and a second REQUEST from the same reading (engine coreWaitAt).
+	// Nil otherwise, and on a loader tile.
+	CoreWait *CoreWait `json:"core_wait,omitempty"`
 	// CurtainOK is the FG light-curtain interlock's render half, read from
 	// the PLC poll cache, never WarLink directly: the button is UX, the gate
 	// at the click is the interlock. Nil (absent) when none of CurtainPoints
@@ -172,16 +195,28 @@ type StationNodeView struct {
 	// run out what they pull), so it never drains or counts. Rendered as chips
 	// labelled "count anomaly at cutover".
 	LinesideStranded []LinesideBucket `json:"lineside_stranded,omitempty"`
-	// LastReleaseError is the release sentence of every live leg at the node
-	// (orders.release_held, joined by service.releaseHeld): a hold's, Core's
-	// rejection's or Core's hand-back's. The operator modal shows it as the
-	// "Release:" chip. Empty when no leg has one.
-	LastReleaseError string `json:"last_release_error,omitempty"`
-	// KeepStagedNote is the keep-staged keeper's sentence for this line: that
-	// it is paused and REQUEST resumes it, or why it cannot keep its spot.
-	// Rendered as a chip on the node card, verbatim. Empty when there is
-	// nothing to say.
-	KeepStagedNote string `json:"keep_staged_note,omitempty"`
+	// ReleasePress is the same of the RELEASE of every live leg at the node
+	// (service.releasePress): held, with what it waits for, or refused or handed
+	// back by Core. nil when no leg has one.
+	ReleasePress *TilePress `json:"release_press,omitempty"`
+	// KeepStagedNote is the keep-staged keeper's reason at this line: who held
+	// it, or what it waits for, a line in the tile's panel, verbatim. Empty when
+	// there is nothing to say, and when SpotBlocked says it. KeepStagedChip is
+	// how it stands in one word (KeepStagedChip); KeepStagedRestart: the hold is
+	// a row's (KeeperHeld.Restartable), so the panel offers RESTART beside it.
+	KeepStagedNote    string `json:"keep_staged_note,omitempty"`
+	KeepStagedChip    string `json:"keep_staged_chip,omitempty"`
+	KeepStagedRestart bool   `json:"keep_staged_restart,omitempty"`
+	// SpotBlocked is a bin on the line's spot that stays until a person moves it
+	// (BlockedSpot): the tile is red on it, and the panel says which bin, which
+	// spot and why. Absent for none.
+	SpotBlocked *SpotBlocked `json:"spot_blocked,omitempty"`
+	// Press is what the tile says of the last LOAD, CLEAR, PUSH or count here
+	// that Core has not answered, or refused. Omitted for neither.
+	Press *TilePress `json:"press,omitempty"`
+	// RequestPress is the same of the last REQUEST EMPTY or REQUEST FULL made at
+	// this window. It is beside Press: the bin here can still be loaded or sent.
+	RequestPress *TilePress `json:"request_press,omitempty"`
 	// AskPending is the sentence for an unloader window whose unloader has a
 	// full (U1) asked of Core and not yet answered: the ask went without
 	// waiting, from a release or the window's own taps, and Core's answer clears
@@ -189,38 +224,44 @@ type StationNodeView struct {
 	// when no ask is out.
 	AskPending string `json:"ask_pending,omitempty"`
 	// CountWaits is the sentence for a sequential position the line has moved
-	// onto before its bin arrived: "The line is on <node>; its parts wait for
-	// <node>'s bin lands." Its strokes are logged, since no cart of the part
-	// stands there. Empty otherwise.
+	// onto before its bin arrived: "The line is on <node> and no bin has
+	// landed." Its strokes are logged until one does. Empty otherwise.
 	CountWaits string `json:"count_waits,omitempty"`
 	// AutoReorderHold and AutoReorderNote are what holds this position's
 	// automatic ask, decided by AutoReorderHeld, the decider the demand sweep
-	// reads, from the runtime row and the claim the view already holds: the
-	// kind and the sentence, which the tile's panel shows verbatim. Empty when
+	// reads, from the runtime row, the line's switch and the claim the view
+	// already holds: the kind, and the reason with the level it asks at
+	// (ReorderPointNote), a line in the tile's panel, verbatim. Empty when
 	// nothing holds it. The kind is not serialised: the board reads the chip.
-	AutoReorderHold ReorderHold `json:"-"`
-	AutoReorderNote string      `json:"auto_reorder_note,omitempty"`
-	// AutoReorderChip is the held tile's chip, verbatim (ReorderHoldChip): the
-	// point the claim asks at and the cause. Empty when nothing holds, and on
-	// a person's off where the board's header carries the line's switch.
-	AutoReorderChip string `json:"auto_reorder_chip,omitempty"`
+	AutoReorderHold KeeperHold `json:"-"`
+	AutoReorderNote string     `json:"auto_reorder_note,omitempty"`
+	// AutoReorderChip is how the held ask stands in one word, "off" or "paused"
+	// (KeeperChip). Empty when nothing holds, and for the line's switch where the
+	// board's header carries it. AutoReorderRestart: the hold is a row's
+	// (KeeperHeld.Restartable), so the panel offers RESTART beside it.
+	AutoReorderChip    string `json:"auto_reorder_chip,omitempty"`
+	AutoReorderRestart bool   `json:"auto_reorder_restart,omitempty"`
 	// ContainmentReleaseTarget marks this node as a QUALITY CONTAINMENT
-	// position: non-empty when some producing claim names this node as its
-	// containment destination, and carries that claim's OutboundDestination —
-	// where a verified bin walks when the inspector releases it. The tile's
-	// modal renders Verify Good off this field and nothing else: the
-	// containment position itself carries no claim (it must stay inert to
-	// demand and sourcing), so this stamp is the only way the screen knows
-	// what the spot is. Refused-stamp rule: claims DISAGREEING about the
-	// outbound (two producers, two FG drops) leave the field empty — a tile
-	// with no action is the safe rendering of a config problem.
+	// position, some producing claim's containment destination, and carries that
+	// claim's OutboundDestination: where a bin verified good is released to. The
+	// position itself carries no claim (it stays inert to demand and sourcing), so
+	// this stamp is how the tile knows what the spot is. Claims that disagree about
+	// the outbound (two producers, two FG drops) leave it empty: a tile with no
+	// action is the safe rendering of a config problem.
+	// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 	ContainmentReleaseTarget string `json:"containment_release_target,omitempty"`
+	// ContainmentHoldAt is when the hold on the bin of such a position was put on
+	// (protocol.ContainmentBin.HoldAt), absent for none: the page's Verify Good
+	// sends it with the bin, so Core ends that hold and no later one.
+	// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+	ContainmentHoldAt *time.Time `json:"containment_hold_at,omitempty"`
 	// ContainmentFlagged is the FLAG's presence on the floor: the bin on this
 	// tile carries a payload whose containment flag is ACTIVE on Core, so its
 	// next FG-bound delivery diverts automatically. Rendered as a chip — an
 	// operator watching the tile sees the state and the coming divert instead
 	// of being surprised by a robot heading somewhere unexpected. Empty/false
 	// on everything else.
+	// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 	ContainmentFlagged bool `json:"containment_flagged,omitempty"`
 	// BufferPartial names the buffer spot a clear of this home would bring
 	// home: set on a dedicated home holding a stocked bin of its part when a
@@ -302,20 +343,12 @@ type OperatorStationView struct {
 	TargetStyle      *Style            `json:"target_style,omitempty"`
 	AvailableStyles  []Style           `json:"available_styles,omitempty"`
 	ActiveChangeover *Changeover       `json:"active_changeover,omitempty"`
-	StationTask      *StationTask      `json:"station_task,omitempty"`
 	Nodes            []StationNodeView `json:"nodes"`
 	// AutoReorderSwitch is the line's auto-reorder switch as the board's
 	// header draws it: nil unless Processes shows it on the station
 	// (Process.AutoReorderSwitchHMI). The board posts its flip to
 	// /operator-stations/{id}/auto-reorder.
 	AutoReorderSwitch *StationAutoReorderSwitch `json:"auto_reorder_switch,omitempty"`
-	// Stage2Wants is the stage-2 banner's data: what the loader's group is
-	// kept stocked with, from the bins feed's group lines - the bin types and
-	// the counts the pulling lines' levels ask for. Empty when the loader is
-	// not a stage 2, its group is unlevelled, or the feed holds no line for
-	// it. The board draws it as the banner above the tiles: the operator
-	// loading a cart reads what the line wants before choosing the bin.
-	Stage2Wants []protocol.NodeBinsWant `json:"stage2_wants,omitempty"`
 	// CellVersion is the cell picture's version; the picture itself is not on
 	// the poll. The page fetches it from GET …/cell when this string stops
 	// matching the version on the picture it holds (CellPictureVersion says
@@ -365,9 +398,9 @@ type OperatorStationView struct {
 	// Bins says whether this view's bins are known: false while the Edge holds
 	// no copy of Core's node-bins feed from a Core that serves it, or when the
 	// read over HTTP failed. With it false an absent bin_state means nothing.
-	// AsOf is set when the held copy has not been current for longer than
-	// engine.FeedAsOfAfter; the copy is drawn all the same. Absent where the
-	// view was built with no bins stamp. Stamped by www stampStationBins.
+	// AsOf is set when the held copy is old (corecopy.CurrentAt); the copy is
+	// drawn all the same. Absent where the view was built with no bins stamp.
+	// Stamped by www stampStationBins.
 	Bins *BinsKnown `json:"bins,omitempty"`
 	// Containment is set, known false, only while containment is not known: the
 	// Edge has containment claims, Core speaks feeds and no copy of its
@@ -375,12 +408,13 @@ type OperatorStationView struct {
 	// be stamped. Absent otherwise. The station's sign says it. Stamped by www
 	// apiGetOperatorStationView.
 	// PIN: TestStationView_SaysWhenContainmentIsNotKnown.
+	// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 	Containment *ContainmentKnown `json:"containment,omitempty"`
 	// Catalog says when the Edge's copy of Core's payload catalog (each
 	// part's capacity and manifest lines; the load modal reads them) is old:
-	// set with AsOf when the held copy has not been current for longer than
-	// engine.FeedAsOfAfter, known false only while Core speaks feeds and no
-	// copy is held at all. Absent otherwise. The station's sign says it.
+	// set with AsOf when the held copy is old (corecopy.CurrentAt), known false
+	// only while Core speaks feeds and no copy is held at all. Absent
+	// otherwise. The station's sign says it.
 	// Stamped by www stampStationCatalog.
 	// PIN: TestStationCatalog_SaysAsOfAndNotKnown.
 	Catalog *CatalogKnown `json:"catalog,omitempty"`
@@ -403,6 +437,7 @@ type CatalogKnown struct {
 }
 
 // ContainmentKnown is whether a view's containment is known.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
 type ContainmentKnown struct {
 	Known bool `json:"known"`
 }
@@ -427,10 +462,15 @@ type TileAssignment struct {
 	NoneShort bool `json:"none_short,omitempty"`
 }
 
-// BinsKnown is whether a view's bins are known, and as of when.
+// BinsKnown is whether a view's bins are known (a copy held and this process
+// acked by Core), whether the doors wait on Core over them, and as of when.
 type BinsKnown struct {
-	Known bool       `json:"known"`
-	AsOf  *time.Time `json:"as_of,omitempty"`
+	Known bool `json:"known"`
+	// Waiting is the doors refusing on the copy until Core answers (the
+	// decision rule, engine.NodeBinsState.Why): the sign says "Core has not
+	// answered", never "Live".
+	Waiting bool       `json:"waiting,omitempty"`
+	AsOf    *time.Time `json:"as_of,omitempty"`
 }
 
 // BufferPartial is the buffer spot holding the partial a home's clear would
@@ -495,9 +535,6 @@ type EmptiesRow struct {
 // loader the node belongs to, at this node. It replaces the synthesised claim
 // on the station's JSON and the loader fields that used to ride beside it.
 type TileLoader struct {
-	// Name is the loader's own name - the stage-2 banner matches the bins
-	// feed's group lines by it, the group being named after this loader.
-	Name string `json:"name,omitempty"`
 	// Role is Core's: produce (a loader filling cells) or consume (an
 	// unloader emptying them).
 	Role string `json:"role"`
@@ -505,9 +542,7 @@ type TileLoader struct {
 	Layout string `json:"layout"`
 	// Replenishment is Core's: operator (a person stages it) or threshold.
 	Replenishment string `json:"replenishment"`
-	// OutboundDest is where the loader's bins go; blank when Core names none,
-	// and then the board offers no PULL FROM MARKET (the door refuses it,
-	// engine/operator_window_pullback.go).
+	// OutboundDest is where the loader's bins go; blank when Core names none.
 	OutboundDest string `json:"outbound_dest"`
 	// Parts are the parts loadable at this node: the loader's set on a shared
 	// window, the position's own part at a dedicated home, none at a buffer.
@@ -536,6 +571,10 @@ type TileLoader struct {
 	// PulledDirectly marks a stage-2 window whose finished carts the process
 	// pulls straight off it.
 	PulledDirectly bool `json:"pulled_directly"`
+	// TripOwed: the bin on this window owes a trip out and has none
+	// (Loader.TripOwed), so the board says so and offers PUSH. Stamped with the
+	// bins (StationService.StampBins).
+	TripOwed bool `json:"trip_owed,omitempty"`
 	// DwellMinutes is the hold's safety net, in minutes (CoreLoader.
 	// DwellMinutes, owned by bin_loaders.dwell_minutes): the minutes a held
 	// cart waits for its push before the timer releases it. The board's
@@ -580,8 +619,14 @@ type ServedRow struct {
 	// Role is the claim's role: consume (the cell uses the part) or produce
 	// (the cell makes it).
 	Role string `json:"role"`
-	// Carrier is the part's bin type from Core's catalog; blank when unknown.
-	Carrier string `json:"carrier"`
+	// Carriers are the bin types the Edge's copy of Core's catalog lists for
+	// the part, in its order, for words; none when it lists none.
+	Carriers []string `json:"carriers,omitempty"`
+	// Rides are the bin types on the board (its tiles' bins, its empties'
+	// rows) and the part's own carriers that the part may ride by Core's rule
+	// (protocol.MayRide), stamped with the bins (StationService.StampBins);
+	// none while the bins or Core's catalog are not known.
+	Rides []string `json:"rides,omitempty"`
 	// HaveUOP is the cell's count of the part at the node: the node's bin
 	// when the bin holds this part, plus the active piles of this part. Nil
 	// when the node's runtime could not be read; below 0 is overpack.
@@ -603,10 +648,11 @@ type ServedRow struct {
 	Waiting bool `json:"waiting"`
 }
 
-// StageTwoBannerRow is one chip of the stage-2 running banner: the line and
-// the bin type its running payload uses, and whether the line waits (a queued
-// order parked at Core). Built in the served pass from the rows whose claim's
-// inbound source names the stage-2's windows or a group holding one. A chip of
+// StageTwoBannerRow is one chip of the stage-2 running banner: the line and,
+// in words, the bin types its running payload may ride ("KD-1 or TOTE-1"),
+// and whether the line waits (a queued order parked at Core). Built in the
+// served pass from the claims whose inbound source names the stage-2's
+// windows or a group holding one. A chip of
 // the incoming style (a changeover in flight) rides Incoming: the board shows
 // it beside the running chips, and the banner's label reads the changeover.
 type StageTwoBannerRow struct {
@@ -624,6 +670,7 @@ type StageTwoBannerRow struct {
 // with its Stocked and Partial. PIN: TestStationNodeView_JSONShape.
 type stationBinState struct {
 	BinID       int64  `json:"bin_id,omitempty"`
+	Epoch       int64  `json:"epoch,omitempty"`
 	BinLabel    string `json:"bin_label,omitempty"`
 	BinTypeCode string `json:"bin_type_code,omitempty"`
 	Bare        bool   `json:"bare,omitempty"`
@@ -681,7 +728,10 @@ type stationOrder struct {
 	SiblingOrderID *int64             `json:"sibling_order_id,omitempty"`
 	LaneHeld       bool               `json:"lane_held"`
 	Departed       bool               `json:"departed"`
-	CreatedAt      time.Time          `json:"created_at"`
+	// Elsewhere: for another of the line's positions (Order.Elsewhere). Listed on
+	// the card, and holding no button there. Absent while false.
+	Elsewhere bool      `json:"elsewhere,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 	// FaultLine is a faulted order's sentence — "Replanning", or "Fault · <the
 	// fleet's reason> (<code>)" once Core's notice threshold has passed — built
 	// by protocol.BuildFaultLine, the same builder Core's board and the Edge's
@@ -699,17 +749,29 @@ type stationOrder struct {
 	// Absent while false.
 	ReleaseSent bool `json:"release_sent,omitempty"`
 	// ReleaseUnsettled: the release went out and Core holds it until the fleet
-	// says whether it took it (Order.ReleaseUnsettled); the tile's pill says
-	// so. Absent while false.
+	// says whether it took it (Order.ReleaseUnsettled); the tile says
+	// "Released" and the panel that it waits on the robot system. Absent while
+	// false.
 	ReleaseUnsettled bool `json:"release_unsettled,omitempty"`
+	// ReleaseWaits: released here by a person, and the release waits to go
+	// (Order.ReleaseWaits). The board drops RELEASE, the tile says "Released",
+	// and ReleasePress what it waits on. Absent while false.
+	ReleaseWaits bool `json:"release_waits,omitempty"`
+	// SentHome: Core's changeover act sends the leg home with its bins
+	// (Order.SentHome); the tile says "Robot going home". Absent while false.
+	SentHome bool `json:"sent_home,omitempty"`
 	// CancelSent: this station's cancel of the order is out and Core has not
 	// answered (Order.CancelSent); the order keeps Core's status until Core's
-	// word ends it, and the tile's pill says "Cancel sent". Absent while false.
+	// word ends it, and the tile says "Cancel sent". Absent while false.
 	CancelSent bool `json:"cancel_sent,omitempty"`
 	// CancelRefused is Core's sentence when it answered that it cannot cancel
-	// the order (Order.CancelRefused), which the tile's pill carries. Absent
-	// while "".
+	// the order (Order.CancelRefused): the tile says "Not cancelled" and the
+	// panel the sentence. Absent while "".
 	CancelRefused string `json:"cancel_refused,omitempty"`
+	// AwaitsCore: sent, and Core has not taken it (Order.AwaitsCore); the
+	// tile and the panel say "Request sent" in place of the status.
+	// Absent while false.
+	AwaitsCore bool `json:"awaits_core,omitempty"`
 	// Destination is the leg's final destination as the operator reads it:
 	// delivery_node when Core named one, else read off the leg's own steps —
 	// the first dropoff that is not this tile (an outbound leg's market drop),
@@ -736,6 +798,70 @@ type stationOrder struct {
 	Source string `json:"source"`
 }
 
+// TilePress is what a tile says of the last press there
+// (StationNodeView.Press): that it waits for Core, or, Refused, that it was not
+// done and why.
+type TilePress struct {
+	Text    string `json:"text"`
+	Refused bool   `json:"refused,omitempty"`
+}
+
+// PressWaits is the sentence of a press sent at (the zero time: not known) and not
+// answered by Core.
+func PressWaits(press string, at time.Time) string {
+	press += " sent, waiting for Core"
+	if !at.IsZero() {
+		press += " since " + clockTime(at)
+	}
+	return press
+}
+
+// PressRefused is the sentence of a press Core refused, with Core's reason.
+func PressRefused(press, why string) string { return press + " refused: " + why }
+
+// pressedAt is a press with when it was made; the zero time is not known, and
+// nothing is said of it.
+func pressedAt(press string, at time.Time) string {
+	if at.IsZero() {
+		return press
+	}
+	return press + " at " + clockTime(at)
+}
+
+// PressEnded is the sentence of a press of the station's log that was not done: the
+// press, when it was made (pressedAt), the bin it was on ("" for none) and why, as
+// Core's refusal or, not refused, as what became of it.
+func PressEnded(press string, at time.Time, bin string, refused bool, why string) string {
+	said := pressedAt(press, at)
+	if bin != "" {
+		said += " on bin " + bin
+	}
+	if refused {
+		return PressRefused(said, why)
+	}
+	return said + ": " + why
+}
+
+// PressHeld is the sentence of a press that is remembered and goes by itself:
+// when it was made (pressedAt) and what it waits on ("": not known).
+func PressHeld(press string, at time.Time, waitsOn string) string {
+	press = pressedAt(press, at) + " held"
+	if waitsOn != "" {
+		press += ": " + waitsOn
+	}
+	return press
+}
+
+// CoreWait is what a line's card says while an order of the line's waits for
+// Core to take it (StationNodeView.CoreWait).
+type CoreWait struct {
+	// CanCancel: CANCEL calls the request off. False once a robot has moved for
+	// it, and on a changeover's own orders; Why is then the reason, shown under
+	// the button.
+	CanCancel bool   `json:"can_cancel"`
+	Why       string `json:"why,omitempty"`
+}
+
 func stationOrders(orders []Order, tileCore string, outbound string) []stationOrder {
 	if orders == nil {
 		return nil
@@ -747,9 +873,9 @@ func stationOrders(orders []Order, tileCore string, outbound string) []stationOr
 			ID: o.ID, OrderType: o.OrderType, Status: o.Status, PayloadCode: o.PayloadCode,
 			SourceNode: o.SourceNode, DeliveryNode: o.DeliveryNode, ETA: o.ETA, AutoConfirm: o.AutoConfirm,
 			QueueReason: o.QueueReason, QueueCode: o.QueueCode, SiblingOrderID: o.SiblingOrderID, LaneHeld: o.LaneHeld,
-			Departed: o.Departed, CreatedAt: o.CreatedAt, FaultLine: stationFaultLine(o, now),
-			RobotID: o.RobotID, ReleaseSent: o.ReleaseSent, ReleaseUnsettled: o.ReleaseUnsettled,
-			CancelSent: o.CancelSent, CancelRefused: o.CancelRefused,
+			Departed: o.Departed, Elsewhere: o.Elsewhere, CreatedAt: o.CreatedAt, FaultLine: stationFaultLine(o, now),
+			RobotID: o.RobotID, ReleaseSent: o.ReleaseSent, ReleaseUnsettled: o.ReleaseUnsettled, ReleaseWaits: o.ReleaseWaits, SentHome: o.SentHome,
+			CancelSent: o.CancelSent, CancelRefused: o.CancelRefused, AwaitsCore: o.AwaitsCore(),
 		}
 		out[i].Destination, out[i].Source, out[i].DeliversHere, out[i].DeliversEmpty =
 			legDestinations(o, tileCore, outbound)
@@ -839,6 +965,16 @@ func dropLabel(node, group string) string {
 	return group
 }
 
+// claimOutbound is a tile claim's outbound destination, the fallback a leg's
+// destination line reads when neither the endpoints nor the steps name a
+// place: the config's word for where this cell's produce goes. Nil-safe.
+func claimOutbound(c *NodeClaim) string {
+	if c == nil {
+		return ""
+	}
+	return c.OutboundDestination
+}
+
 // stationFaultLine is the sentence a faulted order shows on the station, or "".
 func stationFaultLine(o Order, now time.Time) string {
 	if o.Status != protocol.StatusFaulted {
@@ -876,7 +1012,7 @@ func (v StationNodeView) MarshalJSON() ([]byte, error) {
 	if b := p.BinState; b != nil {
 		stocked := p.BinStocked != nil && *p.BinStocked
 		bin = &stationBinState{
-			BinID: b.BinID, BinLabel: b.BinLabel, BinTypeCode: b.BinTypeCode, Bare: b.Bare,
+			BinID: b.BinID, Epoch: b.Epoch, BinLabel: b.BinLabel, BinTypeCode: b.BinTypeCode, Bare: b.Bare,
 			PayloadCode: b.PayloadCode, Stocked: stocked, Partial: b.Partial, Manifest: b.Manifest,
 			ManifestConfirmed: b.ManifestConfirmed, Occupied: b.Occupied,
 			UOPCapacity: b.UOPCapacity, HeldSince: b.HeldSince, HeldFor: b.HeldFor,
@@ -897,17 +1033,37 @@ func (v StationNodeView) MarshalJSON() ([]byte, error) {
 		plain
 		Orders   []stationOrder   `json:"orders"`
 		BinState *stationBinState `json:"bin_state,omitempty"`
-	}{p, orders, bin})
+		Seen     *TileSeen        `json:"seen,omitempty"`
+	}{p, orders, bin, v.Seen()})
 }
 
-// claimOutbound is a tile claim's outbound destination, the fallback a leg's
-// destination line reads when neither the endpoints nor the steps name a
-// place: the config's word for where this cell's produce goes. Nil-safe.
-func claimOutbound(c *NodeClaim) string {
-	if c == nil {
-		return ""
+// TileSeen is a loader's tile as a page draws it, which the page sends back with
+// a request at the loader (engine requestSaw): the bin on it, 0 for none and nil
+// where the station cannot say, and its orders, by their ids here.
+type TileSeen struct {
+	NodeID int64   `json:"node_id"`
+	Node   string  `json:"node"`
+	BinID  *int64  `json:"bin_id"`
+	Orders []int64 `json:"orders"`
+}
+
+// Seen is the tile as TileSeen, nil for a tile of no loader. The station's JSON
+// and the Production page's rows both carry it.
+func (v StationNodeView) Seen() *TileSeen {
+	if v.Loader == nil {
+		return nil
 	}
-	return c.OutboundDestination
+	seen := &TileSeen{NodeID: v.Node.ID, Node: v.Node.CoreNodeName, Orders: make([]int64, len(v.Orders))}
+	for i, o := range v.Orders {
+		seen.Orders[i] = o.ID
+	}
+	if b := v.BinState; b != nil {
+		seen.BinID = new(int64)
+		if b.Occupied {
+			*seen.BinID = b.BinID
+		}
+	}
+	return seen
 }
 
 // ReleasePurpose is one decision a node owes: "ready", "tooling_done" or
@@ -921,9 +1077,8 @@ type ReleasePurpose struct {
 	Offer   *release.Offer `json:"offer,omitempty"`
 }
 
-// StationAutoReorderSwitch is the switch on the board: On is false when a
-// person has switched the line's auto-reorder off at any of the board's
-// positions (SwitchedOffOnTiles).
+// StationAutoReorderSwitch is the switch on the board: On is the line's
+// setting (Process.AutoReorderOff nil).
 type StationAutoReorderSwitch struct {
 	On bool `json:"on"`
 }
@@ -939,4 +1094,19 @@ func (v StationNodeView) UOPRatio() int {
 		return max(v.ActiveClaim.PiecesPerCycle, 1)
 	}
 	return 1
+}
+
+// Part is the part a tile names as standing here: the bin bound here's when it
+// is a part the claim does not take (BinPart), else the claim's; "" with
+// neither. The Production page's table reads it, the claim's part beside it as
+// the part needed where BinPart is set, as the station's board does from the
+// same fields (operator-board-model.js tilePart).
+func (v StationNodeView) Part() string {
+	if v.BinPart != "" {
+		return v.BinPart
+	}
+	if v.ActiveClaim != nil {
+		return v.ActiveClaim.PayloadCode
+	}
+	return ""
 }

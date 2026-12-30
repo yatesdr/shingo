@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -107,35 +108,27 @@ func (m *Manager) CreateMoveOrder(processNodeID *int64, quantity int64, sourceNo
 	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, "", nil, autoConfirm, false, namedBin{}, "", origin)
 }
 
-// CreateMoveOrderWithPayloadCode is CreateMoveOrder with the payload named,
-// not backfilled from the claim's primary: a loader's claim allows several,
-// the operator picks one at the load, and the station's tiles filter orders
-// by payload per card, so the side-cycle move carries the pick. origin is
-// required (Origin).
-func (m *Manager) CreateMoveOrderWithPayloadCode(processNodeID *int64, quantity int64, sourceNode, deliveryNode, payloadCode string, autoConfirm bool, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, nil, autoConfirm, false, namedBin{}, "", origin)
-}
-
-// CreateMoveOrderWithUOP creates a move order carrying the count counted
-// reads and writes in the create's transaction (CountRow), so Core clears or
-// syncs the bin's manifest at the claim; autoConfirm as CreateMoveOrder's;
-// origin is required (Origin). A caller that knows the payload should pass it:
-// an empty one is backfilled from the claim, which mid-changeover is the
-// incoming style's, and a carrier already standing on the cell would go out
-// stamped with the incoming part.
+// CreateMoveOrderWithUOP creates a move order naming the bin, and carrying the
+// count, that counted reads and writes in the create's transaction (CountRow),
+// so Core lifts that bin and clears or syncs its manifest at the claim;
+// autoConfirm as CreateMoveOrder's; origin is required (Origin). A caller that
+// knows the payload should pass it: an empty one is backfilled from the claim,
+// which mid-changeover is the incoming style's, and a carrier already standing
+// on the line would go out stamped with the incoming part.
 func (m *Manager) CreateMoveOrderWithUOP(processNodeID *int64, quantity int64, sourceNode, deliveryNode, payloadCode string, counted *CountRow, autoConfirm bool, origin Origin) (*orders.Order, error) {
 	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, counted, autoConfirm, false, namedBin{}, "", origin)
 }
 
-// CountRow is a move's count of the carrier it lifts, read and written in the
+// CountRow is the carrier a move lifts and its count, read and written in the
 // transaction that creates the move.
 // PIN: TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames
 type CountRow struct {
-	// Write runs after the order's row, in its transaction: it answers the
-	// count the move carries (protocol.OrderRequest.RemainingUOP, nil for none)
-	// and the row of the station log it wrote that count as (LogEra and LogID,
-	// zero for none). Its error rolls the create back.
-	Write func(tx *sql.Tx) (count *int, at stationlog.Ref, err error)
+	// Write runs after the order's row, in its transaction: it answers the bin
+	// the move names (protocol.OrderRequest.BinID, 0 for none), the count it
+	// carries (RemainingUOP, nil for none) and the row of the station log it
+	// wrote that count as (LogEra and LogID, zero for none). Its error rolls the
+	// create back.
+	Write func(tx *sql.Tx) (binID int64, count *int, at stationlog.Ref, err error)
 	// Under runs the create's transaction (createAndQueueIn's under) inside
 	// what Write's writes need around it: the engine's count lock, which is
 	// taken before the database's one connection, and what the count does
@@ -151,79 +144,64 @@ func (counted *CountRow) under() func(func() error) error {
 	return counted.Under
 }
 
-// CreateMoveOrderCarrying moves the carrier standing on sourceNode and names
-// it by what it CARRIES: carried is the bin's own payload as Core reported it,
-// and a blank means an empty carrier and stays blank.
-//
-// The other move variants backfill a blank payload from the node's claim,
-// which mid-changeover is the target style's (resolveClaimForNode): an empty
-// spare going back to its supply would go out tagged with the incoming part,
-// and Core's store restriction for that part would judge where it lands. This
-// one says what the bin is. Auto-confirmed: no operator receives a carrier
-// going back to where it came from.
-func (m *Manager) CreateMoveOrderCarrying(processNodeID *int64, sourceNode, deliveryNode, carried string, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, true, true, namedBin{}, "", origin)
+// CreateMoveOrderForBinServing moves bin, as a read saw it on sourceNode: Core
+// lifts that bin only while it stands there, else the move ends skipped
+// (protocol.OrderRequest.BinID). carried is the part Core
+// reported on it, blank for an empty, and is not back-filled from the node's
+// claim, which mid-changeover is the target style's. press is the press it
+// serves (protocol.OrderRequest.ProcessNode), named because the row is not the
+// press's own (an index press's outside position); blank reads it from the
+// row's claim. Auto-confirmed: no operator receives a cart going back.
+func (m *Manager) CreateMoveOrderForBinServing(press string, processNodeID *int64, sourceNode, deliveryNode, carried string, bin SeenBin, origin Origin) (*orders.Order, error) {
+	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, true, true, namedBin{SeenBin: bin}, press, origin)
 }
 
-// CreateMoveOrderForBin is CreateMoveOrderCarrying for one bin: binID is Core's
-// id for the bin standing on sourceNode, as the read that decided the move saw
-// it. Core lifts that bin and no other, and only while it stands on sourceNode;
-// once it has left, the move ends skipped (protocol.OrderRequest.BinID). For a
-// move decided from a read of what stands on the source, which must not carry
-// away whatever lands there after.
-func (m *Manager) CreateMoveOrderForBin(processNodeID *int64, sourceNode, deliveryNode, carried string, binID int64, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, true, true, namedBin{id: binID}, "", origin)
+// SeenBin is the bin a press was made on, as the page drew it when the person
+// opened the button: Core's id for it (0 where it drew none), which load of it
+// (bins.delta_epoch, 0 names none) and, for a bin on hold, when the hold went on.
+// A press and an order name it whatever stands there by now, and Core refuses one
+// that has gone, or been loaded, emptied or held anew since.
+type SeenBin struct {
+	ID, Epoch int64
+	HoldAt    *time.Time
 }
 
-// CreateMoveOrderForBinServing is CreateMoveOrderForBin made against a row
-// that is not the press's own (an index press's outside position, SEND BACK's
-// cart), naming the press it serves (protocol.OrderRequest.ProcessNode).
-func (m *Manager) CreateMoveOrderForBinServing(press string, processNodeID *int64, sourceNode, deliveryNode, carried string, binID int64, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, true, true, namedBin{id: binID}, press, origin)
-}
-
-// namedBin is the bin a move names and the hold it asks for: id 0 names none
-// (protocol.OrderRequest.BinID); holdBy "" asks for no hold
-// (protocol.OrderRequest.QualityHoldBy).
+// namedBin is the bin a move names and what it asks of the bin's quality hold:
+// holdBy asks for a hold (protocol.OrderRequest.QualityHoldBy) and release for
+// its end (QualityRelease).
 type namedBin struct {
-	id     int64
-	holdBy string
-}
-
-// CreateMoveOrderWithPayloadCodeForBin is CreateMoveOrderWithPayloadCode for
-// one bin: binID is Core's id for the bin standing on sourceNode, as the read
-// that decided the move saw it (0 names none). Core refuses the move when that
-// bin is not there ("not at that source"), lifts it and no other, and ends the
-// move skipped once it has left.
-func (m *Manager) CreateMoveOrderWithPayloadCodeForBin(processNodeID *int64, quantity int64, sourceNode, deliveryNode, payloadCode string, binID int64, autoConfirm bool, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, quantity, sourceNode, deliveryNode, payloadCode, nil, autoConfirm, false, namedBin{id: binID}, "", origin)
+	SeenBin
+	holdBy  string
+	release bool
 }
 
 // CreateHoldMoveOrder is the move that takes one bin to quality containment and asks
 // Core for its hold in the same act: Core checks the bin stands on sourceNode,
 // sets its hold marker attributed to heldBy and births the move in one
 // transaction, or refuses all three (protocol.OrderRequest.QualityHoldBy).
-func (m *Manager) CreateHoldMoveOrder(processNodeID *int64, sourceNode, deliveryNode, payloadCode string, binID int64, heldBy string, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, payloadCode, nil, true, false, namedBin{id: binID, holdBy: heldBy}, "", origin)
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+func (m *Manager) CreateHoldMoveOrder(processNodeID *int64, sourceNode, deliveryNode, payloadCode string, bin SeenBin, heldBy string, origin Origin) (*orders.Order, error) {
+	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, payloadCode, nil, true, false, namedBin{SeenBin: bin, holdBy: heldBy}, "", origin)
 }
 
-// CreateMoveOrderCarryingTo is CreateMoveOrderCarrying for a carrier delivered
-// to a line: the line's own confirm policy applies, since an operator may be
-// there to receive it.
-func (m *Manager) CreateMoveOrderCarryingTo(processNodeID *int64, sourceNode, deliveryNode, carried string, autoConfirm bool, origin Origin) (*orders.Order, error) {
-	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, carried, nil, autoConfirm, true, namedBin{}, "", origin)
+// CreateHoldReleaseMoveOrder is CreateHoldMoveOrder's return: the move that takes
+// a verified bin out of quality containment and asks Core to end its hold in the
+// same act, or refuses both (protocol.OrderRequest.QualityRelease).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+func (m *Manager) CreateHoldReleaseMoveOrder(processNodeID *int64, sourceNode, deliveryNode, payloadCode string, bin SeenBin, origin Origin) (*orders.Order, error) {
+	return m.createMoveOrder(processNodeID, 1, sourceNode, deliveryNode, payloadCode, nil, true, false, namedBin{SeenBin: bin, release: true}, "", origin)
 }
 
 // createMoveOrder is the one body behind every move variant, so a field every
 // move carries (the origin) is carried by construction.
 //
 // carried says payloadCode is the carrier's own and is not back-filled when
-// blank (CreateMoveOrderCarrying). bin names the one bin the move is for, none
-// when zero (CreateMoveOrderForBin), and the hold it asks for (CreateHoldMoveOrder).
+// blank. bin names the one bin the move is for, none when zero, and what it asks
+// of its hold (namedBin).
 // press is the press the move serves; blank reads it from processNodeID's
-// claim (pressOf). counted is the move's count and its row, written after the
-// order's row in the same transaction, under what it runs around it
-// (CreateMoveOrderWithUOP); nil for none.
+// claim (pressOf). counted is the move's bin, its count and the count's row,
+// written after the order's row in the same transaction, under what it runs
+// around it (CreateMoveOrderWithUOP); nil for none.
 func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 	sourceNode, deliveryNode, payloadCode string, counted *CountRow,
 	autoConfirm, carried bool, bin namedBin, press string, origin Origin) (*orders.Order, error) {
@@ -241,18 +219,21 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 	}
 
 	req := protocol.OrderRequest{
-		OrderUUID:     orderUUID,
-		OrderType:     TypeMove,
-		PayloadDesc:   payloadDesc,
-		PayloadCode:   payloadCode,
-		Quantity:      quantity,
-		DeliveryNode:  deliveryNode,
-		SourceNode:    sourceNode,
-		ProcessNode:   press,
-		OriginID:      origin.ID,
-		OriginClass:   origin.Class,
-		BinID:         bin.id,
-		QualityHoldBy: bin.holdBy,
+		OrderUUID:      orderUUID,
+		OrderType:      TypeMove,
+		PayloadDesc:    payloadDesc,
+		PayloadCode:    payloadCode,
+		Quantity:       quantity,
+		DeliveryNode:   deliveryNode,
+		SourceNode:     sourceNode,
+		ProcessNode:    press,
+		OriginID:       origin.ID,
+		OriginClass:    origin.Class,
+		BinID:          bin.ID,
+		QualityHoldBy:  bin.holdBy,
+		QualityRelease: bin.release,
+		Epoch:          bin.Epoch,
+		HoldAt:         bin.HoldAt,
 	}
 	orderID, err := m.createAndQueueIn(protocol.TypeOrderRequest, counted.under(), func(tx *sql.Tx) (int64, *protocol.Envelope, error) {
 		id, err := orders.Create(tx, orderUUID, TypeMove,
@@ -262,20 +243,21 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 		if err != nil {
 			return 0, nil, err
 		}
-		// A move that names its bin carries it from its birth: the unloader's
-		// double-tap guard (emptyOutInFlight) asks for a live move carrying
-		// the cart, long before its delivery.
-		if bin.id != 0 {
-			if err := orders.UpdateBinID(tx, id, &bin.id); err != nil {
-				log.Printf("create move order %d: record bin %d: %v", id, bin.id, err)
-			}
-		}
 		if counted != nil {
-			count, at, err := counted.Write(tx)
+			cart, count, at, err := counted.Write(tx)
 			if err != nil {
 				return 0, nil, fmt.Errorf("the move's count: %w", err)
 			}
-			req.RemainingUOP, req.LogEra, req.LogID = count, at.Era, at.ID
+			bin.ID = cart
+			req.BinID, req.RemainingUOP, req.LogEra, req.LogID = cart, count, at.Era, at.ID
+		}
+		// A move that names its bin carries it from its birth: the tile tells
+		// one bin's trip from another's by it (domain Loader.TripOwed), long
+		// before its delivery.
+		if bin.ID != 0 {
+			if err := orders.UpdateBinID(tx, id, &bin.ID); err != nil {
+				log.Printf("create move order %d: record bin %d: %v", id, bin.ID, err)
+			}
 		}
 		env, err := m.sender.build(protocol.TypeOrderRequest, &req)
 		if err != nil {
@@ -288,8 +270,8 @@ func (m *Manager) createMoveOrder(processNodeID *int64, quantity int64,
 	}
 	m.autoSubmit(orderID, orderUUID)
 
-	m.DebugLog.Log("create: type=%s id=%d uuid=%s source=%s delivery=%s payload=%s remainingUOP=%v at=%d/%d bin=%d hold=%q press=%s origin=%s",
-		TypeMove, orderID, orderUUID, sourceNode, deliveryNode, payloadCode, req.RemainingUOP, req.LogEra, req.LogID, bin.id, bin.holdBy, press, origin.ID)
+	m.DebugLog.Log("create: type=%s id=%d uuid=%s source=%s delivery=%s payload=%s remainingUOP=%v at=%d/%d bin=%d hold=%q release=%t press=%s origin=%s",
+		TypeMove, orderID, orderUUID, sourceNode, deliveryNode, payloadCode, req.RemainingUOP, req.LogEra, req.LogID, bin.ID, bin.holdBy, bin.release, press, origin.ID)
 	m.emitter.EmitOrderCreated(orderID, orderUUID, TypeMove, nil, processNodeID)
 	return m.db.GetOrder(orderID)
 }
@@ -322,7 +304,7 @@ func (m *Manager) createAndQueueIn(msgType string, under func(func() error) erro
 		orderID = id
 		return nil
 	}
-	if err := under(func() error { return m.db.InTx(inTx) }); err != nil {
+	if err := under(func() error { return m.db.Transaction(inTx) }); err != nil {
 		m.DebugLog.Log("create failed: %s: %v (no row, nothing queued)", msgType, err)
 		return 0, err
 	}
@@ -331,54 +313,40 @@ func (m *Manager) createAndQueueIn(msgType string, under func(func() error) erro
 }
 
 // CreateComplexOrder creates a multi-step order with auto_confirm off: a
-// delivery to the line, where an operator confirms it (a delivery with no one
-// there is CreateComplexOrderWithAutoConfirm's). deliveryNode is stored on the
-// row. processNodeName is the dot-name of the line node the order serves
+// delivery to the line, where an operator confirms it. deliveryNode is stored on
+// the row. processNodeName is the dot-name of the line node the order serves
 // (ComplexOrderRequest.ProcessNode, usually the claim's CoreNodeName), from
 // which Core picks the line's bin; "" when there is none. origin is required
 // (Origin).
 func (m *Manager) CreateComplexOrder(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, origin Origin) (*orders.Order, error) {
-	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, false, "", "", "", origin)
+	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, false, "", "", "", namedBin{}, origin)
 }
 
-// CreateComplexOrderWithAutoConfirm creates a complex order confirmed on this
-// Edge at its delivery (handleDelivered): a supermarket or outbound staging
-// destination, with no operator to press CONFIRM, and no window in which a
-// delivered bin waits for one. origin is required (Origin).
-// PIN: TestCreateComplexOrder_AutoConfirmSplit
-func (m *Manager) CreateComplexOrderWithAutoConfirm(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, origin Origin) (*orders.Order, error) {
-	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, true, "", "", "", origin)
-}
-
-// CreateComplexOrderWithPayload is CreateComplexOrder with the confirm policy
-// and the payload named. origin is required (Origin).
-func (m *Manager) CreateComplexOrderWithPayload(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadCode string, origin Origin) (*orders.Order, error) {
-	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, autoConfirm, payloadCode, "", "", origin)
-}
-
-// CreateComplexOrderSibling creates a complex order and records the
-// two-robot swap sibling UUID on the outbound ComplexOrderRequest, so Core
-// can pair the legs at intake — before the removal leg's synchronous
-// dispatch claims the line bin. siblingUUID is the *other* leg's edge UUID,
-// or "" for a leg with none. origin is required (Origin).
-func (m *Manager) CreateComplexOrderSibling(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadCode, siblingUUID string, origin Origin) (*orders.Order, error) {
-	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, autoConfirm, payloadCode, siblingUUID, "", origin)
+// CreateHoldComplexOrder is CreateHoldMoveOrder for a line with a light curtain:
+// an order whose steps wait before they lift. Core sets the hold on the bin its
+// pickup names, bin, or refuses the order (protocol.ComplexOrderRequest.QualityHoldBy).
+// It is confirmed on this Edge at its delivery, as every move to containment is.
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+func (m *Manager) CreateHoldComplexOrder(processNodeID *int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, payloadCode string, bin SeenBin, heldBy string, origin Origin) (*orders.Order, error) {
+	return m.createComplexOrder(processNodeID, 1, deliveryNode, processNodeName, steps, true, payloadCode, "", "", namedBin{SeenBin: bin, holdBy: heldBy}, origin)
 }
 
 // CreateComplexOrderPaired creates one leg of a swap whose two uuids were both
 // minted before either create (NewOrderUUID), so each leg names its partner:
 // neither leg is ever unpaired, and which is created first does not decide the
 // pairing. It still decides which leg Core sees first, since the outbox drains
-// in id order: that is which robot is asked for first.
+// in id order: that is which robot is asked for first. siblingUUID goes on the
+// request, so Core pairs the legs at intake; "" for a leg with no partner.
+// PIN: TestCreateComplexOrderPaired_CarriesSiblingUUID
 func (m *Manager) CreateComplexOrderPaired(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadCode, siblingUUID, orderUUID string, origin Origin) (*orders.Order, error) {
-	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, autoConfirm, payloadCode, siblingUUID, orderUUID, origin)
+	return m.createComplexOrder(processNodeID, quantity, deliveryNode, processNodeName, steps, autoConfirm, payloadCode, siblingUUID, orderUUID, namedBin{}, origin)
 }
 
 // NewOrderUUID mints an order uuid, for a caller that makes a pair and mints
 // both before either create (CreateComplexOrderPaired).
 func NewOrderUUID() string { return uuid.New().String() }
 
-func (m *Manager) createComplexOrder(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadOverride, siblingUUID, presetUUID string, origin Origin) (*orders.Order, error) {
+func (m *Manager) createComplexOrder(processNodeID *int64, quantity int64, deliveryNode, processNodeName string, steps []protocol.ComplexOrderStep, autoConfirm bool, payloadOverride, siblingUUID, presetUUID string, bin namedBin, origin Origin) (*orders.Order, error) {
 	// The caller's for half of a pre-minted pair; minted here otherwise.
 	orderUUID := presetUUID
 	if orderUUID == "" {
@@ -417,6 +385,8 @@ func (m *Manager) createComplexOrder(processNodeID *int64, quantity int64, deliv
 		KeyRoute:         keyRoute,
 		OriginID:         origin.ID,
 		OriginClass:      origin.Class,
+		QualityHoldBy:    bin.holdBy,
+		Epoch:            bin.Epoch,
 	})
 	orderID, err := m.createAndQueue(env, envErr, func(tx *sql.Tx) (int64, error) {
 		id, err := orders.Create(tx, orderUUID, TypeComplex,

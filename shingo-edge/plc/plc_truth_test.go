@@ -94,7 +94,7 @@ func TestPLCTruth_ResetIsCountedAsATick(t *testing.T) {
 	if len(got) != 2 || got[1] != (emittedDelta{3, "reset"}) {
 		t.Errorf("emitted deltas = %+v, want {10 \"\"} then {3 reset}", got)
 	}
-	if reads := em.counted(); len(reads) != 2 || reads[1].NewCount != 3 {
+	if reads := em.counted(); len(reads) != 2 || reads[1].Tags[0].Value != 3 {
 		t.Errorf("counted reads = %+v, want the reset's read at 3", reads)
 	}
 }

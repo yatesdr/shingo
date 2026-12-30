@@ -1,9 +1,6 @@
 package engine
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"shingo/protocol"
@@ -16,30 +13,6 @@ import (
 // is in flight), so a loop of two legs created and cancelled together, again
 // and again (as at Springfield), has nothing to re-arm.
 
-// occupiedStub answers node-bins "occupied" for every node asked, so the
-// REQUEST really builds a pair (no node-empty downgrade). A failed write is
-// reported with Errorf: the handler runs on the server's goroutine.
-func occupiedStub(t *testing.T) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/telemetry/node-bins" {
-			http.NotFound(w, r)
-			return
-		}
-		var rows []string
-		for _, n := range strings.Split(r.URL.Query().Get("nodes"), ",") {
-			if n != "" {
-				rows = append(rows, `{"node_name":"`+n+`","occupied":true}`)
-			}
-		}
-		if _, err := w.Write([]byte("[" + strings.Join(rows, ",") + "]")); err != nil {
-			t.Errorf("occupied stub: write the node-bins answer: %v", err)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
-
 func TestDrySource_APairQueuesAndDoesNotReArm(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
@@ -47,7 +20,6 @@ func TestDrySource_APairQueuesAndDoesNotReArm(t *testing.T) {
 	eng := testEngine(t, db)
 	testutil.MustNoErr(t, db.ReplaceSourcingState([]protocol.SourcingState{{ProcessID: "DRYQ-PROC", StyleID: "DRYQ-STYLE",
 		Status: "red", Missing: []string{"PART-C"}, Absent: []string{"PART-C"}}}), "the feed: no bin of the part anywhere")
-	bridgeCore(t, eng, occupiedStub(t).URL)
 
 	res, err := eng.RequestNodeMaterial(nodeID, 1)
 	if err != nil {

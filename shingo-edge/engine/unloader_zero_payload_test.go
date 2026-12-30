@@ -38,12 +38,17 @@ func TestUnloaderSweep_ZeroPayloadSharedWindow_ZeroReads(t *testing.T) {
 		t.Errorf("DB statements = %d, want 0 (no read, no ask)", got)
 	}
 
-	if _, err := eng.RequestFullBin(nodeID, "PART-A"); err == nil || !strings.Contains(err.Error(), "not in allowed list") {
+	if _, err := eng.RequestFullBin(nodeID, "PART-A", nil); err == nil || !strings.Contains(err.Error(), "not in allowed list") {
 		t.Errorf("RequestFullBin at a zero-payload unloader = %v, want the allowed-list refusal", err)
 	}
 	active, err := db.ListActiveOrdersByProcessNode(nodeID)
 	testutil.MustNoErr(t, err, "list orders")
 	if len(active) != 0 {
 		t.Errorf("orders at the window = %d, want 0", len(active))
+	}
+	var open int
+	testutil.MustNoErr(t, db.DB.QueryRow(`SELECT count(*) FROM demand_origins_open`).Scan(&open), "read open episodes")
+	if open != 0 {
+		t.Errorf("demand episodes open = %d, want 0: a refused request is no demand", open)
 	}
 }

@@ -2,7 +2,6 @@ package engine
 
 import (
 	"shingo/protocol/testutil"
-	"shingoedge/orders"
 	"testing"
 
 	"shingo/protocol"
@@ -14,7 +13,7 @@ import (
 // the deletion depends on. See TIER1-BRIEF.md.
 
 // Gate 1 (BUG-1, one identity for one loader): the operator path (RequestEmptyBin)
-// and the L1 push (stageOperatorEmpty on the aggregate loader) must name the SAME
+// and the L1 push (maybeStageLoaderEmpty on the aggregate loader) must name the SAME
 // loader for one physical loader. Pre-fix the operator path built its loader from
 // the claim (ID = node NAME) while the push used the aggregate (ID = token), and the
 // two were counted apart. The count is Core's now (the loader.retrieve ask), so the
@@ -29,7 +28,7 @@ func TestTier1_BUG1_OperatorAndDemandShareLoaderKey(t *testing.T) {
 	nodeID := seedCapManualSwap(t, db, "PROC-X1", "PLK_X1", protocol.ClaimRoleProduce, []string{"PART-X"}, 2, false)
 	seedCoreLoader(t, eng, sharedLoaderInfo("PLK_X1", "produce", "threshold", "PART-X", 0, 100))
 
-	if _, err := eng.RequestEmptyBin(nodeID, "PART-X"); err != nil {
+	if _, err := eng.RequestEmptyBin(nodeID, "PART-X", nil); err != nil {
 		t.Fatalf("RequestEmptyBin: %v", err)
 	}
 	if got := core.lastAsk().LoaderKey; got != "loader:PLK_X1" {
@@ -39,8 +38,11 @@ func TestTier1_BUG1_OperatorAndDemandShareLoaderKey(t *testing.T) {
 	if err != nil || dl == nil {
 		t.Fatalf("LoaderAt(PLK_X1) = %v, %v", dl, err)
 	}
-	if _, err := eng.stageOperatorEmpty(dl, "PART-X", 1, "", orders.NoDemand()); err != nil {
-		t.Fatalf("stageOperatorEmpty: %v", err)
+	asked := core.asks.Load()
+	eng.maybeStageLoaderEmpty(dl)
+	awaitAsks(t, eng)
+	if n := core.asks.Load() - asked; n != 1 {
+		t.Fatalf("the push sent %d asks, want 1", n)
 	}
 	if got := core.lastAsk().LoaderKey; got != "loader:PLK_X1" {
 		t.Errorf("push asked for loader %q, want loader:PLK_X1", got)

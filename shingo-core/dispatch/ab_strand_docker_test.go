@@ -96,7 +96,7 @@ func abStrandFixture(t *testing.T, prefix string, v abStrand) *abStrandRun {
 		steps[0].WaitKind, steps[0].WaitLane = WaitKindLane, lane.ID
 		raw, err := json.Marshal(steps)
 		testutil.MustNoErr(t, err, "marshal the holder's steps")
-		testutil.MustNoErr(t, db.UpdateOrderStepsJSON(h.ID, string(raw)), "park the holder at the dug lane's mark")
+		testutil.MustNoErr(t, testdb.SeedPlan(db, h.ID, string(raw)), "park the holder at the dug lane's mark")
 		h = prReloadUUID(t, db, hUUID)
 	}
 	if v.releaseHolder {

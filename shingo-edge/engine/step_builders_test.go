@@ -55,14 +55,14 @@ func TestBuildSwapChangeoverSteps_SingleRobot(t *testing.T) {
 		t.Error("expected the evac order to auto-confirm")
 	}
 	want := []protocol.ComplexOrderStep{
-		{Action: "pickup", Node: "MARKET"},
+		{Action: "pickup", Node: "MARKET", Takes: protocol.TakesNew},
 		{Action: "dropoff", Node: "IN-STAGE", ExclusiveSlot: true},
 		stationWait("CORE-A", release.PurposeReady),
-		{Action: "pickup", Node: "CORE-A"},
+		{Action: "pickup", Node: "CORE-A", Takes: protocol.TakesOld},
 		{Action: "dropoff", Node: "OUT-STAGE", ExclusiveSlot: true},
-		{Action: "pickup", Node: "IN-STAGE"},
+		{Action: "pickup", Node: "IN-STAGE", Takes: protocol.TakesOwn},
 		{Action: "dropoff", Node: "CORE-B"},
-		{Action: "pickup", Node: "OUT-STAGE"},
+		{Action: "pickup", Node: "OUT-STAGE", Takes: protocol.TakesOwn},
 		{Action: "dropoff", Node: "DEST-FINAL"},
 	}
 	if len(disp.EvacSteps()) != len(want) {
@@ -116,10 +116,10 @@ func TestBuildSwapChangeoverSteps_TwoRobot(t *testing.T) {
 	}
 
 	wantA := []protocol.ComplexOrderStep{
-		{Action: "pickup", Node: "MARKET"},
+		{Action: "pickup", Node: "MARKET", Takes: protocol.TakesNew},
 		{Action: "dropoff", Node: "IN-STAGE", ExclusiveSlot: true},
 		stationWait("IN-STAGE", release.PurposeReady),
-		{Action: "pickup", Node: "IN-STAGE"},
+		{Action: "pickup", Node: "IN-STAGE", Takes: protocol.TakesOwn},
 		{Action: "dropoff", Node: "CORE"},
 	}
 	if len(stepsA) != len(wantA) {
@@ -136,7 +136,7 @@ func TestBuildSwapChangeoverSteps_TwoRobot(t *testing.T) {
 
 	wantB := []protocol.ComplexOrderStep{
 		stationWait("CORE", release.PurposeReady),
-		{Action: "pickup", Node: "CORE"},
+		{Action: "pickup", Node: "CORE", Takes: protocol.TakesOld},
 		{Action: "dropoff", Node: "DEST"},
 	}
 	if len(stepsB) != len(wantB) {
@@ -176,9 +176,9 @@ func TestBuildSwapChangeoverSteps_PressIndex_2Pos(t *testing.T) {
 
 	wantR1 := []protocol.ComplexOrderStep{
 		stationWait("FRONT", release.PurposeReady),
-		{Action: "pickup", Node: "FRONT"},
+		{Action: "pickup", Node: "FRONT", Takes: protocol.TakesOld},
 		{Action: "dropoff", Node: "DEST"},
-		{Action: "pickup", Node: "MARKET"},
+		{Action: "pickup", Node: "MARKET", Takes: protocol.TakesNew},
 		{Action: "dropoff", Node: "BACK"},
 	}
 	if len(r1) != len(wantR1) {
@@ -196,7 +196,7 @@ func TestBuildSwapChangeoverSteps_PressIndex_2Pos(t *testing.T) {
 
 	wantR2 := []protocol.ComplexOrderStep{
 		stationWait("BACK", release.PurposeReady),
-		{Action: "pickup", Node: "BACK"},
+		{Action: "pickup", Node: "BACK", ElseFrom: "MARKET", Takes: protocol.TakesNew},
 		{Action: "dropoff", Node: "FRONT"},
 	}
 	if len(r2) != len(wantR2) {
@@ -244,9 +244,9 @@ func TestBuildPressIndexPerPositionSwap_FiveStepSequence(t *testing.T) {
 	// looking for the outgoing part to restock a position that has changed over.
 	want := []protocol.ComplexOrderStep{
 		stationWait("POS-A", release.PurposeReady),
-		{Action: "pickup", Node: "POS-A"},
+		{Action: "pickup", Node: "POS-A", Takes: protocol.TakesOld},
 		{Action: "dropoff", Node: "DEST"},
-		{Action: "pickup", Node: "MARKET", Empty: true, PayloadCode: "PART-B"},
+		{Action: "pickup", Node: "MARKET", Empty: true, PayloadCode: "PART-B", Takes: protocol.TakesNew},
 		{Action: "dropoff", Node: "POS-A"},
 	}
 	if len(disp.SupplySteps()) != len(want) {
@@ -323,11 +323,11 @@ func TestBuildSwapChangeoverSteps_Sequential_ParkedSideWaitsAtItsOwnNode(t *test
 	disp := BuildSwapChangeoverSteps(from, to, "CORE-A" /* inactive */, "CORE-B" /* active */)
 
 	want := []protocol.ComplexOrderStep{
-		stationWait("CORE-A", release.PurposeReady), // operator release, per node
-		{Action: "pickup", Node: "CORE-A"},          // evac what is standing here
-		{Action: "dropoff", Node: "DEST"},           // old bin to destination
-		{Action: "pickup", Node: "MARKET"},          // fetch new — AFTER the old one clears
-		{Action: "dropoff", Node: "CORE-A"},         // deliver new
+		stationWait("CORE-A", release.PurposeReady),                  // operator release, per node
+		{Action: "pickup", Node: "CORE-A", Takes: protocol.TakesOld}, // evac what is standing here
+		{Action: "dropoff", Node: "DEST"},                            // old bin to destination
+		{Action: "pickup", Node: "MARKET", Takes: protocol.TakesNew}, // fetch new — AFTER the old one clears
+		{Action: "dropoff", Node: "CORE-A"},                          // deliver new
 	}
 	if len(disp.SupplySteps()) != len(want) {
 		t.Fatalf("supply: expected %d steps, got %d: %+v", len(want), len(disp.SupplySteps()), disp.SupplySteps())
@@ -369,11 +369,11 @@ func TestBuildSwapChangeoverSteps_Sequential_ActiveSideWaitsForCutover(t *testin
 	disp := BuildSwapChangeoverSteps(from, to, "CORE-A" /* inactive */, "CORE-B" /* active */)
 
 	want := []protocol.ComplexOrderStep{
-		stationWait("CORE-B", release.PurposeReady), // park at my own position, hold for cutover
-		{Action: "pickup", Node: "CORE-B"},          // evac old active, once pull has flipped away
-		{Action: "dropoff", Node: "DEST"},           // old bin to destination
-		{Action: "pickup", Node: "MARKET"},          // fetch new
-		{Action: "dropoff", Node: "CORE-B"},         // deliver new
+		stationWait("CORE-B", release.PurposeReady),                  // park at my own position, hold for cutover
+		{Action: "pickup", Node: "CORE-B", Takes: protocol.TakesOld}, // evac old active, once pull has flipped away
+		{Action: "dropoff", Node: "DEST"},                            // old bin to destination
+		{Action: "pickup", Node: "MARKET", Takes: protocol.TakesNew}, // fetch new
+		{Action: "dropoff", Node: "CORE-B"},                          // deliver new
 	}
 	if len(disp.SupplySteps()) != len(want) {
 		t.Fatalf("supply: expected %d steps, got %d: %+v", len(want), len(disp.SupplySteps()), disp.SupplySteps())
@@ -422,9 +422,9 @@ func TestBuildSwapChangeoverSteps_SequentialUnpaired_OneLegAtItsNode(t *testing.
 		disp := BuildSwapChangeoverSteps(from, to, "", "")
 		want := []protocol.ComplexOrderStep{
 			stationWait("CORE", release.PurposeReady),
-			{Action: "pickup", Node: "CORE"},
+			{Action: "pickup", Node: "CORE", Takes: protocol.TakesOld},
 			{Action: "dropoff", Node: "DEST"},
-			{Action: "pickup", Node: "MARKET", Empty: role == protocol.ClaimRoleProduce},
+			{Action: "pickup", Node: "MARKET", Empty: role == protocol.ClaimRoleProduce, Takes: protocol.TakesNew},
 			{Action: "dropoff", Node: "CORE"},
 		}
 		if !reflect.DeepEqual(disp.SupplySteps(), want) {
@@ -518,7 +518,7 @@ func TestBuildReleaseSteps(t *testing.T) {
 	if len(steps) != 2 {
 		t.Fatalf("expected 2 steps, got %d", len(steps))
 	}
-	if steps[0] != (protocol.ComplexOrderStep{Action: "pickup", Node: "CORE-NODE"}) {
+	if steps[0] != (protocol.ComplexOrderStep{Action: "pickup", Node: "CORE-NODE", Takes: protocol.TakesOld}) {
 		t.Errorf("step 0: got %+v", steps[0])
 	}
 	if steps[1] != (protocol.ComplexOrderStep{Action: "dropoff", Node: "DEST"}) {
@@ -526,8 +526,8 @@ func TestBuildReleaseSteps(t *testing.T) {
 	}
 }
 
-// Edge case: missing OutboundDestination → dropoff step has no Node.
-// Core uses payload-based routing (global fallback).
+// Edge case: missing OutboundDestination → dropoff step has no Node, which Core
+// refuses at intake (TestComplexIntake_RefusesASetDownThatNamesNoNode).
 func TestBuildReleaseSteps_MissingDestination(t *testing.T) {
 	t.Parallel()
 	claim := &processes.NodeClaim{
@@ -543,12 +543,12 @@ func TestBuildReleaseSteps_MissingDestination(t *testing.T) {
 	if steps[0].Action != "pickup" || steps[0].Node != "CORE-NODE" {
 		t.Errorf("step 0: got %+v, want pickup CORE-NODE", steps[0])
 	}
-	// Step 1: dropoff with no node — Core resolves via payloadCode
+	// Step 1: dropoff with no node
 	if steps[1].Action != "dropoff" {
 		t.Errorf("step 1 action: got %q, want dropoff", steps[1].Action)
 	}
 	if steps[1].Node != "" {
-		t.Errorf("step 1 node: got %q, want empty string (payload-based fallback)", steps[1].Node)
+		t.Errorf("step 1 node: got %q, want none", steps[1].Node)
 	}
 }
 
@@ -695,15 +695,9 @@ func TestRefillPickup_ConsumeChangeoverAsksForTheIncomingPayload(t *testing.T) {
 }
 
 // TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift: a changeover R2's
-// on-deck pickup is the steady-state R2's, for both roles, flipped and
-// unflipped: Empty and naming no part on a produce
-// press (it indexes an empty), naming no part and not Empty on a consume one
-// (it indexes a full of the part the order carries, the outgoing style's).
-// Core binds what a pickup's step says it lifts (rule 5: a pickup naming a
-// part takes stock of it), so the produce pickup that named the outgoing part
-// held for good under that rule; and Core leaves a changeover's leg out of its
-// vacant-pickup fetch by its episode's kind, so the step carries no label for
-// that.
+// on-deck pickup asks for the bin the line is to run on, for both roles, flipped
+// and unflipped: an empty for the entering part on a produce press, a full of it
+// on a consume one. The steady-state R2 names no part: the order's is its own.
 func TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift(t *testing.T) {
 	t.Parallel()
 	for _, role := range []protocol.ClaimRole{protocol.ClaimRoleProduce, protocol.ClaimRoleConsume} {
@@ -728,8 +722,8 @@ func TestPressIndexChangeoverR2_OnDeckPickupsSayWhatTheyLift(t *testing.T) {
 					continue
 				}
 				onDeck++
-				if want := role == protocol.ClaimRoleProduce; s.Empty != want || s.PayloadCode != "" {
-					t.Errorf("%s flipped=%v: pickup at %s is Empty=%v naming %q; want Empty=%v naming nothing",
+				if want := role == protocol.ClaimRoleProduce; s.Empty != want || s.PayloadCode != "NEW" {
+					t.Errorf("%s flipped=%v: pickup at %s is Empty=%v naming %q; want Empty=%v naming NEW",
 						role, flipped, s.Node, s.Empty, s.PayloadCode, want)
 				}
 			}

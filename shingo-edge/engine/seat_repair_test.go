@@ -11,6 +11,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 	"shingoedge/domain"
 	"shingoedge/messaging"
 	"shingoedge/orders"
@@ -106,13 +107,12 @@ func stampedCartAt(node string, binID, epoch int64, count int, part string, seq 
 // noCart is Core with no cart at any node, for answerSeatRepairs.
 func noCart(string) *protocol.BinLanded { return nil }
 
-// TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart: a
-// seat bound cart A at stamp 5 is emptied by a LOAD whose answer named no cart
-// (processes.SetRuntimeForLoad), which keeps the seat's placed_seq; Core still
-// has A there, placed at 5, so the seat repair's landing carries 5, the
-// seat's own stamp, and must bind A again: the repair lands on an equal stamp
-// (processes.BindLanding), not only on a newer one.
-func TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart(t *testing.T) {
+// TestRepairLanding_AnEmptySeatIsReboundAtItsOwnStamp: a seat bound cart A at
+// stamp 5 is emptied and keeps its placed_seq; Core still has A there, placed
+// at 5, so the seat repair's landing carries 5, the seat's own stamp, and must
+// bind A again: the repair lands on an equal stamp (processes.BindLanding), not
+// only on a newer one.
+func TestRepairLanding_AnEmptySeatIsReboundAtItsOwnStamp(t *testing.T) {
 	t.Parallel()
 	const a, placedA = int64(9311), int64(5)
 	const node = "SRL-NODE"
@@ -121,12 +121,10 @@ func TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart(t *
 	eng.setAskKinds([]string{protocol.AskSeatRepair})
 	_, nodeID, _, _ := emptySeat(t, eng, "SRL", "PART-SRL", 100)
 	eng.HandleBinLanded(landing(node, a, 1, 30, "PART-SRL", placedA))
-	landed, err := eng.db.SetProcessNodeRuntimeForLoadIn(eng.db.DB, processes.CarrierOf(runtimeOf(t, eng, nodeID)),
-		nil, nil, 1, 30)
-	testutil.MustNoErr(t, err, "a LOAD naming no cart")
-	if rt := runtimeOf(t, eng, nodeID); !landed || rt.ActiveBinID != nil || cartOf(rt.PlacedSeq) != placedA {
-		t.Fatalf("the LOAD naming no cart left cart %d at stamp %d (landed %t), want none at %d",
-			cartOf(rt.ActiveBinID), cartOf(rt.PlacedSeq), landed, placedA)
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, nil, 1, 30), "empty the seat")
+	if rt := runtimeOf(t, eng, nodeID); rt.ActiveBinID != nil || cartOf(rt.PlacedSeq) != placedA {
+		t.Fatalf("the emptied seat holds cart %d at stamp %d, want none at %d",
+			cartOf(rt.ActiveBinID), cartOf(rt.PlacedSeq), placedA)
 	}
 
 	eng.reconcileActiveBinAfterCancel(nodeID)
@@ -297,6 +295,7 @@ func TestRepairLanding_TheCartOurOrderDeliveredKeepsThePile(t *testing.T) {
 			t.Parallel()
 			eng := testEngine(t, testEngineDB(t))
 			eng.wireEventHandlers()
+			beforeAnyAck(eng)
 			if !tc.restart {
 				eng.setAskKinds([]string{protocol.AskSeatRepair})
 			}
@@ -543,10 +542,10 @@ func TestSeatRepair_OneAskPerSeat(t *testing.T) {
 }
 
 // floorPass is one scan of the stranded monitor: the seat repair's floor pass.
-func floorPass(eng *Engine) { (&strandedMonitor{eng: eng}).tick(time.Time{}) }
+func floorPass(eng *Engine) { (&strandedMonitor{eng: eng}).sweep() }
 
-// seatRepairEngine is an engine whose Core answers kinds, its feed book's clock
-// a second behind the wall clock that stamps a snapshot's receipt (holdFeed),
+// seatRepairEngine is an engine whose Core answers kinds, its feed clock a
+// second behind the wall clock that stamps a snapshot's receipt (corecopy),
 // so a snapshot applied straight after an ack reads as newer than the ack, as
 // it is, on a clock as coarse as Windows' tick.
 func seatRepairEngine(t *testing.T, kinds ...string) *Engine {
@@ -591,7 +590,7 @@ func TestSeatRepair_TheCompare(t *testing.T) {
 				tc.saw.ClosedBinID, tc.core, got, tc.holds)
 		}
 	}
-	c := indexNodeBins(protocol.NodeBinsSnapshot{Rows: []protocol.NodeBinsRow{
+	c := corecopy.IndexBins(protocol.NodeBinsSnapshot{Rows: []protocol.NodeBinsRow{
 		{Node: "EMPTY", State: protocol.BinsStateEmpty},
 		{Node: "ONE", State: protocol.BinsStateOccupied, Occupied: true, BinID: 7, Bins: 1},
 		{Node: "TWO", State: protocol.BinsStateOccupied, Occupied: true, BinID: 7, Bins: 2},
@@ -658,6 +657,51 @@ func TestSeatRepair_TwoConfirmsAskOnce(t *testing.T) {
 	floorPass(eng)
 	if asked := answerSeatRepairs(t, eng, coreHas(d, "PART-SRW"), false); len(asked) != 1 || asked[0].Saw.BinID != c {
 		t.Errorf("the changed difference confirmed twice asked %+v, want one ask naming cart %d", asked, c)
+	}
+}
+
+// TestSeatRepair_ARestartedEdgeComparesItsSeatsOnce: a seat that differs from
+// the bins copy a restart read back is seen at the first word Core gives on the
+// copy, so it is asked about two acks on. That word is the ack that confirms
+// the copy, which brings no snapshot, or the snapshot that takes the copy's
+// place, though nothing at the seat's node changed in it.
+func TestSeatRepair_ARestartedEdgeComparesItsSeatsOnce(t *testing.T) {
+	t.Parallel()
+	const a, b = int64(9461), int64(9462)
+	const node = "SRB-NODE"
+	for _, tc := range []struct {
+		name string
+		word func(t *testing.T, eng *Engine)
+	}{
+		{"Core confirms the copy", func(_ *testing.T, eng *Engine) { ackHeld(eng) }},
+		{"Core sends newer bins", func(t *testing.T, eng *Engine) {
+			eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: []string{protocol.AskSeatRepair},
+				Feeds: map[string]string{protocol.FeedBins: "newer"}})
+			testutil.MustNoErr(t, pushBins(eng, occupiedRow(node, b, 2), occupiedRow("SYN-A9", 7, 1)), "the newer bins")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			first := seatRepairEngine(t, protocol.AskSeatRepair)
+			emptySeat(t, first, "SRB", "PART-SRB", 100)
+			first.HandleBinLanded(landing(node, a, 1, 30, "PART-SRB", 5))
+			ackHeld(first)
+			testutil.MustNoErr(t, pushBins(first, occupiedRow(node, b, 2)), "Core has cart B")
+
+			eng := restartedEdge(t, first)
+			eng.setAskKinds([]string{protocol.AskSeatRepair})
+			eng.feeds.now = first.feeds.now
+			tc.word(t, eng)
+			if _, _, restored := eng.FeedTimes(protocol.FeedBins); restored {
+				t.Error("after Core's word the copy still reads as read back: every ack would compare the seats again")
+			}
+			ackHeld(eng)
+			ackHeld(eng)
+			floorPass(eng)
+			if asked := answerSeatRepairs(t, eng, coreHas(b, "PART-SRB"), false); len(asked) != 1 || asked[0].Saw.BinID != a {
+				t.Errorf("two acks after Core's first word the difference asked %+v, want one ask naming cart %d", asked, a)
+			}
+		})
 	}
 }
 
@@ -873,6 +917,26 @@ func TestSeatRepair_ARepairThatCannotHealIsAskedOnce(t *testing.T) {
 	}
 }
 
+// TestSeatRepair_WhatItCannotHealSaysWhatHelps: the journal's line on such a seat names
+// what a person does. A count alone does not help: Core refuses it for a bin it has
+// somewhere else (its refusal says the same), so the bin is moved on Core's page first.
+func TestSeatRepair_WhatItCannotHealSaysWhatHelps(t *testing.T) {
+	logged := captureLog(t)
+	const a, b = int64(9563), int64(9564)
+	const node = "SRW-NODE"
+	eng := seatRepairEngine(t, protocol.AskSeatRepair)
+	_, nodeID, _, _ := emptySeat(t, eng, "SRW", "PART-SRW", 100)
+	eng.HandleBinLanded(landing(node, a, 1, 30, "PART-SRW", 10))
+	ackHeld(eng)
+	testutil.MustNoErr(t, pushBins(eng, stampedRow(node, b, 2, 3)), "Core's copy")
+	eng.reconcileActiveBinAfterCancel(nodeID)
+	answerSeatRepairs(t, eng, stampedCartAt(node, b, 2, 40, "PART-SRW", 3), false)
+	const helps = "on Core's page, move the bin that stands at SRW-NODE there first, and bin 9564 off it where that is another; then count it"
+	if got := logged.String(); strings.Count(got, helps) != 1 {
+		t.Errorf("the journal says\n%s\nwant once: %s", got, helps)
+	}
+}
+
 // TestSeatRepair_ASharedNameAsksForTheSeatALandingBinds: two seats at one node
 // name compare as one. Neither asks while either holds Core's cart (here the
 // seat an order of its process brought it to); when neither does, only the
@@ -984,6 +1048,7 @@ func TestSeatRepair_ADeliveredNotBoundBeforeTheFirstAckAsksOnIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			eng := testEngine(t, testEngineDB(t))
+			beforeAnyAck(eng)
 			eng.wireEventHandlers()
 			_, nodeID, _, _ := emptySeat(t, eng, "SRK", "PART-SRK", 100)
 			deliver(t, eng, nodeID, "uuid-srk", "SRK-NODE", cart)
@@ -1462,21 +1527,10 @@ func applyBins(t *testing.T, eng *Engine, rows ...protocol.NodeBinsRow) {
 // or stamp changes between pushes): it quotes a bins digest eng does not
 // hold, and every other feed as eng holds it, as ackHeld does.
 func ackMovedOn(eng *Engine) {
-	feeds := map[string]string{}
-	eng.feeds.mu.Lock()
-	for key, h := range eng.feeds.held {
-		feeds[key] = h.digest
-	}
-	eng.feeds.mu.Unlock()
+	feeds := heldFeeds(eng)
 	feeds[protocol.FeedBins] = "moved-on:" + feeds[protocol.FeedBins]
-	asks := []string{}
-	eng.asks.mu.Lock()
-	for k := range eng.asks.kinds {
-		asks = append(asks, k)
-	}
-	eng.asks.mu.Unlock()
 	_, own, _ := eng.binWatchList()
-	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: feeds, Owned: ownedBinWatch(own), Asks: asks})
+	eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: feeds, Owned: ownedBinWatch(own), Asks: kindsNow(eng)})
 }
 
 // TestSeatRepair_OnABusyLineTheSeatsOwnCartConfirms: the heal of
@@ -1885,7 +1939,7 @@ func TestSeatRepair_EveryDoorThatMakesASeatAsksForIt(t *testing.T) {
 			to, err := eng.db.CreateStyle("SDO-TO", "", p)
 			testutil.MustNoErr(t, err, "to style")
 			old := noSeatRow(t, eng, p, "SDO-OLD")
-			_, err = eng.changeoverService.Create(p, &from, to, "test", "", nil, []processes.NodeTaskInput{
+			_, err = eng.changeoverService.Create(p, &from, to, "test", "", []processes.NodeTaskInput{
 				{ProcessID: p, CoreNodeName: "SDO-OLD", Situation: "add", State: "waiting"},
 				{ProcessID: p, CoreNodeName: "SDO-MINT", Situation: "add", State: "waiting"},
 			}, nil, []processes.Node{old})
@@ -1896,6 +1950,7 @@ func TestSeatRepair_EveryDoorThatMakesASeatAsksForIt(t *testing.T) {
 			processID, _, toStyleID := seedMarkedPressScenario(t, eng.db)
 			eng.wireEventHandlers()
 			coreNeverAnswers(t, eng)
+			answerChangeovers(eng)
 			_, err := eng.StartProcessChangeover(processID, toStyleID, "test", "")
 			testutil.MustNoErr(t, err, "start changeover")
 			return []string{"PRESS-A", "PRESS-B"}, 0
@@ -1968,6 +2023,7 @@ func TestSeatRepair_ASeatMadeBeforeTheFirstAckAsksOnIt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			eng := testEngine(t, testEngineDB(t))
+			beforeAnyAck(eng)
 			processID, err := eng.db.CreateProcess("SMB-PROC", "", "", "", false)
 			testutil.MustNoErr(t, err, "process")
 			styleID, err := eng.db.CreateStyle("SMB-STYLE", "", processID)
@@ -2020,7 +2076,7 @@ func TestSeatRepair_ADrawAfterAMadeSeatsBindChargesTheCart(t *testing.T) {
 	eng := seatRepairEngine(t, protocol.AskSeatRepair)
 	processID, styleID, nodeID := seatMadeByAClaim(t, eng, "SMD")
 	answerSeatRepairs(t, eng, stampedCartAt("SMD-NODE", cart, 2, 40, "PART-SMD", stamp), false)
-	eng.handleCounterDelta(CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1})
+	countStrokes(eng, CounterDeltaEvent{ProcessID: processID, StyleID: styleID, Delta: 1})
 	var d stationlog.Draw
 	lastOf(t, eng.db, stationlog.KindDraw, &d)
 	told := int64(-1)
@@ -2135,6 +2191,7 @@ func TestSeatRepair_SeatsPastTheCapStayOwedToTheNextAck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			eng := testEngine(t, testEngineDB(t))
+			lastRunsWord(t, eng, protocol.AskSeatRepair)
 			if !tc.boot {
 				eng.setAskKinds([]string{protocol.AskSeatRepair})
 			}

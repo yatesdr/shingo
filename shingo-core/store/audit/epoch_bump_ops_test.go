@@ -40,12 +40,12 @@ func TestEpochBumpOpsCoversEveryBumpSite(t *testing.T) {
 	sites := regexp.MustCompile(`(?m)^\s*(?:if\s+)?(?:_|\w+)?(?:,\s*\w+)?\s*(?::?=\s*)?s\.bumpEpoch\(tx,`).
 		FindAllIndex(src, -1)
 
-	// Six sites: set_for_production, clear_and_claim, the clear site (clear_for_reuse,
-	// released_capture_empty), sync_uop_and_claim, and the two unfenced release arms.
-	// edge_rollback's rebase went with the delta applier; its op stays in the set for
-	// its rows on disk. The lift bumps nothing (TestEveryBumpIsBumpEpochRaws).
-	// A NEW SITE is counted.
-	const wantSites = 6
+	// Eight sites: set_for_production's two (setForProductionTx, recordProduced),
+	// the clear's two (ClearForReuseAtTx, ClearForReuseResolved),
+	// clear_and_claim, sync_uop_and_claim, and the two unfenced release arms.
+	// edge_rollback's op stays in the set for its rows on disk. The lift bumps
+	// nothing (TestEveryBumpIsBumpEpochRaws). A NEW SITE is counted.
+	const wantSites = 8
 	if len(sites) != wantSites {
 		t.Errorf("service/bin_manifest.go has %d s.bumpEpoch(tx, …) call sites; this test is "+
 			"pinned at %d.\n\nIf a site was ADDED, find which audit op its function writes "+

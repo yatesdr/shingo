@@ -17,7 +17,8 @@ import (
 // writes nothing. station_log_history_sent holds where the history's stream
 // starts (v71Up). And each reporting point's row carries the log key of its
 // newest counted reading (v71Counted), where the readers of counted reads
-// start. The down step deletes all three and nothing else (v71Down).
+// start. The down step deletes all three and nothing else (v71Down). The
+// history and its stream go again with v83.
 // PIN: TestV71_TheSnapshotsBecomeTheReadingsHistoryOnceAndGoWithTheDownStep
 // PIN: TestV71_AnEdgeAlreadyWritingTheLogTakesOnlyTheSnapshotsBeforeIt
 // PIN: TestV71_EachPointCarriesItsNewestCountedReadingAsTheLastCountWas
@@ -26,23 +27,16 @@ import (
 // kept (14 days by recorded_at, the retention the release before ran).
 const v71HistoryKeep = 14 * 24 * time.Hour
 
-// v71HasTable reports whether station_log_history_sent is there.
-func v71HasTable(q migrate.Querier) (bool, error) {
-	var n int
-	err := q.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'station_log_history_sent'`).Scan(&n)
-	return n > 0, err
-}
-
 // v71Up writes each row's body as the reading Engine.countRead writes beside
 // its snapshot, to the millisecond; a row from before the stamp columns takes
 // its point's process, style 0 and its recorded_at. It stops before the
 // readings the log already holds (v71HistoryEnd). The stream starts above the
 // newest history row, not at the old tick shipper's cursor, and walks down: a
 // tick the old Edge published (a drain is not a consume) may never have
-// reached Core, so logship.Shipper.shipHistory sends every row the old shipper
-// would have sent, newest first (decision D24), and Core, which takes the
-// history era by key, stores exactly the ones it lacks (R2). It is written
-// only when there is a history: a born database holds none.
+// reached Core, so the shipper of v0.24.0 to v0.24.2 sent every row the old
+// shipper would have sent, newest first, and Core, which takes the history era
+// by key, stored the ones it lacked. This build sends none and v83 deletes
+// them. It is written only when there is a history: a born database holds none.
 func v71Up(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS station_log_history_sent (
 		id      INTEGER PRIMARY KEY CHECK (id = 1),
@@ -93,13 +87,13 @@ func v71HasCounted(q migrate.Querier) (bool, error) {
 
 // v71Counted adds reporting_points.last_counted_era and last_counted_id, the
 // log key of the point's newest counted reading (a delta above zero) since its
-// last re-point or move to another process, NULL for none: the counted poll
-// sets them (counters.UpdateReportingPointCounted), a re-point or a move clears
-// them (counters.UpdateReportingPoint, processes.UpdateStyle), a re-key moves
-// them (stationlog.Rekey), and stationlog.LastCounted and LatestWrongPartRun
-// start from them. Once, with the columns, in one pass over the log's readings,
-// the history included: each point starts at its newest counted reading read
-// for its process now.
+// last re-point or move to another process, NULL for none. v85 carries them to
+// the counter's row in line_counters, where the counted poll sets them
+// (counters.UpdateLineCounterRead), a re-point clears them
+// (counters.RepointLineCounter), a re-key moves them (stationlog.Rekey), and
+// stationlog.LastCounted and LatestWrongPartRun start from them. Once, with the
+// columns, in one pass over the log's readings, the history included: each
+// point starts at its newest counted reading read for its process now.
 // PIN: TestV71_EachPointCarriesItsNewestCountedReadingAsTheLastCountWas
 func v71Counted(tx *sql.Tx) error {
 	has, err := v71HasCounted(tx)
@@ -165,17 +159,18 @@ func v71HistoryEnd(tx *sql.Tx) (int64, error) {
 	return before.Int64, nil
 }
 
-// v71Verify holds while station_log_history_sent and reporting_points'
-// last_counted_era and last_counted_id are there. A history era that has aged
-// out is not drift, so the rows are not what it reads. A file that ran v71
-// before the columns came runs it again, which adds them (v71Counted) and
-// writes no history row twice.
+// v71Verify holds while reporting_points' last_counted_era and last_counted_id
+// are there, the part of v71 that stays, or the table itself is gone (v85): v83
+// deletes the history and drops its stream, and a second v71Up would fail on
+// counter_snapshots, which v73 drops.
+// A file that ran v71 before the columns came runs it again, which adds them
+// (v71Counted) and writes no history row twice.
+// PIN: TestV83_TheReadingsHistoryGoesWithItsStream
 func v71Verify(q migrate.Querier) bool {
-	has, err := v71HasTable(q)
-	if err != nil || !has {
-		return false
+	if points, err := v73HasTable(q, "reporting_points"); err != nil || !points {
+		return err == nil
 	}
-	has, err = v71HasCounted(q)
+	has, err := v71HasCounted(q)
 	return err == nil && has
 }
 

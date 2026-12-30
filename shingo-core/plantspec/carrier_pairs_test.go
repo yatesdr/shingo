@@ -31,7 +31,7 @@ func abPlant(t *testing.T, pairedClaims int, carriers int) *Plant {
 			Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A"},
 		{CoreNode: "PRESS-1", Style: "STYLE-A", Role: "produce", SwapMode: "single_robot",
 			Payload: "PART-A", UOPCapacity: 30, InboundStaging: "STAGE-P1-IN", OutboundStaging: "STAGE-P1-OUT",
-			OutboundDestination: "SM-A"},
+			InboundSource: "SM-A", OutboundDestination: "SM-A"},
 	}
 	if pairedClaims > 0 {
 		claims = append(claims,

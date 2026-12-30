@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"shingo/protocol"
-	"shingoedge/domain"
 	"shingoedge/domain/flowspec"
 )
 
@@ -144,9 +143,9 @@ func ClaimSeatProcesses(db DBTX, processID int64) (map[string][]int64, error) {
 // orders) and its piles stay, and readers of positions stop seeing it. What a
 // person set at it is cleared, as the retire cleared it and the removal
 // warning says (domain.PositionClaims): the light curtain, the station
-// counter, a person's auto-reorder off, which becomes the line's switch, as a
-// new runtime row takes it (EnsureRuntimeRow). Enabled, as every seat is.
-// Bumps NodeGeneration: the row leaves a cell picture.
+// counter, and the keepers' rows (a hold a person's cancel set), so the seat's
+// keepers run as the line's switch says. Enabled, as every seat is. Bumps
+// NodeGeneration: the row leaves a cell picture.
 // PIN: TestLooseSave_KeepsAClaimedBackRow
 func DemoteNode(db *sql.DB, id int64) error {
 	tx, err := db.Begin()
@@ -160,12 +159,7 @@ func DemoteNode(db *sql.DB, id int64) error {
 		WHERE id = ? AND deleted_at IS NULL`, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE process_node_runtime_states SET (reorder_hold, reorder_hold_at, reorder_hold_note) = (
-		SELECT CASE WHEN f.turned_on = 0 THEN ?1 ELSE '' END, CASE WHEN f.turned_on = 0 THEN f.at ELSE '' END,
-		       CASE WHEN f.turned_on = 0 THEN f.by ELSE '' END
-		FROM (SELECT 1) LEFT JOIN auto_reorder_flips f ON f.id = (SELECT MAX(id) FROM auto_reorder_flips
-			WHERE process_id = (SELECT process_id FROM process_nodes WHERE id = ?2)))
-		WHERE process_node_id = ?2 AND reorder_hold = ?1`, string(domain.ReorderHoldPersonOff), id); err != nil {
+	if err := dropKeepers(tx, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

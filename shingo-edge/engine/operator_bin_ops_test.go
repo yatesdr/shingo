@@ -10,8 +10,6 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/orders"
-	"shingoedge/store"
-	"shingoedge/store/processes"
 )
 
 // TestConfirmUnloaderU1OnClear_HappyPath verifies the helper finds the
@@ -32,7 +30,7 @@ func TestConfirmUnloaderU1OnClear_HappyPath(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusDelivered)), "set U1 delivered")
 
 	eng := testEngine(t, db)
-	gotID, ok := eng.confirmDeliveredAt("U1-CONF-MSWAP-NODE", false, 0)
+	gotID, ok := eng.confirmDeliveredAt("U1-CONF-MSWAP-NODE", false)
 	if !ok {
 		t.Fatalf("confirmDeliveredAt(U1) returned ok=false; want true (delivered U1 should be found)")
 	}
@@ -62,7 +60,7 @@ func TestConfirmUnloaderU1OnClear_IgnoresL1(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusDelivered)), "set L1 delivered")
 
 	eng := testEngine(t, db)
-	_, ok := eng.confirmDeliveredAt("U1-IGN-L1-MSWAP-NODE", false, 0)
+	_, ok := eng.confirmDeliveredAt("U1-IGN-L1-MSWAP-NODE", false)
 	if ok {
 		t.Error("confirmDeliveredAt(U1) returned ok=true on an L1 (retrieve_empty=true); want false")
 	}
@@ -88,21 +86,17 @@ func TestConfirmUnloaderU1OnClear_RequiresDelivered(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusInTransit)), "set U1 in_transit")
 
 	eng := testEngine(t, db)
-	_, ok := eng.confirmDeliveredAt("U1-NDLV-MSWAP-NODE", false, 0)
+	_, ok := eng.confirmDeliveredAt("U1-NDLV-MSWAP-NODE", false)
 	if ok {
 		t.Error("confirmDeliveredAt(U1) returned ok=true on an in_transit U1; want false (only delivered confirms)")
 	}
 }
 
 // fakeCoreBinServer stands in for Core's telemetry API in the ClearBin tests.
-// It serves /api/telemetry/node-bins (the FetchNodeBins call ClearBin uses to
-// decide whether a bin is physically present) with ONE ROW PER REQUESTED NODE,
-// each carrying its node_name and the given occupancy/payload — the shape Core
-// answers in, so a caller that matches rows by NodeName (the unloader sweep) sees
-// the same thing it sees in production rather than a nameless bins[0]. Everything
-// else (notably the /api/telemetry/bin-clear POST ClearBin proxies) gets
-// {"status":"ok"}. Without it, FetchNodeBins returns nothing → ClearBin treats
-// the window as empty → no empty-out.
+// It serves /api/telemetry/node-bins with one row per requested node, each
+// carrying its node_name and the given occupancy and payload, and
+// /api/telemetry/bin-clear with Core's answer for a window that holds a bin or
+// its refusal for one that does not. Everything else gets {"status":"ok"}.
 func fakeCoreBinServer(t *testing.T, occupied bool, payload string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -119,10 +113,10 @@ func fakeCoreBinServer(t *testing.T, occupied bool, payload string) *httptest.Se
 			return
 		}
 		if r.URL.Path == "/api/telemetry/bin-clear" && !occupied {
-			// Core refuses to clear a node that holds no bin
-			// (TestApiBinClear_NodeWithoutBin_Refuses).
-			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(map[string]string{"error": "no bin at node"})
+			// Core refuses to clear a bin that has left the node
+			// (TestWindowPressDoors_ACopyThatLandsAnHourLate).
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]string{"error": "Core has bin 91 on a robot"})
 			return
 		}
 		if r.URL.Path == "/api/telemetry/bin-clear" {
@@ -135,29 +129,11 @@ func fakeCoreBinServer(t *testing.T, occupied bool, payload string) *httptest.Se
 	return srv
 }
 
-// countMovesTo returns how many active move orders at the node target dest —
-// used to assert the empty-out (U2) fired exactly once (no double).
-func countMovesTo(t *testing.T, db *store.DB, nodeID int64, dest string) (n int, payload string) {
-	t.Helper()
-	all, err := db.ListActiveOrdersByProcessNode(nodeID)
-	testutil.MustNoErr(t, err, "ListActiveOrdersByProcessNode")
-	for _, o := range all {
-		if o.OrderType == orders.TypeMove && o.DeliveryNode == dest {
-			n++
-			payload = o.PayloadCode
-		}
-	}
-	return n, payload
-}
-
-// TestClearBin_FiresEmptyOut_AMRFed: an AMR-fed unloader (a delivered U1 brought
-// the full) is cleared by the operator. ClearBin must (a) confirm the U1 and
-// (b) create EXACTLY ONE empty-out (U2) move to the outbound. The "exactly one"
-// is the regression guard for the refactor: the empty-out now fires from the
-// clear itself, and the old U1-completion handler was removed — if it were still
-// registered, the live completion chain (exercised here via the bridged emitter)
-// would create a second U2.
-func TestClearBin_FiresEmptyOut_AMRFed(t *testing.T) {
+// TestClearBin_ConfirmsTheFullItEmptied: an AMR-fed unloader (a delivered U1
+// brought the full) is cleared by the operator, which is the U1's receipt. The
+// U1's confirm goes through the live completion chain, which files no move:
+// the bin's trip out is Core's, made with the CLEAR.
+func TestClearBin_ConfirmsTheFullItEmptied(t *testing.T) {
 	t.Parallel()
 	srv := fakeCoreBinServer(t, true, "PART-CLR")
 
@@ -170,16 +146,14 @@ func TestClearBin_FiresEmptyOut_AMRFed(t *testing.T) {
 	testutil.MustNoErr(t, db.UpdateOrderStatus(orderID, string(orders.StatusDelivered)), "set U1 delivered")
 
 	eng := testEngine(t, db)
-	// Bridged emitter + wired handlers so ConfirmDelivery's terminal transition
-	// fires EventOrderCompleted through the live completion chain — the U1
-	// retrieve now falls through to normal_replenishment (the unloader_full_in
-	// case is gone). This proves that fall-through creates no second empty-out.
+	// Bridged emitter and wired handlers, so ConfirmDelivery's terminal
+	// transition fires EventOrderCompleted through the live completion chain.
 	eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
 	bridgeCore(t, eng, srv.URL)
 	holdProcessNodes(t, eng, true, "PART-CLR")
 	eng.wireEventHandlers()
 
-	testutil.MustNoErr(t, eng.ClearBin(unloaderNodeID, "", false, nil), "ClearBin")
+	testutil.MustNoErr(t, eng.ClearBin(unloaderNodeID, drawn(eng, unloaderNodeID), "", false, nil), "ClearBin")
 
 	after, err := db.GetOrder(orderID)
 	testutil.MustNoErr(t, err, "reload U1")
@@ -187,47 +161,13 @@ func TestClearBin_FiresEmptyOut_AMRFed(t *testing.T) {
 		t.Errorf("U1 status = %q, want %q (ClearBin should confirm the inbound U1)", after.Status, orders.StatusConfirmed)
 	}
 
-	n, payload := countMovesTo(t, db, unloaderNodeID, "STORAGE-NODE")
-	if n != 1 {
-		t.Errorf("empty-out moves to STORAGE-NODE = %d, want exactly 1 (no double-fire)", n)
-	}
-	if payload != "" {
-		t.Errorf("empty-out payload_code = %q, want \"\" (the U2 names no part, even after a full was cleared)", payload)
+	if moves := scMovesFrom(t, db, "U2-VIA-CLR-MSWAP-NODE"); len(moves) != 0 {
+		t.Errorf("moves the station filed = %d, want 0: the trip out is Core's", len(moves))
 	}
 }
 
-// TestClearBin_FiresEmptyOut_PressFed is the core of the fix: a press/forklift-fed
-// drain has NO inbound U1 (the press delivered the full directly), so the old
-// U1-completion trigger never fired and the empty bin stranded. Driving the
-// empty-out off the CLEAR makes it fire here too — one U2 move, naming no part.
-func TestClearBin_FiresEmptyOut_PressFed(t *testing.T) {
-	t.Parallel()
-	srv := fakeCoreBinServer(t, true, "PRESS-PART")
-
-	db := testEngineDB(t)
-	unloaderNodeID, _ := seedManualSwapClaim(t, db, "U2-PRESS", "consume", "PRESS-PART", "EMPTY-TOTES")
-
-	eng := testEngine(t, db)
-	bridgeCore(t, eng, srv.URL)
-	holdProcessNodes(t, eng, true, "PRESS-PART")
-
-	// No U1 order exists — the press fed the window directly.
-	testutil.MustNoErr(t, eng.ClearBin(unloaderNodeID, "", false, nil), "ClearBin")
-
-	n, payload := countMovesTo(t, db, unloaderNodeID, "EMPTY-TOTES")
-	if n != 1 {
-		t.Errorf("press-fed empty-out moves = %d, want exactly 1 (the fix: no U1 needed)", n)
-	}
-	if payload != "" {
-		t.Errorf("press-fed empty-out payload = %q, want \"\" (the U2 names no part)", payload)
-	}
-}
-
-// TestClearBin_NoEmptyOut_WhenWindowEmpty pins the hadBin gate: clearing a window
-// Core reports as empty creates NO move — otherwise a stray clear would queue a
-// phantom empty-out with no bin to pick up (the queue noise this refactor removes).
-// Core refuses the clear itself ("no bin at node"), ClearBin returns that refusal
-// to the operator — as it always did against a real Core — and files nothing.
+// TestClearBin_NoEmptyOut_WhenWindowEmpty: Core refuses to clear a bin that has
+// left the window, and the operator gets Core's sentence.
 func TestClearBin_NoEmptyOut_WhenWindowEmpty(t *testing.T) {
 	t.Parallel()
 	srv := fakeCoreBinServer(t, false, "")
@@ -239,141 +179,7 @@ func TestClearBin_NoEmptyOut_WhenWindowEmpty(t *testing.T) {
 	bridgeCore(t, eng, srv.URL)
 	holdProcessNodes(t, eng, false, "")
 
-	if err := eng.ClearBin(unloaderNodeID, "", false, nil); err == nil || !strings.Contains(err.Error(), "no bin at node") {
-		t.Errorf("ClearBin on an empty window = %v, want Core's no-bin refusal", err)
-	}
-
-	if n, _ := countMovesTo(t, db, unloaderNodeID, "EMPTY-TOTES"); n != 0 {
-		t.Errorf("empty-out moves on empty window = %d, want 0", n)
-	}
-}
-
-// seedLegacySimpleClaim seeds a process/node/style/claim carrying the retired
-// "simple" swap mode as a legacy DB row (via upsertClaimRetiredMode). "simple"
-// is no longer a configurable mode after the ingress lockdown, but legacy rows
-// still exist (REQUEST refuses them by name) — this seeds one so PushEmptyOut's
-// guard can be exercised on it.
-func seedLegacySimpleClaim(t *testing.T, db *store.DB, prefix string, role protocol.ClaimRole) (nodeID int64) {
-	t.Helper()
-	processID, err := db.CreateProcess(prefix+"-PROC", prefix+" simple", "", "", false)
-	testutil.MustNoErr(t, err, "create simple process")
-	nodeID, err = db.CreateProcessNode(processes.NodeInput{
-		ProcessID:    processID,
-		CoreNodeName: prefix + "-SIMPLE-NODE",
-		Code:         prefix[:3],
-		Name:         prefix + " simple",
-		Sequence:     1,
-		Enabled:      true,
-	})
-	testutil.MustNoErr(t, err, "create simple node")
-	styleID, err := db.CreateStyle(prefix+"-SIMPLE-STYLE", prefix+" simple", processID)
-	testutil.MustNoErr(t, err, "create simple style")
-	db.SetActiveStyle(processID, &styleID)
-
-	if _, err := upsertClaimRetiredMode(db, processes.NodeClaimInput{
-		StyleID:      styleID,
-		CoreNodeName: prefix + "-SIMPLE-NODE",
-		Role:         role,
-		SwapMode:     protocol.SwapModeSimple,
-		PayloadCode:  "PART-SMP",
-		UOPCapacity:  100,
-	}); err != nil {
-		t.Fatalf("upsert simple claim: %v", err)
-	}
-	db.EnsureProcessNodeRuntime(nodeID)
-	return nodeID
-}
-
-// TestPushEmptyOut_EmptyWindow_CreatesExactlyOneMove: an occupied-but-empty
-// carrier is sitting in the window. PushEmptyOut must queue exactly one move
-// order (U2 empty-out) to the outbound destination.
-func TestPushEmptyOut_EmptyWindow_CreatesExactlyOneMove(t *testing.T) {
-	t.Parallel()
-	// empty=true, payload="" → occupied but empty carrier
-	srv := fakeCoreBinServer(t, true, "")
-
-	db := testEngineDB(t)
-	nodeID, _ := seedManualSwapClaim(t, db, "PE-OK", "consume", "PART-PE", "EMPTY-STORE")
-
-	eng := testEngine(t, db)
-	bridgeCore(t, eng, srv.URL)
-	holdProcessNodes(t, eng, true, "")
-
-	testutil.MustNoErr(t, eng.PushEmptyOut(nodeID), "PushEmptyOut")
-
-	n, _ := countMovesTo(t, db, nodeID, "EMPTY-STORE")
-	if n != 1 {
-		t.Errorf("move orders to EMPTY-STORE = %d, want exactly 1", n)
-	}
-}
-
-// TestPushEmptyOut_FullWindow_ReturnsError: the bin still has a payload —
-// PushEmptyOut must refuse (the operator hasn't cleared it yet).
-func TestPushEmptyOut_FullWindow_ReturnsError(t *testing.T) {
-	t.Parallel()
-	srv := fakeCoreBinServer(t, true, "PART-FULL")
-
-	db := testEngineDB(t)
-	nodeID, _ := seedManualSwapClaim(t, db, "PE-FULL", "consume", "PART-FULL", "EMPTY-STORE")
-
-	eng := testEngine(t, db)
-	bridgeCore(t, eng, srv.URL)
-	holdProcessNodes(t, eng, true, "PART-FULL")
-
-	if err := eng.PushEmptyOut(nodeID); err == nil {
-		t.Fatal("PushEmptyOut on a full window: want error, got nil")
-	}
-
-	n, _ := countMovesTo(t, db, nodeID, "EMPTY-STORE")
-	if n != 0 {
-		t.Errorf("move orders = %d, want 0 (no order created for full bin)", n)
-	}
-}
-
-// TestPushEmptyOut_NonManualSwapNode_ReturnsError: the node's claim is not
-// manual_swap — PushEmptyOut must refuse before touching any orders.
-func TestPushEmptyOut_NonManualSwapNode_ReturnsError(t *testing.T) {
-	t.Parallel()
-	srv := fakeCoreBinServer(t, true, "")
-
-	db := testEngineDB(t)
-	nodeID := seedLegacySimpleClaim(t, db, "SMP", "consume")
-
-	eng := testEngine(t, db)
-	bridgeCore(t, eng, srv.URL)
-	holdProcessNodes(t, eng, true, "")
-
-	if err := eng.PushEmptyOut(nodeID); err == nil {
-		t.Fatal("PushEmptyOut on non-manual_swap node: want error, got nil")
-	}
-
-	all, _ := db.ListActiveOrdersByProcessNode(nodeID)
-	if len(all) != 0 {
-		t.Errorf("orders created = %d, want 0 (guard must fire before order creation)", len(all))
-	}
-}
-
-// TestPushEmptyOut_DoubleTap_StillExactlyOneMove: two PushEmptyOut calls in
-// quick succession for the same empty carrier. The in-flight guard must block
-// the second call after the first order is created, leaving exactly one move.
-func TestPushEmptyOut_DoubleTap_StillExactlyOneMove(t *testing.T) {
-	t.Parallel()
-	srv := fakeCoreBinServer(t, true, "")
-
-	db := testEngineDB(t)
-	nodeID, _ := seedManualSwapClaim(t, db, "PE-DUP", "consume", "PART-DUP", "EMPTY-STORE")
-
-	eng := testEngine(t, db)
-	bridgeCore(t, eng, srv.URL)
-	holdProcessNodes(t, eng, true, "")
-
-	testutil.MustNoErr(t, eng.PushEmptyOut(nodeID), "first PushEmptyOut")
-	if err := eng.PushEmptyOut(nodeID); err == nil {
-		t.Fatal("second PushEmptyOut: want error (in-flight guard), got nil")
-	}
-
-	n, _ := countMovesTo(t, db, nodeID, "EMPTY-STORE")
-	if n != 1 {
-		t.Errorf("move orders after double-tap = %d, want exactly 1 (guard must block second)", n)
+	if err := eng.ClearBin(unloaderNodeID, orders.SeenBin{ID: 91, Epoch: 1}, "", false, nil); err == nil || !strings.Contains(err.Error(), "Core has bin 91 on a robot") {
+		t.Errorf("ClearBin on an empty window = %v, want Core's refusal", err)
 	}
 }

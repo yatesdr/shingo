@@ -29,7 +29,7 @@ func (e *Engine) applyChangeoverPlan(co *processes.Changeover, plan changeover.P
 		e.applyPlannedAction(co, action)
 	}
 	for _, action := range pulling {
-		if e.pullingSideHeld(co, plan, action) {
+		if e.pullingSideHeld(co, action) {
 			log.Printf("changeover: %s's leg is held until its partner's leg delivers", action.NodeName)
 			continue
 		}
@@ -54,11 +54,13 @@ func (e *Engine) applyPlannedAction(co *processes.Changeover, action changeover.
 // failNodeTask puts a node task START could not order in error, with the
 // reason on it: the task's skip_note, which the node's row on the Changeover
 // page shows beside Retry and Skip (node-actions.html). Its callers are an
-// order START could not create, and a planned action in error, which START's
-// own check refuses before anything is ordered (refuseUnplannable, rule 13;
-// TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder), so that arm
-// should be reached only when the plan built after START's cancels differs
-// from the one it checked.
+// order START could not create, and a planned action in error: one whose
+// entering style names no inbound source, which waits here
+// (cannotPlanError.Waits), or one START's own check refuses before anything is
+// ordered (refuseUnplannable, rule 13;
+// TestChangeoverFlow_AStartThatCannotPlanAPositionPlacesNoOrder), reached only
+// when the plan built once the position is clear (planClearPositions), or a
+// Retry's, differs from the one START checked.
 func (e *Engine) failNodeTask(nodeTask *processes.NodeTask, action changeover.NodeAction, reason string) {
 	log.Printf("changeover: auto-create orders for %s (%s): %s — Retry or Skip it on the Changeover page",
 		action.NodeName, action.Situation, reason)
@@ -70,8 +72,17 @@ func (e *Engine) failNodeTask(nodeTask *processes.NodeTask, action changeover.No
 	}
 }
 
+// applyNodeAction makes action's orders and names them on nodeTask. Why the
+// position was not ordered before goes first (SkipNote): a leg that fails here
+// says why itself (failNodeTask).
+// PIN: TestSequentialChangeover_AHeldLegThatCannotBePlannedSaysWhy
 func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover.NodeAction) {
 	nodeID := action.NodeID
+	if nodeTask.SkipNote != "" {
+		if err := e.db.SetChangeoverNodeTaskSkipNote(nodeTask.ID, ""); err != nil {
+			log.Printf("changeover: clear the reason on node task %d: %v", nodeTask.ID, err)
+		}
+	}
 
 	// A tooling evacuate stops the press, so nothing is pulling: clear
 	// active_pull on both positions, or the release guard (which refuses to
@@ -111,9 +122,9 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 	if action.EvacOrder != nil {
 		id, err := e.createPlannedOrder(nodeID, action.EvacOrder, evacSib, evacUUID, origin)
 		if err != nil {
-			// The supply already exists, and the task is the only thing that names
-			// a leg to the cancel (taskLeftOnStaging). Linked, a cancel aborts it
-			// and Retry is refused while it is live (ReplanChangeoverNode). PIN:
+			// The supply already exists, and the task names the leg to Retry,
+			// which is refused while it is live (ReplanChangeoverNode); a
+			// CANCEL's act on Core ends it at the task's position. PIN:
 			// TestKanbanPin_ALegCreatedBeforeTheApplyFailedDiesWithTheCancel.
 			if supplyID != nil {
 				if err := e.db.LinkChangeoverNodeOrders(nodeTask.ID, supplyID, nil); err != nil {
@@ -134,7 +145,7 @@ func (e *Engine) applyNodeAction(nodeTask *processes.NodeTask, action changeover
 			log.Printf("changeover: link orders for node task %d: %v", nodeTask.ID, err)
 		}
 	}
-	// The durable supply/evac sibling link, as applyConsumePlan writes it:
+	// The durable supply/evac sibling link, as sendSwap writes it:
 	// isSupplyLeg and the supply bin guard read SiblingOrderID. A failure is
 	// logged and the plan goes on: the orders exist, and one node's failure
 	// must not abort the rest; ComputeSwapReady then reads false for the pair.
@@ -350,7 +361,7 @@ func (e *Engine) lockClearingCount(nodeID, orderID int64) {
 		log.Printf("changeover: lock the count at START for node %s: read order %d: %v", node.Name, orderID, err)
 		return
 	}
-	if err := e.finalizeDepartingProduce(node, order, finalizeBy{origin: release.OriginChangeoverNode, changeover: true}); err != nil {
+	if err := e.finalizeDepartingProduce(node, order, finalizeBy{origin: release.OriginChangeoverNode}); err != nil {
 		log.Printf("changeover: lock the count at START for node %s: %v", node.Name, err)
 	}
 }

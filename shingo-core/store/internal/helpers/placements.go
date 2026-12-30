@@ -316,7 +316,32 @@ func (m *Moves) movedSince(tx *sql.Tx, binIDs []int64) ([]int64, error) {
 	return moved, nil
 }
 
-// Pinned reports whether PinTx pinned binID.
+// LockBinTx locks a bin's row as an UPDATE does, keeping no key, and returns the
+// node it stands on (0 for none) and its count generation, as locked. It is the
+// lock of a write that can meet an order being written for the bin: that
+// order's INSERT names the bin, so it shares the bin's key, and may wait for
+// this row in turn. A FOR UPDATE here, or after it, would close a cycle with it.
+// PIN: TestWindowTrip_TwoTapsAtOnce, TestHandMove_ASetDownMeetsAPushOrTheHand (engine)
+func LockBinTx(tx *sql.Tx, binID int64) (node, generation int64, err error) {
+	err = tx.QueryRow(`SELECT COALESCE(node_id, 0), delta_epoch FROM bins WHERE id = $1 FOR NO KEY UPDATE`, binID).Scan(&node, &generation)
+	if err != nil {
+		return 0, 0, fmt.Errorf("lock bin %d: %w", binID, err)
+	}
+	return node, generation, nil
+}
+
+// HoldTx is PinTx by LockBinTx's lock. It reads nothing again: false when the
+// bin has left the node m read it on.
+func (m *Moves) HoldTx(tx *sql.Tx, binID int64) (bool, error) {
+	at, _, err := LockBinTx(tx, binID)
+	if err != nil || at != m.From(binID).ID {
+		return false, err
+	}
+	m.pinned[binID] = true
+	return true, nil
+}
+
+// Pinned reports whether PinTx or HoldTx has binID's row.
 func (m *Moves) Pinned(binID int64) bool { return m.pinned[binID] }
 
 // NodeIsSQL is the re-check a move's UPDATE carries: bins.node_id is still the
@@ -430,6 +455,21 @@ func NodePlacedAt(q QueryRower, node int64) (NodePlaced, error) {
 		return NodePlaced{}, nil
 	}
 	return p, err
+}
+
+// AnotherBroughtSince reports whether a robot has landed a bin other than binID at
+// node nodeID since placement stamp seq (RobotLanded). A landing of binID itself
+// says the bin is the one that was there. One statement.
+// PIN: TestWindowActs_ALoad (www)
+func AnotherBroughtSince(q QueryRower, nodeID, binID, seq int64) (bool, error) {
+	var came bool
+	err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM bin_placements
+		WHERE to_node_id = $1 AND seq > $2 AND bin_id <> $3 AND source = ANY($4::text[]))`,
+		nodeID, seq, binID, RobotLanded).Scan(&came)
+	if err != nil {
+		return false, fmt.Errorf("read what robots brought to node %d since stamp %d: %w", nodeID, seq, err)
+	}
+	return came, nil
 }
 
 // NodesPlacedSeq is the stamp of each node's latest placement but an

@@ -65,7 +65,7 @@ var ErrAcceptPartialsPartialHome = errors.New("this loader's windows are a parti
 var ErrAutoPushProduce = errors.New("only an unloader can re-pull its next full: a produce loader pulls no fulls")
 
 // ErrHoldLoadedConsume refuses hold_loaded on a consume loader. The hold keeps
-// a loaded cart sourceable until the operator pushes it; a consume loader's
+// a loaded cart where it is until the operator pushes it; a consume loader's
 // fulls are unloaded, not sourced, so the hold would store, show, and do
 // nothing.
 var ErrHoldLoadedConsume = errors.New("only a produce loader can hold its loaded bins: a consume loader's fulls are unloaded, not sourced")
@@ -301,7 +301,7 @@ type LoaderUpdate struct {
 	// whatever was sent. Any loader but a pair's stage 1
 	// (ErrPulledDirectlyStageOne).
 	PulledDirectly bool
-	// HoldLoaded: a stage-2 loader's toggle - a bin loaded onto a carrier at
+	// HoldLoaded: a loader's toggle - a bin loaded onto a carrier at
 	// one of its windows holds until the operator pushes it (or the dwell
 	// expires). Produce only; set on a saved loader.
 	HoldLoaded bool

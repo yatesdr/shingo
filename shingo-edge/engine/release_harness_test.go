@@ -32,6 +32,7 @@ import (
 	"shingoedge/store"
 	storemsg "shingoedge/store/messaging"
 	storeorders "shingoedge/store/orders"
+	"shingoedge/store/processes"
 	"shingoedge/store/stationlog"
 	"shingoedge/uop"
 )
@@ -234,6 +235,14 @@ type relLeg struct {
 	id   int64
 }
 
+// boardReads has eng's board resolve a Core loader's node, a cart's part from the
+// bins copy and a seat's presses that wait, as engine.New wires them.
+func boardReads(eng *Engine) {
+	eng.stationService.SetLoaderResolver(stationLoaderResolver{eng})
+	eng.stationService.SetBinsRowResolver(eng.copies.BinsRow)
+	eng.stationService.SetPressedResolver(func(rt *processes.RuntimeState) *processes.RuntimeState { return asPressed(eng, rt) })
+}
+
 // newRelHarness builds an engine wired the way production wires the release
 // path: the order manager emits onto the engine's bus (so a Core reply that
 // rolls a leg back to staged fires the same handlers it fires on a plant), the
@@ -245,8 +254,7 @@ func newRelHarness(t *testing.T) *relHarness {
 	eng := testEngine(t, db)
 	eng.orderMgr = orders.NewManager(db, &orderEmitter{bus: eng.Events}, "test.station")
 	eng.wireEventHandlers()
-	// The board resolves a Core loader's node as engine.New wires it.
-	eng.stationService.SetLoaderResolver(stationLoaderResolver{eng})
+	boardReads(eng)
 
 	mut := uop.New(db, "test.station", db, db)
 	eng.SetInventoryDeltaSink(mut)
@@ -427,7 +435,7 @@ func (h *relHarness) paperworkSinceMark() (ingest int, capRed int) {
 	}
 	testutil.MustNoErr(h.t, h.db.QueryRow(`SELECT COALESCE(-SUM(json_extract(body, '$.parts')), 0) FROM station_log
 		WHERE kind = ? AND era > 0 AND (era > ? OR (era = ? AND id > ?))
-		  AND COALESCE(json_extract(body, '$.after.cart'), 0) <> 0`,
+		  AND COALESCE(json_extract(body, '$.cart'), json_extract(body, '$.after.cart'), 0) <> 0`,
 		string(stationlog.KindCapture), h.logMark.Era, h.logMark.Era, h.logMark.ID).Scan(&capRed), "the act's capture rows")
 	return ingest, capRed
 }
@@ -454,13 +462,20 @@ func errClass(err error) string {
 	var held *release.HeldError
 	if errors.As(err, &held) {
 		return "hold:" + map[string]string{release.G1: "wait", release.G2: "lane-wait", release.G3: "core", release.G6: "curtain",
-			release.G7: "lift"}[held.Gate]
+			release.G7: "lift", release.G10: "cancelling", release.G11: "pressed"}[held.Gate]
 	}
 	if errors.Is(err, release.ErrPullsNoParts) {
 		return "refuse:pulls-no-parts"
 	}
+	if errors.Is(err, release.ErrChangeoverCancelling) {
+		return "refuse:cancelling"
+	}
 	msg := err.Error()
 	switch {
+	case strings.Contains(msg, "the changeover waits on Core to clear the robots"):
+		return "refuse:old-robots"
+	case strings.Contains(msg, "its cancel has been sent"):
+		return "refuse:cancel-sent"
 	case strings.Contains(msg, "light curtain"), strings.Contains(msg, "curtain"):
 		return "refuse:curtain"
 	case strings.Contains(msg, "would land on the carrier still on"):

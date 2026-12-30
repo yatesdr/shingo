@@ -5,6 +5,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingoedge/store/orders"
 )
 
 // TestApplyCoreStatus_AdoptsCoreConfirm pins ApplyCoreStatus's confirmed arm:
@@ -75,5 +76,43 @@ func TestApplyCoreStatus_CoreConfirmDoesNotResurrectTerminal(t *testing.T) {
 	if got.Status != StatusCancelled {
 		t.Errorf("status = %q, want %q — a completion announcement must never "+
 			"resurrect an order that reached a different terminal state", got.Status, StatusCancelled)
+	}
+}
+
+// TestCoreWord_ANewPlanThatDepartsItsCellIsAnnouncedOnce: a word whose new
+// plan departs a live order's cell (PlanRow.Departed, the engine's planRowOf)
+// is announced once the word is written (OnDeparted, the changeover's call
+// point): not again for a later plan of the order already departed, not for a
+// plan that keeps it at its cell, and not for an order the word ends (its end
+// announces itself).
+func TestCoreWord_ANewPlanThatDepartsItsCellIsAnnouncedOnce(t *testing.T) {
+	t.Parallel()
+	db := testManagerDB(t)
+	mgr := NewManager(db, testEmitter{}, "edge")
+	departs := map[string]bool{}
+	mgr.PlanRowOf = func(o *orders.Order, plan protocol.OrderSteps) (orders.PlanRow, error) {
+		return orders.PlanRow{StepsJSON: "[]", Departed: departs[o.UUID]}, nil
+	}
+	var announced []string
+	mgr.OnDeparted = func(o *orders.Order) { announced = append(announced, o.UUID) }
+	steps := &protocol.OrderSteps{Steps: []protocol.ComplexOrderStep{{Action: protocol.ActionDropoff, Node: "HOME"}}}
+	word := func(uuid string, version int64, status protocol.Status) {
+		t.Helper()
+		testutil.MustNoErr(t, mgr.ApplyCoreWord(uuid, CoreWord{Status: status, Version: version, Steps: steps}),
+			"Core's word on "+uuid)
+	}
+	for _, uuid := range []string{"uuid-leaves", "uuid-stays", "uuid-ends"} {
+		_, err := db.CreateOrder(uuid, TypeComplex, nil, false, 1, "X", "", "", protocol.Height{}, false, "", "", "")
+		testutil.MustNoErr(t, err, "create "+uuid)
+	}
+	departs["uuid-leaves"], departs["uuid-ends"] = true, true
+
+	word("uuid-leaves", 1, protocol.StatusInTransit)
+	word("uuid-leaves", 2, protocol.StatusStaged)
+	word("uuid-stays", 1, protocol.StatusInTransit)
+	word("uuid-ends", 1, protocol.StatusCancelled)
+	if len(announced) != 1 || announced[0] != "uuid-leaves" {
+		t.Errorf("announced departures %v, want uuid-leaves once: a later word with it departed, a plan that "+
+			"stays and an end announce nothing", announced)
 	}
 }

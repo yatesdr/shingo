@@ -1,6 +1,6 @@
 # Architecture
 
-Verified against: 3aa05909
+Verified against: 06dfde0c
 
 Developer reference for ShinGo Core internals. Covers package layout, data flow, key patterns, and extension points.
 

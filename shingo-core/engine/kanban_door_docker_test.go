@@ -292,7 +292,7 @@ func TestKanbanDoor_APersonsNamedDropStaysNamed(t *testing.T) {
 		r := newKanbanCostRig(t, 2, 2, 2)
 		_, err := r.db.Exec(`DELETE FROM bins WHERE label = 'KC-K-S-1'`)
 		testutil.MustNoErr(t, err, "K short of small")
-		r.eng.KanbanKeeper().Tick()
+		r.eng.KanbanKeeper().Tick(t.Context())
 		res, err := move(r, "KC-W2-EMPTY", r.k.Name)
 		testutil.MustNoErr(t, err, "a person's move")
 		got, err := r.db.GetOrder(res.OrderID)
@@ -414,7 +414,7 @@ func TestKanbanDoor_AgreesWithTheKeepersCounts(t *testing.T) {
 	t.Parallel()
 	r := newKanbanCostRig(t, 1, 2, 2)
 	m := r.eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	// One push aimed into Z45: a coming of the source's.
 	kids, err := r.db.ListChildNodes(r.z45.ID)
 	testutil.MustNoErr(t, err, "Z45's children")
@@ -433,7 +433,7 @@ func TestKanbanDoor_AgreesWithTheKeepersCounts(t *testing.T) {
 	if door == nil || !door.Loop {
 		t.Fatalf("the door = %+v for a window of the unloader whose outbound is K", door)
 	}
-	counts, err := r.db.ReadKanbanCounts([]int64{r.z45.ID})
+	counts, err := r.db.ReadKanbanCounts(t.Context(), []int64{r.z45.ID})
 	testutil.MustNoErr(t, err, "the counts")
 	picture, err := r.db.ListKanbanPicture([]int64{r.z45.ID})
 	testutil.MustNoErr(t, err, "the picture")
@@ -493,11 +493,14 @@ func TestKanbanDoor_ACancelledPushReturnsToTheShortSource(t *testing.T) {
 	bin, err := r.db.GetBin(r.push)
 	testutil.MustNoErr(t, err, "the cart")
 	carrier := &orders.Order{SourceIntent: dispatch.SourceIntentLocal, SourceNode: r.windows[1].Name, NamedBinID: &r.push}
-	if slot, why := r.eng.storeInto(r.k, bin, carrier); slot == nil || !r.inGroup(t, slot.Name, r.k) {
+	slot, why, err := r.eng.dispatcher.StoreInto(r.k, bin, carrier)
+	testutil.MustNoErr(t, err, "StoreInto K")
+	if slot == nil || !r.inGroup(t, slot.Name, r.k) {
 		t.Errorf("the return took %+v (%s), want a slot of K", slot, why)
 	}
 	r.fullK(t)
-	slot, why := r.eng.storeInto(r.k, bin, carrier)
+	slot, why, err = r.eng.dispatcher.StoreInto(r.k, bin, carrier)
+	testutil.MustNoErr(t, err, "StoreInto K")
 	if slot == nil || !r.inGroup(t, slot.Name, r.z45) {
 		t.Errorf("the return took %+v (%s), want a position of %s", slot, why, r.z45.Name)
 	}
@@ -671,7 +674,9 @@ func TestKanbanDoor_ACancelledSwapsCartLands(t *testing.T) {
 	bin, err := r.db.GetBin(r.push)
 	testutil.MustNoErr(t, err, "the cart")
 	carrier := &orders.Order{OrderType: dispatch.OrderTypeComplex, Coordinated: true, SourceIntent: dispatch.SourceIntentLocal, SourceNode: "KC-P6-LF"}
-	if slot, why := r.eng.storeInto(r.k, bin, carrier); slot == nil || !r.inGroup(t, slot.Name, r.k) {
+	slot, why, err := r.eng.dispatcher.StoreInto(r.k, bin, carrier)
+	testutil.MustNoErr(t, err, "StoreInto K")
+	if slot == nil || !r.inGroup(t, slot.Name, r.k) {
 		t.Errorf("the return took %+v (%s), want a slot of K", slot, why)
 	}
 }
@@ -690,7 +695,9 @@ func TestKanbanDoor_ACancelledCartIsAskedFromItsOwnLift(t *testing.T) {
 		SourceNode: "KC-ELSEWHERE",
 		StepsJSON:  `[{"action":"pickup","node":"` + r.windows[1].Name + `"},{"action":"dropoff","node":"KC-P6-LF"}]`,
 		Carts:      []domain.Cart{{BinID: bin.ID, PickStep: &pick, DropStep: &drop}}}
-	if slot, why := r.eng.storeInto(r.k, bin, carrier); slot == nil || !r.inGroup(t, slot.Name, r.k) {
+	slot, why, err := r.eng.dispatcher.StoreInto(r.k, bin, carrier)
+	testutil.MustNoErr(t, err, "StoreInto K")
+	if slot == nil || !r.inGroup(t, slot.Name, r.k) {
 		t.Errorf("the return took %+v (%s), want a slot of K: asked from the cart's own lift", slot, why)
 	}
 }

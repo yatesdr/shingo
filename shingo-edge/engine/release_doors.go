@@ -2,13 +2,12 @@ package engine
 
 // release_doors.go: every release door, as an adapter. A door builds its act
 // (its origin, purpose and leg set) and runs it: the act's plan asks the loader
-// for what it needs and decides every leg (release.PlanAct: scope, the trunk's
-// gates, G1, G3, G6, G7), and the commit carries it out. No door here reads,
-// writes or refuses anything itself, and the gate table's plans are called
-// from this file alone (the census: releaseTrunkCallers, releasePlanCallers in
-// release_census_test.go). A held leg waits on its intent, not a door: the
-// intent worker re-plans it on each wake (wakeIntents) and on a floor while a
-// machine-owned hold stands (intentFloor).
+// for what it needs and decides every leg (release.PlanAct), and the commit
+// carries it out. No door here reads, writes or refuses anything itself, and the
+// gate table's plans are called from this file alone (the census:
+// releaseTrunkCallers, releasePlanCallers in release_census_test.go). A held leg
+// waits on its intent, not a door: the intent worker re-plans it on each wake
+// (wakeIntents) and on a floor while a machine-owned hold stands (intentFloor).
 // PIN: TestReleaseDoorsDecideNothing, TestReleasePlanCallersAreCensused, TestReleaseTrunkCallersAreCensused
 //
 //	1  operator pair click          ReleaseStagedOrders
@@ -169,8 +168,8 @@ func (e *Engine) releaseChangeoverNode(pl *pairLoad, disp ReleaseDisposition) er
 // ReleaseChangeoverWaitResult reports a release-wait click: Released is the
 // legs whose envelopes were queued; Pending the legs a later click is owed for
 // (not yet at a wait, or a position the line still pulls from); Deferred the
-// legs held with an intent, which go by themselves when they can. Terminal
-// legs count nowhere.
+// legs held with an intent, by this press or an earlier one, which go by
+// themselves when they can. Terminal legs count nowhere.
 type ReleaseChangeoverWaitResult struct {
 	Released int `json:"released"`
 	Pending  int `json:"pending"`
@@ -179,7 +178,7 @@ type ReleaseChangeoverWaitResult struct {
 	// still pulling from them: a sweep is not aimed at one aisle, so it does
 	// not move the line for the operator.
 	NeedsFlip []string `json:"needs_flip,omitempty"`
-	// Held is each held leg's sentence (the chip's words), and HeldGate the
+	// Held is each held leg's sentence (the panel's words), and HeldGate the
 	// first hold's gate.
 	Held     []string `json:"held,omitempty"`
 	HeldGate string   `json:"-"`
@@ -215,7 +214,7 @@ func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp R
 	act := e.newAct(origin, onlyNodeID, disp.CalledBy)
 	act.Purpose = purpose
 	cl := e.loadChangeover(act, processID, onlyNodeID, disp)
-	plan := release.PlanChangeover(cl.snap)
+	plan := release.PlanChangeover(cl.snap, act.actFacts)
 	if plan.Refusal != nil {
 		return ReleaseChangeoverWaitResult{}, plan.Refusal
 	}
@@ -255,6 +254,7 @@ func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp R
 	unlock := e.lockNodes(nodesOfTasks(cl))
 	defer unlock()
 	p, _, err := e.runAct(act, legs)
+	kept := 0
 	var failures []error
 	var held *release.HeldError
 	if err != nil && !errors.As(err, &held) {
@@ -264,7 +264,10 @@ func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp R
 		switch {
 		case d.Verdict == release.Go && !act.failed[d.OrderID]:
 			res.Released++
-		case d.Verdict == release.Hold:
+		case d.Verdict == release.Hold, d.Verdict == release.Kept:
+			if d.Verdict == release.Kept {
+				kept++
+			}
 			res.Deferred++
 			res.Held = append(res.Held, d.Sentence)
 			if res.HeldGate == "" {
@@ -273,6 +276,11 @@ func (e *Engine) releaseChangeoverWaitScoped(processID, onlyNodeID int64, disp R
 		case d.Verdict == release.Skip && d.Trunk.Skip == release.SkipNotReleasable:
 			res.Pending++
 		}
+	}
+	if onlyNodeID != 0 && kept > 0 && kept == res.Deferred && res.Released == 0 && len(failures) == 0 {
+		// Every robot the press names was released before: the tile's button is
+		// answered as the line's own is, not as a press that was taken.
+		return res, release.NewHeldError(res.HeldGate, res.Held)
 	}
 	return res, errors.Join(failures...)
 }

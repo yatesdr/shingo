@@ -239,23 +239,17 @@ func TestCensus_EdgeConstructorFunnel(t *testing.T) {
 		got[c] = []string{c}
 	}
 	sitesEqual(t, "the Edge's constructor funnel", got, map[string]string{
-		"CreateRetrieveOrder":                  "CreateRetrieveOrder",
-		"CreateMoveOrder":                      "createMoveOrder",
-		"CreateMoveOrderWithPayloadCode":       "createMoveOrder",
-		"CreateMoveOrderWithUOP":               "createMoveOrder",
-		"CreateMoveOrderCarrying":              "createMoveOrder",
-		"CreateMoveOrderCarryingTo":            "createMoveOrder",
-		"CreateMoveOrderForBin":                "createMoveOrder",
-		"CreateMoveOrderForBinServing":         "createMoveOrder",
-		"CreateHoldMoveOrder":                  "createMoveOrder",
-		"CreateMoveOrderWithPayloadCodeForBin": "createMoveOrder",
-		"CreateComplexOrder":                   "createComplexOrder",
-		"CreateComplexOrderWithAutoConfirm":    "createComplexOrder",
-		"CreateComplexOrderWithPayload":        "createComplexOrder",
-		"CreateComplexOrderSibling":            "createComplexOrder",
-		"CreateComplexOrderPaired":             "createComplexOrder",
-		"createMoveOrder":                      "createMoveOrder",
-		"createComplexOrder":                   "createComplexOrder",
+		"CreateRetrieveOrder":          "CreateRetrieveOrder",
+		"CreateMoveOrder":              "createMoveOrder",
+		"CreateMoveOrderWithUOP":       "createMoveOrder",
+		"CreateMoveOrderForBinServing": "createMoveOrder",
+		"CreateHoldMoveOrder":          "createMoveOrder",
+		"CreateHoldReleaseMoveOrder":   "createMoveOrder",
+		"CreateComplexOrder":           "createComplexOrder",
+		"CreateHoldComplexOrder":       "createComplexOrder",
+		"CreateComplexOrderPaired":     "createComplexOrder",
+		"createMoveOrder":              "createMoveOrder",
+		"createComplexOrder":           "createComplexOrder",
 	})
 }
 
@@ -296,12 +290,8 @@ var edgeCreationSites = map[string]string{
 	"www/handlers_api_orders.go:apiCreateComplexOrder": "CreateComplexOrder",
 	"www/handlers_api_orders.go:apiCreateMoveOrder":    "CreateMoveOrder",
 	// consume, produce and release (the planned doors)
-	"engine/operator_stations.go:applyConsumePlan":      "CreateMoveOrder",
-	"engine/operator_produce.go:applyProduceEmptyLine":  "CreateMoveOrderCarryingTo,CreateRetrieveOrder",
-	"engine/operator_produce.go:dispatchPairedLeg":      "CreateComplexOrderPaired",
-	"engine/operator_produce.go:createClearsThenPrimes": "CreateMoveOrderForBin",
-	// a carrier to a position other than the line: the primes and the
-	// keep-staged refill
+	"engine/operator_produce.go:dispatchPairedLeg": "CreateComplexOrderPaired",
+	// a carrier to a position other than the line: the one behind Robot 3's lift
 	"engine/operator_produce.go:carrierToPosition": "CreateRetrieveOrder",
 	// the release layer: a release's material move
 	"engine/release_commit.go:commitMaterial": "CreateMoveOrderWithUOP",
@@ -309,19 +299,28 @@ var edgeCreationSites = map[string]string{
 	"engine/changeover_applier.go:createComplexFromSpec":     "CreateComplexOrderPaired",
 	"engine/changeover_applier.go:createRetrieveFromSpec":    "CreateRetrieveOrder",
 	"engine/sequential_backfill.go:ensureSequentialBackfill": "CreateComplexOrder",
-	// loader and unloader side-cycles
-	"engine/loader_outbound_guard.go:fileLoadedOutbound": "CreateMoveOrderWithPayloadCodeForBin",
-	"engine/operator_bin_ops.go:createUnloaderEmptyOut":  "CreateMoveOrderForBin",
-	"engine/operator_window_pullback.go:PullFromMarket":  "CreateMoveOrderWithPayloadCodeForBin",
-	// the keep-staged spot and a cancelled changeover's parked trips
-	"engine/keep_staged_spot.go:returnSpare":             "CreateMoveOrderForBin",
-	"engine/changeover_cancel_park.go:clearStrandedPark": "CreateMoveOrderCarrying",
-	"engine/changeover_cancel_park.go:finishParkedTrips": "CreateMoveOrderCarrying",
 	// SEND BACK on a tote press: the cart by name to the outbound, and tops
 	// & bottoms in its place
 	"engine/operator_send_back.go:SendBack": "CreateMoveOrderForBinServing,CreateRetrieveOrder",
 	// quality containment
 	"engine/operator_quality_hold.go:RecallContainedPayload": "CreateHoldMoveOrder",
-	"engine/operator_quality_hold.go:ReleaseFromContainment": "CreateMoveOrderWithPayloadCode",
-	"engine/operator_quality_hold.go:SendBinToQualityHold":   "CreateComplexOrderWithPayload,CreateHoldMoveOrder",
+	"engine/operator_quality_hold.go:ReleaseFromContainment": "CreateHoldReleaseMoveOrder",
+	"engine/operator_quality_hold.go:SendBinToQualityHold":   "CreateHoldComplexOrder,CreateHoldMoveOrder",
+}
+
+// TestCensus_WhoReadsWhereAWindowsBinGoes: a loader's window's bin gets its trip
+// out from Core, inside the tap, and only from Core. The station reads the rule
+// (protocol.LoaderWindow.TripOut) to say what the bin is owed, never to order it.
+func TestCensus_WhoReadsWhereAWindowsBinGoes(t *testing.T) {
+	t.Parallel()
+	got := edgeSites(t, scanEdgeSources(t), func(x ast.Node) string {
+		if sel, ok := x.(*ast.SelectorExpr); ok && sel.Sel.Name == "TripOut" {
+			return sel.Sel.Name
+		}
+		return ""
+	})
+	sitesEqual(t, "who reads where a window's bin goes (a reader that orders its trip is a second maker beside Core)", got, map[string]string{
+		"domain/loader.go:TripOwed":           "TripOut", // the tile's words
+		"engine/operator_bin_ops.go:noTripAt": "TripOut", // the words of a refused LOAD
+	})
 }

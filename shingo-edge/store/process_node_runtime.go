@@ -1,6 +1,8 @@
 package store
 
-import "shingoedge/store/processes"
+import (
+	"shingoedge/store/processes"
+)
 
 // EnsureProcessNodeRuntime returns the runtime row for a process_node,
 // inserting a fresh row when none exists yet (processes.EnsureRuntime).
@@ -44,23 +46,6 @@ func (db *DB) SetProcessNodeActiveClaim(processNodeID int64, activeClaimID *int6
 	return processes.SetRuntimeClaim(db.DB, processNodeID, activeClaimID)
 }
 
-// SetProcessNodeRuntimeClaimCountAndEpoch writes the claim and the count
-// and advances the stamp for binID while it is the carrier bound, or onto the
-// empty seat read, leaving the bin pointer alone; landed is false otherwise
-// (processes.SetRuntimeClaimCountAndEpoch). The uop Mutator's
-// SetClaimCountAndEpoch calls it for a clear, where Core starts the carrier's
-// next life and the carrier stays put.
-func (db *DB) SetProcessNodeRuntimeClaimCountAndEpoch(read processes.Carrier, activeClaimID *int64, remainingUOP int, binID, deltaEpoch int64, by string) (bool, error) {
-	return processes.SetRuntimeClaimCountAndEpoch(db.DB, read, activeClaimID, remainingUOP, binID, deltaEpoch, by)
-}
-
-// SetProcessNodeCountFromCoreIn writes Core's count for binID while it is the
-// carrier bound, on ex (processes.SetCountFromCore). The uop Mutator's
-// CountFromCore calls it.
-func (db *DB) SetProcessNodeCountFromCoreIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error) {
-	return processes.SetCountFromCore(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOP, by)
-}
-
 // RefreshProcessNodeEpoch moves binID's stamp forward while it is the carrier
 // bound (processes.RefreshEpoch). Its caller is Engine.adoptEpochRefresh, for
 // the refresh Core sends and for the seat repair's compare.
@@ -97,13 +82,6 @@ func (db *DB) LeaveProcessNodeSeat(ex processes.DBTX, processNodeID int64, l pro
 	return processes.LeaveSeat(ex, processNodeID, l)
 }
 
-// SetProcessNodeActiveBinIDAndEpoch writes the active bin pointer and epoch
-// together. Its caller is the uop Mutator's BindActiveBin (a loader confirm,
-// with the epoch from Core's LoadBin response).
-func (db *DB) SetProcessNodeActiveBinIDAndEpoch(processNodeID int64, activeBinID *int64, deltaEpoch int64) error {
-	return processes.SetActiveBinIDAndEpoch(db.DB, processNodeID, activeBinID, deltaEpoch)
-}
-
 // SetProcessNodeRuntimeWithBinAndEpoch updates active_claim_id,
 // active_bin_id, active_bin_epoch, and remaining_uop_cached in one statement
 // on the database, by the node alone (test fixtures).
@@ -111,26 +89,10 @@ func (db *DB) SetProcessNodeRuntimeWithBinAndEpoch(processNodeID int64, activeCl
 	return processes.SetRuntimeWithBinAndEpoch(db.DB, processNodeID, activeClaimID, activeBinID, deltaEpoch, remainingUOP)
 }
 
-// SetProcessNodeRuntimeForLoadIn is a LOAD's seat write on ex, a transaction
-// when the load ends a hold and *sql.DB otherwise; one naming no bin lands
-// only over the cart the tap read (processes.SetRuntimeForLoad). The uop
-// Mutator's ManualLoad uses it.
-func (db *DB) SetProcessNodeRuntimeForLoadIn(ex processes.DBTX, read processes.Carrier, activeClaimID, activeBinID *int64, deltaEpoch int64, remainingUOP int) (bool, error) {
-	return processes.SetRuntimeForLoad(ex, read, activeClaimID, activeBinID, deltaEpoch, remainingUOP)
-}
-
-// BindEmptySlotUnlessDeparted binds binID at deltaEpoch into a slot read as
-// empty, unless binID is the bin that last left the slot and deltaEpoch is
-// not newer than the stamp it left with. Reports whether it bound. See
-// processes.BindEmptySlotUnlessDeparted.
-func (db *DB) BindEmptySlotUnlessDeparted(processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error) {
-	return processes.BindEmptySlotUnlessDeparted(db.DB, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOP, by)
-}
-
-// BindEmptySlotUnlessDepartedIn is the same statement on ex, a transaction
-// when the bind drops a seat's pile and *sql.DB otherwise.
-func (db *DB) BindEmptySlotUnlessDepartedIn(ex processes.DBTX, processNodeID int64, activeClaimID *int64, binID, deltaEpoch int64, remainingUOP int, by string) (bool, error) {
-	return processes.BindEmptySlotUnlessDeparted(ex, processNodeID, activeClaimID, binID, deltaEpoch, remainingUOP, by)
+// SetProcessNodeCountFromCoreIn writes a number Core set for a bin to its seat, on
+// ex (processes.SetCountFromCore). The uop Mutator's CountFromCore calls it.
+func (db *DB) SetProcessNodeCountFromCoreIn(ex processes.DBTX, c processes.CoreCount) (bool, error) {
+	return processes.SetCountFromCore(ex, c)
 }
 
 // BindLandingAt binds the carrier a landing names at the slot, its refusals

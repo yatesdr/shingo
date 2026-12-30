@@ -142,7 +142,6 @@ func TestPinWire_W2_ChangeoverGateBlockersRendered(t *testing.T) {
 	testutil.MustNoErr(t, err, "ListProcessNodesByProcess")
 	from := fromStyleID
 	if _, err := service.NewChangeoverService(db).Create(pid, &from, toStyleID, "test", "pin W2",
-		[]int64{stationID},
 		[]processes.NodeTaskInput{{ProcessID: pid, CoreNodeName: "PIN-W2-NODE", Situation: "switch", State: "pending"}},
 		nil, existing); err != nil {
 		t.Fatalf("CreateChangeover: %v", err)

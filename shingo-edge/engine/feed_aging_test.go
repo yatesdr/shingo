@@ -1,19 +1,22 @@
 package engine
 
 import (
+	"maps"
 	"testing"
 	"time"
 
 	"shingo/protocol"
+	"shingo/protocol/testutil"
+	"shingoedge/corecopy"
 )
 
 // feed_aging_test.go — a held feed's "as of" reaches an idle board.
 //
 // A station view says "Bins as of <time>" (and "Catalog as of") once Core has
-// not confirmed the copy for FeedAsOfAfter, and the containment page says its
-// "as of" the same way. Nothing is written when that threshold passes: it is
-// time, not data. The board no longer polls, so the Edge's heartbeat tick (the
-// one clock it already has: FeedDigests) and every confirmation or arrival
+// not confirmed the copy for corecopy.FeedAsOfAfter, and the containment page
+// says its "as of" the same way. Nothing is written when that threshold passes:
+// it is time, not data. The board no longer polls, so the Edge's heartbeat tick
+// (the one clock it already has: FeedDigests) and every confirmation or arrival
 // compare each copy's age against the last state they saw, in memory, and
 // announce a crossing either way, once.
 
@@ -38,7 +41,7 @@ func TestFeedAging_AStaleCrossingNudgesOnceEachWay(t *testing.T) {
 	clock := base
 	e.feeds.now = func() time.Time { return clock }
 	e.feeds.reconcile = func() error { return nil } // the long silence below is an ack gap
-	e.holdFeed(protocol.FeedBins, "bins-1", "")
+	e.copies.Hold(protocol.FeedBins, "bins-1", "")
 	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedBins: "bins-1"}})
 	nudges, _ := agingEvents(e)
 
@@ -78,7 +81,7 @@ func TestFeedAging_ContainmentCrossingIsAnnouncedToItsPage(t *testing.T) {
 	clock := base
 	e.feeds.now = func() time.Time { return clock }
 	e.feeds.reconcile = func() error { return nil }
-	e.holdFeed(protocol.FeedContainment, "cont-1", "")
+	e.copies.Hold(protocol.FeedContainment, "cont-1", "")
 	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{protocol.FeedContainment: "cont-1"}})
 	_, containment := agingEvents(e)
 
@@ -100,6 +103,65 @@ func TestFeedAging_ContainmentCrossingIsAnnouncedToItsPage(t *testing.T) {
 	}
 }
 
+// TestFeedAging_ARestartsCopiesAreOldUntilCoreSpeaks: a copy a restart read back
+// is old at any age, as nobody knows what moved while the station was off: the
+// first tick announces it, seconds after Core confirmed it. Core's confirmation
+// ends that for each copy it names, and its next copy for another.
+func TestFeedAging_ARestartsCopiesAreOldUntilCoreSpeaks(t *testing.T) {
+	t.Parallel()
+	first := testEngine(t, testEngineDB(t))
+	testutil.MustNoErr(t, pushBins(first, occupiedRow("SYN-A1", 7101, 2)), "Core's bins")
+	holdActableContainment(t, first)
+	first.copies.Hold(protocol.FeedCatalog, "catalog-1", "")
+	feeds := first.FeedDigests()
+	first.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: feeds})
+
+	e := restartedEdge(t, first)
+	aged := func() map[string]bool {
+		e.FeedDigests() // the heartbeat's tick
+		old := map[string]bool{}
+		for _, key := range []string{protocol.FeedBins, protocol.FeedCatalog, protocol.FeedContainment} {
+			received, confirmed, restored := e.FeedTimes(key)
+			_, old[key] = corecopy.CurrentAt(received, confirmed, restored, time.Now())
+		}
+		return old
+	}
+	// told is what the containment page and the changeover's pickers are handed.
+	told := func(state string, old bool) {
+		t.Helper()
+		if c, held := e.LocalContainment(); !held || c.Restored != old {
+			t.Errorf("%s: the containment page is handed %+v, want a restart's copy: %v", state, c, old)
+		}
+		if _, current := e.SourcingStateForProcess("SYN-LINE"); current == old {
+			t.Errorf("%s: the stock verdicts are current: %v, want %v", state, current, !old)
+		}
+	}
+	all := map[string]bool{protocol.FeedBins: true, protocol.FeedCatalog: true, protocol.FeedContainment: true}
+	nudges, containment := agingEvents(e)
+	if got := aged(); !maps.Equal(got, all) || *nudges != 1 || *containment != 1 {
+		t.Errorf("just started: old %v, %d nudges, %d containment announcements; want all three, one of each", got, *nudges, *containment)
+	}
+	told("just started", true)
+
+	*nudges, *containment = 0, 0
+	moved := maps.Clone(feeds)
+	moved[protocol.FeedBins] = "Core's newer bins"
+	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: moved})
+	want := map[string]bool{protocol.FeedBins: true, protocol.FeedCatalog: false, protocol.FeedContainment: false}
+	if got := aged(); !maps.Equal(got, want) || *nudges == 0 || *containment != 1 {
+		t.Errorf("Core confirms all but the bins: old %v, %d nudges, %d containment announcements; want the bins alone, and both told", got, *nudges, *containment)
+	}
+	told("Core confirms all but the bins", false)
+
+	*nudges = 0
+	newer := binsSnapshot(t, []protocol.NodeBinsRow{occupiedRow("SYN-A1", 7102, 1)}, nil)
+	testutil.MustNoErr(t, e.ApplyNodeBinsSnapshot(newer), "Core's newer bins")
+	want[protocol.FeedBins] = false
+	if got := aged(); !maps.Equal(got, want) || *nudges == 0 {
+		t.Errorf("Core sends the bins, not confirmed yet: old %v, %d nudges; want none old, and the boards told", got, *nudges)
+	}
+}
+
 // Nothing held is nothing to age: an Edge that never received a feed says so
 // by another sign ("not known yet"), and the tick announces nothing for it.
 func TestFeedAging_NothingHeldIsNeverACrossing(t *testing.T) {
@@ -117,33 +179,27 @@ func TestFeedAging_NothingHeldIsNeverACrossing(t *testing.T) {
 	}
 }
 
-// TestFeedAging_CrossingsTakeTheLaterTime pins the feed book's own as-of rule
-// (crossingsLocked), the fifth copy beside the four the www package pins in
-// TestAsOfCopies_Characterised: a copy is stale when the later of its arrival
-// and Core's last confirmation is older than FeedAsOfAfter.
-func TestFeedAging_CrossingsTakeTheLaterTime(t *testing.T) {
+// TestOnCoreAck_TheAskKindsAreSetBeforeAnyoneIsWoken: whoever an ack wakes can
+// ask Core at once, so the ack's ask kinds are taken before the first wake. The
+// bins sign turns at the first ack that confirms the bins and nudges the boards.
+func TestOnCoreAck_TheAskKindsAreSetBeforeAnyoneIsWoken(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	old := now.Add(-FeedAsOfAfter - time.Second)
-	fresh := now.Add(-FeedAsOfAfter + time.Second)
-	cases := []struct {
-		name                string
-		received, confirmed time.Time
-		stale               bool
-	}{
-		{"confirmed recently over an old arrival", old, fresh, false},
-		{"arrived recently, never confirmed", fresh, time.Time{}, false},
-		{"arrived long ago, never confirmed", old, time.Time{}, true},
-		{"old arrival, old confirmation", old, old, true},
-		{"arrived recently over an old confirmation", fresh, old, false},
+	e := testEngine(t, testEngineDB(t))
+	_, own, ok := e.binWatchList()
+	if !ok {
+		t.Fatal("the watch list has no digest")
 	}
-	for _, c := range cases {
-		b := &feedBook{held: map[string]*feedHold{
-			protocol.FeedBins: {digest: "d", receivedAt: c.received, confirmedAt: c.confirmed},
-		}}
-		b.crossingsLocked(now)
-		if got := b.stale[protocol.FeedBins]; got != c.stale {
-			t.Errorf("%s: stale %v, want %v", c.name, got, c.stale)
+	testutil.MustNoErr(t, e.ApplyNodeBinsSnapshot(protocol.NodeBinsSnapshot{Digest: "bins-1", ListDigest: own}), "a snapshot before any ack")
+	beforeAnyAck(e)
+	woken, known := 0, false
+	e.Events.Subscribe(func(evt Event) {
+		if evt.Type == EventBoardNudge {
+			woken++
+			known = e.CoreAnswers(protocol.AskChangeoverLook)
 		}
+	})
+	e.OnCoreAck(&protocol.EdgeHeartbeatAck{Asks: []string{protocol.AskChangeoverLook}, Feeds: map[string]string{protocol.FeedBins: "bins-1"}})
+	if woken != 1 || !known {
+		t.Errorf("woken %d times, Core's ask kinds known then: %v; want once, and known", woken, known)
 	}
 }

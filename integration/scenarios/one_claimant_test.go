@@ -39,6 +39,7 @@ import (
 
 const (
 	ocNode, ocPair, ocGroup, ocMember = "OC-N1", "OC-N2", "OC-GRP", "OC-M1"
+	ocSource, ocDest                  = "OC-SRC", "OC-DST"
 )
 
 // ocEdge is one station: its engine, its store, its claims publisher and its
@@ -65,7 +66,7 @@ type ocRig struct {
 }
 
 // newOneClaimant is Core with two physical nodes, a group and its one member,
-// and two enrolled stations, each with a process and a style that claims
+// where a claim's bins come from and go to, and two enrolled stations, each with a process and a style that claims
 // nothing yet.
 func newOneClaimant(t *testing.T) *ocRig {
 	t.Helper()
@@ -79,6 +80,8 @@ func newOneClaimant(t *testing.T) *ocRig {
 	}
 	node(&corenodes.Node{Name: ocNode})
 	node(&corenodes.Node{Name: ocPair})
+	node(&corenodes.Node{Name: ocSource})
+	node(&corenodes.Node{Name: ocDest})
 	grp := node(&corenodes.Node{Name: ocGroup, IsSynthetic: true, NodeTypeID: &ngrp.ID})
 	node(&corenodes.Node{Name: ocMember, ParentID: &grp.ID})
 
@@ -130,7 +133,8 @@ func newOneClaimant(t *testing.T) *ocRig {
 // claimInput is a claim of x's style on node, paired with pair ("" for none).
 func (x *ocEdge) claimInput(node, pair string) processes.NodeClaimInput {
 	return processes.NodeClaimInput{StyleID: x.style, CoreNodeName: node, Role: protocol.ClaimRoleProduce,
-		SwapMode: protocol.SwapModeSequential, PayloadCode: "SYN-OC-1", UOPCapacity: 10, PairedCoreNode: pair}
+		SwapMode: protocol.SwapModeSequential, PayloadCode: "SYN-OC-1", UOPCapacity: 10, PairedCoreNode: pair,
+		InboundSource: ocSource, OutboundDestination: ocDest}
 }
 
 // claim writes in through x's style door with the kinds x's node list gives,

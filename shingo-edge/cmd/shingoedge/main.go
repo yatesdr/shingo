@@ -170,6 +170,7 @@ func mustLoadConfig(path string, portOverride int) *config.Config {
 // PIN: TestEnsureIdentity_AFreshEdgeMintsOnceAndKeepsIt
 func ensureIdentity(cfg *config.Config, configPath string) {
 	if cfg.StationID() != "" {
+		saveSessionSecret(cfg, configPath)
 		return
 	}
 
@@ -201,6 +202,23 @@ func ensureIdentity(cfg *config.Config, configPath string) {
 		"    REPLACING a station  → put THAT station's uid on this box instead, so its history\n"+
 		"                           stays attached, then delete this unclaimed row.",
 		uid, configPath)
+}
+
+// saveSessionSecret writes the config once when its file named no session
+// secret, so the logins this run signs are logins after the next start; a
+// fresh edge's is saved with its uid. A failed save leaves the edge running.
+// PIN: TestBoot_ALoginOutlastsARestart, TestBoot_AConfigThatCannotBeWrittenStillStarts
+func saveSessionSecret(cfg *config.Config, configPath string) {
+	if !cfg.SecretMinted() {
+		return
+	}
+	if err := cfg.Save(configPath); err != nil {
+		log.Printf("shingoedge: WARNING — %s names no web.session_secret and the one made for it could not be written: %v\n"+
+			"  Everyone signed in to this edge will have to sign in again after every restart.\n"+
+			"  Fix the config file's permissions.", configPath, err)
+		return
+	}
+	log.Printf("shingoedge: no web.session_secret configured — made one and wrote it to %s", configPath)
 }
 
 func mustOpenDatabase(path string) *store.DB {
@@ -243,21 +261,22 @@ func startHTTPServer(addr string, handler http.Handler) *http.Server {
 // router alone reads nil.
 var plantClaimsPub atomic.Pointer[messaging.PlantClaimsPublisher]
 
-// cellCatalog is this Edge's cell catalog: the points that read a live
-// process's counter, disabled ones included, grouped by PLC. The register's
+// cellCatalog is this Edge's cell catalog: each live process's production
+// counter, the switched-off ones included, grouped by PLC. The register's
 // catalog and the engine's cells family (edge.cells) read it the same way.
 func cellCatalog(db *store.DB) ([]protocol.CellCatalogEntry, error) {
-	pts, err := db.ListCountedReportingPoints()
+	made, err := db.ListProductionCounters()
 	if err != nil {
 		return nil, err
 	}
-	return messaging.BuildCellCatalog(pts), nil
+	return messaging.BuildCellCatalog(made), nil
 }
 
 // setupKafkaSubscribers wires the protocol ingestor, the heartbeater and every
 // handler that needs the Kafka writer. It runs once, when Connect succeeds,
-// which it does whenever a broker is configured (Connect contacts none).
-func setupKafkaSubscribers(eng *engine.Engine, msgClient *messaging.Client, cfg *config.Config, dbg *debuglog.Logger, stationID, instanceID string, db *store.DB) {
+// which it does whenever a broker is configured (Connect contacts none). The
+// heartbeater stops when stopping is done: main ends it as the stop begins.
+func setupKafkaSubscribers(stopping context.Context, eng *engine.Engine, msgClient *messaging.Client, cfg *config.Config, dbg *debuglog.Logger, stationID, instanceID string, db *store.DB) {
 	edgeHandler := messaging.NewEdgeHandler(eng.OrderManager())
 	edgeHandler.DebugLog = messaging.DebugLogFunc(dbg.Func("edge_handler"))
 	// A refused order redraws the nodes it was about from Core's rows first.
@@ -321,6 +340,9 @@ func setupKafkaSubscribers(eng *engine.Engine, msgClient *messaging.Client, cfg 
 	// The highest placement stamp a seat was told, from memory: a Core
 	// restored from a backup moves its placement sequence up to it.
 	hb.PlacedSeqHighFn = eng.PlacedSeqHigh
+	// This Edge's clock less Core's, as it measured it: Core places by it the
+	// counts made there while this Edge did not hear it.
+	hb.ClockOffsetFn = eng.ClockOffsetMS
 	// The station log's era, head and start rows, once its shipper has read
 	// them: Core answers on the ack with the row it applied (logship).
 	hb.LogFn = eng.StationLogBeat
@@ -333,6 +355,9 @@ func setupKafkaSubscribers(eng *engine.Engine, msgClient *messaging.Client, cfg 
 	// this reconcile, once.
 	// PIN: TestBootWiring_ABootThatMetNoBrokerOwesItsReconcile
 	hb.AfterOwedBurst = eng.StartupReconcile
+	// Every register and heartbeat's id, before it goes: the two inbound
+	// closures take Core's answer only to one of them (Engine.TakeCoreAnswer).
+	hb.SendingFn = eng.SentToCore
 
 	protoRouter := buildInboundRouter(eng, edgeHandler, hb, dataDbg)
 	protoRouter.LogRegistration(log.Printf)
@@ -384,9 +409,11 @@ func setupKafkaSubscribers(eng *engine.Engine, msgClient *messaging.Client, cfg 
 	eng.SetNodeSyncFunc(hb.RequestNodeSyncOnce)
 	eng.SetCatalogSyncFunc(hb.RequestCatalogSyncOnce)
 
+	// Stopped as the stop begins, before the engine and the client close, so
+	// no heartbeat (nor its sender's retry wait) runs on into the stop; set
+	// before Start, whose boot burst runs here and retries each send.
+	context.AfterFunc(stopping, hb.Stop)
 	hb.Start()
-	// Note: hb.Stop() is not deferred here — it lives for the process lifetime
-	// and is cleaned up by the Kafka client close.
 
 	// The debug page's edge.heartbeat is this heartbeater's body: Core's ack to
 	// it reaches this Edge as the answer to its own digests (engine
@@ -409,12 +436,15 @@ func setupKafkaSubscribers(eng *engine.Engine, msgClient *messaging.Client, cfg 
 	eng.MarkSubscribersWired()
 }
 
-func awaitShutdown(srv *http.Server, stopWeb func()) {
+// awaitShutdown waits for SIGINT or SIGTERM, stops the web side and returns
+// when the signal came, for the stop's last line.
+func awaitShutdown(srv *http.Server, stopWeb func()) (signalledAt time.Time) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	<-sigCh
+	sig := <-sigCh
+	signalledAt = time.Now()
 
-	log.Println("Shutting down...")
+	log.Printf("Shutting down... (%v)", sig)
 
 	// Force exit on second signal
 	go func() {
@@ -424,13 +454,30 @@ func awaitShutdown(srv *http.Server, stopWeb func()) {
 	}()
 
 	// Stop SSE event hub first so long-lived connections close
+	done := stopStage("web stop (the SSE hub)")
 	stopWeb()
+	done()
 
 	// Graceful HTTP shutdown with 10s deadline
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	done = stopStage("HTTP shutdown (10 s limit)")
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("http server shutdown: %v", err)
+	}
+	done()
+	return signalledAt
+}
+
+// stopStage logs one stage of the stop, by name, as it starts, and returns the
+// call that logs it done with how long it took: every stage between the signal
+// and the exit leaves a pair, so a stop that does not finish names the stage
+// it was in.
+func stopStage(name string) (done func()) {
+	log.Printf("shutdown: %s: begin", name)
+	start := time.Now()
+	return func() {
+		log.Printf("shutdown: %s: done in %s", name, time.Since(start).Round(time.Millisecond))
 	}
 }
 
@@ -460,6 +507,15 @@ func main() {
 	// root, awaitShutdown, signal handling); another goroutine's panic is the
 	// Go runtime's, the systemd supervisor's and journald's. The systemd unit
 	// sets SHINGO_PANIC_LOG.
+
+	// The stop's last line, once every deferred stop below has run: set when
+	// the signal is taken, so a boot that ends otherwise does not print it.
+	var signalledAt time.Time
+	defer func() {
+		if !signalledAt.IsZero() {
+			log.Printf("shutdown: exiting, %s after the signal", time.Since(signalledAt).Round(time.Millisecond))
+		}
+	}()
 
 	// ── Flags & restore ─────────────────────────────────────────────────
 	flags := parseFlags()
@@ -505,7 +561,7 @@ func main() {
 
 	// ── Database ────────────────────────────────────────────────────────
 	db := mustOpenDatabase(cfg.DatabasePath)
-	defer db.Close()
+	defer func() { done := stopStage("database close"); db.Close(); done() }()
 
 	// ── Engine ──────────────────────────────────────────────────────────
 	eng := engine.New(engine.Config{
@@ -514,6 +570,7 @@ func main() {
 		DB:          db,
 		LogFunc:     log.Printf,
 		DebugLogger: dbg,
+		Build:       Version + " " + Commit,
 		// Sim mode injects the fake WarLink client (nil otherwise: the real
 		// HTTP client), sim_enabled.go and sim_disabled.go.
 		Warlink: simWarlinkClient(cfg),
@@ -538,7 +595,9 @@ func main() {
 	// the owned map: on a counter save, and when the ack's digest differs.
 	eng.SetCellCatalogFunc(func() ([]protocol.CellCatalogEntry, error) { return cellCatalog(db) })
 	eng.Start()
-	defer eng.Stop()
+	// A second Stop returns when the first has: main stops the engine after
+	// awaitShutdown, so this one finds it stopped.
+	defer func() { done := stopStage("engine stop (deferred)"); eng.Stop(); done() }()
 
 	// Sim-only startup (poller, readiness gate, sim operator). engine.Start
 	// left the WarLink poller stopped (the dev config sets warlink.enabled
@@ -553,7 +612,7 @@ func main() {
 	backupSvc := backup.NewService(db, cfg, flags.configPath, "dev", log.Printf)
 	simBackupStorage(backupSvc, cfg) // sim_enabled.go: backups to a directory; sim_disabled.go: nothing
 	backupSvc.Start()
-	defer backupSvc.Stop()
+	defer func() { done := stopStage("backup service stop"); backupSvc.Stop(); done() }()
 
 	// ── Messaging (Kafka) ───────────────────────────────────────────────
 	// Unconditional: the group is always the uid's, and this is the one
@@ -570,7 +629,12 @@ func main() {
 		msgClient.SigningKey = []byte(cfg.Messaging.SigningKey)
 		log.Printf("shingoedge: envelope signing enabled")
 	}
-	defer msgClient.Close()
+	defer func() { done := stopStage("kafka client close"); msgClient.Close(); done() }()
+	// stopping is done once the stop begins (beginStop, after awaitShutdown):
+	// what sends to Core on its own goroutine ends on it, and a send's retry
+	// wait is cut.
+	stopping, beginStop := context.WithCancel(context.Background())
+	defer beginStop()
 
 	// Inject the Kafka IsConnected closure so /status can report
 	// kafka_connected without a hard engine→messaging dep.
@@ -580,7 +644,7 @@ func main() {
 	eng.SetKafkaLastPublishFunc(msgClient.LastPublish)
 
 	// ── Data sender & outbox drainer ────────────────────────────────────
-	dataSender := messaging.NewDataSender(msgClient, cfg.Messaging.OrdersTopic, nil)
+	dataSender := messaging.NewDataSender(msgClient, cfg.Messaging.OrdersTopic, stopping.Done())
 	eng.SetSendFunc(func(env *protocol.Envelope) error {
 		return dataSender.PublishEnvelope(env, "core data sync")
 	})
@@ -596,7 +660,7 @@ func main() {
 	storemessaging.SetEnqueueNotifier(drainer.Notify)
 	defer storemessaging.SetEnqueueNotifier(nil)
 	drainer.Start()
-	defer drainer.Stop()
+	defer func() { done := stopStage("outbox drainer stop"); drainer.Stop(); done() }()
 
 	// ── Station log shipper ────────────────────────────────────────────
 	// The station log (store/stationlog) to Core, rung by every row written,
@@ -608,7 +672,7 @@ func main() {
 	}, stationID)
 	logShipper.DebugLog = types.DebugLogFunc(dbg.Func("station_log"))
 	logShipper.Start()
-	defer logShipper.Stop()
+	defer func() { done := stopStage("station log shipper stop"); logShipper.Stop(); done() }()
 	eng.SetStationLogShipper(logShipper)
 	eng.SetProductionTickLagFunc(logShipper.Lag)
 
@@ -621,7 +685,7 @@ func main() {
 	uopMutator.SetDebugLog(uop.DebugLogFunc(dbg.Func("inventory_delta")))
 	eng.SetInventoryDeltaSink(uopMutator)
 	uopMutator.Start()
-	defer uopMutator.Stop()
+	defer func() { done := stopStage("UOP mutator stop"); uopMutator.Stop(); done() }()
 	// Boot: re-send every pile row's level, unconditionally. Core applies
 	// each under its seq guard, so a Core that already has them changes
 	// nothing and one that lost them (or never had them) is re-seeded.
@@ -636,7 +700,7 @@ func main() {
 	// goroutine; /status shows deaf-but-running, and the boot log says it once.
 	// PIN: TestBootWiring_TheWarningPrintsOnlyWhenConnectFails
 	if msgClient.IsConnected() {
-		setupKafkaSubscribers(eng, msgClient, cfg, dbg, stationID, instanceID, db)
+		setupKafkaSubscribers(stopping, eng, msgClient, cfg, dbg, stationID, instanceID, db)
 	} else {
 		goSafe("kafka-connect-retry", func() {
 			backoff := 5 * time.Second
@@ -648,7 +712,11 @@ func main() {
 						log.Printf("WARNING messaging not connected at boot: %v — Edge will run deaf to inbound (orders, demand, stale) until it connects. Outbox drainer is active and will flush when connected.", err)
 					}
 					log.Printf("kafka connect failed: %v — retrying in %s; edge still DEAF to inbound messages", err, backoff)
-					time.Sleep(backoff)
+					select {
+					case <-stopping.Done():
+						return
+					case <-time.After(backoff):
+					}
 					if backoff < 60*time.Second {
 						backoff *= 2
 						if backoff > 60*time.Second {
@@ -658,7 +726,7 @@ func main() {
 					continue
 				}
 				log.Printf("kafka writer built — wiring subscribers (Connect contacts no broker)")
-				setupKafkaSubscribers(eng, msgClient, cfg, dbg, stationID, instanceID, db)
+				setupKafkaSubscribers(stopping, eng, msgClient, cfg, dbg, stationID, instanceID, db)
 				return
 			}
 		})
@@ -685,16 +753,15 @@ func main() {
 	})
 
 	// ── Retention ticker ───────────────────────────────────────────────
-	// The station log ages out (logship.Shipper.Purge), then
-	// VacuumIfFragmented reclaims the pages (store.VacuumFreeFraction);
-	// each step logs and continues. Its own ticker, not the drainer's cycle,
-	// so a drain interval does not set it; it fires on the tick, not at boot.
+	// The station log ages out (logship.Shipper.Purge), on a ticker of its own:
+	// a drain interval does not set it, and it does not fire at boot. The rows
+	// written next use the pages it frees. A rebuild of the file would hold the
+	// store's one connection, and every tap and stroke, while it copies.
+	// PIN: TestPurge_TheRowsAfterItUseThePagesItFreed
 	retentionStop := make(chan struct{})
 	defer close(retentionStop)
 	goSafe("store-retention", func() {
-		// Six hours: four passes a day against a 14-day window. auto_vacuum
-		// stays NONE: INCREMENTAL needs the same full VACUUM once, then
-		// charges every SD write for pointer-map upkeep, and never defragments.
+		// Six hours: four passes a day against a 14-day window.
 		ticker := time.NewTicker(6 * time.Hour)
 		defer ticker.Stop()
 		for {
@@ -706,13 +773,6 @@ func main() {
 					log.Printf("retention: purge the station log: %v", err)
 				} else if n > 0 {
 					log.Printf("retention: purged %d station log rows older than %s", n, logship.Keep)
-				}
-
-				vacuumed, err := db.VacuumIfFragmented(store.VacuumFreeFraction)
-				if err != nil {
-					log.Printf("retention: vacuum: %v", err)
-				} else if vacuumed {
-					log.Printf("retention: vacuumed the database (free pages exceeded %.0f%% of the file)", store.VacuumFreeFraction*100)
 				}
 			}
 		}
@@ -747,19 +807,27 @@ func main() {
 		}
 	})
 	plantClaims.Start()
-	defer plantClaims.Stop()
+	defer func() { done := stopStage("plant-claims publisher stop"); plantClaims.Stop(); done() }()
 
 	addr := fmt.Sprintf("%s:%d", cfg.Web.Host, cfg.Web.Port)
 	srv := startHTTPServer(addr, router)
 
-	awaitShutdown(srv, stopWeb)
+	signalledAt = awaitShutdown(srv, stopWeb)
+
+	// The stop begins: the heartbeater ends, and so do the data sender's
+	// retry waits and the connect retry.
+	done := stopStage("heartbeater and send retries stop")
+	beginStop()
+	done()
 
 	// Stop the engine before the deferred stops run (defers run last in,
 	// first out, so the deferred eng.Stop would follow uopMutator.Stop, whose
 	// final flush would race the poll). Stop joins the poll goroutine, so no
 	// read is counted after it returns.
 	// PIN: TestStop_NoTickAfterReturn
+	done = stopStage("engine stop")
 	eng.Stop()
+	done()
 }
 
 // ── Interactive restore flow (--restore flag) ───────────────────────
@@ -1018,7 +1086,13 @@ func buildInboundRouter(eng *engine.Engine, edgeHandler *messaging.EdgeHandler, 
 	// holds the order channel alone.
 	subjectRouter := router.NewSubject()
 
-	router.RegisterSubject(subjectRouter, protocol.SubjectEdgeRegistered, func(_ *protocol.Envelope, reg *protocol.EdgeRegistered) {
+	router.RegisterSubject(subjectRouter, protocol.SubjectEdgeRegistered, func(env *protocol.Envelope, reg *protocol.EdgeRegistered) {
+		// Only Core's reply to a register this process sent, whole: one the
+		// last process left on the topic moves nothing here.
+		// PIN: TestInboundGate_OnlyAnAnswerToThisProcessMovesAnything
+		if !eng.TakeCoreAnswer(protocol.SubjectEdgeRegistered, env.CorID) {
+			return
+		}
 		log.Printf("edge_handler: registration acknowledged: station=%s msg=%s", eng.StationID(), reg.Message)
 		// Core's verified ephemeral topic, or none: the live robot feed's
 		// link opens and closes on what each registration and ack say.
@@ -1035,13 +1109,13 @@ func buildInboundRouter(eng *engine.Engine, edgeHandler *messaging.EdgeHandler, 
 				}
 			})
 		}
-		// A re-register (past the first 30 s) asks for the node list and the
-		// catalog only of a Core that does not answer feeds (one that does
-		// sends what a heartbeat's digests miss). Both conditions: at boot
-		// this lands before the first ack, CoreSpeaksFeeds still false, so the
-		// uptime keeps a boot to the burst's asks.
-		// PIN: TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds
-		if eng.Uptime() > 30 && !eng.CoreSpeaksFeeds() {
+		// The node list and the catalog are asked only of a Core this process
+		// has heard and that does not answer feeds (one that does sends what a
+		// heartbeat's digests miss). Before this process's first ack the reply
+		// answers a burst's register, which asked for both, and no ack yet says
+		// which Core this is: only an ack this process took moves LastCoreAck.
+		// PIN: TestBootAsks_TheRegisteredReplyAsksOnlyACoreKnownNotToAnswerFeeds
+		if acked, _ := eng.LastCoreAck(); !acked.IsZero() && !eng.CoreSpeaksFeeds() {
 			hb.RequestNodeSync()
 			hb.RequestCatalogSync()
 		}
@@ -1053,7 +1127,14 @@ func buildInboundRouter(eng *engine.Engine, edgeHandler *messaging.EdgeHandler, 
 		goSafe("engine-SweepPushUnloaders", func() { eng.SweepPushUnloaders() })
 		goSafe("engine-SweepPushLoaders", func() { eng.SweepPushLoaders() })
 	})
-	router.RegisterSubject(subjectRouter, protocol.SubjectEdgeHeartbeatAck, func(_ *protocol.Envelope, ack *protocol.EdgeHeartbeatAck) {
+	router.RegisterSubject(subjectRouter, protocol.SubjectEdgeHeartbeatAck, func(env *protocol.Envelope, ack *protocol.EdgeHeartbeatAck) {
+		// Only Core's ack to this process's own recent heartbeat, whole: a
+		// leftover, or one of ours read too late, adopts no zone, moves no
+		// feed, ack time or answer, and logs nothing (it is counted).
+		// PIN: TestInboundGate_OnlyAnAnswerToThisProcessMovesAnything
+		if !eng.TakeCoreAnswer(protocol.SubjectEdgeHeartbeatAck, env.CorID) {
+			return
+		}
 		log.Printf("edge_handler: heartbeat ack: station=%s server_ts=%s", eng.StationID(), ack.ServerTS)
 		adoptPlantTimezone(eng.AppConfig(), eng.ConfigPath(), ack.Timezone)
 		eng.OnCoreAck(ack)
@@ -1067,8 +1148,9 @@ func buildInboundRouter(eng *engine.Engine, edgeHandler *messaging.EdgeHandler, 
 		log.Printf("edge_handler: received payload catalog (%d entries)", len(resp.Payloads))
 		eng.ApplyCatalog(resp)
 	})
-	router.RegisterSubject(subjectRouter, protocol.SubjectOrderStatusResponse, func(_ *protocol.Envelope, resp *protocol.OrderStatusResponse) {
+	router.RegisterSubject(subjectRouter, protocol.SubjectOrderStatusResponse, func(env *protocol.Envelope, resp *protocol.OrderStatusResponse) {
 		eng.HandleOrderStatusSnapshots(resp.Orders)
+		eng.EndOrdersCoreDoesNotHold(env.CorID, resp.Orders)
 		// The healing half: orders Core holds for this station that we did not
 		// ask about, because we have no row for them. A dropped projection is
 		// repaired here and nowhere else.

@@ -7616,3 +7616,3058 @@ No assertion read any of the twelve.
 - coverage Δ: not measured (no before/after profile was taken)
 - citations rewritten: none
 - verified at: the commit that adds this row
+
+### STALE — `TestCancelReturn_ASpareLiftedOffItsSpotGoesToTheSourceNotTheSpot`
+- test: `TestCancelReturn_ASpareLiftedOffItsSpotGoesToTheSourceNotTheSpot` · pkg `shingocore/engine` · run `-run '^TestCancelReturn_ASpareLiftedOffItsSpotGoesToTheSourceNotTheSpot$'` · `shingo-core/engine/cancel_return_staged_spare_docker_test.go:22` @ `896b4cbb` · tags `docker`
+- code: STALE (inverted and renamed `TestCancelReturn_ASpareLiftedOffItsSpotGoesBackToTheSpot`, same file and fixture; the reorder-cancel shape's section 5, rule 1: a bin the order fetched goes back where the order first lifted it, if it can drop there. A spare's spot is not a line position, so the cancelled order's spare goes back onto its spot)
+- assertion map: "the return goes to the claim's source slot, not the spot" → with the spot free it goes to the spot; with another bin on the spot it goes to the claim's source slot (the old answer, now the fall-through)
+- mutation: `dispatch.Dispatcher.BinHome`'s fetched arm skipped · red at tip: `cancel_return_staged_spare_docker_test.go:46: the spare's return goes to KSS-S1, want KSS-SPOT (spot KSS-SPOT, claim's source KSS-GRP)`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestOwnProcessNodes_TheOrdersPressIsTheWholeAnswer`
+- test: `TestOwnProcessNodes_TheOrdersPressIsTheWholeAnswer` · pkg `shingocore/engine` · run `-run '^TestOwnProcessNodes_TheOrdersPressIsTheWholeAnswer$'` · `shingo-core/engine/cancel_return_test.go:60` @ `896b4cbb` · tags `none`
+- code: STALE (moved, same name and body, to `shingocore/dispatch`'s `bin_home_test.go` with the function it pins: the cancel return's chooser moved into `dispatch.Dispatcher.BinHome`, and `ownProcessNodes` with it; its words say "process node" for "press")
+- assertion map: every assertion kept, unchanged
+- mutation: none run · the body and its subject are unchanged
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `ownProcessNodes`' `PIN:` resolves in its new package
+- verified at: the commit that adds this row
+
+### DEAD — `TestWaitingAtStage`
+- test: `TestWaitingAtStage` · pkg `shingoedge/engine` · run `-run '^TestWaitingAtStage$'` · `shingo-edge/engine/cancel_staged_carrier_test.go:35` @ `896b4cbb` · tags `none`
+- code: DEAD (its subject, `waitingAtStage`, is deleted with the Edge's staged-bin clean-up: Core takes a bin a cancelled or failed order set down short of its last drop home, `engine.returnSetDownBins` in shingo-core)
+- assertion map: the steps reading of a two-robot supply's wait at staging → none: nothing on the Edge reads it
+- mutation: none run · the function it called is gone
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCancelledAtItsStagingWait_SendsTheCarrierBack`
+- test: `TestCancelledAtItsStagingWait_SendsTheCarrierBack` · pkg `shingoedge/engine` · run `-run '^TestCancelledAtItsStagingWait_SendsTheCarrierBack$'` · `shingo-edge/engine/cancel_staged_carrier_test.go:76` @ `896b4cbb` · tags `none`
+- code: STALE (inverted into `TestFollowOns_ACancelAtTheStagingWaitLeavesTheCarrierToCore`: the Edge's send-back is deleted, and Core's set-down return takes the carrier home)
+- assertion map: "one move STG-1 -> SRC-LOADER" → no move off STG-1 after the status event, Core's tell and notice, an older Core's cancel and the reconciler's pass
+- mutation: a move off staging made on the status event, the notice and the reconciler's pass · red at tip: `order_follow_ons_test.go:362: the demand reconciler's pass: 1 move(s) off STG-1`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestCancelledAtItsStagingWait_OnlyThatCase`
+- test: `TestCancelledAtItsStagingWait_OnlyThatCase` · pkg `shingoedge/engine` · run `-run '^TestCancelledAtItsStagingWait_OnlyThatCase$'` · `shingo-edge/engine/cancel_staged_carrier_test.go:113` @ `896b4cbb` · tags `none`
+- code: DEAD (pinned which status changes `carrierLeftWaiting` answered; the function is deleted with the clean-up, so no status change sends a carrier back)
+- assertion map: the three non-cases → none: no case sends one
+- mutation: none run · the function it called is gone
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestCancelledAtItsStagingWait_LeavesAKeepStagedSpare`
+- test: `TestCancelledAtItsStagingWait_LeavesAKeepStagedSpare` · pkg `shingoedge/engine` · run `-run '^TestCancelledAtItsStagingWait_LeavesAKeepStagedSpare$'` · `shingo-edge/engine/cancel_staged_carrier_test.go:137` @ `896b4cbb` · tags `none`
+- code: DEAD (pinned that the Edge's send-back skipped a keep-staged spot; the send-back is deleted. Core's set-down return does not know kept spots, so a carrier a cancel left set down on a kept spot now goes home: a question for the lead in the lane's report)
+- assertion map: "a carrier on the keep-staged spot reads as not stranded" → none on the Edge
+- mutation: none run · the function it called is gone
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCancelledAtItsStagingWait_TheFloorSendsTheCarrierBack`
+- test: `TestCancelledAtItsStagingWait_TheFloorSendsTheCarrierBack` · pkg `shingoedge/engine` · run `-run '^TestCancelledAtItsStagingWait_TheFloorSendsTheCarrierBack$'` · `shingo-edge/engine/cancel_staged_carrier_test.go:158` @ `896b4cbb` · tags `none`
+- code: STALE (inverted into `TestFollowOns_ACancelAtTheStagingWaitLeavesTheCarrierToCore`'s reconciler pass in each case: the floor `returnCarriersLeftWaiting` and its read `CancelledAtAWaitWithNothingSince` are deleted; Core's stranded sweep makes a missing set-down return)
+- assertion map: "two reconciler passes make one move" → a reconciler pass makes none
+- mutation: a move off staging made on the reconciler's pass · red at tip: `order_follow_ons_test.go:381: the demand reconciler's pass: 1 move(s) off STG-1`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFollowOns_CoresCancelledNoticeSendsTheWaitingCarrierBackOnce`
+- test: `TestFollowOns_CoresCancelledNoticeSendsTheWaitingCarrierBackOnce` · pkg `shingoedge/engine` · run `-run '^TestFollowOns_CoresCancelledNoticeSendsTheWaitingCarrierBackOnce$'` · `shingo-edge/engine/order_follow_ons_test.go:328` @ `896b4cbb` · tags `none`
+- code: STALE (inverted and renamed `TestFollowOns_ACancelAtTheStagingWaitLeavesTheCarrierToCore`, same file and fixture: the follow-on on Core's order.cancelled, `onCancelledMessage`, is deleted with the clean-up)
+- assertion map: "one carrier back on the notice, none on the tell or the reply" → none on any of them; the trail of status events and the history rows are kept
+- mutation: a move off staging made on the status event · red at tip: `order_follow_ons_test.go:362`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSingleRobotCancel_FinishesTheParkedBinsTrip`
+- test: `TestSingleRobotCancel_FinishesTheParkedBinsTrip` · pkg `shingoedge/engine` · run `-run '^TestSingleRobotCancel_FinishesTheParkedBinsTrip$'` · `shingo-edge/engine/single_robot_cancel_park_test.go:37` @ `896b4cbb` · tags `none`
+- code: STALE (inverted and renamed `TestSingleRobotCancel_LeavesTheParkedBinToCore`, same file and fixture: `finishParkedTrips` is deleted, and Core's set-down return takes the parked bin home by its section 5 rules)
+- assertion map: "one move off outbound staging to KSCO-DEST" → no move off outbound staging
+- mutation: a move off either staging made at the cancel · red at tip: `single_robot_cancel_park_test.go:73: the cancel moved [KSCO-OUT-L1->X]`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestSingleRobotCancel_NothingParkedMovesNothing`
+- test: `TestSingleRobotCancel_NothingParkedMovesNothing` · pkg `shingoedge/engine` · run `-run '^TestSingleRobotCancel_NothingParkedMovesNothing$'` · `shingo-edge/engine/single_robot_cancel_park_test.go:95` @ `896b4cbb` · tags `none`
+- code: DEAD (the cancel makes no move off staging in any case now; `TestSingleRobotCancel_LeavesTheParkedBinToCore` pins the case with a bin there)
+- assertion map: "no move with nothing parked" → covered by the case with a bin parked
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestTwoRobotCancel_MovesNothingOffStaging`
+- test: `TestTwoRobotCancel_MovesNothingOffStaging` · pkg `shingoedge/engine` · run `-run '^TestTwoRobotCancel_MovesNothingOffStaging$'` · `shingo-edge/engine/single_robot_cancel_park_test.go:112` @ `896b4cbb` · tags `none`
+- code: DEAD (pinned that the park reading skipped a two-robot changeover; the reading is deleted and the cancel moves nothing off staging for any mode)
+- assertion map: "no move off inbound staging" → covered by `TestSingleRobotCancel_LeavesTheStagedBinToCore`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSingleRobotCancel_SendsTheStagedBinBack`
+- test: `TestSingleRobotCancel_SendsTheStagedBinBack` · pkg `shingoedge/engine` · run `-run '^TestSingleRobotCancel_SendsTheStagedBinBack$'` · `shingo-edge/engine/single_robot_cancel_park_test.go:134` @ `896b4cbb` · tags `none`
+- code: STALE (inverted and renamed `TestSingleRobotCancel_LeavesTheStagedBinToCore`, same file and fixture: the staged bin goes home by Core's set-down return)
+- assertion map: "one move off inbound staging to SRC-NEW" → no move off inbound staging
+- mutation: a move off either staging made at the cancel · red at tip: `single_robot_cancel_park_test.go:112: the cancel moved [SPOT->X]`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestSingleRobotCancel_StageNotYetFlownMovesNothing`
+- test: `TestSingleRobotCancel_StageNotYetFlownMovesNothing` · pkg `shingoedge/engine` · run `-run '^TestSingleRobotCancel_StageNotYetFlownMovesNothing$'` · `shingo-edge/engine/single_robot_cancel_park_test.go:181` @ `896b4cbb` · tags `none`
+- code: DEAD (pinned the park reading's `flown` gate; the reading is deleted)
+- assertion map: "no move for a stage not yet flown" → no move in any case
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSingleRobotRequest_MovesABinLeftOnOutboundStaging`
+- test: `TestSingleRobotRequest_MovesABinLeftOnOutboundStaging` · pkg `shingoedge/engine` · run `-run '^TestSingleRobotRequest_MovesABinLeftOnOutboundStaging$'` · `shingo-edge/engine/single_robot_request_park_test.go:86` @ `896b4cbb` · tags `none`
+- code: STALE (inverted and renamed `TestSingleRobotRequest_LeavesOutboundStagingToCore`, same file and fixture: `clearStrandedPark` and the request's read of outbound staging are deleted)
+- assertion map: "one move to the outbound destination" → none; the swap legs and the no-node-bins-call assertions are kept
+- mutation: a move off outbound staging made at the request · red at tip: `single_robot_request_park_test.go:108: the request moved [KS-OUT->KS-DEST]`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestSingleRobotRequest_ABinAlreadyLeavingIsLeft`
+- test: `TestSingleRobotRequest_ABinAlreadyLeavingIsLeft` · pkg `shingoedge/engine` · run `-run '^TestSingleRobotRequest_ABinAlreadyLeavingIsLeft$'` · `shingo-edge/engine/single_robot_request_park_test.go:140` @ `896b4cbb` · tags `none`
+- code: DEAD (pinned `clearStrandedPark`'s live-move guard; the function and the door it used, `CreateMoveOrderCarrying`, are deleted)
+- assertion map: "the move already going is not sent twice" → no request moves anything off outbound staging
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestTwoRobotRequest_LeavesOutboundStagingAlone`
+- test: `TestTwoRobotRequest_LeavesOutboundStagingAlone` · pkg `shingoedge/engine` · run `-run '^TestTwoRobotRequest_LeavesOutboundStagingAlone$'` · `shingo-edge/engine/single_robot_request_park_test.go:154` @ `896b4cbb` · tags `none`
+- code: DEAD (pinned that a two-robot request did not read or move outbound staging; no request does now)
+- assertion map: "no move, no read of outbound staging" → covered by `TestSingleRobotRequest_LeavesOutboundStagingToCore`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestRequestEmptyBin_MovesABinLeftOnOutboundStaging`
+- test: `TestRequestEmptyBin_MovesABinLeftOnOutboundStaging` · pkg `shingoedge/engine` · run `-run '^TestRequestEmptyBin_MovesABinLeftOnOutboundStaging$'` · `shingo-edge/engine/request_empty_bin_door_test.go:63` @ `896b4cbb` · tags `none`
+- code: DEAD (pinned `clearStrandedPark` at the empty-bin door; the function is deleted)
+- assertion map: "one move to the outbound destination" → none; the produce request path is pinned by `TestSingleRobotRequest_LeavesOutboundStagingToCore`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReorderHold_Rank`
+- test: `TestReorderHold_Rank` · pkg `shingoedge/domain` · run `-run '^TestReorderHold_Rank$'` · `shingo-edge/domain/reorder_hold_test.go:64` @ `896b4cbb` · tags `none`
+- code: STALE (renamed `TestKeeperHold_Rank`, `shingo-edge/domain/keeper_state_test.go`; the reorder-cancel build's stage 4: a position's hold moved onto its keeper row, `domain.KeeperHold`, and the stored kinds are a retry, idle and a person's hold for paused, off and a person's off)
+- assertion map: none and an unknown word rank 0 kept, and the decided kinds (the line's switch, the count) added at 0; "paused < off < a person's off" → retry < idle < a person's hold
+- mutation: `KeeperHolds` in the order idle, retry, person · rewritten red at tip: `go test -count=1 -run '^TestKeeperHold_Rank$' ./domain/` → `keeper_state_test.go:117: "retry" ranks 2, want 1 (retry < idle < a person's)`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlipAutoReorder_OffAndOnAtEveryPosition`
+- test: `TestFlipAutoReorder_OffAndOnAtEveryPosition` · pkg `shingoedge/engine` · run `-run '^TestFlipAutoReorder_OffAndOnAtEveryPosition$'` · `shingo-edge/engine/auto_reorder_switch_test.go:22` @ `896b4cbb` · tags `none`
+- code: STALE (inverted and renamed `TestFlipAutoReorder_TheSwitchWritesNothingIntoTheRows`, same file and fixture; the build's brief, stage 4 item 4: the line's switch is a setting the sweep reads, and turning it off or on writes nothing into the rows, so a person's hold outlives it)
+- assertion map: "off is a person's off at every position, over any hold" → off holds every position through the line's setting (`HoldLineOff`) and each row is as it was; "on clears every hold, a person's off included" → on ends the line's hold and a person's hold at one position stands; "each flip is recorded, newest first" → the process row reads the newest flip, who, from where, stamped (`ListAutoReorderFlips` had no caller left outside the test and is deleted); "the sweep does not ask while it is off" kept
+- mutation: `FlipAutoReorder` clearing the keeper rows when it turns the line on · rewritten red at tip: `go test -count=1 -run '^TestFlipAutoReorder_TheSwitchWritesNothingIntoTheRows$' ./engine/` → `auto_reorder_switch_test.go:70: after the switch on: position 1 holds "", want "person" as before`; and with `AutoReorderHeld` not reading the switch: `:63: a position with no hold of its own, the line switched off: held "", want the line's`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` lines of `engine/auto_reorder_switch.go`'s file comment and `processes.FlipAutoReorder`
+- verified at: the commit that adds this row
+
+### STALE — `TestGo_RequestClearsAPauseAndAnOffNotAPersonsOff`
+- test: `TestGo_RequestClearsAPauseAndAnOffNotAPersonsOff` · pkg `shingoedge/engine` · run `-run '^TestGo_RequestClearsAPauseAndAnOffNotAPersonsOff$'` · `shingo-edge/engine/reorder_pause_test.go:125` @ `896b4cbb` · tags `none`
+- code: STALE (inverted and renamed `TestGo_ARequestEndsEveryHoldButTheLines`, same file and fixture; the build's brief, stage 4 item 3 (answer 52): a person's REQUEST at a position restarts its keepers, a person's hold included; the line's switch is the line's, not the position's)
+- assertion map: a pause and an off cleared kept (a retry and idle); "a person's off stays" → a person's hold ends; "the go is stamped" → the restart is stamped (`restarted_at`); "the sweep's own ask is not a go" kept; added: the line switched off stays off after the REQUEST
+- mutation: the restart leaving a person's hold · rewritten red at tip: `go test -count=1 -run '^TestGo_ARequestEndsEveryHoldButTheLines$' ./engine/` → `reorder_pause_test.go:146: after REQUEST the position holds "person", want none`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestHoldReorder_RefusesAKindThatDoesNotHold`
+- test: `TestHoldReorder_RefusesAKindThatDoesNotHold` · pkg `shingoedge/engine` · run `-run '^TestHoldReorder_RefusesAKindThatDoesNotHold$'` · `shingo-edge/engine/reorder_hold_test.go:71` @ `896b4cbb` · tags `none`
+- code: STALE (renamed `TestHoldKeeper_RefusesAKindThatDoesNotHold`, `shingo-edge/engine/keeper_state_test.go`; the write is `processes.HoldKeeper`, on the keeper row)
+- assertion map: none and an unknown word refused kept; added: the two decided kinds (the line's switch, the count), which no row stores
+- mutation: `HoldKeeper` without its rank check · rewritten red at tip: `go test -count=1 -run '^TestHoldKeeper_RefusesAKindThatDoesNotHold$' ./engine/` → `keeper_state_test.go:98: HoldKeeper("") wrote; it is not a hold` (and the same for "line_off", "count" and "snoozed")
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestHoldReorder_TheRankNeverStepsDown`
+- test: `TestHoldReorder_TheRankNeverStepsDown` · pkg `shingoedge/engine` · run `-run '^TestHoldReorder_TheRankNeverStepsDown$'` · `shingo-edge/engine/reorder_hold_test.go:30` @ `896b4cbb` · tags `none`
+- code: STALE (renamed `TestHoldKeeper_TheRankNeverStepsDown`, `shingo-edge/engine/keeper_state_test.go`; the write is `processes.HoldKeeper`, one row per position and keeper)
+- assertion map: every pair of kinds, the write landing only at or above the held rank, both runtime reads reading kind, stamp and who back, and equal kinds restamping, kept; added: for each keeper, the other keeper's row untouched
+- mutation: `HoldKeeper`'s rank guard always true · rewritten red at tip: `go test -count=1 -run '^TestHoldKeeper_TheRankNeverStepsDown$' ./engine/` → `keeper_state_test.go:68: "idle" over "person" wrote = true, want false`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `processes.HoldKeeper`'s `PIN:`
+- verified at: the commit that adds this row
+
+### STALE — `TestSpotPause_FromTheRows`
+- test: `TestSpotPause_FromTheRows` · pkg `shingoedge/engine` · run `-run '^TestSpotPause_FromTheRows$'` · `shingo-edge/engine/keep_staged_decide_test.go:77` @ `896b4cbb` · tags `none`
+- code: STALE (the keep-staged keeper's stop is stored on its keeper row, not decided from the line's orders on each pass; the build's brief, stage 4 item 1. The decision from the rows survives once, in v75's move of today's stops, pinned by `TestV75_TodaysHoldsMoveAndTheColumnsGo`; which keeper an order's end holds is `TestKeeperOf_TheSpotsOrdersAreKeepStagedsAndTheRestTheLines`, same file)
+- assertion map: "any cancel pauses" → a person's cancel of a refill holds keep-staged as a person's (`TestKeepStagedKeeper_APersonsCancelOfARefillHoldsOnlyKeepStaged`), and a failure, a skip and Core's own cancel hold it for a retry (`TestKeepStagedKeeper_EndedRefillIsNotRecreated`); "a REQUEST re-arms" → `TestKeepStagedKeeper_CancelPausesAndRequestResumes`; "a resume stamp no earlier than the end re-arms", "a later order of the line re-arms", "a later claim save re-arms" → v75's move leaves no hold for each (`TestV75_TodaysHoldsMoveAndTheColumnsGo`, nodes 3, 4 and 5); after v75 a claim save is no restart
+- mutation: v75's move ignoring the resume stamp (`v75KeptLine.stopped` returning true) · red at tip: `go test -count=1 -run '^TestV75' ./store/` → `migration_v75_test.go:124: the keeper rows after v75:` (node 3 held), and `:205: positions "2 3 7" hold no resume stamp after down 75, want 2 7`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `keepSpotLocked`'s and `spotFactsOf`'s comments
+- verified at: the commit that adds this row
+
+### STALE — `TestApiOrders_AbortPausesThePositionsAutoReorder`
+- test: `TestApiOrders_AbortPausesThePositionsAutoReorder` · pkg `shingoedge/www` · run `-run '^TestApiOrders_AbortPausesThePositionsAutoReorder$'` · `shingo-edge/www/handlers_api_orders_test.go:859` @ `896b4cbb` · tags `none`
+- code: STALE (inverted and renamed `TestApiOrders_ACancelHoldsThePositionsAutoReorder`, same file and fixture; SHAPE section 6: a person's cancel holds the keeper as a person's, with no timer, until a person restarts it)
+- assertion map: the cancel's 200 kept; "the position is paused" → the position's auto-reorder holds a person's hold
+- mutation: `holdPersonAt` writing a retry · rewritten red at tip: `go test -count=1 -run '^TestApiOrders_ACancelHoldsThePositionsAutoReorder$' ./www/` → `handlers_api_orders_test.go:883: after a person's cancel the position holds "retry", want a person's hold`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes`
+- test: `TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes` · pkg `shingoedge/engine` · run `-run '^TestBlockNodeSet_IncludesPositionsButNotUnchangedNodes$'` · `shingo-edge/engine/changeover_surface_test.go:69` @ `896b4cbb` · tags `none`
+- code: STALE (renamed `TestAskNodeSet_TheChangingNodesTheirPositionsAndNothingElse`, same file and fixture; SHAPE section 7: START no longer refuses an order in flight, it names the changing nodes and a changed press's positions to Core's look and act)
+- assertion map: "the block set holds the changed node and its positions" → the ask set holds them; "not an unchanged node's positions" kept
+- mutation: `askNodeSet` without the positions a changed press indexes over · rewritten red at tip: `go test -count=1 -run '^TestAskNodeSet_TheChangingNodesTheirPositionsAndNothingElse$' ./engine/` → `changeover_surface_test.go:83: askNodeSet = [PLN_01], want the changed node PLN_01 and its position PLN_02`; and `TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime` → `changeover_start_chain_test.go:57: the clear is submitted after START; want cancelled true`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `askNodeSet`'s `PIN:`
+- verified at: the commit that adds this row
+
+### STALE — `TestCancelDoorPin_StartCancels`
+- test: `TestCancelDoorPin_StartCancels` · pkg `shingoedge/engine` · run `-run '^TestCancelDoorPin_StartCancels$'` · `shingo-edge/engine/cancel_door_pin_test.go:460` @ `896b4cbb` · tags `none`
+- code: STALE (inverted and renamed `TestCancelDoorPin_StartAsksNoCancel`, same file and fixture; SHAPE section 7: START cancels nothing itself, Core's act ends the order and its word is coded `not_needed`)
+- assertion map: "START asks the cancel and queues it" → the order keeps its status with no cancel asked or queued, and Core is asked the act naming the node; "Core's word ends it and clears the slot" kept; "no toast for START's own cancel" → Core's cancel toasts as Core's
+- mutation: START cancelling the orders at its changing nodes itself (`Manager.CancelOrder` in `decideStart`) · rewritten red at tip: `go test -count=1 -run '^TestCancelDoorPin_StartAsksNoCancel$' ./engine/` → `cancel_door_pin_test.go:475: the queued order reads queued sent=true ... after START, want queued with no cancel` and `:478: START: the Edge queued [...], want []`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChangeoverStart_CancelReportsWhatItCancelled`
+- test: `TestChangeoverStart_CancelReportsWhatItCancelled` · pkg `shingoedge/engine` · run `-run '^TestChangeoverStart_CancelReportsWhatItCancelled$'` · `shingo-edge/engine/changeover_cancel_start_test.go:199` @ `896b4cbb` · tags `none`
+- code: STALE (`cancelPreDispatchAtParticipants` is deleted: the Edge cancels nothing at START. What the act takes away is Core's answer, each order with its verdict and why (`protocol.ChangeoverOrders`), pinned on Core by `TestChangeoverOrders_EachOrderByWhatItsRobotHasDone`, shown on the confirm by `TestChangeoverStart_UnconfirmedAnswersTheConfirm` and toasted per order by `TestCancelDoorPin_StartAsksNoCancel`)
+- assertion map: "the cancel returns the IDs it cancelled" → Core's answer names each order it acts on; the unconfirmed START's 409 carries them (`orders`)
+- mutation: the handler starting without the operator's confirm · red at tip: `go test -count=1 -run '^TestChangeoverStart_UnconfirmedAnswersTheConfirm$' ./www/` → `handlers_flow_test.go:592: status: got 200, want 409` and `:598: unconfirmed start orders = <nil>, want Core's one`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChangeoverStart_CancelsBothSwapSiblings`
+- test: `TestChangeoverStart_CancelsBothSwapSiblings` · pkg `shingoedge/engine` · run `-run '^TestChangeoverStart_CancelsBothSwapSiblings$'` · `shingo-edge/engine/changeover_cancel_start_test.go:107` @ `896b4cbb` · tags `none`
+- code: STALE (replaced at stage 0 by `TestChangeoverStart_CancelsAQueuedLegsSiblingAtAnyStatus`, which this stage inverts as `TestChangeoverStart_TheEdgeCancelsNeitherLegOfAPair`, same file and fixture; SHAPE section 7: the pair rule is Core's (`resolveSwapPeer`), and the Edge cancels neither leg)
+- assertion map: "both legs cancelled" → both legs as they were after START, the act left to Core
+- mutation: START cancelling its changing nodes' orders itself · rewritten red at tip: `go test -count=1 -run '^TestChangeoverStart_TheEdgeCancelsNeitherLegOfAPair$' ./engine/` → `changeover_cancel_start_test.go:131: queued supply = cancelled, want queued: Core's act ends it`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChangeoverStart_CancelsPreDispatchAtParticipant`
+- test: `TestChangeoverStart_CancelsPreDispatchAtParticipant` · pkg `shingoedge/engine` · run `-run '^TestChangeoverStart_CancelsPreDispatchAtParticipant$'` · `shingo-edge/engine/changeover_cancel_start_test.go:76` @ `896b4cbb` · tags `none`
+- code: STALE (inverted into `TestChangeoverStart_NothingInFlightRefusesIt`, same file and fixture, its queued and pending cases; SHAPE section 7: Core's act cancels an order no robot has yet, the Edge does not. That the act cancels it is `TestChangeoverStart_LeavesAnotherProcessAlone` and `TestChangeoverStart_ClearsTheRuntimeSlotItCancelled`, through testEngine's Core)
+- assertion map: "a queued or pending order is cancelled by START" → START goes on and the order is as it was, with the one act asked for the changeover
+- mutation: START cancelling its changing nodes' orders itself · rewritten red at tip: `go test -count=1 -run '^TestChangeoverStart_NothingInFlightRefusesIt$' ./engine/` → `changeover_cancel_start_test.go:93: the queued order is cancelled after START: the Edge cancels nothing, Core's act does` (and pending)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChangeoverStart_LeavesBlockingOrdersAlone`
+- test: `TestChangeoverStart_LeavesBlockingOrdersAlone` · pkg `shingoedge/engine` · run `-run '^TestChangeoverStart_LeavesBlockingOrdersAlone$'` · `shingo-edge/engine/changeover_cancel_start_test.go:167` @ `896b4cbb` · tags `none`
+- code: STALE (inverted into `TestChangeoverStart_NothingInFlightRefusesIt`, same file and fixture, its in_transit, staged and faulted cases; SHAPE section 7: nothing in flight refuses START, Core acts on each order by what its robot has done)
+- assertion map: "START refused" → START goes on; "the order left exactly as it was" kept (by the Edge); added: the one act asked
+- mutation: `decideStart` refusing an order in flight at a changing node · rewritten red at tip: `go test -count=1 -run '^TestChangeoverStart_NothingInFlightRefusesIt$' ./engine/` → `changeover_cancel_start_test.go:90: START refused with a in_transit order at the node: order 1 in flight` (and staged, faulted)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay`
+- test: `TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay` · pkg `shingoedge/engine` · run `-run '^TestChangeoverStart_RefusesWhileAReleasedLiftIsOnItsWay$'` · `shingo-edge/engine/changeover_start_lift_only_test.go:124` @ `896b4cbb` · tags `none`
+- code: STALE (inverted and renamed `TestChangeoverStart_CancelsAReleasedLiftNotYetLifted`, same file and fixture; SHAPE answer 49: an evac that has not lifted is the process's and is cancelled, so START goes on)
+- assertion map: "START refused while the released lift is on its way" → START goes on and the lift is cancelled by Core's act; both seat cases kept
+- mutation: `decideStart` refusing an order in flight at a changing node · rewritten red at tip: `go test -count=1 -run '^TestChangeoverStart_CancelsAReleasedLiftNotYetLifted$' ./engine/` → `changeover_start_lift_only_test.go:142: START refused while a released order is on its way to lift CO-NODE's bin: order 1 in flight`; Core's pick rule by `protocol.Arriving` reds `TestChangeoverOrders_EachOrderByWhatItsRobotHasDone` (co-evac-unlifted not picked)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_AFlyingRefillRefusesStart`
+- test: `TestKeepStagedChangeover_AFlyingRefillRefusesStart` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_AFlyingRefillRefusesStart$'` · `shingo-edge/engine/keep_staged_changeover_test.go:612` @ `896b4cbb` · tags `none`
+- code: STALE (replaced by `TestKeepStagedChangeover_ARefillOutIsCoresAtStart`, same file and fixture; SHAPE section 7: a refill out to a kept spot is Core's to act on at START, named in the ask with the changing nodes)
+- assertion map: "START refused with a refill flying" → START goes on, no refill live after it, and the act named the line and the spot
+- mutation: `askNodeSet` without the keep-staged spots · red at tip: `go test -count=1 -run '^TestKeepStagedChangeover_ARefillOutIsCoresAtStart$' ./engine/` → `keep_staged_changeover_test.go:674: live refills after START = map[L1:1], want none` and `:678: Core was asked [...Nodes:[L1]], want the act naming L1 and SPOT`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `askNodeSet`'s `PIN:`
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_AQueuedRefillIsCancelledAtStart`
+- test: `TestKeepStagedChangeover_AQueuedRefillIsCancelledAtStart` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_AQueuedRefillIsCancelledAtStart$'` · `shingo-edge/engine/keep_staged_changeover_test.go:632` @ `896b4cbb` · tags `none`
+- code: STALE (replaced by `TestKeepStagedChangeover_ARefillOutIsCoresAtStart`, same file and fixture; SHAPE section 7: Core's act, not the Edge, ends the queued refill)
+- assertion map: "the Edge cancels the queued refill" → no refill live after START, the act naming the spot
+- mutation: `askNodeSet` without the keep-staged spots · red at tip: as the row above (`keep_staged_changeover_test.go:674`, `:678`)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `askNodeSet`'s `PIN:`
+- verified at: the commit that adds this row
+
+### STALE — `TestStartChangeover_RefusesWhileNodeHasOrderInFlight`
+- test: `TestStartChangeover_RefusesWhileNodeHasOrderInFlight` · pkg `shingoedge/engine` · run `-run '^TestStartChangeover_RefusesWhileNodeHasOrderInFlight$'` · `shingo-edge/engine/changeover_test.go:863` @ `896b4cbb` · tags `none`
+- code: STALE (replaced by `TestChangeoverStart_NothingInFlightRefusesIt`, `changeover_cancel_start_test.go`; SHAPE section 7: nothing in flight refuses START)
+- assertion map: "refused with an order in flight" → START goes on, the order as it was by the Edge, the one act asked
+- mutation: `decideStart` refusing an order in flight at a changing node · red at tip: `go test -count=1 -run '^TestChangeoverStart_NothingInFlightRefusesIt$' ./engine/` → `changeover_cancel_start_test.go:90: START refused with a staged order at the node: order 1 in flight`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestStart_AStagedSwapOfTheReplacedPartSaysCancel`
+- test: `TestStart_AStagedSwapOfTheReplacedPartSaysCancel` · pkg `shingoedge/engine` · run `-run '^TestStart_AStagedSwapOfTheReplacedPartSaysCancel$'` · `shingo-edge/engine/changeover_test.go:977` @ `896b4cbb` · tags `none`
+- code: STALE (inverted and renamed `TestStart_AStagedSwapAsksToConfirm`, same file and fixture; SHAPE section 7: START asks the operator to confirm when Core would send a robot home with its bin, and a confirmed START goes on)
+- assertion map: "START refused with 'Cancel it' or 'Release the wait'" → the unconfirmed START answers the confirm and has written nothing; added: the confirmed one starts
+- mutation: START never asking to confirm · rewritten red at tip: `go test -count=1 -run '^TestStart_AStagedSwapAsksToConfirm$' ./engine/` → `changeover_test.go:931: START with a PART-NEW swap staged: <nil>, want the confirm` (and PART-OLD)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSimChangeover_ARefusalIsReadAsAPersonReadsIt`
+- test: `TestSimChangeover_ARefusalIsReadAsAPersonReadsIt` · pkg `shingoedge/engine` · run `-tags sim -run '^TestSimChangeover_ARefusalIsReadAsAPersonReadsIt$'` · `shingo-edge/engine/sim_changeover_test.go:154` @ `896b4cbb` · tags `sim`
+- code: STALE (same name, file and fixture, its cases rewritten; SHAPE section 7: nothing in flight refuses START, so the sim operator's reading of "a carrier is on its way" and "order N is staged" had no refusal left to read, and is deleted with `pressReleaseNow`)
+- assertion map: "an order in transit at the node: START refused, waited out, pressed again once it lands" → another START of the process waiting on Core: refused, waited out, pressed again once it ends; "a faulted order at the node: refused and left" → a Core whose ack names no changeover ask: refused and left
+- mutation: the operator leaving every refusal · red at tip: `go test -tags sim -count=1 -run '^TestSimChangeover_ARefusalIsReadAsAPersonReadsIt$' ./engine/` → `sim_changeover_test.go:188: after the refusal the run is 3, want 0`; waiting out every refusal → `sim_changeover_test.go:188: after the refusal the run is 0, want 3`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCancelDoorPin_ChangeoverCancel`
+- test: `TestCancelDoorPin_ChangeoverCancel` · pkg `shingoedge/engine` · run `-run '^TestCancelDoorPin_ChangeoverCancel$'` · `shingo-edge/engine/cancel_door_pin_test.go:515` @ `cb4c2965` · tags `none`
+- code: STALE (inverted in place, same name and fixture; SHAPE section 7: CANCEL does to the changeover's own orders what START does, through Core's act; the Edge cancels no order itself)
+- assertion map: "each leg's cancel asked and queued, the leg keeping Core's status" → each leg keeps Core's status with no cancel asked or queued, and Core was asked the act for the changeover naming the position with no origin left alone; the row, style, slots and redirect assertions kept; "no toast" → Core's word, coded not_needed, toasted once for the swap; added: the task reads cancelled
+- mutation: `CancelChangeover` keeping the changeover's origin on the ask (`ask.Origin = ""` removed) · red at tip: `go test -count=1 -run '^TestCancelDoorPin_ChangeoverCancel$' ./engine/` → both subtests `CANCEL asked Core ... want the act for changeover 1 naming P3-NODE, no origin left alone`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `CancelChangeover`'s `PIN:`
+- verified at: the commit that adds this row
+
+### STALE — `TestCancelDoorPin_KeepStagedSpotCancels`
+- test: `TestCancelDoorPin_KeepStagedSpotCancels` · pkg `shingoedge/engine` · run `-run '^TestCancelDoorPin_KeepStagedSpotCancels$'` · `shingo-edge/engine/cancel_door_pin_test.go:611` @ `cb4c2965` · tags `none`
+- code: STALE (inverted and renamed `TestCancelDoorPin_KeepStagedSpotAsksNoCancel`, same file and fixtures; SHAPE section 7: Core's act ends the spot's return not yet flown; an order's end is the keeper's next decision point, stage 4)
+- assertion map: "the return's cancel asked and queued first" → the return keeps its status with no cancel, nothing queued, the act naming SPOT; "nothing live after Core's word" kept; "the keeper waits after the legs' ends" → the cancel orders nothing and drops what it turned away (kept), and Core's word ending the legs orders the staying part's refill behind the spare that is leaving; the sweep orders no second
+- mutation: the completion never running the keeper (`handleNodeOrderCompleted`'s `kickKeepSpot` skipped) · red at tip: `go test -count=1 -run '^TestCancelDoorPin_KeepStagedSpotAsksNoCancel$' ./engine/` → `the_return_flying_is_left,_and_the_keeper_refills_at_Core's_word` red
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `handleNodeOrderCompleted`'s `PIN:`
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying`
+- test: `TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_CancelCountsAReturnAlreadyFlying$'` · `shingo-edge/engine/keep_staged_landing_test.go:197` @ `cb4c2965` · tags `none`
+- code: STALE (rewritten in place, same name and fixture; stage 4: Core's act ending the legs, coded not_needed and holding no keeper, is the keeper's next decision point)
+- assertion map: "one return, the flying one" kept; "no refill after the cancel; one PART-OLD after the keeper's pass" → one PART-OLD refill at Core's word, and still one after the sweep; added: no leg live after the cancel
+- mutation: the CANCEL's act never queued · red at tip: `fixture: 2 legs live after the cancel, want Core's act to have ended them`; and `kickKeepSpot` skipped → `PART-OLD refills at Core's word = 0, want 1`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots`
+- test: `TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots$/^a_cancel$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:340` @ `cb4c2965` · tags `none`
+- code: STALE (the `a cancel` subtest rewritten; `a start` unchanged)
+- assertion map: "no refill once the cancel let go" kept, with Core's act ending nothing (`pickNothing`); "the keeper's one PART-OLD after the sweep" → the keeper's one PART-OLD at Core's word ending the legs, by hand, and still one after the sweep
+- mutation: `kickKeepSpot` skipped · red at tip: `a_cancel` → `refills at Core's word = [], want the keeper's one for PART-OLD`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedLanding_FlownIncomingRefillAfterCancelGoesBack`
+- test: `TestKeepStagedLanding_FlownIncomingRefillAfterCancelGoesBack` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedLanding_FlownIncomingRefillAfterCancelGoesBack$'` · `shingo-edge/engine/keep_staged_landing_test.go:113` @ `cb4c2965` · tags `none`
+- code: STALE (split and renamed `TestKeepStagedLanding_FlownIncomingRefillAtCancel`, same file and fixture; SHAPE section 7: CANCEL's act on Core ends a flown refill to the spot, its recovery taking the bin home)
+- assertion map: "the flown refill survives the cancel, lands and goes back to its source carrying its part" → `<role>/of the changeover's episode, Core's act ends it` (a refill the keeper made behind the changeover's live leg carries its episode, `liftingOrigin`): the refill ended, no return ordered; the old assertions kept in `<role>/of no episode, it lands and goes back`: the act takes the changeover's own orders alone (`ChangeoverAsk.OnlyOrigin`), so Core leaves it (before `OnlyOrigin` the subtest was `landed before the act, it goes back`, under `pickNothing`)
+- mutation: the CANCEL's act never queued · red: both episode subtests → `the flown refill reads ... status:in_transit ... want ended by Core's act`; CANCEL's ask with no origin (`Origin ""`, no `OnlyOrigin`) · red: both no-episode subtests → `fixture: no incoming-style refill survived the cancel in flight`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedLanding_OneReturnPerBin_AndAReturnOrdersNothing`
+- test: `TestKeepStagedLanding_OneReturnPerBin_AndAReturnOrdersNothing` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedLanding_OneReturnPerBin_AndAReturnOrdersNothing$'` · `shingo-edge/engine/keep_staged_landing_test.go:156` @ `cb4c2965` · tags `none`
+- code: STALE (fixture only: Core's act names nothing, `pickNothing`, so the flown refill lands; with Core's act ending it there is no landing to count)
+- assertion map: every assertion kept, unchanged
+- mutation: none new; the fixture's reason is the row above's flip
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKanbanPin_CancelLeavesAnotherFlowsOrderLive`
+- test: `TestKanbanPin_CancelLeavesAnotherFlowsOrderLive` · pkg `shingoedge/engine` · run `-run '^TestKanbanPin_CancelLeavesAnotherFlowsOrderLive$'` · `shingo-edge/engine/kanban_pins_changeover_test.go:229` @ `cb4c2965` · tags `none`
+- code: STALE (inverted and renamed `TestKanbanPin_CancelEndsAnotherFlowsOrderAtAChangingNode`, same file and fixture, while CANCEL's act left no origin alone; flipped back under its own name when the act took the changeover's own orders alone, `ChangeoverAsk.OnlyOrigin`, lead's decision 83)
+- assertion map: "the other flow's order queued after the cancel" → cancelled by Core's act → queued again: the act takes the changeover's own orders alone
+- mutation: (first flip) the CANCEL's act never queued · red: `the other flow's order = queued after cancel, want cancelled by Core's act`; (flip back) CANCEL's ask with no origin, `Origin ""` and no `OnlyOrigin` · red: `the other flow's order = cancelled after cancel, want queued: the act takes the changeover's own alone`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestRobot3_ACancelledChangeoverAbortsTheCarrierNotYetFlown`
+- test: `TestRobot3_ACancelledChangeoverAbortsTheCarrierNotYetFlown` · pkg `shingoedge/engine` · run `-run '^TestRobot3_ACancelledChangeoverAbortsTheCarrierNotYetFlown$'` · `shingo-edge/engine/robot3_follow_on_test.go:185` @ `cb4c2965` · tags `none`
+- code: STALE (its function, `abortCarriersComingBehindFronts`, is deleted: Core's act on the positions START stored as indexed over ends a carrier coming behind a front; pinned by `TestChangeoverCancel_ThroughCoresAct` in `changeover_cancel_act_test.go`)
+- assertion map: "the carrier not yet flown aborted; the moving one and the order to the line left" → the act names the stored indexed-over position (`CO-INDEX-B`); which order Core ends there is Core's (`dispatch.ChangeoverOrders`)
+- mutation: `changeoverAskOfOpen` without the stored positions · red at tip: `TestChangeoverCancel_ThroughCoresAct` → `Core was asked [{... Nodes:[CO-NODE]}], want the act ... naming CO-NODE and CO-INDEX-B`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused`
+- test: `TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused$'` · `shingo-edge/www/handlers_operator_stations_test.go:1506` @ `cb4c2965` · tags `none`
+- code: STALE (fixture only: the engine is told Core answers every ask kind, as CANCEL now needs Core's act; nobody answers, so the `cancelled` case waits AskWait)
+- assertion map: every assertion kept, unchanged
+- mutation: none new
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestScenario_KeepStagedCell_CallChangeoverCancel`
+- test: `TestScenario_KeepStagedCell_CallChangeoverCancel` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_KeepStagedCell_CallChangeoverCancel$'` · `integration/scenarios/keep_staged_cell_test.go:67` @ `cb4c2965` · tags `docker`
+- code: STALE (part 3 inverted: CANCEL goes through Core's act, which ends an order whose robot has lifted nothing, so the spare's return with a robot on it is cancelled and the spare stays on the spot; the keeper orders nothing; the landing and the keeper's refill after it are gone with the landing)
+- assertion map: "the flown return still landing" → the return cancelled at Core and the spare on the spot; "the cancel made nothing" kept; "the keeper's one refill after the landing" → dropped (no landing)
+- mutation: the keeper's `actOutAt` guard off · red at tip: `the cancel made legs=0 refills=1 returns=0, want nothing: the spare stays on the spot`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestScenario_KeepStagedRecovery_AfterCancelledChangeover`
+- test: `TestScenario_KeepStagedRecovery_AfterCancelledChangeover` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_KeepStagedRecovery_AfterCancelledChangeover$'` · `integration/scenarios/keep_staged_recovery_test.go` @ `cb4c2965` · tags `docker`
+- code: STALE (CANCEL goes through Core's act: a robot at its wait is sent home with its bins (dispatch.RedirectHome), and a bin a cancelled leg set down short goes home by Core's set-down return. Moment f now runs the robots sent home to the end (`ksrSentHomeArrive`); the end state takes a delivered Core return of B as done, as it already did for any other part)
+- assertion map: "no live Core order for B" → none but a delivered return (`RecoversOrderID`), which waits for the delivered-order auto-confirm
+- mutation: at tip without the two changes · red: moments d and g `Core order 5 (move KSR-SPOT->KSR-MKT-B-1) for B is still delivered`; moment f `timed out waiting for: REQUEST: the swap's legs with the fleet` (B on the spot, claimed by the leg sent home)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused`
+- test: `TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_CompleteProductionCutover_EndedBeforeTheDoorIsRefused$'` · `shingo-edge/www/handlers_operator_stations_test.go:1506` @ `6b00dfe2` · tags `none`
+- code: STALE (its `cancelled` case ended the changeover with a CANCEL no Core answered, which cancelled once the tap's wait ran out; CANCEL now applies on Core's answer to its act, so the case gives that answer late, `cancelAnsweredLate`)
+- assertion map: unchanged: the door answers 400 naming the cancel and broadcasts nothing
+- mutation: the answer's applier reads no CANCEL (`applyChangeoverAct` ignoring `OnlyOrigin`) · red: `cancelled` → `status: got 200, want 400`, `broadcasts = 1, want none`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestOperatorStations_CancelChangeover_AsRedirect`
+- test: `TestOperatorStations_CancelChangeover_AsRedirect` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_CancelChangeover_AsRedirect$'` · `shingo-edge/www/handlers_operator_stations_test.go:1414` @ `03bc2613` · tags `none`
+- code: DEAD (pinned the CANCEL door's `next_style_id`, the one-press cancel-and-start-another; no screen ever sent it, and the field, its engine arm and its `redirected` answer are deleted)
+- assertion map: "a body naming next_style_id answers action redirected" → none; the plain CANCEL door is pinned by `TestOperatorStations_CancelChangeover_Success` and `TestOperatorStations_CancelChangeover_UnconfirmedAnswersTheConfirm`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCancelDoorPin_ChangeoverCancel`
+- test: `TestCancelDoorPin_ChangeoverCancel` · pkg `shingoedge/engine` · run `-run '^TestCancelDoorPin_ChangeoverCancel$'` · `shingo-edge/engine/cancel_door_pin_test.go:527` @ `03bc2613` · tags `none`
+- code: STALE (its `redirect=true` subtest drove `CancelProcessChangeoverRedirect`, deleted with the one-press cancel-and-start-another; the plain CANCEL is now the whole test)
+- assertion map: every assertion of the `redirect=false` subtest kept, unchanged; the redirect subtest's "the next changeover is open to the third style" → none
+- mutation: none new
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder`
+- test: `TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder` · pkg `shingoedge/engine` · run `-run '^TestChangeoverBlockerNeverSaysInFlightAboutAQueuedOrder$'` · `shingo-edge/engine/changeover_test.go:946` @ `03bc2613` · tags `none`
+- code: DEAD (drove `changeoverBlockerFor` over every blocking status; its staged and in-flight arms had no caller but this test, and the function is deleted; the faulted sentence, its one production use, is inlined in `sendBackAtStart`)
+- assertion map: "the faulted blocker names the fault" → `TestChangeoverStart_SendBackFaultedNamesTheFault`; "queued does not block" → `protocol.TestBlocksChangeoverStartMembership`; "the staged blocker names the release remedy" → none (no production path renders it)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestAbandon_PlainCancelsSupplyAndSettlesTask`
+- test: `TestAbandon_PlainCancelsSupplyAndSettlesTask` · pkg `shingoedge/engine` · run `-run '^TestAbandon_PlainCancelsSupplyAndSettlesTask$'` · `shingo-edge/engine/changeover_abandon_test.go:122` @ `03bc2613` · tags `none`
+- code: DEAD (pinned ABANDON's plain cancel of a supply parked for material; ABANDON (`AbandonChangeoverSupply`), its door and its buttons are deleted (answer 59))
+- assertion map: "the supply's cancel asks Core with the ordinary reason; the evac is not cancelled by the Edge; the task lands abandoned with a note" → none (no sender left)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+### DEAD — `TestAbandon_RefusedWhileEvacInFlight`
+- test: `TestAbandon_RefusedWhileEvacInFlight` · pkg `shingoedge/engine` · run `-run '^TestAbandon_RefusedWhileEvacInFlight$'` · `shingo-edge/engine/changeover_abandon_test.go:160` @ `03bc2613` · tags `none`
+- code: DEAD (pinned ABANDON's refusal while the partner evac is with the fleet (`ErrPartnerInFlight`); ABANDON and the refusal are deleted (answer 59))
+- assertion map: "a plain abandon is refused while the evac moves, nothing cancelled" → none (no sender left)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+### DEAD — `TestAbandon_AcceptHalfSwapReason`
+- test: `TestAbandon_AcceptHalfSwapReason` · pkg `shingoedge/engine` · run `-run '^TestAbandon_AcceptHalfSwapReason$'` · `shingo-edge/engine/changeover_abandon_test.go:185` @ `03bc2613` · tags `none`
+- code: DEAD (pinned Accept Half-Swap's cancel reason `protocol.CancelReasonAcceptHalfSwap`; the Edge's button and sender are deleted (answer 59, decision 51))
+- assertion map: "the Edge sends the accept_half_swap reason" → none (no sender left); Core's reading of the reason from an older Edge → `TestSwapPeerTerminal_Abandoned_LeavesPartner` (shingocore/dispatch), unchanged
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+### DEAD — `TestAbandon_Guards`
+- test: `TestAbandon_Guards` · pkg `shingoedge/engine` · run `-run '^TestAbandon_Guards$'` · `shingo-edge/engine/changeover_abandon_test.go:214` @ `03bc2613` · tags `none`
+- code: DEAD (pinned ABANDON's guards (task not awaiting material, supply moving); ABANDON is deleted (answer 59))
+- assertion map: "ABANDON refuses before any cancel" → none (no sender left)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+### DEAD — `TestAwaitingMaterial_BlocksGateUntilAbandon`
+- test: `TestAwaitingMaterial_BlocksGateUntilAbandon` · pkg `shingoedge/engine` · run `-run '^TestAwaitingMaterial_BlocksGateUntilAbandon$'` · `shingo-edge/engine/changeover_abandon_test.go:239` @ `03bc2613` · tags `none`
+- code: DEAD (drove ABANDON to open the cutover gate past a task awaiting material; ABANDON is deleted (answer 59))
+- assertion map: "awaiting_material blocks the gate" → `TestNodeTaskState_AwaitingMaterialIsNeverTerminal` (shingoedge/domain; the gate reads `IsTerminal`); "ABANDON opens it" → none
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+### DEAD — `TestCancelDoorPin_Abandon`
+- test: `TestCancelDoorPin_Abandon` · pkg `shingoedge/engine` · run `-run '^TestCancelDoorPin_Abandon$'` · `shingo-edge/engine/cancel_door_pin_test.go:225` @ `03bc2613` · tags `none`
+- code: DEAD (the cancel door pin of ABANDON; ABANDON is deleted (answer 59), and with it the orphan handler's arm that kept ABANDON's note when Core ended the supply)
+- assertion map: every assertion → none (no sender left)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+### DEAD — `TestAbandonRefusal`
+- test: `TestAbandonRefusal` · pkg `shingoedge/domain` · run `-run '^TestAbandonRefusal$'` · `shingo-edge/domain/changeover_abandon_test.go:14` @ `03bc2613` · tags `none`
+- code: DEAD (pinned `domain.AbandonRefusal`, the one rule ABANDON and the station's `can_skip` read; both readers and the rule are deleted (answer 59))
+- assertion map: every assertion → none (no reader left)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+### DEAD — `TestCanSkipChangeoverStep`
+- test: `TestCanSkipChangeoverStep` · pkg `shingoedge/service` · run `-run '^TestCanSkipChangeoverStep$'` · `shingo-edge/service/station_skip_step_test.go:14` @ `03bc2613` · tags `none`
+- code: DEAD (pinned the station view's `can_skip`, which offered ABANDON - SKIP THIS STEP; the field, its JS reader and the button are deleted (answer 59))
+- assertion map: every assertion → none (no reader left)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChangeover_NodeAndStationTaskMutations`
+- test: `TestChangeover_NodeAndStationTaskMutations` · pkg `shingoedge/service` · run `-run '^TestChangeover_NodeAndStationTaskMutations$'` · `shingo-edge/service/changeover_service_test.go:187` @ `03bc2613` · tags `none`
+- code: STALE (renamed `TestChangeover_NodeTaskMutations`: its station-task half read and wrote the changeover_station_tasks record, which nothing writes or reads now; the Changeover page's station badge is derived from the node tasks)
+- assertion map: "the station task's state round-trips" → none (no record); every node-task assertion kept, unchanged, in `TestChangeover_NodeTaskMutations`; the station badge → `TestStationBadge`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestAskNodeSet_TheChangingNodesTheirPositionsAndNothingElse`
+- test: `TestAskNodeSet_TheChangingNodesTheirPositionsAndNothingElse` · pkg `shingoedge/engine` · run `-run '^TestAskNodeSet_TheChangingNodesTheirPositionsAndNothingElse$'` · `shingo-edge/engine/changeover_surface_test.go:68` @ `a9b1eaca` · tags `none`
+- code: STRENGTHEN (in place, same name; SHAPE section 7 step 2, "the changing positions and changing spots together": START's ask names only the keep-staged spots the changeover changes, `spotChange.changes`, where it named every spot either style keeps)
+- assertion map: "the changed node and its position, not the unchanged node's" kept; added: the changed node's spot is in the set, the spot an unchanged node keeps in both styles is not, and an unchanged node's spot that moves between the styles is, at both ends
+- mutation: `askNodeSet` naming every spot (`if true || ch.changes(changing)`) · red: `changeover_surface_test.go:92: askNodeSet = [PLN_01 PLN_02 SPOT_01 SPOT_04 SPOT_06A SPOT_06B], want ...`; `spotChange.changes` reading only the lines (no moved spot) · red: `askNodeSet = [PLN_01 PLN_02 SPOT_01], want ... PLN_06's moved spot, both ends`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `askNodeSet`'s `PIN:` names `TestKeepStagedChangeover_OnlyAChangingLinesSpotIsCoresAtStart` in place of `TestKeepStagedChangeover_ARefillOutIsCoresAtStart`, which holds a changing line's spot and is unchanged
+- verified at: the commit that adds this row
+
+### STALE — `TestPlanChangeoverFrom_AgreesWithPlanChangeover`
+- test: `TestPlanChangeoverFrom_AgreesWithPlanChangeover` · pkg `shingoedge/engine` · run `-run '^TestPlanChangeoverFrom_AgreesWithPlanChangeover$'` · `shingo-edge/engine/flow_seam_test.go:77` @ `d266a356` · tags `none`
+- code: STALE (rewritten in place, same name: its `materialize=true` arm drove `planChangeover(…, true)`, a door with no production caller since CONFIRM decides before it writes, `seatPlan`; the parameter is gone from `planChangeover` and `planChangeoverFrom`, and what the arm held is moved to `TestSeatPlan_ChangesThePlanOnlyByTheRowsItMade`, same file)
+- assertion map: "the two doors plan alike, materialize=false" kept, for every seeded shape; "the two doors plan alike, materialize=true" (the first door writes the marked press's rows, the second plans over them) → the plan `seatPlan` leaves is reflect.DeepEqual to the plan made once the rows exist, for every seeded shape; added: at least one shape makes a row, or the run fails
+- mutation: `seatPlan` not taking the re-read nodes (`_ = unresolved` for the assignment) · red: `TestSeatPlan_ChangesThePlanOnlyByTheRowsItMade/shapes/marked_press_(tool_change)` and `…/disjoint_press_(cross-mode_fan-out)`: `the seated plan differs from the plan made over its rows`; `seatPlan` writing nothing (`planNodes(…, false)`) · red: `flow_seam_test.go:137: no shape made a row: seatPlan wrote nothing, so the comparison held nothing it could break`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `seatPlan`'s `PIN:` adds `TestSeatPlan_ChangesThePlanOnlyByTheRowsItMade`
+- verified at: the commit that adds this row
+
+### DEAD — `TestBinTypeSnapshot_ReadsSyncedCatalogNotCore`
+- test: `TestBinTypeSnapshot_ReadsSyncedCatalogNotCore` · pkg `shingoedge/engine` · run `-run '^TestBinTypeSnapshot_ReadsSyncedCatalogNotCore$'` · `shingo-edge/engine/changeover_bin_type_snapshot_test.go:18` @ `896b4cbb` · tags `none`
+- code: DEAD (`binTypeSnapshot`, the one function it called, is deleted: the planner passes the held catalog, `PayloadBinTypes`, whole to the carrier rule, `ridesBinAt`, instead of a first code per part; the reorder-cancel build's stage 6 part B)
+- assertion map: "the planner's carrier answers come from the catalog `SetPayloadBinTypes` holds" → `TestSequentialReuseSkip_NoCatalogNoSkip` (no catalog held, none held) and `TestChangeoverRules_9_AShiftAsksWhetherTheEnteringPartRidesTheBinStanding` (each case's catalog through `SetPayloadBinTypes`, read by `PreviewChangeoverPlan`); "no Core HTTP request" → no longer reachable: the plan reads `PayloadBinTypes`, a copy of the held slice, and holds no Core client; "a part missing from the catalog maps to blank" → a part with no carrier rows rides anything (`TestFanOutPressIndexDifferentBinType_APartWithNoCarrierRowsRidesAnything`)
+- mutation: none run (the function is gone)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFanOutCrossMode_FrontNodeMoves_SharedBackPosition_UnknownBinType_NoFanOut`
+- test: `TestFanOutCrossMode_FrontNodeMoves_SharedBackPosition_UnknownBinType_NoFanOut` · pkg `shingoedge/engine` · run `-run '^TestFanOutCrossMode_FrontNodeMoves_SharedBackPosition_UnknownBinType_NoFanOut$'` · `shingo-edge/engine/changeover_diff_test.go:831` @ `896b4cbb` · tags `none`
+- code: STALE (renamed `TestFanOutCrossMode_FrontNodeMoves_SharedBackPosition_EnteringPartWithNoCarrierRows_NoFanOut`, same file, fixture and answer; the stage 6 part B ruling: a part with no carrier rows rides anything, Core's reading, where before a missing first code was read as "same". Its comment said the index refusal holds only when no Core is configured; it holds until Core's catalog arrives, `payloadBinTypesKnown`)
+- assertion map: "the shared back is not fanned out" kept; the reason is now the carrier rule (`ridesStanding`), not an unknown signal
+- mutation: `ridesStanding`'s blank arm returning `listed && enteringListed` (a part with no rows rides nothing) · rewritten red at tip: `go test -count=1 -run '^TestFanOutCrossMode_FrontNodeMoves_SharedBackPosition_EnteringPartWithNoCarrierRows_NoFanOut$' ./engine/` → `changeover_diff_test.go:838: a part with no carrier rows must not fan out the shared back position, got &{CoreNodeName:PLN_02 Situation:swap ...}`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFanOutPressIndexDifferentBinType_MissingEntries_NoFanOut`
+- test: `TestFanOutPressIndexDifferentBinType_MissingEntries_NoFanOut` · pkg `shingoedge/engine` · run `-run '^TestFanOutPressIndexDifferentBinType_MissingEntries_NoFanOut$'` · `shingo-edge/engine/changeover_diff_test.go:431` @ `896b4cbb` · tags `none`
+- code: STALE (inverted in part and renamed `TestFanOutPressIndexDifferentBinType_APartWithNoCarrierRowsRidesAnything`, same file and fixture; the stage 6 part B rulings: a part with no carrier rows rides anything, and with no reading of the line the bin standing is one the leaving part rides)
+- assertion map: "no catalog: no fan-out" kept; "only the leaving part listed: no fan-out" kept (the entering part rides anything); "an empty catalog" dropped (the same answer as none); "the entering part listed with a blank code" dropped (Core sends no row without a bin type); added: only the entering part listed → fan-out, two diffs (the leaving part could stand on any carrier)
+- mutation: the planner's carrier question restored to the first-code compare, unknown read as the same (`ridesBinAt` before this change) · rewritten red at tip: `go test -count=1 -run '^TestFanOutPressIndexDifferentBinType_APartWithNoCarrierRowsRidesAnything$' ./engine/` → `changeover_diff_test.go:448: carriers map[PART-B:T1]: 1 diffs, want 2`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSequentialReuseSkip_NoCatalogAnswerBuildsBothOrders`
+- test: `TestSequentialReuseSkip_NoCatalogAnswerBuildsBothOrders` · pkg `shingoedge/engine` · run `-run '^TestSequentialReuseSkip_NoCatalogAnswerBuildsBothOrders$'` · `shingo-edge/engine/changeover_test.go:1613` @ `896b4cbb` · tags `none`
+- code: STALE (split into `TestSequentialReuseSkip_NoCatalogNoSkip` and `TestSequentialReuseSkip_ASideStaysWhenTheEnteringPartRidesItsEmpty`, same file; the stage 6 part B rulings: a part with no carrier rows rides anything, so "one side only" and "blank entries" are no longer unknowns; the one unknown is Core's catalog not yet arrived, and the shortcut then does not run, `payloadBinTypesKnown`)
+- assertion map: "core down: both sides swapped" → no catalog held: actions at both sides, through `PreviewChangeoverPlan`; "one side only: both swapped" → the entering part with no rows rides the parked empty: the parked side kept (C5); "blank entries" dropped (Core sends no row without a bin type); added: two carriers for the entering part (C3), two for the running part (C4), the record naming no type (C9 and ruling 1), and Core's catalog arriving empty keeps the parked side
+- mutation: the shortcut run before Core's catalog arrives (`if true || e.payloadBinTypesKnown()`) · rewritten red at tip: `go test -count=1 -run '^TestSequentialReuseSkip_NoCatalogNoSkip$' ./engine/` → `changeover_test.go:1670: no catalog from Core: actions at "LINE_B", want "LINE LINE_B"`; and the first-code compare restored: `changeover_test.go:1641: the entering part rides two carriers, the parked empty its second: A_POS is "swap", want "unchanged"` (and C4, ruling 1)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestNodeTaskState_AwaitingMaterialIsNeverTerminal`
+- test: `TestNodeTaskState_AwaitingMaterialIsNeverTerminal` · pkg `shingoedge/domain` · run `-run '^TestNodeTaskState_AwaitingMaterialIsNeverTerminal$'` · `shingo-edge/domain/changeover_node_state_test.go:12` @ `43eba5336` · tags `none`
+- code: DEAD (pinned that `awaiting_material` holds the cutover gate; the state is deleted, its only writer, the version-0 arm's `stampAwaitingMaterial`, having no sender: a changeover starts only with a Core that answers its act (`refuseWithoutCoresAct`), whose words are versioned; Edge v79 moves any task left in it to `staging_requested`)
+- assertion map: "awaiting_material is never terminal" → none (no state); the gate holding a `staging_requested` task, where v79 puts them → `domain.NodeTaskState.IsTerminal` and `TestV79_AnAwaitingTaskMovesToStagingRequested`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestAwaitingMaterial_EntryFromQueueReasonPush`
+- test: `TestAwaitingMaterial_EntryFromQueueReasonPush` · pkg `shingoedge/engine` · run `-run '^TestAwaitingMaterial_EntryFromQueueReasonPush$'` · `shingo-edge/engine/changeover_abandon_test.go:42` @ `43eba5336` · tags `none`
+- code: DEAD (pinned `stampAwaitingMaterial`, entered only from a version-0 order.update's waiting_for_material code; no Core that can start this build's changeover sends one, and the stamp, the state and the Changeover page's arm are deleted)
+- assertion map: every assertion → none (no writer left); the order's queue reason the version-0 arm still writes → `TestHandleOrderUpdate_KeepsQueueReasonWhileStillWaiting`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_AWrongBinIsLeftStanding`
+- test: `TestKeepStagedKeeper_AWrongBinIsLeftStanding` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_AWrongBinIsLeftStanding$'` · `shingo-edge/engine/keep_staged_decide_test.go:371` @ `bab90ba6e` · tags `none`
+- code: STALE
+- assertion map: the behaviour it pinned is reversed, so each assertion is replaced, not kept. "No refill and no return with a wrong bin on the spot" → `TestKeepStagedKeeper_AWrongBinIsTakenHome`: one take-home naming the bin and no destination, no refill while it stands, one refill once the spot reads bare. "The board names the spot for a person to move" → `TestKeepStagedKeeper_AWrongBinStays` (a person's stop, a bin Core does not name, a take-home Core refused) and the rows of `TestDecideSpot_TheRule`.
+- mutation: `decideSpot` answers a wrong bin with "Move it by hand" and no take-home, as at the base → `TestKeepStagedKeeper_AWrongBinIsTakenHome` fails both subtests (`returns=0`)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `decideSpot`'s PIN line names `TestKeepStagedKeeper_AWrongBinIsTakenHome`
+- verified at: the commit that adds this row
+
+### STALE — `TestLegSetAsideOn_WhereTheLegStands`
+- test: `TestLegSetAsideOn_WhereTheLegStands` · pkg `shingoedge/engine` · run `-run '^TestLegSetAsideOn_WhereTheLegStands$'` · `shingo-edge/engine/changeover_cancel_act_test.go:852` @ `9afa1c513` · tags `none`
+- code: STALE
+- assertion map: it pinned `legSetAsideOn`, the CANCEL's own test of whether a leg stood between setting a bin down on the spot and lifting it again, which is deleted with the CANCEL's own spot decision. The behaviour it served, no take-home of a bin a leg set down there and still lifts, is now the keeper's guard for any leg still dropping onto the spot (`legDropsOnSpot`), pinned by `TestChangeoverCancel_ASpotALegSetABinDownOnIsCores` (no take-home while the flown leg is live; one once Core's act ended a leg not yet with the fleet). The guard is coarser: it waits for the leg to end, not only for it to pass the spot.
+- mutation: `legDropsOnSpot` ignores a leg's drop onto the spot → `TestChangeoverCancel_ASpotALegSetABinDownOnIsCores/set_down_and_waiting` fails (one take-home of the bin the flown leg set down, want none)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `keepCancelledSpots` names `TestChangeoverCancel_ASpotALegSetABinDownOnIsCores`
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing`
+- test: `TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_SwapThatDropsOnTheSpotOrdersNothing$'` · `shingo-edge/engine/keep_staged_keeper_test.go:117` @ `ba3c7162c` · tags `none`
+- code: STALE
+- assertion map: the behaviour it pinned is reversed for a leg Core holds queued. "Nothing ordered while the line's queued swap stages on the spot behind a wrong bin" → `TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap`: the take-home is made while the swap is queued, no refill while the swap is queued, on its way, set down or collecting its carrier, one refill once it ends. The wait it pinned stays for a leg past Core's queue and for a holding leg → `TestKeepStagedKeeper_ALegOnItsWayOrHoldingOnTheSpotHoldsTheTakeHome`, the drops rows of `TestDecideSpot_TheRule`, and `TestLegAtSpot`.
+- mutation: `keepSpotLocked` returns early on a queued leg as on a dispatched one (`f.drops || f.queued`), as at the base → `TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap` fails (`refills=0 returns=0`)
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: its SPR ALN_011 scar moves to `TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap`
+- verified at: the commit that adds this row
+
+### STALE — `TestScenario_KeepStagedWrongSpare_APersonsMoveIsTheExit`
+- test: `TestScenario_KeepStagedWrongSpare_APersonsMoveIsTheExit` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_KeepStagedWrongSpare_APersonsMoveIsTheExit$'` · `integration/scenarios/keep_staged_wrong_spare_test.go:34` @ `ba3c7162c` · tags `docker`
+- code: STALE
+- assertion map: its exit is reversed: a person's move at Core is no longer the way out, the keeper's take-home is. "Core sends nothing with a wrong bin on the swap's staging spot" → `wrongBinUnderTheQueuedSwap`, run by both new scenarios (both legs queued at Core with no vendor order, one held dropoff-occupied). "Nothing on the Edge moves the wrong bin" → reversed: `TestScenario_KeepStagedWrongSpare_TakenHomePastTheLinesQueuedSwap` (the take-home holds the bin at Core and carries it to its market); still true under a person's stop → `TestScenario_KeepStagedWrongSpare_APersonsStopHoldsItUntilTheRestart` (no take-home over the held interval, the bin on the spot, the legs queued at both, the tile's sentence). "The held swap goes once the spot clears, its carrier from the market" → `wrongBinGoesHomeThenTheSwap` (`finishSwap`: the legs with the fleet, staged, released, confirmed). Under this change it still passed, on timing alone: the take-home came from the keeper pass the bins copy ran after its check, not the one its `RestartKeeper` ran (the run's log: "the bins copy — the keeper decides it again", then "bin 2 on KSW-SPOT is not its spare — Core takes it home").
+- mutation: the old guard order (a queued leg waited for as one on its way) → `TestScenario_KeepStagedWrongSpare_TakenHomePastTheLinesQueuedSwap` fails (timed out waiting for the keeper's take-home), as at its red commit
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds`
+- test: `TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds` · pkg `shingoedge/cmd/shingoedge` · run `-run '^TestBootAsks_TheRegisteredReplyAsksOnlyPastThirtySeconds$'` · `shingo-edge/cmd/shingoedge/main_feedspin_test.go:326` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced. "The registered reply asks for the node list and catalog only past 30 s of uptime, and only of a Core not known to answer feeds" → `TestBootAsks_TheRegisteredReplyAsksOnlyACoreKnownNotToAnswerFeeds`: the reply is taken only as an answer to this process's own register (`TakeCoreAnswer`), and asks only once an ack of this process was heard (`LastCoreAck` non-zero) from a Core not known to answer feeds; the 30 s uptime test is gone, since a leftover reply from the process before is now ignored at the gate rather than outwaited.
+- mutation: the uptime test put back in the registered reply's closure → `TestBootAsks_TheRegisteredReplyAsksOnlyACoreKnownNotToAnswerFeeds` fails in 2 cases
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: main_feedspin_test.go's header named the old pin; it names the new one
+- verified at: the commit that adds this row
+
+### STALE — `TestApplyNodeState`
+- test: `TestApplyNodeState` · pkg `shingoedge/engine` · run `-run '^TestApplyNodeState$'` · `shingo-edge/engine/changeover_already_done_test.go:29` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "An empty position is an Add" → none; "a node already holding the entering part is done" → `TestApplyAlreadyDone`
+- mutation: `PlanPressPositions` plans a new position its bin alone where the record reads empty, as at the base → `TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays` and `TestChangeoverRules_Table` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestApplyNodeState_EmptyIsAdd_ThreeAnswers`
+- test: `TestApplyNodeState_EmptyIsAdd_ThreeAnswers` · pkg `shingoedge/engine` · run `-run '^TestApplyNodeState_EmptyIsAdd_ThreeAnswers$'` · `shingo-edge/engine/changeover_start_lift_only_test.go:218` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). The three answers to "is this node empty" are read by rule 12 alone now → `TestNodeStateAt_EmptyIsCoresRecord`, `TestChangeoverRules_12_APlanThatLeavesAPositionWrongIsRefused`
+- mutation: `PlanPressPositions` plans a new position its bin alone where the record reads empty, as at the base → `TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays` and `TestChangeoverRules_Table` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBareLineGate_ExemptsLoaders`
+- test: `TestBareLineGate_ExemptsLoaders` · pkg `shingoedge/engine` · run `-run '^TestBareLineGate_ExemptsLoaders$'` · `shingo-edge/engine/loader_gate_characterization_test.go:196` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: every assertion → `TestRequestGate_ExemptsLoaders` (the gate's new name)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestBinOnNode_IsTheRequestsAnswer`
+- test: `TestBinOnNode_IsTheRequestsAnswer` · pkg `shingoedge/engine` · run `-run '^TestBinOnNode_IsTheRequestsAnswer$'` · `shingo-edge/engine/consume_downgrade_race_test.go:631` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: `binOnNode` and its landing rule are deleted: no request asks what stands at the line. Rule 12's reading → `TestNodeStateAt_EmptyIsCoresRecord`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildConsumePlan_NodeEmptyDowngrade`
+- test: `TestBuildConsumePlan_NodeEmptyDowngrade` · pkg `shingoedge/engine` · run `-run '^TestBuildConsumePlan_NodeEmptyDowngrade$'` · `shingo-edge/engine/consume_plan_test.go:59` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "An empty line gets a plain move" → `TestRequest_SendsTheWholeSwapWhateverTheCopySays`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildConsumePlan_PressIndexAllEmptyPrimes`
+- test: `TestBuildConsumePlan_PressIndexAllEmptyPrimes` · pkg `shingoedge/engine` · run `-run '^TestBuildConsumePlan_PressIndexAllEmptyPrimes$'` · `shingo-edge/engine/consume_plan_test.go:84` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "An empty index line primes both positions" → the swap goes with one prime for the bare back: `TestBuildConsumePlan_PressIndexVacantBack`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildConsumePlan_PressIndexHeadEmptyPairedFull`
+- test: `TestBuildConsumePlan_PressIndexHeadEmptyPairedFull` · pkg `shingoedge/engine` · run `-run '^TestBuildConsumePlan_PressIndexHeadEmptyPairedFull$'` · `shingo-edge/engine/consume_plan_test.go:120` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "An empty front with a full back gets a plain move" → `TestRequest_SendsTheWholeSwapWhateverTheCopySays`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildConsumePlan_TwoRobot_Occupied`
+- test: `TestBuildConsumePlan_TwoRobot_Occupied` · pkg `shingoedge/engine` · run `-run '^TestBuildConsumePlan_TwoRobot_Occupied$'` · `shingo-edge/engine/consume_plan_test.go:139` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the two legs of a 2-Robot Swap → `TestRequest_SendsTheWholeSwapWhateverTheCopySays` (two_robot rows)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildProducePlan_ColdPressPlansTheChain`
+- test: `TestBuildProducePlan_ColdPressPlansTheChain` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_ColdPressPlansTheChain$'` · `shingo-edge/engine/produce_prime_test.go:108` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the prime and its count → `TestBuildProducePlan_VacantOnDeck_PrimeAheadOfTheSwap`, `TestRequestProduceSwap_ColdPressPrimesInOneTap`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped`
+- test: `TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped` · pkg `shingoedge/engine` · run `-run '^TestCarryover_AVacantPositionIsBroughtABinNotRoundTripped$'` · `shingo-edge/engine/changeover_carryover_test.go:167` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: "brought its bin alone, not round-tripped" → `TestCarryover_AVacantPositionIsRefilledNotRoundTripped`: not round-tripped, and cleared and refilled as any marked position
+- mutation: `planToolingChangeover` round-trips a vacant position → `TestCarryover_AVacantPositionIsRefilledNotRoundTripped` fails
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChangeoverPress_BarePositionGetsNoLift`
+- test: `TestChangeoverPress_BarePositionGetsNoLift` · pkg `shingoedge/engine` · run `-run '^TestChangeoverPress_BarePositionGetsNoLift$'` · `shingo-edge/engine/changeover_bare_position_test.go:87` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "no lift at a bare position" → `TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays`; Core's side is `TestFitToFloor_TheFloorIsReadFromCoresRows` and the fit vectors
+- mutation: `PlanPressPositions` plans a new position its bin alone where the record reads empty, as at the base → `TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays` and `TestChangeoverRules_Table` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap`
+- test: `TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_ACartLandedThisSecondKeepsTheSwap$'` · `shingo-edge/engine/consume_downgrade_race_test.go:481` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "a cart that landed this second still gets the swap" → `TestRequest_SendsTheWholeSwapWhateverTheCopySays`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestConsumeDowngrade_ALandingDoesNotLetASecondSwapPastTheInFlightOne`
+- test: `TestConsumeDowngrade_ALandingDoesNotLetASecondSwapPastTheInFlightOne` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_ALandingDoesNotLetASecondSwapPastTheInFlightOne$'` · `shingo-edge/engine/consume_downgrade_race_test.go:606` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown`, which asks with the line reading full and empty
+- mutation: `gateLineRows` skips every row → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown` and `TestRequest_RefusedWhileTheDepartedSwapHasNotPlacedYet` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestConsumeDowngrade_ALandingPastItsSettleDoesNotOutrankCore`
+- test: `TestConsumeDowngrade_ALandingPastItsSettleDoesNotOutrankCore` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_ALandingPastItsSettleDoesNotOutrankCore$'` · `shingo-edge/engine/consume_downgrade_race_test.go:585` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the 30 s landing rule is deleted with its one reader
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestConsumeDowngrade_AnEmptyCellStillDowngrades`
+- test: `TestConsumeDowngrade_AnEmptyCellStillDowngrades` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_AnEmptyCellStillDowngrades$'` · `shingo-edge/engine/consume_downgrade_race_test.go:567` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "a plain move at an empty line" → `TestRequest_SendsTheWholeSwapWhateverTheCopySays`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestConsumeDowngrade_LoaderWindowIsExempt`
+- test: `TestConsumeDowngrade_LoaderWindowIsExempt` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_LoaderWindowIsExempt$'` · `shingo-edge/engine/consume_downgrade_race_test.go:280` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: every assertion → `TestRequest_LoaderWindowIsExempt` (renamed)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestConsumeDowngrade_MintsOncePlacementIsRecorded`
+- test: `TestConsumeDowngrade_MintsOncePlacementIsRecorded` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_MintsOncePlacementIsRecorded$'` · `shingo-edge/engine/consume_downgrade_race_test.go:406` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: every assertion → `TestRequest_GoesOncePlacementIsRecorded`; the order it makes is the whole swap
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestConsumeDowngrade_MintsOnceTheSwapCompletes`
+- test: `TestConsumeDowngrade_MintsOnceTheSwapCompletes` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_MintsOnceTheSwapCompletes$'` · `shingo-edge/engine/consume_downgrade_race_test.go:188` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: every assertion → `TestRequest_GoesOnceTheSwapCompletes`; the order it makes is the whole swap
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestConsumeDowngrade_OnlyOnAnActableEmptyRow`
+- test: `TestConsumeDowngrade_OnlyOnAnActableEmptyRow` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_OnlyOnAnActableEmptyRow$'` · `shingo-edge/engine/consume_downgrade_race_test.go:234` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). Its table of what the copy may say → `TestRequest_SendsTheWholeSwapWhateverTheCopySays`, one answer for every row
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestConsumeDowngrade_RefusesWhileTheDepartedSwapHasNotPlacedYet`
+- test: `TestConsumeDowngrade_RefusesWhileTheDepartedSwapHasNotPlacedYet` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_RefusesWhileTheDepartedSwapHasNotPlacedYet$'` · `shingo-edge/engine/consume_downgrade_race_test.go:373` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: every assertion → `TestRequest_RefusedWhileTheDepartedSwapHasNotPlacedYet`
+- mutation: `gateLineRows` skips every row → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown` and `TestRequest_RefusedWhileTheDepartedSwapHasNotPlacedYet` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight`
+- test: `TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_RefusesWhileTheSwapIsStillInFlight$'` · `shingo-edge/engine/consume_downgrade_race_test.go:143` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: every assertion → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown`
+- mutation: `gateLineRows` skips every row → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown` and `TestRequest_RefusedWhileTheDepartedSwapHasNotPlacedYet` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestConsumeDowngrade_StillDowngradesWhenTheNodeIsTrulyBare`
+- test: `TestConsumeDowngrade_StillDowngradesWhenTheNodeIsTrulyBare` · pkg `shingoedge/engine` · run `-run '^TestConsumeDowngrade_StillDowngradesWhenTheNodeIsTrulyBare$'` · `shingo-edge/engine/consume_downgrade_race_test.go:208` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "a plain move at a bare line" → `TestRequest_SendsTheWholeSwapWhateverTheCopySays`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestGuardPositionSpokenFor_ArmTwoRefusesEveryNonLinePopulation`
+- test: `TestGuardPositionSpokenFor_ArmTwoRefusesEveryNonLinePopulation` · pkg `shingoedge/engine` · run `-run '^TestGuardPositionSpokenFor_ArmTwoRefusesEveryNonLinePopulation$'` · `shingo-edge/engine/spot_guard_test.go:93` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the gate asks whether an order has still to set a bin down here, not whether one works the position. Its table → `TestLineRows_WhatEachStops`
+- mutation: `gateLineRows` skips every row → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown` and `TestRequest_RefusedWhileTheDepartedSwapHasNotPlacedYet` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestGuardPositionSpokenFor_ArmTwoRefusesEveryNonLinePopulation_KeepStaged`
+- test: `TestGuardPositionSpokenFor_ArmTwoRefusesEveryNonLinePopulation_KeepStaged` · pkg `shingoedge/engine` · run `-run '^TestGuardPositionSpokenFor_ArmTwoRefusesEveryNonLinePopulation_KeepStaged$'` · `shingo-edge/engine/spot_guard_test.go:158` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: as the row above → `TestLineRows_WhatEachStops_KeepStaged`
+- mutation: `gateLineRows` skips every row → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown` and `TestRequest_RefusedWhileTheDepartedSwapHasNotPlacedYet` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedNode_ARightSpareStartsMidOrder`
+- test: `TestKeepStagedNode_ARightSpareStartsMidOrder` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedNode_ARightSpareStartsMidOrder$'` · `shingo-edge/engine/keep_staged_every_mode_test.go:303` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "the swap opens with the lift of the spare at the spot" → `TestKeepStagedNode_OnlyTheFetchNamesTheSpot`; Core's side is `TestFitToFloor_TheFloorIsReadFromCoresRows` and the fit vectors
+- mutation: `refillPickup` fetches from the spot, as at the base → `TestKeepStagedNode_OnlyTheFetchNamesTheSpot` and eleven more `TestKeepStaged` tests fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedNode_SequentialAndPressFetchFromTheSpot`
+- test: `TestKeepStagedNode_SequentialAndPressFetchFromTheSpot` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedNode_SequentialAndPressFetchFromTheSpot$'` · `shingo-edge/engine/keep_staged_every_mode_test.go:59` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "these two fetch from the spot" → `TestKeepStagedNode_OnlyTheFetchNamesTheSpot`, every swap type
+- mutation: `refillPickup` fetches from the spot, as at the base → `TestKeepStagedNode_OnlyTheFetchNamesTheSpot` and eleven more `TestKeepStaged` tests fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes`
+- test: `TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedNode_TheChangeoverLegTakesTheSpareAsRequestDoes$'` · `shingo-edge/engine/keep_staged_every_mode_test.go:220` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: REQUEST and changeover alike → `TestKeepStagedNode_OnlyTheFetchNamesTheSpot`
+- mutation: `refillPickup` names no spot → `TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot` and more fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedOneOwner_AnUnknownSpotRefusesStart`
+- test: `TestKeepStagedOneOwner_AnUnknownSpotRefusesStart` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedOneOwner_AnUnknownSpotRefusesStart$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:446` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: reversed: `TestStart_AnUnreadSpotRefusesNothing`
+- mutation: `decideStart` refuses when a spot is unread → `TestStart_AnUnreadSpotRefusesNothing` and `TestKeepStagedOneOwner_PreviewIsStart` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestKeepStagedOneOwner_TheWrongSpareGoesBackAndTheLegNeverTakesIt`
+- test: `TestKeepStagedOneOwner_TheWrongSpareGoesBackAndTheLegNeverTakesIt` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedOneOwner_TheWrongSpareGoesBackAndTheLegNeverTakesIt$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:164` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the take-home → `TestKeepStagedOneOwner_TheWrongSpareGoesBack`; "the leg never takes it" is Core's to hold: `TestFitToFloor_ABinOfTheWrongPartIsNoSpare`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedRequest_ALeavingSpareIsNotTaken`
+- test: `TestKeepStagedRequest_ALeavingSpareIsNotTaken` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedRequest_ALeavingSpareIsNotTaken$'` · `shingo-edge/engine/keep_staged_request_test.go:289` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). A spare another order holds is not taken: `TestFitToFloor_TheFloorIsReadFromCoresRows` (Core reads its own claims)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedRequest_ASpareOnItsWayIsWaitedFor`
+- test: `TestKeepStagedRequest_ASpareOnItsWayIsWaitedFor` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedRequest_ASpareOnItsWayIsWaitedFor$'` · `shingo-edge/engine/keep_staged_request_test.go:257` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). The swap waits at Core's drop gate for the refill's landing, in dispatch
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestKeepStagedRequest_AsksOnlyForTheLine`
+- test: `TestKeepStagedRequest_AsksOnlyForTheLine` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedRequest_AsksOnlyForTheLine$'` · `shingo-edge/engine/keep_staged_request_test.go:167` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: every assertion → `TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot`
+- mutation: `refillPickup` names no spot → `TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot` and more fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedRequest_EmptyLineIsFedFromTheSpot`
+- test: `TestKeepStagedRequest_EmptyLineIsFedFromTheSpot` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedRequest_EmptyLineIsFedFromTheSpot$'` · `shingo-edge/engine/keep_staged_request_test.go:322` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "a plain move from the spot" → `TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot`; Core's side is `TestFitToFloor_TheFloorIsReadFromCoresRows` and the fit vectors
+- mutation: `refillPickup` names no spot → `TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot` and more fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedRequest_UnknownSpotOrdersNothing`
+- test: `TestKeepStagedRequest_UnknownSpotOrdersNothing` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedRequest_UnknownSpotOrdersNothing$'` · `shingo-edge/engine/keep_staged_request_test.go:303` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: reversed: `TestKeepStagedRequest_AutoReorderAsksWithTheSpotUnread`
+- mutation: `refillPickup` names no spot → `TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot` and more fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedSwap_LiftsTheSpareOnceAfterTheWait`
+- test: `TestKeepStagedSwap_LiftsTheSpareOnceAfterTheWait` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedSwap_LiftsTheSpareOnceAfterTheWait$'` · `shingo-edge/engine/keep_staged_shape_test.go:70` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "one lift of the spare, after the wait" → the fitted plan: `TestFit_IsTheEdgesPlanOrADifferenceWrittenDown`; the Edge's plan → `TestKeepStagedNode_OnlyTheFetchNamesTheSpot`
+- mutation: `refillPickup` fetches from the spot, as at the base → `TestKeepStagedNode_OnlyTheFetchNamesTheSpot` and eleven more `TestKeepStaged` tests fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound`
+- test: `TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound` · pkg `shingoedge/engine` · run `-run '^TestPressPositions_ANewBackPositionIsDeliveredToUnlessABinIsBound$'` · `shingo-edge/engine/changeover_press_positions_test.go:46` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). → `TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays`
+- mutation: `PlanPressPositions` plans a new position its bin alone where the record reads empty, as at the base → `TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays` and `TestChangeoverRules_Table` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPressPositions_ANewPositionReadsCoresRecord`
+- test: `TestPressPositions_ANewPositionReadsCoresRecord` · pkg `shingoedge/engine` · run `-run '^TestPressPositions_ANewPositionReadsCoresRecord$'` · `shingo-edge/engine/changeover_press_positions_test.go:86` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). → `TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays`
+- mutation: `PlanPressPositions` plans a new position its bin alone where the record reads empty, as at the base → `TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays` and `TestChangeoverRules_Table` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPressPositions_TheNewBackGetsNoLift`
+- test: `TestPressPositions_TheNewBackGetsNoLift` · pkg `shingoedge/engine` · run `-run '^TestPressPositions_TheNewBackGetsNoLift$'` · `shingo-edge/engine/changeover_press_positions_test.go:125` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). → `TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays`
+- mutation: `PlanPressPositions` plans a new position its bin alone where the record reads empty, as at the base → `TestPressPositions_ANewPositionIsSwappedWhateverTheCopySays` and `TestChangeoverRules_Table` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestProduceEmptyLine_EveryModeDeliversAnEmpty`
+- test: `TestProduceEmptyLine_EveryModeDeliversAnEmpty` · pkg `shingoedge/engine` · run `-run '^TestProduceEmptyLine_EveryModeDeliversAnEmpty$'` · `shingo-edge/engine/produce_empty_line_test.go:174` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). "a plain empty in every mode" → `TestRequest_SendsTheWholeSwapWhateverTheCopySays`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestProduceEmptyLine_PositionStillWorkedRefuses`
+- test: `TestProduceEmptyLine_PositionStillWorkedRefuses` · pkg `shingoedge/engine` · run `-run '^TestProduceEmptyLine_PositionStillWorkedRefuses$'` · `shingo-edge/engine/produce_empty_line_test.go:148` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown` (produce)
+- mutation: `gateLineRows` skips every row → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown` and `TestRequest_RefusedWhileTheDepartedSwapHasNotPlacedYet` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestProduceEmptyLine_SingleRobotRequestDeliversAnEmpty`
+- test: `TestProduceEmptyLine_SingleRobotRequestDeliversAnEmpty` · pkg `shingoedge/engine` · run `-run '^TestProduceEmptyLine_SingleRobotRequestDeliversAnEmpty$'` · `shingo-edge/engine/produce_empty_line_test.go:40` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). → `TestRequest_SendsTheWholeSwapWhateverTheCopySays` (produce, single_robot)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestProduceEmptyLine_TheRetrieveNamesNoLoadType`
+- test: `TestProduceEmptyLine_TheRetrieveNamesNoLoadType` · pkg `shingoedge/engine` · run `-run '^TestProduceEmptyLine_TheRetrieveNamesNoLoadType$'` · `shingo-edge/engine/produce_empty_line_test.go:111` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the retrieve it read is no longer made; a swap's fetch names its empty → `TestRefill_AProduceRefillAsksForAnEmptyWithOrWithoutASource`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestProduceRequest_ACartLandedThisSecondKeepsTheSwap`
+- test: `TestProduceRequest_ACartLandedThisSecondKeepsTheSwap` · pkg `shingoedge/engine` · run `-run '^TestProduceRequest_ACartLandedThisSecondKeepsTheSwap$'` · `shingo-edge/engine/consume_downgrade_race_test.go:520` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). → `TestRequest_SendsTheWholeSwapWhateverTheCopySays`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestProduceRequest_ALandingDoesNotLetASecondSwapPastTheInFlightOne`
+- test: `TestProduceRequest_ALandingDoesNotLetASecondSwapPastTheInFlightOne` · pkg `shingoedge/engine` · run `-run '^TestProduceRequest_ALandingDoesNotLetASecondSwapPastTheInFlightOne$'` · `shingo-edge/engine/consume_downgrade_race_test.go:550` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown` (produce)
+- mutation: `gateLineRows` skips every row → `TestRequest_RefusedWhileTheSwapHasStillToSetItsBinDown` and `TestRequest_RefusedWhileTheDepartedSwapHasNotPlacedYet` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestRequestCensus_BareLineIsTheSameForBothRoles`
+- test: `TestRequestCensus_BareLineIsTheSameForBothRoles` · pkg `shingoedge/engine` · run `-run '^TestRequestCensus_BareLineIsTheSameForBothRoles$'` · `shingo-edge/engine/request_census_test.go:281` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: both roles over full and bare lines → `TestRequestCensus`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestRequestEmptyBin_PositionStillWorkedRefuses`
+- test: `TestRequestEmptyBin_PositionStillWorkedRefuses` · pkg `shingoedge/engine` · run `-run '^TestRequestEmptyBin_PositionStillWorkedRefuses$'` · `shingo-edge/engine/request_empty_bin_door_test.go:22` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: → `TestRequestEmptyBin_ABinOnItsWayRefuses`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSpotBoundRetrieve_ShutsTheCellForAnOrdinaryClaim`
+- test: `TestSpotBoundRetrieve_ShutsTheCellForAnOrdinaryClaim` · pkg `shingoedge/engine` · run `-run '^TestSpotBoundRetrieve_ShutsTheCellForAnOrdinaryClaim$'` · `shingo-edge/engine/spot_guard_test.go:109` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the sweep half → `TestSpotBoundRetrieve_SilencesTheSweepForAnOrdinaryClaim`; the request half is reversed, since that order sets nothing down at the line → `TestLineRows_WhatEachStops`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly`
+- test: `TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly` · pkg `shingoedge/engine` · run `-run '^TestTooling_AVacantMarkedPositionIsBroughtItsBinOnly$'` · `shingo-edge/engine/changeover_tooling_test.go:690` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the rule it pinned is replaced: every request and changeover leg is sent whole and Core fits it to the floor as it sends the robots (`plan.Fit`). → `TestTooling_AVacantMarkedPositionIsPlannedAsAnOccupiedOne`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+
+### STALE — `TestPin_P0c_PartialFailureReordersAScope`
+- test: `TestPin_P0c_PartialFailureReordersAScope` · pkg `shingo/protocol/outbox` · run `-run '^TestPin_P0c_PartialFailureReordersAScope$'` · `protocol/outbox/drainer_count_subject_test.go:133` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the behaviour it pinned is reversed. "A row refused once is sent after the one behind it" → `TestDrainer_ARefusedRowSendsNothingBehindIt`: the pass ends at the refused row and the next begins with it, for an ordinary and a must-arrive row; where a row may still go past one → `TestDrainer_ARowTheBrokerNeverTakesIsSteppedPast`, `TestDrainer_AnOutageLetsAtMostOneRowPast`.
+- mutation: `drain` goes on past a refused row, as at the base → all of `TestDrainer_ARefusedRowSendsNothingBehindIt`, `TestDrainer_ABatchBoundaryDoesNotReorder` and `TestDrainer_ARowTheBrokerNeverTakesIsSteppedPast` fail
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `declBroker`'s PIN line names `TestDrainer_ARowTheBrokerNeverTakesIsSteppedPast`
+- verified at: the commit that adds this row
+
+### DEAD — `TestArch_RefillSpotHasOneCaller`
+- test: `TestArch_RefillSpotHasOneCaller` · pkg `shingoedge/engine` · run `-run '^TestArch_RefillSpotHasOneCaller$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:549` @ `debec180` · tags `none`
+- code: DEAD
+- assertion map: `refillSpot` is deleted: the Edge makes no refill → `TestCensus_EdgeCreationSites`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestArch_TakeSpotBinHomeHasOneCaller`
+- test: `TestArch_TakeSpotBinHomeHasOneCaller` · pkg `shingoedge/engine` · run `-run '^TestArch_TakeSpotBinHomeHasOneCaller$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:563` @ `debec180` · tags `none`
+- code: DEAD
+- assertion map: `takeSpotBinHome` is deleted: the Edge makes no take-home → `TestCensus_EdgeCreationSites`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestCancelLockPin_ACancelNeverConfirmsUnderItsCellLocks`
+- test: `TestCancelLockPin_ACancelNeverConfirmsUnderItsCellLocks` · pkg `shingoedge/engine` · run `-run '^TestCancelLockPin_ACancelNeverConfirmsUnderItsCellLocks$'` · `shingo-edge/engine/changeover_cancel_lock_pin_test.go:21` @ `debec180` · tags `none`
+- code: DEAD
+- assertion map: the deadlock cannot happen: the keep-spot kick takes no cell lock, and CANCEL holds the cells only for its one write (`markCancelling`)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestDecideSpot_CountsOnlyThisPart`
+- test: `TestDecideSpot_CountsOnlyThisPart` · pkg `shingoedge/engine` · run `-run '^TestDecideSpot_CountsOnlyThisPart$'` · `shingo-edge/engine/keep_staged_decide_test.go:147` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. What counts as the spare → `TestSpareIsRight` for the ask, and `TestSpareKeep_WhatTheSpotNeeds` (shingo-core/engine) "another part"
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestDecideSpot_TheRule`
+- test: `TestDecideSpot_TheRule` · pkg `shingoedge/engine` · run `-run '^TestDecideSpot_TheRule$'` · `shingo-edge/engine/keep_staged_decide_test.go:25` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. Its table → `TestKeepSpot` (shingo-core/dispatch/plan); the switches' rows → `TestKeepSpot_WhatEachSwitchAsks`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestKeepStagedCarrier_ACancelDecidesTheSameAtAnyClock`
+- test: `TestKeepStagedCarrier_ACancelDecidesTheSameAtAnyClock` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedCarrier_ACancelDecidesTheSameAtAnyClock$'` · `shingo-edge/engine/keep_staged_carrier_test.go:145` @ `debec180` · tags `none`
+- code: DEAD
+- assertion map: no decision reads the clock: a cancel asks Core → `TestKeepStagedChangeover_ACancelAsksForTheStayingPart`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestKeepStagedCarrier_AFullOrPartialOnAWrongCarrierIsNotASpare`
+- test: `TestKeepStagedCarrier_AFullOrPartialOnAWrongCarrierIsNotASpare` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedCarrier_AFullOrPartialOnAWrongCarrierIsNotASpare$'` · `shingo-edge/engine/keep_staged_carrier_test.go:108` @ `debec180` · tags `none`
+- code: FOLD
+- assertion map: every row → `TestSpareIsRight`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedCarrier_AWrongCarrierAtEveryDecision`
+- test: `TestKeepStagedCarrier_AWrongCarrierAtEveryDecision` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedCarrier_AWrongCarrierAtEveryDecision$'` · `shingo-edge/engine/keep_staged_carrier_test.go:39` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. The predicate → `TestSpareIsRight`; the tool change's leg → `TestToolChange_ItsLegCarriesAWrongSpareOut`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_ACancelLeavesAnUnchangedLinesSpotToItsReturn`
+- test: `TestKeepStagedChangeover_ACancelLeavesAnUnchangedLinesSpotToItsReturn` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_ACancelLeavesAnUnchangedLinesSpotToItsReturn$'` · `shingo-edge/engine/keep_staged_changeover_test.go:807` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. "an unchanged line's spot is not the cancel's" → `TestKeepStagedChangeover_ACancelLeavesAnUnchangedLinesSpot`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_ACancelLeavesTheKeepersUnsentReturnToRun`
+- test: `TestKeepStagedChangeover_ACancelLeavesTheKeepersUnsentReturnToRun` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_ACancelLeavesTheKeepersUnsentReturnToRun$'` · `shingo-edge/engine/keep_staged_changeover_test.go:840` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepStagedChangeover_ACancelLeavesAnUnchangedLinesSpot`; which orders a CANCEL ends → `TestSpareKeep_AChangeoversCancelEndsItsTakeHome`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_ACancelTakesHomeASpotNoLineKeeps`
+- test: `TestKeepStagedChangeover_ACancelTakesHomeASpotNoLineKeeps` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_ACancelTakesHomeASpotNoLineKeeps$'` · `shingo-edge/engine/keep_staged_changeover_test.go:286` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepStagedChangeover_ACancelClearsASpotNoLineKeeps`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_ACancelsActEndingTheReturnLeavesTheSpare`
+- test: `TestKeepStagedChangeover_ACancelsActEndingTheReturnLeavesTheSpare` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_ACancelsActEndingTheReturnLeavesTheSpare$'` · `shingo-edge/engine/keep_staged_landing_test.go:304` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestSpareKeep_AChangeoversCancelEndsItsTakeHome` (Core ends it unsent and the staying style's ask finds the spare standing)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_CancelKeepsTheSpareThatNeverLeft`
+- test: `TestKeepStagedChangeover_CancelKeepsTheSpareThatNeverLeft` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_CancelKeepsTheSpareThatNeverLeft$'` · `shingo-edge/engine/keep_staged_changeover_test.go:469` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestSpareKeep_AChangeoversCancelEndsItsTakeHome`, and the "right" rows of `TestKeepStagedChangeover_EveryShapePin`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_CancelKeepsTheStayingStylesEmpty`
+- test: `TestKeepStagedChangeover_CancelKeepsTheStayingStylesEmpty` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_CancelKeepsTheStayingStylesEmpty$'` · `shingo-edge/engine/keep_staged_landing_test.go:349` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → the "produce/…/right" rows of `TestKeepStagedChangeover_EveryShapePin`: the cancel asks nothing
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_CancelPutsTheSpotBack`
+- test: `TestKeepStagedChangeover_CancelPutsTheSpotBack` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_CancelPutsTheSpotBack$'` · `shingo-edge/engine/keep_staged_changeover_test.go:416` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepStagedChangeover_ACancelAsksForTheStayingPart`, every kept mode
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_CancelWaitsForItsReturnAlreadyFlying`
+- test: `TestKeepStagedChangeover_CancelWaitsForItsReturnAlreadyFlying` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_CancelWaitsForItsReturnAlreadyFlying$'` · `shingo-edge/engine/keep_staged_landing_test.go:249` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. A take-home already flying is answered with a sentence and asked again: `TestKeepSpot` (shingo-core/dispatch/plan) "its take-home under way"
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedChangeover_PartChangeSendsTheSpareBack`
+- test: `TestKeepStagedChangeover_PartChangeSendsTheSpareBack` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedChangeover_PartChangeSendsTheSpareBack$'` · `shingo-edge/engine/keep_staged_changeover_test.go:200` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepStagedChangeover_APartChangeAsksForTheEnteringPart`; the wrong bin goes home and the spare is brought: `TestSpareKeep_FromAWrongBinToTheSpare`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_ALegHoldingTheLiftedSpareOrdersNothing`
+- test: `TestKeepStagedKeeper_ALegHoldingTheLiftedSpareOrdersNothing` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_ALegHoldingTheLiftedSpareOrdersNothing$'` · `shingo-edge/engine/keep_staged_keeper_test.go:146` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepSpot` (shingo-core/dispatch/plan) "bare, a robot that is to hold its bin there"
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_ALegOnItsWayOrHoldingOnTheSpotHoldsTheTakeHome`
+- test: `TestKeepStagedKeeper_ALegOnItsWayOrHoldingOnTheSpotHoldsTheTakeHome` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_ALegOnItsWayOrHoldingOnTheSpotHoldsTheTakeHome$'` · `shingo-edge/engine/keep_staged_keeper_test.go:255` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepSpot` (shingo-core/dispatch/plan) "a wrong bin, a robot on its way to set down there"
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_ALiftAtTheSpotOrdersTheRefill`
+- test: `TestKeepStagedKeeper_ALiftAtTheSpotOrdersTheRefill` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_ALiftAtTheSpotOrdersTheRefill$'` · `shingo-edge/engine/keep_staged_decide_test.go:583` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: the lift asks → `TestKeepSpot_TheLiftAsksWhateverTheCopyShows`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_APersonsStopNamesTheBinTheLinesSwapWaitsFor`
+- test: `TestKeepStagedKeeper_APersonsStopNamesTheBinTheLinesSwapWaitsFor` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_APersonsStopNamesTheBinTheLinesSwapWaitsFor$'` · `shingo-edge/engine/keep_staged_keeper_test.go:305` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: the tile names the bin whenever a wrong one stands there under a person's stop → `TestKeepSpot_WhatEachSwitchAsks`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_ARefillOnItsWaySuppresses`
+- test: `TestKeepStagedKeeper_ARefillOnItsWaySuppresses` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_ARefillOnItsWaySuppresses$'` · `shingo-edge/engine/keep_staged_keeper_test.go:371` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepSpot` (shingo-core/dispatch/plan) "bare, the refill on its way", "the refill queued"
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestKeepStagedKeeper_AResumeThatMeetsTheCellDecidedRunsOnceItIsFree`
+- test: `TestKeepStagedKeeper_AResumeThatMeetsTheCellDecidedRunsOnceItIsFree` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_AResumeThatMeetsTheCellDecidedRunsOnceItIsFree$'` · `shingo-edge/engine/keep_staged_decide_test.go:269` @ `debec180` · tags `none`
+- code: DEAD
+- assertion map: the keeper takes no cell lock and is never turned away, so there is no turned-away pass to run; two asks at once → `TestSpareKeep_AsksAtOnceMakeOneOrder`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap`
+- test: `TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_AWrongBinGoesHomePastTheLinesQueuedSwap$'` · `shingo-edge/engine/keep_staged_keeper_test.go:199` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestSpareKeep_WhatTheSpotNeeds` (shingo-core/engine) "another part, the line's queued swap to set down there"
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_AWrongBinIsTakenHome`
+- test: `TestKeepStagedKeeper_AWrongBinIsTakenHome` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_AWrongBinIsTakenHome$'` · `shingo-edge/engine/keep_staged_decide_test.go:459` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestSpareKeep_WhatTheSpotNeeds` (shingo-core/engine) "another part"
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_AWrongBinStays`
+- test: `TestKeepStagedKeeper_AWrongBinStays` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_AWrongBinStays$'` · `shingo-edge/engine/keep_staged_decide_test.go:500` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. A person's stop → `TestKeepSpot_WhatEachSwitchAsks`; nowhere to go, held, locked → `TestSpareKeep_WhatTheSpotNeeds` (shingo-core/engine); a refused take-home is not repeated → `TestSpareKeep_AFailedTakeHomeIsSaidNotRepeated`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_DecidesFromTheTable`
+- test: `TestKeepStagedKeeper_DecidesFromTheTable` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_DecidesFromTheTable$'` · `shingo-edge/engine/keep_staged_keeper_test.go:498` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. The copy only saves an ask → `TestKeepSpot_ARightSpareAsksNothing`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_IdleBareSpotGetsOneRefill`
+- test: `TestKeepStagedKeeper_IdleBareSpotGetsOneRefill` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_IdleBareSpotGetsOneRefill$'` · `shingo-edge/engine/keep_staged_keeper_test.go:387` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. "one refill" → `TestSpareKeep_AsksAtOnceMakeOneOrder` and `TestSpareKeep_WhatTheSpotNeeds` (shingo-core/engine) "bare, with stock"; idle lines ask at the sweep → `TestKeepSpot_WhatEachSwitchAsks`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_NothingAheadOfALift`
+- test: `TestKeepStagedKeeper_NothingAheadOfALift` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_NothingAheadOfALift$'` · `shingo-edge/engine/keep_staged_decide_test.go:441` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepSpot_ARightSpareAsksNothing`, `TestKeepSpot_TheLiftAsksWhateverTheCopyShows`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedKeeper_RequestAndKeeperTogetherCreateOnce`
+- test: `TestKeepStagedKeeper_RequestAndKeeperTogetherCreateOnce` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_RequestAndKeeperTogetherCreateOnce$'` · `shingo-edge/engine/keep_staged_keeper_test.go:405` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: REQUEST orders nothing for the spot → `TestRequestEmptyBin_KeepStagedSpotIsRefilled`, `TestKeepStagedRequest_SendsTheWholeSwapAndNamesTheSpot`; two asks at once → `TestSpareKeep_AsksAtOnceMakeOneOrder`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestKeepStagedKeeper_TheLineSwitchedOffStopsTheSpot`
+- test: `TestKeepStagedKeeper_TheLineSwitchedOffStopsTheSpot` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedKeeper_TheLineSwitchedOffStopsTheSpot$'` · `shingo-edge/engine/keep_staged_decide_test.go:412` @ `debec180` · tags `none`
+- code: FOLD
+- assertion map: every assertion → `TestKeepSpot_WhatEachSwitchAsks`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedLanding_FlownIncomingRefillAtCancel`
+- test: `TestKeepStagedLanding_FlownIncomingRefillAtCancel` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedLanding_FlownIncomingRefillAtCancel$'` · `shingo-edge/engine/keep_staged_landing_test.go:121` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepStagedChangeover_ACancelAsksForTheStayingPart`; the bin that lands is then a wrong bin: `TestKeepSpot` (shingo-core/dispatch/plan)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedLanding_IncomingRefillBeforeCutoverStays`
+- test: `TestKeepStagedLanding_IncomingRefillBeforeCutoverStays` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedLanding_IncomingRefillBeforeCutoverStays$'` · `shingo-edge/engine/keep_staged_landing_test.go:92` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. A refill for the entering part that lands before the cutover is the entering part's spare → `TestKeepStagedChangeover_APartChangeAsksForTheEnteringPart`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedLanding_OneReturnPerBin_AndAReturnOrdersNothing`
+- test: `TestKeepStagedLanding_OneReturnPerBin_AndAReturnOrdersNothing` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedLanding_OneReturnPerBin_AndAReturnOrdersNothing$'` · `shingo-edge/engine/keep_staged_landing_test.go:202` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestSpareKeep_WhatTheSpotNeeds` (shingo-core/engine): no row makes a second order
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedOneOwner_ABareSpotIsRefilledBehindTheLeg`
+- test: `TestKeepStagedOneOwner_ABareSpotIsRefilledBehindTheLeg` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedOneOwner_ABareSpotIsRefilledBehindTheLeg$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:67` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepSpot` (shingo-core/dispatch/plan) "bare, a queued swap to set down there"
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots`
+- test: `TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedOneOwner_AChangeoverDropsOnlyThePassesOnItsSpots$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:298` @ `debec180` · tags `none`
+- code: DEAD
+- assertion map: the keeper keeps no marked passes to drop; the lines a changeover does not change keep asking → `TestKeepStagedChangeover_OnlyAChangingLinesSpotIsCoresAtStart`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedOneOwner_ARightSpareIsRefilledAtTheLift`
+- test: `TestKeepStagedOneOwner_ARightSpareIsRefilledAtTheLift` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedOneOwner_ARightSpareIsRefilledAtTheLift$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:110` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: → `TestKeepSpot_TheLiftAsksWhateverTheCopyShows`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestKeepStagedOneOwner_AStartThatAbortsARefillLeavesTheKeeperArmed`
+- test: `TestKeepStagedOneOwner_AStartThatAbortsARefillLeavesTheKeeperArmed` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedOneOwner_AStartThatAbortsARefillLeavesTheKeeperArmed$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:405` @ `debec180` · tags `none`
+- code: FOLD
+- assertion map: a refill Core's act ended holds nothing, and the entering part is asked for → `TestKeepStagedChangeover_ARefillOutIsCoresAtStart`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint`
+- test: `TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedOneOwner_TheCopyCatchingUpIsADecisionPoint$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:177` @ `debec180` · tags `none`
+- code: DEAD
+- assertion map: the bins copy decides nothing and triggers nothing; the 60 s sweep asks → `TestKeepSpot_ARightSpareAsksNothing`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedOneOwner_TheWrongSpareGoesBack`
+- test: `TestKeepStagedOneOwner_TheWrongSpareGoesBack` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedOneOwner_TheWrongSpareGoesBack$'` · `shingo-edge/engine/keep_staged_one_owner_test.go:134` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestSpareKeep_FromAWrongBinToTheSpare`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedReturn_NamesTheBinItWasFor`
+- test: `TestKeepStagedReturn_NamesTheBinItWasFor` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedReturn_NamesTheBinItWasFor$'` · `shingo-edge/engine/keep_staged_return_bin_test.go:49` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: Core names the bin on its own rows → `TestSpareKeep_WhatTheSpotNeeds` (shingo-core/engine) and `TestSpareKeep_WhatTheStationHears` "a take-home"
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedSave_LeavingTheSpotReadsTheTable`
+- test: `TestKeepStagedSave_LeavingTheSpotReadsTheTable` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedSave_LeavingTheSpotReadsTheTable$'` · `shingo-edge/engine/keep_staged_changeover_test.go:591` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepStagedSave_LeavingTheSpotAsksCoreToClearIt`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestKeepStagedSave_LeavingTheSpotSendsTheSpareBack`
+- test: `TestKeepStagedSave_LeavingTheSpotSendsTheSpareBack` · pkg `shingoedge/engine` · run `-run '^TestKeepStagedSave_LeavingTheSpotSendsTheSpareBack$'` · `shingo-edge/engine/keep_staged_changeover_test.go:526` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. → `TestKeepStagedSave_LeavingTheSpotAsksCoreToClearIt`, `TestLeftSpot_AskedUntilCoreHasNothingToDo`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestKeepStaged_AChangingPositionWaitingOnCoreOrdersNothing`
+- test: `TestKeepStaged_AChangingPositionWaitingOnCoreOrdersNothing` · pkg `shingoedge/engine` · run `-run '^TestKeepStaged_AChangingPositionWaitingOnCoreOrdersNothing$'` · `shingo-edge/engine/changing_position_test.go:172` @ `debec180` · tags `none`
+- code: FOLD
+- assertion map: every assertion → `TestKeepSpot_AChangingPositionWaitingOnCoreAsksNothing`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestKeptSpotRows_LiveRowsAndTheThreeNewest`
+- test: `TestKeptSpotRows_LiveRowsAndTheThreeNewest` · pkg `shingoedge/store` · run `-run '^TestKeptSpotRows_LiveRowsAndTheThreeNewest$'` · `shingo-edge/store/orders_spot_read_index_test.go:20` @ `debec180` · tags `none`
+- code: DEAD
+- assertion map: `ListKeptSpotRows` is deleted with its one reader, the Edge's spot decision
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestKeptSpotRows_ReadsNoHistory`
+- test: `TestKeptSpotRows_ReadsNoHistory` · pkg `shingoedge/store` · run `-run '^TestKeptSpotRows_ReadsNoHistory$'` · `shingo-edge/store/orders_spot_read_index_test.go:72` @ `debec180` · tags `none`
+- code: DEAD
+- assertion map: `ListKeptSpotRows` is deleted with its one reader, the Edge's spot decision
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLegAtSpot`
+- test: `TestLegAtSpot` · pkg `shingoedge/engine` · run `-run '^TestLegAtSpot$'` · `shingo-edge/engine/keep_staged_decide_test.go:110` @ `debec180` · tags `none`
+- code: STALE
+- assertion map: what a kept spot needs is Core's to decide (`spare.keep`); the Edge asks and orders nothing. What an order still does at the spot is Core's reading → `TestKeepSpot` (shingo-core/dispatch/plan), `TestSpareKeep_WhatTheSpotNeeds` (shingo-core/engine)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestKanbanPin_LandedReceiptConfirmsThreePrefixesOnly`
+- test: `TestKanbanPin_LandedReceiptConfirmsThreePrefixesOnly` · pkg `shingocore/engine` · run `-run '^TestKanbanPin_LandedReceiptConfirmsThreePrefixesOnly$'` · `shingo-core/engine/kanban_pins_test.go:17` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN (renamed `TestKanbanPin_LandedReceiptConfirmsFivePrefixesOnly`, same file: a kept spot's orders are the fourth prefix Core confirms as they land, and the move out a LOAD or a CLEAR orders the fifth)
+- assertion map: every old row kept, unchanged. Added: `core-ks-` files `core_spare_landed` and `core-out-` files `core_out_landed`, and the literal check of the prefixes names both, so no two arms share one
+- mutation: drop the `core-ks-` arm from `landedReceipt` → `landedReceipt("core-ks-1") = "", want "core_spare_landed"`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `SurplusEdgeUUIDPrefix`'s comment (`shingo-core/store/kanban_unloader_reads.go`) named the old test; it names the new one
+- verified at: the commit that adds this row
+
+### STALE — `TestChainReadiness_JudgesTheCarrierOnTheOnDeck`
+- test: `TestChainReadiness_JudgesTheCarrierOnTheOnDeck` · pkg `shingoedge/engine` · run `-run '^TestChainReadiness_JudgesTheCarrierOnTheOnDeck$'` · `shingo-edge/engine/chain_readiness_test.go:37` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: a request sends the line's swap and nothing for a paired position; Core brings a bare one its bin and takes a wrong one home as it sends the robots → `TestFedPosition_AWrongBinGoesHomeAndThePairGoes`, `TestVacantPickup_TheOnDeckPickupBindsWhatItNames` (shingo-core)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChainReadiness_VacantUnknownAndComing`
+- test: `TestChainReadiness_VacantUnknownAndComing` · pkg `shingoedge/engine` · run `-run '^TestChainReadiness_VacantUnknownAndComing$'` · `shingo-edge/engine/chain_readiness_test.go:85` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: a request sends the line's swap and nothing for a paired position; Core brings a bare one its bin and takes a wrong one home as it sends the robots → `TestVacantPickup_ACarrierComingIsWaitedFor`, `TestFedPosition_TheStationsOwnClearIsTheOnlyMove` (shingo-core)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChainReadiness_OnlyAPressHasDependentPositions`
+- test: `TestChainReadiness_OnlyAPressHasDependentPositions` · pkg `shingoedge/engine` · run `-run '^TestChainReadiness_OnlyAPressHasDependentPositions$'` · `shingo-edge/engine/chain_readiness_test.go:118` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: a request sends the line's swap and nothing for a paired position; Core brings a bare one its bin and takes a wrong one home as it sends the robots → `TestFedPosition_NoTakeHomeAnywhereElse` (shingo-core)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildPlans_ReadyOnDeckBuildsTheSwap`
+- test: `TestBuildPlans_ReadyOnDeckBuildsTheSwap` · pkg `shingoedge/engine` · run `-run '^TestBuildPlans_ReadyOnDeckBuildsTheSwap$'` · `shingo-edge/engine/chain_readiness_test.go:132` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: a request sends the line's swap and nothing for a paired position; Core brings a bare one its bin and takes a wrong one home as it sends the robots → `TestRequestCensus` (both roles, paired position held and bare)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestRequestNodeMaterial_AWrongCarrierIsClearedThenPrimedThenSwapped`
+- test: `TestRequestNodeMaterial_AWrongCarrierIsClearedThenPrimedThenSwapped` · pkg `shingoedge/engine` · run `-run '^TestRequestNodeMaterial_AWrongCarrierIsClearedThenPrimedThenSwapped$'` · `shingo-edge/engine/request_clear_test.go:21` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: a request sends the line's swap and nothing for a paired position; Core brings a bare one its bin and takes a wrong one home as it sends the robots → `TestFedPosition_AWrongBinGoesHomeAndThePairGoes` (shingo-core), and end to end `TestScenario_PressMatrix` (wrong, marker)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildConsumePlan_ATypeWithNoSwapIsRefused`
+- test: `TestBuildConsumePlan_ATypeWithNoSwapIsRefused` · pkg `shingoedge/engine` · run `-run '^TestBuildConsumePlan_ATypeWithNoSwapIsRefused$'` · `shingo-edge/engine/consume_plan_test.go:37` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: the refusal by name → `TestPlanSwap_WhatARequestRefusesToPlan`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildConsumePlan_PressIndexVacantBack`
+- test: `TestBuildConsumePlan_PressIndexVacantBack` · pkg `shingoedge/engine` · run `-run '^TestBuildConsumePlan_PressIndexVacantBack$'` · `shingo-edge/engine/consume_plan_test.go:52` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: a request sends the line's swap and nothing for a paired position; Core brings a bare one its bin and takes a wrong one home as it sends the robots → `TestRequestCensus` (head occupied, paired bare), `TestVacantPickupPin_AnOnDeckEmptyTakenWhileParkedIsFetchedFromTheInboundSource` (shingo-core)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildConsumePlan_Sequential`
+- test: `TestBuildConsumePlan_Sequential` · pkg `shingoedge/engine` · run `-run '^TestBuildConsumePlan_Sequential$'` · `shingo-edge/engine/consume_plan_test.go:73` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: the take-away alone at REQUEST → `TestBuildSwapDispatch_Sequential`, `TestRequestCensus` (sequential rows)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestBuildConsumePlan_QuantityFloor`
+- test: `TestBuildConsumePlan_QuantityFloor` · pkg `shingoedge/engine` · run `-run '^TestBuildConsumePlan_QuantityFloor$'` · `shingo-edge/engine/consume_plan_test.go:86` @ `6c4ac35f` · tags `none`
+- code: DEAD
+- assertion map: the plan carries no quantity. The floor is the door's own (`requestNodeMaterialFor`), which `TestRequestCensus` passes 1
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildConsumePlan_PreconditionErrors`
+- test: `TestBuildConsumePlan_PreconditionErrors` · pkg `shingoedge/engine` · run `-run '^TestBuildConsumePlan_PreconditionErrors$'` · `shingo-edge/engine/consume_plan_test.go:97` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: the other role's claim → `TestPlanSwap_WhatARequestRefusesToPlan`. A nil claim is refused by the door before a plan (`requestNodeMaterialFor`). A vacant back with no inbound source → `TestBuildSwapDispatch_TwoRobotPressIndex_MissingFields`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildProducePlan_NoSwapModeErrors`
+- test: `TestBuildProducePlan_NoSwapModeErrors` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_NoSwapModeErrors$'` · `shingo-edge/engine/produce_plan_test.go:29` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: the refusal by name → `TestPlanSwap_WhatARequestRefusesToPlan`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildProducePlan_Sequential`
+- test: `TestBuildProducePlan_Sequential` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_Sequential$'` · `shingo-edge/engine/produce_plan_test.go:39` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: one order, auto-confirmed → `TestBuildSwapDispatch_Sequential`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildProducePlan_TwoRobotPressIndex_OK`
+- test: `TestBuildProducePlan_TwoRobotPressIndex_OK` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_TwoRobotPressIndex_OK$'` · `shingo-edge/engine/produce_plan_test.go:56` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: both legs → `TestBuildSwapDispatch_TwoRobotPressIndex_OK`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildProducePlan_PreconditionErrors`
+- test: `TestBuildProducePlan_PreconditionErrors` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_PreconditionErrors$'` · `shingo-edge/engine/produce_plan_test.go:67` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: the other role's claim → `TestPlanSwap_WhatARequestRefusesToPlan`. A nil claim is refused by the door before a plan (`requestProduceSwapPick`)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildProducePlan_VacantOnDeck_PrimeAheadOfTheSwap`
+- test: `TestBuildProducePlan_VacantOnDeck_PrimeAheadOfTheSwap` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_VacantOnDeck_PrimeAheadOfTheSwap$'` · `shingo-edge/engine/produce_prime_test.go:68` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: a request sends the line's swap and nothing for a paired position; Core brings a bare one its bin and takes a wrong one home as it sends the robots → `TestRequestCensus` (head occupied, paired bare: two legs, two expected)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildProducePlan_FullCellStillSwaps`
+- test: `TestBuildProducePlan_FullCellStillSwaps` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_FullCellStillSwaps$'` · `shingo-edge/engine/produce_prime_test.go:87` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: the two legs alone → `TestRequestCensus` (occupied)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestRequest_ColdPressWithFullCell`
+- test: `TestRequest_ColdPressWithFullCell` · pkg `shingoedge/engine` · run `-run '^TestRequest_ColdPressWithFullCell$'` · `shingo-edge/engine/produce_prime_test.go:109` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: both buttons at a count of 0, the paired position held or bare → `TestRequestOnce_NothingCountedFinalizesNothing`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestBuildProducePlan_UnknownOccupancyPrimesNothing`
+- test: `TestBuildProducePlan_UnknownOccupancyPrimesNothing` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_UnknownOccupancyPrimesNothing$'` · `shingo-edge/engine/produce_prime_test.go:143` @ `6c4ac35f` · tags `none`
+- code: DEAD
+- assertion map: no request reads what stands at a paired position → `TestRequest_SendsTheWholeSwapWhateverTheCopySays`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestBuildProducePlan_AlreadyPrimedAddsNoPrime`
+- test: `TestBuildProducePlan_AlreadyPrimedAddsNoPrime` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_AlreadyPrimedAddsNoPrime$'` · `shingo-edge/engine/produce_prime_test.go:169` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: a request sends the line's swap and nothing for a paired position; Core brings a bare one its bin and takes a wrong one home as it sends the robots → `TestVacantPickup_ACarrierComingIsWaitedFor` (shingo-core)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestBuildProducePlan_OtherModesHaveNoChain`
+- test: `TestBuildProducePlan_OtherModesHaveNoChain` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_OtherModesHaveNoChain$'` · `shingo-edge/engine/produce_prime_test.go:188` @ `6c4ac35f` · tags `none`
+- code: DEAD
+- assertion map: there is no chain. Each type's orders → `TestRequestCensus`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestBuildProducePlan_NoInboundSourceRefuses`
+- test: `TestBuildProducePlan_NoInboundSourceRefuses` · pkg `shingoedge/engine` · run `-run '^TestBuildProducePlan_NoInboundSourceRefuses$'` · `shingo-edge/engine/produce_prime_test.go:210` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: a missing source or destination → `TestBuildSwapDispatch_TwoRobotPressIndex_MissingFields`, `TestBuildSwapDispatch_TwoLegModes_RejectBlankOutboundDestination`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestApplyProducePlan_ChainOnly`
+- test: `TestApplyProducePlan_ChainOnly` · pkg `shingoedge/engine` · run `-run '^TestApplyProducePlan_ChainOnly$'` · `shingo-edge/engine/produce_prime_test.go:237` @ `6c4ac35f` · tags `none`
+- code: DEAD
+- assertion map: a round of primes with no swap is gone: nothing counted at a seated bin refuses → `TestRequestOnce_NothingCountedFinalizesNothing`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestRequestProduceSwap_PrimeThenSwapOnce`
+- test: `TestRequestProduceSwap_PrimeThenSwapOnce` · pkg `shingoedge/engine` · run `-run '^TestRequestProduceSwap_PrimeThenSwapOnce$'` · `shingo-edge/engine/produce_prime_test.go:301` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: the second press → `TestRequestOnce_TheSecondPressMeetsTheSwap`. a request sends the line's swap and nothing for a paired position; Core brings a bare one its bin and takes a wrong one home as it sends the robots
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestRequestProduceSwap_ColdPressPrimesInOneTap`
+- test: `TestRequestProduceSwap_ColdPressPrimesInOneTap` · pkg `shingoedge/engine` · run `-run '^TestRequestProduceSwap_ColdPressPrimesInOneTap$'` · `shingo-edge/engine/produce_prime_test.go:344` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: nothing counted at a seated bin refuses, whatever the paired position holds; the station offers the empty-bin request there, which sends the swap → `TestRequestOnce_NothingCountedFinalizesNothing`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestRequestProduceSwap_UnknownPairedNodeIsNotPrimed`
+- test: `TestRequestProduceSwap_UnknownPairedNodeIsNotPrimed` · pkg `shingoedge/engine` · run `-run '^TestRequestProduceSwap_UnknownPairedNodeIsNotPrimed$'` · `shingo-edge/engine/produce_prime_test.go:370` @ `6c4ac35f` · tags `none`
+- code: DEAD
+- assertion map: no request reads what stands at a paired position. A name Core does not know, where START reads it → `TestRecordKnownNodesOnly_ReadsTheListHeld`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestRequestProduceSwap_EmptyCoreNodeSetStillPrimes`
+- test: `TestRequestProduceSwap_EmptyCoreNodeSetStillPrimes` · pkg `shingoedge/engine` · run `-run '^TestRequestProduceSwap_EmptyCoreNodeSetStillPrimes$'` · `shingo-edge/engine/produce_prime_test.go:400` @ `6c4ac35f` · tags `none`
+- code: DEAD
+- assertion map: as above → `TestRecordKnownNodesOnly_ReadsTheListHeld` (no list heard)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestApplyProducePlan_APrimeIsConfirmedByItsPlacement`
+- test: `TestApplyProducePlan_APrimeIsConfirmedByItsPlacement` · pkg `shingoedge/engine` · run `-run '^TestApplyProducePlan_APrimeIsConfirmedByItsPlacement$'` · `shingo-edge/engine/produce_prime_test.go:424` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: the one bin the Edge still sends to a position other than the line, behind Robot 3's lift, auto-confirms → `TestRobot3_TheFollowOnsRetrieveSpec`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestRequestEmptyBin_PrimesTheVacantPositionAheadOfTheSwap`
+- test: `TestRequestEmptyBin_PrimesTheVacantPositionAheadOfTheSwap` · pkg `shingoedge/engine` · run `-run '^TestRequestEmptyBin_PrimesTheVacantPositionAheadOfTheSwap$'` · `shingo-edge/engine/request_empty_prime_test.go:101` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: a request sends the line's swap and nothing for a paired position; Core brings a bare one its bin and takes a wrong one home as it sends the robots → `TestRequestCensus` (empty-bin request, head occupied, paired bare)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestRequestEmptyBin_SecondPressMeetsTheSwap`
+- test: `TestRequestEmptyBin_SecondPressMeetsTheSwap` · pkg `shingoedge/engine` · run `-run '^TestRequestEmptyBin_SecondPressMeetsTheSwap$'` · `shingo-edge/engine/request_empty_prime_test.go:137` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: → `TestRequestOnce_TheSecondPressMeetsTheSwap` (empty-bin request)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestRequestEmptyBin_WholeCellStillSwaps`
+- test: `TestRequestEmptyBin_WholeCellStillSwaps` · pkg `shingoedge/engine` · run `-run '^TestRequestEmptyBin_WholeCellStillSwaps$'` · `shingo-edge/engine/request_empty_prime_test.go:165` @ `6c4ac35f` · tags `none`
+- code: FOLD
+- assertion map: → `TestRequestCensus` (empty-bin request, occupied)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestRequestEmptyBin_UnreachableCoreDoesNotPrime`
+- test: `TestRequestEmptyBin_UnreachableCoreDoesNotPrime` · pkg `shingoedge/engine` · run `-run '^TestRequestEmptyBin_UnreachableCoreDoesNotPrime$'` · `shingo-edge/engine/request_empty_prime_test.go:187` @ `6c4ac35f` · tags `none`
+- code: DEAD
+- assertion map: no request reads what stands at a paired position → `TestRequest_SendsTheWholeSwapWhateverTheCopySays`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestPairedPrime_EveryButtonPrimesThenQueuesTheSwap`
+- test: `TestPairedPrime_EveryButtonPrimesThenQueuesTheSwap` · pkg `shingoedge/engine` · run `-run '^TestPairedPrime_EveryButtonPrimesThenQueuesTheSwap$'` · `shingo-edge/engine/paired_prime_test.go:46` @ `6c4ac35f` · tags `none`
+- code: STRENGTHEN (renamed `TestRequestOnce_TheSecondPressMeetsTheSwap`, `shingo-edge/engine/request_once_test.go`)
+- assertion map: the second press, every button, kept. The first press now makes the two legs and nothing for the bare position
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestPairedPrime_NothingWhileASwapWorksTheCell`
+- test: `TestPairedPrime_NothingWhileASwapWorksTheCell` · pkg `shingoedge/engine` · run `-run '^TestPairedPrime_NothingWhileASwapWorksTheCell$'` · `shingo-edge/engine/paired_prime_test.go:85` @ `6c4ac35f` · tags `none`
+- code: STRENGTHEN (renamed `TestRequestOnce_NothingWhileASwapWorksTheCell`, `shingo-edge/engine/request_once_test.go`)
+- assertion map: unchanged
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestApplyProducePlan_BothLegsGoOutPaired`
+- test: `TestApplyProducePlan_BothLegsGoOutPaired` · pkg `shingoedge/engine` · run `-run '^TestApplyProducePlan_BothLegsGoOutPaired$'` · `shingo-edge/engine/paired_leg_uuid_test.go:68` @ `6c4ac35f` · tags `none`
+- code: STRENGTHEN (renamed `TestSendSwap_BothLegsGoOutPaired`, same file)
+- assertion map: unchanged, through the one sender both roles use
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestOccupancyKnownNodesOnly_ReadsTheListHeld`
+- test: `TestOccupancyKnownNodesOnly_ReadsTheListHeld` · pkg `shingoedge/engine` · run `-run '^TestOccupancyKnownNodesOnly_ReadsTheListHeld$'` · `shingo-edge/engine/core_node_groups_test.go:117` @ `6c4ac35f` · tags `none`
+- code: STRENGTHEN (renamed `TestRecordKnownNodesOnly_ReadsTheListHeld`, same file)
+- assertion map: every row kept. The one reader left is START, so an empty name Core does not know now reads "cannot answer"
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestRequestProduceSwap_ALegWithNoDeliveryNodeIsSeenComing`
+- test: `TestRequestProduceSwap_ALegWithNoDeliveryNodeIsSeenComing` · pkg `shingoedge/engine` · run `-run '^TestRequestProduceSwap_ALegWithNoDeliveryNodeIsSeenComing$'` · `shingo-edge/engine/dependent_positions_test.go:185` @ `6c4ac35f` · tags `none`
+- code: STALE
+- assertion map: what is coming to a paired position is read by Core, by the legs' places → `TestVacantPickup_ACarrierComingIsWaitedFor` (shingo-core)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestTakeHome_TheStationsAskIsAMoveToItsHome`
+- test: `TestTakeHome_TheStationsAskIsAMoveToItsHome` · pkg `shingocore/engine` · run `-run '^TestTakeHome_TheStationsAskIsAMoveToItsHome$'` · `shingo-core/engine/cancel_return_docker_test.go:1363` @ `82fcb6c9` · tags `docker`
+- code: STALE
+- assertion map: no station asks for a take-home by order: it asks `spare.keep` and Core decides. The move to the bin's home, and the refusals of a bin that is held or has no home → `TestSpareKeep_WhatTheSpotNeeds`; which home → `TestTakeHome_WhereEachBinOnAKeptSpotGoes`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestLiveOrderPlacing_OneStatementAnswersEachNode`
+- test: `TestLiveOrderPlacing_OneStatementAnswersEachNode` · pkg `shingoedge/store` · run `-run '^TestLiveOrderPlacing_OneStatementAnswersEachNode$'` · `shingo-edge/store/orders_live_delivery_node_index_test.go:165` @ `26e62887` · tags `none`
+- code: DEAD
+- assertion map: the set form went with REQUEST's reading of a paired position, its one caller; `PlacingAt` asks of one node. Each node judged on its own → `TestLiveOrderPlacing_Answers`, `TestComingVectors_TheEdgesReadersAgree`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime`
+- test: `TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime` · pkg `shingoedge/engine` · run `-run '^TestChangeoverStart_CancelsAQueuedSwapsClearAndPrime$'` · `shingo-edge/engine/changeover_start_chain_test.go:23` @ `26e62887` · tags `none`
+- code: STRENGTHEN (renamed `TestChangeoverStart_CancelsWhatWorksThePositionBehindTheFront`, same file)
+- assertion map: every assertion kept: a move off the position behind the front, one to it, and the index leg are cancelled by START
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestStartLocksLine_ThePredicateTheDoorsReCheck`
+- test: `TestStartLocksLine_ThePredicateTheDoorsReCheck` · pkg `shingoedge/engine` · run `-run '^TestStartLocksLine_ThePredicateTheDoorsReCheck$'` · `shingo-edge/engine/changeover_start_chain_test.go:108` @ `26e62887` · tags `none`
+- code: STRENGTHEN (renamed `TestStartLockedLines_EveryChangingLineAndEverySpotLine`, same file)
+- assertion map: the predicate by swap type is gone: START holds every line it changes, of every type, and every line that keeps a spot
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestWorksTheCell_APrimeToAPositionBehindTheFrontDoesNot`
+- test: `TestWorksTheCell_APrimeToAPositionBehindTheFrontDoesNot` · pkg `shingoedge/engine` · run `-run '^TestWorksTheCell_APrimeToAPositionBehindTheFrontDoesNot$'` · `shingo-edge/engine/coming_to_another_position_test.go:20` @ `26e62887` · tags `none`
+- code: STRENGTHEN (renamed `TestWorksTheCell_ABinToAPositionBehindTheFrontDoesNot`, same file)
+- assertion map: every row kept, unchanged
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DUP — `TestProduceHoldSweep_TheScanDropsAStandingPile`
+- test: `TestProduceHoldSweep_TheScanDropsAStandingPile` · pkg `shingoedge/engine` · run `-run '^TestProduceHoldSweep_TheScanDropsAStandingPile$'` · `shingo-edge/engine/uop_stranded_monitor_test.go:52` @ `923112a1` · tags `none`
+- code: DUP
+- assertion map: the boot pass and the scan are one method (`strandedMonitor.sweep`), so a standing pile dropped with one sweep row → `TestProduceHoldSweep_BootDropsAStandingPileAndTheNextBindTakesOne`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestChangeoverPress_PlansEachPositionFromItsOwnSeat`
+- test: `TestChangeoverPress_PlansEachPositionFromItsOwnSeat` · pkg `shingoedge/engine` · run `-run '^TestChangeoverPress_PlansEachPositionFromItsOwnSeat$'` · `shingo-edge/engine/changeover_bare_position_test.go:54` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: a bare position no longer splits an index press's changeover; the same five floors, each one swap → `TestChangeoverPress_IsOneSwapWhateverStandsAtIt`; Core's half → `TestElseFrom_ABareBackIsFetchedForOnEveryFloor`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCarryover_AVacantPositionIsRefilledNotRoundTripped`
+- test: `TestCarryover_AVacantPositionIsRefilledNotRoundTripped` · pkg `shingoedge/engine` · run `-run '^TestCarryover_AVacantPositionIsRefilledNotRoundTripped$'` · `shingo-edge/engine/changeover_carryover_test.go:168` @ `cbab579b` · tags `none`
+- code: STALE
+- assertion map: START no longer reads the position: a vacant one makes the round trip, whose lift back names where to fetch → `TestCarryover_TheTripBackNamesWhereToFetch`; that the robot then fetches a bin after Tooling done → Core's `TestFit_IsTheEdgesPlanOrADifferenceWrittenDown` and `TestFitToFloor_AToolChangeGoesOnEveryFloor`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestToolChange_ItsLegCarriesAWrongSpareOut`
+- test: `TestToolChange_ItsLegCarriesAWrongSpareOut` · pkg `shingoedge/engine` · run `-run '^TestToolChange_ItsLegCarriesAWrongSpareOut$'` · `shingo-edge/engine/keep_staged_carrier_test.go:62` @ `cbab579b` · tags `none`
+- code: STALE
+- assertion map: the leg clears the spot whatever the bins copy shows, but where a person stopped keep-staged → `TestToolChange_ItsLegClearsTheSpotItHoldsOn`; that a wrong bin goes and a right one stays → Core's `TestFitToFloor_AToolChangeGoesOnEveryFloor`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DUP — `TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles`
+- test: `TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles` · pkg `shingocore/dispatch` · run `-run '^TestComplexIntake_NoShuffleSlot_WaitsThenReshuffles$'` · `shingo-core/dispatch/complex_no_shuffle_slot_docker_test.go:147` @ `896b4cbb` · tags `docker`
+- code: DUP
+- assertion map: intake's own burial entry is gone, and a buried request goes to the acquire as every other does. The wait, its cause, nothing held and the dig once a slot frees → `TestComplexReplay_NoShuffleSlot_WaitsThenReshuffles`; the station told once, through the door → `TestQueueReason_EachIntakePathSendsOneMessage`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DUP — `TestComplexIntake_PlannerFaultStillFails`
+- test: `TestComplexIntake_PlannerFaultStillFails` · pkg `shingocore/dispatch` · run `-run '^TestComplexIntake_PlannerFaultStillFails$'` · `shingo-core/dispatch/complex_no_shuffle_slot_docker_test.go:218` @ `896b4cbb` · tags `docker`
+- code: DUP
+- assertion map: the same entry: a geometry fault fails the parent → `TestComplexReplay_PlannerFaultStillFails`, which now also asserts the one failed event
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestOperatorStations_AHeldRequestAnswersSent`
+- test: `TestOperatorStations_AHeldRequestAnswersSent` · pkg `shingoedge/www` · run `-run '^TestOperatorStations_AHeldRequestAnswersSent$'` · `shingo-edge/www/handlers_operator_stations_test.go:1749` @ `79245bf5` · tags `none`
+- code: DEAD
+- assertion map: its two doors answered a stub engine's `ErrAskPending`; the engine makes no ask for a REQUEST, so neither door is answered so and both arms are gone. The answer itself → `TestWriteAskPending_SaysSentNotFailed`; at a door that asks → `TestOperatorStations_APendingPushBinIsHeldAsAnAsk`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestCreateComplexOrderSibling_CarriesSiblingUUID`
+- test: `TestCreateComplexOrderSibling_CarriesSiblingUUID` · pkg `shingoedge/orders` · run `-run '^TestCreateComplexOrderSibling_CarriesSiblingUUID$'` · `shingo-edge/orders/manager_db_test.go:161` @ `79245bf5` · tags `none`
+- code: FOLD
+- assertion map: renamed with the door the code uses: the creator it called had no caller but this test. Every assertion kept → `TestCreateComplexOrderPaired_CarriesSiblingUUID`, which also asserts the leg goes out and is stored under the uuid minted for it
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` on `CreateComplexOrderPaired`
+- verified at: the commit that adds this row
+
+### FOLD — `TestStillTheProcesss`
+- test: `TestStillTheProcesss` · pkg `shingocore/dispatch` · run `-run '^TestStillTheProcesss$'` · `shingo-core/dispatch/swap_peer_test.go:242` @ `79245bf5` · tags `docker`
+- code: FOLD
+- assertion map: renamed with the rule it pins (`stillWorksTheProcess`); every case and assertion kept → `TestStillWorksTheProcess`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: two `PIN:` lines in `swap_peer.go`
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount`
+- test: `TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount` · pkg `shingoedge/engine` · run `-run '^TestPinConfirmL1_OldestDeliveredAtTheCoreNode_WithTheSeatedCount$'` · `shingo-edge/engine/side_cycle_pins_test.go:575` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN (renamed `TestPinConfirmL1_OldestDeliveredAtTheCoreNode`, same file: the receipt goes ahead of the LOAD's ask, so it has no count to say)
+- assertion map: which order is confirmed, through a sibling row and past a delivered full, kept unchanged. The receipt's count: the LOAD's → 0
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `docs/scars.md`, edge-engine-l2-guard-sibling-row
+- verified at: the commit that adds this row
+
+### DEAD — `TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote`
+- test: `TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote` · pkg `shingoedge/engine` · run `-run '^TestRecordLinesideCarrierUndoably_PutsBackOnlyWhatItWrote$'` · `shingo-edge/engine/lineside_carrier_doorway_test.go:112` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the early record of a LOAD's part and its undo are deleted: the empty is received before the ask, so nothing of the LOAD is written ahead of Core's answer → `TestLoadBin_TheEmptysReceiptGoesAheadOfTheAsk`, `TestLoadBin_ARefusedLoadRecordsNoIdentity`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestJSUnits`, the station tile's and panel's cases
+- test: `TestJSUnits` (kept) · pkg `shingoedge/www` · run `-run 'TestJSUnits/operator-(tile|modal-waiting|modal-pair-wait|modal-departed|queue-cause|render-drain|render-state-words|release-purpose|board-model|loader-station).test.js'` · `shingo-edge/www/jsunits_test.go:17` @ `4be56102` · tags `none`
+- code: STRENGTHEN: the cases of what the tile and its panel no longer draw are gone from the scripts, each with a successor in the new `operator-tile.test.js` or in its own script
+- assertion map: `waitingLabel`, `blockerPhrase` and `pairWaitingLabel`'s one long label → how many of the two robots are parked on the button, each cause once under it (operator-modal-pair-wait, operator-modal-waiting). `withQueueCause` → the cause under the button (operator-queue-cause). `orderStatusChip`'s words, no raw status → `ordersSaid` (operator-modal-departed). `isReleaseReady`'s glow → the tile is blue exactly when the card has a RELEASE (operator-release-purpose, operator-tile). `appendETAPills`, `unloaderWindowColour`, `windowWords`, the chips and their confirm, the held keeper's paragraph → `tileView`'s one status and the panel's rows (operator-tile, operator-loader-station section 21)
+- mutation: 11 rules of `operator-tile.js` and `operator-modal.js` removed one at a time, each red
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` lines on `pairWaitAction`, `ordersSaid` and `moves`
+- verified at: the commit that adds this row
+
+### FOLD — `TestReorderHoldChip`
+- test: `TestReorderHoldChip` · pkg `shingoedge/domain` · run `-run '^TestReorderHoldChip$'` · `shingo-edge/domain/reorder_hold_words_test.go:14` @ `4be56102` · tags `none`
+- code: FOLD
+- assertion map: renamed with the function: the tile says one word for both keepers ("off", "paused") and nothing where the header says it → `TestKeeperChip`, every hold kept. The reorder point the chip carried, the pack of a produce claim and the parts in brackets → `TestReorderPointNote`. Which cause, who and when → `TestAutoReorderHeld`, `TestKeepStagedHeld`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestStageOperatorEmpty_NilLoader`
+- test: `TestStageOperatorEmpty_NilLoader` · pkg `shingoedge/engine` · run `-run '^TestStageOperatorEmpty_NilLoader$'` · `shingo-edge/engine/loader_retrieve_ask_test.go:169` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: `stageOperatorEmpty` is folded into its one caller, `maybeStageLoaderEmpty`, whose two callers never pass a nil loader (`rePushOwnLoader` returns on one, `SweepPushLoaders` ranges over the loaders); the nil guard went with it
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestStageOperatorEmpty_NoInboundTracePrefix`
+- test: `TestStageOperatorEmpty_NoInboundTracePrefix` · pkg `shingoedge/engine` · run `-run '^TestStageOperatorEmpty_NoInboundTracePrefix$'` · `shingo-edge/engine/loader_retrieve_ask_test.go:179` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: renamed `TestLoaderPush_NoInboundTracePrefix` with the function it calls; the skip still asks nothing and says so under the same prefix, without the payload, which the push never names
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestComplexPickups_SwapRelay`
+- test: `TestComplexPickups_SwapRelay` · pkg `shingocore/dispatch` · run `-run '^TestComplexPickups_SwapRelay$'` · `shingo-core/dispatch/distinct_bin_pure_test.go:48` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: which lifts are the plan's own is no longer read from the step list: the station says it (`protocol.TakesOwn`). The one-robot swap's four words → `TestTakes_EveryPickupAStationWritesSaysWhichBinItIsFor` (every builder), and from an older station → `TestFit_AMissingWordIsFilledIn` ("one robot parks the old bin and brings the new one"). That the reserve passes over an own lift at an empty node → `TestStagingRegrabsNotTreatedAsMissing`, kept
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestComplexPickups_DropoffBeforePickupIsRelay`
+- test: `TestComplexPickups_DropoffBeforePickupIsRelay` · pkg `shingocore/dispatch` · run `-run '^TestComplexPickups_DropoffBeforePickupIsRelay$'` · `shingo-core/dispatch/distinct_bin_pure_test.go:87` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the flag it pins (`pickupNeed.potentialRelay`) is deleted. A lift after a set-down at its node is the plan's own, or a new bin where it names one or follows at once → `TestFit_AMissingWordIsFilledIn`
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestComplexPickups_EmptyLegIsATrueSource`
+- test: `TestComplexPickups_EmptyLegIsATrueSource` · pkg `shingocore/dispatch` · run `-run '^TestComplexPickups_EmptyLegIsATrueSource$'` · `shingo-core/dispatch/distinct_bin_pure_test.go:108` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: an Empty lift away from the line is an empty supply, and where its bin is next set down → `TestComplexPickups_KindAndSetDown`, which holds the same step
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestRoutingRequiredMessagesAreTotal`
+- test: `TestRoutingRequiredMessagesAreTotal` · pkg `shingoedge/domain` · run `-run '^TestRoutingRequiredMessagesAreTotal$'` · `shingo-edge/domain/claim_validation_test.go:615` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN
+- assertion map: the words are one map for every swap type, so it is renamed `TestRequiredRoutingWordsAreTotal`: a word for every routing field some type requires, and none for a field no type does
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the PIN on `requiredRoutingWords`
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination`
+- test: `TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination` · pkg `shingoedge/engine` · run `-run '^TestBuildSwapDispatch_EveryModeRefusesABlankOutboundDestination$'` · `shingo-edge/engine/swap_blank_routing_test.go:37` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN
+- assertion map: every assertion kept for the destination and made for the source too → `TestBuildSwapDispatch_EveryModeRefusesABlankRoutingEnd`
+- mutation: `requireInboundSource` not asked at the swap: red
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `TestFlowspecPinsKnownDisagreements`' comment
+- verified at: the commit that adds this row
+
+### STALE — `TestStoreStillAcceptsWhatFlowspecRefuses`
+- test: `TestStoreStillAcceptsWhatFlowspecRefuses` · pkg `shingoedge/store` · run `-run '^TestStoreStillAcceptsWhatFlowspecRefuses$'` · `shingo-edge/store/store_test.go:1553` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: it held that the store saves a Sequential A/B claim with no source and no destination, which the page refuses. The store asks the same table now → `TestUpsertClaim_EnforcesFlowspec` (a blank source and a blank destination, each swap type)
+- mutation: the store's guard not asked, and each type's row without the source: red
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `StrictModes`' comment
+- verified at: the commit that adds this row
+
+### FOLD — `TestCarriedBin_ChargePointDeclinesWithItsClassAndNoGeometry`
+- test: `TestCarriedBin_ChargePointDeclinesWithItsClassAndNoGeometry` · pkg `shingocore/engine` · run `-run '^TestCarriedBin_ChargePointDeclinesWithItsClassAndNoGeometry$'` · `shingo-core/engine/stranded_placement_docker_test.go:357` @ `896b4cbb` · tags `docker`
+- code: FOLD
+- assertion map: renamed `TestCarriedBin_ChargePointDeclinesWithItsClassAndNoNearestStation`: the charge point, its one mention, where the order was going and x are kept; "no distance at all" became one distance, to where the order was going, and no mention of the station 2.094 m off, since the note now leads with that one distance
+- mutation: the source before this commit: "gives 0 distances, want the one to SMN_033"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullFromMarket_DecidesFromTheTable`
+- test: `TestPullFromMarket_DecidesFromTheTable` · pkg `shingoedge/engine` · run `-run '^TestPullFromMarket_DecidesFromTheTable$'` · `shingo-edge/engine/operator_window_pullback_test.go:31` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the picker and its pull are gone with the button, the two routes and their engine methods; nothing reads a market's bins at a loader
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullFromMarket_AnUnknownMarketIsNotAnEmptyOne`
+- test: `TestPullFromMarket_AnUnknownMarketIsNotAnEmptyOne` · pkg `shingoedge/engine` · run `-run '^TestPullFromMarket_AnUnknownMarketIsNotAnEmptyOne$'` · `shingo-edge/engine/operator_window_pullback_test.go:78` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the picker is gone; the homes' picker says the same thing for itself (operator-safe-taps.test.js, "the homes' picker")
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullbackIntentFiresOnceWithoutRestart`
+- test: `TestPullbackIntentFiresOnceWithoutRestart` · pkg `shingoedge/engine` · run `-run '^TestPullbackIntentFiresOnceWithoutRestart$'` · `shingo-edge/engine/order_intent_restart_test.go:141` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: a delivery makes no clear → TestDelivered_ABinMovedIntoALoadersWindowKeepsItsParts
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullbackIntentSurvivesRestart`
+- test: `TestPullbackIntentSurvivesRestart` · pkg `shingoedge/engine` · run `-run '^TestPullbackIntentSurvivesRestart$'` · `shingo-edge/engine/order_intent_restart_test.go:153` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: nothing is armed on an order, so nothing has to survive a restart
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullbackIntent_ADugPullbackClearsOnCoresConfirm`
+- test: `TestPullbackIntent_ADugPullbackClearsOnCoresConfirm` · pkg `shingoedge/engine` · run `-run '^TestPullbackIntent_ADugPullbackClearsOnCoresConfirm$'` · `shingo-edge/engine/order_intent_restart_test.go:181` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: a delivery makes no clear → TestDelivered_ABinMovedIntoALoadersWindowKeepsItsParts; the delivered facts a Core confirm meets stay TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` line in `coreMoved`
+- verified at: the commit that adds this row
+
+### DEAD — `TestTakeIntent_UnknownKindDropsWithoutBreakingDelivery`
+- test: `TestTakeIntent_UnknownKindDropsWithoutBreakingDelivery` · pkg `shingoedge/engine` · run `-run '^TestTakeIntent_UnknownKindDropsWithoutBreakingDelivery$'` · `shingo-edge/engine/order_intent_restart_test.go:214` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: no kind of intent is read; what an older station armed goes with the column → TestV80_TheColumnGoesAndEveryOrderStays (its fixture holds one)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestArmIntentCost`
+- test: `TestArmIntentCost` · pkg `shingoedge/engine` · run `-run '^TestArmIntentCost$'` · `shingo-edge/engine/order_intent_restart_test.go:242` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: an instrument that asserted nothing; the arm it counted is gone
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: its line in `scripts/gate-skips.txt`
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullFromMarket_TheMoveNamesTheBin`
+- test: `TestPullFromMarket_TheMoveNamesTheBin` · pkg `shingoedge/engine` · run `-run '^TestPullFromMarket_TheMoveNamesTheBin$'` · `shingo-edge/engine/order_intent_restart_test.go:274` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the pull's move is gone; a named move from a person stays with the Move door's own tests
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPendingIntentTakeIsExactlyOnce`
+- test: `TestPendingIntentTakeIsExactlyOnce` · pkg `shingoedge/store` · run `-run '^TestPendingIntentTakeIsExactlyOnce$'` · `shingo-edge/store/orders_pending_intent_test.go:16` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the three store calls and the column are gone → TestV80_TheColumnGoesAndEveryOrderStays
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPullbackAutoClear_TheCarrierStaysKnownEmpty`
+- test: `TestPullbackAutoClear_TheCarrierStaysKnownEmpty` · pkg `shingoedge/engine` · run `-run '^TestPullbackAutoClear_TheCarrierStaysKnownEmpty$'` · `shingo-edge/engine/carrier_left_test.go:225` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the clear by itself is gone; a clear that leaves the carrier standing keeps its pointer, zero count and known-empty identity at a home → TestClearLoaderHome_OneRequestRecordsTheZeroAndCreatesNothing, which now reads the identity's source too
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestFloorWire_ADeliveredWithNoNoticeOfItsOwn`
+- test: `TestFloorWire_ADeliveredWithNoNoticeOfItsOwn` · pkg `shingoedge/engine` · run `-run '^TestFloorWire_ADeliveredWithNoNoticeOfItsOwn$'` · `shingo-edge/engine/floor_wire_test.go:117` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: it pinned that a delivered with no order.delivered behind it never ran the clear by itself; no delivery does now → TestDelivered_ABinMovedIntoALoadersWindowKeepsItsParts, and that such a delivered is said stays TestDeliveredNotBound_TheCheckCoversEveryOrigin
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` line on `handleNodeOrderDelivered`
+- verified at: the commit that adds this row
+
+### DEAD — `TestStageTwoPin_G5_NoPullFromMarket`
+- test: `TestStageTwoPin_G5_NoPullFromMarket` · pkg `shingoedge/engine` · run `-run '^TestStageTwoPin_G5_NoPullFromMarket$'` · `shingo-edge/engine/stage_two_window_pins_test.go:263` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: the door it refused at is gone
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestGroupMembers_FromTheGroupRow`
+- test: `TestGroupMembers_FromTheGroupRow` · pkg `shingoedge/engine` · run `-run '^TestGroupMembers_FromTheGroupRow$'` · `shingo-edge/engine/node_bins_test.go:492` @ `78e74a0a` · tags `none`
+- code: DEAD
+- assertion map: groupMembers had the picker as its one caller; the group row's other readers keep theirs
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide`
+- test: `TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide` · pkg `shingoedge/engine` · run `-run '^TestSequentialReuseSkip_SameCarrierProduceSkipsTheParkedSide$'` · `shingo-edge/engine/changeover_test.go:1541` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the parked side was left out by the pull bit, whatever stood there; it is now either side holding an empty → `TestSequentialReuseSkip_OnlyASideHoldingAnEmptyIsLeftOut`, whose first row is this test's line with the empty said
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: the `PIN:` line on `ApplySequentialReuseShortcut`, `docs/changeover-rules.md` rule 10
+- verified at: the commit that adds this row
+
+### DEAD — `TestClearBin_DoubleTapCreatesOneEmptyOut`
+- test: `TestClearBin_DoubleTapCreatesOneEmptyOut` · pkg `shingoedge/engine` · run `-run '^TestClearBin_DoubleTapCreatesOneEmptyOut$'` · `shingo-edge/engine/operator_bin_ops_clear_order_test.go:92` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: one trip for two taps is Core's → TestWindowTrip_ClearThenPushEmptyIsOneTrip, TestWindowTrip_TwoTapsAtOnce; the station files none → TestTap_TheStationAsksAndFilesNoMove
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestClearBin_EmptyOutIsCreatedAfterTheClearCommits`
+- test: `TestClearBin_EmptyOutIsCreatedAfterTheClearCommits` · pkg `shingoedge/engine` · run `-run '^TestClearBin_EmptyOutIsCreatedAfterTheClearCommits$'` · `shingo-edge/engine/operator_bin_ops_clear_order_test.go:63` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the clear and its trip are one commit → TestWindowTrip_EveryWindow; the station files none → TestTap_TheStationAsksAndFilesNoMove
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestClearBin_FiresEmptyOut_AMRFed`
+- test: `TestClearBin_FiresEmptyOut_AMRFed` · pkg `shingoedge/engine` · run `-run '^TestClearBin_FiresEmptyOut_AMRFed$'` · `shingo-edge/engine/operator_bin_ops_test.go:160` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the full's order confirmed by the clear → TestClearBin_ConfirmsTheFullItEmptied; the empty-out → TestWindowTrip_EveryWindow
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestClearBin_FiresEmptyOut_PressFed`
+- test: `TestClearBin_FiresEmptyOut_PressFed` · pkg `shingoedge/engine` · run `-run '^TestClearBin_FiresEmptyOut_PressFed$'` · `shingo-edge/engine/operator_bin_ops_test.go:203` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the empty-out with no full's order to confirm → TestWindowTrip_EveryWindow, TestTap_TheStationAsksAndFilesNoMove
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestEmptyOut_ClearNamesTheBinItCleared`
+- test: `TestEmptyOut_ClearNamesTheBinItCleared` · pkg `shingoedge/engine` · run `-run '^TestEmptyOut_ClearNamesTheBinItCleared$'` · `shingo-edge/engine/operator_bin_ops_empty_out_names_bin_test.go:87` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the trip names its cart → TestWindowTrip_EveryWindow; the ask names it → TestTap_TheStationAsksAndFilesNoMove
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestEmptyOut_EnvelopeNamesNoPart`
+- test: `TestEmptyOut_EnvelopeNamesNoPart` · pkg `shingoedge/engine` · run `-run '^TestEmptyOut_EnvelopeNamesNoPart$'` · `shingo-edge/engine/operator_bin_ops_empty_out_test.go:20` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: an empty's trip names no part → TestWindowTrip_EveryWindow; no envelope leaves the station
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestEmptyOut_PushEmptyNamesTheBinItRead`
+- test: `TestEmptyOut_PushEmptyNamesTheBinItRead` · pkg `shingoedge/engine` · run `-run '^TestEmptyOut_PushEmptyNamesTheBinItRead$'` · `shingo-edge/engine/operator_bin_ops_empty_out_names_bin_test.go:108` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: PUSH names the bin the tile showed and its window → TestTap_TheStationAsksAndFilesNoMove; the page sends it → operator-render-clear-panels.test.js
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestFileLoadedOutbound_FilesOnceForOneBin`
+- test: `TestFileLoadedOutbound_FilesOnceForOneBin` · pkg `shingoedge/engine` · run `-run '^TestFileLoadedOutbound_FilesOnceForOneBin$'` · `shingo-edge/engine/loader_outbound_guard_test.go:88` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: one trip for a bin loaded twice → TestWindowTrip_ASecondLoadReplacesTheTrip
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestFileLoadedOutbound_NoDestinationFilesNothing`
+- test: `TestFileLoadedOutbound_NoDestinationFilesNothing` · pkg `shingoedge/engine` · run `-run '^TestFileLoadedOutbound_NoDestinationFilesNothing$'` · `shingo-edge/engine/loader_outbound_guard_test.go:117` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: no outbound, no trip, and the reason → TestTripOut_EveryWindow, TestWindowTrip_EveryWindow, TestPush_SaysWhyThereIsNothingToSend
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestKanbanPin_ACartLeavesForTheOneOutboundWhateverItsType`
+- test: `TestKanbanPin_ACartLeavesForTheOneOutboundWhateverItsType` · pkg `shingoedge/engine` · run `-run '^TestKanbanPin_ACartLeavesForTheOneOutboundWhateverItsType$'` · `shingo-edge/engine/kanban_pins_cart_out_test.go:15` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the trip goes to the loader's one outbound → TestWindowTrip_EveryWindow; the type it leaves as decides the slot → TestWindowTap_TheMoveIsPlannedOnTheBinAsWritten
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestLoadFallback_RefusesASameNodeL2`
+- test: `TestLoadFallback_RefusesASameNodeL2` · pkg `shingoedge/engine` · run `-run '^TestLoadFallback_RefusesASameNodeL2$'` · `shingo-edge/engine/side_cycle_pins_test.go:940` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: a window that sends to itself makes none → TestTripOut_EveryWindow (a home's full, sent to itself), TestWindowTrip_EveryWindow
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestOutboundMoveInFlight_IgnoresArrivals`
+- test: `TestOutboundMoveInFlight_IgnoresArrivals` · pkg `shingoedge/engine` · run `-run '^TestOutboundMoveInFlight_IgnoresArrivals$'` · `shingo-edge/engine/loader_outbound_guard_test.go:51` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: an order coming in is no trip out → TestTile_ACartWithNoTripIsReadFromTheRows (an order coming in)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestOutboundMoveInFlight_SeesTheSlotsOwnMove`
+- test: `TestOutboundMoveInFlight_SeesTheSlotsOwnMove` · pkg `shingoedge/engine` · run `-run '^TestOutboundMoveInFlight_SeesTheSlotsOwnMove$'` · `shingo-edge/engine/loader_outbound_guard_test.go:29` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the window's live trip is seen → TestTile_ACartWithNoTripIsReadFromTheRows; Core finds it by its cart → TestWindowTrip_ClearThenPushEmptyIsOneTrip
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `docs/scars.md`, edge-engine-l2-guard-sibling-row: the entry goes with the guard
+- verified at: the commit that adds this row
+
+### DEAD — `TestOutboundMoveInFlight_TerminalDoesNotBlock`
+- test: `TestOutboundMoveInFlight_TerminalDoesNotBlock` · pkg `shingoedge/engine` · run `-run '^TestOutboundMoveInFlight_TerminalDoesNotBlock$'` · `shingo-edge/engine/loader_outbound_guard_test.go:72` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: an ended trip is none → TestTile_ACartWithNoTripIsReadFromTheRows (an ended trip); PUSH then makes one → TestScenario_LoaderWindow_OneTripForOneLoad (a cancelled trip)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn`
+- test: `TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn` · pkg `shingoedge/engine` · run `-run '^TestPinDoubleTapGuard_ASecondFullClearedWhileTheLastEmptyOutWaitsGetsItsOwn$'` · `shingo-edge/engine/side_cycle_pins_test.go:691` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the last bin's trip is not this one's → TestWindowTrip_AnotherCartsTripHasTheSamePlace; TestTile_ACartWithNoTripIsReadFromTheRows (the last bin's trip, naming it)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinDoubleTapGuard_ClearAfterPushEmptySkips`
+- test: `TestPinDoubleTapGuard_ClearAfterPushEmptySkips` · pkg `shingoedge/engine` · run `-run '^TestPinDoubleTapGuard_ClearAfterPushEmptySkips$'` · `shingo-edge/engine/side_cycle_pins_test.go:738` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: → TestWindowTrip_ClearThenPushEmptyIsOneTrip
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinDoubleTapGuard_KeysOnTheCart`
+- test: `TestPinDoubleTapGuard_KeysOnTheCart` · pkg `shingoedge/engine` · run `-run '^TestPinDoubleTapGuard_KeysOnTheCart$'` · `shingo-edge/engine/side_cycle_pins_test.go:661` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: a trip is found by its cart → TestWindowTrip_AnotherCartsTripHasTheSamePlace
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinEcho_Stage1DoubleTapSeesItsOwnU2AfterTheEcho`
+- test: `TestPinEcho_Stage1DoubleTapSeesItsOwnU2AfterTheEcho` · pkg `shingoedge/engine` · run `-run '^TestPinEcho_Stage1DoubleTapSeesItsOwnU2AfterTheEcho$'` · `shingo-edge/engine/echo_crossnode_pins_test.go:315` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: one trip at stage 1 however often tapped → TestWindowTrip_TwoTapsAtOnce, TestWindowTrip_EveryWindow (a stage 1's bare cart); the station guards nothing of its own
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestPinFold_ClearWhenThePreReadFails`
+- test: `TestPinFold_ClearWhenThePreReadFails` · pkg `shingoedge/engine` · run `-run '^TestPinFold_ClearWhenThePreReadFails$'` · `shingo-edge/engine/fold_pins_test.go:201` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: its case, a Core whose node-bins read fails, is the fixture of TestPinFold_ClearAgainstTodaysCoreResponse: the clear stands and no node-bins read is made
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinOutbound_BlankFilesNothing_AtAllThreeSites`
+- test: `TestPinOutbound_BlankFilesNothing_AtAllThreeSites` · pkg `shingoedge/engine` · run `-run '^TestPinOutbound_BlankFilesNothing_AtAllThreeSites$'` · `shingo-edge/engine/side_cycle_pins_test.go:839` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: → TestTripOut_EveryWindow, TestWindowTrip_EveryWindow, TestPush_SaysWhyThereIsNothingToSend
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinOutbound_RoutesToTheLoadersOutbound_AtAllThreeSites`
+- test: `TestPinOutbound_RoutesToTheLoadersOutbound_AtAllThreeSites` · pkg `shingoedge/engine` · run `-run '^TestPinOutbound_RoutesToTheLoadersOutbound_AtAllThreeSites$'` · `shingo-edge/engine/side_cycle_pins_test.go:790` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: one site, Core's, reads the loader's own row → TestWindowTrip_EveryWindow, TestWindowTrip_AFixedSetupThenPush
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `docs/scars.md`, edge-engine-outbound-stale-claim: the entry goes, the station resolves no outbound
+- verified at: the commit that adds this row
+
+### DEAD — `TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites`
+- test: `TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites` · pkg `shingoedge/engine` · run `-run '^TestPinOutbound_SameNodeFilesNothing_AtTheTwoGuardedSites$'` · `shingo-edge/engine/side_cycle_pins_test.go:900` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: → TestTripOut_EveryWindow (a home's full, sent to itself), TestWindowTrip_EveryWindow
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPin_ALoadWhoseReplyWasLostFilesItsOutboundOnTheRetry`
+- test: `TestPin_ALoadWhoseReplyWasLostFilesItsOutboundOnTheRetry` · pkg `shingoedge/engine` · run `-run '^TestPin_ALoadWhoseReplyWasLostFilesItsOutboundOnTheRetry$'` · `shingo-edge/engine/load_reply_lost_pin_test.go:16` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the trip is in the LOAD's commit, so a lost reply loses none → TestScenario_LoaderWindow_TheAnswerIsLost, TestScenario_LoaderWindow_TheBinLeavesHoweverTheAnswerComes
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPushEmptyOut_DoubleTap_StillExactlyOneMove`
+- test: `TestPushEmptyOut_DoubleTap_StillExactlyOneMove` · pkg `shingoedge/engine` · run `-run '^TestPushEmptyOut_DoubleTap_StillExactlyOneMove$'` · `shingo-edge/engine/operator_bin_ops_test.go:359` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: → TestWindowTrip_TwoTapsAtOnce, TestWindowTrip_ClearThenPushEmptyIsOneTrip
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPushEmptyOut_EmptyWindow_CreatesExactlyOneMove`
+- test: `TestPushEmptyOut_EmptyWindow_CreatesExactlyOneMove` · pkg `shingoedge/engine` · run `-run '^TestPushEmptyOut_EmptyWindow_CreatesExactlyOneMove$'` · `shingo-edge/engine/operator_bin_ops_test.go:290` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: → TestTap_TheStationAsksAndFilesNoMove (PUSH EMPTY), TestPush_AfterARestartMakesTheTrip
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPushEmptyOut_FullWindow_ReturnsError`
+- test: `TestPushEmptyOut_FullWindow_ReturnsError` · pkg `shingoedge/engine` · run `-run '^TestPushEmptyOut_FullWindow_ReturnsError$'` · `shingo-edge/engine/operator_bin_ops_test.go:312` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: a full an unloader has not cleared: Core's reason → TestPush_SaysWhyThereIsNothingToSend (an unloader's full)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPushEmptyOut_NonManualSwapNode_ReturnsError`
+- test: `TestPushEmptyOut_NonManualSwapNode_ReturnsError` · pkg `shingoedge/engine` · run `-run '^TestPushEmptyOut_NonManualSwapNode_ReturnsError$'` · `shingo-edge/engine/operator_bin_ops_test.go:335` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: a node no loader names: Core says so → TestWindowTrip_EveryWindow (a window no loader names)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestPushEmptyOut_UnreachableCoreSaysSoInsteadOfClaimingTheSlotIsEmpty`
+- test: `TestPushEmptyOut_UnreachableCoreSaysSoInsteadOfClaimingTheSlotIsEmpty` · pkg `shingoedge/engine` · run `-run '^TestPushEmptyOut_UnreachableCoreSaysSoInsteadOfClaimingTheSlotIsEmpty$'` · `shingo-edge/engine/core_unreachable_messages_test.go:58` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: PUSH reads nothing of the station's bins copy: it asks Core, and an answer that does not come is every ask's (TestOperatorStations_APendingPushBinIsHeldAsAnAsk)
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestListActiveByNodeKeys_MatchesPerNodeCalls`
+- test: `TestListActiveByNodeKeys_MatchesPerNodeCalls` · pkg `shingoedge/store` · run `-run '^TestListActiveByNodeKeys_MatchesPerNodeCalls$'` · `shingo-edge/store/station_view_batch_test.go:68` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the per-node read it was compared with is gone with its last caller; each tile's orders are asserted by value → TestListActiveByNodeKeys_EachTileItsOrders
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestResolveReportedPoints_CurrentStationWinsEvenWhenOnlyTheAliasReadsIt`
+- test: `TestResolveReportedPoints_CurrentStationWinsEvenWhenOnlyTheAliasReadsIt` · pkg `shingocore/service` · run `-run '^TestResolveReportedPoints_CurrentStationWinsEvenWhenOnlyTheAliasReadsIt$'` · `shingo-core/service/robot_station_resolver_docker_test.go:106` @ `896b4cbb` · tags `docker`
+- code: DEAD
+- assertion map: the resolver takes one name, so no order between two is left to pin; that the last station never places a bin → TestStrandedBin_IsNeverBookedAtTheRobotsLastStation
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestAskLateOrRefuse_TheFollowUpRunsOnALateAnswer`
+- test: `TestAskLateOrRefuse_TheFollowUpRunsOnALateAnswer` · pkg `shingoedge/engine` · run `-run '^TestAskLateOrRefuse_TheFollowUpRunsOnALateAnswer$'` · `shingo-edge/engine/ask_test.go:257` @ `9dbf4de9` · tags `none`
+- code: FOLD
+- assertion map: a late answer runs a tap's follow-up from its kind's applier, and there is no closure left to run → TestTap_ItsAnswerDoesTheSameWheneverItComes; a Core without the kind is refused → TestAskOrRefuse_ACoreWithoutTheKindIsRefused, which now tries a press too
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead`
+- test: `TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead` · pkg `shingoedge/engine` · run `-run '^TestLoadBin_ALoadNamingNoBinWritesOnlyOverTheCartTheTapRead$'` · `shingo-edge/engine/operator_bin_ops_epoch_test.go:418` @ `9dbf4de9` · tags `none`
+- code: DEAD
+- assertion map: Core has answered a LOAD with its bin since v0.19.0, the oldest an Edge speaks to, so the seat write that named none is gone; which seat takes an answer → TestLoadBin_ItsAnswerLeavesALaterBinsSeatAlone
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestLoadBin_ARefusedLoadRecordsNoIdentity`
+- test: `TestLoadBin_ARefusedLoadRecordsNoIdentity` · pkg `shingoedge/engine` · run `-run '^TestLoadBin_ARefusedLoadRecordsNoIdentity$'` · `shingo-edge/engine/operator_bin_ops_epoch_test.go:505` @ `9dbf4de9` · tags `none`
+- code: STRENGTHEN
+- assertion map: the identity a refused write leaves alone, kept, and the seat's bin, load and count beside it → TestLoadBin_ItsAnswerLeavesALaterBinsSeatAlone
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart`
+- test: `TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart` · pkg `shingoedge/engine` · run `-run '^TestRepairLanding_ASeatEmptiedByALoadNamingNoCartIsReboundToTheSameCart$'` · `shingo-edge/engine/seat_repair_test.go:115` @ `9dbf4de9` · tags `none`
+- code: FOLD
+- assertion map: a repair landing with the seat's own stamp binds an empty seat, kept, the seat emptied by its row in place of a LOAD that named no bin → TestRepairLanding_AnEmptySeatIsReboundAtItsOwnStamp
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestNodeBins_NoSQLiteWrite`
+- test: `TestNodeBins_NoSQLiteWrite` · pkg `shingoedge/engine` · run `-run '^TestNodeBins_NoSQLiteWrite$'` · `shingo-edge/engine/node_bins_test.go:149` @ `25d1d8586` · tags `none`
+- code: STALE
+- assertion map: a bins delivery writes nothing, no longer so: the copy is kept as containment's is → TestNodeBinsCopy_SurvivesARestart; the confirmation of the held digest, kept → TestBinsActable_FromTheBook; the one published list, kept → TestBinWatch_WhenTheListIsPublished
+- mutation: the bins row without its restore, red in TestNodeBinsCopy_SurvivesARestart
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `shingo-edge/engine/feeds.go` feedRow, `shingo-edge/engine/node_bins.go` ApplyNodeBinsSnapshot
+- verified at: the commit that adds this row
+
+### STALE — `TestSceneGeometry_NameSetStillComesFromSetSceneGraph`
+- test: `TestSceneGeometry_NameSetStillComesFromSetSceneGraph` · pkg `shingoedge/engine` · run `-run '^TestSceneGeometry_NameSetStillComesFromSetSceneGraph$'` · `shingo-edge/engine/scene_geometry_test.go:67` @ `25d1d8586` · tags `none`
+- code: STALE
+- assertion map: the geometry leaves the point names empty, no longer so: the names are the held map's → TestScenePointNames_AreTheHeldMaps
+- mutation: ScenePointNames answering nil with a map held, red in TestScenePointNames_AreTheHeldMaps
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestSceneGraph_CachesWhatTheSyncDelivers`
+- test: `TestSceneGraph_CachesWhatTheSyncDelivers` · pkg `shingoedge/engine` · run `-run '^TestSceneGraph_CachesWhatTheSyncDelivers$'` · `shingo-edge/engine/scene_graph_test.go:12` @ `25d1d8586` · tags `none`
+- code: STRENGTHEN
+- assertion map: nil before any map, a waypoint and an action point in the set, an unnamed point out of it, all kept, read off a node list with its geometry; the names after a reply without them and after a restart, added → TestScenePointNames_AreTheHeldMaps
+- mutation: loadSceneGeometry leaving the hot copy empty, red in TestScenePointNames_AreTheHeldMaps
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock`
+- test: `TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock` · pkg `shingocore/engine` · run `-run '^TestHeartbeatOffset_CarriesAtMostTwoPassesOfTheScanLock$'` · `shingo-core/engine/scan_reader_docker_test.go:53` @ `0469ca939` · tags `docker`
+- code: STRENGTHEN
+- assertion map: two passes at most ahead of the heartbeat, kept; the wait, read off the stored clock offset, now read off the heartbeat's ts where it is handled, the same bound; the offset kept is the Edge's own, with none of the wait in it, added → TestHeartbeat_WaitsAtMostTwoPassesOfTheScanLock
+- mutation: Core taking the offset from the heartbeat's ts again
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `shingo-core/messaging/core_data_service.go` HandleEdgeHeartbeat
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestWrites_CountAndClearNameTheBinOnTheTile`
+- test: `TestWrites_CountAndClearNameTheBinOnTheTile` · pkg `shingoedge/engine` · run `-run '^TestWrites_CountAndClearNameTheBinOnTheTile$'` · `shingo-edge/engine/writes_carry_assumptions_test.go:96` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN
+- assertion map: the bin named, kept, and its load beside it, with another bin standing there by the tap → TestWrites_CountAndClearNameTheBinTheTileDrew
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestWrites_WithNoCopyHeldNameNoBin`
+- test: `TestWrites_WithNoCopyHeldNameNoBin` · pkg `shingoedge/engine` · run `-run '^TestWrites_WithNoCopyHeldNameNoBin$'` · `shingo-edge/engine/writes_carry_assumptions_test.go:114` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: a press that names no bin is not sent: Core would read it as whichever bin stands there → TestBinPress_FromATileThatDrewNoBin
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### FOLD — `TestWrites_CountSaysTheSeatsGeneration`
+- test: `TestWrites_CountSaysTheSeatsGeneration` · pkg `shingoedge/engine` · run `-run '^TestWrites_CountSaysTheSeatsGeneration$'` · `shingo-edge/engine/writes_carry_assumptions_test.go:148` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the count's load, now the one the page drew, asserted beside the bin → TestWrites_CountAndClearNameTheBinTheTileDrew
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestWrites_CountFromAnEndedGenerationAdoptsAndCountsAgain`
+- test: `TestWrites_CountFromAnEndedGenerationAdoptsAndCountsAgain` · pkg `shingoedge/engine` · run `-run '^TestWrites_CountFromAnEndedGenerationAdoptsAndCountsAgain$'` · `shingo-edge/engine/writes_carry_assumptions_test.go:163` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: the seat takes Core's stamp, kept; the count is no longer sent again under it, since its number was read off the load that ended → TestWrites_CountFromAnEndedGenerationIsRefusedAndTheSeatAdopts
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestWrites_ASecondEndedGenerationIsShownNotRetried`
+- test: `TestWrites_ASecondEndedGenerationIsShownNotRetried` · pkg `shingoedge/engine` · run `-run '^TestWrites_ASecondEndedGenerationIsShownNotRetried$'` · `shingo-edge/engine/writes_carry_assumptions_test.go:190` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: Core's sentence on the screen, kept, at the first refusal; there is no second send → TestWrites_CountFromAnEndedGenerationIsRefusedAndTheSeatAdopts
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestActable_TheDecisionRule`
+- test: `TestActable_TheDecisionRule` · pkg `shingoedge/engine` · run `-run '^TestActable_TheDecisionRule$'` · `shingo-edge/engine/feeds_test.go:404` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN (moved to `corecopy` with the rule it tests, same name, no assertion changed)
+- assertion map: each case kept → TestActable_TheDecisionRule (`shingoedge/corecopy`)
+- mutation: a copy newer than the last ack no longer actable, red in "arrived after the last ack"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `docs/wire-protocol.md` (the decision rule's home)
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestFeedAging_CrossingsTakeTheLaterTime`
+- test: `TestFeedAging_CrossingsTakeTheLaterTime` · pkg `shingoedge/engine` · run `-run '^TestFeedAging_CrossingsTakeTheLaterTime$'` · `shingo-edge/engine/feed_aging_test.go:124` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN (moved to `corecopy` with the copies it ages, same name, no assertion changed)
+- assertion map: each case kept → TestFeedAging_CrossingsTakeTheLaterTime (`shingoedge/corecopy`)
+- mutation: CurrentAt reading the confirmation alone, red in both "arrived recently" cases
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: `shingo-edge/www/core_link_status_test.go` TestAsOfCopies_Characterised
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestFeedRows_CoverAllFeeds`
+- test: `TestFeedRows_CoverAllFeeds` · pkg `shingoedge/engine` · run `-run '^TestFeedRows_CoverAllFeeds$'` · `shingo-edge/engine/feeds_test.go:374` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN (moved to `corecopy` with the rows, same name)
+- assertion map: one row per feed, no row for a key protocol does not list, each feed's carrier registered, kept → TestFeedRows_CoverAllFeeds (`shingoedge/corecopy`); "the row has a quote" is gone with the field: a feed that is handed none is quoted by the digest held
+- mutation: the sourcing row deleted, red naming it
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestProcessCounter_PLCEditRefusedWhileStationCountersExist`
+- test: `TestProcessCounter_PLCEditRefusedWhileStationCountersExist` · pkg `shingoedge/engine` · run `-run '^TestProcessCounter_PLCEditRefusedWhileStationCountersExist$'` · `shingo-edge/engine/station_counters_test.go:354` @ `896b4cbb` · tags `none`
+- code: STALE (a station counter names its own PLC and keeps it, so the production counter moves without it)
+- assertion map: the move refused while a station counter exists → the move saves and the station counter keeps its PLC and tag, TestProcessCounter_MovesPLCBesideItsStationCounters; "a refused edit writes no PLC" → same test, on the one move still refused (to the MES struct a station counter reads); a tag edit on the same PLC saves → dropped: the test moves the tag with the PLC
+- mutation: the MES struct check in `counterEditAllowed` made never to match, red: "a move to the struct end station reads = <nil>, want a refusal naming it"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestScenario_StationLog_ALiveReadingReachesCoreWhileTheHistoryShips`
+- test: `TestScenario_StationLog_ALiveReadingReachesCoreWhileTheHistoryShips` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_StationLog_ALiveReadingReachesCoreWhileTheHistoryShips$'` · `integration/scenarios/station_log_ship_test.go:656` @ `896b4cbb` · tags `docker`
+- code: DEAD
+- assertion map: the readings history's sending (`logship.Shipper.shipHistory`), deleted with the rows it sent (Edge v83): a live row has nothing to wait behind. The live log's own way to Core stays in this file's other tests
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestScenario_StationLog_TheNewestHistoryReachesCoreFirst`
+- test: `TestScenario_StationLog_TheNewestHistoryReachesCoreFirst` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_StationLog_TheNewestHistoryReachesCoreFirst$'` · `integration/scenarios/station_log_ship_test.go:611` @ `896b4cbb` · tags `docker`
+- code: DEAD
+- assertion map: the order of the readings history's sending, deleted with the rows it sent (Edge v83). Core's take of a history page from an older Edge, by key, stays: the history-era tests of Core's `stationlog_docker_test.go` and `log_page_docker_test.go`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestScenario_StationLog_TheWholeKeptHistoryReachesCoreOnce`
+- test: `TestScenario_StationLog_TheWholeKeptHistoryReachesCoreOnce` · pkg `shingo/integration/scenarios` · run `-run '^TestScenario_StationLog_TheWholeKeptHistoryReachesCoreOnce$'` · `integration/scenarios/station_log_ship_test.go:587` @ `896b4cbb` · tags `docker`
+- code: DEAD
+- assertion map: the same sending end to end, deleted with the rows it sent (Edge v83): that a history page is stored once by key, and a row Core holds is kept, stays with Core's history-era tests in `stationlog_docker_test.go`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLogShip_AHistoryPageCutByBytesKeepsItsNewestRows`
+- test: `TestLogShip_AHistoryPageCutByBytesKeepsItsNewestRows` · pkg `shingoedge/logship` · run `-run '^TestLogShip_AHistoryPageCutByBytesKeepsItsNewestRows$'` · `shingo-edge/logship/logship_test.go:449` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the byte cut of a page of the readings history (`Shipper.shipHistory`), deleted with the rows it sent (Edge v83). A live page's cut (`Shipper.encode`) keeps its tests here
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLogShip_ALiveRowIsNeverHeldBehindTheHistory`
+- test: `TestLogShip_ALiveRowIsNeverHeldBehindTheHistory` · pkg `shingoedge/logship` · run `-run '^TestLogShip_ALiveRowIsNeverHeldBehindTheHistory$'` · `shingo-edge/logship/logship_test.go:393` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the readings history's yield to live rows (`Shipper.shipHistory`), deleted with the rows it sent (Edge v83); `TestLogShip_AnUpgradedStationShipsItsOwnLogAlone` pins that a pass sends live rows and nothing after them
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLogShip_TheHistoryGoesAPageARingNeverInABurst`
+- test: `TestLogShip_TheHistoryGoesAPageARingNeverInABurst` · pkg `shingoedge/logship` · run `-run '^TestLogShip_TheHistoryGoesAPageARingNeverInABurst$'` · `shingo-edge/logship/logship_test.go:503` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the readings history's pace (`Shipper.shipHistory`), deleted with the rows it sent (Edge v83)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestLogShip_TheWholeKeptHistoryShipsOnce`
+- test: `TestLogShip_TheWholeKeptHistoryShipsOnce` · pkg `shingoedge/logship` · run `-run '^TestLogShip_TheWholeKeptHistoryShipsOnce$'` · `shingo-edge/logship/logship_test.go:316` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the readings history's stream and its purge by age, deleted with the rows (Edge v83). Nothing sent before an answer naming the log, and the live rows alone after it → `TestLogShip_AnUpgradedStationShipsItsOwnLogAlone`, on a v0.24.2 file whose history is part sent
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestStationLog_AHistoryEraIsNeverTheEraAppendWritesIn`
+- test: `TestStationLog_AHistoryEraIsNeverTheEraAppendWritesIn` · pkg `shingoedge/store/stationlog` · run `-run '^TestStationLog_AHistoryEraIsNeverTheEraAppendWritesIn$'` · `shingo-edge/store/stationlog/stationlog_test.go:74` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: the guards that kept a row below era 1 out of the head and out of the era a row is appended in: with no such row (Edge v83 deletes them, and its Verify runs v83 again at a start that finds one: `TestV83_ARunAfterTheHistoryCameBackDeletesItAgain`) there is nothing to guard against. The first row of a log is era 1, id 1 → `TestStationLog_AppendNumbersRowsDenselyWithinTheEra`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: `stationlog.FirstEra`'s PIN names the v83 test
+- verified at: the commit that adds this row
+
+### DEAD — `TestStationLog_TheHistoryAgesOutAfterKeep`
+- test: `TestStationLog_TheHistoryAgesOutAfterKeep` · pkg `shingoedge/store/stationlog` · run `-run '^TestStationLog_TheHistoryAgesOutAfterKeep$'` · `shingo-edge/store/stationlog/ship_test.go:281` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: `stationlog.PurgeHistory`, deleted with the rows it aged out (Edge v83). The log's own purge keeps `TestStationLog_PurgeKeepsTheFloorTheHeadAndTheLastDays`
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### DEAD — `TestStationLog_TheHistoryShipsWhatTheTickShipperWouldHaveInRuns`
+- test: `TestStationLog_TheHistoryShipsWhatTheTickShipperWouldHaveInRuns` · pkg `shingoedge/store/stationlog` · run `-run '^TestStationLog_TheHistoryShipsWhatTheTickShipperWouldHaveInRuns$'` · `shingo-edge/store/stationlog/ship_test.go:231` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: `stationlog.HistoryToShip`, `HistorySent` and `SetHistorySent`, deleted with the rows and the table they read (Edge v83)
+- mutation:
+- coverage Δ: none - the code is gone
+- citations rewritten: any PIN line naming it sat on the deleted code and went with it
+- verified at: the commit that adds this row
+
+### FOLD — `TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept`
+- test: `TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept` · pkg `shingoedge/orders` · run `-run '^TestHandleDeliveredNotice_FactsNoDeliveredWordCanMeetAreNotKept$'` · `shingo-edge/orders/manager_db_test.go:1474` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: both cases (a dug order: the facts then Core's confirm; the confirm then the facts), the bin id on the row, the repeat of Core's word and no receipt sent → `TestDelivery_TheFollowOnsRunOnceAcrossARestart`'s two dug rows, each with a stop and a start between the two messages. What it said of the facts held in memory is gone with that memory: they are on the row (`orders.delivered_dest`, Edge v83)
+- mutation: `coreMoved` runs the follow-ons on Core's delivered alone → the dug row fails: `fired ["completed"]`
+- coverage Δ: none - the same paths run
+- citations rewritten: the `PIN:` line in `coreMoved`
+- verified at: the commit that adds this row
+
+### FOLD — `TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry`
+- test: `TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry` · pkg `shingoedge/orders` · run `-run '^TestReleaseRejectionDetail_NamesTheBlockerInsteadOfAdvisingRetry$'` · `shingo-edge/orders/release_rejection_detail_test.go:17` @ `896b4cbb` · tags `none`
+- code: FOLD
+- assertion map: the sentence names what blocks the order and advises no retry, kept, as the whole sentence → TestReleaseRejectionDetail_NamesTheBlocker; the queue code beside it is gone: the reason says it in words
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReleaseRejectionDetail_AdvisesRetryWhenTheBlockerIsUnknown`
+- test: `TestReleaseRejectionDetail_AdvisesRetryWhenTheBlockerIsUnknown` · pkg `shingoedge/orders` · run `-run '^TestReleaseRejectionDetail_AdvisesRetryWhenTheBlockerIsUnknown$'` · `shingo-edge/orders/release_rejection_detail_test.go:42` @ `896b4cbb` · tags `none`
+- code: STALE
+- assertion map: with no blocker known the sentence is Core's reason alone → TestReleaseRejectionDetail_NamesTheBlocker; it no longer says to click RELEASE, which stands beside it
+- mutation: none run
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STRENGTHEN — `TestReleaseHeld`
+- test: `TestReleaseHeld` · pkg `shingoedge/service` · run `-run '^TestReleaseHeld$'` · `shingo-edge/service/release_render_test.go:244` @ `896b4cbb` · tags `none`
+- code: STRENGTHEN
+- assertion map: every live leg's sentence, once, and none of an ended leg, kept → TestReleasePress; added: a remembered release reads held, and only one Core refused is a refusal
+- mutation: none run
+
+### STALE — `TestCoreCancel_AnAbandonedSwapEndsOff`
+- test: `TestCoreCancel_AnAbandonedSwapEndsOff` · pkg `shingoedge/engine` · run `-run '^TestCoreCancel_AnAbandonedSwapEndsOff$'` · `shingo-edge/engine/reorder_pause_test.go:95` @ `c30a1178e` · tags `none`
+- code: STALE (it read "abandoned:" on a cancel Core sends, which no Core since v0.9.0 writes)
+- assertion map: a cancel of Core's holds the position for a retry, whatever its reason opens with → TestReask_AfterEachKindOfEnd
+- mutation: `holdCancelledAt` holding idle for a reason that opens `protocol.CancelReasonAbandonedPrefix` · replacement red: `reorder_pause_test.go:84: the position holds "idle" by "Core", want "retry" by "Core"`
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestIdleCancel_CoresGiveUpAcrossARestart`
+- test: `TestIdleCancel_CoresGiveUpAcrossARestart` · pkg `shingoedge/engine` · run `-run '^TestIdleCancel_CoresGiveUpAcrossARestart$'` · `shingo-edge/engine/idle_cancel_reboot_test.go:169` @ `c30a1178e` · tags `none`
+- code: STALE (an idle hold by Core, which nothing writes)
+- assertion map: none for Core's hold; the idle rule's own across a restart stays with TestIdleCancel_TheRulesOffEndsOnARestartAcrossAReboot
+- mutation: `endIdleOffs` skipping a line's first look after a start · red in the test named above: `idle_cancel_reboot_test.go:86: the line had restarted when the Edge booted and the position holds "idle", want nothing`
+
+### STALE — `TestPollReportingPointSafe_RecoversFromPanic`
+- test: `TestPollReportingPointSafe_RecoversFromPanic` · pkg `shingoedge/plc` · run `-run '^TestPollReportingPointSafe_RecoversFromPanic$'` · `shingo-edge/plc/manager_poll_recover_test.go:27` @ `896b4cbb` · tags `none`
+- code: STALE (a reporting point and a station counter are polled by one body, `pollCounter`, behind one recover)
+- assertion map: renamed `TestPollCounterSafe_RecoversFromPanic` (same file), every assertion kept: a panic raised by the read error's emit does not leave `pollCounterSafe`
+- mutation: `pollCounterSafe` without its recover, red: "panic: simulated downstream emit panic"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLinePoll_RollbackGapReseeds`
+- test: `TestLinePoll_RollbackGapReseeds` · pkg `shingoedge/plc` · run `-run '^TestLinePoll_RollbackGapReseeds$'` · `shingo-edge/plc/line_counters_test.go:213` · tags `none`
+- code: STALE (no build that can write this file leaves a station unpolled: an older build meets it only through the Downs, which stop at v60, and every release from there polls stations)
+- assertion map: none kept: the check it tests is gone; a stop with nothing polled still counts its clicks → TestLinePoll_ADowntimeIsCountedNotReseeded
+- mutation: the minute write back, red in TestCounterPoll_AnUnchangedReadWritesNothing: "after 3 unchanged reads the counters are"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLinePoll_AShortRollbackReseeds`
+- test: `TestLinePoll_AShortRollbackReseeds` · pkg `shingoedge/plc` · run `-run '^TestLinePoll_AShortRollbackReseeds$'` · `shingo-edge/plc/line_counters_test.go:298` · tags `none`
+- code: STALE (no build that can write this file leaves a station unpolled: an older build meets it only through the Downs, which stop at v60, and every release from there polls stations)
+- assertion map: as above
+- mutation: the minute write back, red in TestCounterPoll_AnUnchangedReadWritesNothing: "after 3 unchanged reads the counters are"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLinePoll_ARollbackOnAClockAheadOfTheWall`
+- test: `TestLinePoll_ARollbackOnAClockAheadOfTheWall` · pkg `shingoedge/plc` · run `-run '^TestLinePoll_ARollbackOnAClockAheadOfTheWall$'` · `shingo-edge/plc/line_counters_test.go:240` · tags `none`
+- code: STALE (no build that can write this file leaves a station unpolled: an older build meets it only through the Downs, which stop at v60, and every release from there polls stations)
+- assertion map: the check is gone; the point's last poll on the engine's clock → TestCatidMonitor_RunsOnTheEnginesClock
+- mutation: the minute write back, red in TestCounterPoll_AnUnchangedReadWritesNothing: "after 3 unchanged reads the counters are"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLinePoll_TheRollbackVerdictReadsTheLaterTag`
+- test: `TestLinePoll_TheRollbackVerdictReadsTheLaterTag` · pkg `shingoedge/plc` · run `-run '^TestLinePoll_TheRollbackVerdictReadsTheLaterTag$'` · `shingo-edge/plc/line_counters_test.go:454` · tags `none`
+- code: STALE (no build that can write this file leaves a station unpolled: an older build meets it only through the Downs, which stop at v60, and every release from there polls stations)
+- assertion map: none kept; each tag seeds on its own first read → the two-tag tests beside it
+- mutation: the minute write back, red in TestCounterPoll_AnUnchangedReadWritesNothing: "after 3 unchanged reads the counters are"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLinePoll_IdleStationIsNotAGap`
+- test: `TestLinePoll_IdleStationIsNotAGap` · pkg `shingoedge/plc` · run `-run '^TestLinePoll_IdleStationIsNotAGap$'` · `shingo-edge/plc/line_counters_test.go:258` · tags `none`
+- code: STALE (the minute write it asked for fed only that check)
+- assertion map: an idle station's next strokes count → TestLinePoll_AGapWithinARunIsCounted; the write itself is refused now → TestCounterPoll_AnUnchangedReadWritesNothing
+- mutation: the minute write back, red in TestCounterPoll_AnUnchangedReadWritesNothing: "after 3 unchanged reads the counters are"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_CreateReadUpdate`
+- test: `TestReportingPoints_CreateReadUpdate` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_CreateReadUpdate$'` · `shingo-edge/store/store_test.go:437` · tags `none`
+- code: STALE (a production counter is a line_counters row, made and moved by its process)
+- assertion map: made with its process, moved and read back → TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading; its style is the process's, read at each poll → TestProductionCounter_WhatThePollReads
+- mutation: a move that keeps the old tag's last poll (`RepointLineCounter`), red in TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading and TestCounterEdit_BlankNamesStopTheCount: "moved to \"PLC1\"/\"COUNTER_B\" the counter is"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_UpdateCounter`
+- test: `TestReportingPoints_UpdateCounter` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_UpdateCounter$'` · `shingo-edge/store/store_test.go:472` · tags `none`
+- code: STALE (the counted read is one write for both kinds (UpdateLineCounterRead))
+- assertion map: the read written and the lost write reported → TestProductionCounter_TheCountedReadStampsTheLastPart, TestPoll_RepointMidPassKeepsTheSeed (plc)
+- mutation: every read stamping a part (`UpdateLineCounterRead`), red in TestProductionCounter_TheCountedReadStampsTheLastPart: "after a read with no part"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_SetManaged`
+- test: `TestReportingPoints_SetManaged` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_SetManaged$'` · `shingo-edge/store/store_test.go:492` · tags `none`
+- code: STALE (one setter records publishing for both kinds (SetLineCounterManaged))
+- assertion map: the Edge's own publishing recorded and taken back → TestCounterEdit_PublishingFollowsTheTag (engine), TestStationCounter_ManagedLifecycle (engine)
+- mutation: a save that moves no publishing, red in TestCounterEdit_PublishingFollowsTheTag: "the save on \"MES_Other.Prod_Counter_01\" told WarLink []"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_ListPolledAndLookups`
+- test: `TestReportingPoints_ListPolledAndLookups` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_ListPolledAndLookups$'` · `shingo-edge/store/store_test.go:511` · tags `none`
+- code: STALE (the poll has one list of both kinds, off the process's switch and running style)
+- assertion map: what is polled, and in which order → TestProductionCounter_WhatThePollReads; the lookup by tag → TestStationCounterSave_RefusesATagAnotherCounterReads (engine)
+- mutation: the poll's list without the switch (`ListPolledLineCounters`), red in TestProductionCounter_WhatThePollReads: "switched off: the poll reads [2 1], want []"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_LookupMissingReturnsError`
+- test: `TestReportingPoints_LookupMissingReturnsError` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_LookupMissingReturnsError$'` · `shingo-edge/store/store_test.go:545` · tags `none`
+- code: STALE (no lookup by a point's id is left)
+- assertion map: a process with no counter answers nil → TestProductionCounter_WhatThePollReads
+- mutation: the poll's list without the switch (`ListPolledLineCounters`), red in TestProductionCounter_WhatThePollReads: "switched off: the poll reads [2 1], want []"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestReportingPoints_TheCountedReadStampsTheLastPart`
+- test: `TestReportingPoints_TheCountedReadStampsTheLastPart` · pkg `shingoedge/store` · run `-run '^TestReportingPoints_TheCountedReadStampsTheLastPart$'` · `shingo-edge/store/idle_rule_clocks_test.go:20` · tags `none`
+- code: STALE (the row is line_counters')
+- assertion map: renamed TestProductionCounter_TheCountedReadStampsTheLastPart (same file), every assertion kept
+- mutation: every read stamping a part (`UpdateLineCounterRead`), red in TestProductionCounter_TheCountedReadStampsTheLastPart: "after a read with no part"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCatalog_OmitsAnEnabledStrayPoint`
+- test: `TestCatalog_OmitsAnEnabledStrayPoint` · pkg `shingoedge/store` · run `-run '^TestCatalog_OmitsAnEnabledStrayPoint$'` · `shingo-edge/store/reporting_points_catalog_test.go:15` · tags `none`
+- code: STALE (a counter is its process's row, so none is a stray, and a tag is one process's (idx_line_counters_tag))
+- assertion map: a second process on the tag is refused → TestProductionCounter_ACreateOnATakenTagIsRefused; the catalog keeps a counter switched off → TestCatalog_KeepsADisabledCounter
+- mutation: a create that does not look for the tag's owner, red in TestProductionCounter_ACreateOnATakenTagIsRefused: "a process made on a taken tag is 0"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCountedReads_TheStyleImpactIsTheSnapshotsOnOneInput`
+- test: `TestCountedReads_TheStyleImpactIsTheSnapshotsOnOneInput` · pkg `shingoedge/store` · run `-run '^TestCountedReads_TheStyleImpactIsTheSnapshotsOnOneInput$'` · `shingo-edge/store/counter_snapshots_test.go:198` · tags `none`
+- code: STALE (a counter names no style, so the impact counts the readings made under the style, not those of the point last left on it)
+- assertion map: renamed TestCountedReads_TheStyleImpactIsTheReadingsMadeUnderIt (same file), its three styles' counts written for what each ran
+- mutation: the impact over every style's readings, red in TestCountedReads_TheStyleImpactIsTheReadingsMadeUnderIt: "style 4: 5 readings, want 0"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCountedReads_ARepointedPointDoesNotAnswerForItsOldProcess`
+- test: `TestCountedReads_ARepointedPointDoesNotAnswerForItsOldProcess` · pkg `shingoedge/store` · run `-run '^TestCountedReads_ARepointedPointDoesNotAnswerForItsOldProcess$'` · `shingo-edge/store/counter_snapshots_test.go:321` · tags `none`
+- code: STALE (a counter stays its process's; what moves is its tag)
+- assertion map: renamed TestCountedReads_ARepointedCounterDoesNotAnswerForItsOldTag (same file), over a move of the tag
+- mutation: a move that keeps the newest counted key, red in TestCountedReads_ARepointedCounterDoesNotAnswerForItsOldTag: "the last count ... after another tag and back"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestPoll_OnePointPerProcess`
+- test: `TestPoll_OnePointPerProcess` · pkg `shingoedge/plc` · run `-run '^TestPoll_OnePointPerProcess$'` · `shingo-edge/plc/poll_one_point_test.go:20` · tags `none`
+- code: STALE (a process has one production counter (idx_line_counters_production))
+- assertion map: the second row is refused → TestProductionCounter_ACreateOnATakenTagIsRefused (store)
+- mutation: the baseline without idx_line_counters_production, red in TestProductionCounter_ACreateOnATakenTagIsRefused: "a process took a second production counter"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlip_AdminSwitchCreatesThePointInTheEngine`
+- test: `TestFlip_AdminSwitchCreatesThePointInTheEngine` · pkg `shingoedge/engine` · run `-run '^TestFlip_AdminSwitchCreatesThePointInTheEngine$'` · `shingo-edge/engine/changeover_door_test.go:416` · tags `none`
+- code: STALE (the counter is made with the process, not at its first style)
+- assertion map: renamed TestFlip_AFirstStyleStartsTheCount (same file): the first style publishes the tag and the poll reads it
+- mutation: a first style that publishes nothing (`flipActiveStyle`), red in TestFlip_AFirstStyleStartsTheCount: "after the switch WarLink was told []"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlip_SyncsThePointInsideTheVerb`
+- test: `TestFlip_SyncsThePointInsideTheVerb` · pkg `shingoedge/engine` · run `-run '^TestFlip_SyncsThePointInsideTheVerb$'` · `shingo-edge/engine/changeover_pointer_test.go:119` · tags `none`
+- code: STALE (the flip syncs nothing: the poll reads the process's style)
+- assertion map: renamed TestFlip_TheNextTickIsChargedToTheIncomingStylesCart (same file), what the sync was for
+- mutation: the poll attributing under no style, red in TestFlip_AStrokeAfterTheFlipIsTheIncomingStyles: "the readings are [2 under 0 3 under 0 4 under 0]"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestFlip_APollBetweenTheFlipAndThePointsSync`
+- test: `TestFlip_APollBetweenTheFlipAndThePointsSync` · pkg `shingoedge/engine` · run `-run '^TestFlip_APollBetweenTheFlipAndThePointsSync$'` · `shingo-edge/engine/counter_kinds_test.go:97` · tags `none`
+- code: STALE (no pass falls between the flip and a sync: there is no sync)
+- assertion map: renamed TestFlip_AStrokeAfterTheFlipIsTheIncomingStyles (same file)
+- mutation: the poll attributing under no style, red in TestFlip_AStrokeAfterTheFlipIsTheIncomingStyles: "the readings are [2 under 0 3 under 0 4 under 0]"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSync_TagEditNeverRepointsTheOrphan`
+- test: `TestSync_TagEditNeverRepointsTheOrphan` · pkg `shingoedge/engine` · run `-run '^TestSync_TagEditNeverRepointsTheOrphan$'` · `shingo-edge/engine/process_counter_edit_test.go:82` · tags `none`
+- code: STALE (a counter is found by its process, not its tag, so no orphan can be taken for it)
+- assertion map: the tag moves and its publishing follows → TestCounterEdit_PublishingFollowsTheTag; the number is kept → TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading (store)
+- mutation: a save that moves no publishing, red in TestCounterEdit_PublishingFollowsTheTag: "the save on \"MES_Other.Prod_Counter_01\" told WarLink []"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSync_BlankCounterDisablesThePoint`
+- test: `TestSync_BlankCounterDisablesThePoint` · pkg `shingoedge/engine` · run `-run '^TestSync_BlankCounterDisablesThePoint$'` · `shingo-edge/engine/process_counter_edit_test.go:117` · tags `none`
+- code: STALE (a counter with no tag is not polled; nothing is switched off)
+- assertion map: renamed TestCounterEdit_BlankNamesStopTheCount (same file)
+- mutation: a move that keeps the old tag's last poll (`RepointLineCounter`), red in TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading and TestCounterEdit_BlankNamesStopTheCount: "moved to \"PLC1\"/\"COUNTER_B\" the counter is"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSync_RecreatedProcessAdoptsTheDeletedProcessesPoint`
+- test: `TestSync_RecreatedProcessAdoptsTheDeletedProcessesPoint` · pkg `shingoedge/engine` · run `-run '^TestSync_RecreatedProcessAdoptsTheDeletedProcessesPoint$'` · `shingo-edge/engine/process_counter_edit_test.go:132` · tags `none`
+- code: STALE (a process made again on a deleted one's tag has a counter and a number of its own, and seeds)
+- assertion map: the tag is free and the counter new → TestProductionCounter_ACreateOnATakenTagIsRefused (store)
+- mutation: a create that does not look for the tag's owner, red in TestProductionCounter_ACreateOnATakenTagIsRefused: "a process made on a taken tag is 0"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCounterSeed_StyleRepointOnTheSameTagKeepsCounting`
+- test: `TestCounterSeed_StyleRepointOnTheSameTagKeepsCounting` · pkg `shingoedge/engine` · run `-run '^TestCounterSeed_StyleRepointOnTheSameTagKeepsCounting$'` · `shingo-edge/engine/warlink_counter_seed_test.go:56` · tags `none`
+- code: STALE (a style change moves nothing on the counter)
+- assertion map: the count goes on over a style change → TestFlip_TheNextTickIsChargedToTheIncomingStylesCart, TestFlip_StrokesWithNoRunningStyleCountUnderTheNext
+- mutation: the poll attributing under no style, red in TestFlip_AStrokeAfterTheFlipIsTheIncomingStyles: "the readings are [2 under 0 3 under 0 4 under 0]"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestCounterSeed_TagChangeSeeds`
+- test: `TestCounterSeed_TagChangeSeeds` · pkg `shingoedge/engine` · run `-run '^TestCounterSeed_TagChangeSeeds$'` · `shingo-edge/engine/warlink_counter_seed_test.go:79` · tags `none`
+- code: STALE (the tag moves on the process's own row)
+- assertion map: the row is unread after a move and one row is left → TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading (store)
+- mutation: a move that keeps the old tag's last poll (`RepointLineCounter`), red in TestProductionCounter_AMoveKeepsItsNumberAndLosesItsReading and TestCounterEdit_BlankNamesStopTheCount: "moved to \"PLC1\"/\"COUNTER_B\" the counter is"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLogShip_AGapInAnOlderEraCoreHoldsOpenShowsOnStatus`
+- test: `TestLogShip_AGapInAnOlderEraCoreHoldsOpenShowsOnStatus` · pkg `shingoedge/logship` · run `-run '^TestLogShip_AGapInAnOlderEraCoreHoldsOpenShowsOnStatus$'` · `shingo-edge/logship/logship_test.go:892` · tags `none`
+- code: STALE (rows gone no longer stop an era, so /status has no gap state: the page after them counts them, and Core sets them aside)
+- assertion map: an older era with rows gone sends nothing and reads gap → turned: its next rows go, the page counting the rows gone, and the status stays shipping → TestLogShip_RowsGoneAreCountedOnThePageAfterThem (case "an older era"); the words of the gap are gone with the state
+- mutation: `stationlog.RowsAfter` answering no rows where the next one held is not after+1 (the rule before), red in TestLogShip_RowsGoneAreCountedOnThePageAfterThem: "Core at row 0: the pages are \"2/1+1\", want \"1/3-2+2 2/1+1\""
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLogShip_ARowThePurgeKeepsHidesNoGap`
+- test: `TestLogShip_ARowThePurgeKeepsHidesNoGap` · pkg `shingoedge/logship` · run `-run '^TestLogShip_ARowThePurgeKeepsHidesNoGap$'` · `shingo-edge/logship/logship_test.go:720` · tags `none`
+- code: STALE (there is no gap state for a kept row to hide)
+- assertion map: a row the purge kept, with a hole above it → TestLogShip_AStationThatPurgedUnderAnOlderCoreShipsWhatItHolds: the kept row goes on a page of its own, and the page after the hole counts the rows gone ("1/10-6+4")
+- mutation: `stationlog.RowsAfter` answering no rows where the next one held is not after+1 (the rule before), red in TestLogShip_AStationThatPurgedUnderAnOlderCoreShipsWhatItHolds: "Core at row 3: sent \"\", want \"1/10-6+4\""
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestLogShip_AnEraCoreHoldsNoneOfStartsAgainAtTheOldestRowHeld`
+- test: `TestLogShip_AnEraCoreHoldsNoneOfStartsAgainAtTheOldestRowHeld` · pkg `shingoedge/logship` · run `-run '^TestLogShip_AnEraCoreHoldsNoneOfStartsAgainAtTheOldestRowHeld$'` · `shingo-edge/logship/logship_test.go:562` · tags `none`
+- code: STALE (an era whose first rows are gone is not started again under the next number: it ships as it stands, under its own keys)
+- assertion map: an Edge that purged under an older Core sends every row held, once, none twice → TestLogShip_AStationThatPurgedUnderAnOlderCoreShipsWhatItHolds, in era 1 with its own numbers; the heartbeat goes on naming era 1 and its start row → the same test; the move into era 2 is gone
+- mutation: the pass not waiting for Core's answer after a page that counts rows gone, red in TestLogShip_AStationThatPurgedUnderAnOlderCoreShipsWhatItHolds: "Core at row 0: sent \"1/3-2+1 1/10-6+4\", want \"1/3-2+1\""
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestStationLog_RowsAfterStopsAtAHole`
+- test: `TestStationLog_RowsAfterStopsAtAHole` · pkg `shingoedge/store/stationlog` · run `-run '^TestStationLog_RowsAfterStopsAtAHole$'` · `shingo-edge/store/stationlog/ship_test.go:44` · tags `none`
+- code: STALE (the read starts at the next row held instead of stopping below a hole, and says whether more may be held)
+- assertion map: renamed TestStationLog_RowsAfterIsTheNextRunHeld (same file): id order, the limit, no hole inside a page, the start row's body and StartsIn carry over; a read just below a hole answers the run above it, where it answered none; `Oldest` is deleted with its two assertions (its callers were the gap state and the era started again)
+- mutation: `stationlog.RowsAfter` answering no rows where the next one held is not after+1 (the rule before), red in TestStationLog_RowsAfterIsTheNextRunHeld: "after 3 (limit 10): ids and more [] false, want [5 6 7] false"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom`
+- test: `TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom` · pkg `shingoedge/store/stationlog` · run `-run '^TestStationLog_PurgeKeepsTheRowAClosedSeatReadsItsCartFrom$'` · `shingo-edge/store/stationlog/ship_test.go:188` · tags `none`
+- code: STALE (the seat's closed cart is on its own row (Edge v86 closed_cart), so the purge keeps no row for it)
+- assertion map: a cart a RELEASE closed stays closed through any purge, and a seat whose cart was lifted or that has one open holds none → TestStationLog_AClosedSeatKeepsItsCartThroughThePurge (same file), which also reads the cart the next stroke names; the RELEASE row kept is turned: it goes with the others
+- mutation: `AppendSeat` not writing the column, red in TestStationLog_AClosedSeatKeepsItsCartThroughThePurge: "after the purge seat 1 holds cart 0 closed and its next stroke names 0 closed, want 7001"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### STALE — `TestSeatRepair_TheClosedCartIsReadFromTheStationsLog`
+- test: `TestSeatRepair_TheClosedCartIsReadFromTheStationsLog` · pkg `shingocore/service` · run `-run '^TestSeatRepair_TheClosedCartIsReadFromTheStationsLog$'` · `shingo-core/service/carrier_landing_pending_docker_test.go:807` · tags `docker`
+- code: STALE (Core reads the closed cart from the ask for every station, and no more from its copy of a station's log)
+- assertion map: renamed TestSeatRepair_TheClosedCartIsReadFromTheAsk (same file): the two cases of a station with no log carry over; the cases of a station with a log are turned, for there too the ask alone decides, whether the copy has the RELEASE or not; the boot heartbeat that carries no log decided which of the two was read, and decides nothing now
+- mutation: `Reseat` not reading the ask's closed cart, red in TestSeatRepair_TheClosedCartIsReadFromTheAsk: "a log station whose copy has no RELEASE yet, the ask saw it closed: answered {Landed:true BinID:1 NotYours:false PlacedSeq:1} with 1 landings"
+- coverage Δ: not measured (no before/after profile was taken)
+- citations rewritten: none
+- verified at: the commit that adds this row
+
+### DEAD — `TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt`
+- test: `TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt` · pkg `shingoedge/store` · run `-run '^TestVacuumIfFragmented_RebuildsOnlyWhenFreeSpaceEarnsIt$'` · `shingo-edge/store/retention_test.go:19` @ `896b4cbb` · tags `none`
+- code: DEAD
+- assertion map: `store.VacuumIfFragmented` and its threshold, deleted: the station rebuilds its file no more. That a DELETE gives no disk back, and that the rows after it use the pages it freed → `TestPurge_TheRowsAfterItUseThePagesItFreed` (same file)
+- mutation: the purge deleting nothing, red in TestPurge_TheRowsAfterItUseThePagesItFreed: "after purge 1 and as many rows again the file is 312 pages, was 213 (one run of rows is 48)"
+- coverage Δ: none - the code is gone
+- citations rewritten: the PIN lines naming it sat on the deleted code and went with it; the retention ticker (cmd/shingoedge/main.go) names the new test
+- verified at: the commit that adds this row

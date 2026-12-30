@@ -42,8 +42,8 @@ const ctx = vm.createContext({
     document: { body: { dataset: { stationId: '1' } } },
     setTimeout, clearTimeout,
 });
-vm.runInContext(src + '\nthis.orderStatusLabel = orderStatusLabel; this.STATUS_COLORS = STATUS_COLORS; this.queueCauseWords = queueCauseWords;', ctx);
-const { orderStatusLabel, STATUS_COLORS, queueCauseWords } = ctx;
+vm.runInContext(src + '\nthis.orderStatusLabel = orderStatusLabel; this.STATUS_COLORS = STATUS_COLORS; ', ctx);
+const { orderStatusLabel, STATUS_COLORS } = ctx;
 
 // ── The plain shapes ───────────────────────────────────────────────────
 eq(orderStatusLabel({ order_type: 'complex', status: 'in_transit' }), 'Complex: In transit',
@@ -87,15 +87,6 @@ eq(orderStatusLabel({ id: 5, order_type: 'complex', status: 'faulted',
     'Complex: Faulted — Fault · cannot replan · 3m 12s',
     'a faulted order carries its fault line');
 eq(orderStatusLabel(null), '', 'no order, no label');
-
-// ── The button label's cause words ─────────────────────────────────────
-eq(queueCauseWords('Step 2: Waiting for a slot at SYN_MARKET'), 'Waiting for a slot at SYN_MARKET',
-    'the step prefix strips from the button label');
-eq(queueCauseWords('Waiting for material: ASSY in SYN_MARKET'), 'Waiting for material: ASSY in SYN_MARKET',
-    'a sentence with no step prefix returns whole');
-eq(queueCauseWords(''), '', 'no cause says nothing');
-eq(queueCauseWords('Step 12: Waiting for a slot at SMN_018'), 'Waiting for a slot at SMN_018',
-    'a two-digit step strips too');
 
 // ── The colours ────────────────────────────────────────────────────────
 eq(STATUS_COLORS.queued, 'var(--status-queued-dot)', 'queued reads its tile dot');

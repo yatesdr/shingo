@@ -135,7 +135,7 @@ func readActive(db *sql.DB, now any) (*runEnd, error) {
 		WITH now_sim AS (SELECT COALESCE($1::timestamptz, (SELECT MAX(created_at) FROM order_history)) AS t),
 		     h AS (SELECT order_id, MIN(created_at) AS first_at, MAX(created_at) AS last_at
 		           FROM order_history GROUP BY order_id)
-		SELECT o.id, COALESCE(o.parent_order_id, 0), o.order_type, o.status, o.source_node, o.delivery_node,
+		SELECT o.id, COALESCE(o.parent_order_id, 0), o.order_type, o.status, `+store.SourceNodeSQL("o")+`, o.delivery_node,
 		       `+orders.RequesterSQL("o")+`, o.payload_code, o.robot_id, o.vendor_state,
 		       COALESCE(o.queue_cause, ''), o.queue_reason, o.steps_json, o.wait_index,
 		       o.edge_uuid, COALESCE(o.sibling_order_uuid, ''), o.asked_vendor_order_id,

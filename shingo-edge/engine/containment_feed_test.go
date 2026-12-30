@@ -114,8 +114,7 @@ func TestContainmentCopy_SurvivesARestart(t *testing.T) {
 	testutil.MustNoErr(t, first.ApplyContainmentSnapshot(snap), "apply")
 
 	second := testEngine(t, db)
-	second.loadFeedCopies()
-	second.loadContainmentCopy()
+	second.copies.Load()
 	st, held := second.LocalContainment()
 	if !held || len(st.Containment) != 1 || st.Containment[0].Reason != "burr" || len(st.Destinations) != 1 {
 		t.Fatalf("after restart: LocalContainment = %+v, %v", st, held)
@@ -130,13 +129,47 @@ func TestContainmentCopy_SurvivesARestart(t *testing.T) {
 	testutil.MustNoErr(t, db.SaveFeedCopy(store.FeedCopy{Feed: protocol.FeedContainment, Digest: snap.Digest,
 		Body: "{not json", ReceivedAt: time.Now()}), "corrupt the body")
 	third := testEngine(t, db)
-	third.loadFeedCopies()
-	third.loadContainmentCopy()
+	third.copies.Load()
 	if _, held := third.LocalContainment(); held {
 		t.Error("an undecodable body is held")
 	}
 	if got := third.FeedDigests()[protocol.FeedContainment]; got != "" {
 		t.Errorf("an undecodable body's digest is quoted: %q", got)
+	}
+}
+
+// TestContainmentCopy_ARestartDecidesOnlyAfterItsOwnAck: the copy a restart
+// reads back is not decided from on an ack the last process's heartbeat drew,
+// though that ack quotes the copy's digest; it is once an ack to this
+// process's own heartbeat confirms it. Each ack goes through the gate and then
+// OnCoreAck, as main.go's ack closure takes it
+// (TestInboundGate_OnlyAnAnswerToThisProcessMovesAnything).
+// POSSIBLY DEAD: quality containment. Nothing starts it until a claim names a containment destination.
+func TestContainmentCopy_ARestartDecidesOnlyAfterItsOwnAck(t *testing.T) {
+	t.Parallel()
+	db := testEngineDB(t)
+	first := testEngine(t, db)
+	snap := containmentTestSnapshot(t, "burr")
+	testutil.MustNoErr(t, first.ApplyContainmentSnapshot(snap), "apply")
+
+	second := testEngine(t, db)
+	second.copies.Load()
+	ack := &protocol.EdgeHeartbeatAck{ServerTS: time.Now().UTC(),
+		Feeds: map[string]string{protocol.FeedContainment: snap.Digest}}
+	take := func(corID string) {
+		if second.TakeCoreAnswer(protocol.SubjectEdgeHeartbeatAck, corID) {
+			second.OnCoreAck(ack)
+		}
+	}
+	second.SentToCore(protocol.SubjectEdgeHeartbeat, "hb-second")
+
+	take("hb-first")
+	if _, err := second.containmentForDecision("QH.A"); err == nil {
+		t.Error("the restarted Edge decides from its read-back copy on the last process's ack")
+	}
+	take("hb-second")
+	if _, err := second.containmentForDecision("QH.A"); err != nil {
+		t.Errorf("after its own heartbeat's ack the restarted Edge still refuses: %v", err)
 	}
 }
 

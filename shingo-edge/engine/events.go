@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"fmt"
+
 	"shingo/protocol"
 	"shingo/protocol/eventbus"
 	"shingoedge/domain"
@@ -15,10 +17,6 @@ const (
 	EventCounterRead EventType = iota + 1
 	EventCounterDelta
 	EventCounterReadError
-	// EventLineCounterDelta is a station counter's counted strokes
-	// (LineCounterDeltaEvent): the positions bound to it are charged. It runs
-	// no hourly, snapshot or Core path — the production counter is the record.
-	EventLineCounterDelta
 
 	// Order events
 	EventOrderCreated
@@ -104,8 +102,8 @@ const (
 
 	// EventContainmentUpdated fires when the Edge's held copy of Core's
 	// containment feed changes digest — a snapshot applied that differs from
-	// the one held — and when the copy crosses FeedAsOfAfter either way
-	// (feeds.go crossingsLocked), since the page shows its "as of". The
+	// the one held — and when the copy becomes old or stops being it
+	// (announceCrossings), since the page shows its "as of". The
 	// containment page reloads on it; an identical re-send does not fire it.
 	EventContainmentUpdated
 
@@ -152,9 +150,18 @@ const (
 	// EventChangeoverVerifyCleared fires when a standing post-cutover flag
 	// clears, by whatever path (ClearPostCutoverFlag): the press now reports a
 	// part of the style it was set to, the station's Dismiss or Update CATID, a
-	// new changeover, a switch. Every station of the process takes the banner
-	// down (SSE "changeover-verify-cleared").
+	// switch. Every station of the process takes the banner down (SSE
+	// "changeover-verify-cleared"). A START clears nothing: while its changeover
+	// stands, the flag is read as acted on (processes.LatestFlaggedChangeover).
 	EventChangeoverVerifyCleared
+
+	// EventChangeoverChanged fires when the engine changes a changeover with
+	// no door to tell the stations (ChangeoverChangedEvent): a CANCEL marked it
+	// cancelling, a cancel finished (finishCancelIfClear), in the tap or after
+	// it, Core's refusal of a CANCEL put it back to active (cancelRefused), or a
+	// refused cutover put a side back to waiting (swapFilledSides).
+	// The stations are told as a door tells them (SSE "changeover-update").
+	EventChangeoverChanged
 )
 
 // Event is the envelope emitted by the Engine's EventBus.
@@ -175,14 +182,17 @@ type CounterReadEvent struct {
 	Value            int64  `json:"value"`
 }
 
-// CounterDeltaEvent is emitted when production count increases.
+// CounterDeltaEvent is a counter's strokes once they are counted
+// (Engine.countRead), for the pages: the process's production counter's, its
+// point named, or a station counter's, CounterID named.
 //
 // StyleID is the ATTRIBUTED style (attributeTick): the style that runs the
-// part the PLC reported, or the reporting point's when the part says nothing.
-// CATID is that part ("" when none) and Kind how the style was decided.
+// part the PLC reported, or the counter's when the part says nothing. CATID is
+// that part ("" when none) and Kind how the style was decided.
 type CounterDeltaEvent struct {
 	eventbus.PayloadBase
 	ReportingPointID int64        `json:"reporting_point_id"`
+	CounterID        int64        `json:"counter_id,omitempty"`
 	ProcessID        int64        `json:"process_id"`
 	StyleID          int64        `json:"style_id"`
 	CATID            string       `json:"catid,omitempty"`
@@ -193,28 +203,14 @@ type CounterDeltaEvent struct {
 	// threshold, "reset" backward (Delta is then the new count). A record
 	// only; every consumer counts the delta whatever it says.
 	Anomaly string `json:"anomaly"`
-	// Counted: the strokes were counted before the event (a counted poll's
-	// transaction, Engine.countRead), so the engine's subscriber counts
-	// nothing again. An event emitted without it is counted by the subscriber
-	// in a count of its own (countTickEvent).
-	Counted bool `json:"-"`
 }
 
-// LineCounterDeltaEvent is one station counter's counted strokes, with the
-// identity the poll attributed them (plc.EventEmitter.AttributeTick against
-// the process's active style).
-type LineCounterDeltaEvent struct {
-	eventbus.PayloadBase
-	CounterID int64        `json:"counter_id"`
-	ProcessID int64        `json:"process_id"`
-	StyleID   int64        `json:"style_id"`
-	CATID     string       `json:"catid,omitempty"`
-	Kind      plc.TickKind `json:"kind,omitempty"`
-	Delta     int64        `json:"delta"`
-	Anomaly   string       `json:"anomaly"`
-	// Counted says the strokes were counted in their read's transaction
-	// (Engine.countLineRead): the engine's subscriber does not count them again.
-	Counted bool `json:"-"`
+// source names the counter in a log line: "rp=N" or "lc=N".
+func (d CounterDeltaEvent) source() string {
+	if d.CounterID != 0 {
+		return fmt.Sprintf("lc=%d", d.CounterID)
+	}
+	return fmt.Sprintf("rp=%d", d.ReportingPointID)
 }
 
 // OrderCreatedEvent is emitted when a new order is placed.
@@ -288,6 +284,14 @@ type BoardNudgeEvent struct {
 	OrderID       int64  `json:"order_id,omitempty"`
 	OrderUUID     string `json:"order_uuid"`
 	ProcessNodeID *int64 `json:"process_node_id,omitempty"`
+}
+
+// ChangeoverChangedEvent is EventChangeoverChanged's payload: what happened
+// to the process's changeover, in a changeover-update's words ("cancelled").
+type ChangeoverChangedEvent struct {
+	eventbus.PayloadBase
+	ProcessID int64  `json:"process_id"`
+	Action    string `json:"action"`
 }
 
 // ContainmentUpdatedEvent names the digest of the containment copy just held.
@@ -395,18 +399,17 @@ type OrderDeliveredEvent struct {
 	// to resolve the process node when ProcessNodeID is absent.
 	DeliveryNode string `json:"delivery_node,omitempty"`
 	// BinDestNode is the Core dot-name of the node the carried bin came to rest
-	// at, set only for multi-tote deliveries, where Core already selected the
-	// one bin destined for the consuming process node. When present,
-	// deliveredAtNode checks iff BinDestNode == the node's CoreNodeName,
-	// trusting Core's per-bin resolution over the steps' final dropoff (which
-	// for a swap names the last leg, not where this bin landed). Empty for
-	// single-bin orders.
+	// at: for a multi-tote delivery the one bin Core selected for the
+	// consuming process node, for a single-bin order its one bin. When
+	// present, deliveredAtNode checks iff BinDestNode == the node's
+	// CoreNodeName, trusting Core's per-bin resolution over the steps' final
+	// dropoff (which for a swap names the last leg, not where this bin
+	// landed). Empty from an older Core for a single-bin order.
 	BinDestNode string `json:"bin_dest_node,omitempty"`
-	// FromNotice says an order.delivered is behind this event: the notice's
-	// handler (orders.HandleDeliveredNotice) sets it. Either way the event
-	// binds nothing.
-	// False is a delivered no notice carried (a version-0 reconcile snapshot):
-	// always said, and no auto-clear.
+	// FromNotice says an order.delivered is behind this event: the order's row
+	// has its facts (domain.Order.DeliveredDest), or it is the fallback's. False
+	// is a delivered no notice carried (a version-0 reconcile snapshot). Either
+	// way the event binds nothing.
 	FromNotice bool `json:"from_notice,omitempty"`
 }
 

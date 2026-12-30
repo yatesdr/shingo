@@ -15,11 +15,19 @@ import (
 	"time"
 )
 
+// testServer is a server and a client of it with connections of its own: a
+// closing httptest.Server closes the idle ones of http.DefaultTransport, which
+// the tests beside it would share.
 func testServer(handler http.HandlerFunc) (*httptest.Server, *Client) {
 	srv := httptest.NewServer(handler)
 	client := NewClient(srv.URL, 5*time.Second)
+	client.httpClient.Transport = &http.Transport{DisableKeepAlives: true}
 	return srv, client
 }
+
+// unreachable is a client of an address no server has. A closed test server's
+// will not do: a test beside it can be given its port.
+func unreachable() *Client { return NewClient("http://localhost:1", time.Second) }
 
 // requireHTTPError fails unless err is the status check's refusal of status.
 // An error status usually comes with a body that fails the decode as well, so

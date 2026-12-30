@@ -614,6 +614,7 @@ func TestFakeUnreadable_ATagErrorsWhileItsLineCounts(t *testing.T) {
 	f := NewFakeClient(ctx, twoProcessCfg(), m)
 	m.Advance(time.Second)
 	waitForCounter(t, f, "PRESS-1", "PRESS-1_COUNTER", 2)
+	waitForCounter(t, f, "LINE1-IN", "LINE1-IN_COUNTER", 1)
 	testutil.MustNoErr(t, f.WriteTagValue(ctx, "PRESS-1", "PRESS-1_COUNTER", Unreadable(true)), "unreadable")
 	tags, err := f.ListTags(ctx, "PRESS-1")
 	testutil.MustNoErr(t, err, "ListTags")
@@ -628,6 +629,8 @@ func TestFakeUnreadable_ATagErrorsWhileItsLineCounts(t *testing.T) {
 		if !waitFor(2*time.Second, func() bool { return lineOf(t, f, "PRESS-1").Loads == k }) {
 			t.Fatalf("the line never took load %d while its counter was unreadable", k)
 		}
+		// Each line ticks on its own goroutine and drops a tick it is not ready for.
+		waitForCounter(t, f, "LINE1-IN", "LINE1-IN_COUNTER", k)
 	}
 	if st := lineOf(t, f, "PRESS-1"); st.Counter != 8 {
 		t.Fatalf("the line while unreadable = %+v; want it counting on to 8", st.LineState)

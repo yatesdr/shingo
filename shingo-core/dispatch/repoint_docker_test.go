@@ -3,6 +3,7 @@
 package dispatch
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
+	"shingocore/domain"
 	"shingocore/internal/testdb"
 	"shingocore/store"
 	"shingocore/store/bins"
@@ -379,8 +381,8 @@ func TestByContents_ACarrierBroughtBackToItsPositionHasNotLeft(t *testing.T) {
 	prNode(t, c.db, "RPF-PH")
 	stage := prNode(t, c.db, "RPF-STAGE")
 	c.carrier(40)
-	prSubmitLeg(c.d, "rpf-round-trip", "", c.part, c.line.Name, prPick(c.line.Name), prDrop(stage.Name),
-		prWait(stage.Name), prPick(stage.Name), prDrop(c.line.Name))
+	prSubmitLeg(c.d, "rpf-round-trip", "", c.part, c.line.Name, prTake(protocol.TakesOld, c.line.Name), prDrop(stage.Name),
+		prWait(stage.Name), prTake(protocol.TakesOwn, stage.Name), prDrop(c.line.Name))
 	o := prReloadUUID(t, c.db, "rpf-round-trip")
 	steps, ok := decodeSteps(o.StepsJSON)
 	if !ok {
@@ -392,6 +394,58 @@ func TestByContents_ACarrierBroughtBackToItsPositionHasNotLeft(t *testing.T) {
 	got, _ := decodeSteps(prReload(t, c.db, o.ID).StepsJSON)
 	if f := lastDropIndex(got); f < 0 || got[f].Node != c.line.Name {
 		t.Errorf("stored plan %q, want the carrier back on %s", shape(got), c.line.Name)
+	}
+}
+
+// TestByContents_TheNextBinFromTheOldOnesMarketIsNotTheOldOne: an index line's
+// Robot 1 takes the old bin to the node the next one is fetched from, then brings
+// that one to the back. What the old bin holds moves the old bin's set-down, and
+// the next bin still goes to the back; a station older than the word the same.
+func TestByContents_TheNextBinFromTheOldOnesMarketIsNotTheOldOne(t *testing.T) {
+	t.Parallel()
+	for _, words := range []bool{true, false} {
+		take := func(w protocol.Takes, node string) protocol.ComplexOrderStep {
+			if !words {
+				return prPick(node)
+			}
+			return prTake(w, node)
+		}
+		t.Run(fmt.Sprintf("an unfinished one goes to its partial home, words %v", words), func(t *testing.T) {
+			t.Parallel()
+			c := newRPCell(t, "RPM", protocol.ClaimRoleProduce, "RPM-MKT", "RPM-PH")
+			for _, n := range []string{"RPM-PH", "RPM-MKT", "RPM-BACK"} {
+				prNode(t, c.db, n)
+			}
+			b := c.carrier(40)
+			steps := prResolved(prWait(c.line.Name), take(protocol.TakesOld, c.line.Name), prDrop("RPM-MKT"),
+				take(protocol.TakesNew, "RPM-MKT"), prDrop("RPM-BACK"))
+			steps[0].WaitKind = WaitKindStation
+			got := shape(c.release(c.stagedLeg("rpm-leg", b, steps...), 40))
+			want := "wait@RPM-LINE:station pickup@RPM-LINE dropoff@RPM-PH pickup@RPM-MKT dropoff@RPM-BACK"
+			if got != want {
+				t.Errorf("stored plan\n  got  %s\n  want %s", got, want)
+			}
+		})
+		t.Run(fmt.Sprintf("a contained one goes to containment, words %v", words), func(t *testing.T) {
+			t.Parallel()
+			db := testDB(t)
+			prod, market, _ := containmentFixture(t, db)
+			testutil.MustNoErr(t, db.CreatePayload(&payloads.Payload{Code: "PART-QC", UOPCapacity: 10}), "the part")
+			prNode(t, db, "PROD-QC-BACK")
+			d, _ := newTestDispatcherWithResolver(t, db)
+			makeLoaderBin(t, db, "PART-QC", prod.ID, "qc-old", 10, time.Now().UTC())
+			next := take(protocol.TakesNew, market.Name)
+			next.Empty = true
+			makeEmptyBin(t, db, market.ID, "qc-next")
+			prSubmitLeg(d, "qc-market", "", "PART-QC", prod.Name, prWait(prod.Name), take(protocol.TakesOld, prod.Name),
+				prDrop(market.Name), next, prDrop("PROD-QC-BACK"))
+			prScanPass(t, d, db, "qc-market")
+			steps, _ := decodeSteps(prReloadUUID(t, db, "qc-market").StepsJSON)
+			got, want := shape(steps), "wait@PROD-QC pickup@PROD-QC dropoff@QC-HOLD pickup@FGN-QC dropoff@PROD-QC-BACK"
+			if got != want {
+				t.Errorf("stored plan\n  got  %s\n  want %s", got, want)
+			}
+		})
 	}
 }
 
@@ -456,4 +510,132 @@ func TestByContents_ACarrierOfAnotherPartGoesToItsOwnHome(t *testing.T) {
 			t.Errorf("the move goes to %q, want %s, which it was sent to on purpose", o.DeliveryNode, away.Name)
 		}
 	})
+}
+
+// stepsTold is the plans the order's station was told (OrderUpdate.Steps), in
+// the order they were queued, each with the version its update carries.
+func stepsTold(t *testing.T, db *store.DB, uuid string) (told []protocol.OrderSteps, versions []int64) {
+	t.Helper()
+	msgs, err := db.ListPendingOutbox(500)
+	testutil.MustNoErr(t, err, "list outbox")
+	for _, m := range msgs {
+		var env protocol.Envelope
+		var u protocol.OrderUpdate
+		if m.MsgType != protocol.TypeOrderUpdate || json.Unmarshal(m.Payload, &env) != nil ||
+			json.Unmarshal(env.Payload, &u) != nil || u.OrderUUID != uuid || u.Steps == nil {
+			continue
+		}
+		told, versions = append(told, *u.Steps), append(versions, u.Version)
+	}
+	return told, versions
+}
+
+// TestRepoint_TheStationIsToldTheMovedDropOnce: a drop Core moves at a release
+// (here by what the carrier holds) changes the plan the station sees, so the
+// write bumps the order's version and tells the station once, on the order
+// update, the plan as it sees it: its own steps, the drop where it now goes,
+// none of Core's waits.
+func TestRepoint_TheStationIsToldTheMovedDropOnce(t *testing.T) {
+	t.Parallel()
+	c := newRPCell(t, "RPT", protocol.ClaimRoleConsume, "RPT-MKT", "")
+	tellToStations(c.db)
+	mkt, lane, slots := rpLanedGroup(t, c.db, "RPT-MKT")
+	b := c.carrier(40)
+	o := c.stagedLeg("rpt-leg", b, rlWait(c.line.Name, WaitKindStation), vsPick(c.line.Name), laneWait(mkt, lane),
+		resolvedStep{Action: protocol.ActionDropoff, Node: slots[0].Name, Group: mkt.Name})
+
+	steps := c.release(o, 0)
+
+	told, versions := stepsTold(t, c.db, o.EdgeUUID)
+	if len(told) != 1 {
+		t.Fatalf("the station was told the plan %d times (%+v), want once", len(told), told)
+	}
+	f := lastDropIndex(steps)
+	want := []protocol.ComplexOrderStep{
+		{Action: protocol.ActionWait, Node: c.line.Name, WaitKind: protocol.WaitKindStation},
+		{Action: protocol.ActionPickup, Node: c.line.Name},
+		{Action: protocol.ActionDropoff, Node: steps[f].Node},
+	}
+	if !domain.SameStationSteps(told[0], protocol.OrderSteps{Steps: want}) || !strings.HasPrefix(steps[f].Node, "RPT-KAN-") {
+		t.Errorf("the station was told %+v, want %+v with the drop at the kanban", told[0], want)
+	}
+	if fresh := prReload(t, c.db, o.ID); versions[0] <= o.Version || versions[0] > fresh.Version {
+		t.Errorf("the tell carries version %d; the order was at %d and is now at %d: the write that told bumped it",
+			versions[0], o.Version, fresh.Version)
+	}
+}
+
+// TestRepoint_ARePlanOfCoresOwnWaitsTellsNothing: a drop moved from a lane's
+// slot to a flat slot of the same group, the group the station named, drops
+// Core's lane wait and changes nothing the station sees: the version stands
+// and nothing is told.
+func TestRepoint_ARePlanOfCoresOwnWaitsTellsNothing(t *testing.T) {
+	t.Parallel()
+	c := newRPCell(t, "RPW", protocol.ClaimRoleConsume, "RPW-MKT", "")
+	tellToStations(c.db)
+	mkt, lane, slots := rpLanedGroup(t, c.db, "RPW-MKT")
+	flat := &nodes.Node{Name: "RPW-MKT-F1", ParentID: &mkt.ID, Enabled: true}
+	testutil.MustNoErr(t, c.db.CreateNode(flat), "a flat slot of the group")
+	b := c.carrier(40)
+	o := c.stagedLeg("rpw-leg", b, rlWait(c.line.Name, WaitKindStation), vsPick(c.line.Name), laneWait(mkt, lane),
+		resolvedStep{Action: protocol.ActionDropoff, Node: slots[0].Name, Group: mkt.Name})
+	steps, _ := decodeSteps(o.StepsJSON)
+
+	out, err := c.d.repoint(o, steps, stepMove{at: 3, action: protocol.ActionDropoff, node: flat.Name, group: mkt.Name},
+		&spliceFrom{at: 1})
+
+	testutil.MustNoErr(t, err, "the move to the flat slot")
+	if got := shape(out); got != "wait@RPW-LINE:station pickup@RPW-LINE dropoff@RPW-MKT-F1" {
+		t.Fatalf("fixture: the stored plan %q, want the lane wait gone in front of the flat slot", got)
+	}
+	if told, _ := stepsTold(t, c.db, o.EdgeUUID); len(told) != 0 {
+		t.Errorf("a re-plan of Core's own wait and slot told the station %+v", told)
+	}
+	if fresh := prReload(t, c.db, o.ID); fresh.Version != o.Version {
+		t.Errorf("a re-plan of Core's own wait and slot moved the version %d → %d", o.Version, fresh.Version)
+	}
+}
+
+// TestRepoint_ReplacingTheRestSendsTheCarriedBinHome: a robot standing at the
+// line's wait with its bin on board is given a new rest, one drop at a home in
+// a laned group. The door keeps the steps the fleet has, splices the home's
+// lane wait in front of the drop, walks the carts again (the carried bin's
+// set-down is now the home), moves delivery_node to it, and tells the station
+// once: its plan with the drop at the home's group and no lane wait.
+func TestRepoint_ReplacingTheRestSendsTheCarriedBinHome(t *testing.T) {
+	t.Parallel()
+	c := newRPCell(t, "RPR", protocol.ClaimRoleConsume, "RPR-OUT", "")
+	tellToStations(c.db)
+	home, lane, slots := rpLanedGroup(t, c.db, "RPR-HOME")
+	src := prNode(t, c.db, "RPR-SRC")
+	b := c.carrier(40)
+	o := c.stagedLeg("rpr-leg", b, vsPick(src.Name), rlWait(c.line.Name, WaitKindStation), vsDrop(c.line.Name))
+	steps, _ := decodeSteps(o.StepsJSON)
+
+	out, err := c.d.repoint(o, steps, planRest{steps: []resolvedStep{
+		{Action: protocol.ActionDropoff, Node: slots[0].Name, Group: home.Name}}}, &spliceFrom{at: 2})
+
+	testutil.MustNoErr(t, err, "the new rest")
+	if got := shape(out); got != fmt.Sprintf("pickup@RPR-SRC wait@RPR-LINE:station wait@RPR-HOME-WAIT:lane dropoff@%s", slots[0].Name) {
+		t.Errorf("stored plan %q, want the lift and the line's wait kept, the home's lane wait and its drop", got)
+	}
+	if out[2].WaitLane != lane.ID {
+		t.Errorf("the lane wait names lane %d, want the home's %d", out[2].WaitLane, lane.ID)
+	}
+	fresh := prReload(t, c.db, o.ID)
+	if fresh.DeliveryNode != slots[0].Name {
+		t.Errorf("delivery_node %q, want the home's slot %s", fresh.DeliveryNode, slots[0].Name)
+	}
+	if lifts := testdb.CartLifts(t, c.db, o.ID); len(lifts) != 1 || lifts[0].BinID != b.ID || lifts[0].To != slots[0].Name {
+		t.Errorf("the carts after the new rest: %+v, want bin %d set down at %s", lifts, b.ID, slots[0].Name)
+	}
+	told, _ := stepsTold(t, c.db, o.EdgeUUID)
+	want := []protocol.ComplexOrderStep{
+		{Action: protocol.ActionPickup, Node: src.Name},
+		{Action: protocol.ActionWait, Node: c.line.Name, WaitKind: protocol.WaitKindStation},
+		{Action: protocol.ActionDropoff, Node: home.Name},
+	}
+	if len(told) != 1 || !domain.SameStationSteps(told[0], protocol.OrderSteps{Steps: want}) {
+		t.Errorf("the station was told %+v, want once: %+v", told, want)
+	}
 }

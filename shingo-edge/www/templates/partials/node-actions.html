@@ -1,17 +1,26 @@
 {{define "nodeActions"}}
-{{/* A node's progress, in words. START orders every robot; the row says where its orders stand. Retry (START's plan for this one node, ReplanChangeoverNode) and Skip (switch-node) are the row's two acts where a person decides. */}}
+{{/* A node's progress, in words. A position's robots are ordered once nothing old works it (waiting until then, Engine.planClearPositions); the row says where its orders stand. Where a person decides, the row offers Skip (switch-node), and Retry (START's plan for this one node, ReplanChangeoverNode) in the states it admits. */}}
 {{if eq .State "unchanged"}}
     <span style="color:var(--text-muted);font-size:0.85rem">No change needed</span>
-{{else if or (eq .State "switched") (eq .State "verified") (eq .State "released")}}
+{{else if or (eq .State "switched") (eq .State "released")}}
     <span style="color:var(--text-muted);font-size:0.85rem">Complete</span>
 {{else if eq .State "swap_required"}}
+    {{/* No order was made: the pulling side of a Sequential pair until its partner's new bin is there (HeldFor: Retry's door refuses it, so the row says what orders it), one that could not be planned then (its reason), or one the Edge stopped before ordering. */}}
+    {{if .SkipNote}}<div style="font-size:0.85rem;margin-bottom:0.35rem">{{.SkipNote}}</div>{{end}}
+    {{if .HeldFor}}
+    <span style="font-size:0.85rem">Ordered once {{.HeldFor}} has its new bin</span>
+    {{else}}
     <span style="font-size:0.85rem">Not ordered yet</span>
+    <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/replan-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Retry</button>
+    {{end}}
+    <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
+{{else if eq .State "waiting"}}
+    {{/* Not ordered yet: it is ordered once Core has answered the start, or the ask has lapsed, and no robot of the old style works this position (Engine.planClearPositions). Skip as on a position not ordered. */}}
+    {{if .SkipNote}}<div style="font-size:0.85rem;margin-bottom:0.35rem">{{.SkipNote}}</div>{{end}}
+    <span style="font-size:0.85rem">Ordered once Core has answered and the robots already in process here are clear</span>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
 {{else if eq .State "staging_requested"}}
     <span style="font-size:0.85rem">Robots ordered: in progress</span>
-{{else if eq .State "staged"}}
-    <span style="font-size:0.85rem">New bin staged</span>
-    <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
 {{else if eq .State "empty_requested"}}
     <span style="font-size:0.85rem">Old bin being taken away</span>
 {{else if eq .State "line_cleared"}}
@@ -21,12 +30,14 @@
     <span style="font-size:0.85rem">Line cleared: new bin to come</span>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
     {{end}}
-{{else if eq .State "release_requested"}}
-    <span style="font-size:0.85rem">New bin on its way</span>
 {{else if eq .State "error"}}
     {{/* The reason is the one START (or Retry) gave (failNodeTask). */}}
     {{if .SkipNote}}<div style="font-size:0.85rem;margin-bottom:0.35rem">{{.SkipNote}}</div>{{end}}
+    {{if .HeldFor}}
+    <span style="font-size:0.85rem">Retry once {{.HeldFor}} has its new bin</span>
+    {{else}}
     <button class="btn btn-sm btn-danger" hx-post="/api/processes/{{.ProcessID}}/changeover/replan-node/{{.ProcessNodeID}}" hx-swap="none">Retry</button>
+    {{end}}
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
 {{else if eq .State "capacity_blocked"}}
     {{/* Round-3 Item C: drop's evac order failed at Core because the downstream storage destination is full / saturated. Distinct from "error" (operator intervention required). */}}
@@ -34,11 +45,6 @@
     <span style="font-size:0.85rem">Waiting for downstream capacity</span>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/replan-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Retry</button>
     <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/switch-node/{{.ProcessNodeID}}" hx-swap="none" style="margin-left:0.5rem">Skip</button>
-{{else if eq .State "awaiting_material"}}
-    {{/* C(ii): Core parked this node's supply order — the material pool at its own node is dry. It un-parks by itself when material shows up. Abandon cancels BOTH halves (refused with a toast while the evac robot is mid-move); Accept Half-Swap keeps the evacuation and cancels only the supply. */}}
-    <button class="btn btn-sm" disabled style="opacity:0.5">Waiting for material at the line...</button>
-    <button class="btn btn-sm btn-danger" hx-post="/api/processes/{{.ProcessID}}/changeover/abandon-node/{{.ProcessNodeID}}" hx-swap="none">Abandon</button>
-    <button class="btn btn-sm" hx-post="/api/processes/{{.ProcessID}}/changeover/abandon-node/{{.ProcessNodeID}}?accept_half=1" hx-swap="none" style="margin-left:0.5rem">Accept Half-Swap</button>
 {{else if eq .State "abandoned"}}
     <button class="btn btn-sm" disabled style="opacity:0.5">Supply abandoned</button>
 {{else if eq .State "cancelled"}}

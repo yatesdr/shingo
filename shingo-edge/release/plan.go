@@ -439,23 +439,28 @@ type ChangeoverPlan struct {
 	Tasks   []TaskPlan
 }
 
-// PlanChangeover decides which tasks a changeover release covers. A task that
-// is `unchanged`, or not the clicked node, is out of scope. A sweep declines,
-// and names, a position the line pulls from (G5) or whose pull state cannot be
-// read; a click at the node leaves it to the trunk, which moves the line. Each
-// covered task's legs are then the act's (PlanAct). The count (Slot.Count)
-// rides the leg whose release lifts the cart on the task's node (Task.Lifts),
-// whichever pointer it is under. A produce release ships no count (its ingest
-// is the bin's count), so a produce task's evac keeps the count and its supply
-// none: there the count reaches only U1, and a supply's U1 would ask for the
-// order's part, on a sequential press's parked position the incoming style's.
-func PlanChangeover(c Changeover) ChangeoverPlan {
+// PlanChangeover decides which tasks a changeover release covers; one being
+// cancelled (f.Cancelling, G10) releases nothing, and a click at a position not
+// ordered for is refused (Task.Waiting). A task unchanged, waiting, or not the
+// clicked node is out of scope. A sweep declines, and names, a position the
+// line pulls from (G5) or whose pull cannot be read; a click there leaves it to
+// the trunk, which moves the line. Each covered task's legs are then the act's
+// (PlanAct). The count (Slot.Count) rides the leg whose release lifts the cart
+// on the task's node (Task.Lifts). A produce release ships no count (its ingest
+// is the bin's), so its evac keeps the count and its supply none.
+func PlanChangeover(c Changeover, f ActFacts) ChangeoverPlan {
 	if c.ReadErr != nil {
 		return ChangeoverPlan{Refusal: c.ReadErr}
+	}
+	if f.Cancelling {
+		return ChangeoverPlan{Refusal: ErrChangeoverCancelling}
 	}
 	out := ChangeoverPlan{Tasks: make([]TaskPlan, 0, len(c.Tasks))}
 	for i, t := range c.Tasks {
 		tp := TaskPlan{Task: i, InScope: t.InScope}
+		if t.Waiting && !c.Sweep {
+			return ChangeoverPlan{Refusal: NotOrderedAt(t.CoreName)}
+		}
 		if !t.InScope {
 			out.Tasks = append(out.Tasks, tp)
 			continue

@@ -42,6 +42,7 @@ func setLive(cm *catidMonitor, pid int64, v string) {
 		lastConfirmed: v, seenValue: v != "", confirmedAt: now, lastOKAt: now}
 	cm.mu.Unlock()
 	cm.snapshots.Store(pid, &catidSnapshot{value: v, lastOK: now})
+	goodForTheTest(cm, pid)
 }
 
 func healthKinds(t *testing.T, eng *Engine, pid int64) map[string]CatidHealthItem {
@@ -71,6 +72,39 @@ func TestCatidHealth_WrongPartNamesTheStyleItIsCountedAs(t *testing.T) {
 	it = healthKinds(t, eng, pid)[catidKindWrongPart]
 	if strings.Contains(it.Detail, " as ") || it.Data["counting_as"] != "" {
 		t.Errorf("held: %q %v, want no style named", it.Detail, it.Data)
+	}
+}
+
+// TestCatidHealth_TheOfferedStartWaitsForCore: the changeover the item offers
+// is greyed (Waits) until this Edge has heard Core since it started, as START
+// is refused until then.
+func TestCatidHealth_TheOfferedStartWaitsForCore(t *testing.T) {
+	t.Parallel()
+	eng, _, pid, a, b, cm := switchRig(t, "prompt")
+	mirrorNode(t, eng, pid, a, b, "N-MIRROR", "PART-A1", "PART-B1", 9741)
+	changedTo(cm, pid, "1002", time.Now().Add(-5*time.Minute))
+	countedStroke(eng, pid, a)
+	freshRead(cm, pid)
+	waits := func() bool {
+		t.Helper()
+		items, err := eng.CatidHealth(pid)
+		testutil.MustNoErr(t, err, "the items")
+		for _, it := range items {
+			if it.Action != nil {
+				wire, err := json.Marshal(it.Action)
+				testutil.MustNoErr(t, err, "the action as the page reads it")
+				return strings.Contains(string(wire), `"waits":true`)
+			}
+		}
+		t.Fatalf("no item offers the changeover: %+v", items)
+		return false
+	}
+	if !waits() {
+		t.Error("before Core is heard the offered START may be pressed, want it greyed")
+	}
+	holdActableBins(t, eng)
+	if waits() {
+		t.Error("with Core heard the offered START is greyed, want it pressable")
 	}
 }
 
@@ -105,7 +139,7 @@ func TestCatidHealth_EveryItemShowsWhileTrueAndClears(t *testing.T) {
 			}},
 		{catidKindChangeoverWaits,
 			func(t *testing.T, eng *Engine, db *store.DB, pid, a, b int64, cm *catidMonitor) {
-				_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+				_, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 				testutil.MustNoErr(t, err, "open a changeover")
 				setLive(cm, pid, "1002")
 			},
@@ -206,7 +240,7 @@ func TestCatidHealth_IdentityNoneIsNotAnItem(t *testing.T) {
 func TestCatidHealth_ChangeoverWaitingNamesTheTargetAndItsGate(t *testing.T) {
 	t.Parallel()
 	eng, _, pid, a, b, cm := healthRig(t, "1001")
-	co, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	co, err := eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover to B")
 	setLive(cm, pid, "1002")
 	it, ok := healthKinds(t, eng, pid)[catidKindChangeoverWaits]
@@ -228,7 +262,7 @@ func TestCatidHealth_NoCATIDsOnlyForActiveAndTarget(t *testing.T) {
 	testutil.MustNoErr(t, err, "style C")
 	testutil.MustNoErr(t, db.SetStyleExpectedCATID(a, ""), "unpin A")
 	testutil.MustNoErr(t, db.SetStyleExpectedCATID(b, ""), "unpin B")
-	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil, nil)
+	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover to B")
 
 	items, err := eng.CatidHealth(pid)

@@ -338,8 +338,8 @@ func BinWatchDigest(nodes []string) (string, error) {
 
 // CellCatalogDigest is the digest of an Edge's cell catalog: cells by label,
 // nil as empty. A cell's binding order is data where Core reads it: the first
-// binding's process is the cell's primary and the rest its satellites
-// (service.deriveCellConfig), so the order of processes is kept. Bindings of
+// process that runs a style, else the first, is the cell's primary and the rest
+// its satellites (service.deriveCellConfig), so the order is kept. Bindings of
 // one process side by side differ only in what Core does not order by, and the
 // Edge's builder leaves them in an unstable order (it sorts by process alone),
 // so the copy sorts each such run by (style, tag): a rebuild of the same points

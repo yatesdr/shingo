@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -105,6 +107,8 @@ type fakeBroker struct {
 	refused  atomic.Int64
 	mu       sync.Mutex
 	subjects []string
+	// ids is the envelope id of each record, beside its subject.
+	ids []string
 }
 
 func (b *fakeBroker) RoundTrip(_ context.Context, _ net.Addr, req kafkago.Request) (kafkago.Response, error) {
@@ -130,7 +134,8 @@ func (b *fakeBroker) RoundTrip(_ context.Context, _ net.Addr, req kafkago.Reques
 						break
 					}
 					var env struct {
-						P struct {
+						ID string `json:"id"`
+						P  struct {
 							Subject string `json:"subject"`
 						} `json:"p"`
 					}
@@ -147,6 +152,7 @@ func (b *fakeBroker) RoundTrip(_ context.Context, _ net.Addr, req kafkago.Reques
 					}
 					b.mu.Lock()
 					b.subjects = append(b.subjects, subject)
+					b.ids = append(b.ids, env.ID)
 					b.mu.Unlock()
 				}
 				rt.Partitions = append(rt.Partitions, produceAPI.ResponsePartition{Partition: p.Partition})
@@ -223,6 +229,47 @@ func TestHeartbeater_ABootBurstThatMetNoBrokerGoesOutWhenItAnswers(t *testing.T)
 	// What main owes after the burst (its boot reconcile), once, after it.
 	if n := afterBursts.Load(); n != 1 {
 		t.Errorf("AfterOwedBurst ran %d times, want once, after the late burst", n)
+	}
+}
+
+// TestHeartbeater_TellsEachRegisterAndHeartbeatBeforeItGoes: the boot burst
+// tells SendingFn the subject and envelope id of its register and its
+// heartbeat, each before the broker has it, so Core's answer cannot reach the
+// gate first (engine TakeCoreAnswer); the asks Core answers otherwise (the
+// node list, the catalog) are not told. A real Heartbeater on a real Client
+// over the fake broker.
+func TestHeartbeater_TellsEachRegisterAndHeartbeatBeforeItGoes(t *testing.T) {
+	t.Parallel()
+	broker := &fakeBroker{}
+	broker.up.Store(true)
+	c := NewClient(func() config.MessagingConfig { return config.MessagingConfig{} })
+	c.kafkaW = &kafkago.Writer{Addr: kafkago.TCP("broker.test:9092"), Transport: broker, Balancer: &kafkago.Hash{},
+		RequiredAcks: kafkago.RequireOne, BatchTimeout: time.Millisecond}
+	t.Cleanup(c.Close)
+	h := NewHeartbeater(c, "edge.told", "v-test", "inst-1", "shingo.orders")
+	type told struct{ subject, id string }
+	var got []told
+	h.SendingFn = func(subject, id string) {
+		broker.mu.Lock()
+		already := slices.Contains(broker.ids, id)
+		broker.mu.Unlock()
+		if already {
+			t.Errorf("%s %s was told after the broker took it", subject, id)
+		}
+		got = append(got, told{subject, id})
+	}
+	h.SendBootBurst()
+
+	broker.mu.Lock()
+	sent := map[string]string{}
+	for i, subject := range broker.subjects {
+		sent[subject] = broker.ids[i]
+	}
+	broker.mu.Unlock()
+	want := []told{{protocol.SubjectEdgeRegister, sent[protocol.SubjectEdgeRegister]},
+		{protocol.SubjectEdgeHeartbeat, sent[protocol.SubjectEdgeHeartbeat]}}
+	if !reflect.DeepEqual(got, want) || want[0].id == "" || want[1].id == "" {
+		t.Errorf("SendingFn was told %v, want the register's and the heartbeat's ids as they went, %v", got, want)
 	}
 }
 

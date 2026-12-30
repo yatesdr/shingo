@@ -5,16 +5,20 @@
 // at-rest empty tick and re-resolved afterwards: the raw reading, not its
 // resolution, since a failed resolution would cement what a later scene sync
 // could fix, and a resolved node can be renamed by the next node sync.
+// A robot that has just restarted reads its deck down before it knows where it
+// stands, so that sample's place is filled in when it comes (fillBlankDrops).
 // PIN: TestCarriedBin_PlacementSurvivesTheStationFieldDecaying
 // PIN: TestCarriedBin_LateSceneSyncResolvesAFrozenReading
 
 package engine
 
 import (
+	"math"
 	"time"
 
 	"shingo/protocol/clock"
 	"shingocore/fleet"
+	"shingocore/service"
 )
 
 // dropObservation is the raw sample: what the robot reported, not what Core
@@ -29,11 +33,28 @@ type dropObservation struct {
 	JackState      int
 	LiftHeight     float64
 	At             time.Time
+	// Blank is the last reading in which the robot still had no place; zero once
+	// the sample has one, or can no longer be given one (fillBlankDrops).
+	Blank time.Time
+	// Unseen: this process last read the deck loaded longer ago than
+	// deckWitnessRecency, so the drop moves no other bin's record aside.
+	Unseen bool
+}
+
+// placeless: a robot that does not know where it is, as after a restart. (0,0)
+// alone is a real place, so the station must be missing too.
+func placeless(r fleet.RobotStatus) bool {
+	return r.CurrentStation == "" && r.X == 0 && r.Y == 0
+}
+
+// standsAt: r is where the sample was taken, to within the robots' jitter.
+func (d dropObservation) standsAt(r fleet.RobotStatus, jitter float64) bool {
+	return math.Hypot(r.X-d.X, r.Y-d.Y) <= jitter
 }
 
 // observeDrop takes the sample. Nothing is interpreted here.
 func observeDrop(robotID string, r fleet.RobotStatus, at time.Time) dropObservation {
-	return dropObservation{
+	obs := dropObservation{
 		RobotID:        robotID,
 		CurrentStation: r.CurrentStation,
 		LastStation:    r.LastStation,
@@ -44,6 +65,10 @@ func observeDrop(robotID string, r fleet.RobotStatus, at time.Time) dropObservat
 		LiftHeight:     r.LiftHeight,
 		At:             at,
 	}
+	if placeless(r) {
+		obs.Blank = at
+	}
+	return obs
 }
 
 // status rebuilds the fields strandedNote renders, so the note and the audit
@@ -101,11 +126,11 @@ func (e *Engine) markDeckLoaded(binID int64) {
 // dropVerdict is what the watch is entitled to do with a bin whose deck reads
 // empty.
 //
-// Four answers and not two, because the three refusals are three different
-// things to tell an operator: Core was not running, Core was running but deaf,
-// and Core watched the drop but never got to act on it in time. Collapsing them
-// would hand the floor one sentence for three situations whose next actions
-// differ.
+// The three refusals are three different things to tell an operator: Core was
+// not running, Core was running but deaf, and Core watched the drop but never
+// got to act on it in time. Collapsing them would hand the floor one sentence
+// for three situations whose next actions differ. A place still to come is not
+// a refusal: there is nothing to say or do yet.
 type dropVerdict int
 
 const (
@@ -119,51 +144,104 @@ const (
 	// dropExpired: a witnessed sample that outlived the inference window
 	// without a placement ever becoming possible.
 	dropExpired
+	// dropPlaceToCome: the deck is down and the robot does not know where it is
+	// yet. The caller writes nothing, and asks again.
+	dropPlaceToCome
 )
+
+// verdict is what a kept sample is good for now.
+func (d dropObservation) verdict(window time.Duration) dropVerdict {
+	switch {
+	case clock.Now().UTC().Sub(d.At) > window:
+		return dropExpired
+	case !d.Blank.IsZero():
+		return dropPlaceToCome
+	}
+	return dropUsable
+}
 
 // freezeDrop returns what the watch may act on for this bin, taking the sample
 // now if this is the first at-rest empty tick after a recent loaded reading.
-// Unwitnessed means anomaly, with no agreement-with-intent fallback: the freeze
-// dies with Core, an operator may have taken the bin off while Core was down,
-// and the robot parks at its order's destination often enough to agree with a
-// bin a person carried elsewhere. An expired sample is returned, not dropped:
-// a re-taken one would resolve to wherever the robot stands by then.
+// Unwitnessed is an anomaly though the robot stand at its order's destination:
+// a person may have taken the bin off while Core was down. After a gap only a
+// robot with no place yet is sampled, inside window, as Unseen: it restarted,
+// and a restart sets the bin down where the robot stands. An expired sample is
+// returned, not re-taken where the robot stands by then.
+// PIN: TestRestart_TheCartIsBookedWhereTheRobotComesBack
 // PIN: TestCarriedBin_UnwitnessedUnloadAfterARestartIsNeverPlaced
 // PIN: TestCarriedBin_AnExpiredObservationDeclinesAndIsNeverRetaken
 func (e *Engine) freezeDrop(binID int64, obs dropObservation, window time.Duration) (dropObservation, dropVerdict) {
 	e.dropObsMu.Lock()
 	defer e.dropObsMu.Unlock()
 	if frozen, ok := e.dropObs[binID]; ok {
-		if clock.Now().UTC().Sub(frozen.At) > window {
-			return frozen, dropExpired
-		}
-		return frozen, dropUsable
+		return frozen, frozen.verdict(window)
 	}
 	seen, ok := e.deckSeenLoaded[binID]
-	switch {
-	case !ok:
+	if !ok {
 		return dropObservation{}, dropUnwitnessed
-	case obs.At.Sub(seen) > e.deckWitnessRecency():
+	}
+	gap := obs.At.Sub(seen)
+	obs.Unseen = gap > e.deckWitnessRecency()
+	if obs.Unseen && (obs.Blank.IsZero() || gap > window) {
 		return dropObservation{}, dropGapped
 	}
 	if e.dropObs == nil {
 		e.dropObs = map[int64]dropObservation{}
 	}
 	e.dropObs[binID] = obs
-	return obs, dropUsable
+	return obs, obs.verdict(window)
 }
 
 // heldDrop is the frozen sample the watch already took for a bin, if any, and
-// whether it has outlived window. It takes nothing: a bin with no frozen
-// sample has no answer here, and the caller falls back to what it can read.
-func (e *Engine) heldDrop(binID int64, window time.Duration) (obs dropObservation, expired, ok bool) {
+// what it is good for now. It takes nothing: a bin with no frozen sample has no
+// answer here, and the caller falls back to what it can read.
+func (e *Engine) heldDrop(binID int64, window time.Duration) (obs dropObservation, verdict dropVerdict, ok bool) {
 	e.dropObsMu.Lock()
 	defer e.dropObsMu.Unlock()
-	obs, ok = e.dropObs[binID]
-	if !ok {
-		return dropObservation{}, false, false
+	if obs, ok = e.dropObs[binID]; !ok {
+		return dropObservation{}, dropUnwitnessed, false
 	}
-	return obs, clock.Now().UTC().Sub(obs.At) > window, true
+	return obs, obs.verdict(window), true
+}
+
+// fillBlankDrops gives a kept set-down with no place the first one its own robot
+// reports, live order or not. A robot seen loaded, or not heard from for
+// deckWitnessRecency, may stand elsewhere by now: the sample is then declined
+// with no place. The point's name can come a reading after x and y, and counts
+// only while the robot stands on them; RobotStatus.Moving cannot say so, for it
+// reads the jump from (0,0) as a move and a robot parked at the next place as
+// still. Never last_station, which a restart gives back as some other place.
+// PIN: TestRestart_TheCartIsBookedWhereTheRobotComesBack
+func (e *Engine) fillBlankDrops() {
+	now := clock.Now().UTC()
+	jitter := moveJitter(math.Float64frombits(e.rowScale.Load()))
+	e.dropObsMu.Lock()
+	defer e.dropObsMu.Unlock()
+	for id, d := range e.dropObs {
+		waiting := !d.Blank.IsZero()
+		if !waiting && (d.CurrentStation != "" || d.LastStation != "") {
+			continue
+		}
+		r, ok := e.GetCachedRobotStatus(d.RobotID)
+		if !ok || !r.Connected {
+			continue
+		}
+		carrying, certain := service.RobotCarryingBin(r)
+		switch {
+		case waiting && (certain && carrying || now.Sub(d.Blank) > e.deckWitnessRecency()):
+			d.Blank = time.Time{}
+		case !certain || carrying:
+			continue
+		case waiting && placeless(r):
+			d.Blank = now
+		case waiting:
+			d.Blank = time.Time{}
+			d.CurrentStation, d.LastStation, d.X, d.Y, d.Angle = r.CurrentStation, "", r.X, r.Y, r.Angle
+		case d.standsAt(r, jitter):
+			d.CurrentStation = r.CurrentStation
+		}
+		e.dropObs[id] = d
+	}
 }
 
 // forgetDrop discards a bin's frozen sample: when the bin is placed, and when a

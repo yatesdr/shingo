@@ -188,7 +188,7 @@ func TestLifecycle_CancelOrder_PersistsCancelled(t *testing.T) {
 func TestLifecycle_CancelOrder_RecordsWhoAndWhy(t *testing.T) {
 	t.Parallel()
 	db := testDBShared(t)
-	lc, _ := newLifecycleForTest(t, db)
+	lc, em := newLifecycleForTest(t, db)
 
 	byHand := makeOrderAt(t, db, "cancel-attr-human", StatusInTransit)
 	lc.CancelOrder(byHand, "edge.test", "cancelled by stephen",
@@ -222,6 +222,21 @@ func TestLifecycle_CancelOrder_RecordsWhoAndWhy(t *testing.T) {
 	}
 	if h.Code != string(protocol.TermPeerTerminal) {
 		t.Errorf("code = %q, want %q", h.Code, protocol.TermPeerTerminal)
+	}
+
+	// The station hears who and why: the person's cancel as a person's, the
+	// cascade's as Core's (order.cancelled, engine wiring).
+	told := map[int64]emitCancelled{}
+	for _, c := range em.cancelled {
+		told[c.orderID] = c
+	}
+	if c := told[byHand.ID]; c.code != protocol.TermOperatorCancelled || !c.byPerson {
+		t.Errorf("the person's cancel was emitted as code %q, by a person %v; want %q, true",
+			c.code, c.byPerson, protocol.TermOperatorCancelled)
+	}
+	if c := told[byMachine.ID]; c.code != protocol.TermPeerTerminal || c.byPerson {
+		t.Errorf("the cascade's cancel was emitted as code %q, by a person %v; want %q, false",
+			c.code, c.byPerson, protocol.TermPeerTerminal)
 	}
 }
 

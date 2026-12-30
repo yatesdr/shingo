@@ -13,6 +13,7 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/lockcheck"
+	"shingoedge/corecopy"
 	"shingoedge/engine"
 	"shingoedge/internal/lockorder"
 )
@@ -41,8 +42,8 @@ import (
 //     the ephemeral capability held (engine.RobotPositionsAvailable)
 //     and the Core link up. The Core link is the one Diagnostics shows: the
 //     last heartbeat ack (engine.LastCoreAck), current by the rule every screen
-//     applies to what it holds from Core (engine.CurrentAt: no older than
-//     engine.FeedAsOfAfter). The ack observer says when an ack arrives; a timer
+//     applies to what it holds from Core (corecopy.CurrentAt: no older than
+//     corecopy.FeedAsOfAfter). The ack observer says when an ack arrives; a timer
 //     says when the last one goes stale.
 //
 // Nothing is stored; the one read is a recompute per open station per burst.
@@ -407,7 +408,7 @@ func (rs *robotStream) publishShown() {
 // availableAt is {available} at now, and the ack it was judged on.
 func (rs *robotStream) availableAt(now time.Time) (bool, time.Time) {
 	local, _ := rs.feed.LastCoreAck()
-	at, old := engine.CurrentAt(local, time.Time{}, now)
+	at, old := corecopy.CurrentAt(local, time.Time{}, false, now)
 	return rs.feed.RobotPositionsAvailable() && !old, at
 }
 
@@ -437,5 +438,5 @@ func (rs *robotStream) sayAvailable() time.Duration {
 	if len(open) == 0 || !available {
 		return 0
 	}
-	return at.Add(engine.FeedAsOfAfter).Sub(now) + time.Millisecond
+	return at.Add(corecopy.FeedAsOfAfter).Sub(now) + time.Millisecond
 }

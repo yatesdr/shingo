@@ -33,7 +33,8 @@ import (
 // typing what it now holds, or saying it is now empty. That is what makes the
 // declaration true, and it is the property a new entry has to be able to claim.
 var personDeclarationSites = map[string]int{
-	"www/bin_actions.go": 2, // binLoadPayload, binClear
+	"www/bin_actions.go": 1, // binLoadPayload
+	"engine/send_out.go": 1, // ClearOnPage, binClear's
 }
 
 func TestDeclaredByPerson_OnlyAtTheAdminDoors(t *testing.T) {

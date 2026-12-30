@@ -74,7 +74,7 @@ func TestKanbanPin_ALoopCartLandsWithASlotFree(t *testing.T) {
 		o := r.parked(t, "loop-cancel", r.windows[1].Name, r.push)
 		bin, err := r.db.GetBin(r.push)
 		testutil.MustNoErr(t, err, "the cart")
-		c := r.eng.dispatcher.ChooseCancelledPush(cartPickNode(o, r.push), r.k, binresolver.KnownCarrier(bin))
+		c := r.eng.dispatcher.ChooseCancelledPush(dispatch.CartPickNode(o, r.push), r.k, binresolver.KnownCarrier(bin))
 		if !c.Applies || c.Slot == nil {
 			t.Errorf("the return: %+v, want a slot of K", c)
 		}
@@ -95,7 +95,7 @@ func TestKanbanPin_ALoopCartLandsWithASlotFree(t *testing.T) {
 		o.SourceNode = from
 		bin, err := r.db.GetBin(cart)
 		testutil.MustNoErr(t, err, "the cart")
-		c := r.eng.dispatcher.ChooseCancelledPush(cartPickNode(o, cart), r.k, binresolver.KnownCarrier(bin))
+		c := r.eng.dispatcher.ChooseCancelledPush(dispatch.CartPickNode(o, cart), r.k, binresolver.KnownCarrier(bin))
 		if !c.Applies || c.Slot == nil {
 			t.Errorf("a cancelled leg off K's own slot: %+v, want a slot of K", c)
 		}
@@ -132,7 +132,8 @@ func TestKanbanPin_ACancelReturnToAKanbanNotInUseSaysSo(t *testing.T) {
 	t.Parallel()
 	r := wholeK(t)
 	switchGroup(t, r.db, r.k.ID, false)
-	slot, why := cancelledPushReturn(t, r)
+	slot, why, err := cancelledPushReturn(t, r)
+	testutil.MustNoErr(t, err, "StoreInto K")
 	want := "KC-K is not in use, and no source short of it has a slot for it"
 	if slot != nil || why != want {
 		t.Errorf("the return took %+v, saying %q; want no slot, saying %q", slot, why, want)
@@ -164,11 +165,12 @@ func TestKanbanPin_APushWhoseDoorCannotBeReadSaysSo(t *testing.T) {
 		var (
 			slot *nodes.Node
 			why  string
+			err  error
 		)
-		withTableHidden(t, r.db, "kanban_sources", func() { slot, why = cancelledPushReturn(t, r) })
+		withTableHidden(t, r.db, "kanban_sources", func() { slot, why, err = cancelledPushReturn(t, r) })
 		want := "could not read whether KC-K or a source of it has a slot for it"
-		if slot != nil || why != want {
-			t.Errorf("the return took %+v, saying %q; want no slot, saying %q", slot, why, want)
+		if slot != nil || why != want || err == nil {
+			t.Errorf("the return took %+v, saying %q (%v); want no slot and the read's error, saying %q", slot, why, err, want)
 		}
 	})
 }
@@ -207,7 +209,9 @@ func TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole(t *testing.T) {
 		}
 	}
 	held := func(t *testing.T, r *kanbanCostRig, want string) {
-		if slot, why := cancelledPushReturn(t, r); slot != nil || why != want {
+		slot, why, err := cancelledPushReturn(t, r)
+		testutil.MustNoErr(t, err, "StoreInto K")
+		if slot != nil || why != want {
 			t.Errorf("the return took %+v, saying %q; want no slot, saying %q", slot, why, want)
 		}
 	}
@@ -232,12 +236,12 @@ func TestKanbanPin_ASourceShortWithNoSlotIsNotSaidToBeWhole(t *testing.T) {
 
 // cancelledPushReturn is the cancel-return's store into K of the rig's push, cancelled
 // off its window.
-func cancelledPushReturn(t *testing.T, r *kanbanCostRig) (*nodes.Node, string) {
+func cancelledPushReturn(t *testing.T, r *kanbanCostRig) (*nodes.Node, string, error) {
 	t.Helper()
 	bin, err := r.db.GetBin(r.push)
 	testutil.MustNoErr(t, err, "the cart")
 	carrier := &orders.Order{SourceIntent: dispatch.SourceIntentLocal, SourceNode: r.windows[1].Name, NamedBinID: &r.push}
-	return r.eng.storeInto(r.k, bin, carrier)
+	return r.eng.dispatcher.StoreInto(r.k, bin, carrier)
 }
 
 // TestKanbanPin_AStrangerStillMeetsTheCap: the cap stays for a cart from outside the loop.
@@ -300,7 +304,7 @@ func TestKanbanPin_AWindowCartCountsAsWhatItIsLit(t *testing.T) {
 	pinFamilyOf(t, r.db, "KC-45", r.small, r.big, r.totes)
 	testutil.MustNoErr(t, r.db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: r.k.ID, BinTypeID: r.totes, Want: 2}), "totes short")
 	m := r.eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "KC-K", "KC-TOTES")
 	if st.Gap > 0 || st.Created != 0 {
 		t.Errorf("K's totes = gap %d, created %d; want the window's small counted as what it is lit: %+v", st.Gap, st.Created, st)
@@ -316,7 +320,7 @@ func TestKanbanPin_RenamingATypeMidEpisodeAsksNothingNew(t *testing.T) {
 	testutil.MustNoErr(t, err, "clear the windows")
 	testutil.MustNoErr(t, r.db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: r.k.ID, BinTypeID: r.small, Want: 2}), "short one")
 	m := r.eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	if st := mntState(t, m, "KC-K", "KC-SMALL"); st.Created != 1 {
 		t.Fatalf("fixture drift: the tick asked %d: %+v", st.Created, st)
 	}
@@ -324,7 +328,7 @@ func TestKanbanPin_RenamingATypeMidEpisodeAsksNothingNew(t *testing.T) {
 	testutil.MustNoErr(t, err, "the type")
 	bt.Code = "KC-SMALLER"
 	testutil.MustNoErr(t, r.db.UpdateBinType(bt), "the rename")
-	m.Tick()
+	m.Tick(t.Context())
 	var live int
 	testutil.MustNoErr(t, r.db.QueryRow(`SELECT count(*) FROM orders WHERE edge_uuid LIKE 'core-mnt-%' AND status NOT IN (`+
 		protocol.TerminalStatusSQLList()+`)`).Scan(&live), "asks")
@@ -341,7 +345,7 @@ func TestKanbanPin_TheSecondSystem(t *testing.T) {
 	r := newKanbanCostRig(t, 2, 2, 2)
 	testutil.MustNoErr(t, r.db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: r.k2.ID, BinTypeID: r.small, Want: 2}), "K2 short")
 	m := r.eng.KanbanKeeper()
-	m.Tick()
+	m.Tick(t.Context())
 	st := mntState(t, m, "KC-K2", "KC-SMALL")
 	if st.Created != 1 || st.OriginID == "" {
 		t.Fatalf("the ask: %+v", st)
@@ -353,7 +357,7 @@ func TestKanbanPin_TheSecondSystem(t *testing.T) {
 	testutil.MustNoErr(t, r.db.CreateBin(b), "it arrives")
 	_, err = r.db.DB.Exec(`UPDATE orders SET status = 'confirmed' WHERE edge_uuid LIKE 'core-mnt-%'`)
 	testutil.MustNoErr(t, err, "the ask is done")
-	m.Tick()
+	m.Tick(t.Context())
 	st = mntState(t, m, "KC-K2", "KC-SMALL")
 	if st.OriginID != "" || st.Gap > 0 || st.Resident != 2 {
 		t.Errorf("after it landed: %+v, want closed and whole", st)

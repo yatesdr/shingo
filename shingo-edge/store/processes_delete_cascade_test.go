@@ -14,13 +14,11 @@ import (
 // cascade has an opinion about.
 func seedProcessWithChildren(t *testing.T, db *DB, name string) (processID, styleID, nodeID, stationID int64) {
 	t.Helper()
-	processID, err := db.CreateProcess(name, "", "", "", false)
+	processID, err := db.CreateProcess(name, "", "PLC-"+name, "TAG-"+name, true)
 	testutil.MustNoErr(t, err, "CreateProcess")
 	styleID, err = db.CreateStyle("S-"+name, "", processID)
 	testutil.MustNoErr(t, err, "CreateStyle")
-	if _, err := db.CreateReportingPoint("PLC-"+name, "TAG-"+name, styleID); err != nil {
-		t.Fatalf("CreateReportingPoint: %v", err)
-	}
+	testutil.MustNoErr(t, db.SetActiveStyle(processID, &styleID), "SetActiveStyle")
 	stationID, err = db.CreateOperatorStation(stations.Input{ProcessID: processID, Name: "ST-" + name})
 	testutil.MustNoErr(t, err, "CreateOperatorStation")
 	nodeID, err = db.CreateProcessNode(processes.NodeInput{
@@ -54,7 +52,7 @@ func count(t *testing.T, db *DB, q string, args ...any) int {
 
 // TestDeleteProcess_RetiresItsChildren: a process delete tombstones the
 // process (its name freed), retires its node (out of ListNodesByProcess, its
-// runtime row gone), retires its style with the reporting point off,
+// runtime row gone), retires its style, deletes its counters,
 // tombstones its station and deletes its name-keyed sourcing_state row.
 //
 // Scar: the delete was once one statement leaving the children to ON DELETE
@@ -93,13 +91,13 @@ func TestDeleteProcess_RetiresItsChildren(t *testing.T) {
 		t.Errorf("runtime state survived: stale state for an unaddressable node")
 	}
 
-	// Styles retire and their reporting points stop polling, exactly as
-	// DeleteStyle does it.
+	// Styles retire, exactly as DeleteStyle does it, and the counter goes with
+	// its process.
 	if n := count(t, db, `SELECT COUNT(*) FROM styles WHERE id=? AND deleted_at IS NOT NULL`, sid); n != 1 {
 		t.Errorf("style not retired")
 	}
-	if n := count(t, db, `SELECT COUNT(*) FROM reporting_points WHERE style_id=? AND enabled=1`, sid); n != 0 {
-		t.Errorf("reporting point still enabled — it would keep polling a PLC for a dead style")
+	if n := count(t, db, `SELECT COUNT(*) FROM line_counters WHERE process_id=?`, pid); n != 0 {
+		t.Errorf("the counter outlived its process and keeps its tag")
 	}
 
 	// The station is a tombstone too, out of the lists, where it would show

@@ -255,11 +255,18 @@ type Undispatchable struct {
 	Suspended        bool
 	Status           int
 	Unlock           int
-	// LockHolder is who holds control of the robot ("nick@ip"), "" when no
-	// one does. Unlock != 0 with a holder that is not the fleet manager is a
-	// robot someone else is driving: setting it dispatchable changes nothing
-	// until control is released.
+	// LockHolder names who holds the robot's controls ("nick@ip"), the fleet
+	// manager too, "" when nobody does. Whether that is a person is Unlock's
+	// to say (HeldByPerson).
 	LockHolder string
+}
+
+// HeldByPerson reports that a person has the robot's controls: Unlock is 1 then,
+// 0 while the fleet has it, 2 while nobody does, and frozen at its last value
+// while the robot is off the network. Not LockHolder, which names the fleet too.
+// PIN: TestHeldByPerson_TheCapturedRow
+func (r RobotStatus) HeldByPerson() bool {
+	return r.Connected && r.Undispatchable.Unlock == 1
 }
 
 // SceneState carries the fleet-wide facts that arrive on the /robotsStatus

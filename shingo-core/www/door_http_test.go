@@ -58,7 +58,9 @@ func (h *Handlers) apiTelemetryHeldPartials(w http.ResponseWriter, r *http.Reque
 // POST /api/telemetry/bin-load — the adapter over Doors.binLoad, which the
 // bin.load ask answers through too.
 func (h *Handlers) apiBinLoad(w http.ResponseWriter, r *http.Request) {
-	serveDoor(w, r, errText, h.doors().binLoad)
+	serveDoor(w, r, errText, func(req protocol.BinLoadRequest) asks.Result {
+		return h.doors().binLoad(press{}, req, false)
+	})
 }
 
 // apiBinCount records a count an operator made at the line, against the bin at
@@ -73,7 +75,7 @@ func (h *Handlers) apiBinLoad(w http.ResponseWriter, r *http.Request) {
 // PIN: TestLineCount_BroadcastsFencedAndRepliesWithTheFence
 func (h *Handlers) apiBinCount(w http.ResponseWriter, r *http.Request) {
 	serveDoor(w, r, errText, func(req protocol.BinCountRequest) asks.Result {
-		return h.doors().binCount("", req)
+		return h.doors().binCount(press{}, req)
 	})
 }
 
@@ -92,7 +94,9 @@ func (h *Handlers) apiBinCount(w http.ResponseWriter, r *http.Request) {
 //
 // cleared_bin_type_code is the cart's type as an operator knows it, never a marker.
 func (h *Handlers) apiBinClear(w http.ResponseWriter, r *http.Request) {
-	serveDoor(w, r, errText, h.doors().binClear)
+	serveDoor(w, r, errText, func(req protocol.BinClearRequest) asks.Result {
+		return h.doors().binClear(press{}, req, false)
+	})
 }
 
 // apiClearHome clears a dedicated loader's home: Core declares its carrier
@@ -102,15 +106,16 @@ func (h *Handlers) apiBinClear(w http.ResponseWriter, r *http.Request) {
 // through it for its envelope's station). 200 carries the arm, the clear's
 // parent uuid and the carrier's id and new delta epoch (arm "none", with the
 // sentence in detail, when the zero is recorded and no job could take the
-// carrier). The only 409 is a second clear of a home whose clear is live; a
-// request naming no clearable home is 400.
+// carrier). 409 is a second clear of a home whose clear is live, a held partial
+// there, or a bin that is no longer the one the person saw; a request naming no
+// clearable home is 400.
 func (h *Handlers) apiClearHome(w http.ResponseWriter, r *http.Request) {
 	type stationed struct {
 		protocol.ClearHomeRequest
 		Station string `json:"station"`
 	}
 	serveDoor(w, r, errText, func(req stationed) asks.Result {
-		return h.doors().clearHome(req.Station, req.ClearHomeRequest)
+		return h.doors().clearHome(press{station: req.Station}, req.ClearHomeRequest)
 	})
 }
 
@@ -120,12 +125,12 @@ func (h *Handlers) apiClearHome(w http.ResponseWriter, r *http.Request) {
 // same id its containment move order binds. The adapter over
 // Doors.binQualityHold, which the bin.quality_hold ask answers through too.
 func (h *Handlers) apiBinQualityHold(w http.ResponseWriter, r *http.Request) {
-	var req qualityHoldRequest
+	var req protocol.QualityHoldRequest
 	if err := decodeDoor(r.Body, &req); err != nil {
 		writeResult(w, badRequest(errText(err)))
 		return
 	}
-	res := h.doors().binQualityHold(req)
+	res := h.doors().binQualityHold(press{}, req)
 	if res.Status == http.StatusOK {
 		// The accept is a bare encode with no Content-Type of its own, as it
 		// always was (TestBinQualityHoldDoor_AcceptHasNoContentType).
