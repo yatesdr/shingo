@@ -5,6 +5,7 @@ package www
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"regexp"
 	"sort"
@@ -16,6 +17,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/dispatch"
 	"shingocore/dispatch/plan"
+	"shingocore/domain"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
 	"shingocore/store"
@@ -149,34 +151,71 @@ func kindsOf(ids map[string]int64, got []int64) []string {
 	return out
 }
 
-// ordersRowStation matches one orders-board row and its fourth cell, the
-// station's label (partials/orders-rows.html).
-var ordersRowStation = regexp.MustCompile(`(?s)<tr data-order-id="(\d+)".*?<td[^>]*>.*?</td>\s*<td[^>]*>.*?</td>\s*<td[^>]*>.*?</td>\s*<td>(.*?)</td>`)
+// ordersRowStation matches one row of the orders board or of the Dashboard's
+// Active Orders card and its fourth cell, the station's label
+// (partials/orders-rows.html, partials/dashboard-active-orders.html).
+var ordersRowStation = regexp.MustCompile(`(?s)<tr[^>]*>\s*<td[^>]*><a href="/orders\?open=(\d+)".*?</td>\s*<td[^>]*>.*?</td>\s*<td[^>]*>.*?</td>\s*<td>(.*?)</td>`)
 
-// TestPinActorReaders_OrdersBoardStationLabel pins the station cell of the
-// orders board (partials/orders-rows.html over NodeService.StationName and
-// CoreSourceLabels): the label a person reads for each of the five orders.
-// Today an enrolled Edge reads as its display name, each Core actor as its
-// "Core · …" label, and the Core-born recovery as "Core · Recovery".
+// TestPinActorReaders_OrdersBoardStationLabel pins who asked for an order, in
+// the words a person reads (service.RequesterName), for each of the five orders
+// and in the five places that say it: the orders board and its pop-up, the
+// Dashboard's Active Orders card, the Missions list and a mission's own page. An
+// enrolled Edge reads as its display name, each Core actor as its "Core · …" label, and the
+// Core-born recovery as "Core · Recovery".
 //
-// Red when an actor's order loses its label (the cell resolving a station the
-// actor has left, which reads blank), when the Edge's order stops resolving
-// to its display name, or when the recovery's label changes.
+// Red when an order loses its label (an actor's cell resolving the station it
+// has left reads blank) or one page says another word than the rest.
 func TestPinActorReaders_OrdersBoardStationLabel(t *testing.T) {
 	t.Parallel()
-	h, _, ids := wwwActorOrders(t)
+	h, db, ids := wwwActorOrders(t)
 
-	body := renderOrdersPage(t, h, "")
-	got := map[string]string{}
-	for _, m := range ordersRowStation.FindAllStringSubmatch(body, -1) {
-		id, err := strconv.ParseInt(m[1], 10, 64)
-		testutil.MustNoErr(t, err, "an order id on the orders page")
-		for _, k := range pinKinds {
-			if ids[k] == id {
+	kindOf := map[int64]string{}
+	for _, k := range pinKinds {
+		kindOf[ids[k]] = k
+	}
+	rows := func(body string) map[string]string {
+		got := map[string]string{}
+		for _, m := range ordersRowStation.FindAllStringSubmatch(body, -1) {
+			id, err := strconv.ParseInt(m[1], 10, 64)
+			testutil.MustNoErr(t, err, "an order id on the page")
+			if k, ok := kindOf[id]; ok {
 				got[k] = strings.TrimSpace(m[2])
 			}
 		}
+		return got
 	}
+	type said struct {
+		OrderID       int64  `json:"order_id"`
+		RequesterName string `json:"requester_name"`
+	}
+	missions := func() map[string]string {
+		var list struct {
+			Missions []said `json:"missions"`
+		}
+		testutil.MustNoErr(t, json.Unmarshal(getPlain(t, h.apiListMissions, "/api/missions").Body.Bytes(), &list), "decode the missions list")
+		got := map[string]string{}
+		for _, m := range list.Missions {
+			if k, ok := kindOf[m.OrderID]; ok {
+				got[k] = m.RequesterName
+			}
+		}
+		return got
+	}
+	running := missions()
+	testutil.MustNoErr(t, db.UpsertMissionTelemetry(&domain.TelemetryMission{OrderID: ids["core"], TerminalState: "FINISHED",
+		BlocksJSON: "[]", ErrorsJSON: "[]", WarningsJSON: "[]", NoticesJSON: "[]"}), "the recovery's summary")
+	detail, popUp := map[string]string{}, map[string]string{}
+	for _, k := range pinKinds {
+		id := strconv.FormatInt(ids[k], 10)
+		var one, open said
+		rec := httptest.NewRecorder()
+		h.apiGetMission(rec, chiReq(http.MethodGet, "/api/missions/"+id, map[string]string{"orderID": id}))
+		testutil.MustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &one), "decode a mission")
+		detail[k] = one.RequesterName
+		testutil.MustNoErr(t, json.Unmarshal(getPlain(t, h.apiGetOrderEnriched, "/api/orders/enriched?id="+id).Body.Bytes(), &open), "decode a pop-up")
+		popUp[k] = open.RequesterName
+	}
+
 	want := map[string]string{
 		"edge":     pinStationLabel,
 		"operator": "Core · Manual",
@@ -184,8 +223,22 @@ func TestPinActorReaders_OrdersBoardStationLabel(t *testing.T) {
 		"test":     "Core · Test",
 		"core":     "Core · Recovery",
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("the orders board's station cells = %q, want %q", got, want)
+	for page, got := range map[string]map[string]string{
+		"the orders board":     rows(renderOrdersPage(t, h, "")),
+		"the Dashboard's card": rows(getPlain(t, h.handleDashboardActiveOrders, "/dashboard-active-orders").Body.String()),
+		"the Missions list":    running,
+		"the Missions list, the recovery's mission summed up": missions(),
+		"a mission's page":  detail,
+		"an order's pop-up": popUp,
+	} {
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s says who asked as %q, want %q", page, got, want)
+		}
+	}
+	for _, page := range []string{"missions.js", "mission-detail.js", "orders.js"} {
+		if js := pinReadFile(t, "static/pages/"+page); !strings.Contains(js, "requester_name") {
+			t.Errorf("%s does not draw the server's requester_name", page)
+		}
 	}
 }
 

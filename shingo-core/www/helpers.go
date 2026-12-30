@@ -191,6 +191,12 @@ var routeStateWords = map[domain.RouteState]string{
 // does when a station has no registry row. There is deliberately no separate
 // "no namer" rendering path to keep in sync with the real one.
 func templateFuncs(namer stationNamer) template.FuncMap {
+	stationName := func(station string) string {
+		if namer == nil {
+			return station
+		}
+		return namer.StationName(station)
+	}
 	funcs := template.FuncMap{
 		// orderRoute is an order's route for the order-route partial: the one
 		// rule (domain.RouteStops, where the robot is read off the row's
@@ -218,13 +224,11 @@ func templateFuncs(namer stationNamer) template.FuncMap {
 		// (mission_events.rds_station) is another namespace. Core's own order
 		// sources and the '*' broadcast have no registry row and render as
 		// themselves, which is why there is no error case.
-		"stationName": func(station string) string {
-			if namer == nil {
-				return station
-			}
-			return namer.StationName(station)
+		"stationName": stationName,
+		// requesterName is who asked for an order, in words.
+		"requesterName": func(o *domain.Order) string {
+			return service.RequesterName(o.RecoversOrderID, o.Requester(), stationName)
 		},
-		"coreRecoveryLabel": func() string { return service.CoreRecoveryLabel },
 		"timeAgo": func(t time.Time) string {
 			if t.IsZero() {
 				return ""

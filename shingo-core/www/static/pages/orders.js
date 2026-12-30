@@ -380,8 +380,9 @@ function buildManifest(data, opts) {
 
   // Identity strip: one small, muted, wrapping line. The groups are the
   // node's parent (lane or group), not the zone, which reads the same on
-  // every order in a one-zone plant. "station" is the Edge the order came
-  // from; qty and priority show when they say something (not the defaults).
+  // every order in a one-zone plant. Who asked is the server's word for it
+  // (service.RequesterName), as in the row; qty and priority show when they say
+  // something (not the defaults).
   var ident = [];
   ident.push(escapeHtml(o.order_type));
   if (o.payload_desc && !o.payload_code) ident.push(bySameBin(o.payload_desc, data.carts));
@@ -393,7 +394,7 @@ function buildManifest(data, opts) {
     if (fromGroup) ident.push('from ' + nodeLink(fromGroup));
     if (toGroup) ident.push('to ' + nodeLink(toGroup));
   }
-  if (o.station_uid || o.requested_by) ident.push('station ' + escapeHtml(o.station_uid || o.requested_by));
+  if (data.requester_name) ident.push('asked by ' + escapeHtml(data.requester_name));
   if (o.quantity > 1) ident.push('qty ' + o.quantity);
   if (o.priority) ident.push('priority ' + o.priority);
   if (o.parent_order_id) {

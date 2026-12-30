@@ -19,17 +19,6 @@ let offset = 0;
 const LIMIT = 50;
 let lastMissions = []; // for CSV export
 
-// stationNames maps station uid → operator label, refreshed with each list
-// response. The rows keep the opaque station_uid (what the filter sends as
-// ?station_id=, what the CSV writes and the drill-down queries by); the drawn
-// text alone becomes the label, so a rename shows on the next refresh with
-// nothing stored changed. A station with no registry row (core-operator,
-// core-direct, core-test, '*') is absent from the map and renders as itself.
-let stationNames = {};
-function stationLabel(id) {
-    if (!id) return '-';
-    return stationNames[id] || id;
-}
 // ─── list ───────────────────────────────────────────────────────────────
 function refreshList(state) {
     const qs = filterQS(state, { limit: LIMIT, offset });
@@ -37,7 +26,6 @@ function refreshList(state) {
         const tbody = document.getElementById('mission-list');
         if (!tbody) return;
         lastMissions = (data && data.missions) || [];
-        stationNames = (data && data.station_names) || {};
         tbody.innerHTML = '';
         for (const m of lastMissions) {
             const tr = el('tr', { className: 'mission-row', dataset: { orderId: m.order_id }, title: 'Click to view mission details for order ' + m.order_id });
@@ -46,10 +34,12 @@ function refreshList(state) {
             // An order still in flight has no completion and no summary
             // duration yet: its duration ticks from creation, and its Completed
             // cell is left empty (not applicable), not dashed.
+            // Who asked is the server's word (requester_name); the row keeps the
+            // opaque station_uid, which the filter, the CSV and the drill-down use.
             tr.innerHTML =
                 '<td>' + m.order_id + '</td>' +
                 '<td>' + escapeHtml(m.robot_id || '-') + '</td>' +
-                '<td>' + escapeHtml(stationLabel(m.station_uid || m.requested_by)) + '</td>' +
+                '<td>' + escapeHtml(m.requester_name || '-') + '</td>' +
                 '<td>' + escapeHtml(m.source_node || '—') + ' &rarr; ' + escapeHtml(m.delivery_node || '—') + '</td>' +
                 '<td><span class="badge badge-' + escapeHtml(m.status) + '"' +
                     (m.terminal_state ? ' title="fleet reported: ' + escapeHtml(m.terminal_state) + '"' : '') + '>' +

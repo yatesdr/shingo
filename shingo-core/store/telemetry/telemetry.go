@@ -194,6 +194,12 @@ type ListRow struct {
 	Mission
 	Status   string `json:"status"`
 	InFlight bool   `json:"in_flight"`
+	// RecoversOrderID is the order whose bin this one brings back.
+	RecoversOrderID *int64 `json:"-"`
+	// RequesterName is who asked, in words: the handler's to fill on each
+	// response (service.RequesterName), beside the key (station_uid or
+	// requested_by) that the filter, the CSV and the drill-down send back.
+	RequesterName string `json:"requester_name"`
 }
 
 // missionListCols is the mission_telemetry column list scanMission reads.
@@ -209,7 +215,7 @@ const missionListCols = `id, order_id, vendor_order_id, robot_id, station_uid, r
 // non-terminal set (protocol.TerminalStatusSQLList, as orders.ListActive), and
 // joins only when the window reaches now. A state filter is a vendor terminal
 // word, so it excludes them; station and robot filter both halves. Two queries,
-// a count and a page; the order status rides in on a join.
+// a count and a page; the order's status and recovers_order_id ride in on a join.
 func ListMissions(db *sql.DB, f Filter) ([]*ListRow, int, error) {
 	where, args := buildWhere(f)
 	live, liveArgs := buildLiveWhere(f, len(args))
@@ -229,7 +235,7 @@ func ListMissions(db *sql.DB, f Filter) ([]*ListRow, int, error) {
 		limit = 50
 	}
 
-	query := `SELECT m.*, COALESCE(o.status, ''), false
+	query := `SELECT m.*, COALESCE(o.status, ''), false, o.recovers_order_id
 		FROM (SELECT ` + missionListCols + ` FROM mission_telemetry` + where + `) m
 		LEFT JOIN orders o ON o.id = m.order_id`
 	if live != "" {
@@ -240,7 +246,7 @@ func ListMissions(db *sql.DB, f Filter) ([]*ListRow, int, error) {
 		       NULL::timestamptz, NULL::timestamptz, o.created_at, NULL::timestamptz,
 		       0::bigint, 0::bigint,
 		       '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, o.created_at,
-		       o.status, true
+		       o.status, true, o.recovers_order_id
 		  FROM orders o` + live
 	}
 	query += fmt.Sprintf(`
@@ -263,7 +269,7 @@ func ListMissions(db *sql.DB, f Filter) ([]*ListRow, int, error) {
 			&t.VendorCreated, &t.VendorCompleted, &t.CoreCreated, &t.CoreCompleted,
 			&t.DurationMS, &t.VendorDurationMS,
 			&t.BlocksJSON, &t.ErrorsJSON, &t.WarningsJSON, &t.NoticesJSON, &robotAlarms, &t.CreatedAt,
-			&r.Status, &r.InFlight); err != nil {
+			&r.Status, &r.InFlight, &r.RecoversOrderID); err != nil {
 			return nil, 0, err
 		}
 		t.RobotAlarmsJSON = robotAlarms.String

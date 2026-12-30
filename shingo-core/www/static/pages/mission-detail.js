@@ -338,7 +338,7 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
     var html = '<div class="mission-summary-grid">';
     html += field('Order ID', 'Shingo order ID', '<a href="/orders?open=' + o.id + '">' + o.id + '</a>');
     html += field('Type', 'Transport order type', escapeHtml(o.order_type || ''));
-    html += field('Station', 'Edge station that requested this order', escapeHtml(o.station_uid || o.requested_by || ''));
+    html += field('Station', 'Who asked for this order', escapeHtml(data.requester_name || ''));
     html += field('Robot', 'Robot vehicle ID assigned by the fleet',
       robot ? escapeHtml(robot) : '<span class="text-muted">not assigned</span>');
     html += field('Route', 'The order\'s planned steps, source to delivery', formatRoute(o));

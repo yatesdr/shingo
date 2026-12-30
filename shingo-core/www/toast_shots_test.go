@@ -23,6 +23,7 @@ import (
 	"shingo/protocol/testutil"
 	"shingocore/config"
 	"shingocore/domain"
+	"shingocore/service"
 	"shingocore/store/stationlog"
 )
 
@@ -154,7 +155,7 @@ func TestOrderControlsShots(t *testing.T) {
 		route := domain.RouteStops(o)
 		popUp[o.ID] = map[string]any{
 			"order": o, "can_cancel": canCancelStatus(o.Status), "can_hard_release": false,
-			"can_reissue_terminate": o == ended, "route": route, "route_view": domain.RouteViewOf(route, o.Status),
+			"can_reissue_terminate": o == ended, "requester_name": service.RequesterName(o.RecoversOrderID, o.Requester(), func(uid string) string { return uid }), "route": route, "route_view": domain.RouteViewOf(route, o.Status),
 		}
 	}
 	popUp[ended.ID]["notes"] = orderNotes([]*domain.AuditEntry{{EntityType: "order", EntityID: ended.ID,

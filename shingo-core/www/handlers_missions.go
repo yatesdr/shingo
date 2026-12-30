@@ -1,6 +1,7 @@
 package www
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -57,20 +58,15 @@ func (h *Handlers) apiListMissions(w http.ResponseWriter, r *http.Request) {
 		if m.Status == "" {
 			m.Status = h.coreStatusFor(m.TerminalState)
 		}
+		m.RequesterName = service.RequesterName(m.RecoversOrderID, cmp.Or(m.StationUID, m.RequestedBy), h.engine.NodeService().StationName)
 	}
 
-	// station_names is the uid→label dictionary, once per response rather than
-	// on every row: the rows keep the key (station_uid or requested_by) that the
-	// filter, the CSV export and the drill-down send back, so no mutable label
-	// is copied into a cached, exported payload. An unenrolled station is absent
-	// and the page shows the raw id.
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"missions":      missions,
-		"total":         total,
-		"limit":         f.Limit,
-		"offset":        f.Offset,
-		"station_names": h.engine.NodeService().StationNames(),
+		"missions": missions,
+		"total":    total,
+		"limit":    f.Limit,
+		"offset":   f.Offset,
 	})
 }
 
@@ -94,10 +90,11 @@ func (h *Handlers) apiGetMission(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"order":     order,
-		"telemetry": telemetry,
-		"events":    h.missionEventViews(events),
-		"history":   history,
+		"order":          order,
+		"requester_name": service.RequesterName(order.RecoversOrderID, order.Requester(), h.engine.NodeService().StationName),
+		"telemetry":      telemetry,
+		"events":         h.missionEventViews(events),
+		"history":        history,
 	})
 }
 

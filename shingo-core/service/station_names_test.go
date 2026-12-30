@@ -164,9 +164,7 @@ func TestStationName_UnknownStationsFallBackToThemselves(t *testing.T) {
 }
 
 // TestStationName_IsUidFormatAgnostic pins that resolution is a whole-string
-// lookup: a backfilled 'plant-a.line-1' and two minted shapes resolve alike,
-// and StationNames returns a copy that a caller can change without changing
-// the cache.
+// lookup: a backfilled 'plant-a.line-1' and two minted shapes resolve alike.
 func TestStationName_IsUidFormatAgnostic(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
@@ -184,19 +182,5 @@ func TestStationName_IsUidFormatAgnostic(t *testing.T) {
 		if got := ns.StationName(uid); got != name {
 			t.Errorf("StationName(%q) = %q, want %q", uid, got, name)
 		}
-	}
-
-	all := ns.StationNames()
-	for uid, name := range want {
-		if all[uid] != name {
-			t.Errorf("StationNames()[%q] = %q, want %q", uid, all[uid], name)
-		}
-	}
-
-	// The returned map is a copy: mutating it must not corrupt the cache every
-	// other in-flight request is reading.
-	all["plant-a.line-1"] = "MUTATED"
-	if got := ns.StationName("plant-a.line-1"); got != "LEGACY BACKFILLED" {
-		t.Fatalf("mutating the StationNames() result changed the resolver: got %q", got)
 	}
 }

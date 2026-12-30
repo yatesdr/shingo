@@ -21,6 +21,7 @@ import (
 	"shingocore/domain"
 	"shingocore/engine"
 	"shingocore/fleet"
+	"shingocore/service"
 )
 
 func (h *Handlers) handleOrders(w http.ResponseWriter, r *http.Request) {
@@ -609,6 +610,9 @@ func (h *Handlers) apiGetOrderEnriched(w http.ResponseWriter, r *http.Request) {
 		// (store.GetOrderRecovering). The other direction needs no lookup:
 		// a return order carries recovers_order_id on its own row.
 		RecoveredBy *domain.Order `json:"recovered_by,omitempty"`
+		// RequesterName is who asked for the order, in the row's words
+		// (service.RequesterName).
+		RequesterName string `json:"requester_name"`
 		// CanCancel drives the manifest's Cancel Order button. Computed here
 		// rather than in JS so the client-rendered controls use the same gate
 		// as the server-rendered list rows.
@@ -651,6 +655,7 @@ func (h *Handlers) apiGetOrderEnriched(w http.ResponseWriter, r *http.Request) {
 		Order:          order,
 		CanCancel:      canCancelStatus(order.Status),
 		CanHardRelease: canHardReleaseOrder(order),
+		RequesterName:  service.RequesterName(order.RecoversOrderID, order.Requester(), h.engine.NodeService().StationName),
 	}
 
 	result.History, _ = svc.ListOrderHistory(id)
