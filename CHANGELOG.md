@@ -16,6 +16,8 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+## v0.25.0 — 2026-12-30
+
 Deploy: Core v218–v221, Edge v75–v86. Core first, then each Edge soon after. No copy of Core's database (a dump, a backup) may run meanwhile. Before the Edges: the broker's `group.min.session.timeout.ms` is 10000 or less (its default, 6000, is), or an updated Edge cannot hear Core; and no position that takes bins is without an inbound source, or its line stops at its next swap or changeover. On each station's database, this must list none: `SELECT style_id, core_node_name FROM style_node_claims WHERE retired_at IS NULL AND swap_mode <> 'manual_swap' AND trim(inbound_source) = ''`. The way back: the Edges first, then Core, each by the lines its installer prints.
 
 - A station and Core stop in about a second where they took up to ten (Core up to eighteen), so a restart leaves the station unable to hear Core for that much less
