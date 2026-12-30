@@ -19,6 +19,7 @@ binary is built from has changed since the last tag, the section opens with
 Deploy: no migration. Core and the Edges in either order.
 
 - After a cancel or a failure, a robot that still stands at the spot its bin goes back to drives out to the aisle first and then sets it down there, by itself and with "Return" alike. It stood still with the bin before, until a person moved it
+- A station's Orders and Production pages left open show the last change, such as an order that was just cancelled. A change that came right after another was dropped before, and the page showed the old state until it was loaded again
 
 ## v0.25.0 — 2026-12-30
 

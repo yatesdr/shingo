@@ -16,7 +16,8 @@ import (
 // under node: the Edge hub's refreshOnEvents turns each sse: name in a
 // partial's hx-trigger (Production's, Changeover's, Orders') into one
 // subscription on the page's one bus stream, and each frame into one
-// htmx.trigger on the element.
+// htmx.trigger on the element; joinReloads makes a burst of them one reload and
+// drops none.
 func TestProductionRefreshJS(t *testing.T) {
 	t.Parallel()
 	nodePath, err := exec.LookPath("node")
@@ -100,9 +101,13 @@ func edgeAdminScripts(t *testing.T) map[string]string {
 // TestEdgeAdmin_OneBus holds Edge admin to the one live client, shared/bus.js,
 // and to one stream per page:
 //   - no template connects htmx's sse extension, and there is no htmx-sse.js;
+//   - no template uses htmx's throttle:, which drops every trigger of the
+//     element while its time runs and makes none up, so a page kept showing an
+//     order that had ended;
 //   - no Edge admin script opens an EventSource or defines createSSE;
 //   - every element whose hx-trigger names an sse: event is refreshed by its
-//     page's script through refreshOnEvents, on the page's bus;
+//     page's script through refreshOnEvents, on the page's bus, and reloads as
+//     the hub's joinReloads says;
 //   - the hub subscribes no server topic (it runs before the page, so one
 //     would open the stream ahead of the page's topics), and subscribes
 //     build-changed to the new-build banner once (admin pages show the
@@ -125,6 +130,9 @@ func TestEdgeAdmin_OneBus(t *testing.T) {
 				t.Errorf("%s carries %s: htmx's sse extension opened a second stream", tmpl, bad)
 			}
 		}
+		if strings.Contains(html, "throttle:") {
+			t.Errorf("%s uses htmx's throttle:, which drops the last change; name the distance in the page's joinReloads", tmpl)
+		}
 		js := readWWWFile(t, "static", filepath.FromSlash(script))
 		for _, tag := range elemRe.FindAllString(html, -1) {
 			if trigRe.MatchString(tag) {
@@ -135,6 +143,9 @@ func TestEdgeAdmin_OneBus(t *testing.T) {
 				}
 				if !strings.Contains(js, "refreshOnEvents('"+id[1]+"', onSSE)") {
 					t.Errorf("%s: #%s refreshes on sse: triggers and %s does not call refreshOnEvents('%s', onSSE)", tmpl, id[1], script, id[1])
+				}
+				if !strings.Contains(js, "joinReloads('"+id[1]+"', ") {
+					t.Errorf("%s: #%s refreshes on sse: triggers and %s does not call joinReloads('%s', …)", tmpl, id[1], script, id[1])
 				}
 			}
 		}

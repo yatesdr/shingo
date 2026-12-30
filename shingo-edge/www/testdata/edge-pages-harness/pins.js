@@ -130,6 +130,7 @@ const HELPERS = [
     block(EDGE, /export const api = /, 'api').replace(/^const /, 'var '),
     LAYER,
     block(EDGE, /export function refreshOnEvents\(/, 'refreshOnEvents'),
+    block(EDGE, /export function joinReloads\(/, 'joinReloads'),
     block(EDGE, /function sseTriggerTypes\(/, 'sseTriggerTypes'),
     unModule(read(path.join(JS, 'ask-act.js'))),
     unModule(read(path.join(SHARED, 'count-words.js'))),

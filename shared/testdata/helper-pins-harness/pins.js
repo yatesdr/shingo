@@ -856,7 +856,7 @@ async function edgeAdminBusPins() {
         '## Orders (orders.js), #orders-content as orders.html writes it',
     ];
     {
-        const { r, hub, bus } = edgeAdminPage([['orders-content', 'refreshOrders from:body, sse:order-update throttle:3s, sse:order-completed, sse:order-failed']]);
+        const { r, hub, bus } = edgeAdminPage([['orders-content', 'refreshOrders from:body, sse:order-update, sse:order-completed, sse:order-failed']]);
         const step = edgeAdminTimeline(r, out);
         await step('the page loaded: the hub (its build-changed subscription), the page module not yet', async () => {});
         await step('refreshOnEvents("orders-content", onSSE)', async () => {
@@ -893,7 +893,7 @@ async function edgeAdminBusPins() {
     out.push('');
     out.push('## Production (production.js): the partial\'s triggers first, then the page\'s own handlers');
     {
-        const { r, hub, bus } = edgeAdminPage([['production-content', 'refreshProduction from:body, refreshMaterial from:body, sse:order-update throttle:5s, sse:order-failed, sse:counter-update throttle:10s']]);
+        const { r, hub, bus } = edgeAdminPage([['production-content', 'refreshProduction from:body, refreshMaterial from:body, sse:order-update, sse:order-failed, sse:counter-update']]);
         const step = edgeAdminTimeline(r, out);
         await step('refreshOnEvents("production-content", onSSE); onSSE("counter-update", chart); onSSE("core-nodes", nodes)', async () => {
             hub.refreshOnEvents('production-content', bus.onSSE);

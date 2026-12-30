@@ -1,4 +1,4 @@
-import { api, navigateToProcess, refreshOnEvents } from '/static/js/shingoedge.js';
+import { api, joinReloads, navigateToProcess, refreshOnEvents } from '/static/js/shingoedge.js';
 import { onSSE } from '/static/shared/bus.js';
 import { delegateActions, escapeHtml } from '/static/shared/dom.js';
 import { confirm, hideModal, prompt, showModal } from '/static/shared/layer.js';
@@ -562,11 +562,12 @@ async function onShiftProcessChange() {
 renderShiftChart();
 
 // The page's one stream (shared/bus.js). #production-content's hx-trigger
-// sse: events first (refreshOnEvents), so the content refresh fires before
-// the page's own handler for the same frame, as it did; then the shift
-// chart's counter and the manual-order node lists. The new-build banner is
-// the hub's.
+// sse: events first (refreshOnEvents), so the content refresh is asked before
+// the page's own handler for the same frame; then the shift chart's counter and
+// the manual-order node lists. The rows reload once for a burst, order traffic
+// 5 s and counts 10 s from the last reload. The new-build banner is the hub's.
 refreshOnEvents('production-content', onSSE);
+joinReloads('production-content', { 'order-update': 5000, 'counter-update': 10000 });
 onSSE('counter-update', function(data) {
     // When viewing "All Processes" (activeProcessID = 0), accept
     // counter updates from any process. Otherwise only match the

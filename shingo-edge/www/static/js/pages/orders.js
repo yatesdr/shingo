@@ -1,4 +1,4 @@
-import { api, navigateToProcessOrOrders, refreshOnEvents } from '/static/js/shingoedge.js';
+import { api, joinReloads, navigateToProcessOrOrders, refreshOnEvents } from '/static/js/shingoedge.js';
 import { onSSE } from '/static/shared/bus.js';
 import { delegateActions } from '/static/shared/dom.js';
 import { confirm, prompt } from '/static/shared/layer.js';
@@ -8,8 +8,10 @@ import { uopRatio } from '/static/shared/count.js';
 
 // Order actions that need JSON bodies or confirm dialogs.
 // HX-Trigger-based refresh is htmx's; #orders-content's sse: triggers are
-// fired from the page's one stream (shared/bus.js).
+// fired from the page's one stream (shared/bus.js), order traffic 3 s from the
+// last reload.
 refreshOnEvents('orders-content', onSSE);
+joinReloads('orders-content', { 'order-update': 3000 });
 
 async function confirmDelivery(orderID, qty) {
     // qty arrives as a string from data-action="confirmDelivery:<id>:<qty>"

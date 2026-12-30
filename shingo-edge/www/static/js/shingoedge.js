@@ -5,7 +5,7 @@
 // its import map), before the page's own module. A page imports each shared
 // helper from the file that defines it (/static/shared/dom.js, layer.js,
 // notice.js, bus.js, ...); this module exports only what is the Edge's: api,
-// refreshOnEvents and the process selector verbs. On load it:
+// refreshOnEvents, joinReloads and the process selector verbs. On load it:
 //   1. localizes <time data-utc=…> after every htmx swap, and once on
 //      DOMContentLoaded for the first render (clock.js);
 //   2. arms the live elapsed/countdown spans, re-armed after swaps;
@@ -61,11 +61,12 @@ onSSE('connected', clearLostConnectionBanner);
 // refreshOnEvents fires an htmx partial's "sse:<type>" triggers from the
 // page's one bus stream: each sse: name in the element's hx-trigger becomes a
 // subscription, through the page's own onSSE, that calls htmx.trigger(the
-// element, 'sse:<type>', data). The hx-trigger keeps its list, throttles and
-// from: as the template writes them, and the element opens no stream of its
-// own. The page calls it, with its onSSE, beside its other subscriptions, so
-// the stream opens once with all of the page's topics. The element is looked up again on each frame (a page that dropped
-// it does nothing). It returns how many types it subscribed.
+// element, 'sse:<type>', data). The hx-trigger keeps its list and from: as the
+// template writes them, and the element opens no stream of its own; when it
+// reloads for them is joinReloads'. The page calls it, with its onSSE, beside
+// its other subscriptions, so the stream opens once with all of the page's
+// topics. The element is looked up again on each frame (a page that dropped it
+// does nothing). It returns how many types it subscribed.
 export function refreshOnEvents(id, onSSE) {
     var el = document.getElementById(id);
     if (!el) return 0;
@@ -80,7 +81,7 @@ export function refreshOnEvents(id, onSSE) {
 }
 
 // sseTriggerTypes is the event types an element's hx-trigger names as
-// "sse:<type>", in its order: "sse:order-update throttle:3s" is order-update.
+// "sse:<type>", in its order: "sse:order-update" is order-update.
 function sseTriggerTypes(el) {
     return (el.getAttribute('hx-trigger') || '').split(',').map(function(spec) {
         return spec.trim().split(/\s+/)[0];
@@ -88,6 +89,39 @@ function sseTriggerTypes(el) {
         return name.indexOf('sse:') === 0 && name.length > 4;
     }).map(function(name) {
         return name.slice(4);
+    });
+}
+
+// joinReloads is when an htmx partial reloads for its triggers, a person's own
+// press and the news it causes among them. They arrive together, so each joins
+// one pending reload, issued 0.3 s after the first; news named in gaps keeps
+// that many ms from the last reload, and nothing else waits for it. No trigger
+// is dropped, so the last change always shows: htmx's own throttle: drops every
+// trigger of the element while its time runs. The page calls it once per partial.
+// PIN: TestProductionRefreshJS (shingoedge.refresh.test.js)
+export function joinReloads(id, gaps) {
+    var SETTLE_MS = 300;
+    var timer = null;
+    var pendingAt = 0;
+    var lastReload = 0;
+    document.body.addEventListener('htmx:confirm', function(evt) {
+        if (!evt.detail.elt || evt.detail.elt.id !== id) return;
+        evt.preventDefault();
+        var now = Date.now();
+        var trig = evt.detail.triggeringEvent;
+        var gap = trig && trig.type.indexOf('sse:') === 0 ? gaps[trig.type.slice(4)] : 0;
+        var due = now + SETTLE_MS;
+        if (gap) due = Math.max(due, lastReload + gap);
+        if (timer) {
+            if (due >= pendingAt) return; // joins the pending reload
+            clearTimeout(timer);
+        }
+        pendingAt = due;
+        timer = setTimeout(function() {
+            timer = null;
+            lastReload = Date.now();
+            evt.detail.issueRequest(true);
+        }, due - now);
     });
 }
 

@@ -17,11 +17,11 @@ htmx:targetError: nobody
 htmx:onLoadError: nobody
 
 ## every htmx: listener on Edge admin
-shingo-edge/www/static/js/pages/changeover.js: htmx:confirm
 shingo-edge/www/static/js/pages/changeover.js: htmx:beforeSwap
 shingo-edge/www/static/js/pages/changeover.js: htmx:afterSwap
 shingo-edge/www/static/js/pages/changeover.js: htmx:afterSettle
 shingo-edge/www/static/js/pages/orders.js: htmx:afterSwap
+shingo-edge/www/static/js/shingoedge.js: htmx:confirm
 shared/clock.js: htmx:afterSwap
 shared/clock.js: htmx:afterSwap
 

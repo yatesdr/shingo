@@ -53,8 +53,9 @@ function makeContext() {
         navigateToProcess: () => {},
         delegateActions: () => {},
         // The page's bus subscriptions (shared/bus.js, through the hub's
-        // refreshOnEvents) are not what this test drives.
+        // refreshOnEvents) and its joined reloads are not what this test drives.
         refreshOnEvents: () => 0,
+        joinReloads: () => {},
         onSSE: () => () => {},
         htmx: { trigger: () => {} },
         console, parseInt, parseFloat, JSON, Math,

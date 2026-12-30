@@ -1,4 +1,4 @@
-import { api, navigateToProcess, refreshOnEvents } from '/static/js/shingoedge.js';
+import { api, joinReloads, navigateToProcess, refreshOnEvents } from '/static/js/shingoedge.js';
 import { onSSE } from '/static/shared/bus.js';
 import { delegateActions, escapeHtml } from '/static/shared/dom.js';
 import { confirm, openSheet } from '/static/shared/layer.js';
@@ -199,40 +199,14 @@ function renderUnresolvedParticipants(nodes) {
     el.hidden = false;
 }
 
-// ─── live refresh: one reload per action ────────
+// ─── live refresh ───────────────────────────────
 // #changeover-content reloads on refreshChangeover (an action's own answer, or
-// the explicit trigger above) and on the SSE events the action causes
-// (changeover-update, order-update, order-failed). They arrive together, so
-// every trigger joins one pending reload, issued once the burst has settled;
-// order traffic keeps its 2 s spacing, and nothing else is held back by it.
-// PIN: TestJSUnits/changeover.refresh.test.js
-// The page's one stream (shared/bus.js). With no process picked there is
-// no #changeover-content: nothing is subscribed and the page holds no stream.
+// the explicit trigger above) and on the SSE events the action causes, one
+// reload for them all; order traffic keeps 2 s from the last one (the hub's
+// joinReloads). The page's one stream is shared/bus.js's. With no process picked
+// there is no #changeover-content: nothing is subscribed and it holds no stream.
 refreshOnEvents('changeover-content', onSSE);
-
-var SETTLE_MS = 300;
-var ORDER_GAP_MS = 2000;
-var reloadTimer = null;
-var reloadDue = 0;
-var lastReload = 0;
-document.body.addEventListener('htmx:confirm', function(evt) {
-    if (!evt.detail.elt || evt.detail.elt.id !== 'changeover-content') return;
-    evt.preventDefault();
-    var now = Date.now();
-    var trig = evt.detail.triggeringEvent;
-    var due = now + SETTLE_MS;
-    if (trig && trig.type === 'sse:order-update') due = Math.max(due, lastReload + ORDER_GAP_MS);
-    if (reloadTimer) {
-        if (due >= reloadDue) return; // joins the pending reload
-        clearTimeout(reloadTimer);
-    }
-    reloadDue = due;
-    reloadTimer = setTimeout(function() {
-        reloadTimer = null;
-        lastReload = Date.now();
-        evt.detail.issueRequest(true);
-    }, due - now);
-});
+joinReloads('changeover-content', { 'order-update': 2000 });
 
 // ─── live refresh keeps the chosen target style ───────
 // The partial is swapped wholesale, and #co-to-style and the preview live in

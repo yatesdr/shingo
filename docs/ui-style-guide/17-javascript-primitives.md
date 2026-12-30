@@ -179,7 +179,9 @@ The hubs re-export none of these; a page imports each from its file.
 - **Edge admin, `/static/js/shingoedge.js`**: its `api` (`get`, `post`, `put`,
   `patch`, `del`) over `http.js` with the notice off, a refusal rejected as an
   Error carrying the door's sentence; `refreshOnEvents` (an htmx
-  partial refreshed from the bus), `navigateToProcess` /
+  partial refreshed from the bus) with `joinReloads` (one reload for a burst of
+  its triggers, news at a distance the page names, none dropped; never htmx's
+  `throttle:`, which drops them), `navigateToProcess` /
   `navigateToProcessOrOrders`. At load: the new-build banner on
   `build-changed` and `hookHtmxErrors`, so a failed htmx request is on the
   notice.

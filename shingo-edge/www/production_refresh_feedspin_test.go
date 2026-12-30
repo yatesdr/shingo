@@ -53,9 +53,9 @@ func TestProductionRefreshTriggers_FeedsPin(t *testing.T) {
 	wantTriggers := []string{
 		"refreshProduction from:body",
 		"refreshMaterial from:body",
-		"sse:order-update throttle:5s",
+		"sse:order-update",
 		"sse:order-failed",
-		"sse:counter-update throttle:10s",
+		"sse:counter-update",
 	}
 	if strings.Join(triggers, "|") != strings.Join(wantTriggers, "|") {
 		t.Errorf("hx-trigger = %q\nwant %q", triggers, wantTriggers)

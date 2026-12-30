@@ -1,13 +1,10 @@
-// changeover.refresh.test.js, a case of TestJSUnits: the Changeover page's
-// live refresh. Two things, both about what the page does when
-// #changeover-content is re-fetched:
-//   - an action's burst of triggers (its own refreshChangeover plus the SSE
-//     events it causes) costs ONE reload, and order traffic keeps 2 s spacing;
-//   - a reload keeps the chosen target style and its open preview.
+// changeover.refresh.test.js, a case of TestJSUnits: a reload of the Changeover
+// page's #changeover-content keeps the chosen target style and its open preview.
+// When it reloads is the hub's, for three pages: shingoedge.refresh.test.js.
 //
 // Loaded like changeover.advisory.test.js: the module run through
 // vm.runInContext with the import lines stripped and its imports supplied as
-// globals. Timers and the clock are fakes, so the windows are exact.
+// globals. Timers and the clock are fakes.
 
 const fs = require('fs');
 const path = require('path');
@@ -72,8 +69,9 @@ function makeContext() {
         navigateToProcess: () => {},
         delegateActions: () => {},
         // The page's bus subscriptions (shared/bus.js, through the hub's
-        // refreshOnEvents) are not what this test drives.
+        // refreshOnEvents) and its joined reloads are not what this test drives.
         refreshOnEvents: () => 0,
+        joinReloads: () => {},
         onSSE: () => () => {},
         htmx: { trigger: () => {} },
         Date: { now: () => now },
@@ -87,7 +85,6 @@ function makeContext() {
     vm.runInContext(src, context);
 
     const content = { id: 'changeover-content' };
-    let requests = 0;
     // fire dispatches an htmx event to the body listeners, as htmx does by
     // bubbling it from #changeover-content.
     const fire = (type, detail) => {
@@ -96,69 +93,9 @@ function makeContext() {
         (listeners[type] || []).forEach((fn) => fn(evt));
         return prevented;
     };
-    const trigger = (eventType) => fire('htmx:confirm', {
-        elt: content,
-        target: content,
-        triggeringEvent: { type: eventType },
-        issueRequest: () => { requests++; },
-    });
     return {
-        elements, advance, fire, trigger, content,
-        requests: () => requests,
+        elements, advance, fire, content,
     };
-}
-
-// --- one action's burst is one reload ---------------------------------------
-{
-    const t = makeContext();
-    const prevented = t.trigger('refreshChangeover');
-    t.advance(40); t.trigger('sse:changeover-update');
-    t.advance(40); t.trigger('sse:order-update');
-    t.advance(40); t.trigger('sse:order-failed');
-    check('htmx\'s own request is held back', prevented === true, true, prevented);
-    check('nothing reloads inside the settle window', t.requests() === 0, 0, t.requests());
-    t.advance(1000);
-    check('a burst of four triggers is one reload', t.requests() === 1, 1, t.requests());
-    t.advance(10000);
-    check('and no trailing reload follows it', t.requests() === 1, 1, t.requests());
-}
-
-// --- order traffic keeps its 2 s spacing ------------------------------------
-{
-    const t = makeContext();
-    t.trigger('sse:order-update');
-    t.advance(300);
-    check('a lone order-update reloads after the settle window', t.requests() === 1, 1, t.requests());
-    t.advance(200); t.trigger('sse:order-update');
-    t.advance(1000);
-    check('a second order-update inside 2 s waits', t.requests() === 1, 1, t.requests());
-    t.advance(700);                           // 2.2 s: 1.9 s after the last reload
-    check('not before 2 s have passed', t.requests() === 1, 1, t.requests());
-    t.advance(200);
-    check('it reloads 2 s after the last reload', t.requests() === 2, 2, t.requests());
-}
-
-// --- an action is not held back by order spacing ----------------------------
-{
-    const t = makeContext();
-    t.trigger('sse:order-update');
-    t.advance(300);                           // reload 1
-    t.advance(100); t.trigger('sse:order-update'); // due 2 s after reload 1
-    t.advance(100); t.trigger('refreshChangeover'); // an action: settle only
-    t.advance(300);
-    check('an action\'s reload comes after the settle window, not the order gap',
-        t.requests() === 2, 2, t.requests());
-    t.advance(5000);
-    check('the order-update joined it (no extra reload)', t.requests() === 2, 2, t.requests());
-}
-
-// --- other htmx requests on the page are left alone -------------------------
-{
-    const t = makeContext();
-    const prevented = t.fire('htmx:confirm', {
-        elt: { id: 'some-node-button' }, triggeringEvent: { type: 'click' }, issueRequest: () => {},
-    });
-    check('a node action button is not held back', prevented === false, false, prevented);
 }
 
 // --- a reload keeps the chosen style and its preview ------------------------
