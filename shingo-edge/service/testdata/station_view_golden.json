@@ -121,7 +121,11 @@
           "departed": false,
           "created_at": "<ts>",
           "fault_line": "",
-          "awaits_core": true
+          "awaits_core": true,
+          "destination": "PLN_G1",
+          "delivers_here": true,
+          "delivers_empty": false,
+          "source": "SMN_01"
         }
       ]
     },
