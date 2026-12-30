@@ -60,6 +60,29 @@ running but heard nothing from that robot across the drop; or the drop was
 watched but could not be placed before the observation aged out. The last three
 never place, by design; a person finds the bin and moves it on the bins page.
 
+### The trip home
+
+A bin that a cancelled or failed order left on a deck goes home by an order of
+its own, which only sets it down (`SourceIntentOnDeck`): Core makes it once the
+robot can take one, and "Return" on the Bins page makes the same one. It is one
+stop, the drop.
+
+While the robot still stands at that very spot it is two stops in one order: out
+to the mark in front of the spot, where there is nothing to do, and then the drop.
+The fleet plans a robot's way from its last finished task. That was the lift at
+the spot, so an order straight back to it has an empty way, and the robot would
+stand there with the bin.
+
+- The robot is still at the spot when the point it names stands for that spot, by the
+  rule that places a set-down (`service.ResolveReportedPoint`), or, when it is
+  between two points and names none, when the last one it named does.
+- The mark is a location mark an edge of the map leads from into that action point,
+  the first by name when there are more (`Scene.EnteredFrom`).
+- When Core cannot tell (no map, no such mark, a robot reading older than three
+  polls) the order is the drop alone.
+- A drop in a lane is already two stops: its robot waits at the group's waiting
+  spot before it goes in ([lanes.md](lanes.md)).
+
 ### Anomaly
 
 A bin where `node_id = _TRANSIT AND claimed_by IS NULL`. This state is

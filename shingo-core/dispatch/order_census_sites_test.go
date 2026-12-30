@@ -340,6 +340,7 @@ func TestCensus_OneBlockBuilder(t *testing.T) {
 		"d.appendRun at an append), so a family's keys reach it. Name it here with what it sends.")
 	sameSites(t, "the fleet block literals", blockLiterals(t, sources), map[string]string{
 		"dispatch/complex_steps.go:stepsToBlocks":      "the builder's blocks, each with the name its step was given",
+		"dispatch/carrier_keys_blocks.go:orderBlocks":  "the builder's mark in front of a trip home (outFirst): a point to drive to, no step and no cart, so no binTask at all",
 		"engine/maintenance.go:dispatchMaintenance":    "an orderless door: the maintenance call-over drives a point with no order row and no cart, so no binTask at all",
 		"www/handlers_robots.go:apiRobotMoveTo":        "an orderless door: a person sends a robot to a point, no order row and no cart, so no binTask at all",
 		"fleet/seerrds/adapter.go:executeOrderCommand": "an orderless door: the adapter's own command order (move, jack, unjack, charge) for one robot, no order row and no cart, no binTask",

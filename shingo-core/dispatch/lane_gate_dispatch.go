@@ -122,17 +122,11 @@ func (d *Dispatcher) driveToWayIn(lane *nodes.Node, spots []string) []float64 {
 		log.Printf("lane gate: lane %s slots unread, the group's order stands: %v", lane.Name, err)
 		return nil
 	}
-	points, err := d.db.ListScenePoints()
+	scene, err := scenerow.Load(d.db)
 	if err != nil {
-		log.Printf("lane gate: scene points unread, the group's order stands: %v", err)
+		log.Printf("lane gate: scene unread, the group's order stands: %v", err)
 		return nil
 	}
-	edges, err := d.db.ListSceneEdges()
-	if err != nil {
-		log.Printf("lane gate: scene edges unread, the group's order stands: %v", err)
-		return nil
-	}
-	scene := scenerow.New(points, edges)
 	if !scene.Synced() {
 		return nil
 	}

@@ -19,8 +19,10 @@ import (
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingocore/dispatch"
+	"shingocore/fleet"
 	"shingocore/fleet/simulator"
 	"shingocore/internal/testdb"
+	"shingocore/scenerow/scenerowtest"
 	"shingocore/store"
 	"shingocore/store/bins"
 	"shingocore/store/loaders"
@@ -587,6 +589,172 @@ func TestCancelReturn_ADigWhileHeldAtTheMarkHoldsItUntilTheDigEnds(t *testing.T)
 	testutil.MustNoErr(t, reservations.ReleaseLane(db.DB, digger.ID, lane), "the dig gives up the lane")
 	leave(t, db, eng, digger)
 	waitUntilOffTheMark(t, db, ret.EdgeUUID, 10*time.Second)
+}
+
+// ── 7b. a robot that still stands at the bin's home ─────────────────────────
+
+// stillHome is a cancelled carry whose bin's home is the slot named home on the
+// map (scenerowtest), under a robot last polled as robot stands. The slot is
+// flat, or the mouth of a lane.
+func stillHome(t *testing.T, eng *Engine, db *store.DB, home string, inLane bool, robot fleet.RobotStatus, polledAt time.Time) *bins.Bin {
+	t.Helper()
+	var grp, slot *nodes.Node
+	if inLane {
+		g, _, slots := laneGroup(t, db, "OUT", 1, 1)
+		grp, slot = g, slots[0][0]
+	} else {
+		grp, slot = storeGroupWithSlot(t, db, "OUT")
+	}
+	_, err := db.DB.Exec(`UPDATE nodes SET name=$1 WHERE id=$2`, home, slot.ID)
+	testutil.MustNoErr(t, err, "name the slot as the map does")
+	seedClaim(t, db, "PROC-OUT", "STY", "LINE-OUT", "OUT-P", grp.Name, true)
+	bin, _ := seedCancelledCarry(t, db, robot.VehicleID, "OUT-P", "LINE-OUT")
+	cacheRobot(eng, robot)
+	eng.robotsMu.Lock()
+	eng.latestPoll, eng.latestPollAt = []fleet.RobotStatus{robot}, polledAt
+	eng.robotsMu.Unlock()
+	return bin
+}
+
+// TestBinHome_ARobotStillAtTheSpotIsSentOutFirst: an order that only sets a bin
+// down goes to a mark in front of the spot first while its robot still stands
+// at that spot, by the point the robot names or the last one it named, from the
+// watch and from the Return button alike. In every other case it is the drop
+// alone. Each case names what the robot is sent, stop by stop.
+//
+// Scar: the fleet plans from the robot's last finished task, the lift at the
+// spot's own point. An order straight back to it had an empty way: the fleet set
+// it running, sent the robot nothing, and the robot stood there with the bin.
+// cost: 12 leaves, each its own cloned database: each sends its own order.
+func TestBinHome_ARobotStillAtTheSpotIsSentOutFirst(t *testing.T) {
+	t.Parallel()
+	const spot = "SEP_1" // on AP21, entered from LM21 (scenerowtest)
+	// behind is the map with SEP_1 entered from SEP_2's point and no mark.
+	behind := func() []*domain.SceneEdge {
+		edges := scenerowtest.Edges()
+		for _, e := range edges {
+			if e.FromName == "LM21" && e.ToName == "AP21" {
+				e.FromName = "AP22"
+			}
+		}
+		return edges
+	}
+	for name, tc := range map[string]struct {
+		home          string // SEP_1 unless named
+		current, last string
+		button        bool
+		inLane        bool
+		noMap         bool
+		edges         func() []*domain.SceneEdge
+		pollAge       time.Duration
+		want          []string
+	}{
+		"on the spot's point":                    {current: "AP21", last: "LM21", want: []string{"LM21", spot}},
+		"half out, no point named":               {last: "AP21", want: []string{"LM21", spot}},
+		"on the spot's point, the Return button": {current: "AP21", button: true, want: []string{"LM21", spot}},
+		"half out, the Return button":            {last: "AP21", button: true, want: []string{"LM21", spot}},
+		"two marks lead in, the first by name":   {home: "THRU_2", current: "AP32", want: []string{"LM31", "THRU_2"}},
+		"at another point":                       {current: "LM21", last: "AP21", want: []string{spot}},
+		"between two others":                     {last: "LM21", want: []string{spot}},
+		"no point named at all":                  {want: []string{spot}},
+		"no map":                                 {current: "AP21", noMap: true, want: []string{spot}},
+		"a slot no mark leads into":              {current: "AP21", edges: behind, want: []string{spot}},
+		"a stale reading":                        {current: "AP21", pollAge: polledRobotFresh + time.Second, want: []string{spot}},
+		"a drop in a lane":                       {current: "AP21", inLane: true, want: []string{"OUT-GRP-WAIT"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.Open(t)
+			backend := testdb.NewTrackingBackend()
+			eng := newTestEngine(t, db, backend)
+			if !tc.noMap {
+				edges := scenerowtest.Edges
+				if tc.edges != nil {
+					edges = tc.edges
+				}
+				testutil.MustNoErr(t, db.ReplaceAreaScene(scenerowtest.Area, scenerowtest.Points(), edges()), "sync the map")
+			}
+			robot := loadedDispatchable("AMR-OUT")
+			robot.CurrentStation, robot.LastStation = tc.current, tc.last
+			bin := stillHome(t, eng, db, cmp.Or(tc.home, spot), tc.inLane, robot, time.Now().Add(-tc.pollAge))
+			if tc.button {
+				_, _, err := eng.RecoverCarriedBin(bin.ID, "operator:test")
+				testutil.MustNoErr(t, err, "press Return")
+			} else {
+				eng.sweepCarriedBins()
+			}
+
+			reqs := backend.CreateRequests()
+			if len(reqs) != 1 {
+				t.Fatalf("orders sent = %d, want 1", len(reqs))
+			}
+			var got []string
+			for _, b := range reqs[0].Blocks {
+				got = append(got, b.Location)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("the robot is sent %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestBinHome_SentOutFirstTheBinLandsAtItsHome is the whole trip in the
+// simulator: out to the mark, back in, the bin free at its home, and the order
+// closed by the sweep that closes every trip home. The order's record names the
+// mark as no step's: it moves nothing and counts nothing.
+func TestBinHome_SentOutFirstTheBinLandsAtItsHome(t *testing.T) {
+	t.Parallel()
+	db := testdb.Open(t)
+	sim := simulator.New()
+	eng := newTestEngine(t, db, sim)
+	testutil.MustNoErr(t, db.ReplaceAreaScene(scenerowtest.Area, scenerowtest.Points(), scenerowtest.Edges()), "sync the map")
+	robot := loadedDispatchable("AMR-OUT")
+	robot.CurrentStation = "AP21"
+	bin := stillHome(t, eng, db, "SEP_1", false, robot, time.Now())
+	eng.sweepCarriedBins()
+
+	ret := theReturn(t, db, bin.ID)
+	blocks := sim.BlocksForOrder(ret.VendorOrderID)
+	if len(blocks) != 2 || blocks[0].Location != "LM21" || blocks[1].Location != "SEP_1" {
+		t.Fatalf("the trip is %+v, want the mark LM21 and then SEP_1", blocks)
+	}
+	sim.DriveStateWithRobot(ret.VendorOrderID, "RUNNING", "AMR-OUT")
+	finish := func(b simulator.BlockView) *orders.Order {
+		t.Helper()
+		sim.CompleteBlock(ret.VendorOrderID, b.BlockID, b.Location, b.BinTask, 1, 2)
+		o, err := db.GetOrder(ret.ID)
+		testutil.MustNoErr(t, err, "re-read the return")
+		return o
+	}
+	o := finish(blocks[0])
+	if action, recorded := o.BlockActions[blocks[0].BlockID]; !recorded || action != "" {
+		t.Errorf("the order's record names the mark %q (recorded %v), want it recorded as no step's", action, recorded)
+	}
+	if o.StepsDone != 0 {
+		t.Errorf("steps done after the mark = %d, want 0", o.StepsDone)
+	}
+	if at := binNodeName(t, db, bin.ID); at != bins.CarrierNodePrefix+"AMR-OUT" {
+		t.Errorf("after the mark the bin is at %s, want it still on its robot", at)
+	}
+	finish(blocks[1])
+	sim.DriveStateWithRobot(ret.VendorOrderID, "FINISHED", "AMR-OUT")
+	if o := awaitOrderStatus(t, db, ret.ID, protocol.StatusDelivered); o.Status != protocol.StatusDelivered {
+		t.Errorf("the return is %s after its trip, want it delivered", o.Status)
+	}
+	b, err := db.GetBin(bin.ID)
+	testutil.MustNoErr(t, err, "the bin after")
+	if b.NodeName != "SEP_1" || b.ClaimedBy != nil {
+		t.Errorf("the bin is at %q (claimed %v), want it free at SEP_1", b.NodeName, b.ClaimedBy != nil)
+	}
+	_, err = db.DB.Exec(`UPDATE orders SET updated_at = updated_at - interval '1 hour' WHERE id=$1`, ret.ID)
+	testutil.MustNoErr(t, err, "age the delivery")
+	if n, err := eng.reconciliation.AutoConfirmStuckDeliveredOrders(30 * time.Minute); err != nil || n != 1 {
+		t.Errorf("the sweep closed %d orders (%v), want the return", n, err)
+	}
+	if o := awaitOrderStatus(t, db, ret.ID, protocol.StatusConfirmed); o.Status != protocol.StatusConfirmed {
+		t.Errorf("the return is %s after the sweep, want it over", o.Status)
+	}
 }
 
 // ── 8. once per episode ─────────────────────────────────────────────────────

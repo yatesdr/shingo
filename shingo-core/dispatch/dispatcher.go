@@ -140,6 +140,10 @@ type Dispatcher struct {
 	// (SetPlantZone) from the zone Core's screens use. Nil writes UTC.
 	plantZone *time.Location
 
+	// robotSpot is the spot a robot stands at, wired by the engine
+	// (SetRobotSpotReader); nil and no order drives out first (outFirst).
+	robotSpot RobotSpotReader
+
 	// acquirer is the fulfillment scanner, wired by the engine (SetAcquirer):
 	// the lock a door holds and the one acquire it asks for (door.go).
 	acquirer Acquirer
@@ -747,7 +751,9 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 	// for an unconfigured payload: the single JackLoad block), resolved once
 	// above. The carts are read once, for the robot group and the carrier keys.
 	carts := d.capabilityBins(order)
-	blocks := d.orderBlocks(order, vendorOrderID, createRun(plan, plan, carts), loadSeq)
+	run := createRun(plan, plan, carts)
+	run.outFirst = d.outFirst(order, destNode)
+	blocks := d.orderBlocks(order, vendorOrderID, run, loadSeq)
 	// The order's own priority, and nothing else. Core used to add a depth-derived
 	// lane boost here; that was deleted (see lane_gate.go). Lane entries are
 	// first-come-first-serve until priority is something the system plans around.
@@ -763,7 +769,7 @@ func (d *Dispatcher) dispatchToFleetCore(order *orders.Order, sourceNode, destNo
 		// auto-pick, which is every order in the plant until one does.
 		KeyRoute: order.KeyRoute,
 		KeyTask:  order.KeyTask,
-		Complete: true, // no-wait: the fleet completes the order once its 2 blocks finish
+		Complete: true, // no-wait: the fleet completes the order once its blocks finish
 	}
 
 	// payload= and robot_group= together name what the job carries and which

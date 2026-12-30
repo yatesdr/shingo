@@ -1,6 +1,7 @@
 package scenerow
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -61,6 +63,72 @@ func TestRead_EveryShapeOfTheFixture(t *testing.T) {
 	}
 	if r := New(nil, nil).Read([]string{"ROW_1"}); r.Shape != NoScene || r.Line != "Sync the map to check the layout." {
 		t.Errorf("no scene: got %s %q", r.Shape, r.Line)
+	}
+}
+
+// TestEnteredFrom_TheMarkInFrontOfASlot: the mark an edge leads from into the
+// slot's action point. THRU_2 has two and takes the first by name, whichever
+// edge the scene lists first; ROW_1's is the row's own; with its mark's edge
+// drawn from a neighbour's point, SEP_1 has none.
+func TestEnteredFrom_TheMarkInFrontOfASlot(t *testing.T) {
+	t.Parallel()
+	turned := scenerowtest.Edges()
+	slices.Reverse(turned)
+	behind := scenerowtest.Edges()
+	for _, e := range behind {
+		if e.FromName == "LM21" && e.ToName == "AP21" {
+			e.FromName = "AP22"
+		}
+	}
+	twice := append(scenerowtest.Points(), &domain.ScenePoint{AreaName: "AREA-U", InstanceName: "SEP_1",
+		ClassName: "GeneralLocation", PointName: "AP21"})
+	unplaced := slices.DeleteFunc(scenerowtest.Points(), func(p *domain.ScenePoint) bool { return p.InstanceName == "AP21" })
+	for name, c := range map[string]struct {
+		s          *Scene
+		slot, mark string
+	}{
+		"its own mark":               {fixture(), "SEP_1", "LM21"},
+		"two marks":                  {fixture(), "THRU_2", "LM31"},
+		"two marks, the edges about": {New(scenerowtest.Points(), turned), "THRU_2", "LM31"},
+		"a row's slot":               {fixture(), "ROW_1", "LM10"},
+		"only a neighbour leads in":  {New(scenerowtest.Points(), behind), "SEP_1", ""},
+		"in two areas":               {New(twice, scenerowtest.Edges()), "SEP_1", ""},
+		"its point not on the map":   {New(unplaced, scenerowtest.Edges()), "SEP_1", ""},
+		"not on the map":             {fixture(), "GHOST_1", ""},
+		"no map":                     {New(nil, nil), "SEP_1", ""},
+	} {
+		if mark := c.s.EnteredFrom(c.slot); mark != c.mark {
+			t.Errorf("%s: EnteredFrom(%s) = %q, want %q", name, c.slot, mark, c.mark)
+		}
+	}
+}
+
+// sceneDB is a stored scene whose reads can fail.
+type sceneDB struct{ pointsErr, edgesErr error }
+
+func (db sceneDB) ListScenePoints() ([]*domain.ScenePoint, error) {
+	return scenerowtest.Points(), db.pointsErr
+}
+
+func (db sceneDB) ListSceneEdges() ([]*domain.SceneEdge, error) {
+	return scenerowtest.Edges(), db.edgesErr
+}
+
+// TestLoad_BothHalvesOrNone: a scene is the stored points and edges together. A
+// half that did not read is an error and no scene, for a map without its edges
+// answers "no way in" where it should say it cannot tell.
+func TestLoad_BothHalvesOrNone(t *testing.T) {
+	t.Parallel()
+	s, err := Load(sceneDB{})
+	testutil.MustNoErr(t, err, "load the scene")
+	if mark := s.EnteredFrom("SEP_1"); mark != "LM21" {
+		t.Errorf("the loaded scene enters SEP_1 from %q, want LM21", mark)
+	}
+	down := errors.New("down")
+	for half, db := range map[string]sceneDB{"points": {pointsErr: down}, "edges": {edgesErr: down}} {
+		if s, err := Load(db); s != nil || !errors.Is(err, down) || !strings.Contains(err.Error(), half) {
+			t.Errorf("%s unread: Load = %v, %v; want no scene and an error that names them", half, s, err)
+		}
 	}
 }
 

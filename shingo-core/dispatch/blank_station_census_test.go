@@ -325,6 +325,7 @@ var blankStationSites = map[string]bsSite{
 	"engine:SourceabilityMonitor.snapshotFor":             notOrder(`station == station ×2`, "a process's station against the station a sourceability report is for"),
 	"engine:ThresholdMonitor.Resync":                      notOrder(`station == station ×1`, "a demand threshold's station (demand_registry)"),
 	"engine:Engine.fillBlankDrops":                        notOrder(`station == "" ×2`, "RDS map points (a set-down's CurrentStation, LastStation)"),
+	"engine:Engine.robotSpot":                             notOrder(`cmp.Or(station, …) ×1`, "RDS map points (robot CurrentStation, else LastStation)"),
 	"engine:Engine.readDeck":                              notOrder(`station == station ×1`, "RDS map points (robot CurrentStation, two readings)"),
 	"engine:placeless":                                    notOrder(`station == "" ×1`, "an RDS map point (robot CurrentStation)"),
 	"engine:lidarCandidate":                               notOrder(`station == "" ×1`, "an RDS map point (robot CurrentStation)"),

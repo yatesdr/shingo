@@ -124,6 +124,32 @@ func TestWireBytes_CreateAndAppendBodies(t *testing.T) {
 	}
 }
 
+// A trip home by way of the mark in front of its spot (dispatch's outFirst) is
+// one sealed order of two blocks: the mark, which names a location and no
+// binTask, and then the drop. Without the mark the body is the drop's alone.
+func TestWireBytes_TripHomeByWayOfTheMark(t *testing.T) {
+	t.Parallel()
+	mark := fleet.OrderBlock{BlockID: "sg-7-abcd1234-out", Location: "LM21"}
+	drop := fleet.OrderBlock{BlockID: "sg-7-abcd1234-b1", Location: "SEP_1", BinTask: "JackUnload", Action: "dropoff"}
+	const (
+		head     = `{"id":"sg-7-abcd1234","externalId":"edge-uuid-7","vehicle":"AMR-01","blocks":[`
+		wantMark = `{"blockId":"sg-7-abcd1234-out","location":"LM21","goodsId":"sg-7-abcd1234_goods"},`
+		tail     = `{"blockId":"sg-7-abcd1234-b1","location":"SEP_1","binTask":"JackUnload","goodsId":"sg-7-abcd1234_goods"}],"complete":true}`
+	)
+	for want, blocks := range map[string][]fleet.OrderBlock{
+		head + wantMark + tail: {mark, drop},
+		head + tail:            {drop},
+	} {
+		a, bodies := wireBodies(t)
+		_, err := a.CreateOrder(fleet.CreateOrderRequest{OrderID: "sg-7-abcd1234", ExternalID: "edge-uuid-7",
+			Vehicle: "AMR-01", Blocks: blocks, Complete: true})
+		testutil.MustNoErr(t, err, "CreateOrder")
+		if sets := bodies("/setOrder"); len(sets) != 1 || sets[0] != want {
+			t.Errorf("the trip home's /setOrder body.\n got: %s\nwant: %s", sets, want)
+		}
+	}
+}
+
 // The fleet test command is one of the three orderless doors: its block names
 // a location and no binTask, and its vendor order is never tracked, so no
 // block of it reaches the engine's block subscriber.

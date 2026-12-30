@@ -34,6 +34,9 @@ type blockRun struct {
 	// families is a cart's carrier family by bin id, asked only for a cart a
 	// step lifts.
 	families func(binID int64) (int64, bool)
+	// outFirst is a mark the robot drives to before the run, with nothing to do
+	// there (Dispatcher.outFirst); "" for none.
+	outFirst string
 }
 
 // createRun is a create's run: the head of plan, whose rows the order holds,
@@ -98,9 +101,16 @@ func (d *Dispatcher) appendRun(order *orders.Order, segment []resolvedStep, bloc
 // its cart's family's key where Core's copy of the RDS scene lists that key at
 // the block's location, every other block what it sends today. With no family
 // keyed it reads nothing and passes no names: today's bytes
-// (TestCarrierKeys_EveryKeyBlankIsToday).
+// (TestCarrierKeys_EveryKeyBlankIsToday). A run with a mark to drive to first
+// has one block more, in front: a location with no key and no action, so it is no
+// step's.
+// PIN: TestBinHome_SentOutFirstTheBinLandsAtItsHome
 func (d *Dispatcher) orderBlocks(order *orders.Order, vendorOrderID string, run blockRun, loadSeq *payloads.LoadSequence) []fleet.OrderBlock {
-	return stepsToBlocks(vendorOrderID, run.steps, d.runKeyNames(order, run, loadSeq), run.offset, loadSeq)
+	blocks := stepsToBlocks(vendorOrderID, run.steps, d.runKeyNames(order, run, loadSeq), run.offset, loadSeq)
+	if run.outFirst == "" {
+		return blocks
+	}
+	return append([]fleet.OrderBlock{{BlockID: vendorOrderID + "-out", Location: run.outFirst}}, blocks...)
 }
 
 // runKeyNames is the name each step of the run sends (stepsToBlocks' names):

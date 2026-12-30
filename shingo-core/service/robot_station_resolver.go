@@ -58,8 +58,9 @@ func RobotCarryingBin(r fleet.RobotStatus) (carrying, ok bool) {
 // names its points after its stations. A plant's RDS reports map furniture
 // (AP102, CP37, PP95) instead, which the scene alias answers: scene_points, a
 // GeneralLocation row's point_name to its instance_name, keyed on class
-// membership, never the `AP` prefix (scene.StationsForPointName). Only the point
-// a robot stands at is asked about: LastStation is one it has left.
+// membership, never the `AP` prefix (scene.StationsForPointName). A place for a
+// bin is asked only of the point a robot stands at: LastStation is one it has
+// left. (The engine's robotSpot asks LastStation too, and books nothing by it.)
 
 // refusalKind is why a reported point did not name a place a bin can be put.
 //

@@ -234,17 +234,7 @@ func (s *NodeService) CheckPlainOverflow(groupID int64, name string) (string, er
 }
 
 // Scene is the synced scene, indexed for the map's readings.
-func (s *NodeService) Scene() (*scenerow.Scene, error) {
-	points, err := s.db.ListScenePoints()
-	if err != nil {
-		return nil, fmt.Errorf("scene points: %w", err)
-	}
-	edges, err := s.db.ListSceneEdges()
-	if err != nil {
-		return nil, fmt.Errorf("scene edges: %w", err)
-	}
-	return scenerow.New(points, edges), nil
-}
+func (s *NodeService) Scene() (*scenerow.Scene, error) { return scenerow.Load(s.db) }
 
 // GroupMapMarks is each group's card mark for the Nodes page (scenerow
 // GroupMap.Mark), from the node list and scene points the page already read.

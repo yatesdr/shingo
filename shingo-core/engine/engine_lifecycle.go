@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"shingocore/fulfillment"
 	"shingocore/material"
 	"shingocore/notify"
+	"shingocore/service"
 	"shingocore/store"
 	"shingocore/store/nodes"
 	"shingocore/store/orders"
@@ -584,6 +586,7 @@ func (e *Engine) newDispatcher(emitter dispatch.Emitter, resolver *dispatch.Defa
 		d.SetTableTurner(t, e.polledRobotStatus)
 	}
 	d.SetTableTurnAlarm(e.tableTurnAlarm)
+	d.SetRobotSpotReader(e.robotSpot)
 	// The carrier families that name a binTask key (dispatch/carrier_keys.go).
 	// Unread, the set is empty and every block sends the default until the lane
 	// floor's next tick reads it.
@@ -605,15 +608,15 @@ func (e *Engine) tableTurnAlarm(orderID int64, node, detail string) {
 	go func() { _ = e.notifier.Send(subject, body) }()
 }
 
-// polledRobotFresh is how old the latest robot poll may be for the table turn
-// to act on it: three poll intervals. Older, and a robot's table angle is a
+// polledRobotFresh is how old the latest robot poll may be for the dispatcher to
+// act on it: three poll intervals. Older, and a robot's table angle or place is a
 // memory, not a reading.
 const polledRobotFresh = 3 * protocol.RobotPollInterval
 
-// polledRobotStatus is the table turn's robot read: the robot as the latest
-// poll listed it, and false when that poll is stale or does not list it. It
-// reads the poll rather than robotsCache, which keeps a robot RDS stopped
-// listing forever.
+// polledRobotStatus is the dispatcher's robot read (the table turn's, and
+// robotSpot's): the robot as the latest poll listed it, and false when that poll
+// is stale or does not list it. It reads the poll rather than robotsCache, which
+// keeps a robot RDS stopped listing forever.
 func (e *Engine) polledRobotStatus(vehicleID string) (fleet.RobotStatus, bool) {
 	robots, at := e.latestPolledRobots()
 	if at.IsZero() || time.Since(at) > polledRobotFresh {
@@ -625,6 +628,18 @@ func (e *Engine) polledRobotStatus(vehicleID string) (fleet.RobotStatus, bool) {
 		}
 	}
 	return fleet.RobotStatus{}, false
+}
+
+// robotSpot is the spot a robot stands at by the latest poll, through the one
+// rule for a reported point (service.ResolveReportedPoint). Between two points a
+// robot names none, and the last one it named holds until it names another: a
+// robot that has not left yet, and no place to book a bin at.
+func (e *Engine) robotSpot(vehicleID string) *nodes.Node {
+	r, ok := e.polledRobotStatus(vehicleID)
+	if !ok {
+		return nil
+	}
+	return service.ResolveReportedPoint(e.nodeService, cmp.Or(r.CurrentStation, r.LastStation))
 }
 
 // reportSetups names, at boot, the setups saved half-finished or before a rule

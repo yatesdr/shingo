@@ -9,6 +9,7 @@
 package scenerow
 
 import (
+	"fmt"
 	"math"
 	"sort"
 
@@ -27,12 +28,16 @@ const curveSamples = 60
 // Core slot (instance_name) and the action point it hangs off (point_name).
 const classBinLocation = "GeneralLocation"
 
+// classMark is the scene class of a location mark: a point on the road that
+// carries no bin location.
+const classMark = "LocationMark"
+
 type xy struct{ x, y float64 }
 
 type vkey struct{ area, name string }
 
 // Scene is one synced scene, indexed for the reads below. Build it once per
-// request with New; it is not safe to change the slices handed in afterwards.
+// request with Load or New; it is not safe to change the slices handed in afterwards.
 type Scene struct {
 	points []*domain.ScenePoint
 	// named is every point by instance name, one row per area that has it.
@@ -47,6 +52,23 @@ type Scene struct {
 	vertices map[string][]string
 	// core is each area's largest strongly connected set of vertices.
 	core map[string]map[string]bool
+}
+
+// Load is the scene Core has stored, points and edges, read on each call.
+// PIN: TestLoad_BothHalvesOrNone
+func Load(db interface {
+	ListScenePoints() ([]*domain.ScenePoint, error)
+	ListSceneEdges() ([]*domain.SceneEdge, error)
+}) (*Scene, error) {
+	points, err := db.ListScenePoints()
+	if err != nil {
+		return nil, fmt.Errorf("scene points: %w", err)
+	}
+	edges, err := db.ListSceneEdges()
+	if err != nil {
+		return nil, fmt.Errorf("scene edges: %w", err)
+	}
+	return New(points, edges), nil
 }
 
 // New indexes points and edges. A nil or empty point list is a Core that has
@@ -212,4 +234,24 @@ func nearBox(p xy, poly []xy, m float64) bool {
 		hi.x, hi.y = math.Max(hi.x, q.x), math.Max(hi.y, q.y)
 	}
 	return p.x >= lo.x-m && p.x <= hi.x+m && p.y >= lo.y-m && p.y <= hi.y+m
+}
+
+// EnteredFrom is a location mark an edge leads from into a slot's action point,
+// the first by name when there are more: "" when only other slots' points lead
+// there, or the scene cannot place the slot.
+// PIN: TestEnteredFrom_TheMarkInFrontOfASlot
+func (s *Scene) EnteredFrom(slot string) string {
+	at, bad := s.place([]string{slot})
+	if bad != nil {
+		return ""
+	}
+	area, mark := at[0].area, ""
+	for _, e := range s.in[vkey{area, at[0].slots[0].ap}] {
+		for _, from := range s.named[e.FromName] {
+			if from.AreaName == area && from.ClassName == classMark && (mark == "" || e.FromName < mark) {
+				mark = e.FromName
+			}
+		}
+	}
+	return mark
 }
