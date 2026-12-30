@@ -50,12 +50,13 @@ function htmlTag(strings, ...values) {
     return out;
 }
 
-// fixedNowDate pins Date.now() so a "held for" figure computed against the wall
-// clock is a fixed number in a test. new Date(x) still behaves normally.
-function fixedNowDate(iso) {
-    const fixed = new Date(iso).getTime();
-    const D = function (...args) { return args.length ? new (Date.bind.apply(Date, [null].concat(args)))() : new Date(fixed); };
-    D.now = () => fixed;
+// fakeDate starts at iso and runs with the harness's timers (elapsed is their
+// clock), so a wait and a "held for" figure read the same time. new Date(x)
+// still behaves normally.
+function fakeDate(iso, elapsed) {
+    const start = new Date(iso).getTime();
+    const D = function (...args) { return args.length ? new (Date.bind.apply(Date, [null].concat(args)))() : new Date(D.now()); };
+    D.now = () => start + elapsed();
     D.parse = Date.parse;
     D.UTC = Date.UTC;
     D.prototype = Date.prototype;
@@ -135,8 +136,8 @@ function load(opts) {
         },
         window: { location: { reload() { reloads++; } } },
         setTimeout: (fn, ms) => { const id = nextTimerID++; timers.push({ at: now + ms, fn, id }); return id; },
-        clearTimeout: () => {},
-        Date: opts.nowISO ? fixedNowDate(opts.nowISO) : Date,
+        clearTimeout: (id) => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
+        Date: fakeDate(opts.nowISO || '2026-07-26T12:00:00Z', () => now),
         onSSE: (name, fn) => { (sseHandlers[name] = sseHandlers[name] || []).push(fn); },
         // Injected in place of the ES imports, same as onSSE. convertTimestamps
         // is the shared rollover shim (no-op on the stub's empty node list);
@@ -268,6 +269,33 @@ console.log('sourcing: bin churn is coalesced hard, not strobed');
     check('200 bin updates → no reload at 5s', h.reloads() === 0, 'got ' + h.reloads());
     h.tick(30000);
     check('one reload after the drift window', h.reloads() === 1, 'got ' + h.reloads());
+}
+
+console.log('sourcing: the sooner of two waits wins');
+{
+    const h = load();
+    h.fire('connected');
+    h.fire('bin-update');
+    h.tick(5000);
+    h.fire('sourcing-update', { changed: 1 });
+    h.tick(1999);
+    check('a verdict during the 30 s bin wait still waits its own 2 s', h.reloads() === 0, 'got ' + h.reloads());
+    h.tick(1);
+    check('and reloads then', h.reloads() === 1, 'got ' + h.reloads());
+    h.tick(60000);
+    check('the bin wait it overtook does not reload again', h.reloads() === 1, 'got ' + h.reloads());
+
+    const late = load();
+    late.fire('bin-update');
+    late.tick(29000);
+    late.fire('sourcing-update', { changed: 1 });
+    late.tick(1000);
+    check('a verdict joins a bin wait that ends sooner', late.reloads() === 1, 'got ' + late.reloads());
+
+    const churn = load();
+    churn.fire('sourcing-update', { changed: 1 });
+    for (let i = 0; i < 4; i++) { churn.fire('sourcing-update', { changed: 1 }); churn.fire('bin-update'); churn.tick(500); }
+    check('more news does not push a pending reload back', churn.reloads() === 1, 'got ' + churn.reloads());
 }
 
 console.log('sourcing: a hidden tab defers its reload until visible');

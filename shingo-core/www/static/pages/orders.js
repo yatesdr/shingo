@@ -615,22 +615,20 @@ function renderOrderModal(data) {
 // view; /orders/detail?id=N redirects here, so old links still land on it.
 openFromQuery(openOrderModal);
 
-// SSE auto-refresh for the open modal, on the shared onSSE bus, which hands
-// the handler the parsed payload.
-onSSE('order-update', debounce(function(data) {
-  if (_orderModalID != null) {
-    // A modal is open: refresh it when this event is for its order, not
-    // reload the page (which would discard the modal and the filter and
-    // scroll). order_id is a number in the SSE JSON and _orderModalID a
-    // string from the colon-arg, so both sides are normalised.
-    if (data && Number(data.order_id) === Number(_orderModalID)) {
-      openOrderModal(_orderModalID);
-    }
-    return;
-  }
-  // No modal open: refresh the rows in place.
-  refreshOrderRows();
-}, 2000));
+// SSE auto-refresh, on the shared onSSE bus, which hands the handler the parsed
+// payload: the open modal in place, for its own order's news, else the rows. An
+// event is judged as it arrives and only what counts starts the wait, or another
+// order's news within it would take the place of the modal's own. order_id is a
+// number in the SSE JSON and _orderModalID a string from the colon-arg, so both
+// sides are normalised. PIN: TestJSUnits/news-waits.test.js
+var redrawForNews = debounce(function() {
+  if (_orderModalID != null) openOrderModal(_orderModalID);
+  else refreshOrderRows();
+}, 2000);
+onSSE('order-update', function(data) {
+  if (_orderModalID != null && !(data && Number(data.order_id) === Number(_orderModalID))) return;
+  redrawForNews();
+});
 
 // The rows refresh in place from the same partial the page renders, keyed by
 // order id, so a one-second clock, the search and the scroll survive an

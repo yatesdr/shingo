@@ -36,6 +36,7 @@ func TestJSUnits(t *testing.T) {
 		"testdata/static/pages/loaders.flow.test.js",
 		"testdata/static/pages/localization-board.test.js",
 		"testdata/static/pages/mission-detail.stages.test.js",
+		"testdata/static/pages/news-waits.test.js",
 		"testdata/static/pages/nodes-detail.popup-save.test.js",
 		"testdata/static/pages/nodes-group.popup.test.js",
 		"testdata/static/pages/nodes-kanban.keeper.test.js",

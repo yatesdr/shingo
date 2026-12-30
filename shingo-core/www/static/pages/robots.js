@@ -221,9 +221,11 @@ delegateActions(document.body, {
 }, { events: ['click', 'change', 'input', 'blur', 'keydown', 'submit'] });
 
 // ─── live robot-grid rebuild ──────────────────────────
-// 'robot-update' on the shared onSSE bus (shared/bus.js), debounced to 2 s,
-// in the module where openRobotModal, filterRobots and currentRobotVehicle
-// live. reconcileList adopts the server-rendered tiles by data-name (nodeKey),
+// 'robot-update' on the shared onSSE bus (shared/bus.js), debounced to 0.5 s:
+// frames come every 2 s (protocol.RobotPollInterval), and a wait as long as that
+// is started over before it ends (PIN: TestJSUnits/news-waits.test.js). It is in
+// the module where openRobotModal, filterRobots and currentRobotVehicle live.
+// reconcileList adopts the server-rendered tiles by data-name (nodeKey),
 // so the first frame updates them in place; createRobotTile and
 // updateRobotTile keep the markup and dataset openRobotModal reads, and a new
 // tile's data-action="openRobotModal" is handled by delegateActions.
@@ -253,7 +255,7 @@ onSSE('robot-update', debounce(function(robots) {
   // The fault clock on any tile the reconcile just touched.
   installLiveDurations(grid);
   filterRobots();
-}, 2000));
+}, 500));
 
 // Server-rendered tiles carry the same spans on first paint.
 installLiveDurations(document.getElementById('robot-grid') || document);

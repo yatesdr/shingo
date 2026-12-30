@@ -82,10 +82,12 @@ if (root) {
 
   // ── Live updates ────────────────────────────────────────────────────────
   // The page is server-rendered, so a refresh is a reload. Every trigger
-  // coalesces through one timer (a second inside the window is absorbed), and
-  // a reload due on a HIDDEN tab waits until the operator returns: a hidden
-  // tab reloading on bin churn burns server renders nobody is looking at.
+  // coalesces through one timer, which runs to the soonest time any of them
+  // asked for, and a reload due on a HIDDEN tab waits until the operator
+  // returns: a hidden tab reloading on bin churn burns server renders nobody is
+  // looking at. PIN: TestJSUnits/sourcing.reload.test.js
   let pending = null;
+  let pendingAt = 0;
   let deferredWhileHidden = false;
   function reloadNow() {
     if (document.hidden) {
@@ -96,7 +98,12 @@ if (root) {
     window.location.reload();
   }
   function scheduleReload(delayMs) {
-    if (pending) return;
+    const due = Date.now() + delayMs;
+    if (pending) {
+      if (due >= pendingAt) return;
+      clearTimeout(pending);
+    }
+    pendingAt = due;
     pending = setTimeout(reloadNow, delayMs);
   }
   document.addEventListener('visibilitychange', () => {

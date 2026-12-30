@@ -499,14 +499,17 @@ import { relevantNotices } from '/static/pages/fleet-notices.js';
   }
 
   // Vendor telemetry arrives as 'mission-event'; Core's own status transitions
-  // as 'order-update' (debounced so a burst of transitions coalesces). Either
+  // as 'order-update' (a burst of this order's coalesces; another order's is
+  // dropped as it arrives, or it would take this one's place in the wait). Either
   // reloads the whole mission — history, stages and actions are one read.
+  // PIN: TestJSUnits/news-waits.test.js
   onSSE('mission-event', function(data) {
     if (data && String(data.order_id) === String(orderID)) loadMission();
   });
-  onSSE('order-update', debounce(function(data) {
-    if (data && String(data.order_id) === String(orderID)) loadMission();
-  }, 200));
+  var loadSoon = debounce(loadMission, 200);
+  onSSE('order-update', function(data) {
+    if (data && String(data.order_id) === String(orderID)) loadSoon();
+  });
 
   loadMission();
 })();
