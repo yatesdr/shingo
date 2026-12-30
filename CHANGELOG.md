@@ -21,6 +21,7 @@ Deploy: no migration. Core and the Edges in either order.
 - After a cancel or a failure, a robot that still stands at the spot its bin goes back to drives out to the aisle first and then sets it down there, by itself and with "Return" alike. It stood still with the bin before, until a person moved it
 - A station's Orders and Production pages left open show the last change, such as an order that was just cancelled. A change that came right after another was dropped before, and the page showed the old state until it was loaded again
 - Core's Dashboard, an order's pop-up, the Missions list and a mission's own page say who asked for an order in the Orders page's words: "Core · Recovery" for one that brings a bin home, where they said nothing, and "Core · Manual" or a station's name where the pop-up and the missions pages showed an id
+- The panel of a station's position whose count is below zero draws an empty level bar, as its tile does. It drew a full red one. The level bar beside the count in a bin's pop-up on Core's Bins page shows now, and is empty below zero too; it never drew
 
 ## v0.25.0 — 2026-12-30
 

@@ -434,7 +434,7 @@ body {
 .os-node-payload--bin { font-size: calc(14px * var(--fit, 1)); font-weight: 600; }
 
 /* --level is how full the bin is and --level-color the step it is on
-   (operator-util.js fillColor). An empty one keeps a red end, so it does not
+   (operator-util.js levelOf). An empty one keeps a red end, so it does not
    read as a tile with no level. */
 .os-node-level {
     flex: none;

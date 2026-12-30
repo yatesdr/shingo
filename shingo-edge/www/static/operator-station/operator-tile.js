@@ -24,7 +24,7 @@
 
 'use strict';
 
-import { fillColor, formatETA } from './operator-util.js';
+import { formatETA, levelOf } from './operator-util.js';
 import { isActive, isPreDispatch } from './order-status.js';
 import { emptyCarrierHeld, clearRunning } from './operator-window-state.js';
 import { loaderOf, tileRole, takesBare, isUnloaderWindow, tileCount, tilePart } from './operator-board-model.js';
@@ -65,8 +65,7 @@ export function tileView(entry, card) {
     tile.part = claim ? tilePart(entry) || 'Unassigned' : '';
     if (claim && pack > 0) {
         if (!none) tile.of = '/ ' + shown.capacity;
-        const pct = none ? 0 : Math.max(0, Math.min(left / pack, 1));
-        tile.level = { pct: Math.round(pct * 100), color: fillColor(pct, none ? 0 : left) };
+        tile.level = levelOf(none ? 0 : left, pack);
     }
     tile.parts = shown.parts;
     return tile;

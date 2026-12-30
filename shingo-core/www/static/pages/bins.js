@@ -1088,10 +1088,13 @@ function bdField(label, value) {
   return '<div class="bd-field"><label>' + label + '</label><span>' + value + '</span></div>';
 }
 
+// uopBar is the level bar beside a bin's count: its share of a full pack, empty
+// for a count below zero, and no bar when the pack's size is not known.
+// PIN: TestJSUnits/bins.row.test.js
 function uopBar(remaining, template) {
-  var capacity = (template && template.uop_capacity) ? template.uop_capacity : remaining;
-  if (capacity <= 0) return '';
-  var pct = Math.min(100, Math.round(remaining / capacity * 100));
+  var capacity = template && template.uop_capacity;
+  if (!(capacity > 0)) return '';
+  var pct = Math.max(0, Math.min(100, Math.round(remaining / capacity * 100)));
   var cls = pct > 25 ? 'uop-ok' : (pct > 5 ? 'uop-low' : 'uop-empty');
   return ' <span class="uop-bar"><span class="uop-bar-fill ' + cls + '" style="width:' + pct + '%"></span></span>';
 }

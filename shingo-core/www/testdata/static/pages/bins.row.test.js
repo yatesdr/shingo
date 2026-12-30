@@ -54,6 +54,28 @@ function load() {
 
 const m = load();
 
+// uopBar is the level bar beside a bin's count in its pop-up, cut out of
+// bins.js, and the width it asks for.
+const uopBar = vm.runInNewContext('(' + /^function uopBar\([\s\S]*?\n\}/m.exec(
+    fs.readFileSync(path.join(SRC_DIR, 'bins.js'), 'utf8'))[0] + ')');
+function barWidth(count, template) {
+    const w = /width:([^;"]*)/.exec(uopBar(count, template));
+    return w ? w[1] : 'no bar';
+}
+
+console.log('the level bar beside the count');
+{
+    const pack = { uop_capacity: 80 };
+    for (const [count, width] of [[-893, '0%'], [-1, '0%'], [0, '0%'], [20, '25%'], [80, '100%'], [200, '100%']]) {
+        eq('a count of ' + count + ' in a pack of 80', barWidth(count, pack), width);
+    }
+    eq('no pack size to measure against: no bar', [undefined, {}, { uop_capacity: 0 }].map((t) => barWidth(20, t)).join(), 'no bar,no bar,no bar');
+    // An inline box takes no width or height, so its bar draws nothing.
+    const css = fs.readFileSync(path.join(SRC_DIR, '..', 'style.css'), 'utf8');
+    const fill = /^\.uop-bar-fill \{([^}]*)\}/m.exec(css);
+    eq('the bar\'s fill is a block', /\bdisplay:\s*block\b/.test(fill && fill[1]), true);
+}
+
 // loadEcho runs bins-echo.js (no imports) in its own context.
 function loadEcho() {
     let src = fs.readFileSync(path.join(SRC_DIR, 'bins-echo.js'), 'utf8');

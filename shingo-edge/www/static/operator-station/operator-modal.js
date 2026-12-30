@@ -2,7 +2,7 @@
 // this modal puts payload codes and node names inside attributes.
 import { esc } from '/static/shared/esc.js';
 import { UOP_WORD, countReading, countSaid } from '/static/shared/count-words.js';
-import { fillColor, formatETA, postAction, distinctQueueCauses, SENDS, stationID } from './operator-util.js';
+import { formatETA, levelOf, postAction, distinctQueueCauses, SENDS, stationID } from './operator-util.js';
 import {
     confirmRefuseSupply, confirmUndoSupplyRefusal, REFUSE_LABEL, UNDO_LABEL,
 } from './operator-supply-refusal.js';
@@ -161,7 +161,7 @@ export function renderModal(entry) {
     const runtime = entry.runtime || {};
     const remaining = runtime.remaining_uop_cached != null ? runtime.remaining_uop_cached : 0;
     const capacity = claim ? claim.uop_capacity : 0;
-    const pct = capacity > 0 ? Math.min(remaining / capacity, 1) : 0;
+    const level = levelOf(remaining, capacity);
     const task = entry.changeover_task;
     const btn = claim && !loader && !entry.child_of_node ? cellCardAction(entry, claim, remaining) : null;
 
@@ -188,7 +188,7 @@ export function renderModal(entry) {
         const binLabel = binState && binState.bin_label ? ' - Bin: ' + esc(binState.bin_label) : '';
         html += '<div class="modal-payload">' + esc(claim ? tilePart(entry) || 'Unassigned' : 'No claim') + binLabel + '</div>';
         html += '<div class="modal-fill-row">';
-        html += '<div class="modal-fill-bar"><div class="modal-fill-level" style="width:' + Math.round(pct * 100) + '%;background:' + fillColor(pct, remaining) + '"></div></div>';
+        html += '<div class="modal-fill-bar"><div class="modal-fill-level" style="width:' + level.pct + '%;background:' + level.color + '"></div></div>';
         // UoP big, the parts small beside them, above a ratio of 1 (tileCount).
         const shown = tileCount(claim, remaining, capacity, false, entry.bin_ratio);
         html += '<div class="modal-fill-text">' + shown.count + ' / ' + shown.capacity +

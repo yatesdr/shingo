@@ -43,11 +43,21 @@ export function el(tag, props, children) {
     return e;
 }
 
-export function fillColor(pct, remaining) {
+function fillColor(pct, remaining) {
     if (remaining <= 0) return 'var(--os-red)';
     if (pct < 0.33) return 'var(--os-red)';
     if (pct < 0.66) return 'var(--os-amber)';
     return 'var(--os-green-bright)';
+}
+
+// levelOf is a level bar's fill, the tile's and the panel's: the count's share of
+// the pack in whole percent, from empty to full, and the colour of the step it is
+// on. A count below zero is an empty bar: a browser drops a width below zero, and
+// the bar would fill.
+// PIN: TestJSUnits/operator-tile.test.js
+export function levelOf(count, pack) {
+    const share = pack > 0 ? Math.max(0, Math.min(count / pack, 1)) : 0;
+    return { pct: Math.round(share * 100), color: fillColor(share, count) };
 }
 
 // Extracts the operator-facing message from a raw error detail string.

@@ -5,7 +5,8 @@
 // bar. One status, the most important one; auto-reorder and keep-staged held may
 // show together. The button the tile follows is the panel's own (cellCardAction),
 // real, in a vm (lend-card.js). What is drawn of it is
-// operator-loader-station.test.js's (section 22).
+// operator-loader-station.test.js's (section 22). The panel of the same spot
+// draws the same bar.
 'use strict';
 
 let passed = 0, failed = 0;
@@ -15,7 +16,8 @@ function eq(got, want, label) {
     console.error('FAIL: ' + label + '\n   got:  ' + JSON.stringify(got) + '\n   want: ' + JSON.stringify(want));
 }
 
-const ctx = require('./lend-card.js')({ console });
+const panel = { innerHTML: '', querySelectorAll: () => [] };
+const ctx = require('./lend-card.js')({ console, nodeModalContent: panel, getView: () => ({ process: { id: 3 } }), isReplenishing: () => false, handleModalAction: () => {} });
 const NODE = { id: 12, process_id: 3, name: 'LINE-1', core_node_name: 'LINE-1' };
 const inMin = m => new Date(Date.now() + m * 60000).toISOString();
 
@@ -45,6 +47,13 @@ eq(view(line({ left: 30 })).level.color, ctx.fillColor(30 / 80, 30), 'a level ge
 eq(view(line({ left: 0 })).level.pct, 0, 'an empty level');
 eq(view(line({ left: 200 })).level.pct, 100, 'a count past the pack: a full bar, not a wider one');
 eq(view(line({ left: -3 })).level.pct, 0, 'a count below nothing');
+for (const [left, bar] of [[-893, '0% red'], [0, '0% red'], [20, '25% red'], [40, '50% amber'], [66, '83% green-bright'], [200, '100% green-bright']]) {
+    ctx.renderModal(line({ left }));
+    const m = /modal-fill-level" style="width:([^;]*);background:var\(--os-([a-z-]+)\)"/.exec(panel.innerHTML) || [];
+    eq(m[1] + ' ' + m[2], bar, 'the panel\'s bar at a count of ' + left);
+    const v = view(line({ left })).level;
+    eq(v.pct + '% ' + v.color, m[1] + ' var(--os-' + m[2] + ')', 'the tile\'s bar is the panel\'s, at a count of ' + left);
+}
 eq(view(line({ bin: false, left: 9 })).count + ' ' + view(line({ bin: false, left: 9 })).level.pct, 'NO BIN 0', 'no bin: NO BIN, not the count of the last one');
 {
     const v = view(line({ left: 1616, claim: { uop_capacity: 1920, pieces_per_cycle: 8 } }));

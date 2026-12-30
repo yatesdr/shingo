@@ -32,7 +32,7 @@ module.exports = function lendCard(ctx) {
     ['order-status.js', 'operator-window-state.js', 'operator-board-model.js', 'operator-tile.js'].forEach(function (f) {
         vm.runInContext(script(read(f)), ctx, { filename: f });
     });
-    ['fillColor', 'formatETA', 'distinctQueueCauses'].forEach(function (fn) {
+    ['fillColor', 'levelOf', 'formatETA', 'distinctQueueCauses'].forEach(function (fn) {
         vm.runInContext(fnSource(read('operator-util.js'), fn), ctx, { filename: 'operator-util.js#' + fn });
     });
     const modal = read('operator-modal.js');
