@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tier: dev
-# inputs: scripts/golangci-run.sh scripts/check-golangci-run.sh scripts/gate.sh scripts/check-test-error-discard-ratchet.sh
+# inputs: .golangci-lint-version scripts/golangci-run.sh scripts/check-golangci-run.sh scripts/gate.sh scripts/check-test-error-discard-ratchet.sh
 # side: linux
 # check-golangci-run.sh — pins scripts/golangci-run.sh (golangci_run, the
 # bounded retry on golangci-lint's lock handoff) against a fake binary, and its
@@ -12,6 +12,9 @@
 #   3. exit 1 (issues found): not retried
 #   4. exit 3 with the message every time: stops at GOLANGCI_RETRIES and fails
 #   5. gate.sh's step_lint and the ratchet run golangci-lint only through it
+#   6. golangci_built_for refuses a golangci-lint built with an older Go minor
+#      than the tree's, and one that does not say, naming the install command;
+#      step_lint asks it
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d 2>/dev/null || mktemp -d -t golangcirun)"
@@ -25,6 +28,8 @@ cat >"$TMP/fake" <<'FAKE'
 #!/usr/bin/env bash
 n=$(( $(cat "$FAKE_DIR/n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$FAKE_DIR/n"
 case "$FAKE_MODE" in
+  built-*) echo "golangci-lint has version 2.16.0 built with ${FAKE_MODE#built-} from 0a1b2c3d on 2026-12-01T00:00:00Z"; exit 0 ;;
+  mute) echo "golangci-lint has version 2.16.0"; exit 0 ;;
   lock-twice) [ "$n" -le 2 ] && { echo "Error: parallel golangci-lint is running" >&2; exit 3; }; exit 0 ;;
   three-other) echo "Error: something else" >&2; exit 3 ;;
   issues) echo "x.go:1: issue"; exit 1 ;;
@@ -54,6 +59,21 @@ run_case "exit 3 for another reason" three-other 3 1
 run_case "issues found" issues 1 1
 run_case "the lock never frees" lock-always 3 4
 
+built_case() { # built-with want-go want-rc
+  local rc=0 out
+  out="$(FAKE_MODE=$1 golangci_built_for "$2")" || rc=$?
+  if [ "$rc" -ne "$3" ] || { [ "$rc" -ne 0 ] && ! echo "$out" | grep -qE "GOTOOLCHAIN=$2 go install [^ ]+/golangci-lint@v[0-9]+\.[0-9]+\.[0-9]+$"; }; then
+    echo "FAIL golangci-run: a lint $1 for a tree on $2: exit $rc, want $3, and a refusal names the install command. It said: $out"
+    fail=1
+  fi
+}
+built_case built-go1.25.6 go1.27.5 1
+built_case built-go1.9.7 go1.27.5 1
+built_case built-go1.27.4 go1.27.5 0
+built_case built-go1.27.5 go1.25.0 0
+built_case mute go1.27.5 1
+grep -qE '^[^#]*\bgolangci_built_for "\$GATE_GO"' "$ROOT/scripts/gate.sh" || { echo "FAIL golangci-run: gate.sh's step_lint does not ask golangci_built_for \"\$GATE_GO\""; fail=1; }
+
 for f in scripts/gate.sh scripts/check-test-error-discard-ratchet.sh; do
   if grep -nE '^[^#]*\bgolangci-lint run\b' "$ROOT/$f" >/dev/null; then
     echo "FAIL golangci-run: $f runs golangci-lint directly; run it through golangci_run (scripts/golangci-run.sh):"
@@ -65,5 +85,5 @@ for f in scripts/gate.sh scripts/check-test-error-discard-ratchet.sh; do
     fail=1
   fi
 done
-[ "$fail" -eq 0 ] && echo "ok   golangci-run (retry bounded, reported; step_lint and the ratchet use it)"
+[ "$fail" -eq 0 ] && echo "ok   golangci-run (retry bounded, reported; step_lint and the ratchet use it; a lint built with an older Go is refused)"
 exit "$fail"

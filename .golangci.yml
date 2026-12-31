@@ -1,5 +1,5 @@
 # golangci-lint configuration for the SHINGO monorepo.
-# Targets golangci-lint v2.x syntax (installed: v2.11.4).
+# golangci-lint v2.x syntax; the version is .golangci-lint-version's.
 #
 # Primary guardrail: www handlers must not import *store.DB directly.
 # Handlers that currently do are listed under `exclusions.rules` as

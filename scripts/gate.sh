@@ -327,13 +327,13 @@ step_modbuild() {
   return $failed
 }
 
-# NOT IN `all` OR `full`: LINT IS THE VET STEP THERE. golangci-lint v2.11.4's
-# govet runs the same analyzers `go vet` runs by default — the two lists were
-# compared name by name, 35 each — and this config neither narrows govet nor
-# excludes any of its findings. Lint also runs them over the docker-tagged
-# files, which this step never compiles. So in a gate that runs lint, this
-# was a second compile of every module to ask a subset of the same question:
-# ~25s on the Windows host, ~75s on the 4-core gate box. It stays as
+# NOT IN `all` OR `full`: LINT IS THE VET STEP THERE. golangci-lint's govet
+# runs every analyzer `go vet` runs by default, and one more, inline — the two
+# lists were compared name by name, go1.27.5's 35 — and this config neither
+# narrows govet nor excludes any of its findings. Lint also runs them over the
+# docker-tagged files, which this step never compiles. So in a gate that runs
+# lint, this was a second compile of every module to ask a subset of the same
+# question: ~25s on the Windows host, ~75s on the 4-core gate box. It stays as
 # `gate.sh vet`, for asking that one question quickly.
 #
 # NOT parallelised across modules, unlike step_test, and that is a measured
@@ -356,9 +356,12 @@ step_lint() {
   # those files get linted for the first time in CI.
   if ! command -v golangci-lint >/dev/null 2>&1; then
     echo "FAIL lint — golangci-lint not on PATH"
-    echo "  go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4"
+    echo "  GOTOOLCHAIN=$GATE_GO go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(tr -d ' v\r\n' <"$ROOT/.golangci-lint-version")"
     return 1
   fi
+  golangci_built_for "$GATE_GO" || { echo "FAIL lint — golangci-lint cannot read this tree"; return 1; }
+  # `run` ignores a config key it does not know; CI's action verifies too.
+  golangci-lint config verify --config="$ROOT/.golangci.yml" || { echo "FAIL lint — .golangci.yml does not fit golangci-lint's schema"; return 1; }
   # --allow-serial-runners IS NOT OPTIONAL WHEN LANES RUN CONCURRENTLY.
   #
   # golangci-lint takes a MACHINE-GLOBAL file lock at startup, and its own
@@ -371,8 +374,8 @@ step_lint() {
   # and exit 3. That is indistinguishable in `gate.sh` output from a real lint
   # finding: `step_lint` sees a non-zero exit and prints "FAIL lint".
   #
-  # MEASURED on this host, golangci-lint v2.11.4, three concurrent runs of the
-  # same module, same instant:
+  # MEASURED, three concurrent runs of the same module, same instant (the
+  # message and exit 3 read again on 2026-12-31):
   #
   #   without the flag:  exit 0, exit 0, exit 3 ("parallel golangci-lint is running")
   #   with the flag:     exit 0, exit 0, exit 0  ("0 issues." x3)
@@ -1207,7 +1210,8 @@ step_simvet() {
 #                                    links shingocore/www and shared, not it),
 #                                    and no docker test reads an edge path
 #     docs/ .github/ deploy/, the root's launch and install scripts, Makefile,
-#     Dockerfile.dev, docker-compose.dev.yml, .golangci.yml, LICENSE, .git*
+#     Dockerfile.dev, docker-compose.dev.yml, .golangci.yml,
+#     .golangci-lint-version, LICENSE, .git*
 #                                    outside every module; no test reads them
 #   everything else                  NEEDED -- shingo-core's static, templates
 #                                    and testdata, shared's embedded assets and
@@ -1270,7 +1274,7 @@ step_scope() {
       shingo-edge/www/static/*|shingo-edge/www/templates/*) continue ;;
       docs/*|.github/*|deploy/*) continue ;;
       install-*.sh|start-*.sh|Makefile|Dockerfile.dev|docker-compose.dev.yml) continue ;;
-      .golangci.yml|LICENSE|.gitignore|.gitattributes) continue ;;
+      .golangci.yml|.golangci-lint-version|LICENSE|.gitignore|.gitattributes) continue ;;
     esac
     reaching="$reaching$f"$'\n'
   done <<< "$files"

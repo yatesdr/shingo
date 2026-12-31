@@ -58,12 +58,12 @@ jobs:
           cache-dependency-path: "**/go.sum"
 
       # check-test-error-discard-ratchet.sh runs golangci-lint and FAILS when
-      # it is not on PATH, so the guards need the linter installed — at the
-      # same pin as lint.yml and the .golangci.yml header (bump them together).
+      # it is not on PATH, so the guards need the linter installed, at lint.yml's
+      # pin (.golangci-lint-version; scripts/check-gate-toolchain.sh).
       # install-only: the ratchet runs it; the action must not.
       - uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.11.4
+          version-file: .golangci-lint-version
           install-only: true
 
       # Same call the local gate makes (gate.sh step_scripts), so CI and the

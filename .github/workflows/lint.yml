@@ -13,12 +13,14 @@ on:
       - '**.go'
       - 'go.work'
       - '.golangci.yml'
+      - '.golangci-lint-version'
       - '.github/workflows/lint.yml'
   pull_request:
     paths:
       - '**.go'
       - 'go.work'
       - '.golangci.yml'
+      - '.golangci-lint-version'
       - '.github/workflows/lint.yml'
   workflow_call:
 
@@ -111,11 +113,12 @@ jobs:
         # v6 errors out with "invalid version string" on any v2.* binary.
         uses: golangci/golangci-lint-action@v9
         with:
-          # Pinned to match the version called out in the .golangci.yml
-          # header. Bump in lockstep when upgrading the linter.
-          version: v2.11.4
+          # .golangci-lint-version is the linter's one pin
+          # (scripts/check-gate-toolchain.sh). The action joins the path to
+          # working-directory, hence the ../ .
+          version-file: ../.golangci-lint-version
           working-directory: ${{ matrix.module }}
-          # --config points at the repo-root .golangci.yml so all four
+          # --config points at the repo-root .golangci.yml so all five
           # modules share the same depguard + forbidigo rules.
           # --issues-exit-code=1 is the default but stated explicitly
           # so a future flag-default change can't silently turn lint
@@ -145,30 +148,12 @@ jobs:
           # The opt-out switches are skip-cache / skip-save-cache; we
           # leave both at default (caching on).
           #
-          # CONFIG VERIFY IS OFF BECAUSE IT REACHES THE INTERNET.
-          #
-          # The action runs `golangci-lint config verify` before linting, and
-          # that command validates .golangci.yml against a JSON schema it
-          # DOWNLOADS from golangci-lint.run. So every run of this workflow made
-          # five HTTP requests to a third-party website — one per matrix module —
-          # and a slow response failed the job before a single line of Go was
-          # read. Observed 2026-08-13 on `protocol`: "failing loading
-          # https://golangci-lint.run/jsonschema/golangci.v2.11.jsonschema.json:
-          # context deadline exceeded", job red in 17 seconds, on a commit that
-          # touched no file in that module.
-          #
-          # A GATE THAT CAN FAIL FOR A REASON OUTSIDE THE DIFF IS NOT A GATE.
-          # That is the same rule scripts/gate.sh states for --allow-serial-
-          # runners, and it applies harder here: this failure is indistinguishable
-          # in the run list from a real finding, so the cost is paid by whoever
-          # next has to decide whether a red lint job means their code is wrong.
-          #
-          # NOTHING IS GIVEN UP. `config verify` checks the config's SHAPE; the
-          # very next step runs the same pinned binary against the same file and
-          # fails loudly on a config it cannot use, which is a strictly stronger
-          # check of the thing that matters. The local gate runs it too, on every
-          # invocation, before anything reaches CI.
-          verify: false
+          # The action runs `golangci-lint config verify` first, and that is on
+          # (its default): `run` ignores a key it does not know, so a mistyped
+          # one turns a rule off under a green lint. It was off until v2.16.0
+          # because it downloaded its schema, and a slow answer failed the job
+          # for a reason outside the diff; v2.16.0 carries the schema (checked
+          # with no network, 2026-12-31). gate.sh's step_lint runs it too.
 
   # swap-mode-literals and dead-identifiers jobs were deleted 2026-09-27:
   # both are scripts/check-*.sh invocations, discovered-and-run by gate.sh's

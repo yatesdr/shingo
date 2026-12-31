@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tier: dev
-# inputs: go.work */go.mod Dockerfile.dev .github/workflows/*.yml .github/actions/*/action.yml scripts/gate.sh scripts/check-gate-toolchain.sh scripts/gate-linux-setup.sh
+# inputs: go.work */go.mod .golangci-lint-version Dockerfile.dev .github/workflows/*.yml .github/actions/*/action.yml scripts/gate.sh scripts/check-gate-toolchain.sh scripts/gate-linux-setup.sh
 # side: linux
 # check-gate-toolchain.sh — one Go toolchain for CI, the dev image and the
 # gate's WSL steps: go.work's go line.
@@ -16,10 +16,11 @@
 #
 # Not checked: the host's own go, which a local gate's native steps run.
 #
-# The Linux side's setup (scripts/gate-linux-setup.sh --pins) also installs the
-# golangci-lint every golangci-lint-action in CI downloads, and checks each
-# download against a sha256 of its own: this holds that pin to CI's and fails a
-# pin bump that brought no sha256 row, which the setup would refuse.
+# golangci-lint the same way: .golangci-lint-version is its pin, read by every
+# golangci-lint-action step (`version-file:`, joined to the step's
+# working-directory; a `version:` beside it would win) and by the Linux side's
+# setup. The setup checks each download against a sha256 of its own: a pin bump
+# that brought no sha256 row fails here, as the setup would refuse it.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
@@ -39,55 +40,65 @@ done
 v="$(sed -n 's/^FROM golang:\([^[:space:]]*\).*/\1/p' Dockerfile.dev | tr -d '\r')"
 [ "$v" = "$want-alpine" ] || bad "Dockerfile.dev builds FROM golang:${v:-(no golang image)}, want golang:$want-alpine (go.work)"
 
-# The readers. One line per setup-go step: "<file>:<line> <go-version-file> <go-version>",
-# "-" for an input the step does not have. A step ends where the next list item
-# at its own indent, or anything left of it, begins; comments and blank lines
-# end nothing.
-setups="$(awk '
-  function val(s) { sub(/^[^:]*:[[:space:]]*/, "", s); sub(/[[:space:]]+#.*$/, "", s); gsub(/["\047\r]/, "", s); return s == "" ? "(empty)" : s }
-  function flush() { if (use) print at, (file == "" ? "-" : file), (ver == "" ? "-" : ver); use = 0; file = ver = "" }
-  FNR == 1 { flush(); ind = -1 }
-  /^[[:space:]]*(#|\r?$)/ { next }
-  { match($0, /^ */); n = RLENGTH; item = ($0 ~ /^ *- /) }
-  n < ind || (item && n == ind) { flush(); ind = -1 }
-  item && ind < 0 { ind = n }
-  /^[[:space:]]*(- )?uses:[[:space:]]*["\047]?actions\/setup-go@/ { use = 1; at = FILENAME ":" FNR }
-  /^[[:space:]]*(- )?go-version-file:/ { file = val($0) }
-  /^[[:space:]]*(- )?go-version:/ { ver = val($0) }
-  END { flush() }' .github/workflows/*.yml .github/actions/*/action.yml)"
-[ -n "$setups" ] || { echo "FAIL gate-toolchain: no actions/setup-go step found in .github; the check read nothing"; exit 1; }
-# What the step reader above did not see is not vouched for.
-uses="$(grep -hE '^[^#]*actions/setup-go@' .github/workflows/*.yml .github/actions/*/action.yml | wc -l | tr -d ' ')"
-steps="$(printf '%s\n' "$setups" | wc -l | tr -d ' ')"
-[ "$uses" = "$steps" ] || bad "$uses lines use actions/setup-go and the check read $steps steps: write the step as the others are"
+# The readers. steps_of ACTION KEY...: one line per step that uses ACTION,
+# "<file>:<line> <KEY's value>...", "-" for a key the step does not have. A step
+# ends where the next list item at its own indent, or anything left of it,
+# begins; comments and blank lines end nothing. What it did not see is not
+# vouched for: it says so, and fails, when it read none or fewer than there are.
+ci_files() { ls .github/workflows/*.yml .github/actions/*/action.yml; }
+steps_of() {
+  local action=$1 out uses steps; shift
+  # shellcheck disable=SC2046
+  out="$(awk -v action="$action" -v keys="$*" '
+    function val(s) { sub(/^[^:]*:[[:space:]]*/, "", s); sub(/[[:space:]]+#.*$/, "", s); gsub(/["\047\r]/, "", s); gsub(/[[:space:]]/, "", s); return s == "" ? "(empty)" : s }
+    function flush(i, l) { if (use) { l = at; for (i = 1; i <= nk; i++) l = l " " ((k[i] in v) ? v[k[i]] : "-"); print l } use = 0; split("", v) }
+    BEGIN { nk = split(keys, k, " ") }
+    FNR == 1 { flush(); ind = -1 }
+    /^[[:space:]]*(#|\r?$)/ { next }
+    { match($0, /^ */); n = RLENGTH; item = ($0 ~ /^ *- /) }
+    n < ind || (item && n == ind) { flush(); ind = -1 }
+    item && ind < 0 { ind = n }
+    { key = $0; sub(/^[[:space:]]*(- )?/, "", key) }
+    key ~ /^uses:/ && index(val(key), action "@") == 1 { use = 1; at = FILENAME ":" FNR }
+    { for (i = 1; i <= nk; i++) if (index(key, k[i] ":") == 1) v[k[i]] = val(key) }
+    END { flush() }' $(ci_files))"
+  # shellcheck disable=SC2046
+  uses="$(grep -hE "^[^#]*$action@" $(ci_files) | wc -l | tr -d ' ')"
+  steps="$(printf '%s' "$out" | grep -c .)"
+  [ "$steps" -gt 0 ] || { echo "no $action step found in .github; the check read nothing" >&2; return 1; }
+  [ "$uses" = "$steps" ] || { echo "$uses lines use $action and the check read $steps steps: write the step as the others are" >&2; return 1; }
+  printf '%s\n' "$out"
+}
+setups="$(steps_of actions/setup-go go-version-file go-version 2>&1)" || { bad "$setups"; setups=""; }
 while read -r at file ver; do
+  [ -n "$at" ] || continue
   [ "$file" = go.work ] || bad "$at: this setup-go step has go-version-file $file: give it \`go-version-file: go.work\`"
   [ "$ver" = - ] || bad "$at: this setup-go step has go-version $ver, which wins over go-version-file: delete the line"
 done <<<"$setups"
 grep -q '^GATE_GO="go$(sed -n .*"$ROOT/go.work"' scripts/gate.sh || bad "gate.sh no longer reads GATE_GO from go.work"
 
-# The Linux setup's pins. lint_pins: "<workflow>: <version>" for every
-# golangci-lint-action step's version, v dropped.
-lint_pins="$(awk 'FNR == 1 { n = 0 }
-  /golangci\/golangci-lint-action@/ { n = 8; next }
-  n > 0 && /^[[:space:]]*version:/ { v = $2; gsub(/["\047]/, "", v); sub(/^v/, "", v); print FILENAME ": " v; n = 0; next }
-  n > 0 { n-- }' .github/workflows/*.yml | tr -d '\r')"
-[ -n "$lint_pins" ] || bad "no golangci-lint-action version found in .github/workflows; the check read nothing"
+# golangci-lint's readers and the Linux setup's pins.
+lint="$(tr -d ' \r\n' <.golangci-lint-version 2>/dev/null)"; lint="${lint#v}"
+case "$lint" in [0-9]*.[0-9]*.[0-9]*) ;; *) bad ".golangci-lint-version holds '$lint', want a full version such as 2.16.0" ;; esac
+lints="$(steps_of golangci/golangci-lint-action version-file version working-directory 2>&1)" || { bad "$lints"; lints=""; }
+while read -r at file ver dir; do
+  [ -n "$at" ] || continue
+  home=.golangci-lint-version; [ "$dir" = - ] || home=../$home
+  [ "$file" = "$home" ] || bad "$at: this golangci-lint-action step has version-file $file: give it \`version-file: $home\`"
+  [ "$ver" = - ] || bad "$at: this golangci-lint-action step has version $ver, which wins over version-file: delete the line"
+done <<<"$lints"
 setup="$(bash scripts/gate-linux-setup.sh --pins 2>&1)" || bad "scripts/gate-linux-setup.sh --pins failed: $setup"
-rows=0 setup_lint=""
+rows=0
 while read -r tool pin file sha; do
   [ -n "${tool:-}" ] || continue
   rows=$((rows + 1))
   case "$tool" in
     go) [ "$pin" = "$want" ] || bad "gate-linux-setup.sh installs go $pin, go.work's go line is $want" ;;
-    golangci-lint)
-      setup_lint="$pin"
-      while IFS= read -r lp; do
-        [ -n "$lp" ] && [ "${lp##* }" != "$pin" ] && bad "${lp%%: *}: golangci-lint-action version ${lp##* }, gate-linux-setup.sh installs $pin (lint.yml is its pin)"
-      done <<<"$lint_pins" ;;
+    golangci-lint) [ "$pin" = "$lint" ] || bad "gate-linux-setup.sh installs golangci-lint $pin, .golangci-lint-version is $lint" ;;
   esac
   [ "$sha" != none ] || bad "gate-linux-setup.sh has no sha256 for $file: add its row to SHA256 there, from the vendor's checksum list its header names"
 done <<<"$setup"
 [ "$rows" -eq 3 ] || bad "gate-linux-setup.sh --pins printed $rows rows, want 3 (go, golangci-lint, node)"
-[ "$fail" -eq 0 ] && echo "ok   gate-toolchain (go $want, go.work's: read by $steps CI setup-go steps, gate.sh's WSL steps and the Linux setup; held in $mods go.mod and Dockerfile.dev. golangci-lint ${setup_lint:-?} ($(printf '%s\n' "$lint_pins" | wc -l | tr -d ' ') CI pins), a sha256 for each of the Linux setup's downloads)"
+lines() { printf '%s' "$1" | grep -c .; }
+[ "$fail" -eq 0 ] && echo "ok   gate-toolchain (go $want, go.work's: read by $(lines "$setups") CI setup-go steps, gate.sh's WSL steps and the Linux setup; held in $mods go.mod and Dockerfile.dev. golangci-lint $lint, .golangci-lint-version's: read by $(lines "$lints") CI steps and the Linux setup, which has a sha256 for each of its downloads)"
 exit "$fail"

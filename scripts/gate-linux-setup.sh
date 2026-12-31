@@ -19,7 +19,8 @@
 #                                    holds every go.mod to it)
 #   golangci-lint-<V>/golangci-lint  the release binary CI's
 #                                    golangci-lint-action downloads. Pin:
-#                                    .github/workflows/lint.yml's version
+#                                    .golangci-lint-version, as the action
+#                                    reads it
 #   node-v<V>/                       the node tarball. Pin: NODE_PIN below; the
 #                                    repo had no node pin (CI uses
 #                                    ubuntu-latest's node), so this is its home
@@ -37,7 +38,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 GO_PIN="$(sed -n 's/^go[[:space:]]*//p' "$ROOT/go.work" | tr -d '\r')"
-LINT_PIN="$(sed -n 's/^[[:space:]]*version:[[:space:]]*v\{0,1\}\([0-9][0-9.]*\).*/\1/p' "$ROOT/.github/workflows/lint.yml" | tr -d '\r' | head -1)"
+LINT_PIN="$(tr -d ' \r\n' <"$ROOT/.golangci-lint-version")"
+LINT_PIN="${LINT_PIN#v}"
 NODE_PIN=26.13.0
 
 GO_FILE="go$GO_PIN.linux-amd64.tar.gz"
@@ -51,7 +53,7 @@ NODE_FILE="node-v$NODE_PIN-linux-x64.tar.xz"
 SHA256() {
   case "$1" in
     go1.25.0.linux-amd64.tar.gz) echo 2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613 ;;
-    golangci-lint-2.11.4-linux-amd64.tar.gz) echo 200c5b7503f67b59a6743ccf32133026c174e272b930ee79aa2aa6f37aca7ef1 ;;
+    golangci-lint-2.16.0-linux-amd64.tar.gz) echo 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758 ;;
     node-v26.13.0-linux-x64.tar.xz) echo d28a96af6c38596f6d9d97c0ee531c13d238d757742387d1928de822d959e997 ;;
   esac
 }
@@ -186,7 +188,7 @@ TMP="$(mktemp -d "$T/.tmp.XXXXXX")" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 changed=()
 
-echo "gate-linux-setup: $T (go$GO_PIN from go.work, golangci-lint $LINT_PIN from .github/workflows/lint.yml, node v$NODE_PIN from this script)"
+echo "gate-linux-setup: $T (go$GO_PIN from go.work, golangci-lint $LINT_PIN from .golangci-lint-version, node v$NODE_PIN from this script)"
 
 # fetch <file> <url> — dl/<file> with its pinned sha256, downloading it when the
 # copy there is absent or wrong. A download that does not match is deleted.

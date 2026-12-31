@@ -67,7 +67,8 @@ cd "$(dirname "$0")/.."
 
 # ── THE RATCHET CONSTANT ───────────────────────────────────────────────────
 # Current number of silent error discards in test files, all five modules,
-# with -tags docker. Measured 2026-09-06 against golangci-lint v2.11.4.
+# with -tags docker. Counted by the golangci-lint .golangci-lint-version names;
+# the last move of it (2026-12-31) left the count where it was.
 #
 # It read 1540 when it was written and that number was measured on
 # lineside/carrier alone, before the CMS branch's test files existed. On the
@@ -163,7 +164,7 @@ FROZEN=1246
 
 if ! command -v golangci-lint >/dev/null 2>&1; then
   echo "FAIL test-error-discard ratchet — golangci-lint not on PATH"
-  echo "  go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.11.4"
+  echo "  go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(tr -d ' v\r\n' <.golangci-lint-version)"
   exit 1
 fi
 
