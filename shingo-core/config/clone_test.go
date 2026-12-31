@@ -48,7 +48,7 @@ func fillNonZero(t *testing.T, v reflect.Value, seed int, path string) {
 		fillNonZero(t, e, seed+1, path+"{v}")
 		m.SetMapIndex(k, e)
 		v.Set(m)
-	case reflect.Ptr:
+	case reflect.Pointer:
 		p := reflect.New(v.Type().Elem())
 		fillNonZero(t, p.Elem(), seed, path+"*")
 		v.Set(p)

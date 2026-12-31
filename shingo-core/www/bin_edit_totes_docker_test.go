@@ -98,6 +98,20 @@ func TestBinEdit_TotesOnCart(t *testing.T) {
 		expect(t, id, intPtr(16), []string{"totes_edited 40>40 ->16"})
 	})
 
+	t.Run("a count that is not a number is refused, by its key, and the count stands", func(t *testing.T) {
+		id := cart("BET-CART-NAN")
+		update(t, id, map[string]any{"totes_on_cart": 16})
+		code, got, raw := pinBinPost(t, h, id, "update", map[string]any{"totes_on_cart": "ten"})
+		if code != http.StatusBadRequest {
+			t.Errorf("a count of \"ten\": status %d, want 400", code)
+		}
+		want := "invalid params: json: cannot unmarshal string into Go struct field .totes_on_cart of type int"
+		if got["error"] != want {
+			t.Errorf("a count of \"ten\": body %s, want error %q", raw, want)
+		}
+		expect(t, id, intPtr(16), []string{"totes_edited 40>40 ->16"})
+	})
+
 	t.Run("a re-type blanks it, whatever the same edit sends", func(t *testing.T) {
 		id := cart("BET-CART-3")
 		update(t, id, map[string]any{"totes_on_cart": 16})

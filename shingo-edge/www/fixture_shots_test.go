@@ -166,22 +166,24 @@ func fxNames(names ...string) func(int64) string {
 // far off.
 func press6Positions() ([]domain.CellPosition, []domain.CellPosition) {
 	const in = "Press Buffer Zone"
-	return []domain.CellPosition{
-			fxBack(fxAt("PLN_005", 1, 0, 0.55, 1, nil)),
-			fxAt("PLN_006", 2, 0.6, 0, 1, nil),
-			fxAt("PLN_007", 3, 3.5, 0, 1, nil),
-			fxBack(fxAt("PLN_008", 4, 4.5, 0.6, 1, nil)),
-			fxAt("PLN_009", 5, 0.95, 0, 1, nil),
-			fxAt("PLN_010", 6, 0.6, 0.4, 1, fxIndex("PLN_005", in, "ULN_002")),
-			fxAt("PLN_011", 7, 0.95, 0.4, 1, nil),
-			fxAt("PLN_012", 8, 3.5, 0.4, 1, fxIndex("PLN_008", in, "ULN_005")),
-			fxAt("PLN_013", 9, 0.6, 0.8, 1, nil),
-			fxAt("PLN_015", 10, 3.5, 0.8, 1, nil),
-			fxAt("PLN_014", 11, 0.95, 0.8, 1, nil),
-		}, []domain.CellPosition{
-			fxAt("ULN_002", 12, 60, 30, 2, nil),
-			fxAt("ULN_005", 13, 62, 30, 2, nil),
-		}
+	press := []domain.CellPosition{
+		fxBack(fxAt("PLN_005", 1, 0, 0.55, 1, nil)),
+		fxAt("PLN_006", 2, 0.6, 0, 1, nil),
+		fxAt("PLN_007", 3, 3.5, 0, 1, nil),
+		fxBack(fxAt("PLN_008", 4, 4.5, 0.6, 1, nil)),
+		fxAt("PLN_009", 5, 0.95, 0, 1, nil),
+		fxAt("PLN_010", 6, 0.6, 0.4, 1, fxIndex("PLN_005", in, "ULN_002")),
+		fxAt("PLN_011", 7, 0.95, 0.4, 1, nil),
+		fxAt("PLN_012", 8, 3.5, 0.4, 1, fxIndex("PLN_008", in, "ULN_005")),
+		fxAt("PLN_013", 9, 0.6, 0.8, 1, nil),
+		fxAt("PLN_015", 10, 3.5, 0.8, 1, nil),
+		fxAt("PLN_014", 11, 0.95, 0.8, 1, nil),
+	}
+	unloader := []domain.CellPosition{
+		fxAt("ULN_002", 12, 60, 30, 2, nil),
+		fxAt("ULN_005", 13, 62, 30, 2, nil),
+	}
+	return press, unloader
 }
 
 var press6DockGroups = map[string][]string{"Press Buffer Zone": {"SMN_B01", "SMN_B02", "SMN_B03", "SMN_B04"}}

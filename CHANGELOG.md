@@ -16,6 +16,10 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+Deploy: no migration. Core and the Edges in either order.
+
+- No screen, button, order or count changes with this release: Core and the stations move to current versions of what they are built with
+
 ## v0.25.1 — 2026-12-31
 
 Deploy: no migration. Core and the Edges in either order.

@@ -43,7 +43,7 @@ func fillConfig(t *testing.T, v reflect.Value, seed int, path string) {
 			fillConfig(t, s.Index(i), seed+i, fmt.Sprintf("%s[%d]", path, i))
 		}
 		v.Set(s)
-	case reflect.Ptr:
+	case reflect.Pointer:
 		p := reflect.New(v.Type().Elem())
 		fillConfig(t, p.Elem(), seed, path+"*")
 		v.Set(p)
@@ -84,7 +84,7 @@ func assertNoZeroLeaf(t *testing.T, v reflect.Value, path string) {
 		for i := 0; i < v.Len(); i++ {
 			assertNoZeroLeaf(t, v.Index(i), fmt.Sprintf("%s[%d]", path, i))
 		}
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if v.IsNil() {
 			t.Errorf("%s is nil", path)
 			return
@@ -161,7 +161,7 @@ func overwriteInPlace(t *testing.T, v reflect.Value, seed int, path string) {
 		for i := 0; i < v.Len(); i++ {
 			overwriteInPlace(t, v.Index(i), seed, fmt.Sprintf("%s[%d]", path, i))
 		}
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if !v.IsNil() {
 			overwriteInPlace(t, v.Elem(), seed, path+"*")
 		}

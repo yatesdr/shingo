@@ -189,7 +189,7 @@ func isZeroish(v any) bool {
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
-	case reflect.Slice, reflect.Map, reflect.Ptr, reflect.Interface:
+	case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface:
 		return rv.IsNil() || (rv.Kind() == reflect.Slice && rv.Len() == 0)
 	default:
 		return rv.IsZero()

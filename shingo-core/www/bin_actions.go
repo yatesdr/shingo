@@ -330,6 +330,7 @@ func (h *Handlers) binUpdate(b *domain.Bin, params json.RawMessage) error {
 		// tops & bottoms. A re-type blanks it whatever is sent (bins.Update).
 		TotesOnCart optionalCount `json:"totes_on_cart"`
 	}
+	p.TotesOnCart.field = "totes_on_cart"
 	if err := json.Unmarshal(params, &p); err != nil && len(params) > 0 {
 		return fmt.Errorf("invalid params: %w", err)
 	}

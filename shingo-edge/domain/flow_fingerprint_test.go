@@ -57,6 +57,19 @@ func TestFlowFingerprint_IsHexSHA256(t *testing.T) {
 	}
 }
 
+// TestFlowFingerprint_Golden: fixed rows give a fixed string, so a change to
+// the encoding or the hash shows here and not as PREVIEW STALE on every open
+// preview.
+func TestFlowFingerprint_Golden(t *testing.T) {
+	t.Parallel()
+	p, f, fc, to, tc := fpBase()
+	tc[0].InboundSource = "Größe 信号 <&>"
+	const want = "75b0406cea0205f98d55fbd51d724d4652194633e3101675bc0e80eb2c68f6d9"
+	if got := fingerprintOf(t, p, f, fc, to, tc); got != want {
+		t.Errorf("fingerprint = %s, want %s", got, want)
+	}
+}
+
 // TestFlowFingerprint_OrderIndependent: the claims are sorted before hashing, so the order a query happened to return them in
 // changes nothing.
 func TestFlowFingerprint_OrderIndependent(t *testing.T) {

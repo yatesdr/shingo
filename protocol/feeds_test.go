@@ -37,6 +37,11 @@ func TestDigest_Golden(t *testing.T) {
 	if got := d(Digest(map[string]int{"a": 1})); got != "015abd7f5cc57a2d" {
 		t.Errorf("Digest = %s, want 015abd7f5cc57a2d", got)
 	}
+	// {"a":"Größe 信号 \u003c\u0026\u003e"}: UTF-8 as it is, and the three
+	// characters encoding/json escapes for HTML.
+	if got := d(Digest(map[string]string{"a": "Größe 信号 <&>"})); got != "ae3a07a0808bdac8" {
+		t.Errorf("Digest of a non-ASCII value = %s, want ae3a07a0808bdac8", got)
+	}
 }
 
 func TestNodesDigest_Golden(t *testing.T) {

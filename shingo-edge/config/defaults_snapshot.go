@@ -101,7 +101,7 @@ func renderStruct(prefix string, v reflect.Value) []string {
 
 func renderValue(v reflect.Value) string {
 	switch v.Kind() {
-	case reflect.Ptr:
+	case reflect.Pointer:
 		if v.IsNil() {
 			// A nil pointer is how "unset, use the fallback" is spelled. Say so
 			// rather than printing an address.

@@ -10,12 +10,14 @@ import (
 func fp(v float64) *float64 { return &v }
 
 func completeScene() ([]protocol.ScenePointInfo, []protocol.SceneEdgeInfo) {
-	return []protocol.ScenePointInfo{
-			{InstanceName: "PLN_01", ClassName: "GeneralLocation", PosX: fp(-16.929), PosY: fp(59.549), Dir: fp(0)},
-			{InstanceName: "AP143", ClassName: "ActionPoint", PosX: fp(-17.554), PosY: fp(59.061), Dir: fp(0)},
-		}, []protocol.SceneEdgeInfo{
-			{From: "AP143", To: "LM119", FromX: fp(-17.554), FromY: fp(59.061), ToX: fp(-17.5), ToY: fp(58)},
-		}
+	points := []protocol.ScenePointInfo{
+		{InstanceName: "PLN_01", ClassName: "GeneralLocation", PosX: fp(-16.929), PosY: fp(59.549), Dir: fp(0)},
+		{InstanceName: "AP143", ClassName: "ActionPoint", PosX: fp(-17.554), PosY: fp(59.061), Dir: fp(0)},
+	}
+	edges := []protocol.SceneEdgeInfo{
+		{From: "AP143", To: "LM119", FromX: fp(-17.554), FromY: fp(59.061), ToX: fp(-17.5), ToY: fp(58)},
+	}
+	return points, edges
 }
 
 // TestSceneGeometry_HotCopyFollowsTheCompleteOrNothingRule pins the engine's

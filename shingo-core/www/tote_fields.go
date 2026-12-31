@@ -3,6 +3,7 @@ package www
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -19,13 +20,19 @@ import (
 // PIN: TestPayloadDoors_UpdateRoundTrip
 
 // optionalCount is a JSON count that knows whether its key was sent. Set is
-// false when the key was absent; Value is nil when it was null.
+// false when the key was absent; Value is nil when it was null. field is the
+// key a door wants its refusal to name; it is set before the decode, by the one
+// door that shows the decoder's text (binUpdate).
 type optionalCount struct {
 	Set   bool
 	Value *int
+	field string
 }
 
-// UnmarshalJSON is called for a present key only, null included.
+// UnmarshalJSON is called for a present key only, null included. Its error
+// names the key itself: encoding/json added it to a decoder's error up to Go
+// 1.26 and returns the error as it is from 1.27.
+// PIN: TestBinEdit_TotesOnCart ("a count that is not a number is refused").
 func (c *optionalCount) UnmarshalJSON(b []byte) error {
 	c.Set = true
 	if bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
@@ -34,6 +41,13 @@ func (c *optionalCount) UnmarshalJSON(b []byte) error {
 	}
 	var v int
 	if err := json.Unmarshal(b, &v); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			typeErr.Field = c.field
+			// Its text, not itself: up to Go 1.26 encoding/json adds the key
+			// to an UnmarshalTypeError a second time.
+			return errors.New(typeErr.Error())
+		}
 		return err
 	}
 	c.Value = &v
