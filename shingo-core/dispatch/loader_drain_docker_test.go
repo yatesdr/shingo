@@ -118,8 +118,6 @@ func drainBinOf(o *orders.Order) int64 {
 	return 0
 }
 
-func totes(n int) *int { return &n }
-
 // TestDrain_MovesTheTickedStateIntoAFreeWindow: with leftovers ticked, the
 // leftover cart is moved into the first window, named, and nothing else is;
 // a second drain finds no leftover left to move; ticking tops & bottoms then
@@ -128,8 +126,8 @@ func TestDrain_MovesTheTickedStateIntoAFreeWindow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	f := newDrainFixture(t, db, "DRM", 2, 4, protocol.CarrierLeftover)
-	leftover := f.cart(t, f.slots[0].ID, f.tote, totes(13))
-	topsAndBottoms := f.cart(t, f.slots[1].ID, f.tote, totes(0))
+	leftover := f.cart(t, f.slots[0].ID, f.tote, new(13))
+	topsAndBottoms := f.cart(t, f.slots[1].ID, f.tote, new(0))
 	f.cart(t, f.slots[2].ID, f.plain, nil)
 	f.cart(t, f.slots[3].ID, f.tote, nil)
 
@@ -170,7 +168,7 @@ func TestDrain_TheRowAloneRefuses(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	f := newDrainFixture(t, db, "DRR", 1, 1, protocol.CarrierLeftover)
-	f.cart(t, f.slots[0].ID, f.tote, totes(13))
+	f.cart(t, f.slots[0].ID, f.tote, new(13))
 	l, err := db.GetLoader(f.loader)
 	testutil.MustNoErr(t, err, "read")
 	two := int64(999999)
@@ -205,7 +203,7 @@ func TestDrain_ABareMarkerIsNeverDrained(t *testing.T) {
 	testutil.MustNoErr(t, err, "the tote's marker")
 	marker, err := db.GetBinType(markerID)
 	testutil.MustNoErr(t, err, "read the marker")
-	f.cart(t, f.slots[0].ID, marker, totes(0))
+	f.cart(t, f.slots[0].ID, marker, new(0))
 	n, err := f.d.DrainLoader(f.loader)
 	testutil.MustNoErr(t, err, "drain")
 	if n != 0 || len(drainMoves(t, db)) != 0 {
@@ -228,7 +226,7 @@ func TestDrain_NeverFromAKanban(t *testing.T) {
 		t.Parallel()
 		db := testDB(t)
 		f := newDrainFixture(t, db, "DRL", 1, 1, protocol.CarrierLeftover)
-		f.cart(t, f.slots[0].ID, f.tote, totes(13))
+		f.cart(t, f.slots[0].ID, f.tote, new(13))
 		testutil.MustNoErr(t, db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: f.source.ID, BinTypeID: f.tote.ID, Want: 1}),
 			"a level on the source")
 		n, err := f.d.DrainLoader(f.loader)
@@ -253,8 +251,8 @@ func TestDrain_NeverFromAKanban(t *testing.T) {
 			return s
 		}
 		keptSlot, plainSlot := sub("DRD-KEPT"), sub("DRD-PLAIN")
-		kept := f.cart(t, keptSlot.ID, f.tote, totes(13))
-		plain := f.cart(t, plainSlot.ID, f.tote, totes(13))
+		kept := f.cart(t, keptSlot.ID, f.tote, new(13))
+		plain := f.cart(t, plainSlot.ID, f.tote, new(13))
 		testutil.MustNoErr(t, db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: *keptSlot.ParentID, BinTypeID: f.tote.ID, Want: 1}),
 			"a level on the inner group")
 		n, err := f.d.DrainLoader(f.loader)
@@ -277,7 +275,7 @@ func TestDrain_AFullAskFirstKeepsTheWindow(t *testing.T) {
 	f := newDrainFixture(t, db, "DRF", 1, 1, protocol.CarrierLeftover)
 	_, _, part := testdb.SetupTestData(t, db)
 	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: f.loader, PayloadCode: part.Code}), "the part it serves")
-	f.cart(t, f.slots[0].ID, f.tote, totes(13))
+	f.cart(t, f.slots[0].ID, f.tote, new(13))
 	cfg, ok, err := f.d.LoadReplenishConfig(f.loader)
 	if err != nil || !ok {
 		t.Fatalf("config: ok=%v err=%v", ok, err)
@@ -306,7 +304,7 @@ func TestDrain_ADrainFirstSendsAFullAskToAnotherWindow(t *testing.T) {
 	f := newDrainFixture(t, db, "DRA", 2, 1, protocol.CarrierLeftover)
 	_, _, part := testdb.SetupTestData(t, db)
 	testutil.MustNoErr(t, db.UpsertLoaderPayload(loaders.Payload{LoaderID: f.loader, PayloadCode: part.Code}), "the part it serves")
-	f.cart(t, f.slots[0].ID, f.tote, totes(13))
+	f.cart(t, f.slots[0].ID, f.tote, new(13))
 	n, err := f.d.DrainLoader(f.loader)
 	testutil.MustNoErr(t, err, "drain")
 	moves := drainMoves(t, db)
@@ -432,8 +430,8 @@ func TestDrain_ConcurrentCallsMakeOneMovePerWindow(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	f := newDrainFixture(t, db, "DRC", 1, 2, protocol.CarrierLeftover)
-	f.cart(t, f.slots[0].ID, f.tote, totes(13))
-	f.cart(t, f.slots[1].ID, f.tote, totes(5))
+	f.cart(t, f.slots[0].ID, f.tote, new(13))
+	f.cart(t, f.slots[1].ID, f.tote, new(5))
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -460,8 +458,8 @@ func TestDrain_StatementCount(t *testing.T) {
 	t.Parallel()
 	db, cfgDB := testdb.OpenWithConfig(t)
 	f := newDrainFixture(t, db, "DRS", 2, 2, protocol.CarrierLeftover)
-	f.cart(t, f.slots[0].ID, f.tote, totes(13))
-	f.cart(t, f.slots[1].ID, f.tote, totes(5))
+	f.cart(t, f.slots[0].ID, f.tote, new(13))
+	f.cart(t, f.slots[1].ID, f.tote, new(5))
 	off, err := db.CreateLoader(loaders.Loader{Name: "DRS-OFF", Role: loaders.RoleConsume, Layout: loaders.LayoutSharedWindow,
 		Replenishment: loaders.ReplenishmentOperator, InboundSource: f.source.Name})
 	testutil.MustNoErr(t, err, "an unloader with no box")

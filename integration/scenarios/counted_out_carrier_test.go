@@ -31,8 +31,8 @@ func (c *ksrCell) outboundIsMarketA() {
 			id, err := c.edge.DB.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 				StyleID: s.style, CoreNodeName: pos, Role: c.role, SwapMode: c.mode, PayloadCode: s.part,
 				UOPCapacity: 40, ReorderPoint: 10, InboundSource: s.mkt, InboundStaging: ksrSpot,
-				OutboundStaging: ksrOutStg, OutboundDestination: ksrMktA, KeepStagedNode: domain.Ptr(""),
-				AutoReorder: domain.Ptr(true), PairedCoreNode: partner,
+				OutboundStaging: ksrOutStg, OutboundDestination: ksrMktA, KeepStagedNode: new(""),
+				AutoReorder: new(true), PairedCoreNode: partner,
 			})
 			mustNil(c.t, err, "claim "+s.part+" at "+pos)
 			if s.style == c.styleA && id != map[string]int64{ksrLine: c.claimA, ksrPair: c.pairClaimA}[pos] {

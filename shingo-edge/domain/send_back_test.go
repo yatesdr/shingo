@@ -25,11 +25,9 @@ func TestFedShape_TheSharedShapeTable(t *testing.T) {
 	}
 }
 
-func sbInt(n int) *int { return &n }
-
 // toteCart is a tote cart's row: 8 a layer, totes on it.
 func toteCart(label string, totes int) *protocol.NodeBinsRow {
-	return &protocol.NodeBinsRow{Occupied: true, BinLabel: label, BinTypeCode: "TOTE", TotesPerLayer: sbInt(8), TotesOnCart: sbInt(totes)}
+	return &protocol.NodeBinsRow{Occupied: true, BinLabel: label, BinTypeCode: "TOTE", TotesPerLayer: new(8), TotesOnCart: new(totes)}
 }
 
 // sendBackPress is the facts of a produce tote press fed from behind, its

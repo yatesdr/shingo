@@ -24,7 +24,6 @@ import (
 	coreplantclaims "shingocore/store/plantclaims"
 	corestationlog "shingocore/store/stationlog"
 
-	"shingoedge/domain"
 	edgeengine "shingoedge/engine"
 	edgemessaging "shingoedge/messaging"
 	edgeorders "shingoedge/orders"
@@ -563,7 +562,7 @@ func (r *ccRig) lineAtTheWindow() {
 	_, err = eng.StyleService().UpsertClaim(eng.CoreNodeKinds(), processes.NodeClaimInput{StyleID: style,
 		CoreNodeName: lsoWindow, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSequential, PayloadCode: ksrPartA,
 		UOPCapacity: 40, ReorderPoint: 0, InboundSource: ksrMktA, InboundStaging: ksrSpot, OutboundStaging: ksrOutStg,
-		OutboundDestination: ksrDest, KeepStagedNode: domain.Ptr(""), AutoReorder: domain.Ptr(false)})
+		OutboundDestination: ksrDest, KeepStagedNode: new(""), AutoReorder: new(false)})
 	mustNil(t, err, "the line's claim")
 	mustNil(t, edgemessaging.NewPlantClaimsPublisher(edb, "edge.test", 0).PublishChanged(proc), "its claims")
 	r.line = &ccLine{process: proc, node: nodes[0].ID, style: style}

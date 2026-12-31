@@ -131,7 +131,7 @@ func TestScenario_TwoRobotChangeoverRelease_BothLegsOnTheWire(t *testing.T) {
 	const partial = 47
 	disp := edgeengine.ReleaseDisposition{
 		Mode:         edgeengine.DispositionSendPartialBack,
-		PartialCount: ptr(partial),
+		PartialCount: new(partial),
 		CalledBy:     "scenario-operator",
 	}
 	result, err := edge.Engine.ReleaseChangeoverWait(processID, disp)
@@ -280,5 +280,3 @@ func startedThroughCore(bus *harness.Bus, edge *edgeharness.Edge, processID, toS
 	})
 	return co, err
 }
-
-func ptr[T any](v T) *T { return &v }

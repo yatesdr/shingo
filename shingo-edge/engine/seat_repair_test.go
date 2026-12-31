@@ -216,7 +216,7 @@ func TestRepairLanding_ReplacesAClosedCart(t *testing.T) {
 		_, nodeID, _, _ := emptySeat(t, eng, "SRC", "PART-SRC", 100)
 		eng.HandleBinLanded(landing("SRC-NODE", a, 1, 30, "PART-SRC", 5))
 		eng.countMu.Lock()
-		_, err := eng.closeSeatIn(eng.db.DB, nodeID, binPtr(a), stationlog.Release{})
+		_, err := eng.closeSeatIn(eng.db.DB, nodeID, new(a), stationlog.Release{})
 		eng.countMu.Unlock()
 		testutil.MustNoErr(t, err, "the RELEASE closes cart A")
 
@@ -247,7 +247,7 @@ func TestRepairLanding_NeverOpensTheSeatsClosedCart(t *testing.T) {
 	_, nodeID, _, _ := emptySeat(t, eng, "SRC", "PART-SRC", 100)
 	eng.HandleBinLanded(landing("SRC-NODE", a, 1, 30, "PART-SRC", 5))
 	eng.countMu.Lock()
-	_, err := eng.closeSeatIn(eng.db.DB, nodeID, binPtr(a), stationlog.Release{})
+	_, err := eng.closeSeatIn(eng.db.DB, nodeID, new(a), stationlog.Release{})
 	eng.countMu.Unlock()
 	testutil.MustNoErr(t, err, "the RELEASE closes cart A")
 
@@ -443,7 +443,7 @@ func TestSeatRepair_ANoneLeavesOnlyWhatTheAskSaw(t *testing.T) {
 		}, false, false},
 		{"a closed cart Core no longer has", func(t *testing.T, eng *Engine, nodeID int64) {
 			eng.countMu.Lock()
-			_, err := eng.closeSeatIn(eng.db.DB, nodeID, binPtr(a), stationlog.Release{})
+			_, err := eng.closeSeatIn(eng.db.DB, nodeID, new(a), stationlog.Release{})
 			eng.countMu.Unlock()
 			testutil.MustNoErr(t, err, "the RELEASE closes cart A")
 			eng.reconcileActiveBinAfterCancel(nodeID)
@@ -1709,7 +1709,7 @@ func claimSaveMakesASeat(t *testing.T, eng *Engine, prefix string) (processID, s
 	_, err = eng.styleService.UpsertClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: prefix + "-NODE", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeTwoRobot, PayloadCode: "PART-" + prefix, UOPCapacity: 40,
-		ReorderPoint: 10, AutoReorder: domain.Ptr(true),
+		ReorderPoint: 10, AutoReorder: new(true),
 		InboundSource: "SYN-MARKET", OutboundDestination: "SYN-MARKET",
 	})
 	testutil.MustNoErr(t, err, "the claim save")

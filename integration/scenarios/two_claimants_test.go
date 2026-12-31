@@ -207,7 +207,7 @@ func (c *twoClaimants) claimant(uid, process string) *claimantEdge {
 		mustNil(t, err, "style "+s.name)
 		id, err := edb.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: *s.id, CoreNodeName: tcSeat, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSingleRobot,
-			PayloadCode: s.part, UOPCapacity: tcPack, ReorderPoint: tcLevel, AutoReorder: domain.Ptr(true),
+			PayloadCode: s.part, UOPCapacity: tcPack, ReorderPoint: tcLevel, AutoReorder: new(true),
 			InboundSource: tcMarket, OutboundDestination: tcDest, InboundStaging: tcInStg, OutboundStaging: tcOutStg,
 		})
 		mustNil(t, err, "claim "+s.name)

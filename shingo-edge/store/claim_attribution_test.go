@@ -57,7 +57,7 @@ func TestClaim_UpsertStampsSourceCalledByAndUpdatedAt(t *testing.T) {
 	in := processes.NodeClaimInput{
 		StyleID: sid, CoreNodeName: "PLN_01", Role: "consume", SwapMode: "two_robot",
 		PayloadCode: "RAW", InboundStaging: "STG", OutboundDestination: "DST", Source: domain.ClaimSourceAdmin, CalledBy: "alice",
-		SourcePresetID: domain.Ptr(int64(7)), SourcePresetVersion: domain.Ptr(2),
+		SourcePresetID: new(int64(7)), SourcePresetVersion: new(2),
 		InboundSource: "SRC-GROUP",
 	}
 	id, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
@@ -109,7 +109,7 @@ func TestClaim_CloneAndGenerateStampTheirOwnSource(t *testing.T) {
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: base, CoreNodeName: "PLN_01", Role: "consume", SwapMode: "two_robot",
 		PayloadCode: "RAW", InboundStaging: "STG", OutboundDestination: "DST", Source: domain.ClaimSourceHMI, CalledBy: "station",
-		SourcePresetID: domain.Ptr(int64(7)), SourcePresetVersion: domain.Ptr(2),
+		SourcePresetID: new(int64(7)), SourcePresetVersion: new(2),
 		InboundSource: "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("seed: %v", err)

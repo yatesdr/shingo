@@ -6,7 +6,6 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
-	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/store"
 )
@@ -77,7 +76,7 @@ func TestRequestOnce_NothingCountedFinalizesNothing(t *testing.T) {
 	t.Parallel()
 	for _, deck := range []bool{true, false} {
 		eng, db, nodeID := seedCensusCell(t, protocol.ClaimRoleProduce, protocol.SwapModeTwoRobotPressIndex, 0)
-		testutil.MustNoErr(t, seatCart(db, nodeID, domain.Ptr(int64(77))), "a bin at the seat, nothing counted")
+		testutil.MustNoErr(t, seatCart(db, nodeID, new(int64(77))), "a bin at the seat, nothing counted")
 		places := []string{ksLine}
 		if deck {
 			places = append(places, censusDeck)

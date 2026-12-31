@@ -12,9 +12,6 @@ import (
 	"shingocore/store/robothours"
 )
 
-func fptr(f float64) *float64 { return &f }
-func iptr(i int) *int         { return &i }
-
 // TestFlush_ReplaceAcrossTwoFlushes pins the replace upsert: a second flush of
 // the same hour carries the running total and the row holds that total, not
 // the sum of both flushes; a retried identical flush changes nothing.
@@ -24,10 +21,10 @@ func TestFlush_ReplaceAcrossTwoFlushes(t *testing.T) {
 	h := time.Date(2026, 10, 15, 14, 0, 0, 0, time.UTC)
 
 	first := robothours.Hour{Hour: h, VehicleID: "AMR-01", ConnectedS: 300, ChargingS: 60, Metres: 12.5,
-		ChargeStarts: 1, BatteryMin: fptr(80), LiftCount: iptr(1000)}
+		ChargeStarts: 1, BatteryMin: new(float64(80)), LiftCount: new(1000)}
 	testutil.MustNoErr(t, robothours.Flush(context.Background(), db.DB, []robothours.Hour{first}, nil), "flush 1")
 	second := first
-	second.ConnectedS, second.Metres, second.BatteryMin, second.LiftCount = 600, 30, fptr(72), iptr(1004)
+	second.ConnectedS, second.Metres, second.BatteryMin, second.LiftCount = 600, 30, new(float64(72)), new(1004)
 	for i := 0; i < 2; i++ { // the second pass is a retry of the same totals
 		if err := robothours.Flush(context.Background(), db.DB, []robothours.Hour{second}, nil); err != nil {
 			t.Fatalf("flush 2 (pass %d): %v", i, err)
@@ -100,7 +97,7 @@ func TestDayRows_PlantLocalAcrossDST(t *testing.T) {
 	for h := start.Add(-2 * time.Hour); h.Before(end.Add(2 * time.Hour)); h = h.Add(time.Hour) {
 		lift++
 		hours = append(hours, robothours.Hour{Hour: h, VehicleID: "AMR-01", ConnectedS: 3600, Metres: 100,
-			BatteryMin: fptr(50), LiftCount: iptr(lift)})
+			BatteryMin: new(float64(50)), LiftCount: new(lift)})
 	}
 	onsets := []robothours.Onset{
 		{Hour: start, VehicleID: "AMR-01", Code: 54901, Onsets: 1, FirstAt: start},
@@ -144,7 +141,7 @@ func TestLidarHours_InsertReplacePrune(t *testing.T) {
 
 	rows := []robothours.LidarHour{
 		{Hour: now, VehicleID: "AMR-01", Lidar: "laser", RDSStation: "PP57", UseForLoc: true, Beams: 360, Valid: 358,
-			RSSIMedValid: fptr(30.06), RSSIP25Valid: fptr(29.06), RSSIP75Valid: fptr(31.06), NearValid: 0},
+			RSSIMedValid: new(30.06), RSSIP25Valid: new(29.06), RSSIP75Valid: new(31.06), NearValid: 0},
 		{Hour: now, VehicleID: "AMR-01", Lidar: "laser2", RDSStation: "PP57", Beams: 359, Valid: 0},
 		{Hour: old, VehicleID: "AMR-01", Lidar: "laser", RDSStation: "PP57", Beams: 360, Valid: 300},
 	}

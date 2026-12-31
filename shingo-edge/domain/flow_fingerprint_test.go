@@ -120,8 +120,8 @@ func TestFlowFingerprint_ChangesOnEveryListedColumn(t *testing.T) {
 		"key_route":                        func(c *NodeClaim) { c.KeyRoute = []string{"LM1"} },
 		"changeover_carryover_disposition": func(c *NodeClaim) { c.ChangeoverCarryoverDisposition = CarryoverKeepLineside },
 		"changeover_paired_staging":        func(c *NodeClaim) { c.ChangeoverPairedStaging = "STAGE-B" },
-		"source_preset_id":                 func(c *NodeClaim) { c.SourcePresetID = Ptr(int64(3)) },
-		"source_preset_version":            func(c *NodeClaim) { c.SourcePresetVersion = Ptr(2) },
+		"source_preset_id":                 func(c *NodeClaim) { c.SourcePresetID = new(int64(3)) },
+		"source_preset_version":            func(c *NodeClaim) { c.SourcePresetVersion = new(2) },
 	}
 	if len(edits) != len(FlowFingerprintColumns()) {
 		t.Fatalf("this table edits %d columns; FlowFingerprintColumns names %d — keep them together", len(edits), len(FlowFingerprintColumns()))
@@ -147,7 +147,7 @@ func TestFlowFingerprint_ChangesOnEveryListedColumn(t *testing.T) {
 	if fingerprintOf(t, p+1, f, fc, to, tc) == base {
 		t.Error("another process id left the fingerprint unchanged")
 	}
-	if fingerprintOf(t, p, Ptr(int64(11)), fc, to, tc) == base || fingerprintOf(t, p, nil, fc, to, tc) == base {
+	if fingerprintOf(t, p, new(int64(11)), fc, to, tc) == base || fingerprintOf(t, p, nil, fc, to, tc) == base {
 		t.Error("another (or no) active style left the fingerprint unchanged")
 	}
 	if fingerprintOf(t, p, f, fc, to+1, tc) == base {

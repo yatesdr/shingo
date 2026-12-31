@@ -7,15 +7,13 @@ import (
 	"shingo/protocol"
 )
 
-func fp(v float64) *float64 { return &v }
-
 func completeScene() ([]protocol.ScenePointInfo, []protocol.SceneEdgeInfo) {
 	points := []protocol.ScenePointInfo{
-		{InstanceName: "PLN_01", ClassName: "GeneralLocation", PosX: fp(-16.929), PosY: fp(59.549), Dir: fp(0)},
-		{InstanceName: "AP143", ClassName: "ActionPoint", PosX: fp(-17.554), PosY: fp(59.061), Dir: fp(0)},
+		{InstanceName: "PLN_01", ClassName: "GeneralLocation", PosX: new(-16.929), PosY: new(59.549), Dir: new(float64(0))},
+		{InstanceName: "AP143", ClassName: "ActionPoint", PosX: new(-17.554), PosY: new(59.061), Dir: new(float64(0))},
 	}
 	edges := []protocol.SceneEdgeInfo{
-		{From: "AP143", To: "LM119", FromX: fp(-17.554), FromY: fp(59.061), ToX: fp(-17.5), ToY: fp(58)},
+		{From: "AP143", To: "LM119", FromX: new(-17.554), FromY: new(59.061), ToX: new(-17.5), ToY: new(float64(58))},
 	}
 	return points, edges
 }
@@ -59,7 +57,7 @@ func TestSceneGeometry_HotCopyFollowsTheCompleteOrNothingRule(t *testing.T) {
 
 	// A genuinely new scene replaces everything, including the revision.
 	pts2, eds2 := completeScene()
-	pts2[0].PosX = fp(-16.5)
+	pts2[0].PosX = new(-16.5)
 	e.SetSceneGeometry("rev-2", pts2, eds2)
 	if e.SceneRevision() != "rev-2" || e.SceneGeometry().Points["PLN_01"].X != -16.5 {
 		t.Errorf("a new complete response did not replace the cache: rev=%q pts=%+v", e.SceneRevision(), e.SceneGeometry().Points)
@@ -78,8 +76,8 @@ func TestScenePointNames_AreTheHeldMaps(t *testing.T) {
 		t.Errorf("with no map held the points are %v, want nil", got)
 	}
 	pts, eds := completeScene()
-	pts = append(pts, protocol.ScenePointInfo{InstanceName: "LM119", ClassName: "LocationMark", PosX: fp(-17.5), PosY: fp(58)},
-		protocol.ScenePointInfo{ClassName: "LocationMark", PosX: fp(1), PosY: fp(1)})
+	pts = append(pts, protocol.ScenePointInfo{InstanceName: "LM119", ClassName: "LocationMark", PosX: new(-17.5), PosY: new(float64(58))},
+		protocol.ScenePointInfo{ClassName: "LocationMark", PosX: new(float64(1)), PosY: new(float64(1))})
 	first.ApplyNodeList(&protocol.NodeListResponse{Digest: "n1", ScenePoints: pts, SceneEdges: eds, SceneRevision: "rev-1"})
 	want := map[string]bool{"PLN_01": true, "AP143": true, "LM119": true}
 	if got := first.ScenePointNames(); !reflect.DeepEqual(got, want) {

@@ -575,7 +575,7 @@ func (r *lsoRig) partialHome() {
 		StyleID: r.styleA, CoreNodeName: lsoWindow, Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSequential,
 		PayloadCode: ksrPartA, UOPCapacity: 40, ReorderPoint: 10, InboundSource: ksrDest, InboundStaging: ksrSpot,
 		OutboundStaging: ksrOutStg, OutboundDestination: ksrMktA, PartialDestination: ksrHome,
-		KeepStagedNode: domain.Ptr(""), AutoReorder: domain.Ptr(true)})
+		KeepStagedNode: new(""), AutoReorder: new(true)})
 	mustNil(r.t, err, "the line that makes the part")
 	mustNil(r.t, edgemessaging.NewPlantClaimsPublisher(r.edge.DB, "edge.test", 0).PublishChanged(r.processID), "its claims")
 	r.settle()

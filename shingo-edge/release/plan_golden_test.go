@@ -28,8 +28,6 @@ var update = flag.Bool("update", false, "rewrite testdata/plan.golden")
 
 var errRead = errors.New("disk I/O error")
 
-func ptr(v int64) *int64 { return &v }
-
 // allLoaded marks every leg fact group read, as a door's loop leaves it.
 const allLoaded = NeedOrder | NeedCurtain | NeedNode | NeedPull | NeedRuntime | NeedKind | NeedSupply | NeedDeparts | NeedFlip | NeedOffer
 
@@ -183,7 +181,7 @@ func pairCases() []struct {
 	all := NeedRoute | NeedActive | NeedPair | NeedDeparts
 	base := func() Pair {
 		return Pair{Loaded: all, NodeID: 5, NodeName: "Press 1", ClaimResolved: true, Mode: protocol.SwapModeTwoRobot,
-			Evac: ptr(11), Supply: ptr(12)}
+			Evac: new(int64(11)), Supply: new(int64(12))}
 	}
 	with := func(f func(*Pair)) Pair { p := base(); f(&p); return p }
 	return []struct {
@@ -240,30 +238,30 @@ func TestPlanGolden(t *testing.T) {
 	}{
 		{"changeover unreadable", Changeover{ReadErr: errRead}, ActFacts{}},
 		{"a changeover being cancelled (G10)", Changeover{Tasks: []Task{
-			{NodeName: "N-paired", Situation: "swap", InScope: true, Evac: ptr(4), Supply: ptr(5), Lifts: []int64{4}},
+			{NodeName: "N-paired", Situation: "swap", InScope: true, Evac: new(int64(4)), Supply: new(int64(5)), Lifts: []int64{4}},
 		}}, ActFacts{Cancelling: true}},
 		{"node click at a position not ordered for yet (G10)", Changeover{Tasks: []Task{
 			{NodeName: "N-waiting", CoreName: "SYN-WAITING", Situation: "swap", Waiting: true},
 		}}, ActFacts{}},
 		{"sweep: a position not ordered for yet is out of scope", Changeover{Sweep: true, Tasks: []Task{
 			{NodeName: "N-waiting", Situation: "swap", Waiting: true},
-			{NodeName: "N-paired", Situation: "swap", InScope: true, Evac: ptr(4), Supply: ptr(5), Lifts: []int64{4}},
+			{NodeName: "N-paired", Situation: "swap", InScope: true, Evac: new(int64(4)), Supply: new(int64(5)), Lifts: []int64{4}},
 		}}, ActFacts{}},
 		{"sweep: unchanged, out of scope, pulled, unreadable, paired, evacuate, lone supply, a lifting supply, produce", Changeover{Sweep: true, Tasks: []Task{
 			{NodeName: "N-unchanged", Situation: "unchanged"},
-			{NodeName: "N-other", Situation: "swap", Evac: ptr(1)},
-			{NodeName: "N-pulled", Situation: "swap", InScope: true, Pulling: true, PullNode: "SYN-A", Evac: ptr(2)},
-			{NodeName: "N-unread", Situation: "swap", InScope: true, PullErr: errRead, Evac: ptr(3)},
-			{NodeName: "N-paired", Situation: "swap", InScope: true, Evac: ptr(4), Supply: ptr(5), Lifts: []int64{4}},
-			{NodeName: "N-tooling", Situation: "evacuate", InScope: true, Evac: ptr(6), Supply: ptr(7)},
-			{NodeName: "N-add", Situation: "add", InScope: true, Supply: ptr(8)},
-			{NodeName: "N-sequential", Situation: "swap", InScope: true, Supply: ptr(11), Lifts: []int64{11}},
-			{NodeName: "N-produce-sequential", Situation: "swap", InScope: true, Produce: true, Supply: ptr(12), Lifts: []int64{12}},
-			{NodeName: "N-produce-paired", Situation: "swap", InScope: true, Produce: true, Evac: ptr(13), Supply: ptr(14), Lifts: []int64{13}},
-			{NodeName: "N-paired-done", Situation: "swap", InScope: true, Evac: ptr(9), Supply: ptr(10)},
+			{NodeName: "N-other", Situation: "swap", Evac: new(int64(1))},
+			{NodeName: "N-pulled", Situation: "swap", InScope: true, Pulling: true, PullNode: "SYN-A", Evac: new(int64(2))},
+			{NodeName: "N-unread", Situation: "swap", InScope: true, PullErr: errRead, Evac: new(int64(3))},
+			{NodeName: "N-paired", Situation: "swap", InScope: true, Evac: new(int64(4)), Supply: new(int64(5)), Lifts: []int64{4}},
+			{NodeName: "N-tooling", Situation: "evacuate", InScope: true, Evac: new(int64(6)), Supply: new(int64(7))},
+			{NodeName: "N-add", Situation: "add", InScope: true, Supply: new(int64(8))},
+			{NodeName: "N-sequential", Situation: "swap", InScope: true, Supply: new(int64(11)), Lifts: []int64{11}},
+			{NodeName: "N-produce-sequential", Situation: "swap", InScope: true, Produce: true, Supply: new(int64(12)), Lifts: []int64{12}},
+			{NodeName: "N-produce-paired", Situation: "swap", InScope: true, Produce: true, Evac: new(int64(13)), Supply: new(int64(14)), Lifts: []int64{13}},
+			{NodeName: "N-paired-done", Situation: "swap", InScope: true, Evac: new(int64(9)), Supply: new(int64(10))},
 		}}, ActFacts{}},
 		{"node click on a pulled position: the trunk flips", Changeover{Tasks: []Task{
-			{NodeName: "N-pulled", Situation: "swap", InScope: true, Pulling: true, Evac: ptr(2)},
+			{NodeName: "N-pulled", Situation: "swap", InScope: true, Pulling: true, Evac: new(int64(2))},
 		}}, ActFacts{}},
 	} {
 		plan := PlanChangeover(c.c, c.f)

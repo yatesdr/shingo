@@ -751,9 +751,9 @@ func TestCatidMonitor_UnmappedPartAtTheProductionVerifyWindow(t *testing.T) {
 	// The landings the changeover's legs make: B's carts at both positions.
 	toP3, err := db.GetStyleNodeClaimByNode(r.b, "P3-NODE")
 	testutil.MustNoErr(t, err, "B's claim at P3-NODE")
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(p3, &toP3.ID, binPtr(9962), 40), "the PART-NEW cart")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(p3, &toP3.ID, new(int64(9962)), 40), "the PART-NEW cart")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(p3, "PART-NEW", true, "landing"), "landed PART-NEW")
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(common, &commonB, binPtr(9961), 40), "the common cart under B")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(common, &commonB, new(int64(9961)), 40), "the common cart under B")
 
 	r.to(cut, 119500*time.Millisecond)
 	if co := changeoverRow(t, db, coID); co.EndCATID != "" || co.VerifyLiveCATID != "" {

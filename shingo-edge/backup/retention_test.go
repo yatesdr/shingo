@@ -9,12 +9,12 @@ func TestRetainedKeysKeepsLatestAndBuckets(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 3, 21, 15, 0, 0, 0, time.UTC)
 	items := []SnapshotInfo{
-		{Key: "latest", CreatedAt: timePtr(base)},
-		{Key: "hour-1", CreatedAt: timePtr(base.Add(-1 * time.Hour))},
-		{Key: "hour-2", CreatedAt: timePtr(base.Add(-2 * time.Hour))},
-		{Key: "day-1", CreatedAt: timePtr(base.Add(-24 * time.Hour))},
-		{Key: "week-1", CreatedAt: timePtr(base.Add(-7 * 24 * time.Hour))},
-		{Key: "month-1", CreatedAt: timePtr(base.AddDate(0, -1, 0))},
+		{Key: "latest", CreatedAt: new(base)},
+		{Key: "hour-1", CreatedAt: new(base.Add(-1 * time.Hour))},
+		{Key: "hour-2", CreatedAt: new(base.Add(-2 * time.Hour))},
+		{Key: "day-1", CreatedAt: new(base.Add(-24 * time.Hour))},
+		{Key: "week-1", CreatedAt: new(base.Add(-7 * 24 * time.Hour))},
+		{Key: "month-1", CreatedAt: new(base.AddDate(0, -1, 0))},
 	}
 
 	keep := retainedKeys(items, 2, 2, 1, 1)
@@ -38,7 +38,7 @@ func TestRetainedKeysKeepsLatestAndBuckets(t *testing.T) {
 // another calendar year, so it is a bucket of its own.
 func TestRetainedKeys_AWeekIsItsCalendarAndISOYearAndWeek(t *testing.T) {
 	t.Parallel()
-	at := func(m time.Month, d, y int) *time.Time { return timePtr(time.Date(y, m, d, 12, 0, 0, 0, time.UTC)) }
+	at := func(m time.Month, d, y int) *time.Time { return new(time.Date(y, m, d, 12, 0, 0, 0, time.UTC)) }
 	items := []SnapshotInfo{
 		{Key: "latest", CreatedAt: at(time.January, 20, 2027)},
 		{Key: "jan-1", CreatedAt: at(time.January, 1, 2027)},
@@ -55,5 +55,3 @@ func TestRetainedKeys_AWeekIsItsCalendarAndISOYearAndWeek(t *testing.T) {
 		t.Errorf("kept %v, want latest, jan-1 and dec-30 (dec-29 shares dec-30's week)", keep)
 	}
 }
-
-func timePtr(v time.Time) *time.Time { return &v }

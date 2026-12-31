@@ -56,7 +56,7 @@ func (r *pairRig) consume(core, partner string, mode protocol.SwapMode, lit bool
 	testutil.MustNoErr(r.t, err, "claim "+core)
 	_, err = r.db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(r.t, err, "runtime "+core)
-	testutil.MustNoErr(r.t, r.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, binPtr(r.bin), 50), "cart "+core)
+	testutil.MustNoErr(r.t, r.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, new(r.bin), 50), "cart "+core)
 	testutil.MustNoErr(r.t, r.db.SetActivePull(nodeID, lit), "pull "+core)
 	return nodeID
 }

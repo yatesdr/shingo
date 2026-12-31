@@ -192,10 +192,10 @@ func Expand(cell FlowCell, prior *NodeClaim, source, calledBy string) NodeClaimI
 		OutboundStaging:     cell.OutboundStaging,
 		OutboundDestination: cell.OutboundDestination,
 		PartialDestination:  cell.PartialDestination,
-		ChangeoverEvacNodes: Ptr(nonNilStrings(cell.ChangeoverEvacNodes)),
+		ChangeoverEvacNodes: new(nonNilStrings(cell.ChangeoverEvacNodes)),
 		// The cell carries the paired position's hold, so it speaks it.
-		ChangeoverPairedStaging: Ptr(cell.ChangeoverPairedStaging),
-		KeyRoute:                Ptr(nonNilStrings(cell.KeyRoute)),
+		ChangeoverPairedStaging: new(cell.ChangeoverPairedStaging),
+		KeyRoute:                new(nonNilStrings(cell.KeyRoute)),
 		Source:                  source,
 		CalledBy:                calledBy,
 	}
@@ -230,11 +230,11 @@ func Expand(cell FlowCell, prior *NodeClaim, source, calledBy string) NodeClaimI
 		in.LinesideSoftThreshold = a.LinesideSoftThreshold
 		in.AutoPush = a.AutoPush
 		in.AutoConfirm = a.AutoConfirm
-		in.AutoReorder = Ptr(a.AutoReorder)
-		in.KeepStagedNode = Ptr(a.KeepStagedNode)
-		in.RefillBy = Ptr(a.RefillBy.OrDefault())
-		in.ChangeoverCarryoverDisposition = Ptr(a.CarryoverDisposition)
-		in.Sequence = Ptr(a.Sequence)
+		in.AutoReorder = new(a.AutoReorder)
+		in.KeepStagedNode = new(a.KeepStagedNode)
+		in.RefillBy = new(a.RefillBy.OrDefault())
+		in.ChangeoverCarryoverDisposition = new(a.CarryoverDisposition)
+		in.Sequence = new(a.Sequence)
 		in.CurtainRequired = a.CurtainRequired
 		in.StrictPack, in.PackTolerancePct, in.HoldLimit = a.StrictPack, a.PackTolerancePct, a.HoldLimit
 	}
@@ -265,19 +265,19 @@ func InputFromClaim(c NodeClaim) NodeClaimInput {
 		HoldLimit:                      c.HoldLimit,
 		AllowedPayloadCodes:            cloneStrings(c.AllowedPayloadCodes),
 		PairedCoreNode:                 c.PairedCoreNode,
-		ChangeoverEvacNodes:            Ptr(nonNilStrings(c.ChangeoverEvacNodes)),
-		ChangeoverCarryoverDisposition: Ptr(c.ChangeoverCarryoverDisposition),
-		ChangeoverPairedStaging:        Ptr(c.ChangeoverPairedStaging),
-		RefillBy:                       Ptr(c.RefillBy.OrDefault()),
-		KeyRoute:                       Ptr(nonNilStrings(c.KeyRoute)),
-		KeyTask:                        Ptr(c.KeyTask),
+		ChangeoverEvacNodes:            new(nonNilStrings(c.ChangeoverEvacNodes)),
+		ChangeoverCarryoverDisposition: new(c.ChangeoverCarryoverDisposition),
+		ChangeoverPairedStaging:        new(c.ChangeoverPairedStaging),
+		RefillBy:                       new(c.RefillBy.OrDefault()),
+		KeyRoute:                       new(nonNilStrings(c.KeyRoute)),
+		KeyTask:                        new(c.KeyTask),
 		AutoConfirm:                    c.AutoConfirm,
 		LinesideSoftThreshold:          c.LinesideSoftThreshold,
 		ReuseCompatibleBins:            c.ReuseCompatibleBins,
 		AutoPush:                       c.AutoPush,
-		AutoReorder:                    Ptr(c.AutoReorder),
-		KeepStagedNode:                 Ptr(c.KeepStagedNode),
-		Sequence:                       Ptr(c.Sequence),
+		AutoReorder:                    new(c.AutoReorder),
+		KeepStagedNode:                 new(c.KeepStagedNode),
+		Sequence:                       new(c.Sequence),
 		Source:                         c.Source,
 		CalledBy:                       c.CalledBy,
 		SourcePresetID:                 clonePtr(c.SourcePresetID),

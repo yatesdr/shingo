@@ -172,7 +172,7 @@ func TestBuildCellPicture_CarriesOnlyTheGroupsItsClaimsName(t *testing.T) {
 	pic := BuildCellPicture(CellPictureInput{
 		StationID: 5,
 		Nodes: []Node{
-			{CoreNodeName: "PLN_01", Sequence: 1, Enabled: true, OperatorStationID: ptrInt64(5)},
+			{CoreNodeName: "PLN_01", Sequence: 1, Enabled: true, OperatorStationID: new(int64(5))},
 		},
 		Claims: claims,
 		Groups: map[string][]string{
@@ -192,8 +192,6 @@ func TestBuildCellPicture_CarriesOnlyTheGroupsItsClaimsName(t *testing.T) {
 		t.Error("a group no claim of this picture names is on the picture")
 	}
 }
-
-func ptrInt64(v int64) *int64 { return &v }
 
 // TestCellPictureVersion_MovesWhenTheKeyRouteDoes: the picture draws the key
 // route (CellClaim.KeyRoute), so a waypoint added, dropped, reversed or

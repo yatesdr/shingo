@@ -8,10 +8,6 @@ import (
 	"shingo/protocol/testutil"
 )
 
-// strPtr returns a pointer to s. Local helper to keep the table-driven
-// tests below from sprouting one-off temporaries.
-func strPtr(s string) *string { return &s }
-
 func TestBin_ParseManifest_Nil(t *testing.T) {
 	t.Parallel()
 	b := &Bin{Manifest: nil}
@@ -27,7 +23,7 @@ func TestBin_ParseManifest_Nil(t *testing.T) {
 
 func TestBin_ParseManifest_Empty(t *testing.T) {
 	t.Parallel()
-	b := &Bin{Manifest: strPtr("")}
+	b := &Bin{Manifest: new("")}
 	m, err := b.ParseManifest()
 	testutil.MustNoErr(t, err, "ParseManifest empty manifest: unexpected error")
 	if m == nil {

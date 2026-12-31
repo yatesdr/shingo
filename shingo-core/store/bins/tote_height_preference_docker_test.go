@@ -69,8 +69,6 @@ type toteCart struct {
 	totes    *int
 }
 
-func totes(n int) *int { return &n }
-
 // everyEmptyFinder is the six exported empty finders, each asked for the group's
 // tote type (or any type) with the given want.
 func everyEmptyFinder(db *store.DB, code string, grpID int64) []struct {
@@ -121,7 +119,7 @@ func TestEmptyFinders_HeightLadder(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	tote := func(n *int) toteCart { return toteCart{code: "TH-TOTE", perLayer: 8, totes: n} }
-	grpID, ids := toteGroup(t, db, "TH", []toteCart{tote(nil), tote(totes(26)), tote(totes(48)), tote(totes(40))})
+	grpID, ids := toteGroup(t, db, "TH", []toteCart{tote(nil), tote(new(26)), tote(new(48)), tote(new(40))})
 	unknown, shorter, taller, exact := ids[0], ids[1], ids[2], ids[3]
 	five := protocol.Layers(5)
 
@@ -158,7 +156,7 @@ func TestEmptyFinders_OnlyShorterOrUnknownStillFound(t *testing.T) {
 	db := testdb.Open(t)
 	grpID, ids := toteGroup(t, db, "TS", []toteCart{
 		{code: "TS-TOTE", perLayer: 8, totes: nil},
-		{code: "TS-TOTE", perLayer: 8, totes: totes(26)},
+		{code: "TS-TOTE", perLayer: 8, totes: new(26)},
 	})
 	unknown, shorter := ids[0], ids[1]
 	five := protocol.Layers(5)
@@ -179,7 +177,7 @@ func TestEmptyFinders_OnlyShorterOrUnknownStillFound(t *testing.T) {
 		})
 	}
 
-	kdGrp, kd := toteGroup(t, db, "TK", []toteCart{{code: "TK-KD", totes: totes(3)}})
+	kdGrp, kd := toteGroup(t, db, "TK", []toteCart{{code: "TK-KD", totes: new(3)}})
 	b, err := bins.FindEmptyOfTypeInGroup(db.DB, "TK-KD", kdGrp, 0, reservations.Anyone, five)
 	if got := foundID(t, b, err); got != kd[0] {
 		t.Errorf("a type with no totes per layer: took %d, want %d", got, kd[0])
@@ -195,7 +193,7 @@ func TestEmptyFinders_CountAndFindAgreeWithAWant(t *testing.T) {
 	db := testdb.Open(t)
 	stocked, _ := toteGroup(t, db, "TC", []toteCart{
 		{code: "TC-TOTE", perLayer: 8, totes: nil},
-		{code: "TC-TOTE", perLayer: 8, totes: totes(16)},
+		{code: "TC-TOTE", perLayer: 8, totes: new(16)},
 	})
 	empty, err := nodes.CreateGroup(db.DB, "TC-EMPTY-GRP")
 	testutil.MustNoErr(t, err, "empty group")
@@ -231,9 +229,9 @@ func TestHeightLadder_ThePoolAgreesWithTheFinders(t *testing.T) {
 	db := testdb.Open(t)
 	tote := func(n *int) toteCart { return toteCart{code: "HL-TOTE", perLayer: 8, totes: n} }
 	labels := []string{"unknown", "no-totes-per-layer", "13", "48", "24", "16a", "8", "16b", "tb", "40"}
-	grpID, ids := toteGroup(t, db, "HL", []toteCart{tote(nil), {code: "HL-KD", totes: totes(3)},
-		tote(totes(13)), tote(totes(48)), tote(totes(24)), tote(totes(16)), tote(totes(8)), tote(totes(16)),
-		tote(totes(0)), tote(totes(40))})
+	grpID, ids := toteGroup(t, db, "HL", []toteCart{tote(nil), {code: "HL-KD", totes: new(3)},
+		tote(new(13)), tote(new(48)), tote(new(24)), tote(new(16)), tote(new(8)), tote(new(16)),
+		tote(new(0)), tote(new(40))})
 	label := map[int64]string{}
 	for i, id := range ids {
 		label[id] = labels[i]

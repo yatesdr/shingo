@@ -15,7 +15,6 @@ import (
 	"shingo/protocol/clock"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
-	"shingoedge/domain"
 	"shingoedge/plc"
 	"shingoedge/store"
 	"shingoedge/store/processes"
@@ -801,12 +800,12 @@ func TestMaterialRelease_TheCountIsARowOfTheLogTheMoveNames(t *testing.T) {
 		stroke bool // a stroke lands after the page's read, before the create
 		want   *int // the count the move carries and its row states; nil for none
 	}{
-		{"the person's count", 50, true, 0, domain.Ptr(12), false, domain.Ptr(12)},
-		{"the person's count drops the hold and lifts the stop", 50, true, 9, domain.Ptr(12), false, domain.Ptr(12)},
-		{"the person's count at a seat with no cart", 50, false, 9, domain.Ptr(12), false, domain.Ptr(12)},
-		{"the seat's count", 50, true, 0, nil, false, domain.Ptr(50)},
-		{"the seat's count keeps the hold and the stop", 50, true, 9, nil, false, domain.Ptr(50)},
-		{"the seat's count at the row", 50, true, 0, nil, true, domain.Ptr(51)},
+		{"the person's count", 50, true, 0, new(12), false, new(12)},
+		{"the person's count drops the hold and lifts the stop", 50, true, 9, new(12), false, new(12)},
+		{"the person's count at a seat with no cart", 50, false, 9, new(12), false, new(12)},
+		{"the seat's count", 50, true, 0, nil, false, new(50)},
+		{"the seat's count keeps the hold and the stop", 50, true, 9, nil, false, new(50)},
+		{"the seat's count at the row", 50, true, 0, nil, true, new(51)},
 		{"a seat counted at no number", -1, true, 0, nil, false, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {

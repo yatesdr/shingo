@@ -49,7 +49,7 @@ func newMachineFixture(t *testing.T) *machineFixture {
 	consumeClaim, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: "ALN_003", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PANEL-B",
-		UOPCapacity: 30, ReorderPoint: 15, AutoReorder: domain.Ptr(true),
+		UOPCapacity: 30, ReorderPoint: 15, AutoReorder: new(true),
 		InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
 		InboundStaging: "SLN_003", OutboundStaging: "SLN_004",
 	})

@@ -258,8 +258,6 @@ type corePickerFixtureData struct {
 	Refusals        map[string]corePickerAnswer `json:"refusals"`
 }
 
-func corePickerID(v int64) *int64 { return &v }
-
 // corePickerFixture is one plant with every kind of node a picker has to
 // decide about: a group of lanes (GRP-A), a group of plain members (GRP-B), a
 // disabled group whose member is live (GRP-OFF), a lane, plain nodes with and
@@ -269,12 +267,12 @@ func corePickerFixture() corePickerFixtureData {
 	ngrp, lane := protocol.NodeClassNGRP, protocol.NodeClassLANE
 	nodes := []*domain.Node{
 		{ID: 1, Name: "GRP-A", IsSynthetic: true, Enabled: true, NodeTypeCode: ngrp},
-		{ID: 2, Name: "GRP-A-L1", IsSynthetic: true, Enabled: true, NodeTypeCode: lane, ParentID: corePickerID(1), ParentName: "GRP-A"},
-		{ID: 3, Name: "GRP-A-L1-S1", Enabled: true, Zone: "ZONE-1", ParentID: corePickerID(2), ParentName: "GRP-A-L1"},
-		{ID: 4, Name: "GRP-A-L1-S2", Enabled: true, Zone: "ZONE-1", ParentID: corePickerID(2), ParentName: "GRP-A-L1"},
+		{ID: 2, Name: "GRP-A-L1", IsSynthetic: true, Enabled: true, NodeTypeCode: lane, ParentID: new(int64(1)), ParentName: "GRP-A"},
+		{ID: 3, Name: "GRP-A-L1-S1", Enabled: true, Zone: "ZONE-1", ParentID: new(int64(2)), ParentName: "GRP-A-L1"},
+		{ID: 4, Name: "GRP-A-L1-S2", Enabled: true, Zone: "ZONE-1", ParentID: new(int64(2)), ParentName: "GRP-A-L1"},
 		{ID: 5, Name: "GRP-B", IsSynthetic: true, Enabled: true, NodeTypeCode: ngrp},
-		{ID: 6, Name: "GRP-B-N1", Enabled: true, Zone: "ZONE-2", ParentID: corePickerID(5), ParentName: "GRP-B"},
-		{ID: 7, Name: "GRP-B-N2", Enabled: true, Zone: "ZONE-2", ParentID: corePickerID(5), ParentName: "GRP-B"},
+		{ID: 6, Name: "GRP-B-N1", Enabled: true, Zone: "ZONE-2", ParentID: new(int64(5)), ParentName: "GRP-B"},
+		{ID: 7, Name: "GRP-B-N2", Enabled: true, Zone: "ZONE-2", ParentID: new(int64(5)), ParentName: "GRP-B"},
 		{ID: 8, Name: "LINE-1", DisplayName: "Line one", Enabled: true, Zone: "ZONE-2"},
 		{ID: 9, Name: "SPOT-9", Enabled: true},
 		{ID: 10, Name: domain.TransitNodeName, IsSynthetic: true, Enabled: true},
@@ -282,7 +280,7 @@ func corePickerFixture() corePickerFixtureData {
 		{ID: 12, Name: "OLD-SLOT", Enabled: false, Zone: "ZONE-1"},
 		{ID: 13, Name: "VIRT-1", IsSynthetic: true, Enabled: true},
 		{ID: 14, Name: "GRP-OFF", IsSynthetic: true, Enabled: false, NodeTypeCode: ngrp},
-		{ID: 15, Name: "GRP-OFF-N1", Enabled: true, Zone: "ZONE-2", ParentID: corePickerID(14), ParentName: "GRP-OFF"},
+		{ID: 15, Name: "GRP-OFF-N1", Enabled: true, Zone: "ZONE-2", ParentID: new(int64(14)), ParentName: "GRP-OFF"},
 	}
 	payloads := []*domain.Payload{
 		{ID: 1, Code: "PART-B", Description: "Part B", UOPCapacity: 10},

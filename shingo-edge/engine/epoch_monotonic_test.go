@@ -23,7 +23,7 @@ func TestActiveBinEpoch_NeverGoesBackwardForTheSameBin(t *testing.T) {
 	node, binID := boundNodeFixture(t, eng, "EPOCH-MONO-1", 7001, 9)
 
 	// The same bin, an older stamp — a reordered retry off the drainer.
-	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, binPtr(binID), 4, 25), "write delivered bin at the older epoch")
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, new(binID), 4, 25), "write delivered bin at the older epoch")
 
 	rt, err := eng.db.GetProcessNodeRuntime(node)
 	if err != nil || rt == nil {
@@ -42,7 +42,7 @@ func TestActiveBinEpoch_ADifferentBinBindsAtAnyEpoch(t *testing.T) {
 
 	// A different carrier arrives at the same slot, early in its own life.
 	const otherBin = int64(7003)
-	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, binPtr(otherBin), 4, 25), "write the arriving bin")
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(node, nil, new(otherBin), 4, 25), "write the arriving bin")
 
 	rt, err := eng.db.GetProcessNodeRuntime(node)
 	if err != nil || rt == nil {

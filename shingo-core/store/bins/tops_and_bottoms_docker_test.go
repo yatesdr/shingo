@@ -25,7 +25,7 @@ import (
 func TestEmptyFinders_TopsAndBottomsIsNobodysOrdinaryEmpty(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	grpID, ids := toteGroup(t, db, "TB", []toteCart{{code: "TB-TOTE", perLayer: 8, totes: totes(0)}})
+	grpID, ids := toteGroup(t, db, "TB", []toteCart{{code: "TB-TOTE", perLayer: 8, totes: new(0)}})
 	tb := ids[0]
 	for _, f := range everyEmptyFinder(db, "TB-TOTE", grpID) {
 		for _, c := range []struct {

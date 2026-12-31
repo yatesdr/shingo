@@ -14,8 +14,6 @@ import (
 // list refuses, an empty one allows, a nil carrier type allows, and a declared
 // set is respected; each test fixes one input and varies nothing else.
 
-func ptrTo[T any](v T) *T { return &v }
-
 // TestBinTypeAllowed_NilTypeAllows pins that a nil carrier type narrows
 // nothing, the reading every untyped resolve depends on.
 func TestBinTypeAllowed_NilTypeAllows(t *testing.T) {
@@ -48,7 +46,7 @@ func TestBinTypeAllowed_ReadFailureRefuses(t *testing.T) {
 	f.effBinTypesErr = errors.New("connection reset by peer")
 	r := &GroupResolver{DB: f}
 
-	if r.binTypeAllowed(42, ptrTo(int64(7))) {
+	if r.binTypeAllowed(42, new(int64(7))) {
 		t.Error("an unreadable node_bin_types list allowed the carrier.\n\n" +
 			"A list that could not be read is not an empty list. Allowing here opens " +
 			"every node to every bin type for as long as the read keeps failing, and " +
@@ -66,7 +64,7 @@ func TestBinTypeAllowed_EmptyListAllows(t *testing.T) {
 	f := newFakeStore() // no error, no declarations
 	r := &GroupResolver{DB: f}
 
-	if !r.binTypeAllowed(42, ptrTo(int64(7))) {
+	if !r.binTypeAllowed(42, new(int64(7))) {
 		t.Error("a node with no declared bin types refused a carrier; node_bin_types " +
 			"is a restriction, not a default-closed whitelist")
 	}
@@ -82,10 +80,10 @@ func TestBinTypeAllowed_DeclaredSetIsRespected(t *testing.T) {
 	f.effBinTypes[42] = []*bins.BinType{{ID: 7, Code: "FITS"}}
 	r := &GroupResolver{DB: f}
 
-	if !r.binTypeAllowed(42, ptrTo(int64(7))) {
+	if !r.binTypeAllowed(42, new(int64(7))) {
 		t.Error("a declared bin type was refused at its own node")
 	}
-	if r.binTypeAllowed(42, ptrTo(int64(9))) {
+	if r.binTypeAllowed(42, new(int64(9))) {
 		t.Error("an undeclared bin type was allowed at a node that declares a set")
 	}
 }

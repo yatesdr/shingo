@@ -22,7 +22,7 @@ func TestSaveFlow_KeptSpotMovedBetweenCellsInOneSave(t *testing.T) {
 	swap, err := db.GetStyleNodeClaimByNode(toStyleID, "FLOW-SWAP")
 	testutil.MustNoErr(t, err, "get FLOW-SWAP")
 	in := domain.InputFromClaim(*swap)
-	in.InboundStaging, in.KeepStagedNode = "KEEP-SPOT", domain.Ptr("KEEP-SPOT")
+	in.InboundStaging, in.KeepStagedNode = "KEEP-SPOT", new("KEEP-SPOT")
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
 	testutil.MustNoErr(t, err, "keep a spare at FLOW-SWAP")
 

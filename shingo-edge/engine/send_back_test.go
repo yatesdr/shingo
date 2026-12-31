@@ -32,12 +32,10 @@ type sbCell struct {
 	stationID, styleID, claimID int64
 }
 
-func sbInt(n int) *int { return &n }
-
 // sbCart is a tote cart's row in the bins copy: 8 a layer, totes on it.
 func sbCart(node, label string, id int64, totes int) protocol.NodeBinsRow {
 	return protocol.NodeBinsRow{Node: node, Occupied: true, BinID: id, BinLabel: label, BinTypeCode: "SB-TOTE",
-		TotesPerLayer: sbInt(8), TotesOnCart: sbInt(totes)}
+		TotesPerLayer: new(8), TotesOnCart: new(totes)}
 }
 
 // seedSendBackPress is a produce tote press fed from behind, its outside a

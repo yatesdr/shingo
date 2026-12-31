@@ -12,8 +12,6 @@ import (
 // (PointOf), and what an act decides over its legs (PlanAct) — scope, the
 // trunk, G1, G2, G3, G6, G7, re-evaluation and commit order.
 
-func iptr(v int) *int { return &v }
-
 var swapWaits = []string{string(PurposeSwap)}
 
 func writeActGolden(b *strings.Builder) {
@@ -29,16 +27,16 @@ func writeActGolden(b *strings.Builder) {
 		intent   *Intent
 		purposes []string
 	}{
-		{"staged at station wait 0", protocol.StatusStaged, iptr(0), protocol.WaitKindStation, nil, coWaits},
-		{"staged at station wait 1", protocol.StatusStaged, iptr(1), protocol.WaitKindStation, nil, coWaits},
+		{"staged at station wait 0", protocol.StatusStaged, new(0), protocol.WaitKindStation, nil, coWaits},
+		{"staged at station wait 1", protocol.StatusStaged, new(1), protocol.WaitKindStation, nil, coWaits},
 		{"staged at a lane wait, nothing released", protocol.StatusStaged, nil, protocol.WaitKindLane, nil, coWaits},
 		{"staged, released at 0 and held by Core at a vacate wait", protocol.StatusStaged, nil, protocol.WaitKindVacate, sent, coWaits},
 		// A kind this Edge does not know is Core's (protocol.IsCoreWaitKind): a newer
 		// Core's hold must never read as a station wait the operator can release.
 		{"staged, released at 0, at a wait kind this Edge does not know", protocol.StatusStaged, nil, "supervisor", sent, coWaits},
 		{"staged, Core numbers no waits, intent held for 1", protocol.StatusStaged, nil, "", held, coWaits},
-		{"driving, released at 0", protocol.StatusInTransit, iptr(0), protocol.WaitKindStation, sent, coWaits},
-		{"driving past its last wait", protocol.StatusInTransit, iptr(1), protocol.WaitKindStation, nil, coWaits},
+		{"driving, released at 0", protocol.StatusInTransit, new(0), protocol.WaitKindStation, sent, coWaits},
+		{"driving past its last wait", protocol.StatusInTransit, new(1), protocol.WaitKindStation, nil, coWaits},
 		{"dispatched, not yet at a wait", protocol.StatusDispatched, nil, "", nil, coWaits},
 		{"a plan with no station waits", protocol.StatusStaged, nil, "", nil, nil},
 	} {

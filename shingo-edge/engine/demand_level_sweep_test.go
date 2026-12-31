@@ -43,7 +43,7 @@ func keeperFixture(t *testing.T) (*Engine, *store.DB, int64, int64) {
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: "ALN_003", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PANEL-B",
-		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: domain.Ptr(true),
+		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: new(true),
 		InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
 		InboundStaging: "SLN_005", OutboundStaging: "SLN_006",
 	})

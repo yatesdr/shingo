@@ -89,7 +89,7 @@ func TestValidateNodeClaim_RefusalsDoNotDependOnTheLookups(t *testing.T) {
 func TestValidateNodeClaim_AnUnresolvedLookupRefusesNothing(t *testing.T) {
 	t.Parallel()
 	in := completeClaimFor(protocol.ClaimRoleConsume, protocol.SwapModeSingleRobot)
-	in.KeyRoute = Ptr([]string{"LM-NOT-ON-THE-MAP"})
+	in.KeyRoute = new([]string{"LM-NOT-ON-THE-MAP"})
 
 	if got := errorFieldSet(ValidateNodeClaim(in, ClaimNodeContext{})); len(got) != 0 {
 		t.Errorf("with nothing resolved the validator refused %v — absence of data is never a finding", got)

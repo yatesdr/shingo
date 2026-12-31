@@ -143,8 +143,6 @@ func TestPhase0_DispositionTriad_NoSourceBin_Complex(t *testing.T) {
 // (envelope → extractRemainingUOP → ClaimForDispatch). Changing the routing in
 // ClaimForDispatch or extractRemainingUOP will flip at least one case.
 
-func intPtr(v int) *int { return &v }
-
 func TestPhase0_UOPBranch_PostState(t *testing.T) {
 	t.Parallel()
 
@@ -155,8 +153,8 @@ func TestPhase0_UOPBranch_PostState(t *testing.T) {
 		wantUOP     int
 	}{
 		{"nil_uop_plain_claim", nil, "PART-A", 100},
-		{"zero_uop_clear_and_claim", intPtr(0), "", 0},
-		{"positive_uop_sync_and_claim", intPtr(42), "PART-A", 42},
+		{"zero_uop_clear_and_claim", new(0), "", 0},
+		{"positive_uop_sync_and_claim", new(42), "PART-A", 42},
 	}
 
 	for _, tc := range cases {

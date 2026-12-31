@@ -22,8 +22,6 @@ import (
 	edgeharness "shingoedge/testharness"
 )
 
-func fptr(v float64) *float64 { return &v }
-
 func TestScenario_SceneGeometryRoundTripsAndTheRevisionShortCircuits(t *testing.T) {
 	t.Parallel()
 	const stationID = "edge.geometry"
@@ -42,7 +40,7 @@ func TestScenario_SceneGeometryRoundTripsAndTheRevisionShortCircuits(t *testing.
 	testutil.MustNoErr(t, coreDB.UpsertSceneEdge(&scene.Edge{
 		AreaName: "AREA-G", InstanceName: "LM9-PP224", ClassName: "BezierPath", FromName: "LM9", ToName: "PP224",
 		FromX: -0.604, FromY: 22.449, ToX: 0.986, ToY: 22.169,
-		Ctrl1X: fptr(-0.287), Ctrl1Y: fptr(22.094), Ctrl2X: fptr(0.303), Ctrl2Y: fptr(22.142),
+		Ctrl1X: new(-0.287), Ctrl1Y: new(22.094), Ctrl2X: new(0.303), Ctrl2Y: new(22.142),
 	}), "upsert bezier")
 	testutil.MustNoErr(t, coreDB.UpsertSceneEdge(&scene.Edge{
 		AreaName: "AREA-G", InstanceName: "CP51-LM54", ClassName: "StraightPath", FromName: "CP51", ToName: "LM54",

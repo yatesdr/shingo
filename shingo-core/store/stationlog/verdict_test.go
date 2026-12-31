@@ -18,8 +18,6 @@ const (
 	caseID  = 100
 )
 
-func stamp(n int64) *int64 { return &n }
-
 // arrival, leave and reseat are placements at the draw's node with an applied
 // row below the draw: unordered unless their stamp is at or below the told
 // stamp.
@@ -50,7 +48,7 @@ func byHand(p NodePlacement) NodePlacement { p.Robot = false; return p }
 // node is row 1, so a case judged against before-placements alone is told
 // the stamp of the latest of them.
 func draw(ps ...NodePlacement) DrawFacts {
-	return DrawFacts{Era: caseEra, ID: caseID, Told: stamp(10), Effect: EffectCart, Cart: 7, Parts: []string{"P"},
+	return DrawFacts{Era: caseEra, ID: caseID, Told: new(int64(10)), Effect: EffectCart, Cart: 7, Parts: []string{"P"},
 		Placements: ps, LowestStamp: 1}
 }
 
@@ -71,67 +69,67 @@ func TestWhoseParts_EachRowAndEachBoundary(t *testing.T) {
 		{"row 0: a seat with no told stamp stands, not judged",
 			with(draw(leave(20, 7)), func(d *DrawFacts) { d.Told = nil }), Verdict{Row: 0, Stands: true}},
 		{"0|1: a told stamp above every placement at the node is row 1",
-			with(draw(landed7, leave(20, 7)), func(d *DrawFacts) { d.Told = stamp(41) }),
+			with(draw(landed7, leave(20, 7)), func(d *DrawFacts) { d.Told = new(int64(41)) }),
 			Verdict{Row: 1, Stands: true, StaySeq: 41}},
 		{"row 1: a restored Core stands on the Edge's word",
-			with(draw(landed7), func(d *DrawFacts) { d.Told = stamp(50) }),
+			with(draw(landed7), func(d *DrawFacts) { d.Told = new(int64(50)) }),
 			Verdict{Row: 1, Stands: true, StaySeq: 50}},
 		{"row 1: a told stamp above Core's lowest at a node with no placement",
 			with(draw(), func(d *DrawFacts) { d.LowestStamp = 9 }), Verdict{Row: 1, Stands: true, StaySeq: 10}},
 		{"1|2: a told stamp at the node's highest placement is judged (row 2 here)",
-			with(draw(landed7), func(d *DrawFacts) { d.Told, d.CatchUp, d.ToldBefore = stamp(5), true, nil }),
+			with(draw(landed7), func(d *DrawFacts) { d.Told, d.CatchUp, d.ToldBefore = new(int64(5)), true, nil }),
 			Verdict{Row: 2, Flagged: true, CatchUp: true}},
 		{"1|4: a told stamp at or below Core's lowest, from before its placements, is judged (row 4)",
-			with(draw(), func(d *DrawFacts) { d.LowestStamp = 10 }), Verdict{Row: 4, Flagged: true, CorrectTo: stamp(0)}},
+			with(draw(), func(d *DrawFacts) { d.LowestStamp = 10 }), Verdict{Row: 4, Flagged: true, CorrectTo: new(int64(0))}},
 		{"1|7: a told stamp below a later placement at the node is judged, though Core holds none at it (row 7)",
-			with(draw(landed7, leave(20, 7)), func(d *DrawFacts) { d.Told = stamp(15) }),
+			with(draw(landed7, leave(20, 7)), func(d *DrawFacts) { d.Told = new(int64(15)) }),
 			Verdict{Row: 7, Waits: true, Ends: &NodePlacement{Seq: 20, Cart: 7, Part: "P", Side: Left, Recorded: true,
 				Era: caseEra, Applied: 50}, StaySeq: 5}},
 		{"row 2: a catch-up that charged a cart with only its lift unordered: no arrival, flagged",
-			with(draw(landed7, leave(20, 7)), func(d *DrawFacts) { d.CatchUp, d.ToldBefore = true, stamp(10) }),
+			with(draw(landed7, leave(20, 7)), func(d *DrawFacts) { d.CatchUp, d.ToldBefore = true, new(int64(10)) }),
 			Verdict{Row: 2, Flagged: true, CatchUp: true}},
 		{"row 2: a no-cart catch-up with one arrival of its part unordered is charged to it",
 			with(draw(arrival(20, 9, "P")), func(d *DrawFacts) {
-				d.CatchUp, d.ToldBefore, d.Effect, d.Cart = true, stamp(10), EffectNoCart, 0
+				d.CatchUp, d.ToldBefore, d.Effect, d.Cart = true, new(int64(10)), EffectNoCart, 0
 			}), Verdict{Row: 2, ChargeTo: 9, StaySeq: 20, CatchUp: true}},
 		{"row 2: a catch-up across one swap the seat was told of is charged to the cart that arrived",
 			with(draw(arrival(3, 8, "P"), leave(4, 8), landed7), func(d *DrawFacts) {
-				d.Told, d.CatchUp, d.ToldBefore = stamp(5), true, stamp(3)
+				d.Told, d.CatchUp, d.ToldBefore = new(int64(5)), true, new(int64(3))
 			}), Verdict{Row: 2, ChargeTo: 7, StaySeq: 5, CatchUp: true}},
 		{"row 2: a catch-up across one swap the seat was not told of is charged to the cart that arrived",
 			with(draw(arrival(3, 8, "P"), leave(4, 8), arrival(5, 9, "P")), func(d *DrawFacts) {
-				d.Told, d.CatchUp, d.ToldBefore, d.Cart = stamp(3), true, stamp(3), 8
+				d.Told, d.CatchUp, d.ToldBefore, d.Cart = new(int64(3)), true, new(int64(3)), 8
 			}), Verdict{Row: 2, ChargeTo: 9, StaySeq: 5, CatchUp: true}},
 		{"row 2: two arrivals in the stretch: flagged",
 			with(draw(arrival(3, 8, "P"), leave(4, 8), arrival(5, 9, "P"), leave(6, 9), arrival(8, 7, "P")),
-				func(d *DrawFacts) { d.Told, d.CatchUp, d.ToldBefore = stamp(8), true, stamp(3) }),
+				func(d *DrawFacts) { d.Told, d.CatchUp, d.ToldBefore = new(int64(8)), true, new(int64(3)) }),
 			Verdict{Row: 2, Flagged: true, CatchUp: true}},
 		{"row 2: the one arrival carries another part: flagged",
 			with(draw(arrival(3, 8, "P"), leave(4, 8), arrival(5, 7, "Q")), func(d *DrawFacts) {
-				d.Told, d.CatchUp, d.ToldBefore = stamp(5), true, stamp(3)
+				d.Told, d.CatchUp, d.ToldBefore = new(int64(5)), true, new(int64(3))
 			}), Verdict{Row: 2, Flagged: true, CatchUp: true}},
 		{"row 2: the one arrival a person moved by hand: flagged",
 			with(draw(arrival(3, 8, "P"), leave(4, 8), byHand(landed7)), func(d *DrawFacts) {
-				d.Told, d.CatchUp, d.ToldBefore = stamp(5), true, stamp(3)
+				d.Told, d.CatchUp, d.ToldBefore = new(int64(5)), true, new(int64(3))
 			}), Verdict{Row: 2, Flagged: true, CatchUp: true}},
 		{"row 2: the one arrival left again inside the stretch: flagged",
 			with(draw(arrival(3, 8, "P"), leave(4, 8), arrival(5, 9, "P"), leave(6, 9)), func(d *DrawFacts) {
-				d.Told, d.CatchUp, d.ToldBefore, d.Cart = stamp(3), true, stamp(3), 8
+				d.Told, d.CatchUp, d.ToldBefore, d.Cart = new(int64(3)), true, new(int64(3)), 8
 			}), Verdict{Row: 2, Flagged: true, CatchUp: true}},
 		{"row 2: one arrival, but the Edge kept no told stamp before the stop: flagged",
 			with(draw(arrival(3, 8, "P"), leave(4, 8), landed7), func(d *DrawFacts) {
-				d.Told, d.CatchUp, d.ToldBefore = stamp(5), true, nil
+				d.Told, d.CatchUp, d.ToldBefore = new(int64(5)), true, nil
 			}), Verdict{Row: 2, Flagged: true, CatchUp: true}},
 		{"row 2: the one arrival is after the draw, not in its stretch: flagged",
 			with(draw(arrival(3, 8, "P"), leave(4, 8), applied(arrival(5, 9, "P"))), func(d *DrawFacts) {
-				d.Told, d.CatchUp, d.ToldBefore, d.Cart = stamp(3), true, stamp(3), 8
+				d.Told, d.CatchUp, d.ToldBefore, d.Cart = new(int64(3)), true, new(int64(3)), 8
 			}), Verdict{Row: 2, Flagged: true, CatchUp: true}},
 		{"2|3: a catch-up with nothing unordered and no word since the stop stands",
-			with(draw(landed7), func(d *DrawFacts) { d.Told, d.CatchUp, d.ToldBefore = stamp(5), true, stamp(5) }),
+			with(draw(landed7), func(d *DrawFacts) { d.Told, d.CatchUp, d.ToldBefore = new(int64(5)), true, new(int64(5)) }),
 			Verdict{Row: 3, Stands: true, StaySeq: 5}},
 		{"2|3: a held catch-up is not row 2",
 			with(draw(landed7), func(d *DrawFacts) {
-				d.Told, d.CatchUp, d.ToldBefore, d.Effect = stamp(5), true, nil, EffectNone
+				d.Told, d.CatchUp, d.ToldBefore, d.Effect = new(int64(5)), true, nil, EffectNone
 			}), Verdict{Row: 3, Stands: true, StaySeq: 5}},
 		{"row 3: nothing unordered and the seat's cart is Core's",
 			draw(landed7, applied(leave(20, 7))), Verdict{Row: 3, Stands: true, StaySeq: 5}},
@@ -140,17 +138,17 @@ func TestWhoseParts_EachRowAndEachBoundary(t *testing.T) {
 		{"row 3: a reseat of the seat's cart is not unordered",
 			draw(landed7, reseat(20, 7)), Verdict{Row: 3, Stands: true, StaySeq: 5}},
 		{"3|4: Core has another cart there (row 4: a charge is flagged)",
-			with(draw(landed7, arrival(8, 8, "P")), func(d *DrawFacts) { d.Told = stamp(8) }),
-			Verdict{Row: 4, Flagged: true, CorrectTo: stamp(8)}},
+			with(draw(landed7, arrival(8, 8, "P")), func(d *DrawFacts) { d.Told = new(int64(8)) }),
+			Verdict{Row: 4, Flagged: true, CorrectTo: new(int64(8))}},
 		{"row 4: a held draw at a seat Core corrects stands",
-			with(draw(arrival(8, 8, "P")), func(d *DrawFacts) { d.Told, d.Effect = stamp(8), EffectNone }),
-			Verdict{Row: 4, Stands: true, CorrectTo: stamp(8)}},
+			with(draw(arrival(8, 8, "P")), func(d *DrawFacts) { d.Told, d.Effect = new(int64(8)), EffectNone }),
+			Verdict{Row: 4, Stands: true, CorrectTo: new(int64(8))}},
 		{"row 4: a no-cart draw where Core has a cart is flagged",
-			with(draw(arrival(8, 8, "P")), func(d *DrawFacts) { d.Told, d.Effect, d.Cart = stamp(8), EffectNoCart, 0 }),
-			Verdict{Row: 4, Flagged: true, CorrectTo: stamp(8)}},
+			with(draw(arrival(8, 8, "P")), func(d *DrawFacts) { d.Told, d.Effect, d.Cart = new(int64(8)), EffectNoCart, 0 }),
+			Verdict{Row: 4, Flagged: true, CorrectTo: new(int64(8))}},
 		{"row 4: a seat holding a cart Core took off is corrected to none",
-			with(draw(landed7, leave(9, 7)), func(d *DrawFacts) { d.Told = stamp(9) }),
-			Verdict{Row: 4, Flagged: true, CorrectTo: stamp(0)}},
+			with(draw(landed7, leave(9, 7)), func(d *DrawFacts) { d.Told = new(int64(9)) }),
+			Verdict{Row: 4, Flagged: true, CorrectTo: new(int64(0))}},
 		{"4|5: one arrival of its part unordered at an empty seat (row 5)",
 			with(draw(leave(9, 8), arrival(20, 9, "P")), func(d *DrawFacts) { d.Effect, d.Cart = EffectNoCart, 0 }),
 			Verdict{Row: 5, ChargeTo: 9, StaySeq: 20}},
@@ -331,7 +329,7 @@ func TestSettleWait_TheNextCartRowDecides(t *testing.T) {
 func genDraw(r *rand.Rand) DrawFacts {
 	d := DrawFacts{Era: 1, ID: 100, Parts: []string{"P"}, Effect: Effect(r.Intn(3)), CatchUp: r.Intn(3) == 0}
 	if r.Intn(10) != 0 {
-		d.Told = stamp(int64(r.Intn(13)))
+		d.Told = new(int64(r.Intn(13)))
 	}
 	// A catch-up's told stamp before its stop: none kept, the told stamp
 	// itself, or any stamp.
@@ -340,7 +338,7 @@ func genDraw(r *rand.Rand) DrawFacts {
 	case 1:
 		d.ToldBefore = d.Told
 	default:
-		d.ToldBefore = stamp(int64(r.Intn(13)))
+		d.ToldBefore = new(int64(r.Intn(13)))
 	}
 	if d.Effect == EffectCart {
 		d.Cart = int64(1 + r.Intn(3))

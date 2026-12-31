@@ -36,7 +36,7 @@ var tapDoors = []struct {
 	}},
 	{"PUSH EMPTY", "", func(e *Engine, id int64) error { return e.PushBin(id, drawn(e, id)) }},
 	{"LOAD", "", func(e *Engine, id int64) error {
-		return e.LoadBin(id, drawn(e, id), "PART-W", declaredUOP(5), scManifest)
+		return e.LoadBin(id, drawn(e, id), "PART-W", new(int64(5)), scManifest)
 	}},
 }
 

@@ -46,13 +46,11 @@ func fullyConfiguredClaim(t *testing.T, db *store.DB) (claimID int64, styleID in
 		ChangeoverEvacNodes: &[]string{"PU-FRONT", "PU-BACK"},
 		RefillBy:            refillPtr(yes),
 		KeyRoute:            &[]string{"WP_AISLE_N", "WP_AISLE_S"},
-		KeyTask:             strPtr("load"),
+		KeyTask:             new("load"),
 	})
 	testutil.MustNoErr(t, err, "seed claim")
 	return claimID, styleID
 }
-
-func strPtr(s string) *string { return &s }
 
 // assertOptionalsSurvive reads the claim back and checks every optional column the
 // partial-update callers do not mention.
@@ -117,7 +115,7 @@ func TestClaimUpdate_ExplicitEmptyStillClears(t *testing.T) {
 		ChangeoverEvacNodes: &[]string{},
 		RefillBy:            refillPtr(no),
 		KeyRoute:            &[]string{},
-		KeyTask:             strPtr(""),
+		KeyTask:             new(""),
 	})
 	testutil.MustNoErr(t, err, "clearing upsert")
 

@@ -74,7 +74,7 @@ func TestObserve_Rules(t *testing.T) {
 		{"charging and blocked accrue", &base, with(func(r *fleet.RobotStatus) { r.Charging = true; r.Blocked = true }),
 			hourObservation{connected: dt, charging: dt, blocked: dt, chargeStart: true, battery: 80, liftCount: 500}},
 		{"still charging is not a new start",
-			robotPtr(with(func(r *fleet.RobotStatus) { r.Charging = true })), with(func(r *fleet.RobotStatus) { r.Charging = true }),
+			new(with(func(r *fleet.RobotStatus) { r.Charging = true })), with(func(r *fleet.RobotStatus) { r.Charging = true }),
 			hourObservation{connected: dt, charging: dt, battery: 80, liftCount: 500}},
 		{"odo delta is metres", &base, with(func(r *fleet.RobotStatus) { r.OdoTotal = 1003.5 }),
 			hourObservation{connected: dt, metres: 3.5, battery: 80, liftCount: 500}},
@@ -87,13 +87,13 @@ func TestObserve_Rules(t *testing.T) {
 		{"onset: new code", &base, with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 100) }),
 			hourObservation{connected: dt, onsets: []int{54901}, battery: 80, liftCount: 500}},
 		{"latched, same timestamp: no onset",
-			robotPtr(with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 100) })), with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 100) }),
+			new(with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 100) })), with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 100) }),
 			hourObservation{connected: dt, battery: 80, liftCount: 500}},
 		{"latched, no timestamp: no onset",
-			robotPtr(with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 0) })), with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 0) }),
+			new(with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 0) })), with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 0) }),
 			hourObservation{connected: dt, battery: 80, liftCount: 500}},
 		{"re-raised: timestamp moved counts again",
-			robotPtr(with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 100) })), with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 160) }),
+			new(with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 100) })), with(func(r *fleet.RobotStatus) { r.Alarms = alarm(54901, 160) }),
 			hourObservation{connected: dt, onsets: []int{54901}, battery: 80, liftCount: 500}},
 		{"one code twice in the list is one onset", &base,
 			with(func(r *fleet.RobotStatus) {
@@ -107,8 +107,6 @@ func TestObserve_Rules(t *testing.T) {
 		}
 	}
 }
-
-func robotPtr(r fleet.RobotStatus) *fleet.RobotStatus { return &r }
 
 // TestRobotHours_OnsetOncePerLatch drives the tap over a run of polls: a code
 // latched across many polls is one onset, its clearance and return is a

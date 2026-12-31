@@ -115,11 +115,11 @@ func populateClaimInputField(in *NodeClaimInput, f flowspec.Field) {
 		d := CarryoverKeepLineside
 		in.ChangeoverCarryoverDisposition = &d
 	case flowspec.ChangeoverPairedStaging:
-		in.ChangeoverPairedStaging = Ptr(v)
+		in.ChangeoverPairedStaging = new(v)
 	case flowspec.ReuseCompatibleBins:
 		in.ReuseCompatibleBins = true
 	case flowspec.RefillBy:
-		in.RefillBy = Ptr(protocol.RefillByIndexRobot)
+		in.RefillBy = new(protocol.RefillByIndexRobot)
 	case flowspec.AutoConfirm:
 		in.AutoConfirm = true
 	case flowspec.AutoPush:

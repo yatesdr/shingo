@@ -72,7 +72,7 @@ func seedPressIndexCell(t *testing.T, edge *edgeharness.Edge, prefix string, rol
 		InboundSource:       prefix + "-MARKET-EMPTIES",
 		OutboundDestination: prefix + "-MARKET",
 		PairedCoreNode:      prefix + "-INDEX-B",
-		RefillBy:            domain.Ptr(refillFor(flipped)),
+		RefillBy:            new(refillFor(flipped)),
 	})
 	testutil.MustNoErr(t, err, "upsert claim")
 	if _, err := edge.DB.EnsureProcessNodeRuntime(nodeID); err != nil {

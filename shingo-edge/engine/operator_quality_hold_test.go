@@ -391,7 +391,7 @@ func TestQualityHold_EachMoveNamesTheBinOnTheFloorAtThePress(t *testing.T) {
 		for _, m := range moves {
 			testutil.MustNoErr(t, eng.db.UpdateOrderStatus(m.ID, string(protocol.StatusConfirmed)), "the plain hold ended")
 		}
-		testutil.MustNoErr(t, eng.db.SetProcessNodeCurtain(lineID, true, "SYN-PLC", "SYN-CURTAIN", boolPtr(true)), "the curtain")
+		testutil.MustNoErr(t, eng.db.SetProcessNodeCurtain(lineID, true, "SYN-PLC", "SYN-CURTAIN", new(true)), "the curtain")
 		_, err = eng.SendBinToQualityHold(lineID, drawn(eng, lineID), "quality")
 		testutil.MustNoErr(t, err, "QUALITY HOLD")
 		sent := findOutboxByType(t, eng.db, protocol.TypeComplexOrderRequest)

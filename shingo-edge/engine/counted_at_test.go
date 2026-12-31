@@ -85,7 +85,7 @@ func TestCountedAt_BindMidRunNetsWithinTheLine(t *testing.T) {
 	}
 
 	claim := runtimeOf(t, r.eng, n).ActiveClaimID
-	testutil.MustNoErr(t, r.db.SetProcessNodeRuntimeWithBin(n, claim, binPtr(9901), 50), "cart B lands")
+	testutil.MustNoErr(t, r.db.SetProcessNodeRuntimeWithBin(n, claim, new(int64(9901)), 50), "cart B lands")
 	for i := 0; i < 10; i++ {
 		cycle("B")
 	}

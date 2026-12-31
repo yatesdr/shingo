@@ -531,10 +531,10 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 				StyleID: s.style, CoreNodeName: pos, Role: o.role, SwapMode: s.mode,
 				PayloadCode: s.part, UOPCapacity: 40, ReorderPoint: 10,
 				InboundSource: s.mkt, InboundStaging: ksrSpot, OutboundStaging: ksrOutStg,
-				OutboundDestination: ksrDest, KeepStagedNode: domain.Ptr(""), AutoReorder: domain.Ptr(true),
+				OutboundDestination: ksrDest, KeepStagedNode: new(""), AutoReorder: new(true),
 			}
 			if o.dropB && pos == ksrLine {
-				in.ChangeoverEvacNodes = domain.Ptr([]string{ksrLine})
+				in.ChangeoverEvacNodes = new([]string{ksrLine})
 			}
 			if o.loopA && s.style == c.styleA {
 				in.OutboundDestination = ksrMktA
@@ -552,7 +552,7 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 				// The spot is the keep-staged node, and the claim's inbound staging
 				// in every mode (claimrules.KeptSpotRefused): the two staging modes
 				// wait under the spare there; the other two fetch from it.
-				in.KeepStagedNode = domain.Ptr(ksrSpot)
+				in.KeepStagedNode = new(ksrSpot)
 				// A sequential cell, unless pair, is a one-node line: its changeover
 				// is one leg at the line that waits, lifts, drops at the outbound
 				// and fetches its carrier from the spot.
@@ -560,7 +560,7 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 			if s.mode == protocol.SwapModeTwoRobotPressIndex {
 				in.PairedCoreNode = ksrDeck
 				if o.flipped {
-					in.RefillBy = domain.Ptr(protocol.RefillByIndexRobot)
+					in.RefillBy = new(protocol.RefillByIndexRobot)
 				}
 			}
 			if o.pair {

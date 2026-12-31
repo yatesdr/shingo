@@ -887,8 +887,3 @@ func (s *stubEngine) KafkaLastPublish() (bool, time.Time, bool) {
 func (s *stubEngine) ProductionTickLag() (int64, int64, error) {
 	return s.statusTickPending, s.statusTickOldestMS, nil
 }
-
-// ptr is a pointer to a literal, for the fields whose zero value and absence
-// mean different things — FlowPreview.OrderCount, where nil is "not planned"
-// and 0 is "planned and fires nothing".
-func ptr[T any](v T) *T { return &v }

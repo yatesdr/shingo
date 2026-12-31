@@ -22,7 +22,7 @@ func spotClaim(styleID int64, line, staging string, keep bool) processes.NodeCla
 	return processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: line, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
 		PayloadCode: "PART", InboundStaging: staging, InboundSource: "MARKET", OutboundDestination: "DEST",
-		KeepStagedNode: domain.Ptr(spot),
+		KeepStagedNode: new(spot),
 	}
 }
 
@@ -126,7 +126,7 @@ func TestKeepStagedSpot_ANodeOfItsOwn(t *testing.T) {
 	_, sid := seedProcessStyle(t, db, "KS-PROC", "KS-STYLE")
 
 	own := spotClaim(sid, "LINE-O", "STG-O", false)
-	own.KeepStagedNode = domain.Ptr("SPOT-O")
+	own.KeepStagedNode = new("SPOT-O")
 	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, own)
 	if err == nil || !strings.Contains(err.Error(), "keep_staged_node") {
 		t.Fatalf("a spot of its own beside the inbound staging: err = %v, want the refusal on keep_staged_node", err)
@@ -152,7 +152,7 @@ func TestKeepStagedSpot_ALaneIsRefused(t *testing.T) {
 	db := coverageDB(t)
 	_, sid := seedProcessStyle(t, db, "KS-PROC", "KS-STYLE")
 	in := spotClaim(sid, "LINE-L", "STG-L", false)
-	in.KeepStagedNode = domain.Ptr("KS-LANE")
+	in.KeepStagedNode = new("KS-LANE")
 	_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{Lanes: map[string]bool{"KS-LANE": true}}, in)
 	if !errors.Is(err, domain.ErrRefusedLeg) || !strings.Contains(err.Error(), "keep_staged_node") {
 		t.Fatalf("err = %v, want the lane refusal on keep_staged_node", err)

@@ -616,7 +616,7 @@ func (c *w6Cell) configureEdge() {
 				StyleID: s.id, CoreNodeName: p, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
 				PayloadCode: s.parts[i], UOPCapacity: w6Full, ReorderPoint: c.reorder,
 				InboundSource: w6Market, InboundStaging: p + "-IN", OutboundStaging: p + "-OUT",
-				OutboundDestination: w6Dest, KeepStagedNode: domain.Ptr(""), AutoReorder: domain.Ptr(true),
+				OutboundDestination: w6Dest, KeepStagedNode: new(""), AutoReorder: new(true),
 			})
 			mustNil(t, err, "claim "+s.parts[i]+" at "+p)
 		}

@@ -131,7 +131,7 @@ func TestFlip_TheNextTickIsChargedToTheIncomingStylesCart(t *testing.T) {
 	if len(list) != 1 || list[0].StyleID != to {
 		t.Fatalf("after the flip the poll reads %+v, want the counter under style %d", list, to)
 	}
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &toClaim, binPtr(9201), 40), "a cart on the to-claim")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &toClaim, new(int64(9201)), 40), "a cart on the to-claim")
 	tickConsume(eng, pid, list[0].StyleID, 1)
 	if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; got != 39 {
 		t.Errorf("cart after one tick = %d, want 39: the tick was not charged", got)

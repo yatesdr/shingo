@@ -91,7 +91,7 @@ func TestFeedsPin_NodeListReplyApply(t *testing.T) {
 	}
 	pts, eds := completeScene()
 	pts2, eds2 := completeScene()
-	pts2[0].PosX = fp(-16.5)
+	pts2[0].PosX = new(-16.5)
 	np, ne := namesOnly()
 
 	digest := feedspinDigest(t)

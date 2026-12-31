@@ -117,7 +117,7 @@ func flipRig(t *testing.T) (eng *Engine, pid, from, to int64, nodes map[string]i
 		testutil.MustNoErr(t, err, "runtime "+s.name)
 		var bin *int64
 		if s.bin != 0 {
-			bin = binPtr(s.bin)
+			bin = new(s.bin)
 		}
 		testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(id, claim, bin, 30), "seat "+s.name)
 		if s.source != "" {

@@ -131,7 +131,7 @@ func newStartedRig(t *testing.T) *startedRig {
 	db := testEngineDB(t)
 	pid, node, a, b, claimA, _ := seedChangeoverScenario(t, db)
 	testutil.MustNoErr(t, db.SetProcessCounter(pid, "plc", "MES_Cell.Prod_Counter_01", true, "", false), "the counter")
-	testutil.MustNoErr(t, seatBind(db, node, &claimA, binPtr(9101), 40), "A's cart")
+	testutil.MustNoErr(t, seatBind(db, node, &claimA, new(int64(9101)), 40), "A's cart")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(node, "PART-OLD", true, "test"), "the cart is A's part")
 	testutil.MustNoErr(t, db.SetStyleExpectedCATID(a, "1001"), "pin A")
 	testutil.MustNoErr(t, db.SetStyleExpectedCATID(b, "1002"), "pin B")
@@ -473,7 +473,7 @@ func TestTick_TargetCATIDChargesAnIncomingOnlyNode(t *testing.T) {
 	testutil.MustNoErr(t, err, "claim")
 	_, err = eng.db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "runtime")
-	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, binPtr(9401), 40), "a cart")
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, new(int64(9401)), 40), "a cart")
 	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover to B")
 

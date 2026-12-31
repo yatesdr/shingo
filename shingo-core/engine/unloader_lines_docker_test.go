@@ -90,8 +90,6 @@ func (f linesFixture) levels(t *testing.T, wants map[int64]int, layers map[int64
 	return lv
 }
 
-func intp(n int) *int { return &n }
-
 // cart is a window's row holding a cart of the type, full or empty, with its totes when said.
 func cart(node, binType string, full bool, totes ...int) protocol.NodeBinsRow {
 	r := protocol.NodeBinsRow{Node: node, Occupied: true, BinTypeCode: binType}
@@ -156,8 +154,8 @@ func TestUnloaderGroupLines_ReferenceCase(t *testing.T) {
 func TestUnloaderGroupLines_HeightsCountOnAnExactMultiple(t *testing.T) {
 	t.Parallel()
 	f := newLinesFixture(t, "LINES-H")
-	f.empty(t, f.tote, 0, "LINES-H-24", intp(24))
-	f.empty(t, f.tote, 1, "LINES-H-26", intp(26))
+	f.empty(t, f.tote, 0, "LINES-H-24", new(24))
+	f.empty(t, f.tote, 1, "LINES-H-26", new(26))
 	f.empty(t, f.tote, 2, "LINES-H-NIL", nil)
 	coming := landAt(t, f.db, f.tote, f.slots[5], "LINES-H-40")
 	_, err := f.db.Exec(`UPDATE bins SET totes_on_cart = 40, node_id = NULL WHERE id = $1`, coming)
@@ -180,11 +178,11 @@ func TestUnloaderGroupLines_HeightsCountOnAnExactMultiple(t *testing.T) {
 		Group: "LINES-H",
 		Wants: []protocol.NodeBinsWant{
 			{BinType: "TOTE-L", Want: 6},
-			{BinType: "TOTE-L", Layers: intp(3), Want: 2},
-			{BinType: "TOTE-L", Layers: intp(5), Want: 1},
+			{BinType: "TOTE-L", Layers: new(3), Want: 2},
+			{BinType: "TOTE-L", Layers: new(5), Want: 1},
 		},
 		Assignments: []protocol.NodeBinsAssignment{
-			{Node: "W1", BinType: "TOTE-L", Layers: intp(3)}, {Node: "W2", BinType: "TOTE-L"},
+			{Node: "W1", BinType: "TOTE-L", Layers: new(3)}, {Node: "W2", BinType: "TOTE-L"},
 			{Node: "W3", NoneShort: true},
 		},
 	}

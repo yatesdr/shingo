@@ -355,7 +355,7 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 		PayloadCode:    "PART-AB",
 		UOPCapacity:    100,
 		ReorderPoint:   10,
-		AutoReorder:    domain.Ptr(true),
+		AutoReorder:    new(true),
 		PairedCoreNode: "AB-NODE-B",
 		InboundSource:  "SRC-GROUP", OutboundDestination: "DST-GROUP",
 	})
@@ -368,7 +368,7 @@ func seedABPair(t *testing.T, db *store.DB) (processID, nodeAID, nodeBID, styleI
 		PayloadCode:    "PART-AB",
 		UOPCapacity:    100,
 		ReorderPoint:   10,
-		AutoReorder:    domain.Ptr(true),
+		AutoReorder:    new(true),
 		PairedCoreNode: "AB-NODE-A",
 		InboundSource:  "SRC-GROUP", OutboundDestination: "DST-GROUP",
 	})

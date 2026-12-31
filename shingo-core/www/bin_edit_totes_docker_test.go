@@ -69,7 +69,7 @@ func TestBinEdit_TotesOnCart(t *testing.T) {
 	t.Run("a count is set, then set unknown, each with a row", func(t *testing.T) {
 		id := cart("BET-CART-1")
 		update(t, id, map[string]any{"totes_on_cart": 16})
-		expect(t, id, intPtr(16), []string{"totes_edited 40>40 ->16"})
+		expect(t, id, new(16), []string{"totes_edited 40>40 ->16"})
 		update(t, id, map[string]any{"totes_on_cart": nil})
 		expect(t, id, nil, []string{"totes_edited 40>40 ->16", "totes_edited 40>40 16>-"})
 	})
@@ -77,7 +77,7 @@ func TestBinEdit_TotesOnCart(t *testing.T) {
 	t.Run("0 is tops & bottoms, and is a count", func(t *testing.T) {
 		id := cart("BET-CART-0")
 		update(t, id, map[string]any{"totes_on_cart": 0})
-		expect(t, id, intPtr(0), []string{"totes_edited 40>40 ->0"})
+		expect(t, id, new(0), []string{"totes_edited 40>40 ->0"})
 	})
 
 	t.Run("an edit that does not carry it, or carries what it is, leaves it and writes nothing", func(t *testing.T) {
@@ -85,7 +85,7 @@ func TestBinEdit_TotesOnCart(t *testing.T) {
 		update(t, id, map[string]any{"totes_on_cart": 16})
 		update(t, id, map[string]any{"label": "BET-CART-2B"})
 		update(t, id, map[string]any{"label": "BET-CART-2C", "bin_type_id": tote.ID, "totes_on_cart": 16})
-		expect(t, id, intPtr(16), []string{"totes_edited 40>40 ->16"})
+		expect(t, id, new(16), []string{"totes_edited 40>40 ->16"})
 	})
 
 	t.Run("a negative count is refused and the count stands", func(t *testing.T) {
@@ -95,7 +95,7 @@ func TestBinEdit_TotesOnCart(t *testing.T) {
 		if code != http.StatusBadRequest {
 			t.Errorf("a count of -1: status %d, want 400", code)
 		}
-		expect(t, id, intPtr(16), []string{"totes_edited 40>40 ->16"})
+		expect(t, id, new(16), []string{"totes_edited 40>40 ->16"})
 	})
 
 	t.Run("a count that is not a number is refused, by its key, and the count stands", func(t *testing.T) {
@@ -109,7 +109,7 @@ func TestBinEdit_TotesOnCart(t *testing.T) {
 		if got["error"] != want {
 			t.Errorf("a count of \"ten\": body %s, want error %q", raw, want)
 		}
-		expect(t, id, intPtr(16), []string{"totes_edited 40>40 ->16"})
+		expect(t, id, new(16), []string{"totes_edited 40>40 ->16"})
 	})
 
 	t.Run("a re-type blanks it, whatever the same edit sends", func(t *testing.T) {

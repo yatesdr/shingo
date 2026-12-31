@@ -9,8 +9,6 @@ import (
 	"shingocore/plantspec"
 )
 
-func boolp(b bool) *bool { return &b }
-
 // fixturePlant: one press making PANEL-LH, two welds consuming it (WELD-1, WELD-3),
 // each also producing ASSY-X — and WELD-3's ASSY-X output is an A/B pair. The A/B
 // pair is the trap: the parked side (active_pull=false) must NOT add a second
@@ -38,7 +36,7 @@ func fixturePlant() *plantspec.Plant {
 			{CoreNode: "ALN6", Style: "W3", Role: "consume", Payload: "PANEL-LH"},
 			// A/B produce pair: ALN7 active (default), ALN8 parked.
 			{CoreNode: "ALN7", Style: "W3", Role: "produce", Payload: "ASSY-X", PairedCoreNode: "ALN8"},
-			{CoreNode: "ALN8", Style: "W3", Role: "produce", Payload: "ASSY-X", PairedCoreNode: "ALN7", ActivePull: boolp(false)},
+			{CoreNode: "ALN8", Style: "W3", Role: "produce", Payload: "ASSY-X", PairedCoreNode: "ALN7", ActivePull: new(false)},
 		},
 	}
 }

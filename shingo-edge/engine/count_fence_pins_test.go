@@ -45,8 +45,6 @@ func runtimeCount(t *testing.T, eng *Engine, nodeID int64) int {
 	return rt.RemainingUOPCached
 }
 
-func i64(v int64) *int64 { return &v }
-
 // stoppedStream is the station's stream for bin at epoch 3 as the upgrade
 // stopped it: next seq seq, net net (inventory_delta_seq, the scope the
 // cutover row carries).
@@ -62,7 +60,7 @@ func stoppedStream(t *testing.T, eng *Engine, binID, seq, net int64) {
 func fenced(eng *Engine, binID int64, node string, n int, net, seq int64) protocol.UOPAdjustment {
 	return protocol.UOPAdjustment{
 		BinID: binID, CoreNodeName: node, NewRemaining: n, Epoch: 3, Actor: "operator-under-test",
-		AsOfNet: i64(net), AsOfSeq: i64(seq), AsOfStation: eng.cfg.StationID(),
+		AsOfNet: new(net), AsOfSeq: new(seq), AsOfStation: eng.cfg.StationID(),
 	}
 }
 
@@ -338,7 +336,7 @@ type seatPress struct {
 }
 
 func seatLoad(e *Engine, id int64) error {
-	return e.LoadBin(id, drawn(e, id), "PART-W", declaredUOP(60), scManifest)
+	return e.LoadBin(id, drawn(e, id), "PART-W", new(int64(60)), scManifest)
 }
 
 func loadedSixty(bin, epoch int64) any {
@@ -677,7 +675,7 @@ func TestSetSeatCount_LandsOnTheNamedCartOrTheEmptySeatRead(t *testing.T) {
 	const a, b = int64(4401), int64(4402)
 	bindB := func(t *testing.T, eng *Engine, nodeID int64) {
 		t.Helper()
-		testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, binPtr(b), 1, 40), "B lands at 40")
+		testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, new(b), 1, 40), "B lands at 40")
 	}
 	leave := func(t *testing.T, eng *Engine, nodeID int64) {
 		t.Helper()
@@ -739,7 +737,7 @@ func TestReleaseCount_GoesOnlyToTheCartThePressRead(t *testing.T) {
 	type change func(t *testing.T, eng *Engine, nodeID int64)
 	bindB := func(t *testing.T, eng *Engine, nodeID int64) {
 		t.Helper()
-		testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, binPtr(b), 1, 40), "B lands at 40")
+		testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, new(b), 1, 40), "B lands at 40")
 	}
 	emptySeat := func(t *testing.T, eng *Engine, nodeID int64) {
 		t.Helper()

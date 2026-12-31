@@ -18,11 +18,9 @@ import (
 // tests hold that nil is absence and zero is sent; the revision tests hold
 // that the revision is additive.
 
-func fptr(v float64) *float64 { return &v }
-
 func TestScenePointInfo_ZeroCoordinateSurvivesTheWire(t *testing.T) {
 	t.Parallel()
-	in := ScenePointInfo{InstanceName: "ORIGIN", ClassName: "GeneralLocation", PosX: fptr(0), PosY: fptr(0), Dir: fptr(0)}
+	in := ScenePointInfo{InstanceName: "ORIGIN", ClassName: "GeneralLocation", PosX: new(float64(0)), PosY: new(float64(0)), Dir: new(float64(0))}
 	raw, err := json.Marshal(in)
 	testutil.MustNoErr(t, err, "marshal")
 	for _, key := range []string{`"pos_x":0`, `"pos_y":0`, `"dir":0`} {
@@ -56,7 +54,7 @@ func TestScenePointInfo_NameOnlyOmitsTheGeometryKeys(t *testing.T) {
 
 func TestSceneEdgeInfo_StraightSegmentCarriesNoHandles(t *testing.T) {
 	t.Parallel()
-	straight := SceneEdgeInfo{From: "LM54", To: "CP51", FromX: fptr(-8.855), FromY: fptr(6.221), ToX: fptr(-9.338), ToY: fptr(6.23)}
+	straight := SceneEdgeInfo{From: "LM54", To: "CP51", FromX: new(-8.855), FromY: new(6.221), ToX: new(-9.338), ToY: new(6.23)}
 	raw, err := json.Marshal(straight)
 	testutil.MustNoErr(t, err, "marshal")
 	if strings.Contains(string(raw), "ctrl") {
@@ -75,8 +73,8 @@ func TestSceneEdgeInfo_StraightSegmentCarriesNoHandles(t *testing.T) {
 func TestSceneEdgeInfo_BezierCarriesAllFourHandles(t *testing.T) {
 	t.Parallel()
 	bez := SceneEdgeInfo{From: "AP123", To: "LM135",
-		FromX: fptr(-35.459), FromY: fptr(57.966), ToX: fptr(-38.448), ToY: fptr(58.156),
-		Ctrl1X: fptr(-36.455), Ctrl1Y: fptr(58.029), Ctrl2X: fptr(-37.452), Ctrl2Y: fptr(58.093)}
+		FromX: new(-35.459), FromY: new(57.966), ToX: new(-38.448), ToY: new(58.156),
+		Ctrl1X: new(-36.455), Ctrl1Y: new(58.029), Ctrl2X: new(-37.452), Ctrl2Y: new(58.093)}
 	raw, err := json.Marshal(bez)
 	testutil.MustNoErr(t, err, "marshal")
 	var out SceneEdgeInfo

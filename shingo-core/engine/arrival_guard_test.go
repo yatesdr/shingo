@@ -12,8 +12,6 @@ import (
 	"shingocore/store/orders"
 )
 
-func ptr64(v int64) *int64 { return &v }
-
 // TestRefuseArrival covers the predicate's four answers in one table. It is a
 // pure function on two structs, so it needs no database — which is the point of
 // having extracted it: the rule is now testable apart from the four writers that
@@ -28,7 +26,7 @@ func TestRefuseArrival(t *testing.T) {
 		{
 			name:       "claimed by this order — proceed",
 			order:      &orders.Order{ID: 7},
-			bin:        &bins.Bin{ID: 3, ClaimedBy: ptr64(7)},
+			bin:        &bins.Bin{ID: 3, ClaimedBy: new(int64(7))},
 			wantRefuse: false,
 		},
 		{
@@ -40,7 +38,7 @@ func TestRefuseArrival(t *testing.T) {
 		{
 			name:       "claimed by another order — refuse",
 			order:      &orders.Order{ID: 7},
-			bin:        &bins.Bin{ID: 3, ClaimedBy: ptr64(9)},
+			bin:        &bins.Bin{ID: 3, ClaimedBy: new(int64(9))},
 			wantRefuse: true,
 		},
 		{
@@ -48,8 +46,8 @@ func TestRefuseArrival(t *testing.T) {
 			// for its LAST leg only, so an interim child legitimately places a bin
 			// its sibling holds. Refusing here would break every swap.
 			name:       "compound child — exempt even when claimed elsewhere",
-			order:      &orders.Order{ID: 7, ParentOrderID: ptr64(1)},
-			bin:        &bins.Bin{ID: 3, ClaimedBy: ptr64(9)},
+			order:      &orders.Order{ID: 7, ParentOrderID: new(int64(1))},
+			bin:        &bins.Bin{ID: 3, ClaimedBy: new(int64(9))},
 			wantRefuse: false,
 		},
 	}
@@ -225,14 +223,14 @@ func TestReapplyRefused_ArrivedCheckComesFirst(t *testing.T) {
 	// and an ended child are skipped as any order's are, so the net does not
 	// re-apply (and re-announce) a leg's landing on its delivered and again on
 	// its confirm.
-	child := &orders.Order{ID: 7, Status: "delivered", ParentOrderID: ptr64(1)}
+	child := &orders.Order{ID: 7, Status: "delivered", ParentOrderID: new(int64(1))}
 	if skip, r := reapplyRefused(child, at(99, &other), dest, arrivalSiteCompletionNet); skip || r != nil {
 		t.Errorf("compound child, not landed: skip=%v refusal=%v, want false/nil", skip, r)
 	}
 	if skip, r := reapplyRefused(child, at(dest, nil), dest, arrivalSiteCompletionNet); !skip || r != nil {
 		t.Errorf("compound child, landed: skip=%v refusal=%v, want true/nil", skip, r)
 	}
-	ended := &orders.Order{ID: 7, Status: "confirmed", ParentOrderID: ptr64(1)}
+	ended := &orders.Order{ID: 7, Status: "confirmed", ParentOrderID: new(int64(1))}
 	if skip, r := reapplyRefused(ended, at(99, &other), dest, arrivalSiteCompletionNet); !skip || r != nil {
 		t.Errorf("compound child, confirmed: skip=%v refusal=%v, want true/nil", skip, r)
 	}

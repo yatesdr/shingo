@@ -42,7 +42,7 @@ func newIdleLine(t *testing.T, ago time.Duration) *idleLine {
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: "ALN_IDLE", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PANEL-I",
-		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: domain.Ptr(true),
+		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: new(true),
 		InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
 		InboundStaging: "SLN_I05", OutboundStaging: "SLN_I06",
 	})

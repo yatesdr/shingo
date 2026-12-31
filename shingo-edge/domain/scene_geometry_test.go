@@ -7,18 +7,16 @@ import (
 	"shingo/protocol/testutil"
 )
 
-func fp(v float64) *float64 { return &v }
-
 func fullScene() (string, []protocol.ScenePointInfo, []protocol.SceneEdgeInfo) {
 	return "rev-1",
 		[]protocol.ScenePointInfo{
-			{InstanceName: "PLN_ORIGIN", ClassName: "GeneralLocation", PosX: fp(0), PosY: fp(0), Dir: fp(0)},
-			{InstanceName: "LM9", ClassName: "LocationMark", PosX: fp(-0.604), PosY: fp(22.449), Dir: fp(1.5708)},
+			{InstanceName: "PLN_ORIGIN", ClassName: "GeneralLocation", PosX: new(float64(0)), PosY: new(float64(0)), Dir: new(float64(0))},
+			{InstanceName: "LM9", ClassName: "LocationMark", PosX: new(-0.604), PosY: new(22.449), Dir: new(1.5708)},
 		},
 		[]protocol.SceneEdgeInfo{
-			{From: "LM9", To: "PP224", FromX: fp(-0.604), FromY: fp(22.449), ToX: fp(0.986), ToY: fp(22.169),
-				Ctrl1X: fp(-0.287), Ctrl1Y: fp(22.094), Ctrl2X: fp(0.303), Ctrl2Y: fp(22.142)},
-			{From: "CP51", To: "LM54", FromX: fp(-9.338), FromY: fp(6.23), ToX: fp(-8.855), ToY: fp(6.221)},
+			{From: "LM9", To: "PP224", FromX: new(-0.604), FromY: new(22.449), ToX: new(0.986), ToY: new(22.169),
+				Ctrl1X: new(-0.287), Ctrl1Y: new(22.094), Ctrl2X: new(0.303), Ctrl2Y: new(22.142)},
+			{From: "CP51", To: "LM54", FromX: new(-9.338), FromY: new(6.23), ToX: new(-8.855), ToY: new(6.221)},
 		}
 }
 
@@ -69,7 +67,7 @@ func TestNewSceneGeometry_RefusesAnythingShortOfComplete(t *testing.T) {
 	edgesNamesOnly := []protocol.SceneEdgeInfo{{From: "LM9", To: "PP224"}, {From: "CP51", To: "LM54"}}
 	mixed := append([]protocol.ScenePointInfo{}, pts...)
 	mixed[1] = protocol.ScenePointInfo{InstanceName: "LM9", ClassName: "LocationMark"}
-	halfEdge := []protocol.SceneEdgeInfo{{From: "LM9", To: "PP224", FromX: fp(-0.604), FromY: fp(22.449), ToX: fp(0.986)}}
+	halfEdge := []protocol.SceneEdgeInfo{{From: "LM9", To: "PP224", FromX: new(-0.604), FromY: new(22.449), ToX: new(0.986)}}
 
 	cases := []struct {
 		name string
@@ -98,8 +96,8 @@ func TestNewSceneGeometry_RefusesAnythingShortOfComplete(t *testing.T) {
 func TestNewSceneGeometry_PartialHandlesAreNotACurve(t *testing.T) {
 	t.Parallel()
 	rev, pts, _ := fullScene()
-	eds := []protocol.SceneEdgeInfo{{From: "LM9", To: "PP224", FromX: fp(-0.604), FromY: fp(22.449), ToX: fp(0.986), ToY: fp(22.169),
-		Ctrl1X: fp(-0.287), Ctrl1Y: fp(22.094), Ctrl2X: fp(0.303)}}
+	eds := []protocol.SceneEdgeInfo{{From: "LM9", To: "PP224", FromX: new(-0.604), FromY: new(22.449), ToX: new(0.986), ToY: new(22.169),
+		Ctrl1X: new(-0.287), Ctrl1Y: new(22.094), Ctrl2X: new(0.303)}}
 	g, err := NewSceneGeometry(rev, pts, eds)
 	testutil.MustNoErr(t, err, "refused")
 	if g.Edges[0].Handles != nil {

@@ -571,7 +571,7 @@ func fixtureCells() []fixtureCell {
 		goFixture("go-keep", "GE", "a tool change on a line keeping a staged spare at each inbound staging (the kept spare and the hold on one node)",
 			func(node string, in *processes.NodeClaimInput) {
 				markOwn(node, in)
-				in.KeepStagedNode = domain.Ptr(in.InboundStaging)
+				in.KeepStagedNode = new(in.InboundStaging)
 			}, "Core did not say"),
 		{
 			key: "go-source", title: "A tool change with nothing picked: an Index Swap with no staging (as at both plants) and a 2‑Robot Swap with No staging, every position marked",
@@ -998,7 +998,7 @@ func pickerMarks(node string, in *processes.NodeClaimInput) {
 	case "SYN-PK-IX":
 		marks = append(marks, "SYN-PK-IXB")
 		in.InboundStaging, in.OutboundStaging = "SYN-SLN-P4", "SYN-SLN-P5"
-		in.ChangeoverCarryoverDisposition = domain.Ptr(domain.CarryoverOutboundStaging)
+		in.ChangeoverCarryoverDisposition = new(domain.CarryoverOutboundStaging)
 	case "SYN-PK-SA":
 		in.InboundStaging = "SYN-SLN-P6"
 	}
@@ -1016,7 +1016,7 @@ func pickerKeep(node string, in *processes.NodeClaimInput) {
 	case "SYN-PK-SB":
 		return
 	}
-	in.KeepStagedNode = domain.Ptr(in.InboundStaging)
+	in.KeepStagedNode = new(in.InboundStaging)
 }
 
 // pickerHolds picks, on no marks, where a tool change into the style holds
@@ -1026,7 +1026,7 @@ func pickerHolds(node string, in *processes.NodeClaimInput) {
 	switch node {
 	case "SYN-PK-IX":
 		in.InboundStaging = "SYN-SLN-P4"
-		in.ChangeoverPairedStaging = domain.Ptr("SYN-SLN-P5")
+		in.ChangeoverPairedStaging = new("SYN-SLN-P5")
 	case "SYN-PK-SA":
 		in.InboundStaging = "SYN-SLN-P6"
 	}
@@ -1063,9 +1063,9 @@ func pickerSame(node string, in *processes.NodeClaimInput) {
 // store refused it.
 func pickerOutBack(node string, in *processes.NodeClaimInput) {
 	in.ChangeoverEvacNodes = &[]string{node}
-	in.ChangeoverCarryoverDisposition = domain.Ptr(domain.CarryoverOutboundStaging)
+	in.ChangeoverCarryoverDisposition = new(domain.CarryoverOutboundStaging)
 	if node == "SYN-PK-SB" {
-		in.ChangeoverCarryoverDisposition = domain.Ptr(domain.CarryoverReplace)
+		in.ChangeoverCarryoverDisposition = new(domain.CarryoverReplace)
 	}
 	switch node {
 	case "SYN-PK-2R":

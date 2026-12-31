@@ -378,7 +378,7 @@ func (r *pinRig) configure() {
 					PayloadCode: c.Part, UOPCapacity: r.parts[c.Part].Capacity, ReorderPoint: 5,
 					InboundSource: "RP-MKT", OutboundDestination: pinOutbound(spec.Name), PairedCoreNode: c.Paired,
 					StrictPack: c.Strict, PackTolerancePct: c.TolerancePct, HoldLimit: c.HoldLimit,
-					KeepStagedNode: domain.Ptr(""), AutoReorder: domain.Ptr(false),
+					KeepStagedNode: new(""), AutoReorder: new(false),
 				})
 				testutil.MustNoErr(t, err, "claim "+st.Name+" at "+c.Node)
 			}

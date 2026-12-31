@@ -33,7 +33,7 @@ func wideLaneScene(t *testing.T, slotCount int) *Scene {
 func wideLane(slotCount int) ([]domain.Node, []*domain.ScenePoint, []*domain.SceneEdge) {
 	nodes := []domain.Node{
 		{ID: 1, Name: "GRP", NodeTypeCode: "NGRP"},
-		{ID: 2, Name: "LANE", NodeTypeCode: "LANE", ParentID: idPtr(1)},
+		{ID: 2, Name: "LANE", NodeTypeCode: "LANE", ParentID: new(int64(1))},
 		{ID: 100, Name: "LINE", NodeTypeCode: "STOR"},
 		{ID: 101, Name: "AISLE"},
 		// GATE is the lane's wait point, where a robot bound for a marked
@@ -58,7 +58,7 @@ func wideLane(slotCount int) ([]domain.Node, []*domain.ScenePoint, []*domain.Sce
 	legs := [][2]string{{"LM-MOUTH", "AISLE"}, {"AISLE", "GATE"}, {"GATE", "LM-RING"}, {"LM-RING", "LM-MOUTH"}, {"AISLE", "AP-LINE"}}
 	for i := range slotCount {
 		nodes = append(nodes, domain.Node{
-			ID: int64(10 + i), Name: fmt.Sprintf("S%d", i), ParentID: idPtr(2), Depth: depthPtr(i),
+			ID: int64(10 + i), Name: fmt.Sprintf("S%d", i), ParentID: new(int64(2)), Depth: new(i),
 		})
 		ap, y := fmt.Sprintf("AP-S%d", i), -float64(i+1)
 		pts = append(pts, pt{ap, "ActionPoint", "", 0, y}, pt{fmt.Sprintf("S%d", i), "GeneralLocation", ap, 0.6, y})

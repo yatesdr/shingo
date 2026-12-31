@@ -76,8 +76,6 @@ func curtainSeedNode(t *testing.T, eng *Engine, enabled bool, plcName, tagName s
 	return node
 }
 
-func boolPtr(v bool) *bool { return &v }
-
 func curtainGateFixture(t *testing.T, client plc.WarlinkClient) (*Engine, *processes.Node) {
 	t.Helper()
 	db := testEngineDB(t)
@@ -101,7 +99,7 @@ func TestCurtainGate(t *testing.T) {
 		// curtain, and a consume release through it crosses it like any other.
 		client := &curtainStubClient{value: true}
 		eng, _ := curtainGateFixture(t, client)
-		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", boolPtr(false))
+		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", new(false))
 		if err := gateNode(eng, node); err == nil {
 			t.Fatal("a curtained node released with its curtain live")
 		}
@@ -110,21 +108,21 @@ func TestCurtainGate(t *testing.T) {
 	t.Run("the interlock off releases as always", func(t *testing.T) {
 		client := &curtainStubClient{value: false}
 		eng, _ := curtainGateFixture(t, client)
-		node := curtainSeedNode(t, eng, false, "", "", boolPtr(false))
+		node := curtainSeedNode(t, eng, false, "", "", new(false))
 		testutil.MustNoErr(t, gateNode(eng, node), "interlock-off release refused")
 	})
 
 	t.Run("the safe reading releases", func(t *testing.T) {
 		client := &curtainStubClient{value: true}
 		eng, _ := curtainGateFixture(t, client)
-		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", boolPtr(true))
+		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", new(true))
 		testutil.MustNoErr(t, gateNode(eng, node), "safe reading refused")
 	})
 
 	t.Run("the unsafe reading refuses with the plain sentence", func(t *testing.T) {
 		client := &curtainStubClient{value: false}
 		eng, _ := curtainGateFixture(t, client)
-		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", boolPtr(true))
+		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", new(true))
 		err := gateNode(eng, node)
 		if err == nil {
 			t.Fatal("unsafe reading released")
@@ -137,7 +135,7 @@ func TestCurtainGate(t *testing.T) {
 	t.Run("an unreadable tag refuses, fail-closed", func(t *testing.T) {
 		client := &curtainStubClient{err: errors.New("WarLink GET returned 503")}
 		eng, _ := curtainGateFixture(t, client)
-		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", boolPtr(true))
+		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", new(true))
 		err := gateNode(eng, node)
 		if err == nil {
 			t.Fatal("unreadable tag released")
@@ -150,7 +148,7 @@ func TestCurtainGate(t *testing.T) {
 	t.Run("enabled with no pointers refuses", func(t *testing.T) {
 		client := &curtainStubClient{value: true}
 		eng, _ := curtainGateFixture(t, client)
-		node := curtainSeedNode(t, eng, true, "", "", boolPtr(true))
+		node := curtainSeedNode(t, eng, true, "", "", new(true))
 		err := gateNode(eng, node)
 		if err == nil {
 			t.Fatal("pointer-less interlock released")
@@ -176,14 +174,14 @@ func TestCurtainGate(t *testing.T) {
 	t.Run("the FALSE polarity releases on FALSE", func(t *testing.T) {
 		client := &curtainStubClient{value: false}
 		eng, _ := curtainGateFixture(t, client)
-		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", boolPtr(false))
+		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", new(false))
 		testutil.MustNoErr(t, gateNode(eng, node), "FALSE-polarity safe reading refused")
 	})
 
 	t.Run("a value that is not a BOOL refuses, not guesses", func(t *testing.T) {
 		client := &curtainStubClient{value: "MID-TRAVEL"}
 		eng, _ := curtainGateFixture(t, client)
-		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", boolPtr(true))
+		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", new(true))
 		err := gateNode(eng, node)
 		if err == nil {
 			t.Fatal("non-BOOL value released")
@@ -199,7 +197,7 @@ func TestCurtainGate(t *testing.T) {
 		// release below a door's paperwork from reading again.
 		wl := &scriptedWarLink{seq: []any{true, false}}
 		eng, _ := curtainGateFixture(t, wl)
-		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", boolPtr(true))
+		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", new(true))
 		act := &releaseAct{}
 		for i := 0; i < 3; i++ {
 			if err := eng.curtainForNode(act, node.CoreNodeName); err != nil {

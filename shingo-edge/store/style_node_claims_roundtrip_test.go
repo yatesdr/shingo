@@ -86,19 +86,19 @@ func TestUpsertStyleNodeClaim_EditorSaveIsANoOp(t *testing.T) {
 		// A new column is not done until something reads it back and asserts on
 		// the value. Distinctive: both positions, the back one first (not the
 		// order the claim names them in).
-		ChangeoverEvacNodes: domain.Ptr([]string{"RT-NODE-B", "RT-NODE"}),
+		ChangeoverEvacNodes: new([]string{"RT-NODE-B", "RT-NODE"}),
 		// Pointer-typed and NOT sent by the editor body below, so an editor
 		// save must leave it alone: it describes the press's hardware.
-		RefillBy: domain.Ptr(protocol.RefillByIndexRobot),
+		RefillBy: new(protocol.RefillByIndexRobot),
 		// Distinctive on both counts: a two-point route so a truncation shows,
 		// in an order that is not sorted, so a store that treated the route as
 		// a set would say so.
-		KeyRoute: domain.Ptr([]string{"RT-AISLE-B", "RT-AISLE-A"}),
-		KeyTask:  domain.Ptr("unload"),
+		KeyRoute: new([]string{"RT-AISLE-B", "RT-AISLE-A"}),
+		KeyTask:  new("unload"),
 		// The ones the editor does not send, seeded to values that are NOT the
 		// zero value, so a stomp is visible.
-		Sequence:    domain.Ptr(7),
-		AutoReorder: domain.Ptr(true),
+		Sequence:    new(7),
+		AutoReorder: new(true),
 	}
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, seed)
 	testutil.MustNoErr(t, err, "seed claim")
@@ -214,8 +214,8 @@ func TestUpsertStyleNodeClaim_ExplicitOptionalFieldsStillWrite(t *testing.T) {
 		InboundStaging:      "RT2-IN",
 		OutboundStaging:     "RT2-OUT",
 		OutboundDestination: "RT2-DEST",
-		Sequence:            domain.Ptr(3),
-		AutoReorder:         domain.Ptr(true),
+		Sequence:            new(3),
+		AutoReorder:         new(true),
 		InboundSource:       "SRC-GROUP",
 	}
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, base)
@@ -223,10 +223,10 @@ func TestUpsertStyleNodeClaim_ExplicitOptionalFieldsStillWrite(t *testing.T) {
 	setLegacyKeepStaged(t, db, claimID)
 
 	upd := base
-	upd.Sequence = domain.Ptr(9)
-	upd.AutoReorder = domain.Ptr(false)
-	upd.KeepStagedNode = domain.Ptr("")
-	upd.RefillBy = domain.Ptr(protocol.RefillByIndexRobot)
+	upd.Sequence = new(9)
+	upd.AutoReorder = new(false)
+	upd.KeepStagedNode = new("")
+	upd.RefillBy = new(protocol.RefillByIndexRobot)
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, upd); err != nil {
 		t.Fatalf("explicit update: %v", err)
 	}
@@ -268,14 +268,14 @@ func TestUpsertStyleNodeClaim_EvacFieldsAreEditable(t *testing.T) {
 		PayloadCode:         "PART-EV",
 		OutboundDestination: "EV-MARKET",
 		PairedCoreNode:      "EV-PRESS-B",
-		ChangeoverEvacNodes: domain.Ptr([]string{"EV-PRESS"}),
+		ChangeoverEvacNodes: new([]string{"EV-PRESS"}),
 		InboundSource:       "SRC-GROUP",
 	}
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, base)
 	testutil.MustNoErr(t, err, "seed claim")
 
 	upd := base
-	upd.ChangeoverEvacNodes = domain.Ptr([]string{"EV-PRESS-B", "EV-PRESS"})
+	upd.ChangeoverEvacNodes = new([]string{"EV-PRESS-B", "EV-PRESS"})
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, upd); err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestUpsertStyleNodeClaim_EvacFieldsAreEditable(t *testing.T) {
 	// the tool"). A non-nil pointer to an empty value clears; nil would be the
 	// writer saying nothing, and change nothing.
 	clr := base
-	clr.ChangeoverEvacNodes = domain.Ptr([]string{})
+	clr.ChangeoverEvacNodes = new([]string{})
 	if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, clr); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
@@ -317,8 +317,8 @@ func TestUpsertStyleNodeClaim_ThePairedPickIsStoredAndRead(t *testing.T) {
 	base := processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: "PP-PRESS", Role: protocol.ClaimRoleProduce,
 		SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "PART-PP", OutboundDestination: "PP-MARKET",
-		PairedCoreNode: "PP-PRESS-B", ChangeoverEvacNodes: domain.Ptr([]string{"PP-PRESS", "PP-PRESS-B"}),
-		ChangeoverPairedStaging: domain.Ptr("PP-STAGE"),
+		PairedCoreNode: "PP-PRESS-B", ChangeoverEvacNodes: new([]string{"PP-PRESS", "PP-PRESS-B"}),
+		ChangeoverPairedStaging: new("PP-STAGE"),
 		InboundSource:           "SRC-GROUP",
 	}
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, base)
@@ -347,7 +347,7 @@ func TestUpsertStyleNodeClaim_ThePairedPickIsStoredAndRead(t *testing.T) {
 		t.Errorf("the clone's claims %+v, want PP-PRESS with changeover_paired_staging PP-STAGE", claims)
 	}
 	blank := base
-	blank.ChangeoverPairedStaging = domain.Ptr("")
+	blank.ChangeoverPairedStaging = new("")
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, blank)
 	testutil.MustNoErr(t, err, "clearing update")
 	if got := read("cleared"); got != "" {

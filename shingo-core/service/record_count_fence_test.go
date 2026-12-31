@@ -28,8 +28,6 @@ func cursorAt(t *testing.T, db *store.DB, station string, binID, epoch, seq int6
 	testutil.MustNoErr(t, err, "the station's cursor")
 }
 
-func netOf(v int64) *int64 { return &v }
-
 func countWithFenceFixture(t *testing.T, label string) (*BinService, int64, int64, string) {
 	t.Helper()
 	db := testDB(t)
@@ -48,7 +46,7 @@ func TestRecordCount_AnnouncesTheCountWithTheStationsCursor(t *testing.T) {
 	svc, binID, epoch, nodeName := countWithFenceFixture(t, "BIN-FENCE-1")
 	db := svc.db
 
-	cursorAt(t, db, pinStation, binID, epoch, 1, netOf(-10))
+	cursorAt(t, db, pinStation, binID, epoch, 1, new(int64(-10)))
 
 	fresh, err := db.GetBin(binID)
 	testutil.MustNoErr(t, err, "read bin")
@@ -133,8 +131,8 @@ func TestRecordCount_UnanchoredCursorMeansNoFence(t *testing.T) {
 func TestRecordCount_TwoCountingStationsEachIsFencedAtItsOwn(t *testing.T) {
 	t.Parallel()
 	svc, binID, epoch, _ := countWithFenceFixture(t, "BIN-FENCE-4")
-	cursorAt(t, svc.db, pinStation, binID, epoch, 1, netOf(-3))
-	cursorAt(t, svc.db, "stn-other", binID, epoch, 2, netOf(-4))
+	cursorAt(t, svc.db, pinStation, binID, epoch, 1, new(int64(-3)))
+	cursorAt(t, svc.db, "stn-other", binID, epoch, 2, new(int64(-4)))
 	fresh, err := svc.db.GetBin(binID)
 	testutil.MustNoErr(t, err, "read bin")
 	res, err := svc.RecordCount(fresh, 7, "operator-under-test")
@@ -203,7 +201,7 @@ func TestCountsCoreStates_AreFencedPerAddressedStation(t *testing.T) {
 		seat := unclaimedSeat(t, db, "SEAT-"+label)
 		bin := createTestBin(t, db, seat.ID, label, "PART-A", 100)
 		epoch := binEpoch(t, db, bin.ID)
-		cursorAt(t, db, a, bin.ID, epoch, 2, netOf(-6))
+		cursorAt(t, db, a, bin.ID, epoch, 2, new(int64(-6)))
 		return NewBinService(db, manifest), bin.ID, epoch
 	}
 

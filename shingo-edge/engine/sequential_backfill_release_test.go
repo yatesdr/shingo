@@ -8,7 +8,6 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
-	"shingoedge/domain"
 	"shingoedge/orders"
 	"shingoedge/release"
 )
@@ -405,8 +404,8 @@ func TestSequentialOneNode_CountsInTheGap(t *testing.T) {
 		disp ReleaseDisposition
 		sent *int // OrderRelease.RemainingUOP: the count the release syncs onto the outgoing bin, nil none
 	}{
-		{"release empty", dispEmpty, domain.Ptr(0)},
-		{"send partial back, the operator's 6", dispPartial(6), domain.Ptr(6)},
+		{"release empty", dispEmpty, new(0)},
+		{"send partial back, the operator's 6", dispPartial(6), new(6)},
 		// A plain RELEASE syncs no count: the outgoing bin keeps the count Core
 		// holds for it.
 		{"a plain release", dispNone, nil},

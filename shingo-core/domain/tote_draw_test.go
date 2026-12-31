@@ -12,8 +12,6 @@ func countText(n *int) string {
 	return fmt.Sprint(*n)
 }
 
-func ptr(n int) *int { return &n }
-
 // TestDeriveToteDraw is the derivation's table: 8 totes a layer, 5 high, UOP
 // per tote 10, capacity 400. H is the outside cart's totes, k the front's. An
 // outside at 0 (tops & bottoms) stays 0 and never overdraws; an overdrawn
@@ -27,19 +25,19 @@ func TestDeriveToteDraw(t *testing.T) {
 		outside, front *int
 		overdrawn      bool
 	}{
-		{"a full", ptr(0), ptr(40), 400, ptr(0), ptr(40), false},
-		{"coil out", ptr(0), ptr(40), 135, ptr(26), ptr(14), false},
-		{"a full on the carried cart", ptr(26), ptr(40), 400, ptr(26), ptr(40), false},
-		{"a full on a carried cart of 14", ptr(14), ptr(40), 400, ptr(14), ptr(40), false},
-		{"nothing built", ptr(0), ptr(40), 0, ptr(40), ptr(0), false},
-		{"unknown front", nil, ptr(40), 135, ptr(26), ptr(14), false},
-		{"unknown outside", ptr(0), nil, 135, nil, ptr(14), false},
-		{"over-draw: the outside is unknown, not 0", ptr(26), ptr(26), 800, nil, ptr(80), true},
-		{"an outside at 0 stays 0", ptr(0), ptr(0), 135, ptr(0), ptr(14), false},
-		{"an outside at 0 with the front short: no overdraw", ptr(0), ptr(0), 400, ptr(0), ptr(40), false},
+		{"a full", new(0), new(40), 400, new(0), new(40), false},
+		{"coil out", new(0), new(40), 135, new(26), new(14), false},
+		{"a full on the carried cart", new(26), new(40), 400, new(26), new(40), false},
+		{"a full on a carried cart of 14", new(14), new(40), 400, new(14), new(40), false},
+		{"nothing built", new(0), new(40), 0, new(40), new(0), false},
+		{"unknown front", nil, new(40), 135, new(26), new(14), false},
+		{"unknown outside", new(0), nil, 135, nil, new(14), false},
+		{"over-draw: the outside is unknown, not 0", new(26), new(26), 800, nil, new(80), true},
+		{"an outside at 0 stays 0", new(0), new(0), 135, new(0), new(14), false},
+		{"an outside at 0 with the front short: no overdraw", new(0), new(0), 400, new(0), new(40), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := DeriveToteDraw(ToteDrawInput{Cycles: ptr(tc.cycles), UOPPerTote: ptr(10),
+			got := DeriveToteDraw(ToteDrawInput{Cycles: new(tc.cycles), UOPPerTote: new(10),
 				FrontTotes: tc.k, OutsideTotes: tc.h})
 			if countText(got.Outside) != countText(tc.outside) || countText(got.Front) != countText(tc.front) {
 				t.Errorf("outside %s front %s, want outside %s front %s",
@@ -60,15 +58,15 @@ func TestDeriveToteDraw(t *testing.T) {
 func TestDeriveToteDraw_NoRuleIsUnknown(t *testing.T) {
 	t.Parallel()
 	for name, in := range map[string]ToteDrawInput{
-		"no UOP per tote":   {Cycles: ptr(135), FrontTotes: ptr(0), OutsideTotes: ptr(40)},
-		"no count to trust": {UOPPerTote: ptr(10), FrontTotes: ptr(0), OutsideTotes: ptr(40)},
-		"a count below 0":   {Cycles: ptr(-5), UOPPerTote: ptr(10), FrontTotes: ptr(0), OutsideTotes: ptr(40)},
+		"no UOP per tote":   {Cycles: new(135), FrontTotes: new(0), OutsideTotes: new(40)},
+		"no count to trust": {UOPPerTote: new(10), FrontTotes: new(0), OutsideTotes: new(40)},
+		"a count below 0":   {Cycles: new(-5), UOPPerTote: new(10), FrontTotes: new(0), OutsideTotes: new(40)},
 	} {
 		if got := DeriveToteDraw(in); got.Outside != nil || got.Front != nil || got.Overdrawn {
 			t.Errorf("%s: outside %s front %s overdrawn %v, want both unknown",
 				name, countText(got.Outside), countText(got.Front), got.Overdrawn)
 		}
-		in.OutsideTotes = ptr(0)
+		in.OutsideTotes = new(0)
 		if got := DeriveToteDraw(in); countText(got.Outside) != "0" || got.Front != nil || got.Overdrawn {
 			t.Errorf("%s, an outside at 0: outside %s front %s overdrawn %v, want 0, unknown, no overdraw",
 				name, countText(got.Outside), countText(got.Front), got.Overdrawn)
@@ -84,10 +82,10 @@ func TestDeriveToteDraw_UnknownFrontNeverClaimsMore(t *testing.T) {
 	t.Parallel()
 	for _, h := range []int{0, 14, 26, 40} {
 		for cycles := 0; cycles <= 800; cycles += 5 {
-			written := DeriveToteDraw(ToteDrawInput{Cycles: ptr(cycles), UOPPerTote: ptr(10), OutsideTotes: ptr(h)})
+			written := DeriveToteDraw(ToteDrawInput{Cycles: new(cycles), UOPPerTote: new(10), OutsideTotes: new(h)})
 			for k := 0; k <= 40; k++ {
-				truth := DeriveToteDraw(ToteDrawInput{Cycles: ptr(cycles), UOPPerTote: ptr(10),
-					FrontTotes: ptr(k), OutsideTotes: ptr(h)})
+				truth := DeriveToteDraw(ToteDrawInput{Cycles: new(cycles), UOPPerTote: new(10),
+					FrontTotes: new(k), OutsideTotes: new(h)})
 				// Unknown claims nothing; a truth that overdraws is not a cart.
 				if written.Outside != nil && truth.Outside != nil && *written.Outside > *truth.Outside ||
 					*written.Front > *truth.Front {

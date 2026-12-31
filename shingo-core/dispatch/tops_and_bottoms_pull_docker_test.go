@@ -116,17 +116,17 @@ func TestTopsAndBottomsPull_TakesExactlyTopsAndBottoms(t *testing.T) {
 	var bareID int64
 	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_types (code, bare_of) VALUES ('TBX-BARE', $1) RETURNING id`,
 		c.toteID).Scan(&bareID), "a bare marker of the tote carrier")
-	c.cart(t, c.toteID, "TBX-STACK", intPtr(24), "", nil)
-	c.cart(t, c.toteID, "TBX-LEFTOVER", intPtr(26), "", nil)
+	c.cart(t, c.toteID, "TBX-STACK", new(24), "", nil)
+	c.cart(t, c.toteID, "TBX-LEFTOVER", new(26), "", nil)
 	c.cart(t, c.toteID, "TBX-UNVERIFIED", nil, "", nil)
-	c.cart(t, c.toteID, "TBX-PARTIAL", intPtr(12), c.part, nil)
+	c.cart(t, c.toteID, "TBX-PARTIAL", new(12), c.part, nil)
 	c.cart(t, bareID, "TBX-BARECART", nil, "", nil)
 	elsewhere, err := nodes.CreateGroup(db.DB, "TBX-ELSE")
 	testutil.MustNoErr(t, err, "another group")
 	testdb.MarkGroup(t, db, elsewhere)
 	far := &nodes.Node{Name: "TBX-ELSE-1", Enabled: true, ParentID: &elsewhere}
 	testutil.MustNoErr(t, nodes.Create(db.DB, far), "its slot")
-	c.cart(t, c.toteID, "TBX-TB-FAR", intPtr(0), "", far)
+	c.cart(t, c.toteID, "TBX-TB-FAR", new(0), "", far)
 
 	res := c.find(t, c.pull("tbx-1"))
 	if res.Outcome != OutcomeWait {
@@ -150,7 +150,7 @@ func TestTopsAndBottomsPull_TakesExactlyTopsAndBottoms(t *testing.T) {
 			res.Outcome, res.Bin, res.QueueParams.Group)
 	}
 
-	tb := c.cart(t, c.toteID, "TBX-TB", intPtr(0), "", nil)
+	tb := c.cart(t, c.toteID, "TBX-TB", new(0), "", nil)
 	res = c.find(t, c.pull("tbx-1"))
 	if res.Outcome != OutcomeFound || res.Bin == nil || res.Bin.ID != tb {
 		t.Fatalf("with tops & bottoms in its source the pull found %v (bin %+v), want bin %d", res.Outcome, res.Bin, tb)
@@ -166,7 +166,7 @@ func TestTopsAndBottomsPull_AStrictGroupThatSupportsThePressServesIt(t *testing.
 	t.Parallel()
 	db := testdb.Open(t)
 	c := newTBPCell(t, db, "TBS")
-	tb := c.cart(t, c.toteID, "TBS-TB", intPtr(0), "", nil)
+	tb := c.cart(t, c.toteID, "TBS-TB", new(0), "", nil)
 	testdb.KanbanStrict(t, db, c.srcID, true)
 	sendBack := c.pull("tbs-1")
 	sendBack.ProcessNode = c.press
@@ -190,7 +190,7 @@ func TestTopsAndBottomsPull_APullThatNamesItsPressIsAskedAsThatPress(t *testing.
 	t.Parallel()
 	db := testdb.Open(t)
 	c := newTBPCell(t, db, "TBN")
-	tb := c.cart(t, c.toteID, "TBN-TB", intPtr(0), "", nil)
+	tb := c.cart(t, c.toteID, "TBN-TB", new(0), "", nil)
 	testdb.KanbanStrict(t, db, c.srcID, true)
 	c.exec(t, `INSERT INTO kanban_supports (kanban_node_id, process_node_id) VALUES ($1, $2)`, c.srcID, c.pressID)
 	c.exec(t, `DELETE FROM style_claims WHERE core_node_name = $1`, c.press)
@@ -369,7 +369,7 @@ func TestTopsAndBottomsPull_TheWantOnTheWireIsWhatItWaitsFor(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	c := newTBPCell(t, db, "TBW")
-	c.cart(t, c.toteID, "TBW-STACK", intPtr(24), "", nil)
+	c.cart(t, c.toteID, "TBW-STACK", new(24), "", nil)
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 	c.wirePull(t, d, "tbw-1")
 	o := testdb.RequireOrder(t, db, "tbw-1")
@@ -394,7 +394,7 @@ func TestTopsAndBottomsPull_APartOnTwoToteCarriersTakesEither(t *testing.T) {
 	pl, err := db.GetPayloadByCode(c.part)
 	testutil.MustNoErr(t, err, "part")
 	testutil.MustNoErr(t, db.SetPayloadBinTypes(pl.ID, []int64{c.toteID, second.ID}), "the part rides both")
-	tb := c.cart(t, second.ID, "TB2-TB", intPtr(0), "", nil)
+	tb := c.cart(t, second.ID, "TB2-TB", new(0), "", nil)
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 	c.wirePull(t, d, "tb2-1")
 	if f := orderErrorFor(t, db, "tb2-1"); f != nil {
@@ -422,7 +422,7 @@ func TestTopsAndBottomsPull_APartWithNoToteCarrierSaysSo(t *testing.T) {
 	pl, err := db.GetPayloadByCode(c.part)
 	testutil.MustNoErr(t, err, "part")
 	testutil.MustNoErr(t, db.SetPayloadBinTypes(pl.ID, []int64{knock.ID}), "the part rides the knockdown only")
-	c.cart(t, c.toteID, "TBN-TB", intPtr(0), "", nil)
+	c.cart(t, c.toteID, "TBN-TB", new(0), "", nil)
 	d, _ := newTestDispatcher(t, db, testdb.NewTrackingBackend())
 	c.wirePull(t, d, "tbn-1")
 	if f := orderErrorFor(t, db, "tbn-1"); f != nil {

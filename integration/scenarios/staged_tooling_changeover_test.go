@@ -79,7 +79,7 @@ func seedStagedPress(t *testing.T, markedNodes []string, toStaging string) stage
 		PayloadCode: "ST-OLD", UOPCapacity: 100,
 		PairedCoreNode: "PLN-ST-B",
 		InboundSource:  "ST-SRC", OutboundDestination: "ST-MARKET",
-		ChangeoverEvacNodes: domain.Ptr(markedNodes),
+		ChangeoverEvacNodes: new(markedNodes),
 	}
 	to := processes.NodeClaimInput{
 		StyleID: toStyleID, CoreNodeName: "PLN-ST-A",

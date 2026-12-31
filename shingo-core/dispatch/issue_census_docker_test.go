@@ -101,7 +101,7 @@ var dispatchIssueDrivers = map[string]testdb.IssueDriver{
 	"loader drain": func(t *testing.T, stranger bool) (*store.DB, int64) {
 		db := testdb.IssueCensusDB(t)
 		f := newDrainFixture(t, db, "ICD", 1, 1, protocol.CarrierLeftover)
-		cart := f.cart(t, f.slots[0].ID, f.tote, totes(13))
+		cart := f.cart(t, f.slots[0].ID, f.tote, new(13))
 		if stranger {
 			testdb.StrangerHolds(t, db, cart.ID)
 		}
@@ -161,7 +161,7 @@ func TestIssueCensus_ADrainMoveOffAnOnDeckDoesNotHoldThePair(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	f := newDrainFixture(t, db, "ICO", 1, 1, protocol.CarrierLeftover)
-	f.cart(t, f.slots[0].ID, f.tote, totes(13))
+	f.cart(t, f.slots[0].ID, f.tote, new(13))
 	_, err := f.d.DrainLoader(f.loader)
 	testutil.MustNoErr(t, err, "drain")
 	if moves := drainMoves(t, db); len(moves) != 1 || moves[0].SourceNode != f.slots[0].Name {

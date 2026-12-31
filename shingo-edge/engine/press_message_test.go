@@ -162,11 +162,11 @@ func pressRows() []pressRow {
 	return []pressRow{
 		// a loader's window: the tap and the bin's trip out are Core's one act
 		{door: "LoadBin", prep: atWindow("", func(e *Engine, id int64) error {
-			return e.LoadBin(id, drawn(e, id), "PART-W", declaredUOP(5), scManifest)
+			return e.LoadBin(id, drawn(e, id), "PART-W", new(int64(5)), scManifest)
 		}),
 			sends: []string{ask(protocol.AskBinLoad)}},
 		{door: "LoadBin", name: "on an empty nobody received", prep: atDeliveredWindow(true, func(e *Engine, id int64) error {
-			return e.LoadBin(id, drawn(e, id), "PART-W", declaredUOP(5), scManifest)
+			return e.LoadBin(id, drawn(e, id), "PART-W", new(int64(5)), scManifest)
 		}), sends: []string{receipt, ask(protocol.AskBinLoad)}, why: aReceipt},
 		{door: "ClearBin", prep: atWindow("PART-W", func(e *Engine, id int64) error { return e.ClearBin(id, drawn(e, id), "", false, nil) }),
 			sends: []string{ask(protocol.AskBinClear)}},

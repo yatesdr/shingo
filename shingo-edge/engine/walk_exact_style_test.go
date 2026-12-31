@@ -19,7 +19,7 @@ func TestWalk_TickOfTheTargetStyleChargesANodeBothClaim(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 	pid, nodeID, _, to, _, toClaim := seedChangeoverScenario(t, db)
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &toClaim, binPtr(9302), 40), "the incoming cart")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &toClaim, new(int64(9302)), 40), "the incoming cart")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-NEW", true, "delivery"), "its part")
 	testutil.MustNoErr(t, db.SetTargetStyle(pid, &to), "a changeover to the target")
 

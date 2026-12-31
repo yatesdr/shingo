@@ -247,7 +247,7 @@ func TestScenario_ChangeoverSwapCancelledMidCarry_BothBinsGoHome(t *testing.T) {
 
 	// ── The operator releases the swap; each robot lifts its bin. ──
 	if _, err := edge.Engine.ReleaseChangeoverWait(processID, edgeengine.ReleaseDisposition{
-		Mode: edgeengine.DispositionSendPartialBack, PartialCount: ptr(40), CalledBy: "scenario-operator",
+		Mode: edgeengine.DispositionSendPartialBack, PartialCount: new(40), CalledBy: "scenario-operator",
 	}); err != nil {
 		t.Fatalf("release the swap: %v", err)
 	}

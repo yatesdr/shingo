@@ -5,7 +5,6 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
-	"shingoedge/domain"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
@@ -49,7 +48,7 @@ func demandLevelFixture(
 	_, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: node, Role: role,
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: prefix + "-PART",
-		UOPCapacity: capacity, ReorderPoint: reorderPoint, AutoReorder: domain.Ptr(true),
+		UOPCapacity: capacity, ReorderPoint: reorderPoint, AutoReorder: new(true),
 		InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
 		InboundStaging: prefix + "_STG_IN", OutboundStaging: prefix + "_STG_OUT",
 	})

@@ -485,7 +485,7 @@ func (p *press) leaves() (n *int, says bool) {
 		return new(int), true
 	case protocol.AskBinLoad:
 		if p.UOPCount != nil {
-			n = domain.Ptr(int(*p.UOPCount))
+			n = new(int(*p.UOPCount))
 		}
 		return n, true
 	}

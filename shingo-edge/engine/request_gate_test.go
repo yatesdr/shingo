@@ -67,7 +67,7 @@ func spokenForFixtureAs(t *testing.T, occupied bool, role protocol.ClaimRole) (*
 	claimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: styleID, CoreNodeName: "ALN_004", Role: role,
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "BRKT",
-		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: domain.Ptr(true),
+		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: new(true),
 		InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
 		InboundStaging: "SLN_005", OutboundStaging: "SLN_006",
 	})
@@ -558,12 +558,12 @@ var binRuntimes = []binRuntime{
 		binSeat(t, db, nodeID, nil, string(domain.CarrierDeparted), 0)
 	}},
 	{"landed just now", true, func(t *testing.T, db *store.DB, nodeID int64) {
-		binSeat(t, db, nodeID, domain.Ptr(int64(7)), string(domain.CarrierFromLanding), 0)
+		binSeat(t, db, nodeID, new(int64(7)), string(domain.CarrierFromLanding), 0)
 	}},
 	{"landed an hour ago", true, func(t *testing.T, db *store.DB, nodeID int64) {
-		binSeat(t, db, nodeID, domain.Ptr(int64(7)), string(domain.CarrierFromLanding), 3600)
+		binSeat(t, db, nodeID, new(int64(7)), string(domain.CarrierFromLanding), 3600)
 	}},
-	{"bound, no landing", true, func(t *testing.T, db *store.DB, nodeID int64) { binSeat(t, db, nodeID, domain.Ptr(int64(7)), "", 0) }},
+	{"bound, no landing", true, func(t *testing.T, db *store.DB, nodeID int64) { binSeat(t, db, nodeID, new(int64(7)), "", 0) }},
 	{"no runtime row", false, func(t *testing.T, db *store.DB, nodeID int64) {
 		_, err := db.DB.Exec(`DELETE FROM process_node_runtime_states WHERE process_node_id = ?`, nodeID)
 		testutil.MustNoErr(t, err, "delete the runtime row")

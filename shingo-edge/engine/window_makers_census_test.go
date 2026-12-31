@@ -24,7 +24,7 @@ import (
 // a nodeID or a processNodeID), pressed at node of process.
 var windowPresses = map[string]func(e *Engine, node, process int64) error{
 	"LoadBin": func(e *Engine, n, _ int64) error {
-		return e.LoadBin(n, drawn(e, n), "PART-W", declaredUOP(5), scManifest)
+		return e.LoadBin(n, drawn(e, n), "PART-W", new(int64(5)), scManifest)
 	},
 	"ClearBin":                    func(e *Engine, n, _ int64) error { return e.ClearBin(n, drawn(e, n), "", false, nil) },
 	"PushBin":                     func(e *Engine, n, _ int64) error { return e.PushBin(n, drawn(e, n)) },

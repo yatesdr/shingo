@@ -45,7 +45,7 @@ func TestRelease_AFencedReleaseBumpsNothingAndMovesTheCursor(t *testing.T) {
 	order := createTestOrder(t, db, sd.StorageNode.ID)
 	claimBinForTest(t, db, bin.ID, order.ID)
 	e := binEpoch(t, db, bin.ID)
-	cursorAt(t, db, pinStation, bin.ID, e, 1, netOf(-2))
+	cursorAt(t, db, pinStation, bin.ID, e, 1, new(int64(-2)))
 	declared := 94
 	testutil.MustNoErr(t, manifest.SyncOrClearForReleasedFenced(bin.ID, order.ID, &declared,
 		protocol.DispositionReleasePartial, "operator",

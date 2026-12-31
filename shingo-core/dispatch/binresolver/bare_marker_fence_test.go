@@ -26,7 +26,7 @@ func TestCapacity_MarkerFitsWhereCarrierFits(t *testing.T) {
 		{"another carrier's marker", 80, false},
 		{"an unrelated type", 9, false},
 	} {
-		if got := r.binTypeAllowed(42, ptrTo(tc.bt)); got != tc.want {
+		if got := r.binTypeAllowed(42, new(tc.bt)); got != tc.want {
 			t.Errorf("%s (type %d) at a slot fenced to the carrier: allowed = %v, want %v", tc.name, tc.bt, got, tc.want)
 		}
 	}

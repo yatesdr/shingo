@@ -433,7 +433,7 @@ func TestDrawRow_ItsDropsAreTheRulesAnswer(t *testing.T) {
 			eng, _, processID, nodeID, styleID, claimID := charSPProduceSeat(t, 3000)
 			_, err := eng.db.DB.Exec(`UPDATE style_node_claims SET strict_pack=1 WHERE id=?`, claimID)
 			testutil.MustNoErr(t, err, "set strict_pack")
-			testutil.MustNoErr(t, seatCart(eng.db, nodeID, binPtr(7201)), "bind a bin of the part")
+			testutil.MustNoErr(t, seatCart(eng.db, nodeID, new(int64(7201))), "bind a bin of the part")
 			charSPTick(eng, processID, styleID, 1)
 			return eng.db
 		}},

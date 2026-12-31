@@ -1340,7 +1340,7 @@ func TestSaveFlow_WritesACellTheEngineerHasConfigured(t *testing.T) {
 	// that does not open the Advanced sheet can only preserve or destroy it.
 	// The kept spare needs a staging node of its own: the scenario's other
 	// claims share FLOW-STG, and a kept spot is dedicated to its line.
-	in.InboundStaging, in.KeepStagedNode = "FLOW-SAME-SPOT", domain.Ptr("FLOW-SAME-SPOT")
+	in.InboundStaging, in.KeepStagedNode = "FLOW-SAME-SPOT", new("FLOW-SAME-SPOT")
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, in)
 	testutil.MustNoErr(t, err, "configure the cell")
 

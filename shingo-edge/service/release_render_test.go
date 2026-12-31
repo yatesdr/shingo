@@ -19,8 +19,6 @@ import (
 	"shingoedge/store/stations"
 )
 
-func iptr(v int) *int { return &v }
-
 // shortTile builds one station with one produce tile, its active style's claim
 // strict or not with a pack tolerance of pct, the part's catalog pack 132 and
 // the seat counted at count, and returns the tile as the station's JSON
@@ -122,24 +120,24 @@ func TestReleasePurposes(t *testing.T) {
 		legs []orders.Order
 		want []domain.ReleasePurpose
 	}{
-		{"a changeover evac parked at ready", []orders.Order{leg(protocol.StatusStaged, iptr(0), st, co, "")},
+		{"a changeover evac parked at ready", []orders.Order{leg(protocol.StatusStaged, new(0), st, co, "")},
 			[]domain.ReleasePurpose{{Purpose: "ready", Ready: true}}},
-		{"parked at tooling done: the button says so", []orders.Order{leg(protocol.StatusStaged, iptr(1), st, co, "")},
+		{"parked at tooling done: the button says so", []orders.Order{leg(protocol.StatusStaged, new(1), st, co, "")},
 			[]domain.ReleasePurpose{{Purpose: "tooling_done", Ready: true}}},
 		{"released at ready and driving on to tooling done: present, not ready",
-			[]orders.Order{leg(protocol.StatusInTransit, iptr(0), st, co, `{"station_wait":0,"sent_at":"x"}`)},
+			[]orders.Order{leg(protocol.StatusInTransit, new(0), st, co, `{"station_wait":0,"sent_at":"x"}`)},
 			[]domain.ReleasePurpose{{Purpose: "tooling_done"}}},
 		{"at a lane wait: present, not ready", []orders.Order{leg(protocol.StatusStaged, nil, protocol.WaitKindLane, swap, "")},
 			[]domain.ReleasePurpose{{Purpose: "swap"}}},
 		{"not yet moving: present, not ready", []orders.Order{leg(protocol.StatusDispatched, nil, "", swap, "")},
 			[]domain.ReleasePurpose{{Purpose: "swap"}}},
 		{"two purposes at one node, in the order owed", []orders.Order{
-			leg(protocol.StatusStaged, iptr(0), st, swap, ""), leg(protocol.StatusStaged, iptr(1), st, co, "")},
+			leg(protocol.StatusStaged, new(0), st, swap, ""), leg(protocol.StatusStaged, new(1), st, co, "")},
 			[]domain.ReleasePurpose{{Purpose: "tooling_done", Ready: true}, {Purpose: "swap", Ready: true}}},
 		{"past its last wait, terminal, or no stored facts: nothing", []orders.Order{
-			leg(protocol.StatusInTransit, iptr(0), st, swap, `{"station_wait":0,"sent_at":"x"}`),
-			leg(protocol.StatusConfirmed, iptr(0), st, swap, ""),
-			leg(protocol.StatusStaged, iptr(0), st, "", "")}, nil},
+			leg(protocol.StatusInTransit, new(0), st, swap, `{"station_wait":0,"sent_at":"x"}`),
+			leg(protocol.StatusConfirmed, new(0), st, swap, ""),
+			leg(protocol.StatusStaged, new(0), st, "", "")}, nil},
 	} {
 		if got := releasePurposes(c.legs); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
@@ -163,7 +161,7 @@ func TestReleaseOffers_EachButtonGetsItsReleasesOffer(t *testing.T) {
 	supply := `{"purposes":["swap"],"releases":[{"sets_down":["SYN-LINE"]}]}`
 	evac := `{"purposes":["swap"],"releases":[{"lifts":{"SYN-LINE":2}}]}`
 	leg := func(id int64, at int, facts string) orders.Order {
-		return orders.Order{ID: id, ProcessNodeID: &nodeID, Status: protocol.StatusStaged, StationWait: iptr(at),
+		return orders.Order{ID: id, ProcessNodeID: &nodeID, Status: protocol.StatusStaged, StationWait: new(at),
 			WaitKind: st, ReleaseFacts: facts}
 	}
 	rows := func(legs []orders.Order, named []int64, changes bool) ReleaseOfferRows {
@@ -172,7 +170,7 @@ func TestReleaseOffers_EachButtonGetsItsReleasesOffer(t *testing.T) {
 			co[id] = true
 		}
 		return ReleaseOfferRows{NodeID: nodeID, CoreNode: node, Seat: release.OfferFacts{Role: protocol.ClaimRoleConsume,
-			Parts: []string{"SYN-PART"}, Count: iptr(30)}, Legs: legs, Changeover: co, TaskChanges: changes}
+			Parts: []string{"SYN-PART"}, Count: new(30)}, Legs: legs, Changeover: co, TaskChanges: changes}
 	}
 	say := func(o *release.Offer) string {
 		if o == nil {
@@ -210,7 +208,7 @@ func TestReleaseOffers_EachButtonGetsItsReleasesOffer(t *testing.T) {
 				"52":   "sets_down pull=false count=false [release]",
 				"pair": "returns pull=false count=true [release_partial bin_empty]"}},
 		{"another node's order on the tile is not this node's release",
-			rows([]orders.Order{{ID: 61, ProcessNodeID: &other, Status: protocol.StatusStaged, StationWait: iptr(0),
+			rows([]orders.Order{{ID: 61, ProcessNodeID: &other, Status: protocol.StatusStaged, StationWait: new(0),
 				WaitKind: st, ReleaseFacts: supply}}, []int64{61}, true), map[string]string{
 				"61": "-", "pair": "-"}},
 	} {

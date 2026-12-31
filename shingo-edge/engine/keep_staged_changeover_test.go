@@ -406,7 +406,7 @@ func TestLeftSpot_ASavesOutlastsARestart(t *testing.T) {
 		_, err := fx.eng.StyleService().UpsertClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: styleID, CoreNodeName: line, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
 			PayloadCode: "PART-A", UOPCapacity: 40, InboundSource: "SRC", InboundStaging: staging,
-			OutboundDestination: "KSCO-DEST", KeepStagedNode: domain.Ptr(spot)})
+			OutboundDestination: "KSCO-DEST", KeepStagedNode: new(spot)})
 		testutil.MustNoErr(t, err, line+" keeps "+spot)
 	}
 	keepAt := func(t *testing.T, fx *coFixture, line, spot string) {
@@ -661,7 +661,7 @@ func TestKeepStagedSave_LeavingTheSpotAsksCoreToClearIt(t *testing.T) {
 		_, err := fx.eng.StyleService().UpsertClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: claim.StyleID, CoreNodeName: "L1", Role: claim.Role, SwapMode: claim.SwapMode, PayloadCode: claim.PayloadCode,
 			UOPCapacity: claim.UOPCapacity, InboundSource: claim.InboundSource, InboundStaging: claim.InboundStaging,
-			OutboundDestination: claim.OutboundDestination, KeepStagedNode: domain.Ptr("")})
+			OutboundDestination: claim.OutboundDestination, KeepStagedNode: new("")})
 		testutil.MustNoErr(t, err, "clear keep_staged_node")
 	}
 	for _, c := range []struct {

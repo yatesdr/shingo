@@ -76,7 +76,7 @@ func TestLevelSweep_AClaimAtNoLivePositionIsNeverAskedFor(t *testing.T) {
 	_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 		StyleID: *proc.ActiveStyleID, CoreNodeName: "ALN_ELSEWHERE", Role: protocol.ClaimRoleConsume,
 		SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PANEL-B",
-		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: domain.Ptr(true),
+		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: new(true),
 		InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
 		InboundStaging: "SLN_E05", OutboundStaging: "SLN_E06",
 	})

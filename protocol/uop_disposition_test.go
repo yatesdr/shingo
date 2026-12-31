@@ -19,7 +19,7 @@ func TestOrderRelease_LegacyShapeRoundTrip(t *testing.T) {
 	}{
 		{"nil", nil},
 		{"zero", &zero},
-		{"positive", intPtr(42)},
+		{"positive", new(42)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &OrderRelease{
@@ -81,7 +81,7 @@ func TestOrderRelease_NewShapeRoundTrip(t *testing.T) {
 			disp: UOPDisposition{
 				Kind:           DispositionReleasePartial,
 				Count:          47,
-				CountSuggested: intPtr(60),
+				CountSuggested: new(60),
 			},
 		},
 		{
@@ -167,8 +167,6 @@ func TestOrderRelease_BothShapesCoexist(t *testing.T) {
 		t.Errorf("Disposition = %+v, want kind=release_partial", got.Disposition)
 	}
 }
-
-func intPtr(v int) *int { return &v }
 
 func intPtrEqual(a, b *int) bool {
 	if a == nil || b == nil {

@@ -24,8 +24,6 @@ var (
 	tNew     = time.Date(2026, 6, 17, 0, 0, 0, 0, time.UTC)
 )
 
-func at(t time.Time) *time.Time { return &t }
-
 func TestSource(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -38,22 +36,22 @@ func TestSource(t *testing.T) {
 		{
 			name: "Drain_payload_exact_selects_X_not_Y",
 			cands: []Cand{
-				{BinID: 1, Payload: Y, UOP: cap10, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable},
-				{BinID: 2, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable},
+				{BinID: 1, Payload: Y, UOP: cap10, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable},
+				{BinID: 2, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable},
 			},
 			want:      Want{Payload: X, Intent: Drain},
 			wantFound: true, wantBin: 2,
 		},
 		{
 			name:  "Drain_never_a_partial_of_Y",
-			cands: []Cand{{BinID: 1, Payload: Y, UOP: 5, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable}},
+			cands: []Cand{{BinID: 1, Payload: Y, UOP: 5, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable}},
 			want:  Want{Payload: X, Intent: Drain},
 		},
 		{
 			name: "Drain_oldest_wins_older_full_over_newer_partial",
 			cands: []Cand{
-				{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable},
-				{BinID: 2, Payload: X, UOP: 3, Cap: cap10, LoadedAt: at(tNew), CreatedAt: tNew, Status: domain.BinStatusAvailable},
+				{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable},
+				{BinID: 2, Payload: X, UOP: 3, Cap: cap10, LoadedAt: new(tNew), CreatedAt: tNew, Status: domain.BinStatusAvailable},
 			},
 			want:      Want{Payload: X, Intent: Drain},
 			wantFound: true, wantBin: 1,
@@ -61,8 +59,8 @@ func TestSource(t *testing.T) {
 		{
 			name: "Drain_older_partial_wins_over_newer_full",
 			cands: []Cand{
-				{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: at(tNew), CreatedAt: tNew, ManifestConfirmed: true, Status: domain.BinStatusAvailable},
-				{BinID: 2, Payload: X, UOP: 3, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, Status: domain.BinStatusAvailable},
+				{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: new(tNew), CreatedAt: tNew, ManifestConfirmed: true, Status: domain.BinStatusAvailable},
+				{BinID: 2, Payload: X, UOP: 3, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, Status: domain.BinStatusAvailable},
 			},
 			want:      Want{Payload: X, Intent: Drain},
 			wantFound: true, wantBin: 2,
@@ -74,18 +72,18 @@ func TestSource(t *testing.T) {
 		},
 		{
 			name:      "Drain_staged_partial_is_visible",
-			cands:     []Cand{{BinID: 1, Payload: X, UOP: 3, Cap: cap10, LoadedAt: at(tNew), CreatedAt: tNew, Status: domain.BinStatusStaged}},
+			cands:     []Cand{{BinID: 1, Payload: X, UOP: 3, Cap: cap10, LoadedAt: new(tNew), CreatedAt: tNew, Status: domain.BinStatusStaged}},
 			want:      Want{Payload: X, Intent: Drain},
 			wantFound: true, wantBin: 1,
 		},
 		{
 			name:  "Drain_full_requires_manifest_confirmed",
-			cands: []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, ManifestConfirmed: false, Status: domain.BinStatusAvailable}},
+			cands: []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, ManifestConfirmed: false, Status: domain.BinStatusAvailable}},
 			want:  Want{Payload: X, Intent: Drain},
 		},
 		{
 			name:      "Drain_partial_does_not_require_manifest_confirmed",
-			cands:     []Cand{{BinID: 1, Payload: X, UOP: 3, Cap: cap10, LoadedAt: at(tNew), CreatedAt: tNew, ManifestConfirmed: false, Status: domain.BinStatusAvailable}},
+			cands:     []Cand{{BinID: 1, Payload: X, UOP: 3, Cap: cap10, LoadedAt: new(tNew), CreatedAt: tNew, ManifestConfirmed: false, Status: domain.BinStatusAvailable}},
 			want:      Want{Payload: X, Intent: Drain},
 			wantFound: true, wantBin: 1,
 		},
@@ -95,38 +93,38 @@ func TestSource(t *testing.T) {
 			// partial on its own.
 			name: "multi_partial_picks_oldest",
 			cands: []Cand{
-				{BinID: 1, Payload: X, UOP: 3, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, Status: domain.BinStatusAvailable},
-				{BinID: 2, Payload: X, UOP: 7, Cap: cap10, LoadedAt: at(tNew), CreatedAt: tNew, Status: domain.BinStatusAvailable},
+				{BinID: 1, Payload: X, UOP: 3, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, Status: domain.BinStatusAvailable},
+				{BinID: 2, Payload: X, UOP: 7, Cap: cap10, LoadedAt: new(tNew), CreatedAt: tNew, Status: domain.BinStatusAvailable},
 			},
 			want:      Want{Payload: X, Intent: Drain},
 			wantFound: true, wantBin: 1,
 		},
 		{
 			name:      "Drain_picks_full_when_no_partial",
-			cands:     []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable}},
+			cands:     []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable}},
 			want:      Want{Payload: X, Intent: Drain},
 			wantFound: true, wantBin: 1,
 		},
 		{
 			name:  "claimed_excluded",
-			cands: []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, ManifestConfirmed: true, Claimed: true, Status: domain.BinStatusAvailable}},
+			cands: []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, ManifestConfirmed: true, Claimed: true, Status: domain.BinStatusAvailable}},
 			want:  Want{Payload: X, Intent: Drain},
 		},
 		{
 			name:  "locked_excluded",
-			cands: []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, ManifestConfirmed: true, Locked: true, Status: domain.BinStatusAvailable}},
+			cands: []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, ManifestConfirmed: true, Locked: true, Status: domain.BinStatusAvailable}},
 			want:  Want{Payload: X, Intent: Drain},
 		},
 		{
 			name:  "rejected_status_excluded",
-			cands: []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusMaintenance}},
+			cands: []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusMaintenance}},
 			want:  Want{Payload: X, Intent: Drain},
 		},
 
 		// ── Fill: a partial of X to top up (FIFO), else an empty (fungible) ──
 		{
 			name:  "Fill_never_a_partial_of_Y",
-			cands: []Cand{{BinID: 1, Payload: Y, UOP: 5, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, Status: domain.BinStatusAvailable}},
+			cands: []Cand{{BinID: 1, Payload: Y, UOP: 5, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, Status: domain.BinStatusAvailable}},
 			want:  Want{Payload: X, Intent: Fill},
 		},
 		{
@@ -135,7 +133,7 @@ func TestSource(t *testing.T) {
 			name: "Fill_prefers_partial_of_X_over_empty",
 			cands: []Cand{
 				{BinID: 1, Payload: "", UOP: 0, Cap: cap10, CreatedAt: tAncient, Status: domain.BinStatusAvailable},
-				{BinID: 2, Payload: X, UOP: 5, Cap: cap10, LoadedAt: at(tNew), CreatedAt: tNew, Status: domain.BinStatusAvailable},
+				{BinID: 2, Payload: X, UOP: 5, Cap: cap10, LoadedAt: new(tNew), CreatedAt: tNew, Status: domain.BinStatusAvailable},
 			},
 			want:      Want{Payload: X, Intent: Fill},
 			wantFound: true, wantBin: 2,
@@ -143,15 +141,15 @@ func TestSource(t *testing.T) {
 		{
 			name: "Fill_oldest_partial_of_X_wins",
 			cands: []Cand{
-				{BinID: 1, Payload: X, UOP: 4, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, Status: domain.BinStatusAvailable},
-				{BinID: 2, Payload: X, UOP: 6, Cap: cap10, LoadedAt: at(tNew), CreatedAt: tNew, Status: domain.BinStatusAvailable},
+				{BinID: 1, Payload: X, UOP: 4, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, Status: domain.BinStatusAvailable},
+				{BinID: 2, Payload: X, UOP: 6, Cap: cap10, LoadedAt: new(tNew), CreatedAt: tNew, Status: domain.BinStatusAvailable},
 			},
 			want:      Want{Payload: X, Intent: Fill},
 			wantFound: true, wantBin: 1,
 		},
 		{
 			name:  "Fill_never_returns_full",
-			cands: []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: at(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable}},
+			cands: []Cand{{BinID: 1, Payload: X, UOP: cap10, Cap: cap10, LoadedAt: new(tOld), CreatedAt: tOld, ManifestConfirmed: true, Status: domain.BinStatusAvailable}},
 			want:  Want{Payload: X, Intent: Fill},
 		},
 		{
@@ -217,7 +215,7 @@ func TestSourceFillRanksEmptiesByTheLadder(t *testing.T) {
 		return Cand{BinID: id, Cap: cap10, CreatedAt: tOld, Status: domain.BinStatusAvailable,
 			TotesOnCart: totes, TotesPerLayer: perLayer, State: protocol.CarrierStateOf("", false, totes, perLayer)}
 	}
-	partial := Cand{BinID: 2, Payload: X, UOP: 5, Stocked: true, Cap: cap10, LoadedAt: at(tNew), CreatedAt: tNew,
+	partial := Cand{BinID: 2, Payload: X, UOP: 5, Stocked: true, Cap: cap10, LoadedAt: new(tNew), CreatedAt: tNew,
 		Status: domain.BinStatusAvailable, State: protocol.CarrierLoaded}
 	for _, c := range []struct {
 		name   string

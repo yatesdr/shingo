@@ -20,9 +20,6 @@ import (
 // (protocol.BinLanded) are in carrier_handoff_pending_test.go. The CONTROL
 // pins assert what holds whichever way the handoff rules go.
 
-// binPtr is a bin id as the store's pointer argument.
-func binPtr(id int64) *int64 { return &id }
-
 // tickConsume emits one consume tick of delta for the style.
 func tickConsume(eng *Engine, processID, styleID int64, delta int64) {
 	countStrokes(eng, CounterDeltaEvent{
@@ -404,7 +401,7 @@ func TestPinH_ClaimAdvanceStatementWritesNoCount(t *testing.T) {
 		processID, nodeID, _, toStyleID, fromClaimID, _ := seedChangeoverScenario(t, db)
 		eng.wireEventHandlers()
 		_, _ = startChangeover(t, eng, db, processID, toStyleID)
-		testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, binPtr(8412), 1, 1750), "bind")
+		testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, new(int64(8412)), 1, 1750), "bind")
 
 		counter.Reset()
 		testutil.MustNoErr(t, eng.SwitchNodeToTarget(processID, nodeID), "switch")
@@ -642,7 +639,7 @@ func runOutRig(t *testing.T) (eng *Engine, db *store.DB, pid, nodeID, from, to i
 	eng.wireEventHandlers()
 	var fromClaim int64
 	pid, nodeID, from, to, fromClaim, _ = seedChangeoverScenario(t, db)
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &fromClaim, binPtr(9101), 17), "bind the old cart")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &fromClaim, new(int64(9101)), 17), "bind the old cart")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-OLD", true, "delivery"), "the old cart is PART-OLD")
 	startChangeover(t, eng, db, pid, to)
 	return eng, db, pid, nodeID, from, to
@@ -704,7 +701,7 @@ func runOutBeforeTheStart(t *testing.T) (eng *Engine, pid, nodeID, from int64) {
 	eng.wireEventHandlers()
 	var fromClaim, to int64
 	pid, nodeID, from, to, fromClaim, _ = seedChangeoverScenario(t, db)
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &fromClaim, binPtr(9101), 17), "bind the old cart")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &fromClaim, new(int64(9101)), 17), "bind the old cart")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-OLD", true, "delivery"), "the old cart is PART-OLD")
 	testutil.MustNoErr(t, eng.carrierLeft(nodeID, runOutNode), "the old cart is lifted before the changeover")
 	for i := 0; i < 3; i++ {

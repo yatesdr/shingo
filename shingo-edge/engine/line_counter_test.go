@@ -45,7 +45,7 @@ func TestLineTick_IncomingOnlyNodeChargedOnceThePLCRunsTheIncomingPart(t *testin
 	testutil.MustNoErr(t, err, "claim")
 	_, err = eng.db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "runtime")
-	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, binPtr(9411), 40), "a cart")
+	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, new(int64(9411)), 40), "a cart")
 	_, err = eng.changeoverService.Create(pid, &a, b, "test", "", nil, nil, nil)
 	testutil.MustNoErr(t, err, "open a changeover to B")
 	lc := stationCounter(t, eng.db, pid, nodeID)

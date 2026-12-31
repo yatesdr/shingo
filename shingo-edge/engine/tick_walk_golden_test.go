@@ -125,7 +125,7 @@ func (g *golden) cell(prefix string, spots ...gwSpot) *gwCell {
 		claimID := c.claims[s.name]
 		var bin *int64
 		if s.bin != 0 {
-			bin = binPtr(s.bin)
+			bin = new(s.bin)
 		}
 		testutil.MustNoErr(g.t, g.db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, bin, s.count), "seat "+s.name)
 		testutil.MustNoErr(g.t, g.db.SetActivePull(nodeID, !s.dark), "pull "+s.name)

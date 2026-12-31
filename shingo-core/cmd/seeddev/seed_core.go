@@ -95,7 +95,7 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 	// --- storage hierarchy: zone (NGRP) → lane (LANE) → slot (STOR, with depth) ---
 	nodeIDs := make(map[string]int64) // node name → id (for parent links + bin placement)
 	for _, z := range p.Zones {
-		zID, err := ensureNode(db, z.Name, ptr(ngrpType), nil, z.Name, nil, true)
+		zID, err := ensureNode(db, z.Name, new(ngrpType), nil, z.Name, nil, true)
 		if err != nil {
 			return err
 		}
@@ -122,14 +122,14 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 			return fmt.Errorf("zone %s clear stale wait points: %w", z.Name, err)
 		}
 		for _, ln := range z.Lanes {
-			lnID, err := ensureNode(db, ln.Name, ptr(laneType), ptr(zID), z.Name, nil, true)
+			lnID, err := ensureNode(db, ln.Name, new(laneType), new(zID), z.Name, nil, true)
 			if err != nil {
 				return err
 			}
 			nodeIDs[ln.Name] = lnID
 			for _, s := range ln.Slots {
 				depth := s.Depth
-				sID, err := ensureNode(db, s.Name, ptr(storType), ptr(lnID), z.Name, &depth, false)
+				sID, err := ensureNode(db, s.Name, new(storType), new(lnID), z.Name, &depth, false)
 				if err != nil {
 					return err
 				}
@@ -141,7 +141,7 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 		// with lanes).
 		for _, s := range z.Positions {
 			depth := s.Depth
-			sID, err := ensureNode(db, s.Name, ptr(storType), ptr(zID), z.Name, &depth, false)
+			sID, err := ensureNode(db, s.Name, new(storType), new(zID), z.Name, &depth, false)
 			if err != nil {
 				return err
 			}
@@ -172,7 +172,7 @@ func seedCore(db *store.DB, p *plantspec.Plant, binIDByNode map[string]int64) er
 	}
 	// --- stations (line/press/weld/loader/unloader/staging/dest) ---
 	for _, st := range p.Stations {
-		id, err := ensureNode(db, st.Name, ptr(stationType), nil, st.Zone, nil, false)
+		id, err := ensureNode(db, st.Name, new(stationType), nil, st.Zone, nil, false)
 		if err != nil {
 			return err
 		}
@@ -838,5 +838,3 @@ func buildManifest(partNumber string) string {
 	}
 	return string(b)
 }
-
-func ptr(v int64) *int64 { return &v }

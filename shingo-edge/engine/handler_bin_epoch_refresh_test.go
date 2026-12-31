@@ -114,7 +114,7 @@ func TestBinEpochRefresh_RebindsNothing(t *testing.T) {
 	}{
 		{name: "control: A still bound", wantBin: a, wantEpoch: 9},
 		{name: "a hand load bound B", wantBin: b, wantEpoch: 2, change: func(t *testing.T, eng *Engine, nodeID int64) {
-			testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, binPtr(b), 2, 30), "a hand load binds B")
+			testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, new(b), 2, 30), "a hand load binds B")
 		}},
 		{name: "A left", wantEpoch: 4, change: func(t *testing.T, eng *Engine, nodeID int64) {
 			testutil.MustNoErr(t, eng.db.ClearProcessNodeActiveBinAndCount(nodeID), "A leaves")

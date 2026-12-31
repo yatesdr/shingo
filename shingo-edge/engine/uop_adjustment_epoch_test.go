@@ -100,10 +100,10 @@ func TestUOPAdjustment_CoresCountBindsNothing(t *testing.T) {
 			testutil.MustNoErr(t, eng.db.ClearProcessNodeActiveBinAndCount(nodeID), "A leaves")
 		}},
 		{name: "B bound", actor: protocol.ActorCoreLifecycle, wantBin: b, wantCount: 40, change: func(t *testing.T, eng *Engine, nodeID int64) {
-			testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, binPtr(b), 1, 40), "B lands")
+			testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, new(b), 1, 40), "B lands")
 		}},
 		{name: "B bound, a person's", actor: "op", wantBin: b, wantCount: 40, change: func(t *testing.T, eng *Engine, nodeID int64) {
-			testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, binPtr(b), 1, 40), "B lands")
+			testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, new(b), 1, 40), "B lands")
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -156,7 +156,7 @@ func TestUOPAdjustment_AStagedBindDisplacesNoCart(t *testing.T) {
 			testutil.MustNoErr(t, eng.db.ClearProcessNodeActiveBinAndCount(nodeID), "the seat empties")
 			read := runtimeOf(t, eng, nodeID)
 			if c.landB {
-				testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, binPtr(b), 1, 40), "B lands")
+				testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, nil, new(b), 1, 40), "B lands")
 			}
 			eng.takeCount(node, read, protocol.UOPAdjustment{
 				BinID: counted, CoreNodeName: "STAGED-BIND", NewRemaining: 9, Epoch: 2, Actor: "op"})

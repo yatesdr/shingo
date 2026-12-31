@@ -488,7 +488,7 @@ func (u *uopCell) consumeLine(line, part string, pack int) (proc, node, style in
 		StyleID: style, CoreNodeName: line, Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
 		PayloadCode: part, UOPCapacity: pack, ReorderPoint: 10,
 		InboundSource: ksrDest, InboundStaging: line + "-IN", OutboundStaging: line + "-OUT",
-		OutboundDestination: ksrDest, KeepStagedNode: domain.Ptr(""), AutoReorder: domain.Ptr(false),
+		OutboundDestination: ksrDest, KeepStagedNode: new(""), AutoReorder: new(false),
 	})
 	mustNil(t, err, line+": the claim")
 	mustNil(t, edb.SetProcessNodeRuntime(node, &claim, 0), line+": the seat")

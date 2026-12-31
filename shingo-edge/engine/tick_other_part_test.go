@@ -46,7 +46,7 @@ func otherPartRig(t *testing.T, onRun bool, part string, known bool, altAllowed 
 	testutil.MustNoErr(t, db.SetActiveStyle(pid, &active), "active style")
 	_, err = db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "runtime")
-	testutil.MustNoErr(t, seatBind(db, nodeID, &claim, binPtr(9901), 30), "the cart")
+	testutil.MustNoErr(t, seatBind(db, nodeID, &claim, new(int64(9901)), 30), "the cart")
 	if known {
 		testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, part, true, "landing"), "the cart's part")
 	}

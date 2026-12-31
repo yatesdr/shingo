@@ -62,7 +62,7 @@ func TestFlowPreview_WritesTheEngineResultVerbatim(t *testing.T) {
 	stub.flowPreview = &engine.FlowPreview{
 		Actions: []changeover.PreviewAction{{NodeID: 3, NodeName: "Press front", CoreNodeName: "PLN_01", Situation: "swap",
 			SupplyOrder: &changeover.PreviewSpec{Kind: "retrieve", DeliveryNode: "PLN_01", PayloadCode: "P"}}},
-		OrderCount:  ptr(1),
+		OrderCount:  new(1),
 		Findings:    []domain.NodeFinding{{CoreNodeName: "PLN_04", Side: "to", Field: "inbound_staging", Severity: "error", Message: "needs a staging slot"}},
 		Unresolved:  []string{"PLN_05"},
 		Preflight:   engine.FlowPreflight{State: engine.FlowPreflightMissing, Missing: []string{"P"}},
@@ -91,7 +91,7 @@ func TestFlowPreview_StepsReachTheEngineAndTheNoOrdersBody(t *testing.T) {
 	t.Parallel()
 	h, router := newOperatorStationsRouter(t)
 	stub := h.orchestration.(*stubEngine)
-	stub.flowPreview = &engine.FlowPreview{OrderCount: ptr(1), Findings: []domain.NodeFinding{}, Unresolved: []string{},
+	stub.flowPreview = &engine.FlowPreview{OrderCount: new(1), Findings: []domain.NodeFinding{}, Unresolved: []string{},
 		Preflight: engine.FlowPreflight{State: "unchecked", Missing: []string{}}, Fingerprint: "f"}
 	for _, c := range []struct {
 		query            string
@@ -110,7 +110,7 @@ func TestFlowPreview_StepsReachTheEngineAndTheNoOrdersBody(t *testing.T) {
 	}}, {CoreNodeName: "PLN_02", Role: "produce", SwapMode: "two_robot", Error: "needs a destination", Legs: []engine.SteadyLeg{}}}
 	want, err := json.Marshal(steady)
 	testutil.MustNoErr(t, err, "json.Marshal")
-	stub.flowPreview = &engine.FlowPreview{OrderCount: ptr(0), Findings: []domain.NodeFinding{}, Unresolved: []string{},
+	stub.flowPreview = &engine.FlowPreview{OrderCount: new(0), Findings: []domain.NodeFinding{}, Unresolved: []string{},
 		Preflight: engine.FlowPreflight{State: "unchecked", Missing: []string{}}, Fingerprint: "f", Steady: steady}
 	stub.flowPreviewErr = &engine.FlowNoOrdersError{Preview: stub.flowPreview}
 	for _, with := range []bool{true, false} {
@@ -138,7 +138,7 @@ func TestFlowPreview_StatusMapping(t *testing.T) {
 	h, router := newOperatorStationsRouter(t)
 	stub := h.orchestration.(*stubEngine)
 
-	stub.flowPreview = &engine.FlowPreview{OrderCount: ptr(0), Unresolved: []string{"PLN_09"}, Findings: []domain.NodeFinding{}, Preflight: engine.FlowPreflight{State: "unchecked", Missing: []string{}}, Fingerprint: "f"}
+	stub.flowPreview = &engine.FlowPreview{OrderCount: new(0), Unresolved: []string{"PLN_09"}, Findings: []domain.NodeFinding{}, Preflight: engine.FlowPreflight{State: "unchecked", Missing: []string{}}, Fingerprint: "f"}
 	stub.flowPreviewErr = &engine.FlowNoOrdersError{Preview: stub.flowPreview}
 	resp := doRequest(t, router, "POST", "/api/processes/1/flow/preview", map[string]any{"to_style_id": 7}, nil)
 	assertStatus(t, resp, http.StatusBadRequest)

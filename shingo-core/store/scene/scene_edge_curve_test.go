@@ -12,8 +12,6 @@ import (
 	"shingocore/store/scene"
 )
 
-func f64(v float64) *float64 { return &v }
-
 // handles renders an edge's four nullable coordinates as coordinates. %v on a
 // *float64 prints an address, which turns a real failure into a hex dump —
 // and this is a test whose whole subject is which VALUES came back.
@@ -43,8 +41,8 @@ func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 		AreaName: "SPR", InstanceName: "LM10-LM113", ClassName: "DegenerateBezier",
 		FromName: "LM10", ToName: "LM113",
 		FromX: -0.254, FromY: 33.554, ToX: -6.572, ToY: 36.951,
-		Ctrl1X: f64(-0.198), Ctrl1Y: f64(36.401),
-		Ctrl2X: f64(-5.065), Ctrl2Y: f64(36.951),
+		Ctrl1X: new(-0.198), Ctrl1Y: new(36.401),
+		Ctrl2X: new(-5.065), Ctrl2Y: new(36.951),
 	}
 	// LM100-AP102: straight, and the scene says so with a zero pair that never
 	// gets this far.
@@ -105,8 +103,8 @@ func TestCoverage_SceneEdge_ControlHandlesRoundTrip(t *testing.T) {
 	// And the reverse: a lane that gains a bend picks it up on the same path.
 	rebent := straightened
 	rebent.ClassName = "BezierPath"
-	rebent.Ctrl1X, rebent.Ctrl1Y = f64(-0.287), f64(22.094)
-	rebent.Ctrl2X, rebent.Ctrl2Y = f64(0.303), f64(22.142)
+	rebent.Ctrl1X, rebent.Ctrl1Y = new(-0.287), new(22.094)
+	rebent.Ctrl2X, rebent.Ctrl2Y = new(0.303), new(22.142)
 	testutil.MustNoErr(t, scene.UpsertEdge(db.DB, &rebent), "UpsertEdge rebent")
 	final := edgesByName(t, db.DB)["LM10-LM113"]
 	if final == nil || !final.Curved() {

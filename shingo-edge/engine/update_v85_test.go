@@ -103,7 +103,7 @@ func TestUpdate_TheStrokesOverV85CountOnce(t *testing.T) {
 	}
 	run(func(db *store.DB) {
 		pid, nodeID, _, claimID := seedProduceNode(t, db, protocol.SwapModeTwoRobot)
-		testutil.MustNoErr(t, seatBind(db, nodeID, &claimID, binPtr(7001), 0), "the seat")
+		testutil.MustNoErr(t, seatBind(db, nodeID, &claimID, new(int64(7001)), 0), "the seat")
 		testutil.MustNoErr(t, db.SetProcessCounter(pid, "plc", "COUNTER", true, "", true), "the production counter")
 		_, err := db.CreateLineCounter(pid, "load station", "plc", "STATION", "")
 		testutil.MustNoErr(t, err, "a station counter")

@@ -27,7 +27,7 @@ func TestPinForcedCutover_AHeldBackLegsStrokesAreLogged(t *testing.T) {
 	eng, db, pid, from, coID, _, cm := forceRig(t, "auto")
 	nodeID := mustNodeIDByName(t, eng, "P3-NODE")
 	fromClaim := runtimeOf(t, eng, nodeID).ActiveClaimID
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, fromClaim, binPtr(9951), 40), "the outgoing cart")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, fromClaim, new(int64(9951)), 40), "the outgoing cart")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-OLD", true, "landing"), "landed PART-OLD")
 	sink := eng.deltaSink().(*fakeDeltaSink)
 	mark := len(sink.binCalls)

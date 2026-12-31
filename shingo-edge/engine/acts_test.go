@@ -298,7 +298,7 @@ func TestActs_TheSamePressAgainIsThatPress(t *testing.T) {
 		return func() error { return eng.RecordBinCount(id, drawn(eng, id), n, "pat") }
 	}
 	load := func() error {
-		return eng.LoadBin(id, drawn(eng, id), "PART-W", declaredUOP(5), []protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 5, Description: `"A" & <B>`}})
+		return eng.LoadBin(id, drawn(eng, id), "PART-W", new(int64(5)), []protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 5, Description: `"A" & <B>`}})
 	}
 	press("COUNT 31", count(31), 1, 0)
 	press("COUNT 31 again", count(31), 1, 0)
@@ -458,7 +458,7 @@ func TestActs_ALoadBehindAClearIsSent(t *testing.T) {
 				drawnAs("after a restart", 0)
 			}
 
-			waits("LOAD", eng.LoadBin(id, drawn(eng, id), "PART-W", declaredUOP(60), scManifest))
+			waits("LOAD", eng.LoadBin(id, drawn(eng, id), "PART-W", new(int64(60)), scManifest))
 
 			acts := actsIn(t, eng)
 			load, last := acts[len(acts)-1], acts[len(acts)-2]
@@ -479,7 +479,7 @@ func TestActs_ALoadBehindAClearIsSent(t *testing.T) {
 		if row := eng.LocalNodeBins().Rows[window]; row.PayloadCode != "PART-W" {
 			t.Errorf("the screen draws %q in the bin, want PART-W", row.PayloadCode)
 		}
-		err := eng.LoadBin(id, drawn(eng, id), "PART-W", declaredUOP(60), scManifest)
+		err := eng.LoadBin(id, drawn(eng, id), "PART-W", new(int64(60)), scManifest)
 		if err == nil || errors.Is(err, ErrAskPending) || len(actsIn(t, eng)) != 1 {
 			t.Errorf("a LOAD then = %v, want it refused at the window: the bin is loaded", err)
 		}
@@ -502,12 +502,12 @@ func TestActs_AWaitingLoadIsDrawnLoaded(t *testing.T) {
 		count, capacity *int
 		partial         bool
 	}{
-		{name: "an empty bin", declared: declaredUOP(60), pack: 100, count: count(60), capacity: count(100), partial: true},
-		{name: "an empty bin, a full pack", declared: declaredUOP(100), pack: 100, count: count(100), capacity: count(100)},
+		{name: "an empty bin", declared: new(int64(60)), pack: 100, count: count(60), capacity: count(100), partial: true},
+		{name: "an empty bin, a full pack", declared: new(int64(100)), pack: 100, count: count(100), capacity: count(100)},
 		{name: "no count declared", pack: 100, count: count(100), capacity: count(100)},
-		{name: "a part with no pack", declared: declaredUOP(60), count: count(60), capacity: count(0)},
+		{name: "a part with no pack", declared: new(int64(60)), count: count(60), capacity: count(0)},
 		{name: "no count and no pack", capacity: count(0)},
-		{name: "a partial of the part, replaced", holds: "PART-W", declared: declaredUOP(100), pack: 100, count: count(100), capacity: count(100)},
+		{name: "a partial of the part, replaced", holds: "PART-W", declared: new(int64(100)), pack: 100, count: count(100), capacity: count(100)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

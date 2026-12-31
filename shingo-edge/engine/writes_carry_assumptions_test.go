@@ -127,7 +127,7 @@ func TestBinPress_FromATileThatDrewNoBin(t *testing.T) {
 	} {
 		for door, press := range map[string]func(*Engine, int64) error{
 			"LOAD": func(e *Engine, id int64) error {
-				return e.LoadBin(id, ordermgr.SeenBin{}, "PART-AS", declaredUOP(5), scManifest)
+				return e.LoadBin(id, ordermgr.SeenBin{}, "PART-AS", new(int64(5)), scManifest)
 			},
 			"CLEAR":              func(e *Engine, id int64) error { return e.ClearBin(id, ordermgr.SeenBin{}, "", false, nil) },
 			"PUSH":               func(e *Engine, id int64) error { return e.PushBin(id, ordermgr.SeenBin{}) },

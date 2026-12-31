@@ -36,7 +36,7 @@ func TestFlow_TwoStylesMayDifferOnTheNextCarrier(t *testing.T) {
 		_, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: styleID, CoreNodeName: node, Role: protocol.ClaimRoleProduce,
 			SwapMode: protocol.SwapModeTwoRobotPressIndex, PayloadCode: "RB-PART", PairedCoreNode: back,
-			InboundSource: "RB-EMPTIES", OutboundDestination: "RB-MARKET", RefillBy: domain.Ptr(refill),
+			InboundSource: "RB-EMPTIES", OutboundDestination: "RB-MARKET", RefillBy: new(refill),
 		})
 		testutil.MustNoErr(t, err, "claim "+node)
 	}

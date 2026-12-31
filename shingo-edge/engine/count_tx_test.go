@@ -46,7 +46,7 @@ func newKillRig(t *testing.T, cart bool) *killRig {
 		processID, nodeID, _, claimID := seedProduceNode(t, db, protocol.SwapModeTwoRobot)
 		var bin *int64
 		if cart {
-			bin = binPtr(7001)
+			bin = new(int64(7001))
 		}
 		testutil.MustNoErr(t, seatBind(db, nodeID, &claimID, bin, 0), "the seat")
 		return processID, nodeID
@@ -264,7 +264,7 @@ func TestCount_ASeatThatCannotBeReadAgainFailsTheCount(t *testing.T) {
 			node, err := r.db.GetProcessNode(r.nodeID)
 			testutil.MustNoErr(t, err, "the node")
 			stale := runtimeOf(t, r.eng, r.nodeID)
-			testutil.MustNoErr(t, seatBind(r.db, r.nodeID, stale.ActiveClaimID, binPtr(7002), 40), "another cart lands")
+			testutil.MustNoErr(t, seatBind(r.db, r.nodeID, stale.ActiveClaimID, new(int64(7002)), 40), "another cart lands")
 			r.counter.SetFault(func(query string) error {
 				if strings.HasPrefix(strings.TrimSpace(query), "SELECT") && strings.Contains(query, "FROM process_node_runtime_states") {
 					return errKilled

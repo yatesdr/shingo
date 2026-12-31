@@ -997,10 +997,6 @@ func (c *NodeClaim) ReleaseFullAt(n int) int {
 	return protocol.Release(c.CountSettings(), n).DeclaredAt(true)
 }
 
-// Ptr returns a pointer to v. It exists for the absent-means-untouched fields
-// on NodeClaimInput below, which cannot be written as &true / &1 inline.
-func Ptr[T any](v T) *T { return &v }
-
 // ── CARRY-OVER PARTS ────────────────────────────────────────────────────────
 
 // CarryoverDisposition is what a changeover does with a marked position's bin

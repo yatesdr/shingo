@@ -40,7 +40,7 @@ func TestNodeBinsSnapshot_Golden(t *testing.T) {
 			v: NodeBinsRow{
 				Node: "SMN_A1", State: BinsStateOccupied, Occupied: true, Bins: 1, BinID: 27, BinLabel: "TOTE-1",
 				BinTypeCode: "TOTE", PayloadCode: "PART-A", Manifest: &manifest, ManifestConfirmed: true, Epoch: 3,
-				Stocked: true, TotesOnCart: intPtr(16), TotesPerLayer: intPtr(8),
+				Stocked: true, TotesOnCart: new(16), TotesPerLayer: new(8),
 			},
 			want: `{"node":"SMN_A1","state":"occupied","occupied":true,"bins":1,"bin_id":27,"bin_label":"TOTE-1",` +
 				`"bin_type_code":"TOTE","payload_code":"PART-A","manifest":"{\"items\":[{\"part_number\":\"PART-A\"}]}",` +
@@ -62,7 +62,7 @@ func TestNodeBinsSnapshot_Golden(t *testing.T) {
 			name: "a full with its count as of the push",
 			v: NodeBinsRow{
 				Node: "SMN_U1", State: BinsStateOccupied, Occupied: true, Bins: 1, BinID: 30, BinLabel: "TOTE-7",
-				BinTypeCode: "TOTE", PayloadCode: "PART-A", Epoch: 2, Stocked: true, UOPCapacity: 40, DisplayUOP: intPtr(40),
+				BinTypeCode: "TOTE", PayloadCode: "PART-A", Epoch: 2, Stocked: true, UOPCapacity: 40, DisplayUOP: new(40),
 			},
 			want: `{"node":"SMN_U1","state":"occupied","occupied":true,"bins":1,"bin_id":30,"bin_label":"TOTE-7",` +
 				`"bin_type_code":"TOTE","payload_code":"PART-A","manifest_confirmed":false,"epoch":2,"stocked":true,` +
@@ -72,7 +72,7 @@ func TestNodeBinsSnapshot_Golden(t *testing.T) {
 			name: "a cart counted to nothing: its 0 is sent, not left out",
 			v: NodeBinsRow{
 				Node: "SMN_U2", State: BinsStateOccupied, Occupied: true, Bins: 1, BinID: 31, BinLabel: "TOTE-8",
-				BinTypeCode: "TOTE", PayloadCode: "PART-A", Epoch: 2, UOPCapacity: 40, DisplayUOP: intPtr(0),
+				BinTypeCode: "TOTE", PayloadCode: "PART-A", Epoch: 2, UOPCapacity: 40, DisplayUOP: new(0),
 			},
 			want: `{"node":"SMN_U2","state":"occupied","occupied":true,"bins":1,"bin_id":31,"bin_label":"TOTE-8",` +
 				`"bin_type_code":"TOTE","payload_code":"PART-A","manifest_confirmed":false,"epoch":2,"stocked":false,` +
@@ -82,7 +82,7 @@ func TestNodeBinsSnapshot_Golden(t *testing.T) {
 			name: "a bare cart at 0 totes: the marker, not tops & bottoms",
 			v: NodeBinsRow{
 				Node: "SMN_A2", State: BinsStateOccupied, Occupied: true, Bins: 1, BinID: 28, BinLabel: "TOTE-2",
-				BinTypeCode: "TOTE-BARE", Bare: true, Epoch: 1, TotesOnCart: intPtr(0),
+				BinTypeCode: "TOTE-BARE", Bare: true, Epoch: 1, TotesOnCart: new(0),
 			},
 			want: `{"node":"SMN_A2","state":"occupied","occupied":true,"bins":1,"bin_id":28,"bin_label":"TOTE-2",` +
 				`"bin_type_code":"TOTE-BARE","bare":true,"manifest_confirmed":false,"epoch":1,"stocked":false,` +
@@ -99,9 +99,9 @@ func TestNodeBinsSnapshot_Golden(t *testing.T) {
 			name: "a group's wants and assignments",
 			v: NodeBinsGroup{
 				Group: "KD-1",
-				Wants: []NodeBinsWant{{BinType: "TOTE", Layers: intPtr(3), Want: 2}, {BinType: "KD", Want: 3}},
+				Wants: []NodeBinsWant{{BinType: "TOTE", Layers: new(3), Want: 2}, {BinType: "KD", Want: 3}},
 				Assignments: []NodeBinsAssignment{
-					{Node: "SMN_A1", BinType: "TOTE", Layers: intPtr(3)}, {Node: "SMN_A2", BinType: "KD"},
+					{Node: "SMN_A1", BinType: "TOTE", Layers: new(3)}, {Node: "SMN_A2", BinType: "KD"},
 				},
 			},
 			want: `{"group":"KD-1","wants":[{"bin_type":"TOTE","layers":3,"want":2},{"bin_type":"KD","want":3}],` +
@@ -195,7 +195,7 @@ func TestNodeBinsDigest_Golden(t *testing.T) {
 	g := func(wants []NodeBinsWant, assigned []NodeBinsAssignment) NodeBinsSnapshot {
 		return NodeBinsSnapshot{Groups: []NodeBinsGroup{{Group: "KD-1", Wants: wants, Assignments: assigned}}}
 	}
-	wTote3, wKD := NodeBinsWant{BinType: "TOTE", Layers: intPtr(3), Want: 2}, NodeBinsWant{BinType: "KD", Want: 3}
+	wTote3, wKD := NodeBinsWant{BinType: "TOTE", Layers: new(3), Want: 2}, NodeBinsWant{BinType: "KD", Want: 3}
 	wTote := NodeBinsWant{BinType: "TOTE", Want: 1}
 	a1, a2 := NodeBinsAssignment{Node: "SMN_A1", BinType: "TOTE"}, NodeBinsAssignment{Node: "SMN_A2", BinType: "KD"}
 	if a, b := d(NodeBinsDigest(g([]NodeBinsWant{wTote3, wKD, wTote}, []NodeBinsAssignment{a1, a2}))),
@@ -225,8 +225,8 @@ func TestNodeBinsDigest_Golden(t *testing.T) {
 		"payload":             changed(func(r *NodeBinsRow) { r.PayloadCode = "PART-B" }),
 		"manifest":            changed(func(r *NodeBinsRow) { r.Manifest = &manifest }),
 		"manifest confirmed":  changed(func(r *NodeBinsRow) { r.ManifestConfirmed = true }),
-		"totes on cart known": changed(func(r *NodeBinsRow) { r.TotesOnCart = intPtr(0) }),
-		"totes per layer":     changed(func(r *NodeBinsRow) { r.TotesPerLayer = intPtr(8) }),
+		"totes on cart known": changed(func(r *NodeBinsRow) { r.TotesOnCart = new(0) }),
+		"totes per layer":     changed(func(r *NodeBinsRow) { r.TotesPerLayer = new(8) }),
 		"a group added":       {ListDigest: list, Rows: snap.Rows, Groups: []NodeBinsGroup{{Group: "KD-1"}}},
 		"state":               changed(func(r *NodeBinsRow) { r.State = BinsStateGroup }),
 		"bins at the node":    changed(func(r *NodeBinsRow) { r.Bins = 2 }),
@@ -249,7 +249,7 @@ func TestNodeBinsDigest_Golden(t *testing.T) {
 		}
 	}
 	if a, b := d(NodeBinsDigest(g([]NodeBinsWant{wTote}, nil))),
-		d(NodeBinsDigest(g([]NodeBinsWant{{BinType: "TOTE", Layers: intPtr(1), Want: 1}}, nil))); a == b {
+		d(NodeBinsDigest(g([]NodeBinsWant{{BinType: "TOTE", Layers: new(1), Want: 1}}, nil))); a == b {
 		t.Errorf("a height on a want left the digest at %s", a)
 	}
 }

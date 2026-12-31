@@ -50,7 +50,7 @@ func cartNode(t *testing.T, eng *Engine, pid, styleID int64, name, part, cartPar
 	testutil.MustNoErr(t, err, "claim "+name)
 	_, err = eng.db.EnsureProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "runtime "+name)
-	testutil.MustNoErr(t, seatBind(eng.db, nodeID, &claimID, binPtr(bin), 40), "cart "+name)
+	testutil.MustNoErr(t, seatBind(eng.db, nodeID, &claimID, new(bin), 40), "cart "+name)
 	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeLinesidePayload(nodeID, cartPart, true, "test"), "cart part "+name)
 	return nodeID
 }
@@ -296,7 +296,7 @@ func TestNoCart_AStrokeOnASeatChangedSinceItsReadReReadsIt(t *testing.T) {
 	claim, err := eng.db.GetStyleNodeClaimByNode(a, "NC-RACE")
 	testutil.MustNoErr(t, err, "claim")
 	stale := runtimeOf(t, eng, nodeID)
-	testutil.MustNoErr(t, seatBind(eng.db, nodeID, &claim.ID, binPtr(9981), 40), "a cart lands")
+	testutil.MustNoErr(t, seatBind(eng.db, nodeID, &claim.ID, new(int64(9981)), 40), "a cart lands")
 	testutil.MustNoErr(t, eng.db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-A", true, "landing"), "its part")
 
 	var charged int

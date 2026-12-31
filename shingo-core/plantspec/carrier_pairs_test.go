@@ -40,7 +40,7 @@ func abPlant(t *testing.T, pairedClaims int, carriers int) *Plant {
 				PairedCoreNode: "LINE2-IN"},
 			Claim{CoreNode: "LINE2-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
 				Payload: "PART-A", UOPCapacity: 1000, InboundSource: "SM-A", OutboundDestination: "SM-A",
-				PairedCoreNode: "LINE1-IN", ActivePull: boolPtr(false)})
+				PairedCoreNode: "LINE1-IN", ActivePull: new(false)})
 	} else {
 		claims = append(claims,
 			Claim{CoreNode: "LINE1-IN", Style: "STYLE-A", Role: "consume", SwapMode: "sequential",
@@ -60,8 +60,6 @@ func abPlant(t *testing.T, pairedClaims int, carriers int) *Plant {
 	}
 	return p
 }
-
-func boolPtr(b bool) *bool { return &b }
 
 // TestCarrierPairs_RedOnAViolatingFixture: two paired positions, one carrier.
 // The rule exists for exactly this seed — the pair cannot rotate.

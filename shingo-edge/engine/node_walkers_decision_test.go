@@ -9,7 +9,6 @@ import (
 
 	"shingo/protocol"
 	"shingo/protocol/testutil"
-	"shingoedge/domain"
 	"shingoedge/store"
 	"shingoedge/store/processes"
 )
@@ -108,7 +107,7 @@ func seedWalkerProcess(t *testing.T, db *store.DB, prefix string, specs []walker
 				StyleID: styleID, CoreNodeName: name, Role: spec.Role,
 				SwapMode: spec.SwapMode, PayloadCode: spec.PayloadCode,
 				UOPCapacity: spec.Capacity, ReorderPoint: spec.ReorderPoint,
-				AutoReorder: domain.Ptr(spec.AutoReorder),
+				AutoReorder: new(spec.AutoReorder),
 				// The routing each mode's validator requires. Named
 				// synthetically; no plant node is referenced.
 				InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
@@ -341,7 +340,7 @@ func TestLevelSweep_WhatTheAsksMint(t *testing.T) {
 	testutil.MustNoErr(t, err, "create the changeover's style")
 	_, err = upsertClaimRetiredMode(db, processes.NodeClaimInput{StyleID: to, CoreNodeName: co.Names["ASK"],
 		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "SYN-PART-Z",
-		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: domain.Ptr(true), InboundSource: "SYN_MARKET",
+		UOPCapacity: 40, ReorderPoint: 25, AutoReorder: new(true), InboundSource: "SYN_MARKET",
 		OutboundDestination: "SYN_MARKET", InboundStaging: "HELD_STG_IN", OutboundStaging: "HELD_STG_OUT"})
 	testutil.MustNoErr(t, err, "the changeover style's claim")
 	openAB(t, eng, co.ProcessID, co.StyleID, to, map[string]string{co.Names["ASK"]: string(SituationSwap)})

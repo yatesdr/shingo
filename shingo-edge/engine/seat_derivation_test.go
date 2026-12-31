@@ -330,7 +330,7 @@ func TestBoot_EverySeatIsOnTheWatchList(t *testing.T) {
 		StyleID: running(line, "SYN-WATCH-LINE-STYLE"), CoreNodeName: "SYN-WB-TWO",
 		Role: protocol.ClaimRoleConsume, SwapMode: protocol.SwapModeTwoRobot,
 		PayloadCode: "SYN-WATCH-PART", UOPCapacity: 30, InboundSource: "SYN-SOURCE", OutboundDestination: "SYN-WB-OUT",
-		InboundStaging: "SYN-WB-STAGE", KeepStagedNode: domain.Ptr("SYN-WB-STAGE"), OutboundStaging: "SYN-WB-STAGE-OUT",
+		InboundStaging: "SYN-WB-STAGE", KeepStagedNode: new("SYN-WB-STAGE"), OutboundStaging: "SYN-WB-STAGE-OUT",
 	})
 	testutil.MustNoErr(t, err, "the line's claim, straight to the store")
 	board := eng.stationService.BinNodes(screen)

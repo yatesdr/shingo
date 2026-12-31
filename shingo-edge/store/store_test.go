@@ -1353,7 +1353,7 @@ func TestUpsertClaim_EnforcesFlowspec(t *testing.T) {
 		{
 			name: "single_robot_no_staging_kept_spot",
 			in: processes.NodeClaimInput{StyleID: sid, CoreNodeName: "SR-KEPT", SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PL",
-				OutboundDestination: "OD", InboundSource: "SRC", KeepStagedNode: domain.Ptr("SPOT")},
+				OutboundDestination: "OD", InboundSource: "SRC", KeepStagedNode: new("SPOT")},
 			field: flowspec.InboundStaging,
 		},
 		{
@@ -1758,7 +1758,7 @@ func TestCloneStyle_LeavesWithheldConfigurationBehind(t *testing.T) {
 		// Required at save: the seed satisfies the mode, so the copy is the
 		// only thing under test.
 		InboundStaging: "LINE-IN", OutboundStaging: "LINE-OUT", OutboundDestination: "LINE-DEST",
-		KeepStagedNode: domain.Ptr("LINE-IN"),
+		KeepStagedNode: new("LINE-IN"),
 		InboundSource:  "SRC-GROUP",
 	}); err != nil {
 		t.Fatalf("seed line claim: %v", err)

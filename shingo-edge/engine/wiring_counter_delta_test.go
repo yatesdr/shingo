@@ -567,7 +567,7 @@ func TestConsume_DrawsPiecesPerCycleAtEveryConsumePath(t *testing.T) {
 		}
 	}
 
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(f.node(t, "CELL"), binPtr(f.ClaimIDs["CELL"]), &b1, 5), "5 left")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(f.node(t, "CELL"), new(f.ClaimIDs["CELL"]), &b1, 5), "5 left")
 	countStrokes(eng, CounterDeltaEvent{ProcessID: f.ProcessID, StyleID: f.StyleID, Delta: 1})
 	if got := runtimeOf(t, eng, f.node(t, "CELL")).RemainingUOPCached; got != -3 {
 		t.Errorf("8 against 5 = %d, want -3: the draw takes the count below 0", got)

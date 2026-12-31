@@ -11,10 +11,6 @@ import (
 	"shingocore/scenerow"
 )
 
-// idPtr and depthPtr keep the fixture readable.
-func idPtr(v int64) *int64 { return &v }
-func depthPtr(v int) *int  { return &v }
-
 // plantScene is a small but faithful slice of real plant geometry: a group with a
 // depth-3 single-file lane, a lineside source, and an aisle the robot starts on.
 // Built from the same domain.Node model nodes.LaneForNode walks.
@@ -22,10 +18,10 @@ func plantScene(t *testing.T) *Scene {
 	t.Helper()
 	nodes := []domain.Node{
 		{ID: 1, Name: "GRP-A", NodeTypeCode: "NGRP"},
-		{ID: 2, Name: "LANE-A1", NodeTypeCode: "LANE", ParentID: idPtr(1)},
-		{ID: 3, Name: "A1-S0", ParentID: idPtr(2), Depth: depthPtr(0)},
-		{ID: 4, Name: "A1-S1", ParentID: idPtr(2), Depth: depthPtr(1)},
-		{ID: 5, Name: "A1-S2", ParentID: idPtr(2), Depth: depthPtr(2)},
+		{ID: 2, Name: "LANE-A1", NodeTypeCode: "LANE", ParentID: new(int64(1))},
+		{ID: 3, Name: "A1-S0", ParentID: new(int64(2)), Depth: new(0)},
+		{ID: 4, Name: "A1-S1", ParentID: new(int64(2)), Depth: new(1)},
+		{ID: 5, Name: "A1-S2", ParentID: new(int64(2)), Depth: new(2)},
 		{ID: 6, Name: "LINE-IN", NodeTypeCode: "STOR"},
 		{ID: 7, Name: "AISLE"},
 	}

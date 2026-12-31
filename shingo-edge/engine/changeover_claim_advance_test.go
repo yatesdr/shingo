@@ -220,7 +220,7 @@ func TestFlipReadiness_StopsRefusingOnceTheClaimAdvances(t *testing.T) {
 	// The order has delivered; the readiness check gets past its first arm.
 	markOrderTerminal(db, ctx.order.ID)
 	const binID int64 = 4500
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, binPtr(binID), 1, 4500),
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, new(binID), 1, 4500),
 		"seed the stale pointer over a full carrier")
 	if reason := eng.flipTargetReady(node); reason == "" {
 		t.Fatal("fixture: the stale pointer should still refuse — otherwise this test proves nothing")
@@ -278,7 +278,7 @@ func TestBinAtNode_KnownEmptyCarrierDoesNotFallBackToTheClaim(t *testing.T) {
 	_, nodeID, _, fromClaimID, _ := seedDirectChangeover(t, db)
 
 	const binID int64 = 4242
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, binPtr(binID), 1, 0), "bind carrier")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, new(binID), 1, 0), "bind carrier")
 	eng.recordLinesideCarrier(nodeID, "ALN_007", domain.KnownCarrier(""), domain.CarrierFromOperator)
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
@@ -308,7 +308,7 @@ func TestBinAtNode_UnestablishedCarrierStillFallsBackToTheClaim(t *testing.T) {
 	_, nodeID, _, fromClaimID, _ := seedDirectChangeover(t, db)
 
 	const binID int64 = 4243
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, binPtr(binID), 1, 100), "bind carrier")
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, new(binID), 1, 100), "bind carrier")
 
 	rt, err := db.GetProcessNodeRuntime(nodeID)
 	testutil.MustNoErr(t, err, "read runtime")
@@ -333,7 +333,7 @@ func TestSwitchNode_KeepsTheCountOfABoundCarrier(t *testing.T) {
 	_, _ = startChangeover(t, eng, db, processID, toStyleID)
 
 	const binID int64 = 777
-	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, binPtr(binID), 1, 1750),
+	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBinAndEpoch(nodeID, &fromClaimID, new(binID), 1, 1750),
 		"a carrier with 1750 parts is standing here")
 
 	testutil.MustNoErr(t, eng.SwitchNodeToTarget(processID, nodeID), "switch")

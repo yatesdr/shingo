@@ -46,7 +46,7 @@ func TestChangeoverCancel_APositionItDoesNotReachKeepsRunning(t *testing.T) {
 				_, err = db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 					StyleID: to, CoreNodeName: "ALN_003", Role: protocol.ClaimRoleConsume,
 					SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PANEL-B",
-					UOPCapacity: 40, ReorderPoint: 25, AutoReorder: domain.Ptr(true),
+					UOPCapacity: 40, ReorderPoint: 25, AutoReorder: new(true),
 					InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
 					InboundStaging: "SLN_005", OutboundStaging: "SLN_006",
 				})
@@ -138,7 +138,7 @@ func changingPositionAsksNothing(t *testing.T, role protocol.ClaimRole, state do
 		toClaimID, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 			StyleID: to, CoreNodeName: at, Role: role,
 			SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "PANEL-C",
-			UOPCapacity: 40, ReorderPoint: 25, AutoReorder: domain.Ptr(true),
+			UOPCapacity: 40, ReorderPoint: 25, AutoReorder: new(true),
 			InboundSource: "SYN_MARKET", OutboundDestination: "SYN_MARKET",
 			InboundStaging: "SLN_005", OutboundStaging: "SLN_006",
 		})

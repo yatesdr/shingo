@@ -8,7 +8,6 @@ import (
 	"shingo/protocol"
 	"shingo/protocol/testutil"
 	"shingoedge/config"
-	"shingoedge/domain"
 	"shingoedge/orders"
 	ordertestutil "shingoedge/orders/testutil"
 	"shingoedge/plc"
@@ -53,7 +52,7 @@ func seedProduceNode(t *testing.T, db *store.DB, swapMode protocol.SwapMode) (pr
 		SwapMode:            swapMode,
 		PayloadCode:         "WIDGET-A",
 		UOPCapacity:         100,
-		AutoReorder:         domain.Ptr(true),
+		AutoReorder:         new(true),
 		InboundSource:       "EMPTY-STORAGE",
 		InboundStaging:      "PRODUCE-IN-STAGING",
 		OutboundStaging:     "PRODUCE-OUT-STAGING",

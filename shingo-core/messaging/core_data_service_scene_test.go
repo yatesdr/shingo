@@ -17,8 +17,6 @@ import (
 // The geometry half of the scene slices on the node list, and the revision
 // that lets Core leave it off (sceneSlices states the rule).
 
-func f(v float64) *float64 { return &v }
-
 func sceneRequest(t *testing.T, db interface {
 	UpsertScenePoint(*scene.Point) error
 	UpsertSceneEdge(*scene.Edge) error
@@ -38,7 +36,7 @@ func sceneRequest(t *testing.T, db interface {
 	testutil.MustNoErr(t, db.UpsertSceneEdge(&scene.Edge{
 		AreaName: "AREA-G", InstanceName: "LM9-PP224", ClassName: "BezierPath", FromName: "LM9", ToName: "PP224",
 		FromX: -0.604, FromY: 22.449, ToX: 0.986, ToY: 22.169,
-		Ctrl1X: f(-0.287), Ctrl1Y: f(22.094), Ctrl2X: f(0.303), Ctrl2Y: f(22.142),
+		Ctrl1X: new(-0.287), Ctrl1Y: new(22.094), Ctrl2X: new(0.303), Ctrl2Y: new(22.142),
 	}), "upsert bezier edge")
 	testutil.MustNoErr(t, db.UpsertSceneEdge(&scene.Edge{
 		AreaName: "AREA-G", InstanceName: "CP51-LM54", ClassName: "StraightPath", FromName: "CP51", ToName: "LM54",

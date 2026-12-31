@@ -60,13 +60,13 @@ func TestBinTypeDoors_TotesPerLayer(t *testing.T) {
 		want   *int
 	}{
 		{"an edit that does not carry the field leaves it standing",
-			url.Values{"id": {id}, "code": {"TPL-TOTE-1"}, "description": {"edited"}}, http.StatusSeeOther, intPtr(8)},
+			url.Values{"id": {id}, "code": {"TPL-TOTE-1"}, "description": {"edited"}}, http.StatusSeeOther, new(8)},
 		{"a number is written",
-			url.Values{"id": {id}, "code": {"TPL-TOTE-1"}, "totes_per_layer": {"4"}}, http.StatusSeeOther, intPtr(4)},
+			url.Values{"id": {id}, "code": {"TPL-TOTE-1"}, "totes_per_layer": {"4"}}, http.StatusSeeOther, new(4)},
 		{"0 is refused and the value stands",
-			url.Values{"id": {id}, "code": {"TPL-TOTE-1"}, "totes_per_layer": {"0"}}, http.StatusBadRequest, intPtr(4)},
+			url.Values{"id": {id}, "code": {"TPL-TOTE-1"}, "totes_per_layer": {"0"}}, http.StatusBadRequest, new(4)},
 		{"a word is refused and the value stands",
-			url.Values{"id": {id}, "code": {"TPL-TOTE-1"}, "totes_per_layer": {"four"}}, http.StatusBadRequest, intPtr(4)},
+			url.Values{"id": {id}, "code": {"TPL-TOTE-1"}, "totes_per_layer": {"four"}}, http.StatusBadRequest, new(4)},
 		{"a blank box is unknown",
 			url.Values{"id": {id}, "code": {"TPL-TOTE-1"}, "totes_per_layer": {""}}, http.StatusSeeOther, nil},
 	}
@@ -81,8 +81,6 @@ func TestBinTypeDoors_TotesPerLayer(t *testing.T) {
 		}
 	}
 }
-
-func intPtr(v int) *int { return &v }
 
 func deref(p *int) any {
 	if p == nil {

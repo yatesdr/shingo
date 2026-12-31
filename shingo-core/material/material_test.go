@@ -10,10 +10,6 @@ import (
 	"shingocore/store/nodes"
 )
 
-// ptrInt64 returns a pointer to i — convenience for building node
-// trees with optional ParentID in-line.
-func ptrInt64(i int64) *int64 { return &i }
-
 // addBoundary inserts a synthetic root AND tags it with a storeroom code, so a
 // movement fixture declares its boundaries rather than inheriting them: a bare
 // synthetic root is no boundary, and a fixture that forgets the tag emits nothing.
@@ -31,7 +27,7 @@ func addNode(f *fakeStore, id int64, name string, synthetic bool, parentID int64
 		IsSynthetic: synthetic,
 	}
 	if parentID != 0 {
-		n.ParentID = ptrInt64(parentID)
+		n.ParentID = new(parentID)
 	}
 	f.nodes[id] = n
 }
@@ -162,8 +158,8 @@ func TestFindCMSBoundary_CycleReturnsError(t *testing.T) {
 	// should detect the revisit and return (nil, err) so the engine
 	// wrapper can log the anomaly without returning a bogus node.
 	f := newFakeStore()
-	f.nodes[1] = &nodes.Node{ID: 1, Name: "a", IsSynthetic: false, ParentID: ptrInt64(2)}
-	f.nodes[2] = &nodes.Node{ID: 2, Name: "b", IsSynthetic: false, ParentID: ptrInt64(1)}
+	f.nodes[1] = &nodes.Node{ID: 1, Name: "a", IsSynthetic: false, ParentID: new(int64(2))}
+	f.nodes[2] = &nodes.Node{ID: 2, Name: "b", IsSynthetic: false, ParentID: new(int64(1))}
 
 	got, code, err := FindCMSBoundary(f, 1)
 	if err == nil {

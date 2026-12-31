@@ -63,22 +63,22 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 		{"missing swap mode", func(c *NodeClaimInput) { c.SwapMode = "" }, "swap_mode"},
 		{"unconfigurable swap mode", func(c *NodeClaimInput) { c.SwapMode = "simple" }, "swap_mode"},
 		{"missing payload", func(c *NodeClaimInput) { c.PayloadCode = "" }, "payload_code"},
-		{"negative board order", func(c *NodeClaimInput) { c.Sequence = Ptr(-1) }, "sequence"},
+		{"negative board order", func(c *NodeClaimInput) { c.Sequence = new(-1) }, "sequence"},
 
 		// Per-node changeover clearance. A marked node this claim does not hold
 		// is not an unlikely config — it is a reference to nothing, and the
 		// clearance it asks for silently never happens.
 		{"the back node marked after it was unset", func(c *NodeClaimInput) {
 			c.PairedCoreNode = ""
-			c.ChangeoverEvacNodes = Ptr([]string{"INDEX-B"})
+			c.ChangeoverEvacNodes = new([]string{"INDEX-B"})
 		}, "changeover_evac_nodes"},
 		{"a single-node claim marking a node it does not hold", func(c *NodeClaimInput) {
 			c.SwapMode = SwapModeForTest
 			c.InboundStaging = "IN"
-			c.ChangeoverEvacNodes = Ptr([]string{"INDEX-B"})
+			c.ChangeoverEvacNodes = new([]string{"INDEX-B"})
 		}, "changeover_evac_nodes"},
 		{"a node belonging to nobody", func(c *NodeClaimInput) {
-			c.ChangeoverEvacNodes = Ptr([]string{"middle-ish"})
+			c.ChangeoverEvacNodes = new([]string{"middle-ish"})
 		}, "changeover_evac_nodes"},
 
 		{"press-index without back position", func(c *NodeClaimInput) { c.PairedCoreNode = "" }, "paired_core_node"},
@@ -104,7 +104,7 @@ func TestValidateNodeClaim_Invariants(t *testing.T) {
 			c.SwapMode, c.InboundSource = protocol.SwapModeTwoRobot, ""
 		}, "inbound_source"},
 		{"two_robot with no staging beside a keep-staged spot", func(c *NodeClaimInput) {
-			c.SwapMode, c.KeepStagedNode = protocol.SwapModeTwoRobot, Ptr("SPOT")
+			c.SwapMode, c.KeepStagedNode = protocol.SwapModeTwoRobot, new("SPOT")
 		}, "inbound_staging"},
 		{"manual_swap without outbound destination", func(c *NodeClaimInput) {
 			c.SwapMode, c.OutboundDestination, c.PayloadCode = protocol.SwapModeManualSwap, "", ""
@@ -175,7 +175,7 @@ func TestValidateNodeClaim_AToolChangeWithNoPickSaves(t *testing.T) {
 		protocol.SwapModeTwoRobot} {
 		c := validClaim()
 		c.SwapMode, c.InboundStaging = mode, ""
-		c.ChangeoverEvacNodes = Ptr(c.ToolChangePositions())
+		c.ChangeoverEvacNodes = new(c.ToolChangePositions())
 		for _, f := range ValidateNodeClaim(c, ClaimNodeContext{}) {
 			if f.Field == "inbound_staging" {
 				t.Errorf("%s: a marked claim with no staging picked was refused on inbound_staging: %q", mode, f.Message)
@@ -197,8 +197,8 @@ func TestValidateNodeClaim_SequenceAbsentOrZeroIsFine(t *testing.T) {
 		seq  *int
 	}{
 		{"absent", nil},
-		{"zero", Ptr(0)},
-		{"positive", Ptr(7)},
+		{"zero", new(0)},
+		{"positive", new(7)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -469,11 +469,11 @@ func TestValidateNodeClaim_KeepStagedFollowsTheMatrix(t *testing.T) {
 			protocol.SwapModeManualSwap:         true,
 		} {
 			c := completeClaimFor(role, mode)
-			c.InboundStaging, c.KeepStagedNode = "KS-SPOT", Ptr("KS-SPOT")
+			c.InboundStaging, c.KeepStagedNode = "KS-SPOT", new("KS-SPOT")
 			if got := hasField(ValidateNodeClaim(c, ClaimNodeContext{}), "keep_staged_node"); got != want {
 				t.Errorf("%s/%s keep_staged_node on its inbound staging refused = %v, want %v", role, mode, got, want)
 			}
-			c.KeepStagedNode = Ptr("KS-OWN")
+			c.KeepStagedNode = new("KS-OWN")
 			if !hasField(ValidateNodeClaim(c, ClaimNodeContext{}), "keep_staged_node") {
 				t.Errorf("%s/%s keep_staged_node beside its inbound staging was not refused", role, mode)
 			}
@@ -835,7 +835,7 @@ func TestValidateNodeClaim_EveryLineModeMarksItsPositions(t *testing.T) {
 		if tc.mode == protocol.SwapModeTwoRobot || tc.mode == protocol.SwapModeSequential {
 			c.OutboundStaging = ""
 		}
-		c.ChangeoverEvacNodes = Ptr([]string{"PRESS"})
+		c.ChangeoverEvacNodes = new([]string{"PRESS"})
 		got := hasField(ValidateNodeClaim(c, ClaimNodeContext{}), "changeover_evac_nodes")
 		if got != tc.refused {
 			t.Errorf("%s marking its node: refused=%v, want %v", tc.mode, got, tc.refused)

@@ -54,7 +54,7 @@ func TestRegression_LoadBin_SeedsActiveBinEpochFromCoreResponse(t *testing.T) {
 	holdActableBins(t, eng, protocol.NodeBinsRow{Node: "LOADER", Occupied: true, BinID: 42})
 
 	manifest := []protocol.IngestManifestItem{{PartNumber: "PN-1", Quantity: 100, Description: "x"}}
-	err := eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", declaredUOP(100), manifest)
+	err := eng.LoadBin(nodeID, drawn(eng, nodeID), "PART-A", new(int64(100)), manifest)
 
 	if len(sink.countFromCoreCalls) != 1 {
 		t.Fatalf("expected exactly 1 count of the LOAD, got %d (LoadBin err=%v)", len(sink.countFromCoreCalls), err)
@@ -210,11 +210,6 @@ func TestClearBin_TheZeroLandsOnlyOnTheClearedCarrier(t *testing.T) {
 			before.LinesideSource, before.LinesidePayloadKnown, after.LinesideSource, after.LinesidePayloadKnown)
 	}
 }
-
-// declaredUOP is a count somebody took, as LoadBin wants it: a pointer, so
-// that "they declared this many" and "nobody declared one" are different
-// values rather than the same integer read two ways.
-func declaredUOP(n int64) *int64 { return &n }
 
 // loadBinWireProbe stands in for Core on the bin-load call and records the
 // request exactly as it arrived, so a test can tell a count that was DECLARED

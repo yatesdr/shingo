@@ -294,7 +294,7 @@ func twoClaimSeat(t *testing.T, label, a, b string) (*BinService, int64, int64) 
 	claimSeatBeforeOneStation(t, db, "PROC-B-"+label, b, seat.Name)
 	bin := createTestBin(t, db, seat.ID, label, "PART-A", 100)
 	epoch := binEpoch(t, db, bin.ID)
-	cursorAt(t, db, a, bin.ID, epoch, 2, netOf(-6))
+	cursorAt(t, db, a, bin.ID, epoch, 2, new(int64(-6)))
 	return NewBinService(db, manifest), bin.ID, epoch
 }
 
