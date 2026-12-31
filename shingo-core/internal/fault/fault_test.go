@@ -62,6 +62,7 @@ func TestOf_EachFault(t *testing.T) {
 		{"a closed pool connection", sql.ErrConnDone, fault.Connection},
 		{"a transaction already ended", sql.ErrTxDone, fault.Connection},
 		{"the socket closed mid-answer", io.ErrUnexpectedEOF, fault.Connection},
+		{"the connection closed after the request was sent", pgconn.ErrConnClosed, fault.Connection},
 		{"a deadline", context.DeadlineExceeded, fault.Connection},
 		{"a connection refused", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, fault.Connection},
 	} {

@@ -30,6 +30,34 @@ func TestPgxConnConfig_PinsUTCTimeZone(t *testing.T) {
 	}
 }
 
+// TestPgxConnConfig_ConfiguredWordsSurviveDSNParsing: a password reaches the
+// server as it is configured, whatever it is made of, and neither it nor a
+// database name can set a key of the connection's. The backslash is the one a
+// plant can have had working: pgx kept it in a bare value before v5.11.
+func TestPgxConnConfig_ConfiguredWordsSurviveDSNParsing(t *testing.T) {
+	t.Parallel()
+	for _, word := range []string{`plain`, `back\slash`, `trailing\`, `two words`, `it's`, `'quoted'`,
+		`a sslmode=require`, `Größe`, ``} {
+		cc, err := pgxConnConfig(&config.PostgresConfig{
+			Host: "localhost", Port: 5432, Database: "db" + word,
+			User: "u", Password: word, SSLMode: "disable",
+		})
+		if err != nil {
+			t.Errorf("password %q: %v", word, err)
+			continue
+		}
+		if cc.Password != word {
+			t.Errorf("password %q reached pgx as %q", word, cc.Password)
+		}
+		if want := "db" + word; cc.Database != want {
+			t.Errorf("database %q reached pgx as %q", want, cc.Database)
+		}
+		if cc.TLSConfig != nil {
+			t.Errorf("password %q turned TLS on over sslmode=disable", word)
+		}
+	}
+}
+
 // TestPgxConnConfig_TimeoutsSurviveDSNParsing is the untagged half of
 // session_timeouts_docker_test.go: it pins that statement_timeout, lock_timeout
 // and idle_in_transaction_session_timeout land in RuntimeParams

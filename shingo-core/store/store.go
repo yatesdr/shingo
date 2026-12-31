@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -72,10 +73,19 @@ const (
 	idleInTxTimeoutSeconds  = 10
 )
 
+// dsn is the connection string pgx parses, as libpq reads one: bare, a value
+// loses its backslashes, ends at a space, and when empty is the next key's
+// text. So every configured word is quoted.
+// PIN: TestPgxConnConfig_ConfiguredWordsSurviveDSNParsing
 func dsn(cfg *config.PostgresConfig) string {
 	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s password=%s sslmode=%s connect_timeout=%d statement_timeout=%d lock_timeout=%d idle_in_transaction_session_timeout=%d",
-		cfg.Host, cfg.Port, cfg.Database, cfg.User, cfg.Password, cfg.SSLMode,
+		dsnWord(cfg.Host), cfg.Port, dsnWord(cfg.Database), dsnWord(cfg.User), dsnWord(cfg.Password), dsnWord(cfg.SSLMode),
 		connectTimeoutSeconds, statementTimeoutSeconds*1000, lockTimeoutSeconds*1000, idleInTxTimeoutSeconds*1000)
+}
+
+// dsnWord quotes one value of a key=value connection string.
+func dsnWord(v string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
 }
 
 // pgxConnConfig parses the DSN and pins two session settings. TimeZone is UTC:

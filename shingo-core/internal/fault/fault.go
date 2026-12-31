@@ -94,8 +94,10 @@ func Of(err error) Whose {
 // Postgres's answer: a connection that could not be opened, was lost or was
 // closed, a transaction the driver ended with it, a deadline.
 func lostConnection(err error) bool {
+	// pgconn.ErrConnClosed by name: SafeToRetry says no to one that came after
+	// the request was sent, and it is the connection's fault all the same.
 	for _, e := range []error{driver.ErrBadConn, sql.ErrConnDone, sql.ErrTxDone, io.EOF, io.ErrUnexpectedEOF,
-		net.ErrClosed, context.DeadlineExceeded, context.Canceled} {
+		net.ErrClosed, pgconn.ErrConnClosed, context.DeadlineExceeded, context.Canceled} {
 		if errors.Is(err, e) {
 			return true
 		}

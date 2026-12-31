@@ -177,7 +177,7 @@ keys are in [Configuration](configuration.md).
 |------|-------------|
 | `disable` | No SSL. Use on trusted networks (factory LAN). |
 | `require` | Encrypt the connection but don't verify the server certificate. |
-| `verify-ca` | Encrypt and verify the server certificate against a CA. |
+| `verify-ca` | Encrypt and verify the server certificate against a CA. With no root certificate on the Core box (`PGSSLROOTCERT`, or `~/.postgresql/root.crt`) the server hostname is checked too, as by `verify-full`. |
 | `verify-full` | Encrypt, verify CA, and verify the server hostname matches the certificate. |
 
 For factory LAN deployments, `disable` is typical. For connections over untrusted networks, use `require` or higher.
