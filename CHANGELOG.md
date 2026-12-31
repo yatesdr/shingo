@@ -16,6 +16,8 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+## v0.25.1 — 2026-12-31
+
 Deploy: no migration. Core and the Edges in either order.
 
 - After a cancel or a failure, a robot that still stands at the spot its bin goes back to drives out to the aisle first and then sets it down there, by itself and with "Return" alike. It stood still with the bin before, until a person moved it
