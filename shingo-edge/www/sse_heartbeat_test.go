@@ -2,17 +2,13 @@ package www
 
 import (
 	"context"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
-
-func contextWithTimeout(r *http.Request, d time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(r.Context(), d)
-}
 
 // flushRecorder wraps httptest.ResponseRecorder with a Flush method so
 // HandleSSE doesn't bail with "SSE not supported" — the real handler
@@ -43,27 +39,27 @@ func (f *flushRecorder) snapshot() string {
 // bare `: keepalive` comment line would be stripped by EventSource.
 func TestSSE_HeartbeatCarriesBuildID(t *testing.T) {
 	t.Parallel()
-	hub := NewEventHub()
-	hub.keepalive = 25 * time.Millisecond
-	hub.Start()
-	t.Cleanup(hub.Stop)
+	synctest.Test(t, func(t *testing.T) {
+		hub := NewEventHub()
+		hub.Start()
+		t.Cleanup(hub.Stop)
 
-	req := httptest.NewRequest("GET", "/events", nil)
-	ctx, cancel := contextWithTimeout(req, 250*time.Millisecond)
-	req = req.WithContext(ctx)
-	defer cancel()
+		ctx, cancel := context.WithTimeout(t.Context(), sseKeepaliveInterval+time.Second) // one heartbeat
+		defer cancel()
+		req := httptest.NewRequestWithContext(ctx, "GET", "/events", nil)
 
-	rec := &flushRecorder{ResponseRecorder: httptest.NewRecorder()}
-	hub.HandleSSE(rec, req)
+		rec := &flushRecorder{ResponseRecorder: httptest.NewRecorder()}
+		hub.HandleSSE(rec, req)
 
-	body := rec.snapshot()
-	if !strings.Contains(body, "event: connected") {
-		t.Fatalf("expected 'connected' event in SSE stream; got:\n%s", body)
-	}
-	if !strings.Contains(body, "event: heartbeat") {
-		t.Fatalf("expected named 'heartbeat' event in SSE stream (Note 9b regression: bare `: keepalive` comment doesn't reach EventSource); got:\n%s", body)
-	}
-	if !strings.Contains(body, `"build":"`+serverInstance+`"`) {
-		t.Errorf("expected heartbeat to carry build id %q; got:\n%s", serverInstance, body)
-	}
+		body := rec.snapshot()
+		if !strings.Contains(body, "event: connected") {
+			t.Fatalf("expected 'connected' event in SSE stream; got:\n%s", body)
+		}
+		if !strings.Contains(body, "event: heartbeat") {
+			t.Fatalf("expected named 'heartbeat' event in SSE stream (Note 9b regression: bare `: keepalive` comment doesn't reach EventSource); got:\n%s", body)
+		}
+		if !strings.Contains(body, `"build":"`+serverInstance+`"`) {
+			t.Errorf("expected heartbeat to carry build id %q; got:\n%s", serverInstance, body)
+		}
+	})
 }

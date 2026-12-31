@@ -134,47 +134,10 @@ type Manager struct {
 
 	sseCancel context.CancelFunc
 
-	// SSE timing, per manager rather than per package, read and written under
-	// mu: a test that shortens its own manager's timings cannot be seen by
-	// another test's leaked poller, as a package global once was (CI caught one
-	// test writing it while another's sseConnect read it). Zero means the
-	// shipped default, so a Manager built without them behaves as production.
-	sseStallTimeoutOverride      time.Duration
-	sseReconcileIntervalOverride time.Duration
-
 	// curtainWatch is the set of curtain tags a station view reads, keyed by
 	// curtainKey; a change of reading at one of them emits EmitCurtainChanged.
 	// Copy-on-write (curtain_watch.go).
 	curtainWatch atomic.Pointer[map[string]bool]
-}
-
-// stallTimeout / reconcileInterval return this manager's SSE timings, falling
-// back to the shipped defaults.
-func (m *Manager) stallTimeout() time.Duration {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.sseStallTimeoutOverride > 0 {
-		return m.sseStallTimeoutOverride
-	}
-	return defaultSSEStallTimeout
-}
-
-func (m *Manager) reconcileInterval() time.Duration {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.sseReconcileIntervalOverride > 0 {
-		return m.sseReconcileIntervalOverride
-	}
-	return defaultSSEReconcileInterval
-}
-
-// SetSSETimingsForTest shortens this manager's SSE timings. Test-only, and
-// named so: production has no reason to move them off the defaults.
-func (m *Manager) SetSSETimingsForTest(stall, reconcile time.Duration) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.sseStallTimeoutOverride = stall
-	m.sseReconcileIntervalOverride = reconcile
 }
 
 // PollPassForTest runs one poll pass now, on the caller's goroutine.
@@ -330,7 +293,7 @@ func (m *Manager) StopWarLinkPoller() {
 // connection the two differ. Here the first failed fetch (8 s timeout, one
 // poll rate on the sim clock) is the loss (warlinkSync, warlinkLost). The
 // stream sees a closed or failed read at once, but a silent drop only when its
-// stall timer fires (sseConnect, defaultSSEStallTimeout, the wall clock), the
+// stall timer fires (sseConnect, sseStallTimeout, the wall clock), the
 // cache read as live until then; it reconnects with sseBackoff and refills the
 // cache by warlinkSync(false). A later review should move the sims to a stream
 // and delete poll mode (simwarlink FakeClient.OpenEventStream).

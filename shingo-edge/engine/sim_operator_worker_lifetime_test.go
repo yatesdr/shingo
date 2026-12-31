@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"shingo/protocol/clock"
@@ -28,28 +29,23 @@ import (
 // nil dereference inside GetOrder, as `go test -count=20 -tags sim ./engine/`
 // did.
 func TestSimOperator_AWokenReleaseWorkerSurvivesAnEngineWithNoStore(t *testing.T) {
-	m := clock.NewManual(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-	op := newTestSimOperator(m)
-	op.releasing = make(map[int64]bool)
+	synctest.Test(t, func(t *testing.T) {
+		m := clock.NewManual(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		op := newTestSimOperator(m)
+		op.releasing = make(map[int64]bool)
 
-	op.scheduleRelease(99)
+		op.scheduleRelease(99)
 
-	// Advancing before the worker has registered its waiter is harmless — the
-	// clock only fires waiters it can see — so keep advancing until the worker
-	// has woken, run, and cleared itself.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+		synctest.Wait() // the worker is in its delay
 		m.Advance(defaultSwapReleaseDelay)
+		synctest.Wait()
 		op.mu.Lock()
-		done := !op.releasing[99]
-		op.mu.Unlock()
-		if done {
-			return
+		defer op.mu.Unlock()
+		if op.releasing[99] {
+			t.Fatal("the release worker never returned. It is waiting on a clock that has been advanced " +
+				"past its delay, which means it is stuck somewhere it should not be.")
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("the release worker never returned. It is waiting on a clock that has been advanced " +
-		"well past its delay, which means it is stuck somewhere it should not be.")
+	})
 }
 
 // TestSimOperator_DwellRefusesToActOnceCancelled pins the other end.

@@ -2,27 +2,39 @@ package www
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
-// waitForType reads a client's queues until a frame of the named type arrives
-// or the timeout elapses.
+// waitForType reads a client's queues until a frame of the named type arrives,
+// the client is evicted (its queues are closed) or the timeout elapses.
 func waitForType(c *sseClient, typ string, timeout time.Duration) bool {
 	deadline := time.After(timeout)
 	for {
 		select {
-		case evt := <-c.events:
-			if evt.Type == typ {
-				return true
+		case evt, open := <-c.events:
+			if evt.Type == typ || !open {
+				return open
 			}
-		case evt := <-c.lossy:
-			if evt.Type == typ {
-				return true
+		case evt, open := <-c.lossy:
+			if evt.Type == typ || !open {
+				return open
 			}
 		case <-deadline:
 			return false
 		}
 	}
+}
+
+// hubBubble runs fn in a synctest bubble with a started hub.
+func hubBubble(t *testing.T, fn func(t *testing.T, h *EventHub)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		h := NewEventHub()
+		h.Start()
+		t.Cleanup(h.Stop)
+		fn(t, h)
+	})
 }
 
 // TestSSE_LossyFloodDoesNotEvictStateChanges pins the queue split: a client
@@ -32,36 +44,32 @@ func waitForType(c *sseClient, typ string, timeout time.Duration) bool {
 // Scar: when every topic shared one 64-slot queue, the diagnostic feeds were
 // most of the traffic (4,512 of 5,929 drops in a day at one plant), so what
 // they pushed out was everything else, order-update included.
-// serial: real time: the hub must drain the flood within 50 ms, before the durable frame
 func TestSSE_LossyFloodDoesNotEvictStateChanges(t *testing.T) {
-	h := NewEventHub()
-	h.Start()
-	defer h.Stop()
-
-	c := &sseClient{
-		events: make(chan SSEEvent, 64),
-		lossy:  make(chan SSEEvent, 16),
-		debug:  true,
-	}
-	h.register(c)
-	defer h.unregister(c)
-
-	// Well past both queues' capacity, with nothing reading.
-	for i := range 1000 {
-		h.Broadcast(SSEEvent{Type: "debug-log", Data: i})
-		if i%16 == 0 {
-			time.Sleep(time.Millisecond)
+	t.Parallel()
+	hubBubble(t, func(t *testing.T, h *EventHub) {
+		c := &sseClient{
+			events: make(chan SSEEvent, 64),
+			lossy:  make(chan SSEEvent, 16),
+			debug:  true,
 		}
-	}
-	time.Sleep(50 * time.Millisecond)
+		h.register(c)
+		defer h.unregister(c)
+		// Well past both queues' capacity, with nothing reading.
+		for i := range 1000 {
+			h.Broadcast(SSEEvent{Type: "debug-log", Data: i})
+			if i%16 == 0 {
+				synctest.Wait() // the hub empties its intake, so the client's queues take the flood
+			}
+		}
+		h.Broadcast(SSEEvent{Type: "order-update", Data: "landed"})
+		synctest.Wait() // the hub offers it before the client reads anything
 
-	h.Broadcast(SSEEvent{Type: "order-update", Data: "landed"})
-
-	if !waitForType(c, "order-update", 2*time.Second) {
-		t.Fatal("order-update was dropped after a diagnostic flood — the two " +
-			"classes are sharing capacity again, so logging and PLC polling " +
-			"can evict the frames the operator's board is edge-triggered on")
-	}
+		if !waitForType(c, "order-update", 2*time.Second) {
+			t.Fatal("order-update was dropped after a diagnostic flood — the two " +
+				"classes are sharing capacity again, so logging and PLC polling " +
+				"can evict the frames the operator's board is edge-triggered on")
+		}
+	})
 }
 
 // TestSSE_LossyDropsDoNotEvictClient pins the eviction rule. A client behind on
@@ -71,30 +79,27 @@ func TestSSE_LossyFloodDoesNotEvictStateChanges(t *testing.T) {
 // lossy queue and overflow it rather than being filtered out before.
 func TestSSE_LossyDropsDoNotEvictClient(t *testing.T) {
 	t.Parallel()
-	h := NewEventHub()
-	h.Start()
-	defer h.Stop()
+	hubBubble(t, func(t *testing.T, h *EventHub) {
+		c := &sseClient{
+			events: make(chan SSEEvent, 64),
+			lossy:  make(chan SSEEvent, 1),
+			debug:  true,
+		}
+		h.register(c)
+		defer h.unregister(c)
+		for i := range 100 {
+			h.Broadcast(SSEEvent{Type: "debug-log", Data: i})
+		}
+		synctest.Wait()
 
-	c := &sseClient{
-		events: make(chan SSEEvent, 64),
-		lossy:  make(chan SSEEvent, 1),
-		debug:  true,
-	}
-	h.register(c)
-	defer h.unregister(c)
-
-	for i := range 100 {
-		h.Broadcast(SSEEvent{Type: "debug-log", Data: i})
-	}
-	time.Sleep(100 * time.Millisecond)
-
-	if !registered(h, c) {
-		t.Fatal("client was evicted by a diagnostic flood — lossy drops must " +
-			"not evict; only a durable drop says a client lost state")
-	}
-	if c.queued.Load() != 0 {
-		t.Fatalf("queued = %d, want 0 — a lossy frame must not move the seq the heartbeat reports", c.queued.Load())
-	}
+		if !registered(h, c) {
+			t.Fatal("client was evicted by a diagnostic flood — lossy drops must " +
+				"not evict; only a durable drop says a client lost state")
+		}
+		if c.queued.Load() != 0 {
+			t.Fatalf("queued = %d, want 0 — a lossy frame must not move the seq the heartbeat reports", c.queued.Load())
+		}
+	})
 }
 
 // TestSSE_RobotPosFamilyIsOneStationExactly pins how the lossy rule takes the
@@ -145,30 +150,27 @@ func TestSSE_RobotPosFamilyIsOneStationExactly(t *testing.T) {
 // the one it lost, so a flood must not end its stream.
 func TestSSE_RobotPosDropsDoNotEvictClient(t *testing.T) {
 	t.Parallel()
-	h := NewEventHub()
-	h.Start()
-	defer h.Stop()
+	hubBubble(t, func(t *testing.T, h *EventHub) {
+		c := &sseClient{
+			events: make(chan SSEEvent, 64),
+			lossy:  make(chan SSEEvent, 1),
+			topics: map[string]bool{"robot-pos.4": true},
+		}
+		h.register(c)
+		defer h.unregister(c)
+		for i := range 100 {
+			h.Broadcast(SSEEvent{Type: "robot-pos.4", Data: i})
+		}
+		synctest.Wait()
 
-	c := &sseClient{
-		events: make(chan SSEEvent, 64),
-		lossy:  make(chan SSEEvent, 1),
-		topics: map[string]bool{"robot-pos.4": true},
-	}
-	h.register(c)
-	defer h.unregister(c)
-
-	for i := range 100 {
-		h.Broadcast(SSEEvent{Type: "robot-pos.4", Data: i})
-	}
-	time.Sleep(100 * time.Millisecond)
-
-	if !registered(h, c) {
-		t.Fatal("a robot-pos flood evicted the panel's client: the family must be shed, never evict")
-	}
-	if len(c.events) != 0 || c.queued.Load() != 0 {
-		t.Fatalf("robot-pos frames reached the durable queue (%d queued, seq %d): they ride the lossy one",
-			len(c.events), c.queued.Load())
-	}
+		if !registered(h, c) {
+			t.Fatal("a robot-pos flood evicted the panel's client: the family must be shed, never evict")
+		}
+		if len(c.events) != 0 || c.queued.Load() != 0 {
+			t.Fatalf("robot-pos frames reached the durable queue (%d queued, seq %d): they ride the lossy one",
+				len(c.events), c.queued.Load())
+		}
+	})
 }
 
 // TestSSE_PLCStatusStaysDurable guards the classification. plc-status is keyed

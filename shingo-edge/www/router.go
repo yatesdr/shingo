@@ -79,8 +79,8 @@ type Handlers struct {
 	// specChangeWindow is how long specChangeLoop absorbs further doorbells
 	// before it publishes. A field, not a package var: the loop reads it from
 	// its own goroutine, so a parallel test shrinking a shared var would race
-	// it. A test that wants a short window sets this on its own Handlers
-	// before the loop starts, or passes WithCoalescingWindows to NewRouter.
+	// it. A test that wants a short window passes WithCoalescingWindows to
+	// NewRouter.
 	specChangeWindow time.Duration
 
 	// onPlantSpecChange is the plant-claims publisher's per-process hook and

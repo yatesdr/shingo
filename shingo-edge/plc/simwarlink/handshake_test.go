@@ -4,9 +4,11 @@ package simwarlink
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"shingo/protocol/clock"
+	"shingo/protocol/testutil"
 	"shingoedge/config"
 	"shingoedge/plc"
 )
@@ -33,58 +35,41 @@ func (nopEmitter) EmitCurtainChanged()                                {}
 // TestFakeHandshakeWithRealManager: the fake satisfies the discovery handshake
 // against the real plc.Manager (poll loop → ListPLCs/ListTags → cache →
 // IsConnected), so the WarlinkPLC/WarlinkTag shapes match what the manager
-// consumes. The WarLink poll runs on the process clock (clock.Default, real
-// time here), so the test uses a short poll rate and waits for the first tick.
+// consumes.
 func TestFakeHandshakeWithRealManager(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.WarLink.Mode = "poll"
-	cfg.WarLink.PollRate = 20 * time.Millisecond
-	cfg.Sim = config.SimConfig{
-		Enabled: true,
-		Processes: []config.SimProcessConfig{
-			{PLCName: "PRESS-1", TagName: "PRESS-1_COUNTER", TickInterval: time.Second, UOPPerTick: 1},
-		},
-	}
-
-	ctx := t.Context()
-	fake := NewFakeClient(ctx, cfg.Sim, clock.Real())
-
-	// db=nil is safe: the WarLink poll loop does discovery only; reporting-point
-	// polling (which touches the DB) is a separate loop not started here.
-	mgr := plc.NewManager(nil, cfg.WarLink, cfg.PollRate, cfg.Counter.JumpThreshold, nopEmitter{}, fake)
-	mgr.StartWarLinkPoller()
-	defer mgr.StopWarLinkPoller()
-
-	if !waitFor(2*time.Second, func() bool { return mgr.IsConnected("PRESS-1") }) {
-		t.Fatal("manager never saw PRESS-1 as Connected via the fake handshake")
-	}
-
-	// The counter tag must be in the manager's cache (proves ListTags shape +
-	// key-prefix stripping line up with applyTags/ReadTag). The poll marks the
-	// PLC Connected and releases its lock before applyTags fills the cache, so
-	// the tag lands a moment after IsConnected turns true: wait for it.
-	var v any
-	var err error
-	if !waitFor(2*time.Second, func() bool {
-		v, err = mgr.ReadTag("PRESS-1", "PRESS-1_COUNTER")
-		return err == nil
-	}) {
-		t.Fatalf("ReadTag after handshake: %v", err)
-	}
-	if _, ok := toInt(v); !ok {
-		t.Fatalf("cached tag value not numeric: %T(%v)", v, v)
-	}
-}
-
-func waitFor(d time.Duration, cond func() bool) bool {
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return true
+	synctest.Test(t, func(t *testing.T) {
+		cfg := &config.Config{}
+		cfg.WarLink.Mode = "poll"
+		cfg.WarLink.PollRate = 2 * time.Second
+		cfg.Sim = config.SimConfig{
+			Enabled: true,
+			Processes: []config.SimProcessConfig{
+				{PLCName: "PRESS-1", TagName: "PRESS-1_COUNTER", TickInterval: time.Second, UOPPerTick: 1},
+			},
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	return cond()
+
+		ctx := t.Context()
+		fake := NewFakeClient(ctx, cfg.Sim, clock.Real())
+
+		// db=nil is safe: the WarLink poll loop does discovery only; reporting-point
+		// polling (which touches the DB) is a separate loop not started here.
+		mgr := plc.NewManager(nil, cfg.WarLink, cfg.PollRate, cfg.Counter.JumpThreshold, nopEmitter{}, fake)
+		mgr.StartWarLinkPoller()
+		defer mgr.StopWarLinkPoller()
+
+		synctest.Wait() // the first poll
+		if !mgr.IsConnected("PRESS-1") {
+			t.Fatal("manager never saw PRESS-1 as Connected via the fake handshake")
+		}
+
+		// The counter tag must be in the manager's cache (proves ListTags shape +
+		// key-prefix stripping line up with applyTags/ReadTag).
+		v, err := mgr.ReadTag("PRESS-1", "PRESS-1_COUNTER")
+		testutil.MustNoErr(t, err, "ReadTag after handshake")
+		if _, ok := toInt(v); !ok {
+			t.Fatalf("cached tag value not numeric: %T(%v)", v, v)
+		}
+	})
 }
 
 func toInt(v any) (int64, bool) {

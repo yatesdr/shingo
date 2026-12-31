@@ -12,21 +12,18 @@ import (
 	"time"
 )
 
-// defaultSSEReconcileInterval is how often SSE mode re-runs the
-// level-triggered warlinkPollTick while a stream is up, so a stale per-PLC
-// status cannot persist (the rationale is at its use site in sseConnect). 60s
-// is chosen against the failure it bounds, not against load: one REST call a
-// minute. A const: the loop reads the per-Manager override (Manager's SSE
-// timing fields), which a test sets for its own manager alone.
-const defaultSSEReconcileInterval = 60 * time.Second
+// sseReconcileInterval is how often SSE mode re-reads WarLink's PLCs and tags
+// (warlinkSync) while a stream is up, so a stale per-PLC status cannot persist
+// (the rationale is at its use site in sseConnect). 60s is chosen against the
+// failure it bounds, not against load: one REST call a minute.
+const sseReconcileInterval = 60 * time.Second
 
-// defaultSSEStallTimeout is how long an SSE stream may deliver nothing (no
-// events, no keepalives) before it is declared dead and reconnected. WarLink
-// sends a keepalive comment every 30s, so a healthy stream resets it
-// constantly; 120s of silence means the TCP path is dead, typically a silent
-// WiFi drop on the edge Pi. A const for the same reason as
-// defaultSSEReconcileInterval, and overridden the same way.
-const defaultSSEStallTimeout = 120 * time.Second
+// sseStallTimeout is how long an SSE stream may deliver nothing (no events, no
+// keepalives) before it is declared dead and reconnected. WarLink sends a
+// keepalive comment every 30s, so a healthy stream resets it constantly; 120s
+// of silence means the TCP path is dead, typically a silent WiFi drop on the
+// edge Pi.
+const sseStallTimeout = 120 * time.Second
 
 // --- SSE event payload types (from WarLink) ---
 
@@ -131,14 +128,13 @@ func (m *Manager) sseConnect() error {
 	// read loop tells this cancellation from a shutdown: a stall returns an
 	// error and reconnects, a stop returns nil.
 	// PIN: TestSSE_StallReconnects
-	stallTimeout := m.stallTimeout()
 	stalled := make(chan struct{})
-	stallTimer := time.NewTimer(stallTimeout)
+	stallTimer := time.NewTimer(sseStallTimeout)
 	defer stallTimer.Stop()
 	go func() {
 		select {
 		case <-stallTimer.C:
-			log.Printf("WarLink SSE stall detected (no data for %s), reconnecting", stallTimeout)
+			log.Printf("WarLink SSE stall detected (no data for %s), reconnecting", sseStallTimeout)
 			close(stalled)
 			cancel()
 		case <-ctx.Done():
@@ -163,7 +159,7 @@ func (m *Manager) sseConnect() error {
 			// kills the loop.
 			select {
 			case <-stalled:
-				return fmt.Errorf("SSE stall: no data for %s", stallTimeout)
+				return fmt.Errorf("SSE stall: no data for %s", sseStallTimeout)
 			default:
 			}
 			if err == io.EOF || ctx.Err() != nil {
@@ -184,7 +180,7 @@ func (m *Manager) sseConnect() error {
 			default:
 			}
 		}
-		stallTimer.Reset(stallTimeout)
+		stallTimer.Reset(sseStallTimeout)
 		if !isEvent {
 			continue
 		}
@@ -202,11 +198,11 @@ func (m *Manager) sseConnect() error {
 	}
 }
 
-// sseReconcileLoop re-runs the level-triggered warlinkPollTick every
-// sseReconcileInterval until ctx is cancelled. Returns when the SSE
+// sseReconcileLoop runs warlinkSync every sseReconcileInterval until ctx is
+// cancelled. Returns when the SSE
 // connection it belongs to goes away, so each connection owns exactly one.
 func (m *Manager) sseReconcileLoop(ctx context.Context) {
-	t := time.NewTicker(m.reconcileInterval())
+	t := time.NewTicker(sseReconcileInterval)
 	defer t.Stop()
 	for {
 		select {

@@ -145,7 +145,7 @@ func TestEngineStop_WaitsForTheLoopsStartLaunched(t *testing.T) {
 	eng.SetEphemeralLink(link)
 	eng.Start()
 	eng.OfferEphemeralTopic(topic)
-	eventually(t, "the feed's link opened", func() bool {
+	testutil.Eventually(t, 10*time.Second, func() bool { // the feed's link opened
 		starts, _, _ := link.state()
 		return len(starts) == 1
 	})

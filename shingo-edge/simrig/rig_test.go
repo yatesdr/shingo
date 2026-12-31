@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"shingo/protocol"
@@ -220,39 +221,38 @@ func TestRig_NarrowsAnAnswerOnItsAsk(t *testing.T) {
 // its delay, hands its word to the router only once the clock answers, and
 // the word behind it waits its turn.
 func TestRig_DelayHandsTheWordOnLateAndInOrder(t *testing.T) {
-	tr := newTestRig()
-	h := &handled{}
-	in := tr.Wrap(h.next)
-	if _, err := tr.Arm(Spec{Action: ActionDelay, Kind: protocol.SubjectBinPickedUp, Delay: 2 * time.Second}); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() { // the Edge's reader: one word at a time
-		in(dataWord(t, "late", protocol.SubjectBinPickedUp, protocol.BinPickedUp{BinID: 7, Location: "N1"}))
-		in(landed(t, "behind", "N2", 8))
-		close(done)
-	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for !contains(tr.log.all(), "sim rig: delay #1 fired (1 of 1): kind=transit.bin_picked_up id=late node=N1 bin=7 held 2s on the sim clock; every word behind it waits") {
-		if time.Now().After(deadline) {
+	synctest.Test(t, func(t *testing.T) {
+		tr := newTestRig()
+		h := &handled{}
+		in := tr.Wrap(h.next)
+		if _, err := tr.Arm(Spec{Action: ActionDelay, Kind: protocol.SubjectBinPickedUp, Delay: 2 * time.Second}); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { // the Edge's reader: one word at a time
+			in(dataWord(t, "late", protocol.SubjectBinPickedUp, protocol.BinPickedUp{BinID: 7, Location: "N1"}))
+			in(landed(t, "behind", "N2", 8))
+			close(done)
+		}()
+		synctest.Wait()
+		if !contains(tr.log.all(), "sim rig: delay #1 fired (1 of 1): kind=transit.bin_picked_up id=late node=N1 bin=7 held 2s on the sim clock; every word behind it waits") {
 			t.Fatalf("the delay never fired; log %q", tr.log.all())
 		}
-		time.Sleep(time.Millisecond)
-	}
-	if got := h.got(); got != "" {
-		t.Fatalf("handled %q before the clock answered", got)
-	}
-	tr.release <- time.Time{}
-	<-done
-	if got := h.got(); got != "late,behind" {
-		t.Fatalf("handled %q; want the late word, then the one behind it", got)
-	}
-	if len(tr.asked) != 1 || tr.asked[0] != 2*time.Second {
-		t.Fatalf("asked the clock for %v; want one 2s wait", tr.asked)
-	}
-	if !contains(tr.log.all(), "sim rig: delay #1 applied kind=transit.bin_picked_up id=late node=N1 bin=7") {
-		t.Fatalf("log %q lacks the applied line", tr.log.all())
-	}
+		if got := h.got(); got != "" {
+			t.Fatalf("handled %q before the clock answered", got)
+		}
+		tr.release <- time.Time{}
+		<-done
+		if got := h.got(); got != "late,behind" {
+			t.Fatalf("handled %q; want the late word, then the one behind it", got)
+		}
+		if len(tr.asked) != 1 || tr.asked[0] != 2*time.Second {
+			t.Fatalf("asked the clock for %v; want one 2s wait", tr.asked)
+		}
+		if !contains(tr.log.all(), "sim rig: delay #1 applied kind=transit.bin_picked_up id=late node=N1 bin=7") {
+			t.Fatalf("log %q lacks the applied line", tr.log.all())
+		}
+	})
 }
 
 // TestRig_KillExitsBeforeTheHandler: a kill rig logs, exits with

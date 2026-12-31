@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	kafkago "github.com/segmentio/kafka-go"
@@ -78,57 +79,60 @@ func (r idleReader) Close() error {
 // answers for the durable topic.
 func TestEphemeral_OpenOnlyBetweenStartAndStopAndNeverWaits(t *testing.T) {
 	t.Parallel()
-	if w := newEphemeralWriter([]string{"127.0.0.1:1"}); w.MaxAttempts != 1 || w.RequiredAcks != kafkago.RequireOne {
-		t.Fatalf("writer attempts=%d acks=%v, want one attempt at RequireOne", w.MaxAttempts, w.RequiredAcks)
-	}
-	stuck := &stuckWriter{release: make(chan struct{}), closed: make(chan struct{})}
-	c := NewClient(func() config.MessagingConfig {
-		return config.MessagingConfig{Kafka: config.KafkaConfig{Brokers: []string{"127.0.0.1:1"}}}
-	})
-	c.openEphemeral = func([]string, string) ephemeralReader { return idleReader{closed: make(chan struct{})} }
-	c.openEphemeralWriter = func([]string) ephemeralWriter { return stuck }
-	env, err := protocol.NewEnvelope(protocol.TypeRobotWatch, protocol.Address{Role: protocol.RoleEdge, Station: "edge.a"},
-		protocol.Address{Role: protocol.RoleCore}, &protocol.RobotWatch{})
-	testutil.MustNoErr(t, err, "")
-	if err := c.PublishEphemeral(env); !errors.Is(err, errEphemeralClosed) {
-		t.Fatalf("publish before the topic is open = %v, want errEphemeralClosed", err)
-	}
-	testutil.MustNoErr(t, c.StartEphemeral("shingo.ephemeral", func([]byte) {}), "start")
-	start := time.Now()
-	accepted, dropped := 0, 0
-	for range 30 {
-		switch err := c.PublishEphemeral(env); {
-		case err == nil:
-			accepted++
-		case errors.Is(err, errEphemeralBehind):
-			dropped++
-		default:
-			t.Fatalf("publish while open: %v", err)
+	synctest.Test(t, func(t *testing.T) {
+		if w := newEphemeralWriter([]string{"127.0.0.1:1"}); w.MaxAttempts != 1 || w.RequiredAcks != kafkago.RequireOne {
+			t.Fatalf("writer attempts=%d acks=%v, want one attempt at RequireOne", w.MaxAttempts, w.RequiredAcks)
 		}
-	}
-	if d := time.Since(start); d > 500*time.Millisecond {
-		t.Errorf("30 publishes behind a broker that never answers took %s, want them queued or dropped at once", d)
-	}
-	if accepted > ephemeralQueue+1 || dropped == 0 {
-		t.Errorf("accepted %d and dropped %d, want at most the queue (%d) plus the one being written", accepted, dropped, ephemeralQueue)
-	}
-	c.StopEphemeral()
-	c.StopEphemeral()
-	if err := c.PublishEphemeral(env); !errors.Is(err, errEphemeralClosed) {
-		t.Errorf("publish after the topic closed = %v, want errEphemeralClosed", err)
-	}
-	close(stuck.release)
-	select {
-	case <-stuck.closed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the writer was not closed once its queue drained")
-	}
-	stuck.mu.Lock()
-	if stuck.writes != accepted {
-		t.Errorf("the writer was handed %d messages for %d accepted, want each exactly once", stuck.writes, accepted)
-	}
-	stuck.mu.Unlock()
-	if _, _, ever := c.LastPublish(); ever {
-		t.Error("an ephemeral publish moved LastPublish, which answers for the durable topic")
-	}
+		stuck := &stuckWriter{release: make(chan struct{}), closed: make(chan struct{})}
+		c := NewClient(func() config.MessagingConfig {
+			return config.MessagingConfig{Kafka: config.KafkaConfig{Brokers: []string{"127.0.0.1:1"}}}
+		})
+		c.openEphemeral = func([]string, string) ephemeralReader { return idleReader{closed: make(chan struct{})} }
+		c.openEphemeralWriter = func([]string) ephemeralWriter { return stuck }
+		env, err := protocol.NewEnvelope(protocol.TypeRobotWatch, protocol.Address{Role: protocol.RoleEdge, Station: "edge.a"},
+			protocol.Address{Role: protocol.RoleCore}, &protocol.RobotWatch{})
+		testutil.MustNoErr(t, err, "")
+		if err := c.PublishEphemeral(env); !errors.Is(err, errEphemeralClosed) {
+			t.Fatalf("publish before the topic is open = %v, want errEphemeralClosed", err)
+		}
+		testutil.MustNoErr(t, c.StartEphemeral("shingo.ephemeral", func([]byte) {}), "start")
+		start := time.Now()
+		accepted, dropped := 0, 0
+		for range 30 {
+			switch err := c.PublishEphemeral(env); {
+			case err == nil:
+				accepted++
+			case errors.Is(err, errEphemeralBehind):
+				dropped++
+			default:
+				t.Fatalf("publish while open: %v", err)
+			}
+		}
+		if d := time.Since(start); d != 0 {
+			t.Errorf("30 publishes behind a broker that never answers took %s, want them queued or dropped at once", d)
+		}
+		if accepted > ephemeralQueue+1 || dropped == 0 {
+			t.Errorf("accepted %d and dropped %d, want at most the queue (%d) plus the one being written", accepted, dropped, ephemeralQueue)
+		}
+		c.StopEphemeral()
+		c.StopEphemeral()
+		if err := c.PublishEphemeral(env); !errors.Is(err, errEphemeralClosed) {
+			t.Errorf("publish after the topic closed = %v, want errEphemeralClosed", err)
+		}
+		close(stuck.release)
+		synctest.Wait()
+		select {
+		case <-stuck.closed:
+		default:
+			t.Fatal("the writer was not closed once its queue drained")
+		}
+		stuck.mu.Lock()
+		if stuck.writes != accepted {
+			t.Errorf("the writer was handed %d messages for %d accepted, want each exactly once", stuck.writes, accepted)
+		}
+		stuck.mu.Unlock()
+		if _, _, ever := c.LastPublish(); ever {
+			t.Error("an ephemeral publish moved LastPublish, which answers for the durable topic")
+		}
+	})
 }

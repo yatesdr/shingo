@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"shingo/protocol"
@@ -62,8 +63,8 @@ func (l *fakeEphemeralLink) state() (starts []string, stops int, watches []proto
 }
 
 // robotWatchEngine is an engine with only what the feed reads, its loop
-// running at a resend interval of every, and a log the test can read.
-func robotWatchEngine(t *testing.T, configured string, every time.Duration) (*Engine, *fakeEphemeralLink, func() []string) {
+// running at a resend interval of watchEvery, and a log the test can read.
+func robotWatchEngine(t *testing.T, configured string) (*Engine, *fakeEphemeralLink, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	var lines []string
@@ -77,7 +78,7 @@ func robotWatchEngine(t *testing.T, configured string, every time.Duration) (*En
 		debugFn:  func(string, ...any) {},
 		stopChan: make(chan struct{}),
 	}
-	e.startRobotWatchLoop(every)
+	e.startRobotWatchLoop(watchEvery)
 	t.Cleanup(func() { close(e.stopChan) })
 	link := &fakeEphemeralLink{}
 	e.SetEphemeralLink(link)
@@ -88,16 +89,8 @@ func robotWatchEngine(t *testing.T, configured string, every time.Duration) (*En
 	}
 }
 
-// eventually waits up to 2 s for cond, the loop being on its own goroutine.
-func eventually(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	for deadline := time.Now().Add(2 * time.Second); !cond(); {
-		if time.Now().After(deadline) {
-			t.Fatalf("after 2 s: %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
+// watchEvery is the resend interval the tests' loops run at.
+const watchEvery = 5 * time.Second
 
 // TestRobotWatch_SentOnlyWhileShownAndNamed pins the Edge's sender: no topic
 // from Core, no link and no watch; a named topic opens the link; the watch is
@@ -106,62 +99,64 @@ func eventually(t *testing.T, what string, cond func() bool) {
 // closes the link. Nothing of it is logged.
 func TestRobotWatch_SentOnlyWhileShownAndNamed(t *testing.T) {
 	t.Parallel()
-	e, link, logged := robotWatchEngine(t, "shingo.ephemeral", 30*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		e, link, logged := robotWatchEngine(t, "shingo.ephemeral")
 
-	e.SetRobotWatch(1, []string{"u-2", "u-1", "", "u-2"})
-	time.Sleep(100 * time.Millisecond)
-	if starts, _, watches := link.state(); len(starts) != 0 || len(watches) != 0 {
-		t.Fatalf("with no topic named by Core: starts %v, %d watches; want none of either", starts, len(watches))
-	}
+		e.SetRobotWatch(1, []string{"u-2", "u-1", "", "u-2"})
+		time.Sleep(10 * watchEvery)
+		if starts, _, watches := link.state(); len(starts) != 0 || len(watches) != 0 {
+			t.Fatalf("with no topic named by Core: starts %v, %d watches; want none of either", starts, len(watches))
+		}
 
-	e.OfferEphemeralTopic("shingo.ephemeral")
-	eventually(t, "the named topic opened and one watch went", func() bool {
+		e.OfferEphemeralTopic("shingo.ephemeral")
+		synctest.Wait()
 		starts, _, watches := link.state()
-		return len(starts) == 1 && len(watches) >= 1
-	})
-	if !e.RobotPositionsAvailable() {
-		t.Error("the link is open and RobotPositionsAvailable says not")
-	}
-	_, _, watches := link.state()
-	if w := watches[0]; link.from[0] != "edge.a" || !slices.Equal(w.OrderUUIDs, []string{"u-1", "u-2"}) {
-		t.Errorf("first watch = %+v, want edge.a watching [u-1 u-2]", w)
-	}
+		if len(starts) != 1 || len(watches) != 1 {
+			t.Fatalf("the topic named: starts %v, %d watches; want it opened once and one watch sent at once", starts, len(watches))
+		}
+		if !e.RobotPositionsAvailable() {
+			t.Error("the link is open and RobotPositionsAvailable says not")
+		}
+		if w := watches[0]; link.from[0] != "edge.a" || !slices.Equal(w.OrderUUIDs, []string{"u-1", "u-2"}) {
+			t.Errorf("first watch = %+v, want edge.a watching [u-1 u-2]", w)
+		}
 
-	// A second operator station: the union, at once.
-	e.SetRobotWatch(2, []string{"u-3", "u-1"})
-	eventually(t, "the union [u-1 u-2 u-3] went", func() bool {
-		_, _, ws := link.state()
-		return slices.Equal(ws[len(ws)-1].OrderUUIDs, []string{"u-1", "u-2", "u-3"})
-	})
-	// And again on the interval while shown: two resends with no change. Waited
-	// for (eventually's 2 s, about 65 intervals), not counted over a fixed 150
-	// ms: under a gate's load the timer can fire once in 150 ms, which reads as
-	// "not resent". A loop that stops resending still fails here.
-	_, _, before := link.state()
-	eventually(t, "two watches resent on the interval with nothing changed", func() bool {
-		_, _, after := link.state()
-		return len(after)-len(before) >= 2
-	})
+		// A second operator station: the union, at once.
+		e.SetRobotWatch(2, []string{"u-3", "u-1"})
+		synctest.Wait()
+		if _, _, ws := link.state(); len(ws) != 2 || !slices.Equal(ws[1].OrderUUIDs, []string{"u-1", "u-2", "u-3"}) {
+			t.Errorf("a second station's set: watches %+v, want one more, of [u-1 u-2 u-3]", ws)
+		}
+		// And again on the interval while shown, with no change.
+		time.Sleep(3*watchEvery + watchEvery/2)
+		if _, _, ws := link.state(); len(ws) != 5 {
+			t.Errorf("three intervals with nothing changed: %d watches in all, want 5 (one resend each)", len(ws))
+		}
 
-	// Nothing shown: nothing sent.
-	e.SetRobotWatch(1, nil)
-	e.SetRobotWatch(2, []string{})
-	time.Sleep(60 * time.Millisecond)
-	_, _, cleared := link.state()
-	time.Sleep(150 * time.Millisecond)
-	if _, _, later := link.state(); len(later) != len(cleared) {
-		t.Errorf("with nothing shown %d more watches were sent, want none (Core's lease lapses)", len(later)-len(cleared))
-	}
+		// Nothing shown: nothing sent.
+		e.SetRobotWatch(1, nil)
+		e.SetRobotWatch(2, []string{})
+		synctest.Wait()
+		_, _, cleared := link.state()
+		time.Sleep(10 * watchEvery)
+		_, _, later := link.state()
+		if len(later) != len(cleared) || slices.ContainsFunc(later, func(w protocol.RobotWatch) bool { return len(w.OrderUUIDs) == 0 }) {
+			t.Errorf("with nothing shown: watches %+v after %+v, want no more and none empty (Core's lease lapses)", later, cleared)
+		}
 
-	// Core stops naming the topic: the link closes.
-	e.OfferEphemeralTopic("")
-	eventually(t, "the link closed", func() bool { _, stops, _ := link.state(); return stops == 1 })
-	if e.RobotPositionsAvailable() {
-		t.Error("the link is closed and RobotPositionsAvailable says open")
-	}
-	if l := logged(); len(l) != 0 {
-		t.Errorf("the feed logged %q; with nothing wrong it says nothing", l)
-	}
+		// Core stops naming the topic: the link closes.
+		e.OfferEphemeralTopic("")
+		synctest.Wait()
+		if _, stops, _ := link.state(); stops != 1 {
+			t.Errorf("the topic no longer named: the link closed %d times, want once", stops)
+		}
+		if e.RobotPositionsAvailable() {
+			t.Error("the link is closed and RobotPositionsAvailable says open")
+		}
+		if l := logged(); len(l) != 0 {
+			t.Errorf("the feed logged %q; with nothing wrong it says nothing", l)
+		}
+	})
 }
 
 // TestRobotWatch_AnotherTopicThanConfiguredStaysClosed pins the Edge's own
@@ -170,28 +165,32 @@ func TestRobotWatch_SentOnlyWhileShownAndNamed(t *testing.T) {
 // nothing at all.
 func TestRobotWatch_AnotherTopicThanConfiguredStaysClosed(t *testing.T) {
 	t.Parallel()
-	e, link, logged := robotWatchEngine(t, "shingo.ephemeral", 30*time.Millisecond)
-	e.SetRobotWatch(1, []string{"u-1"})
-	for range 3 {
+	synctest.Test(t, func(t *testing.T) {
+		e, link, logged := robotWatchEngine(t, "shingo.ephemeral")
+		e.SetRobotWatch(1, []string{"u-1"})
+		for range 3 {
+			e.OfferEphemeralTopic("plant.other")
+			synctest.Wait()
+			e.OfferEphemeralTopic("")
+			synctest.Wait()
+		}
 		e.OfferEphemeralTopic("plant.other")
-		e.OfferEphemeralTopic("")
-	}
-	e.OfferEphemeralTopic("plant.other")
-	time.Sleep(100 * time.Millisecond)
-	if starts, _, watches := link.state(); len(starts) != 0 || len(watches) != 0 {
-		t.Fatalf("a topic this Edge is not configured for: starts %v, %d watches; want none", starts, len(watches))
-	}
-	if l := logged(); len(l) != 1 || !strings.Contains(l[0], "plant.other") {
-		t.Errorf("logged %q, want one line naming the mismatch", l)
-	}
+		time.Sleep(10 * watchEvery)
+		if starts, _, watches := link.state(); len(starts) != 0 || len(watches) != 0 {
+			t.Fatalf("a topic this Edge is not configured for: starts %v, %d watches; want none", starts, len(watches))
+		}
+		if l := logged(); len(l) != 1 || !strings.Contains(l[0], "plant.other") {
+			t.Errorf("logged %q, want one line naming the mismatch", l)
+		}
 
-	off, offLink, offLogged := robotWatchEngine(t, "", 30*time.Millisecond)
-	off.SetRobotWatch(1, []string{"u-1"})
-	off.OfferEphemeralTopic("shingo.ephemeral")
-	time.Sleep(100 * time.Millisecond)
-	if starts, _, _ := offLink.state(); len(starts) != 0 || len(offLogged()) != 0 {
-		t.Errorf("an Edge configured off opened %v and logged %q; want nothing", starts, offLogged())
-	}
+		off, offLink, offLogged := robotWatchEngine(t, "")
+		off.SetRobotWatch(1, []string{"u-1"})
+		off.OfferEphemeralTopic("shingo.ephemeral")
+		time.Sleep(10 * watchEvery)
+		if starts, _, _ := offLink.state(); len(starts) != 0 || len(offLogged()) != 0 {
+			t.Errorf("an Edge configured off opened %v and logged %q; want nothing", starts, offLogged())
+		}
+	})
 }
 
 // TestHandleRobotPositions_LatestPerShownOrderInMemory pins the intake: only

@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"shingo/protocol/testutil"
@@ -129,282 +131,172 @@ func setTestURL(cfg *config.Config, tsURL string) {
 	cfg.WarLink.Port = p
 }
 
-// newTestServer creates a mock WarLink server that serves both REST endpoints
-// and SSE events. restPLCs is the JSON response for GET /api/, sseEvents are
-// written to /api/events after connection.
-func newTestServer(restPLCs string, sseHandler func(w http.ResponseWriter, r *http.Request)) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/":
+// startStream is streamManager on a WarLink whose PLCs are always restPLCs, and
+// what the manager emits.
+func startStream(t *testing.T, restPLCs string, stream http.HandlerFunc) (*Manager, *mockEmitter) {
+	t.Helper()
+	m := streamManager(t, func() string { return restPLCs }, stream)
+	return m, m.emitter.(*mockEmitter)
+}
+
+// streamManager is a manager in SSE mode, started, on a WarLink that answers GET
+// /api/ with restPLCs, every tag list empty, and /api/events with stream. Both
+// are in the calling synctest bubble, on its in-memory network, and end with
+// the test.
+func streamManager(t *testing.T, restPLCs func() string, stream http.HandlerFunc) *Manager {
+	t.Helper()
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/":
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, restPLCs)
-		case r.URL.Path == "/api/events":
-			sseHandler(w, r)
+			fmt.Fprint(w, restPLCs())
+		case "/api/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			stream(w, r)
 		default:
-			// Tags endpoint: return empty map for any PLC
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, "{}")
 		}
 	}))
+	transport := srv.Client().Transport // the first Client call sets srv.URL
+	wl := NewWarlinkClient(srv.URL + "/api").(*httpWarlinkClient)
+	wl.client.Transport, wl.sseClient.Transport = transport, transport
+	cfg := config.Defaults()
+	cfg.WarLink.Mode = "sse"
+	m := newTestManager(nil, cfg, &mockEmitter{}, wl)
+	m.StartWarLinkPoller()
+	t.Cleanup(m.Stop)
+	t.Cleanup(m.StopWarLinkPoller)
+	return m
+}
+
+// keepalives is a stream with nothing to say: WarLink's comment every 30 s.
+func keepalives(w http.ResponseWriter, r *http.Request) {
+	for r.Context().Err() == nil {
+		fmt.Fprint(w, ": keepalive\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(30 * time.Second)
+	}
+}
+
+// said is a stream that sends each frame, a second after the one before, then
+// stays open until the client goes.
+func said(frames ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		for _, f := range append([]string{": connected"}, frames...) {
+			fmt.Fprintf(w, "%s\n\n", f)
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Second)
+		}
+		<-r.Context().Done()
+	}
+}
+
+// settled lets ten seconds pass, longer than any stream here has frames for.
+func settled() {
+	time.Sleep(10 * time.Second)
+	synctest.Wait()
 }
 
 func TestSSE_RESTBootstrapAndValueChange(t *testing.T) {
 	t.Parallel()
-	ts := newTestServer(
-		`[{"name":"PLC1","status":"Connected","product_name":"1756-L83E"}]`,
-		func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher := w.(http.Flusher)
+	synctest.Test(t, func(t *testing.T) {
+		m, emitter := startStream(t, `[{"name":"PLC1","status":"Connected","product_name":"1756-L83E"}]`,
+			said("event: value-change\ndata: {\"plc\":\"PLC1\",\"tag\":\"Counter1\",\"value\":42,\"type\":\"DINT\"}"))
+		settled()
 
-			// Wait for REST bootstrap to complete, then send value-change
-			// Server-side event pacing on localhost: deterministic, not an async wait.
-			time.Sleep(100 * time.Millisecond)
-
-			fmt.Fprintf(w, "event: value-change\ndata: {\"plc\":\"PLC1\",\"tag\":\"Counter1\",\"value\":42,\"type\":\"DINT\"}\n\n")
-			flusher.Flush()
-
-			// Server-side event pacing on localhost: deterministic, not an async wait.
-			time.Sleep(200 * time.Millisecond)
-		},
-	)
-	defer ts.Close()
-
-	emitter := &mockEmitter{}
-	cfg := config.Defaults()
-	setTestURL(cfg, ts.URL)
-	cfg.WarLink.Mode = "sse"
-
-	m := newTestManager(nil, cfg, emitter, nil)
-
-	m.StartWarLinkPoller()
-
-	emitter.waitFor(t, "warlink_connected", 2*time.Second)
-	emitter.waitFor(t, "plc_connected:PLC1", 2*time.Second)
-
-	// Wait for value-change to be processed
-	// Poll until the value-change event is reflected in ReadTag.
-	testutil.Eventually(t, 2*time.Second, func() bool {
-		val, err := m.ReadTag("PLC1", "Counter1")
-		if err != nil {
-			return false
+		if got, want := emitter.getEvents(), []string{"plc_connected:PLC1", "warlink_connected"}; !slices.Equal(got, want) {
+			t.Errorf("events %v, want %v", got, want)
 		}
-		v, ok := val.(float64)
-		return ok && v == 42
+		val, err := m.ReadTag("PLC1", "Counter1")
+		testutil.MustNoErr(t, err, "ReadTag")
+		if v, ok := val.(float64); !ok || v != 42 {
+			t.Errorf("tag value = %v (%T), want 42", val, val)
+		}
 	})
-
-	val, err := m.ReadTag("PLC1", "Counter1")
-	testutil.MustNoErr(t, err, "ReadTag")
-	if v, ok := val.(float64); !ok || v != 42 {
-		t.Errorf("tag value = %v (%T), want 42", val, val)
-	}
-
-	m.StopWarLinkPoller()
-	m.Stop()
 }
 
 func TestSSE_StatusChange(t *testing.T) {
 	t.Parallel()
-	ts := newTestServer(
-		`[{"name":"PLC1","status":"Connected"}]`,
-		func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher := w.(http.Flusher)
+	synctest.Test(t, func(t *testing.T) {
+		m, emitter := startStream(t, `[{"name":"PLC1","status":"Connected"}]`,
+			said("event: status-change\ndata: {\"plc\":\"PLC1\",\"status\":\"disconnected\",\"error\":\"timeout\"}"))
+		settled()
 
-			// Server-side event pacing on localhost: deterministic, not an async wait.
-			time.Sleep(100 * time.Millisecond)
-
-			// PLC disconnects
-			fmt.Fprintf(w, "event: status-change\ndata: {\"plc\":\"PLC1\",\"status\":\"disconnected\",\"error\":\"timeout\"}\n\n")
-			flusher.Flush()
-
-			// Server-side event pacing on localhost: deterministic, not an async wait.
-			time.Sleep(200 * time.Millisecond)
-		},
-	)
-	defer ts.Close()
-
-	emitter := &mockEmitter{}
-	cfg := config.Defaults()
-	setTestURL(cfg, ts.URL)
-	cfg.WarLink.Mode = "sse"
-
-	m := newTestManager(nil, cfg, emitter, nil)
-
-	m.StartWarLinkPoller()
-
-	emitter.waitFor(t, "plc_connected:PLC1", 2*time.Second)
-	emitter.waitFor(t, "plc_disconnected:PLC1", 2*time.Second)
-	emitter.waitFor(t, "plc_health_alert:PLC1", 2*time.Second)
-
-	// Verify status normalized to title case
-	mp := m.GetPLC("PLC1")
-	if mp == nil {
-		t.Fatal("PLC1 not found")
-	}
-	if mp.Status != "Disconnected" {
-		t.Errorf("status = %q, want Disconnected", mp.Status)
-	}
-
-	m.StopWarLinkPoller()
-	m.Stop()
+		for _, want := range []string{"plc_connected:PLC1", "plc_disconnected:PLC1", "plc_health_alert:PLC1"} {
+			if got := emitter.getEvents(); !slices.Contains(got, want) {
+				t.Errorf("events %v lack %s", got, want)
+			}
+		}
+		// Verify status normalized to title case
+		mp := m.GetPLC("PLC1")
+		if mp == nil {
+			t.Fatal("PLC1 not found")
+		}
+		if mp.Status != "Disconnected" {
+			t.Errorf("status = %q, want Disconnected", mp.Status)
+		}
+	})
 }
 
 func TestSSE_HealthEvent(t *testing.T) {
 	t.Parallel()
-	ts := newTestServer(
-		`[{"name":"PLC1","status":"Connected"}]`,
-		func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher := w.(http.Flusher)
+	synctest.Test(t, func(t *testing.T) {
+		m, emitter := startStream(t, `[{"name":"PLC1","status":"Connected"}]`, said(
+			"event: health\ndata: {\"plc\":\"PLC1\",\"driver\":\"ab-eip\",\"online\":true,\"status\":\"ok\",\"error\":\"\",\"timestamp\":\"2025-01-01T00:00:00Z\"}",
+			"event: health\ndata: {\"plc\":\"PLC1\",\"driver\":\"ab-eip\",\"online\":false,\"status\":\"error\",\"error\":\"connection refused\",\"timestamp\":\"2025-01-01T00:00:10Z\"}",
+			"event: health\ndata: {\"plc\":\"PLC1\",\"driver\":\"ab-eip\",\"online\":true,\"status\":\"ok\",\"error\":\"\",\"timestamp\":\"2025-01-01T00:00:20Z\"}"))
+		settled()
 
-			// Server-side event pacing on localhost: deterministic, not an async wait.
-			time.Sleep(100 * time.Millisecond)
-
-			// First health: online
-			fmt.Fprintf(w, "event: health\ndata: {\"plc\":\"PLC1\",\"driver\":\"ab-eip\",\"online\":true,\"status\":\"ok\",\"error\":\"\",\"timestamp\":\"2025-01-01T00:00:00Z\"}\n\n")
-			flusher.Flush()
-
-			// Server-side event pacing on localhost: deterministic, not an async wait.
-			time.Sleep(50 * time.Millisecond)
-
-			// Second health: offline
-			fmt.Fprintf(w, "event: health\ndata: {\"plc\":\"PLC1\",\"driver\":\"ab-eip\",\"online\":false,\"status\":\"error\",\"error\":\"connection refused\",\"timestamp\":\"2025-01-01T00:00:10Z\"}\n\n")
-			flusher.Flush()
-
-			// Server-side event pacing on localhost: deterministic, not an async wait.
-			time.Sleep(50 * time.Millisecond)
-
-			// Third health: back online
-			fmt.Fprintf(w, "event: health\ndata: {\"plc\":\"PLC1\",\"driver\":\"ab-eip\",\"online\":true,\"status\":\"ok\",\"error\":\"\",\"timestamp\":\"2025-01-01T00:00:20Z\"}\n\n")
-			flusher.Flush()
-
-			// Server-side event pacing on localhost: deterministic, not an async wait.
-			time.Sleep(200 * time.Millisecond)
-		},
-	)
-	defer ts.Close()
-
-	emitter := &mockEmitter{}
-	cfg := config.Defaults()
-	setTestURL(cfg, ts.URL)
-	cfg.WarLink.Mode = "sse"
-
-	m := newTestManager(nil, cfg, emitter, nil)
-
-	m.StartWarLinkPoller()
-
-	// Wait for health events to be processed
-	emitter.waitFor(t, "plc_health_alert:PLC1", 2*time.Second)
-	emitter.waitFor(t, "plc_health_recover:PLC1", 2*time.Second)
-
-	// Verify health data
-	h := m.GetPLCHealth("PLC1")
-	if h == nil {
-		t.Fatal("PLC1 health not found")
-	}
-	if !h.Online {
-		t.Error("expected PLC1 to be online after recovery")
-	}
-	if h.Driver != "ab-eip" {
-		t.Errorf("driver = %q, want ab-eip", h.Driver)
-	}
-
-	m.StopWarLinkPoller()
-	m.Stop()
+		got := emitter.getEvents()
+		alert, recovered := slices.Index(got, "plc_health_alert:PLC1"), slices.Index(got, "plc_health_recover:PLC1")
+		if alert < 0 || recovered < alert {
+			t.Errorf("events %v, want PLC1's health alert and then its recovery", got)
+		}
+		h := m.GetPLCHealth("PLC1")
+		if h == nil {
+			t.Fatal("PLC1 health not found")
+		}
+		if !h.Online {
+			t.Error("expected PLC1 to be online after recovery")
+		}
+		if h.Driver != "ab-eip" {
+			t.Errorf("driver = %q, want ab-eip", h.Driver)
+		}
+	})
 }
 
 func TestSSE_StopCancellation(t *testing.T) {
 	t.Parallel()
-	ts := newTestServer(
-		`[]`,
-		func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher := w.(http.Flusher)
-
-			fmt.Fprintf(w, ": connected\n\n")
-			flusher.Flush()
-
-			// Block until client disconnects
-			<-r.Context().Done()
-		},
-	)
-	defer ts.Close()
-
-	emitter := &mockEmitter{}
-	cfg := config.Defaults()
-	setTestURL(cfg, ts.URL)
-	cfg.WarLink.Mode = "sse"
-
-	m := newTestManager(nil, cfg, emitter, nil)
-
-	m.StartWarLinkPoller()
-
-	emitter.waitFor(t, "warlink_connected", 2*time.Second)
-
-	// Stop should return promptly (not hang)
-	done := make(chan struct{})
-	go func() {
+	synctest.Test(t, func(t *testing.T) {
+		m, emitter := startStream(t, `[]`, said())
+		settled()
+		if got := emitter.getEvents(); !slices.Contains(got, "warlink_connected") {
+			t.Fatalf("events %v lack warlink_connected", got)
+		}
+		began := time.Now()
 		m.StopWarLinkPoller()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		// OK
-	case <-time.After(3 * time.Second):
-		t.Fatal("StopWarLinkPoller did not return in time")
-	}
-
-	m.Stop()
+		if d := time.Since(began); d != 0 {
+			t.Errorf("StopWarLinkPoller took %s with a stream open, want it at once", d)
+		}
+	})
 }
 
 func TestSSE_Reconnection(t *testing.T) {
 	t.Parallel()
-	var mu sync.Mutex
-	connectCount := 0
-
-	ts := newTestServer(
-		`[]`,
-		func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			connectCount++
-			n := connectCount
-			mu.Unlock()
-
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher := w.(http.Flusher)
-
-			fmt.Fprintf(w, ": connected\n\n")
-			flusher.Flush()
-
-			if n == 1 {
-				// First connection: close immediately to trigger reconnect
-				return
+	synctest.Test(t, func(t *testing.T) {
+		var connects atomic.Int32
+		m, _ := startStream(t, `[]`, func(w http.ResponseWriter, r *http.Request) {
+			if connects.Add(1) == 1 {
+				return // the first stream ends at once
 			}
-			// Second connection: stay open
-			<-r.Context().Done()
-		},
-	)
-	defer ts.Close()
-
-	emitter := &mockEmitter{}
-	cfg := config.Defaults()
-	setTestURL(cfg, ts.URL)
-	cfg.WarLink.Mode = "sse"
-
-	m := newTestManager(nil, cfg, emitter, nil)
-
-	m.StartWarLinkPoller()
-
-	// Wait for at least two connections (reconnect after first drop)
-	testutil.EventuallyWithInterval(t, 50*time.Millisecond, 5*time.Second, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return connectCount >= 2
+			said()(w, r)
+		})
+		settled()
+		if n := connects.Load(); n != 2 || !m.IsWarLinkConnected() {
+			t.Errorf("ten seconds after the first stream dropped: %d connections, connected %v; want 2 and true", n, m.IsWarLinkConnected())
+		}
 	})
-
-	m.StopWarLinkPoller()
-	m.Stop()
 }
 
 func TestSSE_PollModeDefault(t *testing.T) {
@@ -454,52 +346,17 @@ func TestSSE_PollModeDefault(t *testing.T) {
 func TestSSE_ValueChangeCreatesUnknownPLC(t *testing.T) {
 	t.Parallel()
 	// SSE value-change for a PLC not in REST bootstrap should create the PLC entry
-	ts := newTestServer(
-		`[]`, // No PLCs in REST bootstrap
-		func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher := w.(http.Flusher)
+	synctest.Test(t, func(t *testing.T) {
+		m, _ := startStream(t, `[]`,
+			said("event: value-change\ndata: {\"plc\":\"NewPLC\",\"tag\":\"Tag1\",\"value\":99,\"type\":\"INT\"}"))
+		settled()
 
-			// Server-side event pacing on localhost: deterministic, not an async wait.
-			time.Sleep(100 * time.Millisecond)
-
-			fmt.Fprintf(w, "event: value-change\ndata: {\"plc\":\"NewPLC\",\"tag\":\"Tag1\",\"value\":99,\"type\":\"INT\"}\n\n")
-			flusher.Flush()
-
-			// Server-side event pacing on localhost: deterministic, not an async wait.
-			time.Sleep(200 * time.Millisecond)
-		},
-	)
-	defer ts.Close()
-
-	emitter := &mockEmitter{}
-	cfg := config.Defaults()
-	setTestURL(cfg, ts.URL)
-	cfg.WarLink.Mode = "sse"
-
-	m := newTestManager(nil, cfg, emitter, nil)
-
-	m.StartWarLinkPoller()
-
-	emitter.waitFor(t, "warlink_connected", 2*time.Second)
-	// Poll until the value-change event is reflected in ReadTag.
-	testutil.Eventually(t, 2*time.Second, func() bool {
 		val, err := m.ReadTag("NewPLC", "Tag1")
-		if err != nil {
-			return false
+		testutil.MustNoErr(t, err, "ReadTag")
+		if v, ok := val.(float64); !ok || v != 99 {
+			t.Errorf("tag value = %v (%T), want 99", val, val)
 		}
-		v, ok := val.(float64)
-		return ok && v == 99
 	})
-
-	val, err := m.ReadTag("NewPLC", "Tag1")
-	testutil.MustNoErr(t, err, "ReadTag")
-	if v, ok := val.(float64); !ok || v != 99 {
-		t.Errorf("tag value = %v (%T), want 99", val, val)
-	}
-
-	m.StopWarLinkPoller()
-	m.Stop()
 }
 
 // TestSSE_StallReconnects: a silent stream (a half-open TCP path) triggers a
@@ -513,97 +370,27 @@ func TestSSE_ValueChangeCreatesUnknownPLC(t *testing.T) {
 // WarLink config.
 func TestSSE_StallReconnects(t *testing.T) {
 	t.Parallel()
-
-	var mu sync.Mutex
-	connectCount := 0
-
-	ts := newTestServer(
-		`[]`,
-		func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			connectCount++
-			n := connectCount
-			mu.Unlock()
-
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher := w.(http.Flusher)
-
-			// Initial comment so the client's bootstrap completes and the
-			// connection is considered established.
-			fmt.Fprintf(w, ": connected\n\n")
-			flusher.Flush()
-
-			if n == 1 {
-				// First connection: send nothing further and never close —
-				// a half-open TCP stream. Locally the server handler blocks
-				// until the client tears the connection down; the ONLY thing
-				// that can end it is the client cancelling its context, which
-				// is exactly the stall path under test.
-				<-r.Context().Done()
+	synctest.Test(t, func(t *testing.T) {
+		var connects atomic.Int32
+		m, _ := startStream(t, `[]`, func(w http.ResponseWriter, r *http.Request) {
+			if connects.Add(1) > 1 {
+				keepalives(w, r)
 				return
 			}
-			// Reconnected: keepalives keep the second stream alive.
-			ticker := time.NewTicker(50 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-r.Context().Done():
-					return
-				case <-ticker.C:
-					fmt.Fprintf(w, ": keepalive\n\n")
-					flusher.Flush()
-				}
+			fmt.Fprint(w, ": connected\n\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done() // a half-open stream: nothing further, and never closed
+		})
+		after := func(d time.Duration, wantConnects int32, when string) {
+			t.Helper()
+			time.Sleep(d)
+			synctest.Wait()
+			if n := connects.Load(); n != wantConnects || !m.IsWarLinkConnected() {
+				t.Fatalf("%s: %d connections, connected %v; want %d and true", when, n, m.IsWarLinkConnected(), wantConnects)
 			}
-		},
-	)
-	defer ts.Close()
-
-	emitter := &mockEmitter{}
-	cfg := config.Defaults()
-	setTestURL(cfg, ts.URL)
-	cfg.WarLink.Mode = "sse"
-
-	m := newTestManager(nil, cfg, emitter, nil)
-	// This manager's own stall timeout, not a package global — see
-	// Manager.SetSSETimingsForTest.
-	m.SetSSETimingsForTest(150*time.Millisecond, 0)
-
-	m.StartWarLinkPoller()
-	defer m.StopWarLinkPoller()
-	defer m.Stop()
-
-	emitter.waitFor(t, "warlink_connected", 2*time.Second)
-
-	// The two halves are waited on together: the server counts a connection
-	// first, and the client sets warlinkConnected only after its REST
-	// bootstrap, so split they race under load. Together they still fail the
-	// wedge (a loop that exited never reconnects), and the message below says
-	// which half was missing.
-	reconnected := testutil.AssertEventually(t, 50*time.Millisecond, 5*time.Second, func() bool {
-		mu.Lock()
-		n := connectCount
-		mu.Unlock()
-		return n >= 2 && m.IsWarLinkConnected()
-	})
-	if !reconnected {
-		mu.Lock()
-		n := connectCount
-		mu.Unlock()
-		if n < 2 {
-			t.Fatalf("connectCount = %d after the stall — the loop treated its own "+
-				"stall-cancel as a shutdown and exited instead of reconnecting", n)
 		}
-		t.Fatal("reconnected, but warlinkConnected never came back true — the second " +
-			"connection is not being promoted to connected")
-	}
-	// A third connection would prove the loop is cycling on stalls; its
-	// absence after a generous window proves the second stream (with
-	// keepalives) is being kept, not churned.
-	time.Sleep(600 * time.Millisecond)
-	mu.Lock()
-	n := connectCount
-	mu.Unlock()
-	if n > 2 {
-		t.Fatalf("connectCount = %d after stable keepalives; loop is churn-reconnecting", n)
-	}
+		after(sseStallTimeout-time.Second, 1, "a second before the stall timeout")
+		after(time.Minute, 2, "a minute after it: the loop took its own cancel for a shutdown, or the second stream was not promoted")
+		after(time.Hour, 2, "an hour of keepalives: the loop is churning")
+	})
 }

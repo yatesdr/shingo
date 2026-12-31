@@ -36,10 +36,7 @@ type SSEEvent struct {
 // asks for it again. No asset's ETag carries it.
 var serverInstance = fmt.Sprintf("%x", time.Now().UnixNano())
 
-// sseKeepaliveInterval is the shipped heartbeat tick. NewEventHub copies it
-// into EventHub.keepalive; a test that wants a short tick sets that field on
-// its own hub before serving, rather than writing a package var other tests
-// read.
+// sseKeepaliveInterval is the heartbeat tick.
 const sseKeepaliveInterval = 30 * time.Second
 
 // sseNudgeTopic is the frame EventHub.Nudge sends: "something a board draws
@@ -182,11 +179,9 @@ type EventHub struct {
 	// nudge is nudgeLoop's doorbell (Nudge).
 	nudge chan struct{}
 
-	// keepalive and nudgeWindow are set by NewEventHub. An in-package test
-	// shortens either on a hub it built, before Start; the hub NewRouter
-	// builds takes its nudge window from WithCoalescingWindows, and its
-	// keepalive is not reachable from outside the package.
-	keepalive   time.Duration
+	// nudgeWindow is set by NewEventHub. An in-package test shortens it on a
+	// hub it built, before Start; the hub NewRouter builds takes it from
+	// WithCoalescingWindows.
 	nudgeWindow time.Duration
 	// toucher marks a station's screen online (StationService.Touch). Set
 	// once, before serving (SetStationToucher).
@@ -212,7 +207,6 @@ func NewEventHub() *EventHub {
 		stopChan:    make(chan struct{}),
 		overflow:    make(chan struct{}, 1),
 		nudge:       make(chan struct{}, 1),
-		keepalive:   sseKeepaliveInterval,
 		nudgeWindow: sseNudgeWindow,
 	}
 }
@@ -445,7 +439,7 @@ func (h *EventHub) HandleSSE(w http.ResponseWriter, r *http.Request) {
 	defer h.closeRobotPos(panels)
 	flusher.Flush()
 
-	keepalive := time.NewTicker(h.keepalive)
+	keepalive := time.NewTicker(sseKeepaliveInterval)
 	defer keepalive.Stop()
 
 	for {
