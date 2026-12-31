@@ -10,11 +10,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/segmentio/kafka-go"
 
-	"shingo/protocol/testutil"
 	"shingocore/config"
 )
 
@@ -170,31 +170,36 @@ func TestHold_KeepsTheMessageUntilTheReadAnswers(t *testing.T) {
 	log.SetOutput(io.MultiWriter(prev, &out))
 	defer log.SetOutput(prev)
 
-	r := newOrderRecordingReader(
-		kafka.Message{Topic: "shingo.orders", Value: []byte("m1")},
-		kafka.Message{Topic: "shingo.orders", Value: []byte("m2")},
-	)
-	c := NewClient(&config.MessagingConfig{})
-	runClientReadLoopOver(t, c, r, func(_ string, payload []byte) {
-		if string(payload) == "m1" {
-			tries := 0
-			c.Hold("read m1", errors.New("no answer"), func() error {
-				if tries++; tries < 3 {
-					r.record("no answer")
-					return errors.New("no answer")
-				}
-				return nil
-			})
-		}
-		r.record("handle:" + string(payload))
-	})
+	synctest.Test(t, func(t *testing.T) {
+		r := newOrderRecordingReader(
+			kafka.Message{Topic: "shingo.orders", Value: []byte("m1")},
+			kafka.Message{Topic: "shingo.orders", Value: []byte("m2")},
+		)
+		c := NewClient(&config.MessagingConfig{})
+		runClientReadLoopOver(t, c, r, func(_ string, payload []byte) {
+			if string(payload) == "m1" {
+				tries := 0
+				c.Hold("read m1", errors.New("no answer"), func() error {
+					if tries++; tries < 3 {
+						r.record("no answer")
+						return errors.New("no answer")
+					}
+					return nil
+				})
+			}
+			r.record("handle:" + string(payload))
+		})
 
-	want := []string{"fetch:m1", "no answer", "no answer", "handle:m1", "commit:m1", "fetch:m2", "handle:m2", "commit:m2"}
-	if got := r.snapshot(); !reflect.DeepEqual(got, want) {
-		t.Errorf("readLoop call order = %v, want %v", got, want)
-	}
-	// The hold's own wait writes its last line on a goroutine of its own.
-	testutil.Eventually(t, 5*time.Second, func() bool { return !c.CatchingUp() })
+		want := []string{"fetch:m1", "no answer", "no answer", "handle:m1", "commit:m1", "fetch:m2", "handle:m2", "commit:m2"}
+		if got := r.snapshot(); !reflect.DeepEqual(got, want) {
+			t.Errorf("readLoop call order = %v, want %v", got, want)
+		}
+		// The hold's own wait writes its last line on a goroutine of its own.
+		synctest.Wait()
+		if c.CatchingUp() {
+			t.Error("still catching up once the held message had gone on")
+		}
+	})
 	for _, line := range []string{"messaging: holding the message in hand", "messaging: going on after"} {
 		if n := strings.Count(out.String(), line); n != 1 {
 			t.Errorf("%q logged %d time(s) over three failed reads, want once", line, n)

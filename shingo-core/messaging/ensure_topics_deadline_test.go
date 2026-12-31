@@ -1,13 +1,14 @@
 package messaging
 
 import (
+	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/segmentio/kafka-go"
 
-	"shingo/protocol/testutil"
 	"shingocore/config"
 )
 
@@ -17,32 +18,19 @@ import (
 // strip, the config page, the outbox drainer).
 func TestEnsureTopics_ASilentBrokerDoesNotHoldIt(t *testing.T) {
 	t.Parallel()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	testutil.MustNoErr(t, err, "")
-	defer ln.Close()
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			defer c.Close() // held open, never answered
-		}
-	}()
-	raw, err := net.Dial("tcp", ln.Addr().String())
-	testutil.MustNoErr(t, err, "")
-	conn := kafka.NewConn(raw, "", 0)
-	defer conn.Close()
+	synctest.Test(t, func(t *testing.T) {
+		ours, brokers := net.Pipe()
+		defer brokers.Close()
+		go io.Copy(io.Discard, brokers) // takes what is sent and never answers
+		conn := kafka.NewConn(ours, "", 0)
+		defer conn.Close()
 
-	c := NewClient(&config.MessagingConfig{Kafka: config.KafkaConfig{DialTimeout: 300 * time.Millisecond}})
-	done := make(chan struct{})
-	go func() {
+		const timeout = 3 * time.Second
+		c := NewClient(&config.MessagingConfig{Kafka: config.KafkaConfig{DialTimeout: timeout}})
+		began := time.Now()
 		c.ensureTopics(conn, "orders")
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("ensureTopics still waiting on a silent broker after 5 s; want it bounded by the 300 ms probe timeout")
-	}
+		if d := time.Since(began); d != timeout {
+			t.Errorf("ensureTopics waited %s on a silent broker, want its probe timeout, %s", d, timeout)
+		}
+	})
 }

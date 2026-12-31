@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"shingo/protocol"
@@ -813,30 +814,31 @@ func TestScanner_OnlyACartsTripOutWaitsForAPress(t *testing.T) {
 // worker makes one more pass of them.
 func TestScanner_TriggerDuringAScan_IsOneMorePassByTheWorker(t *testing.T) {
 	t.Parallel()
-	f := newFakeStore()
-	s := newTestScanner(t, f)
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeStore()
+		s := newTestScanner(t, f)
 
-	var scans atomic.Int32
-	f.onListQueuedOrders = func() {
-		if scans.Add(1) == 1 {
-			s.Trigger()
-			s.Trigger()
+		var scans atomic.Int32
+		f.onListQueuedOrders = func() {
+			if scans.Add(1) == 1 {
+				s.Trigger()
+				s.Trigger()
+			}
 		}
-	}
 
-	if got := s.RunOnce(); got != 0 {
-		t.Fatalf("RunOnce fulfilled unexpectedly: got %d, want 0", got)
-	}
-	if n := scans.Load(); n != 1 {
-		t.Fatalf("RunOnce made %d scans, want 1: a trigger during it is the next pass", n)
-	}
-	s.StartPeriodicSweep(time.Hour)
-	t.Cleanup(s.Stop)
-	testutil.Eventually(t, 2*time.Second, func() bool { return scans.Load() >= 2 })
-	time.Sleep(20 * time.Millisecond) // negative assertion: no pass after that one
-	if n := scans.Load(); n != 2 {
-		t.Errorf("two triggers during a scan made %d scans in all, want 2", n)
-	}
+		if got := s.RunOnce(); got != 0 {
+			t.Fatalf("RunOnce fulfilled unexpectedly: got %d, want 0", got)
+		}
+		if n := scans.Load(); n != 1 {
+			t.Fatalf("RunOnce made %d scans, want 1: a trigger during it is the next pass", n)
+		}
+		s.StartPeriodicSweep(time.Hour)
+		t.Cleanup(s.Stop)
+		synctest.Wait()
+		if n := scans.Load(); n != 2 {
+			t.Errorf("two triggers during a scan made %d scans in all, want 2", n)
+		}
+	})
 }
 
 // TestScanner_ATriggerAfterTheLastScanBeganIsNeverLost: Trigger asks for a
@@ -849,84 +851,76 @@ func TestScanner_ATriggerAfterTheLastScanBeganIsNeverLost(t *testing.T) {
 	t.Parallel()
 	t.Run("idle", func(t *testing.T) {
 		t.Parallel()
-		f := newFakeStore()
-		var scans atomic.Int32
-		f.onListQueuedOrders = func() { scans.Add(1) }
-		s := newTestScanner(t, f)
-		s.StartPeriodicSweep(time.Hour)
-		t.Cleanup(s.Stop)
+		synctest.Test(t, func(t *testing.T) {
+			f := newFakeStore()
+			var scans atomic.Int32
+			f.onListQueuedOrders = func() { scans.Add(1) }
+			s := newTestScanner(t, f)
+			s.StartPeriodicSweep(time.Hour)
+			t.Cleanup(s.Stop)
 
-		s.Trigger()
-		for deadline := time.Now().Add(2 * time.Second); scans.Load() == 0 && time.Now().Before(deadline); {
-			time.Sleep(time.Millisecond)
-		}
-		if scans.Load() == 0 {
-			t.Fatal("a trigger on an idle scanner ran no scan in 2 s: it waits for the 60 s sweep")
-		}
+			synctest.Wait()
+			s.Trigger()
+			synctest.Wait()
+			if n := scans.Load(); n != 1 {
+				t.Errorf("a trigger on an idle scanner ran %d scans at once, want 1: it waits for the sweep", n)
+			}
+		})
 	})
 	t.Run("during the last scan", func(t *testing.T) {
 		t.Parallel()
-		f := newFakeStore()
-		var scans atomic.Int32
-		first, second, goOn, last := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
-		f.onListQueuedOrders = func() {
-			switch scans.Add(1) {
-			case 1:
-				close(first)
+		synctest.Test(t, func(t *testing.T) {
+			f := newFakeStore()
+			var scans atomic.Int32
+			goOn := make(chan struct{})
+			f.onListQueuedOrders = func() {
+				scans.Add(1)
 				<-goOn
-			case 2:
-				close(second)
-				<-last
 			}
-		}
-		s := newTestScanner(t, f)
-		s.StartPeriodicSweep(time.Hour)
-		t.Cleanup(s.Stop)
-		go s.RunOnce()
-		<-first
-		s.Trigger() // asks for the second scan, the last one asked for so far
-		close(goOn)
-		select {
-		case <-second:
-		case <-time.After(5 * time.Second):
-			t.Fatal("a trigger during a scan ran no second scan in 5 s")
-		}
-		s.Trigger() // after the last scan began
-		close(last)
-		for deadline := time.Now().Add(2 * time.Second); scans.Load() < 3 && time.Now().Before(deadline); {
-			time.Sleep(time.Millisecond)
-		}
-		if n := scans.Load(); n < 3 {
-			t.Fatalf("a trigger after the last scan began was lost: %d scans, and none started after it in 2 s", n)
-		}
+			s := newTestScanner(t, f)
+			s.StartPeriodicSweep(time.Hour)
+			t.Cleanup(s.Stop)
+			t.Cleanup(func() { close(goOn) }) // before the Stop, which waits for a held scan
+			began := func(want int32, when string) {
+				t.Helper()
+				synctest.Wait()
+				if n := scans.Load(); n != want {
+					t.Fatalf("%s: %d scans had begun, want %d: a trigger was lost", when, n, want)
+				}
+			}
+			s.Trigger()
+			began(1, "after the first trigger")
+			s.Trigger() // asks for the second scan, the last one asked for so far
+			goOn <- struct{}{}
+			began(2, "after a trigger during the first scan")
+			s.Trigger() // after the last scan began
+			goOn <- struct{}{}
+			began(3, "after a trigger during the last scan asked for")
+		})
 	})
 }
 
 func TestScanner_StartPeriodicSweep_StopHaltsLoop(t *testing.T) {
 	t.Parallel()
-	f := newFakeStore()
-	s := newTestScanner(t, f)
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeStore()
+		s := newTestScanner(t, f)
 
-	var scanCount atomic.Int32
-	f.onListQueuedOrders = func() { scanCount.Add(1) }
+		var scans atomic.Int32
+		f.onListQueuedOrders = func() { scans.Add(1) }
 
-	s.StartPeriodicSweep(5 * time.Millisecond)
-	testutil.Eventually(t, 2*time.Second, func() bool {
-		return scanCount.Load() >= 1
+		s.StartPeriodicSweep(time.Minute)
+		time.Sleep(3 * time.Minute)
+		synctest.Wait()
+		s.Stop()
+		atStop := scans.Load()
+		s.Trigger()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if n := scans.Load(); atStop != 3 || n != atStop {
+			t.Errorf("a one-minute sweep ran %d times in 3 minutes and %d by an hour after Stop, want 3 and 3", atStop, n)
+		}
 	})
-	s.Stop()
-
-	afterStop := scanCount.Load()
-	if afterStop == 0 {
-		t.Fatalf("sweep should have fired at least once before Stop")
-	}
-
-	time.Sleep(40 * time.Millisecond) // negative assertion: verify no further sweeps
-	final := scanCount.Load()
-	if final > afterStop+1 {
-		t.Errorf("sweep ran %d extra times after Stop (%d → %d), want ≤ 1",
-			final-afterStop, afterStop, final)
-	}
 }
 
 // ── The held-bin reachability gap ───────────────────────────────────────────
@@ -989,23 +983,24 @@ func (f *triggeringFinder) FindSource(order *orders.Order, intent dispatch.Inten
 // again what it had parked.
 func TestScanner_AnOrderIsAskedOncePerPassAndAgainByTheTriggeredOne(t *testing.T) {
 	t.Parallel()
-	f := newFakeStore()
-	order := seedQueuedRetrieve(f, 7, "dest-07")
-	s := newTestScanner(t, f)
-	finder := &triggeringFinder{fakeFinder: *waitFinder(protocol.QueueWaitingForMaterial, dispatch.QueueParams{}), s: s}
-	s.finder = finder
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeStore()
+		order := seedQueuedRetrieve(f, 7, "dest-07")
+		s := newTestScanner(t, f)
+		finder := &triggeringFinder{fakeFinder: *waitFinder(protocol.QueueWaitingForMaterial, dispatch.QueueParams{}), s: s}
+		s.finder = finder
 
-	s.RunOnce()
-	if n := finder.asked.Load(); n != 1 {
-		t.Fatalf("order %d was asked %d times in one pass, want 1", order.ID, n)
-	}
-	s.StartPeriodicSweep(time.Hour)
-	t.Cleanup(s.Stop)
-	testutil.Eventually(t, 2*time.Second, func() bool { return finder.asked.Load() >= 2 })
-	time.Sleep(20 * time.Millisecond) // negative assertion: once, in that pass
-	if n := finder.asked.Load(); n != 2 {
-		t.Errorf("order %d was asked %d times over the pass and the one it triggered, want 2", order.ID, n)
-	}
+		s.RunOnce()
+		if n := finder.asked.Load(); n != 1 {
+			t.Fatalf("order %d was asked %d times in one pass, want 1", order.ID, n)
+		}
+		s.StartPeriodicSweep(time.Hour)
+		t.Cleanup(s.Stop)
+		synctest.Wait()
+		if n := finder.asked.Load(); n != 2 {
+			t.Errorf("order %d was asked %d times over the pass and the one it triggered, want 2", order.ID, n)
+		}
+	})
 }
 
 // ChooseWindowPush answers no window's push: the arm's reads are the store's, and
@@ -1045,57 +1040,53 @@ func (d *pairActDispatcher) DispatchPreparedComplex(*orders.Order) error {
 // Scar: Stop once returned at once while the pass asked every order left.
 func TestScanner_StopEndsAPassBetweenOrdersNeverBetweenAPairsLegs(t *testing.T) {
 	t.Parallel()
-	f := newFakeStore()
-	for id := int64(1); id <= 3; id++ {
-		o := seedQueuedRetrieve(f, id, "dest-stop")
-		o.OrderType, o.Coordinated = protocol.OrderTypeComplex, true
-		o.StepsJSON = `[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"dest-stop"}]`
-	}
-	d := &pairActDispatcher{stubDispatcher: &stubDispatcher{}, betweenLegs: make(chan struct{}), goOn: make(chan struct{})}
-	s := newTestScannerWithDispatcher(t, f, d)
-	s.logFn = func(string, ...any) {}
-	s.StartPeriodicSweep(10 * time.Millisecond)
-	select {
-	case <-d.betweenLegs:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no pass reached the first order in 5 s")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeStore()
+		for id := int64(1); id <= 3; id++ {
+			o := seedQueuedRetrieve(f, id, "dest-stop")
+			o.OrderType, o.Coordinated = protocol.OrderTypeComplex, true
+			o.StepsJSON = `[{"action":"pickup","node":"SRC"},{"action":"dropoff","node":"dest-stop"}]`
+		}
+		d := &pairActDispatcher{stubDispatcher: &stubDispatcher{}, betweenLegs: make(chan struct{}), goOn: make(chan struct{})}
+		s := newTestScannerWithDispatcher(t, f, d)
+		s.logFn = func(string, ...any) {}
+		s.StartPeriodicSweep(time.Minute)
+		<-d.betweenLegs
 
-	stopped := make(chan struct{})
-	go func() { s.Stop(); close(stopped) }()
-	select {
-	case <-stopped:
-		t.Error("Stop returned between the legs of the pair in hand")
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(d.goOn)
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Stop did not return after the order in hand finished")
-	}
-	time.Sleep(50 * time.Millisecond) // negative assertion: nothing more is asked
-	if c, w := d.calls.Load(), d.writes.Load(); c != 1 || w != 2 {
-		t.Errorf("after Stop the pass had asked %d order(s) with %d leg writes, want the one in hand with both its legs (1, 2)", c, w)
-	}
+		var stopped atomic.Bool
+		go func() { s.Stop(); stopped.Store(true) }()
+		time.Sleep(s.stopWait - 1)
+		synctest.Wait()
+		if stopped.Load() {
+			t.Error("Stop returned between the legs of the pair in hand")
+		}
+		close(d.goOn)
+		synctest.Wait()
+		if !stopped.Load() {
+			t.Error("Stop did not return once the order in hand had finished")
+		}
+		if c, w := d.calls.Load(), d.writes.Load(); c != 1 || w != 2 {
+			t.Errorf("after Stop the pass had asked %d order(s) with %d leg writes, want the one in hand with both its legs (1, 2)", c, w)
+		}
+	})
 }
 
 // TestScanner_StopOfANeverStartedScannerReturnsAtOnce: with no worker there is
 // nothing to join, and Stop does not wait for the scan lock, whoever holds it.
 func TestScanner_StopOfANeverStartedScannerReturnsAtOnce(t *testing.T) {
 	t.Parallel()
-	s := newTestScanner(t, newFakeStore())
-	held, letGo := make(chan struct{}), make(chan struct{})
-	defer close(letGo)
-	go s.Door(func() { close(held); <-letGo })
-	<-held
-	stopped := make(chan struct{})
-	go func() { s.Stop(); close(stopped) }()
-	select {
-	case <-stopped:
-	case <-time.After(time.Second):
-		t.Fatal("Stop of a never-started scanner waited a second")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestScanner(t, newFakeStore())
+		held, letGo := make(chan struct{}), make(chan struct{})
+		defer close(letGo)
+		go s.Door(func() { close(held); <-letGo })
+		<-held
+		began := time.Now()
+		s.Stop()
+		if d := time.Since(began); d != 0 {
+			t.Errorf("Stop of a never-started scanner waited %s", d)
+		}
+	})
 }
 
 // TestScanner_StopGivesUpAtItsBound: a pass hung in a call, or a worker behind

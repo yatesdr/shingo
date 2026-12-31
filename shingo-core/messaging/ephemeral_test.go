@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/segmentio/kafka-go"
@@ -480,43 +482,37 @@ func (r *fakeEphemeralReader) Close() error {
 // no CommitMessages, so the loop commits nothing.
 func TestEphemeralReadLoop_ReopensRatherThanResumes(t *testing.T) {
 	t.Parallel()
-	var mu sync.Mutex
-	var opened []string
-	var got []string
-	readers := []*fakeEphemeralReader{newFakeEphemeralReader("a", "b"), newFakeEphemeralReader("c")}
-	c := NewClient(&config.MessagingConfig{Kafka: config.KafkaConfig{Brokers: []string{"b:1"}}, EphemeralTopic: "e"})
-	c.openEphemeral = func(_ []string, topic string) ephemeralReader {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var opened []string
+		var got []string
+		readers := []*fakeEphemeralReader{newFakeEphemeralReader("a", "b"), newFakeEphemeralReader("c")}
+		c := NewClient(&config.MessagingConfig{Kafka: config.KafkaConfig{Brokers: []string{"b:1"}}, EphemeralTopic: "e"})
+		c.openEphemeral = func(_ []string, topic string) ephemeralReader {
+			mu.Lock()
+			defer mu.Unlock()
+			opened = append(opened, topic)
+			if len(opened) <= len(readers) {
+				return readers[len(opened)-1]
+			}
+			return newFakeEphemeralReader()
+		}
+		c.kafka = &kafkaState{ephemeral: openEphemeralLink("e", &stuckWriter{release: make(chan struct{}), closed: make(chan struct{})})}
+		c.SubscribeEphemeral(func(v []byte) {
+			mu.Lock()
+			got = append(got, string(v))
+			mu.Unlock()
+		})
+		time.Sleep(time.Minute)
+		c.Close()
+		synctest.Wait()
 		mu.Lock()
 		defer mu.Unlock()
-		opened = append(opened, topic)
-		if len(opened) <= len(readers) {
-			return readers[len(opened)-1]
+		if !slices.Equal(got, []string{"a", "b", "c"}) {
+			t.Errorf("handed %v, want [a b c]: the first reader's two, then the reopened reader's", got)
 		}
-		return newFakeEphemeralReader()
-	}
-	c.kafka = &kafkaState{ephemeral: openEphemeralLink("e", &stuckWriter{release: make(chan struct{}), closed: make(chan struct{})})}
-	c.SubscribeEphemeral(func(v []byte) {
-		mu.Lock()
-		got = append(got, string(v))
-		mu.Unlock()
+		if len(opened) < 2 {
+			t.Errorf("opened %d readers, want a new one after the read error", len(opened))
+		}
 	})
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		mu.Lock()
-		n := len(got)
-		mu.Unlock()
-		if n >= 3 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	c.Close()
-	mu.Lock()
-	defer mu.Unlock()
-	if len(got) != 3 || got[0] != "a" || got[1] != "b" || got[2] != "c" {
-		t.Errorf("handed %v, want [a b c]: the first reader's two, then the reopened reader's", got)
-	}
-	if len(opened) < 2 {
-		t.Errorf("opened %d readers, want a new one after the read error", len(opened))
-	}
 }

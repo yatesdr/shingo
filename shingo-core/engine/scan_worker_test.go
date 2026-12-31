@@ -6,9 +6,13 @@ package engine
 // The engine here is bare: the bus, the real wiring and a real Scanner over a
 // store that holds nothing. The event used is EventBinEnteredTransit with an
 // empty payload: of its subscribers only the scanner's trigger acts on it.
+//
+// A test runs in a synctest bubble where nothing in it waits for the scan lock:
+// a goroutine waiting for a mutex keeps a bubble's clock from moving.
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
@@ -19,6 +23,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"shingo/protocol/clock"
@@ -32,7 +37,7 @@ import (
 var (
 	scanStoppedSays = regexp.MustCompile(`^the scan worker has stopped: `)
 	scanLongSays    = regexp.MustCompile(`^a scan pass is running long: `)
-	scanLongNamed   = regexp.MustCompile(`^a scan pass is running long: [1-9][0-9]*s so far$`)
+	scanLongNamed   = regexp.MustCompile(`^a scan pass is running long: [1-9][0-9]*m[0-9]+s so far$`)
 )
 
 // passStore is a scanner store with no order in it, which counts the passes
@@ -155,7 +160,7 @@ func (r *scanRig) awaitAlarm(w *liveness.Watch, want *regexp.Regexp, within time
 		if slices.ContainsFunc(got, want.MatchString) {
 			return got, true
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(within / 300)
 	}
 	return nil, false
 }
@@ -168,7 +173,7 @@ func (r *scanRig) neverAlarms(w *liveness.Watch, window time.Duration, when stri
 		if got := liveness.Sentences(w.Frozen()); len(got) > 0 {
 			r.t.Fatalf("%s: the alarm said %q; want nothing", when, got)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(window / 200)
 	}
 }
 
@@ -179,17 +184,21 @@ func TestScanWorker_NTriggersDuringAPassMakeOneMorePass(t *testing.T) {
 	for _, n := range []int{1, 10, 100} {
 		t.Run("n="+strconv.Itoa(n), func(t *testing.T) {
 			t.Parallel()
-			r := newScanRig(t, time.Hour, false)
-			held, release := r.holdFirstPass(time.Millisecond)
-			r.trigger()
-			r.await(held, "first pass")
-			for range n {
+			synctest.Test(t, func(t *testing.T) {
+				r := newScanRig(t, time.Hour, false)
+				held, release := r.holdFirstPass(time.Millisecond)
 				r.trigger()
-			}
-			release()
-			if got := r.quietPasses(200 * time.Millisecond); got != 2 {
-				t.Errorf("%d triggers during a pass ran %d passes, want 2: that pass and one more", n, got)
-			}
+				r.await(held, "first pass")
+				for range n {
+					r.trigger()
+				}
+				release()
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				if got := r.store.passes.Load(); got != 2 {
+					t.Errorf("%d triggers during a pass ran %d passes, want 2: that pass and one more", n, got)
+				}
+			})
 		})
 	}
 }
@@ -294,62 +303,66 @@ func TestScanWorker_ATriggersPassSeesItsEmittersWrite(t *testing.T) {
 // sweep is seen.
 func TestScanWorker_AStoppedWorkerRaisesTheAlarm(t *testing.T) {
 	t.Parallel()
-	const interval = 100 * time.Millisecond
-	r := newScanRig(t, interval, false)
-	w := r.watched()
-	died := make(chan struct{})
-	r.duringPass(func(n int64) {
-		if n == 1 {
-			close(died)
-			runtime.Goexit() // the goroutine that runs passes ends; its defers free the lock
+	synctest.Test(t, func(t *testing.T) {
+		const interval = time.Minute
+		r := newScanRig(t, interval, false)
+		w := r.watched()
+		died := make(chan struct{})
+		r.duringPass(func(n int64) {
+			if n == 1 {
+				close(died)
+				runtime.Goexit() // the goroutine that runs passes ends; its defers free the lock
+			}
+		})
+		<-died
+		synctest.Wait()
+		r.e.fulfillment.Door(func() {}) // returns: the scan lock is free
+
+		got, ok := r.awaitAlarm(w, scanStoppedSays, 10*interval)
+		if !ok {
+			t.Fatalf("no alarm in ten intervals: what ran the passes is dead, %d pass(es) ever started at a %v timer, "+
+				"and the scan lock still turns over", r.store.passes.Load(), interval)
+		}
+		for _, s := range got {
+			if scanLongSays.MatchString(s) {
+				t.Errorf("a stopped worker also read as a pass running long: %q", got)
+			}
 		}
 	})
-	r.await(died, "pass from the safety timer")
-
-	free := make(chan struct{})
-	go func() { r.e.fulfillment.Door(func() {}); close(free) }()
-	r.await(free, "turn of the scan lock")
-
-	got, ok := r.awaitAlarm(w, scanStoppedSays, 3*time.Second)
-	if !ok {
-		t.Fatalf("no alarm in 3 s: what ran the passes is dead, %d pass(es) ever started at a %v timer, "+
-			"and the scan lock still turns over", r.store.passes.Load(), interval)
-	}
-	for _, s := range got {
-		if scanLongSays.MatchString(s) {
-			t.Errorf("a stopped worker also read as a pass running long: %q", got)
-		}
-	}
 }
 
 // A pass running past the interval says so, with how long it has run, and does
 // not read as a stopped worker however many triggers wait behind it.
 func TestScanWorker_APassRunningLongSaysHowLong(t *testing.T) {
 	t.Parallel()
-	const interval = 100 * time.Millisecond
-	r := newScanRig(t, interval, false)
-	w := r.watched()
-	held, release := r.holdFirstPass(0)
-	r.await(held, "pass from the safety timer")
-	r.trigger()
+	synctest.Test(t, func(t *testing.T) {
+		const interval = time.Minute
+		r := newScanRig(t, interval, false)
+		w := r.watched()
+		held, release := r.holdFirstPass(0)
+		<-held // the safety timer's first pass
+		began := time.Now()
+		r.trigger()
 
-	got, ok := r.awaitAlarm(w, scanLongNamed, 3*time.Second)
-	if !ok {
-		t.Fatalf("no alarm in 3 s: a pass has run that long at a %v timer, and nothing says so or for how long", interval)
-	}
-	for _, s := range got {
-		if scanStoppedSays.MatchString(s) {
-			t.Errorf("a pass running long also read as a stopped worker: %q", got)
+		got, ok := r.awaitAlarm(w, scanLongNamed, 10*interval)
+		if !ok {
+			t.Fatalf("no alarm in ten intervals: a pass has run that long at a %v timer, and nothing says so or for how long", interval)
 		}
-	}
-	release()
-	deadline := time.Now().Add(3 * time.Second)
-	for len(w.Frozen()) > 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if f := liveness.Sentences(w.Frozen()); len(f) > 0 {
-		t.Errorf("the pass ended and the alarm still says %q", f)
-	}
+		want := fmt.Sprintf("a scan pass is running long: %s so far", time.Since(began).Truncate(time.Second))
+		if !slices.Contains(got, want) {
+			t.Errorf("the alarm said %q, want %q", got, want)
+		}
+		for _, s := range got {
+			if scanStoppedSays.MatchString(s) {
+				t.Errorf("a pass running long also read as a stopped worker: %q", got)
+			}
+		}
+		release()
+		synctest.Wait()
+		if f := liveness.Sentences(w.Frozen()); len(f) > 0 {
+			t.Errorf("the pass ended and the alarm still says %q", f)
+		}
+	})
 }
 
 // Neither sentence for an idle healthy Core, for someone else holding the scan
@@ -359,8 +372,10 @@ func TestScanWorker_NeitherAlarmWhenTheWorkerIsWell(t *testing.T) {
 	const interval = 250 * time.Millisecond // room for a loaded box to wake the worker
 	t.Run("idle", func(t *testing.T) {
 		t.Parallel()
-		r := newScanRig(t, interval, false)
-		r.neverAlarms(r.watched(), 8*interval, "an idle healthy Core")
+		synctest.Test(t, func(t *testing.T) {
+			r := newScanRig(t, interval, false)
+			r.neverAlarms(r.watched(), 1000*interval, "an idle healthy Core")
+		})
 	})
 	t.Run("a door holds the lock", func(t *testing.T) {
 		t.Parallel()
@@ -389,14 +404,16 @@ func TestScanWorker_NeitherAlarmWhenTheWorkerIsWell(t *testing.T) {
 	})
 	t.Run("a worker dies before the boot scan finishes", func(t *testing.T) {
 		t.Parallel()
-		r := newScanRig(t, interval, true)
-		w := r.watched()
-		r.duringPass(func(n int64) {
-			if n == 1 {
-				runtime.Goexit()
-			}
+		synctest.Test(t, func(t *testing.T) {
+			r := newScanRig(t, interval, true)
+			w := r.watched()
+			r.duringPass(func(n int64) {
+				if n == 1 {
+					runtime.Goexit()
+				}
+			})
+			r.neverAlarms(w, 1000*interval, "the boot scan had not finished")
 		})
-		r.neverAlarms(w, 8*interval, "the boot scan had not finished")
 	})
 }
 
@@ -406,23 +423,32 @@ func TestScanWorker_NeitherAlarmWhenTheWorkerIsWell(t *testing.T) {
 //
 // serial: it swaps the process default clock (clock.SetDefault), which every engine's loops read
 func TestScanWorker_TheAlarmIgnoresTheSimClocksSpeed(t *testing.T) {
-	prev := clock.Default()
-	clock.SetDefault(clock.NewRunningClock(100))
-	t.Cleanup(func() { clock.SetDefault(prev) })
+	synctest.Test(t, func(t *testing.T) {
+		prev := clock.Default()
+		clock.SetDefault(clock.NewRunningClock(100))
+		t.Cleanup(func() { clock.SetDefault(prev) })
 
-	r := newScanRig(t, 2*time.Second, false)
-	w := r.watched()
-	r.neverAlarms(w, 500*time.Millisecond, "an idle Core at 100x (50 s of sim)")
-	if r.store.passes.Load() == 0 {
-		t.Fatal("fixture: the timer at 100x ran no pass in 500 ms")
-	}
+		const interval = time.Minute
+		r := newScanRig(t, interval, false)
+		w := r.watched()
+		r.neverAlarms(w, 10*interval, "an idle Core at 100x")
+		synctest.Wait()
+		if n := r.store.passes.Load(); n != 1000 {
+			t.Errorf("a one-minute timer at 100x ran %d passes in ten minutes, want 1000", n)
+		}
 
-	held, out := make(chan struct{}), make(chan struct{})
-	t.Cleanup(func() { close(out) })
-	var once sync.Once
-	r.duringPass(func(int64) { once.Do(func() { close(held); <-out }) })
-	r.await(held, "pass from the safety timer")
-	r.neverAlarms(w, 700*time.Millisecond, "a 0.7 s pass at 100x (70 s of sim)")
+		held, release := make(chan struct{}), make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		r.duringPass(func(int64) {
+			select {
+			case held <- struct{}{}:
+			case <-release:
+			}
+			<-release
+		})
+		r.await(held, "pass from the safety timer")
+		r.neverAlarms(w, interval*9/10, "a pass of 0.9 of the interval at 100x (90 min of sim)")
+	})
 }
 
 const scanPanicEnv = "SHINGO_TEST_SCAN_PANIC"

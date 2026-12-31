@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -25,48 +27,27 @@ func (errResolver) ResolveRDSOrderID(string) (int64, error) {
 	return 0, fmt.Errorf("resolve failed")
 }
 
-// countingHandler wraps an HTTP handler and exposes a safe request count.
-type countingHandler struct {
-	count atomic.Int64
-	inner http.HandlerFunc
-}
-
-func (h *countingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.count.Add(1)
-	h.inner(w, r)
-}
-
-func (h *countingHandler) Count() int64 { return h.count.Load() }
-
 func TestPollerStartPolls(t *testing.T) {
 	t.Parallel()
-	// A handler that always returns RUNNING so we don't trigger terminal
-	// removal — that keeps the poller busy making requests.
-	ch := &countingHandler{inner: func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":0,"msg":"ok","id":"rds-run","state":"RUNNING","vehicle":"AMB-01"}`))
-	}}
-	srv := httptest.NewServer(ch)
-	defer srv.Close()
-	client := NewClient(srv.URL, 2*time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		// A handler that always returns RUNNING so we don't trigger terminal
+		// removal — that keeps the poller busy making requests.
+		var polls atomic.Int64
+		client := bubbleServer(t, func(w http.ResponseWriter, r *http.Request) {
+			polls.Add(1)
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","id":"rds-run","state":"RUNNING","vehicle":"AMB-01"}`))
+		})
+		p := NewPoller(client, &mockPollerEmitter{}, &mockResolver{}, time.Second)
+		p.Track("rds-run")
+		p.Start()
+		defer p.Stop()
 
-	p := NewPoller(client, &mockPollerEmitter{}, &mockResolver{}, 10*time.Millisecond)
-	p.Track("rds-run")
-
-	p.Start()
-	defer p.Stop()
-
-	// Give the ticker a few cycles to fire.
-	deadline := time.After(500 * time.Millisecond)
-	for {
-		if ch.Count() >= 2 {
-			break
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if n := polls.Load(); n != 10 {
+			t.Errorf("a one-second poller made %d polls in 10 s, want 10", n)
 		}
-		select {
-		case <-deadline:
-			t.Fatalf("poll count = %d after 500ms, want >= 2", ch.Count())
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
+	})
 }
 
 func TestPollerStopIdempotent(t *testing.T) {
@@ -82,44 +63,38 @@ func TestPollerStopIdempotent(t *testing.T) {
 
 func TestPollerServerErrorDoesNotPanic(t *testing.T) {
 	t.Parallel()
-	ch := &countingHandler{inner: func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte("fleet down"))
-	}}
-	srv := httptest.NewServer(ch)
-	defer srv.Close()
-	client := NewClient(srv.URL, 2*time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		var polls atomic.Int64
+		client := bubbleServer(t, func(w http.ResponseWriter, r *http.Request) {
+			polls.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("fleet down"))
+		})
+		emitter := &mockPollerEmitter{}
+		p := NewPoller(client, emitter, &mockResolver{}, time.Second)
+		p.Track("rds-err")
+		p.Start()
+		defer p.Stop()
 
-	emitter := &mockPollerEmitter{}
-	p := NewPoller(client, emitter, &mockResolver{}, 10*time.Millisecond)
-	p.Track("rds-err")
-	p.Start()
-	defer p.Stop()
-
-	// Let a few polls cycle through the error path.
-	deadline := time.After(500 * time.Millisecond)
-	for {
-		if ch.Count() >= 2 {
-			break
+		// Let a few polls cycle through the error path.
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if n := polls.Load(); n != 3 {
+			t.Errorf("%d polls in 3 s of errors, want 3: an error must not end the loop", n)
 		}
-		select {
-		case <-deadline:
-			t.Fatalf("poll count = %d after 500ms, want >= 2", ch.Count())
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
 
-	// No transitions should have been emitted — the poller should have
-	// logged and continued.
-	emitter.mu.Lock()
-	defer emitter.mu.Unlock()
-	if len(emitter.events) != 0 {
-		t.Errorf("emitter got %d events, want 0 (errors should not emit)", len(emitter.events))
-	}
-	// Order remains tracked so the next successful poll can catch it up.
-	if p.ActiveCount() != 1 {
-		t.Errorf("ActiveCount = %d, want 1 (error path must not untrack)", p.ActiveCount())
-	}
+		// No transitions should have been emitted — the poller should have
+		// logged and continued.
+		emitter.mu.Lock()
+		defer emitter.mu.Unlock()
+		if len(emitter.events) != 0 {
+			t.Errorf("emitter got %d events, want 0 (errors should not emit)", len(emitter.events))
+		}
+		// Order remains tracked so the next successful poll can catch it up.
+		if p.ActiveCount() != 1 {
+			t.Errorf("ActiveCount = %d, want 1 (error path must not untrack)", p.ActiveCount())
+		}
+	})
 }
 
 func TestPollerResolveErrorKeepsOldState(t *testing.T) {
@@ -153,57 +128,46 @@ func TestPollerEmitsTransitionEndToEnd(t *testing.T) {
 	// Drives the poller through a real Start/Stop cycle with a server that
 	// flips state on the second hit. Asserts the emitter sees exactly one
 	// CREATED->RUNNING transition.
-	var hits atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := hits.Add(1)
-		state := "CREATED"
-		if n >= 2 {
-			state = "RUNNING"
-		}
-		fmt.Fprintf(w, `{"code":0,"msg":"ok","id":"rds-e2e","state":"%s","vehicle":"AMB-07"}`, state)
-	}))
-	defer srv.Close()
-	client := NewClient(srv.URL, 2*time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		var hits atomic.Int64
+		client := bubbleServer(t, func(w http.ResponseWriter, r *http.Request) {
+			n := hits.Add(1)
+			state := "CREATED"
+			if n >= 2 {
+				state = "RUNNING"
+			}
+			fmt.Fprintf(w, `{"code":0,"msg":"ok","id":"rds-e2e","state":"%s","vehicle":"AMB-07"}`, state)
+		})
+		emitter := &mockPollerEmitter{}
+		p := NewPoller(client, emitter, &mockResolver{}, time.Second)
+		p.Track("rds-e2e")
+		p.Start()
+		defer p.Stop()
 
-	emitter := &mockPollerEmitter{}
-	p := NewPoller(client, emitter, &mockResolver{}, 10*time.Millisecond)
-	p.Track("rds-e2e")
-	p.Start()
-	defer p.Stop()
-
-	deadline := time.After(1 * time.Second)
-	for {
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
 		emitter.mu.Lock()
-		n := len(emitter.events)
-		emitter.mu.Unlock()
-		if n >= 1 {
-			break
+		defer emitter.mu.Unlock()
+		if len(emitter.events) != 1 {
+			t.Fatalf("%d transitions over %d polls, want 1", len(emitter.events), hits.Load())
 		}
-		select {
-		case <-deadline:
-			t.Fatalf("no transition emitted in 1s (hits=%d)", hits.Load())
-		case <-time.After(5 * time.Millisecond):
+		ev := emitter.events[0]
+		if ev.oldStatus != "CREATED" {
+			t.Errorf("oldStatus = %q, want CREATED", ev.oldStatus)
 		}
-	}
-
-	emitter.mu.Lock()
-	defer emitter.mu.Unlock()
-	ev := emitter.events[0]
-	if ev.oldStatus != "CREATED" {
-		t.Errorf("oldStatus = %q, want CREATED", ev.oldStatus)
-	}
-	if ev.newStatus != "RUNNING" {
-		t.Errorf("newStatus = %q, want RUNNING", ev.newStatus)
-	}
-	if ev.rdsOrderID != "rds-e2e" {
-		t.Errorf("rdsOrderID = %q, want rds-e2e", ev.rdsOrderID)
-	}
-	if ev.robotID != "AMB-07" {
-		t.Errorf("robotID = %q, want AMB-07", ev.robotID)
-	}
-	if ev.orderID != 100 {
-		t.Errorf("orderID = %d, want 100 (mockResolver)", ev.orderID)
-	}
+		if ev.newStatus != "RUNNING" {
+			t.Errorf("newStatus = %q, want RUNNING", ev.newStatus)
+		}
+		if ev.rdsOrderID != "rds-e2e" {
+			t.Errorf("rdsOrderID = %q, want rds-e2e", ev.rdsOrderID)
+		}
+		if ev.robotID != "AMB-07" {
+			t.Errorf("robotID = %q, want AMB-07", ev.robotID)
+		}
+		if ev.orderID != 100 {
+			t.Errorf("orderID = %d, want 100 (mockResolver)", ev.orderID)
+		}
+	})
 }
 
 func TestPollerEmptyActiveSetIsNoOp(t *testing.T) {
@@ -443,40 +407,36 @@ func TestPollerGraceRecovery(t *testing.T) {
 // and untracks the order.
 func TestPollerGraceExpiry(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"code":0,"msg":"ok","id":"rds-exp","state":"FAILED","vehicle":"AMB-01"}`))
-	}))
-	defer srv.Close()
-	client := NewClient(srv.URL, 2*time.Second)
+	synctest.Test(t, func(t *testing.T) {
+		client := bubbleServer(t, func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"code":0,"msg":"ok","id":"rds-exp","state":"FAILED","vehicle":"AMB-01"}`))
+		})
+		emitter := &mockPollerEmitter{}
+		const grace = time.Minute
+		p := NewPoller(client, emitter, &mockResolver{}, time.Hour, grace)
+		p.Track("rds-exp")
+		expired := func() []graceExpiredEvent {
+			emitter.mu.Lock()
+			defer emitter.mu.Unlock()
+			return slices.Clone(emitter.graceExpired)
+		}
 
-	emitter := &mockPollerEmitter{}
-	// Use a very short grace duration so it expires immediately
-	p := NewPoller(client, emitter, &mockResolver{}, time.Minute, 1*time.Millisecond)
-	p.Track("rds-exp")
+		p.poll() // baseline (CREATED -> FAILED transition)
+		time.Sleep(grace - 1)
+		p.poll()
+		if n := p.ActiveCount(); n != 1 || len(expired()) != 0 {
+			t.Errorf("inside the grace: ActiveCount = %d and grace expired %+v, want 1 and none", n, expired())
+		}
 
-	// First poll: baseline (CREATED -> FAILED transition)
-	p.poll()
-	if p.ActiveCount() != 1 {
-		t.Errorf("ActiveCount after FAILED = %d, want 1 (grace period)", p.ActiveCount())
-	}
-
-	// The grace expiry is a wall-clock deadline: wait past it.
-	time.Sleep(10 * time.Millisecond)
-
-	// Second poll: still FAILED, grace should have expired
-	p.poll()
-
-	emitter.mu.Lock()
-	defer emitter.mu.Unlock()
-	if len(emitter.graceExpired) != 1 {
-		t.Fatalf("grace expired events = %d, want 1", len(emitter.graceExpired))
-	}
-	if emitter.graceExpired[0].rdsOrderID != "rds-exp" {
-		t.Errorf("grace expired rdsOrderID = %q, want rds-exp", emitter.graceExpired[0].rdsOrderID)
-	}
-	if p.ActiveCount() != 0 {
-		t.Errorf("ActiveCount after grace expiry = %d, want 0", p.ActiveCount())
-	}
+		time.Sleep(2 * time.Nanosecond) // still FAILED, and the grace is over
+		p.poll()
+		if got := expired(); len(got) != 1 || got[0].rdsOrderID != "rds-exp" {
+			t.Errorf("grace expired events = %+v, want one, of rds-exp", got)
+		}
+		if n := p.ActiveCount(); n != 0 {
+			t.Errorf("ActiveCount after grace expiry = %d, want 0", n)
+		}
+	})
 }
 
 // TestPollerReportsNextWaitAfterRelease pins ExpectNextWait: a release appends

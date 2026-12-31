@@ -6,8 +6,20 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+// bubbleServer is a client of a server that answers with h, both on the calling
+// synctest bubble's in-memory network. It is closed at the test's cleanup.
+func bubbleServer(t *testing.T, h http.HandlerFunc) *Client {
+	t.Helper()
+	srv := httptest.NewTestServer(t, h)
+	transport := srv.Client().Transport // the first Client call sets srv.URL
+	client := NewClient(srv.URL, 5*time.Second)
+	client.httpClient.Transport = transport
+	return client
+}
 
 // TestPollerStop_IsSynchronous pins that Stop waits for the loop: called while
 // a poll is in flight, it does not return until that poll has finished, and no
@@ -21,55 +33,51 @@ import (
 // replaced it counted requests only, which an asking Stop passes too.
 func TestPollerStop_IsSynchronous(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var requests atomic.Int64
+		release := make(chan struct{})
+		letGo := sync.OnceFunc(func() { close(release) })
+		client := bubbleServer(t, func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			<-release
+			w.WriteHeader(http.StatusInternalServerError)
+		})
 
-	var requests atomic.Int64
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	letGo := func() { releaseOnce.Do(func() { close(release) }) }
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		<-release
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-	defer letGo() // before srv.Close, which waits for the held handler
-
-	p := NewPoller(NewClient(srv.URL, 5*time.Second), &mockPollerEmitter{}, &mockResolver{}, 5*time.Millisecond)
-	p.Track("rds-1")
-	p.Start()
-
-	deadline := time.After(2 * time.Second)
-	for requests.Load() == 0 {
-		select {
-		case <-deadline:
-			t.Fatal("no poll observed; the loop never ran")
-		case <-time.After(2 * time.Millisecond):
+		const interval = time.Second
+		p := NewPoller(client, &mockPollerEmitter{}, &mockResolver{}, interval)
+		p.Track("rds-1")
+		p.Start()
+		defer p.Stop()
+		defer letGo() // before the Stop and the server's close, which wait for the held poll
+		time.Sleep(interval)
+		synctest.Wait()
+		if n := requests.Load(); n != 1 {
+			t.Fatalf("%d polls at the first interval, want 1", n)
 		}
-	}
 
-	stopped := make(chan struct{})
-	go func() {
-		p.Stop()
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-		t.Fatal("Stop returned while a poll was still in flight")
-	case <-time.After(100 * time.Millisecond):
-	}
-	letGo()
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Stop did not return after the in-flight poll finished")
-	}
-	atStop := requests.Load()
+		var stopped atomic.Bool
+		go func() {
+			p.Stop()
+			stopped.Store(true)
+		}()
+		time.Sleep(3 * interval) // inside the client's timeout and Stop's own limit
+		synctest.Wait()
+		if stopped.Load() {
+			t.Fatal("Stop returned while a poll was still in flight")
+		}
+		letGo()
+		synctest.Wait()
+		if !stopped.Load() {
+			t.Fatal("Stop did not return after the in-flight poll finished")
+		}
 
-	// A request arriving after Stop returned means the loop outlived it.
-	time.Sleep(50 * time.Millisecond)
-	if after := requests.Load(); after != atStop {
-		t.Errorf("polls continued after Stop returned: %d at Stop, %d after", atStop, after)
-	}
+		// A request arriving after Stop returned means the loop outlived it.
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if n := requests.Load(); n != 1 {
+			t.Errorf("%d polls in the hour after Stop returned, want none", n-1)
+		}
+	})
 }
 
 // TestPollerStop_BeforeStartDoesNotBlock covers the case the `started` gate
@@ -77,21 +85,15 @@ func TestPollerStop_IsSynchronous(t *testing.T) {
 // loop that never launched would hang forever.
 func TestPollerStop_BeforeStartDoesNotBlock(t *testing.T) {
 	t.Parallel()
-
-	p := NewPoller(NewClient("http://localhost:1", time.Second), &mockPollerEmitter{}, &mockResolver{}, time.Minute)
-
-	done := make(chan struct{})
-	go func() {
+	synctest.Test(t, func(t *testing.T) {
+		p := NewPoller(unreachable(), &mockPollerEmitter{}, &mockResolver{}, time.Minute)
+		began := time.Now()
 		p.Stop()
 		p.Stop() // and again: stopOnce guards the close, the wait is re-entrant
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Stop blocked when the poller had never been started")
-	}
+		if d := time.Since(began); d != 0 {
+			t.Errorf("Stop waited %s when the poller had never been started", d)
+		}
+	})
 }
 
 // TestPollerStop_TwiceAfterStartDoesNotBlock is the same guard on the other
@@ -99,21 +101,15 @@ func TestPollerStop_BeforeStartDoesNotBlock(t *testing.T) {
 // returns immediately rather than waiting out stopDrainLimit.
 func TestPollerStop_TwiceAfterStartDoesNotBlock(t *testing.T) {
 	t.Parallel()
-
-	p := NewPoller(NewClient("http://localhost:1", time.Second), &mockPollerEmitter{}, &mockResolver{}, 5*time.Millisecond)
-	p.Start()
-	time.Sleep(20 * time.Millisecond)
-
-	done := make(chan struct{})
-	go func() {
+	synctest.Test(t, func(t *testing.T) {
+		p := NewPoller(unreachable(), &mockPollerEmitter{}, &mockResolver{}, time.Second)
+		p.Start()
+		time.Sleep(10*time.Second + 500*time.Millisecond) // between two ticks
+		began := time.Now()
 		p.Stop()
 		p.Stop()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("a second Stop blocked; it should return at once once the loop is done")
-	}
+		if d := time.Since(began); d != 0 {
+			t.Errorf("the two Stops waited %s; the second should return at once once the loop is done", d)
+		}
+	})
 }

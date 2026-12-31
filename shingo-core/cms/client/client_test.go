@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -250,19 +252,26 @@ func TestPost_InsecureSkipVerifyReachesAnUnverifiableEndpoint(t *testing.T) {
 // the middle of booking.
 func TestPost_ResponseTimeoutIsAfterSend(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The handler has the request; stall past the client's timeout.
-		time.Sleep(600 * time.Millisecond)
-		w.WriteHeader(200)
-	}))
-	defer srv.Close()
-
-	c := New(Config{BaseURL: srv.URL, AccessKey: testAccessKey, SecretKey: testSecretKey,
-		Timeout: 100 * time.Millisecond})
-	got := c.Post(context.Background(), []byte(`[]`), "sha")
-	if got.Class != ClassRetryableAfterSend {
-		t.Errorf("class = %s, want retryable_after_send — the server already has the request", got.Class)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var had atomic.Bool
+		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			had.Store(true)
+			time.Sleep(time.Minute) // past the client's timeout
+			w.WriteHeader(200)
+		}))
+		const timeout = 10 * time.Second
+		transport := srv.Client().Transport // the first Client call sets srv.URL
+		c := New(Config{BaseURL: srv.URL, AccessKey: testAccessKey, SecretKey: testSecretKey, Timeout: timeout})
+		c.http.Transport = transport
+		began := time.Now()
+		got := c.Post(context.Background(), []byte(`[]`), "sha")
+		if d := time.Since(began); d != timeout || !had.Load() {
+			t.Errorf("Post took %s and the server had the request: %v; want the timeout, %s, and true", d, had.Load(), timeout)
+		}
+		if got.Class != ClassRetryableAfterSend {
+			t.Errorf("class = %s, want retryable_after_send — the server already has the request", got.Class)
+		}
+	})
 }
 
 // TestPost_CancelledContextIsAfterSend: a cancellation can land at any point,

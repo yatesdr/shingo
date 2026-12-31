@@ -4,6 +4,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"shingo/protocol/clock"
@@ -20,31 +21,34 @@ import (
 // first. Not parallel: it swaps the process default clock and restores it on
 // return, before any parallel test in this package runs.
 func TestPeriodicSweep_FollowsTheSimClock(t *testing.T) {
-	const interval = time.Second // simulated
-	const window = 2 * time.Second
+	const interval = time.Minute // simulated
+	const window = 20 * time.Minute
 	for _, tc := range []struct {
-		speed    float64
-		min, max int32 // sweeps expected in the wall window
+		speed float64
+		want  int32 // sweeps in the wall window
 	}{
-		{speed: 10, min: 15, max: 21}, // every 100 ms of wall: 20 in 2 s
-		{speed: 1, min: 1, max: 3},    // every 1 s of wall: 2 in 2 s
+		{speed: 10, want: 200},
+		{speed: 1, want: 20},
 	} {
-		prev := clock.Default()
-		clock.SetDefault(clock.NewRunningClock(tc.speed))
+		synctest.Test(t, func(t *testing.T) {
+			prev := clock.Default()
+			clock.SetDefault(clock.NewRunningClock(tc.speed))
+			defer clock.SetDefault(prev)
 
-		f := newFakeStore()
-		var sweeps atomic.Int32
-		f.onListQueuedOrders = func() { sweeps.Add(1) }
-		s := newTestScanner(t, f)
-		s.StartPeriodicSweep(interval)
-		time.Sleep(window)
-		s.Stop()
-		clock.SetDefault(prev)
+			f := newFakeStore()
+			var sweeps atomic.Int32
+			f.onListQueuedOrders = func() { sweeps.Add(1) }
+			s := newTestScanner(t, f)
+			s.StartPeriodicSweep(interval)
+			time.Sleep(window)
+			synctest.Wait()
+			s.Stop()
 
-		if got := sweeps.Load(); got < tc.min || got > tc.max {
-			t.Errorf("at %.0fx a %s sweep fired %d times in %s of wall, want %d..%d — the ticker is not "+
-				"following the sim clock", tc.speed, interval, got, window, tc.min, tc.max)
-		}
+			if got := sweeps.Load(); got != tc.want {
+				t.Errorf("at %.0fx a %s sweep fired %d times in %s of wall, want %d — the ticker is not "+
+					"following the sim clock", tc.speed, interval, got, window, tc.want)
+			}
+		})
 	}
 }
 
@@ -55,49 +59,39 @@ func TestPeriodicSweep_FollowsTheSimClock(t *testing.T) {
 // engine's caller was about to close, logging through a logger whose owner could
 // be gone, which failed a CI run.
 func TestPeriodicSweep_StopWaitsForAPassInFlight(t *testing.T) {
-	f := newFakeStore()
-	entered, release := make(chan struct{}), make(chan struct{})
-	t.Cleanup(func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	})
-	var once sync.Once
-	var finished atomic.Bool
-	f.onListQueuedOrders = func() {
-		once.Do(func() {
-			close(entered)
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeStore()
+		release := make(chan struct{})
+		letGo := sync.OnceFunc(func() { close(release) })
+		defer letGo()
+		var passes, finished, stopped atomic.Bool
+		f.onListQueuedOrders = func() {
+			passes.Store(true)
 			<-release
 			finished.Store(true)
-		})
-	}
-	s := newTestScanner(t, f)
-	s.StartPeriodicSweep(10 * time.Millisecond)
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the sweep did not start a pass in 5 s")
-	}
+		}
+		s := newTestScanner(t, f)
+		s.StartPeriodicSweep(time.Minute)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if !passes.Load() {
+			t.Fatal("the sweep started no pass at its interval")
+		}
 
-	stopped := make(chan struct{})
-	go func() {
-		s.Stop()
-		close(stopped)
-	}()
-	select {
-	case <-stopped:
-		t.Fatal("Stop returned while a sweep pass it had started was still running")
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Stop did not return after the pass finished")
-	}
-	if !finished.Load() {
-		t.Fatal("Stop returned before the pass finished")
-	}
+		go func() {
+			s.Stop()
+			stopped.Store(true)
+		}()
+		time.Sleep(s.stopWait - 1)
+		synctest.Wait()
+		if stopped.Load() {
+			t.Fatal("Stop returned while a sweep pass it had started was still running")
+		}
+		letGo()
+		synctest.Wait()
+		if !stopped.Load() || !finished.Load() {
+			t.Fatalf("the pass let go: Stop returned %v, the pass finished %v; want both", stopped.Load(), finished.Load())
+		}
+	})
 }
