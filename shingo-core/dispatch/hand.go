@@ -110,8 +110,7 @@ func (r *HandRefusal) Unwrap() error { return r.Err }
 
 // AsHandRefusal reports whether err is a hand refusal, and returns it.
 func AsHandRefusal(err error) (*HandRefusal, bool) {
-	var r *HandRefusal
-	if errors.As(err, &r) {
+	if r, ok := errors.AsType[*HandRefusal](err); ok {
 		return r, true
 	}
 	return nil, false
@@ -342,8 +341,7 @@ func (d *Dispatcher) takeHandTx(tx *sql.Tx, t handTake, inside []int64) (func(),
 				parentID = *order.ParentOrderID
 			}
 			if err := store.ClaimCompoundLegBinTx(tx, b.BinID, order.ID, parentID); err != nil {
-				var blocked *store.BlockerClaimedError
-				if errors.As(err, &blocked) {
+				if _, ok := errors.AsType[*store.BlockerClaimedError](err); ok {
 					return nil, &HandRefusal{OrderID: order.ID, Leg: HandLegBin, Code: protocol.QueueStorageRearranging,
 						Cause: digBlockerCause(err), Err: err}
 				}

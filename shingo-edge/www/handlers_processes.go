@@ -395,8 +395,7 @@ func (h *Handlers) apiSetActiveStyle(w http.ResponseWriter, r *http.Request) {
 	// conflict, not a fault.
 	if err := h.orchestration.SetProcessActiveStyle(id, req.StyleID); err != nil {
 		status := http.StatusInternalServerError
-		var refused *engine.SwitchRefused
-		if errors.As(err, &refused) {
+		if _, ok := errors.AsType[*engine.SwitchRefused](err); ok {
 			status = http.StatusConflict
 		}
 		writeError(w, status, err.Error())

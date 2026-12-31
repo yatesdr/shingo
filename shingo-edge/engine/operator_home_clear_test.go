@@ -160,8 +160,7 @@ func TestClearLoaderHome_ARefusalRedrawsTheHomeFromCoresRow(t *testing.T) {
 		Rows: []protocol.NodeBinsRow{{Node: "CLR-HOME", State: protocol.BinsStateOccupied, Occupied: true, BinID: 41, Epoch: 3}}}), "hold the copy")
 
 	_, err := eng.ClearLoaderHome(nodeID, drawn(eng, nodeID))
-	var refused *HomeClearRefused
-	if !errors.As(err, &refused) {
+	if _, ok := errors.AsType[*HomeClearRefused](err); !ok {
 		t.Fatalf("ClearLoaderHome = %v, want the refusal", err)
 	}
 	if got := eng.LocalNodeBins().Rows["CLR-HOME"]; got.BinID != 52 || got.Epoch != 4 {

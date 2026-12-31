@@ -87,8 +87,7 @@ func TestRequestEmptyBin_BlockedForOutgoingStyleDuringChangeover(t *testing.T) {
 	testutil.MustNoErr(t, err, "create changeover")
 
 	_, err = eng.RequestEmptyBin(nodeID, "WIDGET-A", nil)
-	var armed *ChangeoverArmedError
-	if !errors.As(err, &armed) {
+	if _, ok := errors.AsType[*ChangeoverArmedError](err); !ok {
 		t.Fatalf("empty-bin request = %v, want the armed-changeover refusal", err)
 	}
 	if n := countOrdersByType(t, db, string(protocol.OrderTypeComplex)); n != 0 {

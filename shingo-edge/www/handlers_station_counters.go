@@ -14,8 +14,7 @@ import (
 // writeStationCounterError answers a refusal 400 with its sentence, and any
 // other failure 500.
 func writeStationCounterError(w http.ResponseWriter, err error) {
-	var r *engine.StationCounterRefused
-	if errors.As(err, &r) {
+	if r, ok := errors.AsType[*engine.StationCounterRefused](err); ok {
 		writeError(w, http.StatusBadRequest, r.Sentence)
 		return
 	}

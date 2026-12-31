@@ -321,8 +321,7 @@ func (d *Dispatcher) proposeLaneClearDigThen(lane, target *nodes.Node, requester
 		// gate-staged requester keeps the mouth row and occupancy its own hand took.
 		// The refusal carries who and which (claimed or the ranked take), so the
 		// caller can name the holder and park under the right cause.
-		var refused *store.BlockerClaimedError
-		if errors.As(err, &refused) {
+		if refused, ok := errors.AsType[*store.BlockerClaimedError](err); ok {
 			return laneClearResult{
 				outcome:         laneClearBlockerClaimed,
 				err:             err,

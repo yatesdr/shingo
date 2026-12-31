@@ -445,8 +445,7 @@ func (h *Handlers) apiCancelOrder(w http.ResponseWriter, r *http.Request) {
 		// An order that already finished (ended, or its cart set down) is a
 		// refusal, not a fault: 409, with its sentence.
 		status := http.StatusInternalServerError
-		var finished *engine.OrderFinishedError
-		if errors.As(err, &finished) {
+		if _, ok := errors.AsType[*engine.OrderFinishedError](err); ok {
 			status = http.StatusConflict
 		}
 		h.jsonError(w, err.Error(), status)

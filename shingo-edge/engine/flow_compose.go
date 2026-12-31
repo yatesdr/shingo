@@ -601,8 +601,7 @@ func planFindings(plan changeover.Plan, said []domain.NodeFinding) []domain.Node
 		case a.Err != nil:
 			f := domain.NodeFinding{CoreNodeName: a.CoreNodeName, Severity: domain.SeverityError, Message: a.Err.Error(),
 				Check: domain.FindingStartCheck}
-			var c *cannotPlanError
-			if errors.As(a.Err, &c) {
+			if c, ok := errors.AsType[*cannotPlanError](a.Err); ok {
 				f.Side, f.Field = c.Side, c.Field
 				if slices.ContainsFunc(said, func(s domain.NodeFinding) bool {
 					return s.Severity == domain.SeverityError && s.CoreNodeName == f.CoreNodeName && s.Side == f.Side && s.Field == f.Field

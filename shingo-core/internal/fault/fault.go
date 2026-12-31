@@ -70,8 +70,7 @@ func Of(err error) Whose {
 	if err == nil {
 		return None
 	}
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) {
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
 		class := ""
 		if len(pg.Code) == 5 {
 			class = pg.Code[:2]

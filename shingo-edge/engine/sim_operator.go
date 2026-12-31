@@ -964,8 +964,7 @@ func (op *simOperator) releaseAsPair(orderID int64) {
 		// A HELD release is the gate working, not a failure, and it must read
 		// that way in the log — a sim run that reports every hold as a rejection
 		// is a run nobody can tell a wedge from.
-		var held *release.HeldError
-		if errors.As(err, &held) {
+		if _, ok := errors.AsType[*release.HeldError](err); ok {
 			op.e.logFn("[sim] operator pair-release node %d HELD: %v — it goes by itself", nodeID, err)
 			return
 		}

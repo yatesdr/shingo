@@ -719,8 +719,7 @@ func TestCancelRequest_CallsOffWhatCoreHasNotTaken(t *testing.T) {
 						t.Errorf("Core is sent %d cancels, want one for each of the %d orders", len(msgs), sent)
 					}
 					_, err = w.eng.CancelRequest(w.node)
-					var taken *requestTakenError
-					if !errors.As(err, &taken) {
+					if _, ok := errors.AsType[*requestTakenError](err); !ok {
 						t.Errorf("a second CANCEL = %v, want the notice that nothing waits", err)
 					}
 					w.request()

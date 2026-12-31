@@ -41,8 +41,7 @@ func (c *optionalCount) UnmarshalJSON(b []byte) error {
 	}
 	var v int
 	if err := json.Unmarshal(b, &v); err != nil {
-		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &typeErr) {
+		if typeErr, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 			typeErr.Field = c.field
 			// Its text, not itself: up to Go 1.26 encoding/json adds the key
 			// to an UnmarshalTypeError a second time.

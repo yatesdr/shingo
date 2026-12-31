@@ -60,8 +60,7 @@ func TestReleaseStagedOrders_HeldReleaseSplitsAtThePress(t *testing.T) {
 	releasesBefore := len(findOutboxByType(t, eng.db, protocol.TypeOrderRelease))
 
 	err := eng.ReleaseStagedOrders(nodeID, ReleaseDisposition{CalledBy: "operator:test"})
-	var held *release.HeldError
-	if !errors.As(err, &held) {
+	if _, ok := errors.AsType[*release.HeldError](err); !ok {
 		t.Fatalf("want the release held; got %T (%v)", err, err)
 	}
 	if got := len(findOutboxByType(t, eng.db, protocol.TypeOrderRelease)); got != releasesBefore {

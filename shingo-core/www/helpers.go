@@ -34,8 +34,7 @@ import (
 // Anything that is not a BinMoveError is a fault by definition; it came from
 // somewhere that did not classify itself.
 func binMoveStatus(err error) int {
-	var bm *engine.BinMoveError
-	if errors.As(err, &bm) {
+	if bm, ok := errors.AsType[*engine.BinMoveError](err); ok {
 		switch bm.Kind {
 		case engine.BinMoveBadRequest:
 			return http.StatusBadRequest

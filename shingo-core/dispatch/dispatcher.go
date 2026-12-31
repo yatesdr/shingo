@@ -460,8 +460,7 @@ func ReshuffleWaitCause(err error) QueueCause {
 // Falls back to the payload alone, which is what the plain path wrote before
 // MG3-1b.
 func ReshuffleWaitParams(err error, fallbackPayload string) QueueParams {
-	var rw *ReshuffleWaitError
-	if errors.As(err, &rw) {
+	if rw, ok := errors.AsType[*ReshuffleWaitError](err); ok {
 		return withCartsInFront(rw.Cause, rw.Params)
 	}
 	return QueueParams{Payload: fallbackPayload}

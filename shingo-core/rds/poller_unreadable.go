@@ -42,8 +42,7 @@ type unreadableOrder struct {
 // the clock; later ones keep the latest reason.
 func (p *Poller) noteUnreadable(rdsID string, err error) {
 	reason := err.Error()
-	var ae *APIError
-	if errors.As(err, &ae) {
+	if ae, ok := errors.AsType[*APIError](err); ok {
 		reason = fleet.FormatVendorError(ae.VendorCode(), ae.VendorText())
 	}
 	p.mu.Lock()

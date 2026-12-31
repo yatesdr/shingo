@@ -541,8 +541,7 @@ func TestClassifyEmpty_NoChildAcceptsPayload_Structural(t *testing.T) {
 
 	gr := &GroupResolver{DB: f}
 	_, err := gr.ResolveRetrieve(group, "P1", reservations.Anyone, nil)
-	var sErr *StructuralError
-	if !errors.As(err, &sErr) {
+	if _, ok := errors.AsType[*StructuralError](err); !ok {
 		t.Fatalf("expected *StructuralError, got %T: %v", err, err)
 	}
 }
@@ -564,12 +563,10 @@ func TestClassifyEmpty_Transient_WhenGroupStructurallyCapable(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected transient error when no bin available")
 	}
-	var sErr *StructuralError
-	if errors.As(err, &sErr) {
+	if _, ok := errors.AsType[*StructuralError](err); ok {
 		t.Fatalf("capable-but-empty group must not return StructuralError, got: %v", err)
 	}
-	var bErr *BuriedError
-	if errors.As(err, &bErr) {
+	if _, ok := errors.AsType[*BuriedError](err); ok {
 		t.Fatalf("capable-but-empty group must not return BuriedError, got: %v", err)
 	}
 }

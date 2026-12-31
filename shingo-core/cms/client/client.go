@@ -301,12 +301,10 @@ func classifyTransportErr(err error) Class {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return ClassRetryableAfterSend
 	}
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return ClassRetryableBeforeSend
 	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
+	if opErr, ok := errors.AsType[*net.OpError](err); ok {
 		// A failure while DIALLING is before-send. A failure while reading or
 		// writing an established connection is not.
 		if opErr.Op == "dial" {

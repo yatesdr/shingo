@@ -97,8 +97,7 @@ func runMigrate(args []string, stdout, stderr io.Writer) (code int) {
 		return 0
 	}
 	answer := func(what string, err error) int {
-		var refusal *store.Refusal
-		if errors.As(err, &refusal) {
+		if _, ok := errors.AsType[*store.Refusal](err); ok {
 			fmt.Fprintf(stderr, "%s%v\n", what, err)
 			return 1
 		}

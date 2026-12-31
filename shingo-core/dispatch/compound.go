@@ -404,8 +404,7 @@ func (d *Dispatcher) writeCompoundChildren(parentOrder *orders.Order, plan *Resh
 		// was taken between the walk and the issue (a store, another dig), so the
 		// dig does not start and nothing was written: the same no-shuffle-slot
 		// wait both doors already answer.
-		var taken *store.ParkingTakenError
-		if errors.As(err, &taken) {
+		if _, ok := errors.AsType[*store.ParkingTakenError](err); ok {
 			blockers := 0
 			for _, s := range plan.Steps {
 				if s.Park != nil {

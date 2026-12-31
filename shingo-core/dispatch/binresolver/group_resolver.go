@@ -133,8 +133,7 @@ func refused(refusal, unread error) error {
 // child answered.
 // PIN: TestStore_AChildThatDoesNotReadIsNotAFullOne
 func Unread(err error) error {
-	var u *unreadError
-	if errors.As(err, &u) {
+	if u, ok := errors.AsType[*unreadError](err); ok {
 		return u.read
 	}
 	return nil

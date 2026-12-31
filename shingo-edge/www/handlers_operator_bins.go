@@ -183,13 +183,11 @@ func (h *Handlers) apiClearLoaderHome(w http.ResponseWriter, r *http.Request) {
 		if writeAskPending(w, r, err) {
 			return
 		}
-		var refused *engine.HomeClearRefused
-		if errors.As(err, &refused) {
+		if refused, ok := errors.AsType[*engine.HomeClearRefused](err); ok {
 			writeError(w, http.StatusConflict, refused.Sentence)
 			return
 		}
-		var invalid *engine.HomeClearInvalid
-		if errors.As(err, &invalid) {
+		if invalid, ok := errors.AsType[*engine.HomeClearInvalid](err); ok {
 			writeError(w, http.StatusBadRequest, invalid.Sentence)
 			return
 		}

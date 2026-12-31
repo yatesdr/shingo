@@ -383,8 +383,7 @@ func (h *Handlers) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 		del = h.engine.NodeService().DeleteNodeGroup
 	}
 	if err := del(id); err != nil {
-		var kept *service.NodeKeptError
-		if errors.As(err, &kept) {
+		if kept, ok := errors.AsType[*service.NodeKeptError](err); ok {
 			http.Error(w, kept.Error(), http.StatusConflict)
 			return
 		}

@@ -353,8 +353,7 @@ func (d *Dispatcher) admitComplexLanesVerdict(order *orders.Order, resolvedSteps
 	// (it picks from a lane, leaves and comes back) that no retry changes, so it
 	// terminates as `structural` with the tripwire's sentence, loudly, since the
 	// shape has no producer and the first should be read.
-	var revisit *LaneRevisitError
-	if errors.As(hErr, &revisit) {
+	if revisit, ok := errors.AsType[*LaneRevisitError](hErr); ok {
 		log.Printf("dispatch: REFUSING complex order %d — %v", order.ID, revisit)
 		d.failOrderInternal(order, codeStructural, revisit.Error())
 		return dispatchStep{done: true, err: hErr}

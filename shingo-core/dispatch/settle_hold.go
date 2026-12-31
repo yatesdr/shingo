@@ -203,8 +203,7 @@ func (d *Dispatcher) handBack(claim *waitClaim, steps []resolvedStep, mark plan.
 	}
 	sentence := "the robot system did not say within 5 minutes whether it took the release, so Core " +
 		"stopped asking and sent nothing twice"
-	var mismatch SegmentMismatchError
-	if errors.As(err, &mismatch) {
+	if mismatch, ok := errors.AsType[SegmentMismatchError](err); ok {
 		sentence = mismatch.Answer.String() + ": a person decides; nothing was sent"
 	} else {
 		d.setQueueReason(order, protocol.QueueWaitingForPartner, CauseReleaseHandedBack,

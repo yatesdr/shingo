@@ -216,8 +216,7 @@ func TestGroupResolveRetrieve_LockedLaneSkipped(t *testing.T) {
 	}
 
 	// Verify it's not a BuriedError — it should be a "no bin" error
-	var buriedErr *BuriedError
-	if errors.As(err, &buriedErr) {
+	if _, ok := errors.AsType[*BuriedError](err); ok {
 		t.Error("should not be a BuriedError; lane 0 should have been skipped entirely")
 	}
 }

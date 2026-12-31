@@ -118,8 +118,7 @@ func autoRequestPlans(t *testing.T, mode protocol.SwapMode, role protocol.ClaimR
 	}
 	preview := func(style int64) *FlowPreview {
 		p, err := eng.PreviewFlow(context.Background(), pid, FlowPreviewRequest{ToStyleID: style, Cells: cellsOf(t, db, style), Steps: true})
-		var none *FlowNoOrdersError
-		if errors.As(err, &none) {
+		if none, ok := errors.AsType[*FlowNoOrdersError](err); ok {
 			return none.Preview
 		}
 		testutil.MustNoErr(t, err, "preview")

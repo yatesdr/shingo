@@ -168,8 +168,7 @@ func TestMintStyle_ARecipeThatDoesNotFitThePartsIsRefusedByName(t *testing.T) {
 	t.Parallel()
 	f := newMintFixture(t)
 	_, err := f.mint(t, PartPick{Code: "SYN-A-ONLY"})
-	var refused *MintRefusal
-	if !errors.As(err, &refused) {
+	if _, ok := errors.AsType[*MintRefusal](err); !ok {
 		t.Fatalf("err = %v, want a MintRefusal (the recipe takes two parts)", err)
 	}
 	_, err = f.eng.MintStyle(f.plant.ProcessID, MintRequest{PresetID: 99999, Parts: []PartPick{{Code: "X"}, {Code: "Y"}},

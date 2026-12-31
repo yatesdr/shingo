@@ -204,8 +204,7 @@ func (e *Engine) ClearOnPage(b *bins.Bin) error {
 	if window != nil {
 		beside.First = func(tx *sql.Tx) (int64, error) {
 			_, after, err := e.dispatcher.EndWaitingTripsTx(tx, *b.NodeID, b.ID, fmt.Sprintf("bin %s was cleared on Core's bins page", b.Label))
-			var taken *dispatch.TripTakenError
-			if errors.As(err, &taken) {
+			if _, ok := errors.AsType[*dispatch.TripTakenError](err); ok {
 				return 0, nil
 			}
 			ended = after

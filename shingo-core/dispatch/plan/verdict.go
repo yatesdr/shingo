@@ -139,15 +139,13 @@ func BuriedOrStructural(err error) (*binresolver.BuriedError, *binresolver.Struc
 	if err == nil {
 		return nil, nil
 	}
-	var buried *binresolver.BuriedError
 	if errors.Is(err, binresolver.ErrBuried) {
-		if errors.As(err, &buried) {
+		if buried, ok := errors.AsType[*binresolver.BuriedError](err); ok {
 			return buried, nil
 		}
 		return nil, nil
 	}
-	var structural *binresolver.StructuralError
-	if errors.As(err, &structural) {
+	if structural, ok := errors.AsType[*binresolver.StructuralError](err); ok {
 		return nil, structural
 	}
 	return nil, nil

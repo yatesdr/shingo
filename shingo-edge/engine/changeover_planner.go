@@ -254,8 +254,7 @@ func planSwapAction(places changeoverPlaces, action changeover.NodeAction, diff 
 	}
 	planned, err := buildChangeoverSwap(diff.FromClaim, diff.ToClaim, inactive, places)
 	if err != nil {
-		var c *cannotPlanError
-		if errors.As(err, &c) {
+		if c, ok := errors.AsType[*cannotPlanError](err); ok {
 			named := *c
 			named.Node, named.Trip = node.Name, string(diff.FromClaim.SwapMode)+" changeover"
 			action.Err = &named
@@ -309,8 +308,7 @@ func planClearingAction(action changeover.NodeAction, at toolingAt, diff Changeo
 		trip.onDeckEmpty = parked == from.CoreNodeName
 	}
 	if err := trip.needs(); err != nil {
-		var c *cannotPlanError
-		if errors.As(err, &c) {
+		if c, ok := errors.AsType[*cannotPlanError](err); ok {
 			c.Node, c.Trip = node.Name, "the tool change"
 		}
 		action.Err = err

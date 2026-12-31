@@ -29,8 +29,7 @@ func TestProductionBuild_NoPageRigIsCompiledIn(t *testing.T) {
 	ctx := build.Default
 	ctx.BuildTags = nil
 	_, err := ctx.ImportDir("../../simrig", 0)
-	var noGo *build.NoGoError
-	if !errors.As(err, &noGo) {
+	if _, ok := errors.AsType[*build.NoGoError](err); !ok {
 		t.Fatalf("shingocore/simrig under a production build: err %v; want no Go file compiled (every file //go:build sim)", err)
 	}
 	for _, dir := range []string{".", "../../www"} {

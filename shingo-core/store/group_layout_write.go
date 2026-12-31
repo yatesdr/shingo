@@ -217,8 +217,7 @@ func (db *DB) layoutError(groupID int64, err error) error {
 	if taken := nodes.LaneDepthTaken(err); errors.Is(taken, nodes.ErrLaneDepthTaken) {
 		return fmt.Errorf("write group %d layout: %w", groupID, taken)
 	}
-	var kept *removedLaneKept
-	if errors.As(err, &kept) {
+	if kept, ok := errors.AsType[*removedLaneKept](err); ok {
 		return fmt.Errorf("write group %d layout: %w", groupID, nodes.KeptBy(db.DB, kept.err, kept.lane))
 	}
 	return err

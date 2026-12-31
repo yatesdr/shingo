@@ -271,8 +271,7 @@ func TestShuffleWalk_PicksForTheHoldsItAlreadyRespects(t *testing.T) {
 				return []string{f.p1.Name, f.laSlots[1].Name, f.laSlots[0].Name}
 			},
 			wantErr: func(t *testing.T, err error) {
-				var held *DigParkingHeldError
-				if !errors.As(err, &held) {
+				if _, ok := errors.AsType[*DigParkingHeldError](err); !ok {
 					t.Errorf("the walk ended with %v, want a DigParkingHeldError naming the foreign dig", err)
 				}
 			},

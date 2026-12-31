@@ -52,8 +52,7 @@ func TestMarkComplete_RefusalIsAnAPIError(t *testing.T) {
 	if err == nil {
 		t.Fatal("a refused mark must not report success")
 	}
-	var api *APIError
-	if !errors.As(err, &api) {
+	if _, ok := errors.AsType[*APIError](err); !ok {
 		t.Fatalf("the refusal is a VendorError: got %T", err)
 	}
 }

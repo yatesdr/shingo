@@ -82,8 +82,7 @@ func (r recipeRig) previewErr(part string) (*FlowPreview, error) {
 	pv, err := r.eng.PreviewFlow(context.Background(), r.pid, FlowPreviewRequest{Mint: &MintRequest{
 		PresetID: r.preset, Parts: []PartPick{{Code: part}},
 	}})
-	var noOrders *FlowNoOrdersError
-	if errors.As(err, &noOrders) {
+	if noOrders, ok := errors.AsType[*FlowNoOrdersError](err); ok {
 		return noOrders.Preview, nil
 	}
 	return pv, err

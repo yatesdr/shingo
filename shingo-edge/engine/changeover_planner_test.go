@@ -966,8 +966,7 @@ func TestChangeoverSwap_PerModeNamesTheFieldAndTheStyle(t *testing.T) {
 			if action.Err == nil {
 				t.Fatalf("expected a refusal, got none")
 			}
-			var c *cannotPlanError
-			if !errors.As(action.Err, &c) {
+			if _, ok := errors.AsType[*cannotPlanError](action.Err); !ok {
 				t.Errorf("the refusal %v names no field (not a cannotPlanError)", action.Err)
 			}
 			for _, want := range tc.wantSubstr {

@@ -255,8 +255,7 @@ func (h *Handlers) apiRestoreStyle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.engine.StyleService().Restore(h.coreNodeKinds(), id); err != nil {
-		var held *domain.ClaimedElsewhereError
-		if errors.As(err, &held) {
+		if held, ok := errors.AsType[*domain.ClaimedElsewhereError](err); ok {
 			writeError(w, http.StatusConflict, held.Error())
 			return
 		}

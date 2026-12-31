@@ -583,8 +583,7 @@ func TestPreviewFlow_TheReadinessCheckAsksThePlanner(t *testing.T) {
 			eng := testEngine(t, testEngineDB(t))
 			rulesTableSeed(t, eng, tc.leave, tc.enter, [][2]string{{"PART-L", "TOTE"}, {"PART-E", "TOTE"}})
 			p, err := eng.PreviewFlow(context.Background(), 1, FlowPreviewRequest{ToStyleID: 2, Cells: cellsOf(t, eng.db, 2)})
-			var noOrders *FlowNoOrdersError
-			if errors.As(err, &noOrders) {
+			if noOrders, ok := errors.AsType[*FlowNoOrdersError](err); ok {
 				p, err = noOrders.Preview, nil
 			}
 			testutil.MustNoErr(t, err, "preview")

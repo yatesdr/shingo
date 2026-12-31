@@ -726,8 +726,7 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 		// No free shuffle slot is congestion: wait and retry. Right of way is
 		// asked first: it names an order, and the dig is not started (no lock
 		// is held yet). Other failures here are lane geometry and terminal.
-		var held *DigParkingHeldError
-		if errors.As(err, &held) {
+		if held, ok := errors.AsType[*DigParkingHeldError](err); ok {
 			// Name the holder of that parking, and its kind (a reshuffle, or a
 			// dig row that is not an excavation's, which clear on different
 			// events: CauseDemandHoldsParking).
@@ -748,8 +747,7 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 				buriedIn(s.db, QueueParams{Lane: mouthHeldLane(err), Payload: order.PayloadCode}))
 			return nil, &planningError{Code: codeNoShuffleSlot, Detail: fmt.Sprintf("cannot plan reshuffle yet: %v", err), Err: err}
 		}
-		var unseen *MouthUnreadableError
-		if errors.As(err, &unseen) {
+		if _, ok := errors.AsType[*MouthUnreadableError](err); ok {
 			// CauseLaneHeldUnreadable is already the tree's word for "this is an
 			// absence of an answer, not a busy lane" — the exact distinction this
 			// error exists to preserve.
@@ -827,12 +825,10 @@ func (s *PlanningService) planBuriedReshuffle(order *orders.Order, buried *Burie
 // mouthHeldLane names the lane an ErrLaneMouthHeld refusal is about: the
 // parking lane whose mouth is held, or the dug lane whose mouth is granted.
 func mouthHeldLane(err error) string {
-	var parking *LaneMouthHeldParkingError
-	if errors.As(err, &parking) {
+	if parking, ok := errors.AsType[*LaneMouthHeldParkingError](err); ok {
 		return parking.Lane
 	}
-	var dug *plan.DugMouthGrantedError
-	if errors.As(err, &dug) {
+	if dug, ok := errors.AsType[*plan.DugMouthGrantedError](err); ok {
 		return dug.Lane
 	}
 	return ""

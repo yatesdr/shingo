@@ -344,8 +344,7 @@ var lsoAnswers = []struct {
 }{
 	{"answered in the tap's wait", func(r *lsoRig) {
 		err := r.bus.Asking(func() error { return r.door.tap(r.edge.Engine, r.window) })
-		var none *edgeengine.TripError // the tap stood, and the person hears why the bin stays
-		if !errors.As(err, &none) {
+		if _, ok := errors.AsType[*edgeengine.TripError](err); !ok {
 			mustNil(r.t, err, "the tap")
 		}
 		r.applied()

@@ -248,8 +248,7 @@ func TestGolden_RetrieveAlgorithms(t *testing.T) {
 				Payload:   payload,
 			}
 			if err != nil {
-				var bErr *BuriedError
-				if errors.As(err, &bErr) {
+				if bErr, ok := errors.AsType[*BuriedError](err); ok {
 					gs.BuriedBinID = bErr.Bin.ID
 					gs.BuriedLane = bErr.LaneID
 				} else {

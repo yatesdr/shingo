@@ -286,8 +286,7 @@ func classifyResolutionError(err error) (ResolutionErrorClass, any) {
 	detail := func(k capacityKind) (ResolutionErrorClass, any) {
 		d := &capacityDetail{Kind: k, Group: groupFromResolutionError(msg)}
 		d.Step, d.HasStep = stepFromResolutionError(msg)
-		var room *binresolver.NoRoomError
-		if errors.As(err, &room) {
+		if room, ok := errors.AsType[*binresolver.NoRoomError](err); ok {
 			d.Takers = room.TakerNames()
 		}
 		return ResolutionCapacity, d

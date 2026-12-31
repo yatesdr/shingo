@@ -34,8 +34,7 @@ import (
 // Scar: edge-www-material-refusal-logged
 func writeMaterialRequestError(w http.ResponseWriter, nodeID int64, kind string, err error) {
 	log.Printf("operator %s request refused: node %d: %v", kind, nodeID, err)
-	var armed *engine.ChangeoverArmedError
-	if errors.As(err, &armed) {
+	if armed, ok := errors.AsType[*engine.ChangeoverArmedError](err); ok {
 		writeErrorWithExit(w, http.StatusBadRequest, armed.Error(), actionExit{
 			Kind:  "cancel_changeover",
 			URL:   fmt.Sprintf("/api/processes/%d/changeover/cancel", armed.ProcessID),

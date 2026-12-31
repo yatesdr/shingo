@@ -327,12 +327,10 @@ func (d *Doors) binCount(p press, req protocol.BinCountRequest) asks.Result {
 			told, asOf := res.Told()
 			return p.taken(tx, answer, &told, asOf)
 		})
-	var since *service.CountedSinceError
-	if errors.As(err, &since) {
+	if since, ok := errors.AsType[*service.CountedSinceError](err); ok {
 		return d.refuseAt(req.NodeName, http.StatusConflict, countedSince(since, strconv.Itoa(req.ActualUOP), "recorded"))
 	}
-	var no *service.CountRefusedError
-	if errors.As(err, &no) {
+	if no, ok := errors.AsType[*service.CountRefusedError](err); ok {
 		return d.refuseAt(req.NodeName, http.StatusBadRequest, no.Error())
 	}
 	if err != nil {

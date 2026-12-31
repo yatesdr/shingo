@@ -503,8 +503,7 @@ func TestWindowTrip_ARobotsTripRefusesAndWritesNothing(t *testing.T) {
 		t.Errorf("the LOAD answered %v, want it refused naming order %d and its robot", err, robots.ID)
 	}
 	_, err = r.clearCart(t)
-	var coming *dispatch.RobotComingError
-	if !errors.As(err, &coming) {
+	if _, ok := errors.AsType[*dispatch.RobotComingError](err); !ok {
 		t.Errorf("the CLEAR answered %v, want it refused for the robot on its way", err)
 	}
 	if after := r.bodies(t); after != before {

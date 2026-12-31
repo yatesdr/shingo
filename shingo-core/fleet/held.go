@@ -127,8 +127,7 @@ func (e *HeldError) Error() string {
 
 // AsHeld reports the compare's answer when err is a HeldError.
 func AsHeld(err error) (HeldAnswer, bool) {
-	var h *HeldError
-	if errors.As(err, &h) {
+	if h, ok := errors.AsType[*HeldError](err); ok {
 		return h.Answer, true
 	}
 	return HeldAnswer{}, false

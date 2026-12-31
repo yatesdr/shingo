@@ -49,8 +49,7 @@ func writeActionOK(w http.ResponseWriter, r *http.Request, trigger string) {
 // this one was not taken (engine.PressOut).
 func writeAdvisoryRefusal(w http.ResponseWriter, err error) {
 	body := map[string]any{"error": err.Error(), "notice": true}
-	var out *engine.PressOut
-	if errors.As(err, &out) {
+	if _, ok := errors.AsType[*engine.PressOut](err); ok {
 		body["kept"] = true
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -127,8 +126,7 @@ func writeAskPending(w http.ResponseWriter, r *http.Request, err error) bool {
 		w.Header().Set("HX-Trigger", "refreshMaterial")
 	}
 	body := map[string]any{"status": "pending", "pending": true, "notice": askPendingNotice}
-	var out *engine.PressOut
-	if errors.As(err, &out) {
+	if out, ok := errors.AsType[*engine.PressOut](err); ok {
 		body["notice"], body["kept"] = out.Error(), true
 	}
 	w.Header().Set("Content-Type", "application/json")

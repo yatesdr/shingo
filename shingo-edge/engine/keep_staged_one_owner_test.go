@@ -128,8 +128,7 @@ func TestKeepStagedOneOwner_FlowPreviewIsStart(t *testing.T) {
 			}
 			flow, err := fx.eng.PreviewFlow(context.Background(), fx.processID,
 				FlowPreviewRequest{ToStyleID: fx.toStyleID, Cells: cellsOf(t, fx.db, fx.toStyleID)})
-			var none *FlowNoOrdersError
-			if errors.As(err, &none) {
+			if none, ok := errors.AsType[*FlowNoOrdersError](err); ok {
 				flow, err = none.Preview, nil
 			}
 			testutil.MustNoErr(t, err, "flow preview")

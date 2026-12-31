@@ -543,8 +543,7 @@ func (g *goldenPlant) refused(err error) {
 		return
 	}
 	kind := fmt.Sprintf("%T", err)
-	var bm *engine.BinMoveError
-	if errors.As(err, &bm) {
+	if bm, ok := errors.AsType[*engine.BinMoveError](err); ok {
 		kind += " " + [...]string{"bad-request", "conflict", "fault"}[bm.Kind]
 	}
 	g.refusals = append(g.refusals, kind)

@@ -120,8 +120,7 @@ func TestChangeoverAbandonThenRequest_Succeeds(t *testing.T) {
 
 	// 3. The SAME request now proceeds — the changeover dead-end is gone.
 	if _, err := eng.RequestProduceSwap(nodeID, 0); err != nil {
-		var stillArmed *ChangeoverArmedError
-		if errors.As(err, &stillArmed) {
+		if _, ok := errors.AsType[*ChangeoverArmedError](err); ok {
 			t.Fatalf("request still blocked by the changeover after abandon: %v", err)
 		}
 		t.Fatalf("request should proceed after abandon, got: %v", err)

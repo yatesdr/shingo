@@ -142,8 +142,7 @@ func TestGroupRetrieve_BuriedFilterSkipsTheLaneItRefuses(t *testing.T) {
 	res, err := r.Resolve(group, binresolver.ResolveModeRetrieve, bp.Code, binresolver.NoBinType,
 		reservations.DigAsker{}, func(b *bins.Bin) bool { return b.UOPRemaining >= 30 })
 
-	var buried *binresolver.BuriedError
-	if errors.As(err, &buried) {
+	if buried, ok := errors.AsType[*binresolver.BuriedError](err); ok {
 		t.Fatalf("resolve named buried bin %d — if this now reaches the depth-3 full, the lookup "+
 			"has been deepened and this limit pin should be replaced by the assertion that it "+
 			"finds it", buried.Bin.ID)

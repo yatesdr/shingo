@@ -40,8 +40,7 @@ func IsNodeNameBlank(err error) bool { return errors.Is(err, nodes.ErrNameBlank)
 // depth (nodes.LaneDepthTakenError), and whether err is that refusal, so an
 // HTTP layer can answer 409 naming the lane and the slots.
 func LaneDepthTaken(err error) (string, bool) {
-	var taken *nodes.LaneDepthTakenError
-	if errors.As(err, &taken) {
+	if taken, ok := errors.AsType[*nodes.LaneDepthTakenError](err); ok {
 		return taken.Detail, true
 	}
 	return "", false

@@ -84,8 +84,7 @@ func (e *Engine) ApplyNodeBinsRows(rows []protocol.NodeBinsRow) {
 // refused applies the rows a refusal from Core carries (a *CoreRefusal) to the
 // bins copy, then hands the error back unchanged for the caller to show.
 func (e *Engine) refused(err error) error {
-	var r *CoreRefusal
-	if errors.As(err, &r) {
+	if r, ok := errors.AsType[*CoreRefusal](err); ok {
 		e.ApplyNodeBinsRows(r.Rows)
 	}
 	return err
@@ -371,8 +370,7 @@ func WaitsOnCore(err error) bool {
 // binsWhy is the reason a BinsNotCurrent carries, for a log line; any other
 // error's text.
 func binsWhy(err error) string {
-	var nc *BinsNotCurrent
-	if errors.As(err, &nc) {
+	if nc, ok := errors.AsType[*BinsNotCurrent](err); ok {
 		return nc.Why
 	}
 	return err.Error()

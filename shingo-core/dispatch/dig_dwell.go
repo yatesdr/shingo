@@ -213,8 +213,7 @@ func (d *Dispatcher) dwellDestination(leg *orders.Order, lane *nodes.Node) (*nod
 			// name a shortage. Asked before ErrNoShuffleSlot deliberately: this error
 			// does not wrap that one, and if it ever does, this arm still has to run
 			// first or the specific cause is swallowed by the general one.
-			var held *DigParkingHeldError
-			if errors.As(err, &held) {
+			if held, ok := errors.AsType[*DigParkingHeldError](err); ok {
 				// The holder is a reshuffle or a dig row that is not an excavation's,
 				// and they clear on different events (CauseDemandHoldsParking).
 				if !held.HolderIsExcavation {
@@ -224,18 +223,15 @@ func (d *Dispatcher) dwellDestination(leg *orders.Order, lane *nodes.Node) (*nod
 			}
 			// Hold B's version of the same courtesy: name the lane whose robot has
 			// to leave, rather than reporting a full group.
-			var busy *LaneOccupiedParkingError
-			if errors.As(err, &busy) {
+			if busy, ok := errors.AsType[*LaneOccupiedParkingError](err); ok {
 				return nil, RefusedAt(CauseLaneOccupied, busy.Lane), nil
 			}
 			// The mouth's two, kept apart: a lane somebody owns names its
 			// releaser; a lane nobody could read names the absence of an answer.
-			var mouthHeld *LaneMouthHeldParkingError
-			if errors.As(err, &mouthHeld) {
+			if mouthHeld, ok := errors.AsType[*LaneMouthHeldParkingError](err); ok {
 				return nil, RefusedAt(CauseLaneHeldTraffic, mouthHeld.Lane), nil
 			}
-			var unseen *MouthUnreadableError
-			if errors.As(err, &unseen) {
+			if _, ok := errors.AsType[*MouthUnreadableError](err); ok {
 				return nil, RefusedAt(CauseLaneHeldUnreadable, lane.Name), nil
 			}
 			if !errors.Is(err, ErrNoShuffleSlot) {

@@ -459,8 +459,7 @@ func errClass(err error) string {
 	if err == nil {
 		return "ok"
 	}
-	var held *release.HeldError
-	if errors.As(err, &held) {
+	if held, ok := errors.AsType[*release.HeldError](err); ok {
 		return "hold:" + map[string]string{release.G1: "wait", release.G2: "lane-wait", release.G3: "core", release.G6: "curtain",
 			release.G7: "lift", release.G10: "cancelling", release.G11: "pressed"}[held.Gate]
 	}
