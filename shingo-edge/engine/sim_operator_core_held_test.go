@@ -131,8 +131,10 @@ func simPressesAt(t *testing.T, kind string, ops config.SimOperatorsConfig) int 
 		}
 		testutil.MustNoErr(t, eng.orderMgr.RecordWaitPoint(uuid, stationWait, kind), "re-record the wait point")
 	}
+	// drained waits for reconcile's release worker to finish. The limit is for a
+	// worker that is stuck: one on a busy machine writes the database for seconds.
 	drained := func() {
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(30 * time.Second)
 		for time.Now().Before(deadline) {
 			op.mu.Lock()
 			busy := op.releasing[o.ID]
