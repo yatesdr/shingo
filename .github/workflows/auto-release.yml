@@ -47,7 +47,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.25.0'
+          go-version-file: go.work
           # Without it the cache is silently off in a go.work repo (core.yml).
           cache-dependency-path: "**/go.sum"
 
@@ -106,7 +106,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.25.0'
+          go-version-file: go.work
           cache-dependency-path: "**/go.sum"
 
       # The release refuses a detached HEAD: be on main, at the gated commit.
@@ -159,7 +159,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.25.0'
+          go-version-file: go.work
           cache-dependency-path: "**/go.sum"
 
       - name: Build shingocore and shingoedge
@@ -199,7 +199,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.25.0'
+          go-version-file: go.work
           cache-dependency-path: "**/go.sum"
 
       - name: Release notes from CHANGELOG.md

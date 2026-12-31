@@ -13,10 +13,10 @@
 # Run it on the Linux side (WSL's Ubuntu, any linux/amd64). Everything it
 # writes is under ~/gate-tools, one directory per pinned version, so a setup
 # never swaps a tree under a gate that is running from it:
-#   go<V>/                           the go tarball. Pin: shingo-core/go.mod's
-#                                    go line, read as gate.sh reads GATE_GO
-#                                    (check-gate-toolchain.sh holds every
-#                                    go.mod and CI's go-version to it)
+#   go<V>/                           the go tarball. Pin: go.work's go line,
+#                                    read as gate.sh reads GATE_GO and CI's
+#                                    setup-go does (check-gate-toolchain.sh
+#                                    holds every go.mod to it)
 #   golangci-lint-<V>/golangci-lint  the release binary CI's
 #                                    golangci-lint-action downloads. Pin:
 #                                    .github/workflows/lint.yml's version
@@ -36,7 +36,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-GO_PIN="$(sed -n 's/^go[[:space:]]*//p' "$ROOT/shingo-core/go.mod" | tr -d '\r')"
+GO_PIN="$(sed -n 's/^go[[:space:]]*//p' "$ROOT/go.work" | tr -d '\r')"
 LINT_PIN="$(sed -n 's/^[[:space:]]*version:[[:space:]]*v\{0,1\}\([0-9][0-9.]*\).*/\1/p' "$ROOT/.github/workflows/lint.yml" | tr -d '\r' | head -1)"
 NODE_PIN=26.13.0
 
@@ -186,7 +186,7 @@ TMP="$(mktemp -d "$T/.tmp.XXXXXX")" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 changed=()
 
-echo "gate-linux-setup: $T (go$GO_PIN from shingo-core/go.mod, golangci-lint $LINT_PIN from .github/workflows/lint.yml, node v$NODE_PIN from this script)"
+echo "gate-linux-setup: $T (go$GO_PIN from go.work, golangci-lint $LINT_PIN from .github/workflows/lint.yml, node v$NODE_PIN from this script)"
 
 # fetch <file> <url> — dl/<file> with its pinned sha256, downloading it when the
 # copy there is absent or wrong. A download that does not match is deleted.

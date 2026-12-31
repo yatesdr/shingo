@@ -11,11 +11,13 @@ on:
     # gate runs whenever the test gates do.
     paths:
       - '**.go'
+      - 'go.work'
       - '.golangci.yml'
       - '.github/workflows/lint.yml'
   pull_request:
     paths:
       - '**.go'
+      - 'go.work'
       - '.golangci.yml'
       - '.github/workflows/lint.yml'
   workflow_call:
@@ -84,10 +86,11 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          # Every workflow pins this. Without it setup-go leaves the runner's
-          # own Go on the PATH, and the standalone build below failed on every
-          # module, shared and protocol included.
-          go-version: '1.25.0'
+          # Every setup-go step takes its version from go.work
+          # (scripts/check-gate-toolchain.sh). Without one setup-go leaves the
+          # runner's own Go on the PATH, and the standalone build below failed
+          # on every module, shared and protocol included.
+          go-version-file: go.work
           # Per-module key — see the matrix comment above for why the old
           # "**/go.sum" glob was every job sharing one cache entry.
           cache-dependency-path: ${{ matrix.cache_key }}

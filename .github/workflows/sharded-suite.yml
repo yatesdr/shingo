@@ -94,7 +94,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.25.0"
+          go-version-file: go.work
           cache-dependency-path: |
             ${{ inputs.module }}/go.sum
             protocol/go.sum
@@ -185,7 +185,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.25.0"
+          go-version-file: go.work
           cache-dependency-path: |
             ${{ inputs.module }}/go.sum
             protocol/go.sum

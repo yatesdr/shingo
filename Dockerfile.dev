@@ -4,7 +4,9 @@
 # Layer-cache friendly (the N150 target rebuilds in minutes): the module graph
 # is copied and downloaded as its own layer before the source, so editing code
 # doesn't re-run `go mod download`.
-FROM golang:1.25-alpine AS build
+# The tag is go.work's go line (scripts/check-gate-toolchain.sh): the image sets
+# GOTOOLCHAIN=local, so an older Go here refuses the modules.
+FROM golang:1.25.0-alpine AS build
 RUN apk add --no-cache git
 WORKDIR /src
 

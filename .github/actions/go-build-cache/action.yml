@@ -32,6 +32,10 @@ description: >
 # to that branch: saving on every branch push would fill the 10 GB cache with
 # entries one branch can read and evict main's, which every branch reads.
 #
+# go.work IS IN THE KEY because its go line is the Go every job runs, and one Go
+# reuses nothing another compiled. Without it a branch that moves the go line
+# restores main's entry, misses on every compile, and never saves one of its own.
+#
 # A wrong or stale entry is a miss, never a bad build: Go's cache is
 # content-addressed and checks what it reuses. The test jobs run -count=1, so
 # no test result is read from it either.
@@ -70,9 +74,9 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ~/.cache/go-build
-        key: go-build-${{ inputs.module }}-${{ inputs.flavour }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: go-build-${{ inputs.module }}-${{ inputs.flavour }}-${{ hashFiles('go.work') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
-          go-build-${{ inputs.module }}-${{ inputs.flavour }}-
+          go-build-${{ inputs.module }}-${{ inputs.flavour }}-${{ hashFiles('go.work') }}-
         lookup-only: ${{ inputs.warm == 'true' && github.ref != 'refs/heads/main' }}
 
     - id: warm
@@ -111,4 +115,4 @@ runs:
       uses: actions/cache/save@v4
       with:
         path: ~/.cache/go-build
-        key: go-build-${{ inputs.module }}-${{ inputs.flavour }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: go-build-${{ inputs.module }}-${{ inputs.flavour }}-${{ hashFiles('go.work') }}-${{ github.run_id }}-${{ github.run_attempt }}

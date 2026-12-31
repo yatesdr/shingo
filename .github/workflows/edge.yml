@@ -74,7 +74,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.25.0"
+          go-version-file: go.work
           # Without this, the cache is silently OFF. setup-go defaults
           # cache:true, and with no cache-dependency-path it requires `go.mod`
           # in the REPO ROOT (readdirSync, not recursive). This is a go.work
@@ -169,7 +169,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.25.0"
+          go-version-file: go.work
           cache-dependency-path: |
             shingo-edge/go.sum
             protocol/go.sum
@@ -193,7 +193,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.25.0"
+          go-version-file: go.work
           cache-dependency-path: |
             shingo-edge/go.sum
             protocol/go.sum

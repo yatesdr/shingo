@@ -1016,9 +1016,9 @@ sim_plan() {
   [ "$total" -gt 0 ] || { echo "sim: no sim-only test found anywhere; the discovery is broken" >&2; return 1; }
 }
 
-# GATE_GO is the toolchain CI runs: every workflow's setup-go pins it, and
-# scripts/check-gate-toolchain.sh holds those pins to go.mod's go line, which is
-# where it is read from here. The steps that borrow WSL's cgo (race, sim) run it
+# GATE_GO is the toolchain CI runs: go.work's go line, which every workflow's
+# setup-go step reads too (scripts/check-gate-toolchain.sh holds them to it, and
+# every go.mod). The steps that borrow WSL's cgo (race, sim) run it
 # too, through GOTOOLCHAIN: WSL's own go is newer (go1.26.8 on 2026-11-21), the
 # Windows steps run the host's go1.25.x, and a race verdict from a third
 # compiler is not CI's verdict (docket D7). On the Windows side two toolchains
@@ -1028,7 +1028,7 @@ sim_plan() {
 # step, saying why, if it cannot be. On the Linux side (a mirror's gate,
 # scripts/gate-mirror.sh) race and sim run natively under GOTOOLCHAIN=GATE_GO
 # too (native_go_check), and the other steps under ~/gate-tools/env.sh's go.
-GATE_GO="go$(sed -n 's/^go[[:space:]]*//p' "$ROOT/shingo-core/go.mod" 2>/dev/null | tr -d '\r')"
+GATE_GO="go$(sed -n 's/^go[[:space:]]*//p' "$ROOT/go.work" 2>/dev/null | tr -d '\r')"
 
 # WSL_GATE_ENV — what a step that borrows WSL from the Windows side (race, sim,
 # wsl_go_check) runs first in WSL's login shell: the Linux side's tools, when

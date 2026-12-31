@@ -50,7 +50,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.25.0'
+          go-version-file: go.work
           # Some guards run a Go tool over the repo (shared/scripts: deadident,
           # buildconstraints, testcite, testledger, repolint). go.sum-keyed
           # cache as in core.yml. repolint's js-parse rule needs node, which

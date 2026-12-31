@@ -84,7 +84,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.25.0"
+          go-version-file: go.work
           # WITHOUT THIS LINE THE CACHE IS SILENTLY OFF, and it has been.
           #
           # setup-go defaults cache:true, and with no cache-dependency-path it
@@ -265,7 +265,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.25.0"
+          go-version-file: go.work
           cache-dependency-path: |
             shingo-core/go.sum
             protocol/go.sum
