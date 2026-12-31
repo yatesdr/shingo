@@ -1,0 +1,94 @@
+name: Upkeep
+
+# READ BY THE OWNER OF THIS REPOSITORY. GitHub mails the result of a scheduled
+# run to whoever last changed the cron line below; nobody else hears of a red
+# one. A red step's name says what happened, and the run's summary page has the
+# lines.
+#
+# Weekly, because its answers change with the world and not with the code: a
+# vulnerability is published, a Go release goes out of support. That is also why
+# no gate runs it. GitHub stops a schedule in a public repository after 60 days
+# without a commit; the Actions page starts it again.
+#
+#   scan     a known vulnerability Core or the Edge calls, that has a fix
+#   support  go.work's Go: still supported, its newest patch, the newest minor;
+#            and what the next Go would say of this tree, which fails nothing
+#
+# Two jobs, so a routine red in one does not hide the other's.
+on:
+  schedule:
+    - cron: '17 11 * * 1' # Mondays, 11:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upkeep
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+
+      # Passes whatever it finds: the three steps after it are its outcomes, so
+      # a red run's step name says which one it was.
+      - name: Scan
+        id: scan
+        run: |
+          rc=0
+          bash scripts/vuln-scan.sh >scan.txt 2>&1 || rc=$?
+          cat scan.txt
+          { echo '```'; cat scan.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          echo "rc=$rc" >>"$GITHUB_OUTPUT"
+      - name: Something called is vulnerable (the Scan step names it)
+        if: steps.scan.outputs.rc == '1'
+        run: exit 1
+      - name: The vulnerability database did not answer, nothing was scanned
+        if: steps.scan.outputs.rc == '3'
+        run: exit 1
+      - name: The scan did not read what it should have
+        if: steps.scan.outputs.rc != '0' && steps.scan.outputs.rc != '1' && steps.scan.outputs.rc != '3'
+        run: exit 1
+
+  support:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+
+      - name: Is go.work's Go supported
+        id: support
+        run: |
+          want="$(sed -n 's/^go[[:space:]]*//p' go.work)"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/dl.json" 'https://go.dev/dl/?mode=json&include=all'
+          cd shared
+          echo "next=$(go run ./scripts/goupkeep next -go "$want" <"$RUNNER_TEMP/dl.json")" >>"$GITHUB_OUTPUT"
+          rc=0
+          go run ./scripts/goupkeep support -go "$want" <"$RUNNER_TEMP/dl.json" >"$RUNNER_TEMP/support.txt" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/support.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          sed -n 's/^NEWER /::warning title=Newer Go::/p' "$RUNNER_TEMP/support.txt"
+          exit "$rc"
+
+      # Told, never failed: a release candidate's complaint is not the tree's.
+      - name: What the next Go says
+        if: always() && steps.support.outputs.next != ''
+        env:
+          NEXT: ${{ steps.support.outputs.next }}
+        run: |
+          rc=0
+          bash scripts/try-go.sh "$NEXT" >next.txt 2>&1 || rc=$?
+          cat next.txt
+          { echo; echo "Under $NEXT:"; echo '```'; cat next.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          [ "$rc" = 0 ] || echo "::warning title=$NEXT::it has something to say of this tree (exit $rc): see the summary"

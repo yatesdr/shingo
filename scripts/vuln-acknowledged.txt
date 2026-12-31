@@ -1,0 +1,7 @@
+# Vulnerabilities Core or the Edge calls that have no fixed version, read by a
+# person and lived with for now. scripts/vuln-scan.sh reads it. One line each:
+#
+#   GO-YYYY-NNNN | why it can stand | what lifts it
+#
+# A fixed version lifts every line by itself: the scan then fails and names it.
+# So does a line for something that is no longer called.
