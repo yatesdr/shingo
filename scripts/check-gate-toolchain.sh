@@ -8,8 +8,8 @@
 # Read from it, so nothing to hold but that they still do: every actions/setup-go
 # step (`go-version-file: go.work`; a `go-version:` beside it would win over the
 # file with only a warning, so none may stand), gate.sh's GATE_GO, the toolchain
-# its WSL steps (race, sim) run under GOTOOLCHAIN, and the go
-# scripts/gate-linux-setup.sh installs.
+# its WSL steps (race, sim) run under GOTOOLCHAIN and its format step takes gofmt
+# from, and the go scripts/gate-linux-setup.sh installs.
 #
 # Copies, which cannot read it and are held to it: the five go.mod go lines (a
 # module built alone reads its own) and Dockerfile.dev's golang image tag.
@@ -76,6 +76,7 @@ while read -r at file ver; do
   [ "$ver" = - ] || bad "$at: this setup-go step has go-version $ver, which wins over go-version-file: delete the line"
 done <<<"$setups"
 grep -q '^GATE_GO="go$(sed -n .*"$ROOT/go.work"' scripts/gate.sh || bad "gate.sh no longer reads GATE_GO from go.work"
+grep -q 'bin="$(GOTOOLCHAIN="$GATE_GO" go env GOROOT' scripts/gate.sh || bad "gate.sh's step_fmt no longer takes gofmt from GATE_GO's GOROOT"
 
 # golangci-lint's readers and the Linux setup's pins.
 lint="$(tr -d ' \r\n' <.golangci-lint-version 2>/dev/null)"; lint="${lint#v}"

@@ -41,7 +41,7 @@ type TypedSubscriberFunc[T comparable, P Payload] func(TypedEvent[T, P])
 // SubscribeTyped registers fn for the given event types, all carrying payload
 // type P. An event whose payload is not a P skips fn and logs the mismatch:
 // Bus.Emit takes any payload, so the seal does not cover it. A function, not a
-// method: a Go method takes no type parameters of its own.
+// method, from before Go 1.27 let a method take type parameters of its own.
 // PIN: TestSubscribeTyped_PayloadTypeMismatchSkippedAndLogged
 func SubscribeTyped[T comparable, P Payload](
 	bus *Bus[T],

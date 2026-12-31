@@ -1,12 +1,7 @@
 // Central server. Receives orders from edge stations, resolves source and destination nodes, dispatches to the robot fleet, and tracks fulfillment. PostgreSQL.
 module shingocore
 
-go 1.25.0
-
-require (
-	shingo/protocol v0.0.0
-	shingo/shared v0.0.0
-)
+go 1.27.5
 
 replace (
 	shingo/protocol => ../protocol
@@ -29,6 +24,8 @@ require (
 	golang.org/x/net v0.50.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.51.0
+	shingo/protocol v0.0.0
+	shingo/shared v0.0.0
 )
 
 require (

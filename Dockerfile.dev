@@ -6,18 +6,17 @@
 # doesn't re-run `go mod download`.
 # The tag is go.work's go line (scripts/check-gate-toolchain.sh): the image sets
 # GOTOOLCHAIN=local, so an older Go here refuses the modules.
-FROM golang:1.25.0-alpine AS build
+FROM golang:1.27.5-alpine AS build
 RUN apk add --no-cache git
 WORKDIR /src
 
 # 1) dependency layer — module graph only.
-# go.work.sum is gitignored (not in clones) and the shared module has no
-# external deps (no go.sum), so both are optional: the trailing-* glob copies
-# them when present and is skipped when absent (go work sync regenerates
-# go.work.sum in-container as needed). The other modules always have a go.sum.
+# go.work.sum is gitignored (not in clones), so it is optional: the trailing-*
+# glob copies it when present and is skipped when absent (go work sync
+# regenerates it in-container as needed). Every module has a go.sum.
 COPY go.work go.work.sum* ./
 COPY protocol/go.mod protocol/go.sum ./protocol/
-COPY shared/go.mod shared/go.sum* ./shared/
+COPY shared/go.mod shared/go.sum ./shared/
 COPY shingo-core/go.mod shingo-core/go.sum ./shingo-core/
 COPY shingo-edge/go.mod shingo-edge/go.sum ./shingo-edge/
 COPY integration/go.mod integration/go.sum ./integration/

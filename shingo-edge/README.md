@@ -6,7 +6,7 @@ Shop-floor client for the Shingo material tracking system. Runs at each producti
 
 ## Prerequisites
 
-- Go 1.25 (the `go` line in `shingo-edge/go.mod`)
+- Go, at the version of `go.work`'s `go` line
 - Kafka broker (shared with Shingo Core)
 - WarLink PLC driver (optional, for automated production counting)
 

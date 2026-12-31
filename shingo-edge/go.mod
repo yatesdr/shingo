@@ -1,12 +1,7 @@
 // Shop-floor client. Runs at each production line: tracks PLC counters, keeps lineside material, runs the operator screens, and talks to Core over Kafka.
 module shingoedge
 
-go 1.25.0
-
-require (
-	shingo/protocol v0.0.0
-	shingo/shared v0.0.0
-)
+go 1.27.5
 
 replace (
 	shingo/protocol => ../protocol
@@ -21,6 +16,8 @@ require (
 	github.com/segmentio/kafka-go v0.4.50
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.51.0
+	shingo/protocol v0.0.0
+	shingo/shared v0.0.0
 )
 
 require (

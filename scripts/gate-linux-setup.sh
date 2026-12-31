@@ -52,7 +52,7 @@ NODE_FILE="node-v$NODE_PIN-linux-x64.tar.xz"
 # add its row (from that list) in the commit that bumps the pin.
 SHA256() {
   case "$1" in
-    go1.25.0.linux-amd64.tar.gz) echo 2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613 ;;
+    go1.27.5.linux-amd64.tar.gz) echo 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
     golangci-lint-2.16.0-linux-amd64.tar.gz) echo 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758 ;;
     node-v26.13.0-linux-x64.tar.xz) echo d28a96af6c38596f6d9d97c0ee531c13d238d757742387d1928de822d959e997 ;;
   esac

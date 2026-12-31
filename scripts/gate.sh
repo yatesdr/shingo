@@ -264,17 +264,27 @@ step_fmt() {
   # through the same pipeline as its typecheck findings, so a build error can
   # hide a formatting error until the build error is gone. `gofmt -l` is
   # lexical and has no such failure mode.
-  local bad
+  #
+  # gofmt is GATE_GO's, not PATH's: two Go versions format a few shapes
+  # differently, and a host's go moves without the tree's (a laptop on 1.27.5
+  # listed two files of a clean 1.25.0 main that CI's gofmt accepts).
+  local bin bad
+  bin="$(GOTOOLCHAIN="$GATE_GO" go env GOROOT 2>&1 | tail -1 | tr -d '\r' | tr '\\' '/')/bin/gofmt"
+  if [ ! -x "$bin" ] && [ ! -x "$bin.exe" ]; then
+    echo "FAIL gofmt — no $GATE_GO to take it from: GOTOOLCHAIN=$GATE_GO go env GOROOT said ${bin%/bin/gofmt}"
+    return 1
+  fi
   # gofmt emits OS-native separators, so on Windows the paths come back as
   # shared\zlayer.go — and a backslash is an escape character in the very
   # shell this fix line gets pasted into, which would silently mangle it to
   # `sharedzlayer.go`. Normalise before printing: a failure message names what
   # to change, and a fix command that does not run names nothing.
-  bad="$(gofmt -l $MODULES | tr '\\' '/')"
+  bad="$("$bin" -l $MODULES 2>&1)" || { echo "FAIL gofmt — it could not read the tree:"; echo "$bin: $bad" | sed 's/^/    /'; return 1; }
+  bad="$(printf '%s' "$bad" | tr '\\' '/')"
   if [ -n "$bad" ]; then
     echo "FAIL gofmt — not formatted:"
     echo "$bad" | sed 's/^/    /'
-    echo "  fix: gofmt -w $(echo "$bad" | tr '\n' ' ')"
+    echo "  fix: \"$bin\" -w $(echo "$bad" | tr '\n' ' ')"
     return 1
   fi
   echo "ok   gofmt"
@@ -1021,16 +1031,17 @@ sim_plan() {
 
 # GATE_GO is the toolchain CI runs: go.work's go line, which every workflow's
 # setup-go step reads too (scripts/check-gate-toolchain.sh holds them to it, and
-# every go.mod). The steps that borrow WSL's cgo (race, sim) run it
-# too, through GOTOOLCHAIN: WSL's own go is newer (go1.26.8 on 2026-11-21), the
-# Windows steps run the host's go1.25.x, and a race verdict from a third
-# compiler is not CI's verdict (docket D7). On the Windows side two toolchains
-# remain in one local verdict: the host's for every native step, and GATE_GO
-# for race and sim in WSL. Only the second is CI's; nothing pins the first. The
-# toolchain is fetched once into WSL's module cache; wsl_go_check fails the
-# step, saying why, if it cannot be. On the Linux side (a mirror's gate,
-# scripts/gate-mirror.sh) race and sim run natively under GOTOOLCHAIN=GATE_GO
-# too (native_go_check), and the other steps under ~/gate-tools/env.sh's go.
+# every go.mod). The steps that borrow WSL's cgo (race, sim) run it too, through
+# GOTOOLCHAIN: WSL's own go is whatever was installed there, and a race verdict
+# from a third compiler is not CI's verdict (docket D7). gofmt is GATE_GO's on
+# both sides (step_fmt). The Windows side's other steps run the host's go: go
+# itself fetches GATE_GO when the host's is older than the go line, and a newer
+# one runs as it is, so there two toolchains can still make one local verdict,
+# and only GATE_GO is CI's. The toolchain is fetched once into WSL's module
+# cache; wsl_go_check fails the step, saying why, if it cannot be. On the Linux
+# side (a mirror's gate, scripts/gate-mirror.sh) race and sim run natively under
+# GOTOOLCHAIN=GATE_GO too (native_go_check), and the other steps under
+# ~/gate-tools/env.sh's go.
 GATE_GO="go$(sed -n 's/^go[[:space:]]*//p' "$ROOT/go.work" 2>/dev/null | tr -d '\r')"
 
 # WSL_GATE_ENV — what a step that borrows WSL from the Windows side (race, sim,

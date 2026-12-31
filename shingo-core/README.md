@@ -6,7 +6,7 @@ Central server for the Shingo material tracking system. Receives transport order
 
 ## Prerequisites
 
-- Go 1.25+
+- Go, at the version of `go.work`'s `go` line
 - PostgreSQL 15 to 19, the versions the pgx driver supports (the tests run on 16)
 - Kafka broker
 - Seer RDS fleet backend (or compatible)

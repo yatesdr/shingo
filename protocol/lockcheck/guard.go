@@ -265,7 +265,7 @@ func goid() uint64 {
 // says calibrate found it.
 var goidOff, goidInG = calibrate()
 
-// gSpan is how many bytes of a g calibrate reads. In go1.25's runtime.g on a
+// gSpan is how many bytes of a g calibrate reads. In go1.27's runtime.g on a
 // 64-bit machine the id is at byte 152 (after the stack bounds, the scheduler's
 // saved registers and the status word) and the g runs past byte 400, so every
 // word read should be inside the g.
