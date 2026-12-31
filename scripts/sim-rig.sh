@@ -59,6 +59,10 @@
 #                                or its page at row ID, in the page's transaction, which rolls back
 #   page-rigs                    Core's page rigs, each with the pages it has seen and failed
 #   page-disarm                  disarms them; exits 1 when one had not failed all its pages
+#   leaks                        the end of a run: the goroutines of Core and of each running Edge that
+#                                nothing can ever wake, since that process started, with their
+#                                stacks. Exits 1 above LEAKS_STEADY, 3 when a service has no answer.
+#                                Each read is a garbage collection there: once a run, never a loop
 #
 # Env: SIM_RIG_EDGE=edge2 aims the Edge verbs at EDGE 2. SIM_RIG_DIR (default ../sim-rig-runs) holds
 #      Core's dumps and the upgrade's files. SIM_RIG_NO_BUILD=1 reuses the images. SIM_RIG_DRY_RUN=1
@@ -675,6 +679,41 @@ verb_up() {
   say "stack up and seeded${SHINGO_SEED_NO_CLAIMS:+; no claims for $SHINGO_SEED_NO_CLAIMS}"
 }
 
+# ── Leaked goroutines ─────────────────────────────────────────────────────────────────────────────
+# LEAKS_STEADY: how many a sound service holds. Measured 2026-12-31 on Go 1.27.5: 0 at Core and at
+# both Edges, read every 3 minutes over 20 at 10x, and 0 after 108 event streams and 288 pages opened and
+# dropped and a 25 s link cut. Their goroutines stood still too, 68, 94 and 61.
+LEAKS_STEADY=0
+
+# leaks_of SERVICE: its goroutineleak profile, off the profiler on its container's loopback
+# (docker-compose.dev.yml's --pprof-port).
+leaks_of() {
+  read_cmd "goroutineleak profile: total 0" docker compose -p "$PROJECT" -f docker-compose.dev.yml ${PORTS_YML:+-f "$PORTS_YML"} \
+    exec -T "$1" wget -q -T 30 -O - 'http://127.0.0.1:6060/debug/pprof/goroutineleak?debug=1'
+}
+verb_leaks() {
+  [ $# -eq 0 ] || usage
+  local running svc out n rc=0
+  running="$(read_cmd "core edge edge2" docker compose -p "$PROJECT" -f docker-compose.dev.yml ${PORTS_YML:+-f "$PORTS_YML"} ps --services --status running)"
+  running=" $(echo $running) "
+  case "$running" in *" core "*) ;; *) die "leaks: Core is not running" ;; esac
+  case "$running" in *" edge "* | *" edge2 "*) ;; *) die "leaks: no Edge is running" ;; esac
+  for svc in core edge edge2; do
+    case "$running" in *" $svc "*) ;; *) continue ;; esac
+    out="$(leaks_of "$svc")"
+    n="$(printf '%s\n' "$out" | sed -n '1s/^goroutineleak profile: total \([0-9][0-9]*\).*/\1/p')"
+    [ -n "$n" ] || die "leaks: $svc gave no goroutineleak profile"
+    if [ "$n" -gt "$LEAKS_STEADY" ]; then
+      say "leaks: FAIL $svc holds $n goroutines nothing can wake, want at most $LEAKS_STEADY. Each stack below is a bug to fix:"
+      printf '%s\n' "$out"
+      rc=1
+    else
+      say "leaks: $svc holds $n goroutines nothing can wake (at most $LEAKS_STEADY)"
+    fi
+  done
+  return "$rc"
+}
+
 # ── The in-place upgrade and its rollback ─────────────────────────────────────────────────────────
 # One push rehearsed, in its own file for its length.
 # shellcheck source=scripts/sim-rig-upgrade.sh
@@ -708,5 +747,6 @@ case "$VERB" in
   page-fault) verb_page_fault "$@" ;;
   page-rigs) verb_page_rigs "$@" ;;
   page-disarm) verb_page_disarm "$@" ;;
+  leaks) verb_leaks "$@" ;;
   *) usage ;;
 esac

@@ -115,3 +115,46 @@ func TestANilLoopMarksNothing(t *testing.T) {
 		t.Fatal("a nil watch reported a stall")
 	}
 }
+
+// TestTheDumpMarksAGoroutineNothingCanWake: the dump of a freeze tells a
+// goroutine that waits on something nobody else holds from one that waits its
+// turn.
+func TestTheDumpMarksAGoroutineNothingCanWake(t *testing.T) {
+	turn := make(chan struct{})
+	defer close(turn)
+	started := make(chan struct{}, 2)
+	go func() { started <- struct{}{}; waitsItsTurn(turn) }()
+	go func() { started <- struct{}{}; waitsForNobody(make(chan struct{})) }()
+	<-started
+	<-started
+
+	var dump string
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		dump = goroutines()
+		if strings.Contains(stackOf(dump, "waitsForNobody"), "(leaked)") || time.Now().After(deadline) {
+			break
+		}
+	}
+	if got := stackOf(dump, "waitsForNobody"); !strings.Contains(got, "(leaked)") {
+		t.Errorf("a goroutine nothing can wake is not marked: %q", got)
+	}
+	if got := stackOf(dump, "waitsItsTurn"); got == "" || strings.Contains(got, "(leaked)") {
+		t.Errorf("a goroutine waiting its turn: %q; want it in the dump, unmarked", got)
+	}
+}
+
+//go:noinline
+func waitsItsTurn(c chan struct{}) { <-c }
+
+//go:noinline
+func waitsForNobody(c chan struct{}) { <-c }
+
+// stackOf is the dump's entry for the goroutine blocked in fn, or "".
+func stackOf(dump, fn string) string {
+	for g := range strings.SplitSeq(dump, "\n\n") {
+		if strings.Contains(g, "liveness."+fn+"(") {
+			return g
+		}
+	}
+	return ""
+}

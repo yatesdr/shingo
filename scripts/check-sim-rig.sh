@@ -8,7 +8,8 @@
 # stopped, and each database converted between its service's stop and its start; on the rollback,
 # the stations before Core), and none of them sent: docker and curl on the PATH here are fakes that
 # record any call, and one is a failure. A malformed rig is refused before anything is printed. A
-# project of its own runs on the ports it names.
+# project of its own runs on the ports it names. The leaks verdict alone runs for real, against a
+# docker of its own that answers with a profile.
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -256,6 +257,51 @@ expect "core-restore on a project of its own" "+ docker compose -p shingo-x -f d
 SIM_RIG_PROJECT=shingo-x SIM_RIG_PORT_BASE=18380 SIM_RIG_EDGE=edge2 plan rigs
 expect "rigs on a project of its own's EDGE 2" "+ curl -X GET http://127.0.0.1:18382/api/sim/rig"
 
+plan leaks
+expect leaks "+ $DC ps --services --status running" "+ $DC exec -T core wget -q -T 30 -O - http://127.0.0.1:6060/debug/pprof/goroutineleak?debug=1" "leaks: core holds 0" \
+  "+ $DC exec -T edge wget" "+ $DC exec -T edge2 wget"
+plan leaks core
+refused "leaks with a word too many" "sim-rig.sh <verb>"
+
+# The leaks verdict: its answers come from $T/run (the running services) and $T/<service> (its
+# profile). A leak in any one service fails the run; a service that says nothing is no pass.
+mkdir -p "$T/answers"
+cat >"$T/answers/docker" <<'EOF'
+#!/bin/sh
+all="$*"
+case "$all" in
+  *" ps --services "*) cat "$ANSWERS/run" ;;
+  *" exec -T "*) s="${all##* exec -T }"; cat "$ANSWERS/${s%% *}" ;;
+  *) exit 99 ;;
+esac
+EOF
+chmod +x "$T/answers/docker"
+# leaks NAME WANT-EXIT WANT-TEXT RUNNING CORE EDGE EDGE2: the last three are each profile's text.
+leaks() {
+  local got
+  cases=$((cases + 1))
+  # shellcheck disable=SC2086
+  printf '%s\n' $4 >"$T/run"
+  printf '%s\n' "$5" >"$T/core"; printf '%s\n' "$6" >"$T/edge"; printf '%s\n' "$7" >"$T/edge2"
+  got="$(ANSWERS="$T" PATH="$T/answers:$PATH" bash "$ROOT/scripts/sim-rig.sh" leaks 2>&1)"
+  rc=$?
+  [ "$rc" -eq "$2" ] || fail "leaks, $1: exit $rc, want $2; out:"$'\n'"$got"
+  case "$got" in *"$3"*) ;; *) fail "leaks, $1: no [$3]; out:"$'\n'"$got" ;; esac
+}
+steady="$(sed -n 's/^LEAKS_STEADY=\([0-9]*\)$/\1/p' "$ROOT/scripts/sim-rig.sh")"
+ok="goroutineleak profile: total ${steady:?no LEAKS_STEADY in sim-rig.sh}"
+over="goroutineleak profile: total $((steady + 1))
+1 @ 0x47 0x12
+#	0x8f	shingocore/engine.stuck+0x1f	/src/engine.go:12"
+leaks "at the steady state" 0 "edge2 holds $steady" "core edge edge2" "$ok" "$ok" "$ok"
+leaks "one more at Core" 1 "FAIL core holds $((steady + 1))" "core edge edge2" "$over" "$ok" "$ok"
+leaks "one more at the last Edge, its stack printed" 1 "engine.stuck" "core edge edge2" "$ok" "$ok" "$over"
+leaks "an Edge that is not up" 0 "edge holds $steady" "core edge" "$ok" "$ok" ""
+leaks "an Edge that answers nothing" 3 "edge2 gave no goroutineleak profile" "core edge edge2" "$ok" "$ok" ""
+leaks "a Core with no such profile" 3 "core gave no goroutineleak profile" "core edge" "Unknown profile" "$ok" ""
+leaks "Core down" 3 "Core is not running" "edge edge2" "$ok" "$ok" "$ok"
+leaks "no Edge up" 3 "no Edge is running" "postgres core" "$ok" "$ok" "$ok"
+
 if [ -s "$T/called" ]; then
   fail "a dry run called the stack:"$'\n'"$(cat "$T/called")"
 fi
@@ -264,4 +310,4 @@ if [ "$fails" -gt 0 ]; then
   echo "check-sim-rig: $fails of $cases cases failed"
   exit 1
 fi
-echo "ok   sim-rig ($cases dry-run cases, no command sent)"
+echo "ok   sim-rig ($cases cases, no command sent)"

@@ -104,6 +104,19 @@ tries (`outbox.MaxRetries`) per drain tick, every 5 s by default (`config.Defaul
 about 50 s or more can dead-letter it. The upgrade's TAG pair logs `version=dev`: `git archive` carries no `.git` for `Dockerfile.dev`'s `git describe`, so the image name
 (`shingo-rig:TAG`) is what says the release.
 
+## Goroutines nothing can wake
+
+`sim-rig.sh leaks` ends a run of any length: `scripts/kanban-rig.sh` and `scripts/sim-4x2.sh` run it themselves, and a
+run driven by hand ends on it. It reads the `goroutineleak` profile of Core and of each running Edge, off the
+profiler the dev stack starts on each container's loopback (`--pprof-port 6060`). A goroutine is on it when all it
+waits on is out of the program's reach, so nothing can wake it before the process ends: the count is every one since
+that process started, and a restart in the run hides the ones before it. The verb exits 1 above `LEAKS_STEADY`, the
+measured count of a sound run, and prints their stacks; each is a bug to fix, not a number to raise. It does not see
+a goroutine that waits on something a package variable or a live goroutine still holds. Taking the profile collects
+garbage in the process, so it is read once, at the end.
+
+A frozen loop's log entry (`liveness.WriteGoroutines`) and Core's dump on SIGUSR1 mark the same goroutines `(leaked)`.
+
 ## Core's page rig
 
 `shingo-core/simrig` fails one station's log page inside the page's own transaction, through the data service's

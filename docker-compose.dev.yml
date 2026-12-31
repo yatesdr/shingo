@@ -55,7 +55,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
-    command: ["shingocore", "--config", "/etc/shingo/shingocore.dev.yaml"]
+    # The Go profiler, on the container's own loopback: `sim-rig.sh leaks` reads it.
+    command: ["shingocore", "--config", "/etc/shingo/shingocore.dev.yaml", "--pprof-port", "6060"]
     environment:
       SHINGO_ALLOW_SIM: "1"
       # The run's shared sim anchor, minted by scripts/sim-anchor.sh into .env
@@ -94,7 +95,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
-    command: ["shingoedge", "--config", "/etc/shingo/shingoedge.dev.yaml"]
+    command: ["shingoedge", "--config", "/etc/shingo/shingoedge.dev.yaml", "--pprof-port", "6060"]
     environment:
       SHINGO_ALLOW_SIM: "1"
       # The run's shared sim anchor, minted by scripts/sim-anchor.sh into .env
@@ -127,7 +128,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
-    command: ["shingoedge", "--config", "/etc/shingo/shingoedge.edge2.yaml"]
+    command: ["shingoedge", "--config", "/etc/shingo/shingoedge.edge2.yaml", "--pprof-port", "6060"]
     environment:
       SHINGO_ALLOW_SIM: "1"
       # The run's shared sim anchor, minted by scripts/sim-anchor.sh into .env

@@ -73,7 +73,7 @@
 # then Core and the Edge's hourly store caught up (a window's opening then lets the line refill).
 # The final ledger's three numbers are exact (carts + logged = loads; the record = the
 # parts the line counted out; Core received = the Edge's), and it says EXACT or NOT EXACT; a run
-# whose final ledger is not exact exits 5. A mid-run ledger (S1's first window) is read on the
+# whose final ledger is not exact exits 5, and one that leaked goroutines (`sim-rig.sh leaks`) 6. A mid-run ledger (S1's first window) is read on the
 # running line and says so: it may carry one part in flight.
 #
 # A wait's budget is a floor, not a verdict: one that runs out while the cell still moved (the
@@ -1500,4 +1500,8 @@ status
 "shape_$SHAPE"
 say "done; the stack stays up. Pages: $EDGE/changeover $EDGE/processes $EDGE/production $CORE/"
 ledger
+# The run's leaked goroutines, before its verdict so that both are read.
+SIM_RIG_PROJECT="$PROJECT" SIM_RIG_PORT_BASE="$PORT_BASE" SIM_RIG_DIR="$OUT" bash scripts/sim-rig.sh leaks 2>&1 | tee -a "$OUT/log.txt"
+LEAKS=${PIPESTATUS[0]}
 [ "$LEDGER_EXACT" = 1 ] || exit 5
+[ "$LEAKS" -eq 0 ] || exit 6

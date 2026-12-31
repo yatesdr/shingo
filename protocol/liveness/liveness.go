@@ -13,6 +13,7 @@ package liveness
 
 import (
 	"fmt"
+	"io"
 	"runtime/pprof"
 	"strings"
 	"sync/atomic"
@@ -181,9 +182,19 @@ func Sentences(stalls []Stall) []string {
 	return out
 }
 
+// WriteGoroutines writes every goroutine's stack to w. One that nothing can
+// wake, because all it waits on is out of the program's reach, says "(leaked)"
+// after its wait reason: a freeze that will not end by itself. Finding those
+// takes a garbage collection, so this is for a freeze or a person's asking,
+// never for a timer.
+// PIN: TestTheDumpMarksAGoroutineNothingCanWake
+func WriteGoroutines(w io.Writer) error {
+	return pprof.Lookup("goroutineleak").WriteTo(w, 2)
+}
+
 func goroutines() string {
 	var b strings.Builder
-	if err := pprof.Lookup("goroutine").WriteTo(&b, 2); err != nil {
+	if err := WriteGoroutines(&b); err != nil {
 		return "goroutine dump failed: " + err.Error()
 	}
 	return b.String()

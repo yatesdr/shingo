@@ -12,6 +12,7 @@
 #   verdict.txt         PASS / FAIL per criterion of the run; the exit code is theirs
 #   long-orders.tsv     every order over 10 sim-min: id, payload, cause, route, minutes
 #   stranded.txt        soakstat -stranded, read the moment the run ends
+#   leaks.txt           sim-rig.sh leaks: the goroutines nothing can wake, with their stacks
 #   soakstat.txt        soakstat's full read
 #   no-door.txt         carts standing on a window with no order to leave by
 #   kanban-cards.jsonl  $KANBAN_API every 30 s
@@ -491,6 +492,11 @@ collect() {
   case "$stranded" in
     PASS*) pass "no order stranded with no releaser ($stranded)" ;;
     *) fail "stranded orders: ${stranded:-the table did not read}, see stranded.txt" ;;
+  esac
+  bash scripts/sim-rig.sh leaks >"$OUT/leaks.txt" 2>&1
+  case $? in
+    0) pass "no goroutine nothing can wake" ;;
+    *) fail "goroutines nothing can wake: $(grep -m1 'FAIL\|STOP' "$OUT/leaks.txt"), see leaks.txt" ;;
   esac
 
   # An empty cart on a window with no live order to leave by, in 4 samples running (20

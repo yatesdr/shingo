@@ -5,8 +5,9 @@ package engine
 import (
 	"os"
 	"path/filepath"
-	"runtime/pprof"
 	"time"
+
+	"shingo/protocol/liveness"
 )
 
 // sim_watch.go — what the rig's watchdog reads to tell a frozen Core
@@ -39,8 +40,8 @@ func (e *Engine) StartSimWatch() {
 	})
 }
 
-// DumpGoroutines writes every goroutine's stack to dir/core-goroutines.txt and
-// returns the path.
+// DumpGoroutines writes every goroutine's stack to dir/core-goroutines.txt, the
+// leaked ones marked (liveness.WriteGoroutines), and returns the path.
 func DumpGoroutines(dir string) (string, error) {
 	path := filepath.Join(dir, "core-goroutines.txt")
 	f, err := os.Create(path)
@@ -48,5 +49,5 @@ func DumpGoroutines(dir string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	return path, pprof.Lookup("goroutine").WriteTo(f, 2)
+	return path, liveness.WriteGoroutines(f)
 }
