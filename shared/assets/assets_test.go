@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"shingo/protocol/testutil"
@@ -92,18 +93,20 @@ func served(t *testing.T, name string) []byte {
 // Scar: the ETag was once the process's start time, so every restart sent
 // every kiosk the whole page set again.
 func TestETagIsTheContentHash(t *testing.T) {
-	a := newTestHandler(t)
-	time.Sleep(2 * time.Millisecond)
-	b := newTestHandler(t)
-	for _, name := range []string{"app.js", "style.css", "favicon.ico", "icon.svg"} {
-		ea := get(a, "GET", "/static/"+name).Header.Get("ETag")
-		eb := get(b, "GET", "/static/"+name).Header.Get("ETag")
-		sum := sha256.Sum256(served(t, name))
-		want := `"` + hex.EncodeToString(sum[:])[:hashLen] + `"`
-		if ea != want || eb != want {
-			t.Errorf("%s: ETags %s and %s, want %s from the served bytes", name, ea, eb, want)
+	synctest.Test(t, func(t *testing.T) {
+		a := newTestHandler(t)
+		time.Sleep(24 * time.Hour)
+		b := newTestHandler(t)
+		for _, name := range []string{"app.js", "style.css", "favicon.ico", "icon.svg"} {
+			ea := get(a, "GET", "/static/"+name).Header.Get("ETag")
+			eb := get(b, "GET", "/static/"+name).Header.Get("ETag")
+			sum := sha256.Sum256(served(t, name))
+			want := `"` + hex.EncodeToString(sum[:])[:hashLen] + `"`
+			if ea != want || eb != want {
+				t.Errorf("%s: ETags %s and %s, want %s from the served bytes", name, ea, eb, want)
+			}
 		}
-	}
+	})
 }
 
 // A 304 carries no body and no Content-Type (chi's Compress, before this,
