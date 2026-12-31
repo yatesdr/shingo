@@ -69,7 +69,7 @@ func TestQueueReason_AChangedCauseIsPushedOnce(t *testing.T) {
 	}
 
 	// The same wait again, every pass: nothing more.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		d.SetQueueReason(o, protocol.QueueWaitingForSlot, dispatch.CauseDropoffOccupied,
 			dispatch.QueueParams{Destination: "QRC-SPOT"})
 	}

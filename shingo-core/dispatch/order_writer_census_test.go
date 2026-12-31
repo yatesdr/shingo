@@ -117,7 +117,7 @@ func TestCensus_NoOrderTheFleetHasIsStillAPlan(t *testing.T) {
 			continue // fixtures write whatever row a test needs
 		}
 		fn := ""
-		for _, line := range strings.Split(src, "\n") {
+		for line := range strings.SplitSeq(src, "\n") {
 			if m := funcName.FindStringSubmatch(line); m != nil {
 				fn = m[2]
 			}

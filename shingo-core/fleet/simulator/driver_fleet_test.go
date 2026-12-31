@@ -27,7 +27,7 @@ func TestDriverUniformTransitInRange(t *testing.T) {
 	cfg := config.SimConfig{TransitMin: 10 * time.Minute, TransitMax: 20 * time.Minute}
 	d, _, m, _ := newTestDriver(t, cfg, 42)
 	now := m.Now()
-	for i := 0; i < 2000; i++ {
+	for i := range 2000 {
 		dur := d.nextDeadline(now).Sub(now)
 		if dur < 10*time.Minute || dur >= 20*time.Minute {
 			t.Fatalf("draw %d: transit %s out of [10m,20m)", i, dur)
@@ -90,7 +90,7 @@ func TestDriverFleetMetrics(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0, FailRate: 0, FleetSize: 2}
 	d, s, m, _ := newTestDriver(t, cfg, 7)
 
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		mkTransport(t, s, fmt.Sprintf("o%d", i))
 	}
 	runTicks(d, m, 60)
@@ -123,7 +123,7 @@ func TestDriverFiniteFleetDeterministic(t *testing.T) {
 	}
 	run := func() []string {
 		d, s, m, em := newTestDriver(t, cfg, 99)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			mkTransport(t, s, fmt.Sprintf("o%d", i))
 		}
 		runTicks(d, m, 300)

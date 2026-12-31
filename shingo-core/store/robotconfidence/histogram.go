@@ -85,10 +85,7 @@ func (h Hist) PercentileEstimate(p float64) (float64, bool) {
 	}
 	// Nearest rank, matching Percentile's convention so the daily and windowed
 	// figures answer the same question at the same rank.
-	rank := int(math.Ceil(p*float64(total))) - 1
-	if rank < 0 {
-		rank = 0
-	}
+	rank := max(int(math.Ceil(p*float64(total)))-1, 0)
 	if rank >= total {
 		rank = total - 1
 	}

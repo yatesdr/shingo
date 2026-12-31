@@ -86,14 +86,14 @@ func TestRace_AcquireSlot_SingleWinner(t *testing.T) {
 	slot := mkSlotNode(t, sdb, "SMN_CONTENDED")
 	const n = 8
 	orderIDs := make([]int64, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		orderIDs[i] = mkSlotOrder(t, sdb, fmt.Sprintf("racer-%d", i))
 	}
 
 	var wins int64
 	var wg sync.WaitGroup
 	start := make(chan struct{})
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(orderID int64) {
 			defer wg.Done()

@@ -224,7 +224,7 @@ func TestChangeoverAct_AskedAgainOnlyForWhatCoreWouldEnd(t *testing.T) {
 			f, old := openWaitingCancelFx(t)
 			f.core.holdActs(true)
 			c.set(t, f, old)
-			for i := 0; i < 5; i++ {
+			for range 5 {
 				c.pass(f.eng)
 			}
 			if n := len(actsOnOutbox(t, f.eng)); n != 0 {

@@ -43,7 +43,7 @@ func TestProductionRefreshTriggers_FeedsPin(t *testing.T) {
 		t.Fatal("#production-content has no hx-trigger")
 	}
 	var triggers []string
-	for _, p := range strings.Split(trig[1], ",") {
+	for p := range strings.SplitSeq(trig[1], ",") {
 		triggers = append(triggers, strings.TrimSpace(p))
 	}
 

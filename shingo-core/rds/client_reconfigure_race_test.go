@@ -21,13 +21,13 @@ func TestClient_ReconfigureWhileRequestingIsNotARace(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 50; i++ {
+		for range 50 {
 			_ = client.get("/robotsStatus", nil)
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		for i := 0; i < 50; i++ {
+		for i := range 50 {
 			client.Reconfigure(srv.URL, time.Duration(1+i%3)*time.Second)
 		}
 	}()

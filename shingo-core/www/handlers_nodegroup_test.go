@@ -54,7 +54,7 @@ func setupNodeGroupFixture(t *testing.T, db *store.DB, prefix string, slotCount 
 	testutil.MustNoErr(t, err, "add lane")
 
 	slots := make([]*nodes.Node, slotCount)
-	for i := 0; i < slotCount; i++ {
+	for i := range slotCount {
 		depth := i + 1
 		slot := &nodes.Node{
 			Name:     fmt.Sprintf("GRP-%s-L1-S%d", prefix, depth),

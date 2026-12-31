@@ -219,7 +219,7 @@ func TestPulledDirectly_FindersHandTheCartOnlyToItsGroup(t *testing.T) {
 		if n, err := f.db.CountEmptyBinsOfTypeInGroup(f.carrier.Code, g.ID, domain.Height{}); err != nil || n != 1 {
 			t.Errorf("%s mode: with a bare cart beside it the keeper counts %d (err %v), want 1", mode, n, err)
 		}
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			b, err := f.db.FindEmptyCompatibleBinInGroup("", g.ID, 0, none, domain.Height{})
 			if err == nil && b != nil && b.Label == "TS-BARE-"+mode {
 				t.Errorf("%s mode: the compatible finder handed out the bare cart", mode)

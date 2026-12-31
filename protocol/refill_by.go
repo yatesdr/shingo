@@ -1,5 +1,7 @@
 package protocol
 
+import "slices"
+
 // RefillBy names which robot brings an index press's back position its next
 // carrier, by the role the robot plays: the stored value on the Edge's style
 // claim (style_node_claims.refill_by) and in Core's plant spec. The operator
@@ -32,12 +34,7 @@ func RefillBys() []RefillBy {
 // Valid reports whether r is one of RefillBys. Blank is not a value: it is
 // read as the default where a claim says nothing (OrDefault).
 func (r RefillBy) Valid() bool {
-	for _, v := range RefillBys() {
-		if r == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(RefillBys(), r)
 }
 
 // OrDefault is r, or the default (RefillByClearingRobot) when r is blank.

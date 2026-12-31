@@ -27,7 +27,7 @@ func TestTemplateRuntimeFieldsExistOnDomainType(t *testing.T) {
 	t.Parallel()
 	ref := regexp.MustCompile(`\.Runtime\.([A-Za-z_][A-Za-z0-9_]*)`)
 
-	rt := reflect.TypeOf(domain.RuntimeState{})
+	rt := reflect.TypeFor[domain.RuntimeState]()
 	ptr := reflect.PointerTo(rt)
 	known := func(name string) bool {
 		if _, ok := rt.FieldByName(name); ok {

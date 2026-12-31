@@ -3,6 +3,7 @@ package www
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"regexp"
 	"strings"
 	"testing"
@@ -78,9 +79,7 @@ func themeTokens(t *testing.T) (light, dark map[string]string) {
 		light[m[1]] = strings.TrimSpace(m[2])
 	}
 	// Dark inherits light and overrides it, which is how the cascade works.
-	for k, v := range light {
-		dark[k] = v
-	}
+	maps.Copy(dark, light)
 	for _, m := range tokenLineRe.FindAllStringSubmatch(src[idx:], -1) {
 		dark[m[1]] = strings.TrimSpace(m[2])
 	}
@@ -93,7 +92,7 @@ func themeTokens(t *testing.T) (light, dark map[string]string) {
 // resolve follows var(--x) chains to a literal hex.
 func resolve(t *testing.T, tbl map[string]string, v string) shared.RGB {
 	t.Helper()
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		v = strings.TrimSpace(v)
 		if !strings.HasPrefix(v, "var(") {
 			break

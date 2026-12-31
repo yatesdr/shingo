@@ -230,7 +230,7 @@ func TestFeedState_StreakEndsWhenThePushIsHeld(t *testing.T) {
 	t0 := time.Date(2026, 10, 14, 9, 0, 0, 0, time.UTC)
 	const st, key = "edge.test", protocol.FeedBins
 	held := "d0"
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		at := t0.Add(time.Duration(i) * time.Minute)
 		cur := fmt.Sprintf("h%d", i)
 		if !f.compare(st, key, cur, held, at) {
@@ -486,7 +486,7 @@ func TestFeedState_AFrozenQuoteStillFlags(t *testing.T) {
 			for _, pushing := range []bool{false, true} {
 				f := newFeedState()
 				pushN(f, st, key, n, t0)
-				for i := 0; i < 3; i++ {
+				for i := range 3 {
 					at := t0.Add(time.Duration(10+i) * time.Minute)
 					f.compare(st, key, fmt.Sprintf("c%d", i), frozen, at)
 					var due []string
@@ -545,7 +545,7 @@ func TestFeedState_AValueThatGoesBackAndForth(t *testing.T) {
 
 	for _, rounds := range []int{1, 3, sentKeptPin} {
 		g := newFeedState()
-		for i := 0; i < rounds; i++ {
+		for range rounds {
 			g.recordPush(st, key, "A", t0)
 			g.recordPush(st, key, "B", t0)
 		}
@@ -565,7 +565,7 @@ func TestFeedState_AnEmptyQuoteIsNeverASend(t *testing.T) {
 	const st, key = "edge.test", protocol.FeedBins
 	t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 	f := newFeedState()
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		at := t0.Add(time.Duration(i) * time.Minute)
 		f.compare(st, key, fmt.Sprintf("c%d", i), "", at)
 		f.recordPush(st, key, fmt.Sprintf("p%d", i), at.Add(time.Second))

@@ -56,7 +56,7 @@ func TestPoke_PredicateFalseHasNoClock(t *testing.T) {
 	t.Parallel()
 	mon, st, processID, targetStyleID, calls := setupAutoCutover(t, "auto", "1001", "1002", false)
 	t0 := time.Unix(0, 0)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		tickAutoCutover(mon, processID, st, "1002", true, t0.Add(time.Duration(i)*30*time.Second))
 	}
 	_, err := mon.eng.db.DB.Exec(`INSERT INTO process_changeovers (process_id, to_style_id, state) VALUES (?, ?, 'in_progress')`,
@@ -84,7 +84,7 @@ func TestPoke_APinRedecidesADecidedFalseValue(t *testing.T) {
 	mon, st, processID, targetStyleID, calls := setupAutoCutover(t, "auto", "", "", true)
 	mon.eng.cutoverPokes = make(chan int64, 16)
 	t0 := time.Unix(0, 0)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		tickAutoCutover(mon, processID, st, "1003", true, t0.Add(time.Duration(i)*30*time.Second))
 	}
 	if len(*calls) != 0 {
@@ -117,7 +117,7 @@ func TestPoke_ARefusedGateRerunsOnTheMinuteNotPerStroke(t *testing.T) {
 	if doorCalls != 1 {
 		t.Fatalf("the declaration: %d door calls, want 1", doorCalls)
 	}
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		countedStroke(eng, pid, from)
 		drainPokes(eng, cm)
 		tickAutoCutover(cm, pid, st, "1002", true, start.Add(time.Duration(61+i)*time.Second))

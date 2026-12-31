@@ -114,10 +114,7 @@ func ListPage(db *sql.DB, q PageQuery) ([]Order, int, error) {
 	if q.Limit <= 0 {
 		return nil, total, nil
 	}
-	offset := q.Offset
-	if offset < 0 {
-		offset = 0
-	}
+	offset := max(q.Offset, 0)
 	rows, err := db.Query(`SELECT `+selectCols+` `+joinClause+cond+`
 		ORDER BY o.created_at DESC, o.id DESC LIMIT ? OFFSET ?`, append(args, q.Limit, offset)...)
 	if err != nil {

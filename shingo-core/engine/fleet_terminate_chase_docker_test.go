@@ -69,7 +69,7 @@ func TestTerminateChase(t *testing.T) {
 	}
 	count := func(action string) int { return len(rowsOf(action)) }
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		eng.chaseUnterminatedOrders(fl, attempts)
 	}
 	if got := count("fleet_terminate_resent"); got != terminateChaseAttempts {
@@ -160,7 +160,7 @@ func TestTerminateChase_TheRowsItChasesAndTheJobsItStops(t *testing.T) {
 	}
 
 	attempts := map[int64]int{}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		eng.chaseUnterminatedOrders(fl, attempts)
 	}
 	stops := map[string]int{}

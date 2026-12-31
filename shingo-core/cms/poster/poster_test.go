@@ -424,7 +424,7 @@ func TestDrain_AfterSendFailureIsNeverReturnedToTheQueue(t *testing.T) {
 
 	// Drain repeatedly. A row that ever flipped back to pending would be picked
 	// up and sent a second time.
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		p.DrainOnce(context.Background())
 	}
 	if n := tr.postCount(); n != 1 {
@@ -447,7 +447,7 @@ func TestDrain_BeforeSendFailureIsRetriedThenGivesUp(t *testing.T) {
 	p := testPoster(t, store, tr) // MaxAttempts 3
 	enqueue(t, p, 1)
 
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		// The backoff schedules the retry into the future; clear it so the
 		// test exercises the attempt COUNT rather than the clock.
 		store.mu.Lock()
@@ -949,7 +949,7 @@ func TestReconcile_RequeueLoopIsBounded(t *testing.T) {
 	enqueue(t, p, 1)
 
 	// Turn the crank well past the bound.
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		p.DrainOnce(context.Background())
 		store.ageInflight(1, 2*time.Minute)
 		p.ReconcileOnce(context.Background())

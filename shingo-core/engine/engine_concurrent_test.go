@@ -49,8 +49,7 @@ func TestConcurrent_ClaimSerialized_NoDoubleClaim(t *testing.T) {
 	// serializer now, so the outcome is deterministic regardless of interleaving.
 	var wg sync.WaitGroup
 	wg.Add(2)
-	for i := 0; i < 2; i++ {
-		i := i
+	for i := range 2 {
 		go func() {
 			defer wg.Done()
 			d.HandleOrderRequest(testEnvelope(), &protocol.OrderRequest{
@@ -102,7 +101,7 @@ func TestConcurrent_DispatchStress(t *testing.T) {
 	storageNode, lineNode, bp := testdb.SetupTestData(t, db)
 
 	// Create 10 bins at storage
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		label := fmt.Sprintf("BIN-STRESS-%d", i)
 		createTestBinAtNode(t, db, bp.Code, storageNode.ID, label)
 	}
@@ -126,7 +125,7 @@ func TestConcurrent_DispatchStress(t *testing.T) {
 
 	// Verify: each bin claimed by at most 1 order
 	claimedBins := map[int64]int{} // binID -> count
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		label := fmt.Sprintf("BIN-STRESS-%d", i)
 		bin, err := db.GetBinByLabel(label)
 		if err != nil {
@@ -143,7 +142,7 @@ func TestConcurrent_DispatchStress(t *testing.T) {
 	}
 
 	// Verify: no orders permanently failed
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		uuid := fmt.Sprintf("stress-order-%d", i)
 		order, err := db.GetOrderByUUID(uuid)
 		if err != nil {

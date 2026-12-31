@@ -225,8 +225,8 @@ func ExpectAskLeftOpen(t testing.TB, why string) {
 // rootTestName is the top-level test of t: its name up to the first slash.
 func rootTestName(t testing.TB) string {
 	name := t.Name()
-	if i := strings.IndexByte(name, '/'); i >= 0 {
-		return name[:i]
+	if before, _, ok := strings.Cut(name, "/"); ok {
+		return before
 	}
 	return name
 }

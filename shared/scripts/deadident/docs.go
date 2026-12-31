@@ -64,7 +64,7 @@ func expandBraces(s string) []string {
 		return []string{s}
 	}
 	var out []string
-	for _, alt := range strings.Split(s[m[4]:m[5]], ",") {
+	for alt := range strings.SplitSeq(s[m[4]:m[5]], ",") {
 		if strings.Count(s[m[4]:m[5]], ",") == 0 {
 			alt = ""
 		}

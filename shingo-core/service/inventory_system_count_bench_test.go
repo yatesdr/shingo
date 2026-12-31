@@ -93,7 +93,7 @@ func seedPlantScale(b *testing.B, db *store.DB) []string {
 	// mirror), the rest are plain storage.
 	nodeNames := make([]string, numNodes)
 	nodeIDs := make([]int64, numNodes)
-	for i := 0; i < numNodes; i++ {
+	for i := range numNodes {
 		name := fmt.Sprintf("BENCH_NODE_%02d", i)
 		n := &nodes.Node{Name: name, Enabled: true}
 		if err := db.CreateNode(n); err != nil {
@@ -113,7 +113,7 @@ func seedPlantScale(b *testing.B, db *store.DB) []string {
 	// inserts — SystemUOPForPayload reads only (payload_code, status,
 	// uop_remaining), so the manifest-confirm flow is unnecessary here.
 	statuses := []string{"available", "available", "available", "staged", "flagged", "maintenance", "retired"}
-	for i := 0; i < numBins; i++ {
+	for i := range numBins {
 		payload := payloads[i%numPayloads]
 		nodeID := nodeIDs[i%numNodes]
 		status := statuses[i%len(statuses)]
@@ -128,7 +128,7 @@ func seedPlantScale(b *testing.B, db *store.DB) []string {
 	}
 
 	// Lineside buckets on the consuming nodes for the first half of payloads.
-	for i := 0; i < numPayloads/2; i++ {
+	for i := range numPayloads / 2 {
 		payload := payloads[i]
 		node := nodeNames[i%6]
 		if _, err := db.Exec(

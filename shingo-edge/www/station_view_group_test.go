@@ -16,7 +16,7 @@ import (
 // without sleeping on a guess.
 func waitForWaiters(t *testing.T, g *stationViewGroup, stationID int64, want int) {
 	t.Helper()
-	for i := 0; i < 400; i++ {
+	for range 400 {
 		g.mu.Lock()
 		got := 0
 		if c := g.calls[stationID]; c != nil {
@@ -57,8 +57,7 @@ func TestStationViewGroup_CoalescesConcurrentBuilds(t *testing.T) {
 	errs := make([]error, n)
 	var wg sync.WaitGroup
 
-	wg.Add(1)
-	go func() { defer wg.Done(); views[0], errs[0] = g.do(context.Background(), 7, build) }()
+	wg.Go(func() { views[0], errs[0] = g.do(context.Background(), 7, build) })
 	<-started // leader has registered its call
 
 	for i := 1; i < n; i++ {
@@ -115,8 +114,7 @@ func TestStationViewGroup_CallerCancelDoesNotKillSharedBuild(t *testing.T) {
 	var leaderView *domain.OperatorStationView
 	var leaderErr error
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() { defer wg.Done(); leaderView, leaderErr = g.do(context.Background(), 3, build) }()
+	wg.Go(func() { leaderView, leaderErr = g.do(context.Background(), 3, build) })
 	<-started
 
 	quitCtx, quit := context.WithCancel(context.Background())

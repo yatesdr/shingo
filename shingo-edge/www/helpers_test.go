@@ -317,12 +317,9 @@ func (s *stubEngine) CreateRetrieveForAPI(req engine.APIRetrieveRequest) ([]*sto
 	if s.apiRetrieveErr != nil {
 		return nil, s.apiRetrieveErr
 	}
-	count := req.Count
-	if count < 1 {
-		count = 1
-	}
+	count := max(req.Count, 1)
 	made := make([]*storeorders.Order, 0, count)
-	for i := 0; i < count; i++ {
+	for range count {
 		o, err := s.orderMgr.CreateRetrieveOrder(orders.RetrieveSpec{Process: req.ProcessNodeID,
 			Empty: req.RetrieveEmpty, Quantity: req.Quantity, Delivery: req.DeliveryNode,
 			Source: req.SourceNode, Staging: req.StagingNode, Payload: req.PayloadCode,
@@ -368,8 +365,8 @@ func (s *stubEngine) ListStationCounters(processID int64) ([]engine.StationCount
 	if processID != 1 {
 		return []engine.StationCounterCard{}, nil
 	}
-	return []engine.StationCounterCard{{LineCounter: counters.LineCounter{ID: 7, ProcessID: 1, Label: "load station",
-		PLCName: "plc", TagName: "STATION_01"}, StrokesSinceClick: 25, Stopped: true}}, nil
+	return []engine.StationCounterCard{{ID: 7, ProcessID: 1, Label: "load station",
+		PLCName: "plc", TagName: "STATION_01", StrokesSinceClick: 25, Stopped: true}}, nil
 }
 
 // CountingSlots: process 1's counter struct has two slots read, the first

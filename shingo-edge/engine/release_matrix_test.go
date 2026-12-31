@@ -363,7 +363,7 @@ func TestEveryGateHasAMatrixRow(t *testing.T) {
 	covered := map[string][]string{}
 	for _, c := range append(releaseMatrixCells(), releasePinCells()...) {
 		for _, outcome := range []string{c.want, c.today} {
-			verdict := strings.SplitN(outcome, " | ", 2)[0]
+			verdict, _, _ := strings.Cut(outcome, " | ")
 			if id, ok := byClass[verdict]; ok {
 				covered[id] = append(covered[id], c.name)
 			}

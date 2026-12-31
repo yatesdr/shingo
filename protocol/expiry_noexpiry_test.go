@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -277,12 +278,7 @@ func TestNoExpiry_ExactMembership(t *testing.T) {
 func TestMustArrive_EveryRowIsAMessageAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	in := func(list []string, s string) bool {
-		for _, x := range list {
-			if x == s {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(list, s)
 	}
 	rows := MustArriveTable()
 	if len(rows) == 0 {

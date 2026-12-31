@@ -190,9 +190,9 @@ func TestProjection_InsertArmStampsCore(t *testing.T) {
 // moment the Edge could tell them apart.
 func TestProjection_CarriesNoParentMarker(t *testing.T) {
 	t.Parallel()
-	typ := reflect.TypeOf(protocol.OrderProjection{})
-	for i := 0; i < typ.NumField(); i++ {
-		name := typ.Field(i).Name
+	typ := reflect.TypeFor[protocol.OrderProjection]()
+	for field := range typ.Fields() {
+		name := field.Name
 		lower := strings.ToLower(name)
 		if strings.Contains(lower, "parent") || lower == "sequence" {
 			t.Errorf(`protocol.OrderProjection now carries %q.

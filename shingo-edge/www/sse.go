@@ -148,7 +148,7 @@ func (c *sseClient) wants(typ string) bool {
 // shared bus (shared/bus.js onSSE) asks for exactly the types it listens to.
 func parseTopics(raw string) map[string]bool {
 	var out map[string]bool
-	for _, t := range strings.Split(raw, ",") {
+	for t := range strings.SplitSeq(raw, ",") {
 		if t = strings.TrimSpace(t); t != "" {
 			if out == nil {
 				out = map[string]bool{}

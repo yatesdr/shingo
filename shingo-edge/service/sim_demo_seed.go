@@ -160,10 +160,7 @@ func (s *CounterService) SeedDemoHourlyCountsAllProcesses(countDate string) (int
 		}
 
 		for hour, delta := range base {
-			scaled := int64(float64(delta) * mult)
-			if scaled < 0 {
-				scaled = 0
-			}
+			scaled := max(int64(float64(delta)*mult), 0)
 			if err := s.db.UpsertHourlyCount(p.ID, styleID, bucketFor(hour), scaled); err != nil {
 				return seeded, fmt.Errorf("upsert hour %d for process %d: %w", hour, p.ID, err)
 			}

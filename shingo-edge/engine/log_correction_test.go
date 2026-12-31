@@ -34,7 +34,7 @@ func ownDraw(t *testing.T, eng *Engine, seat int64, node string, parts int) stat
 	_, err := eng.db.Exec(`UPDATE process_node_runtime_states SET remaining_uop_cached = remaining_uop_cached - ?
 		WHERE process_node_id = ?`, parts, seat)
 	testutil.MustNoErr(t, err, "the stroke's count")
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: parts, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true}
 	ref, err := stationlog.AppendDraw(eng.db.DB, stationlog.Draw{Seat: seat, Node: node, Rule: protocol.CountRuleVersion,
 		In: in, Out: protocol.StrokeOutcome{Kind: protocol.StrokeCharged, Charge: parts}})

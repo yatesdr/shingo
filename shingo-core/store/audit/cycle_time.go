@@ -55,12 +55,10 @@ func ListCycleEvents(db *sql.DB, since time.Time, limit int) ([]domain.CycleEven
 			return nil, false, fmt.Errorf("scan cycle event: %w", err)
 		}
 		out = append(out, domain.CycleEvent{
-			CycleKey: domain.CycleKey{
-				Station:   station.String,
-				Payload:   payload.String,
-				Direction: reason.String,
-			},
-			At: at,
+			Station:   station.String,
+			Payload:   payload.String,
+			Direction: reason.String,
+			At:        at,
 		})
 	}
 	if err := rows.Err(); err != nil {

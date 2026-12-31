@@ -1297,7 +1297,7 @@ func TestFlowPreview_DraftEqualsSavedPreview(t *testing.T) {
 				}
 				plan, err := eng.PreviewChangeoverPlan(plant.ProcessID, styleID)
 				testutil.MustNoErr(t, err, "desktop preview")
-				desktop := make([]interface{}, 0, len(plan.Actions))
+				desktop := make([]any, 0, len(plan.Actions))
 				for _, a := range plan.Actions {
 					desktop = append(desktop, changeover.ToPreviewAction(a))
 				}

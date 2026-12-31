@@ -105,8 +105,8 @@ func (e *Engine) lockCells(lines []string) func() {
 		held = append(held, mu)
 	}
 	return func() {
-		for i := len(held) - 1; i >= 0; i-- {
-			held[i].Unlock()
+		for _, h := range slices.Backward(held) {
+			h.Unlock()
 		}
 	}
 }

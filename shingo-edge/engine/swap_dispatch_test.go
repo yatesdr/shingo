@@ -255,7 +255,6 @@ func TestBuildSwapDispatch_TwoLegModes_RejectBlankOutboundDestination(t *testing
 		protocol.SwapModeTwoRobot,
 		protocol.SwapModeTwoRobotPressIndex,
 	} {
-		mode := mode
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
 

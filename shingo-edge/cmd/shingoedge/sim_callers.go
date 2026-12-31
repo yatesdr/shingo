@@ -5,6 +5,7 @@ package main
 import (
 	"path"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -156,8 +157,8 @@ func classifyFrames(frames []callerFrame) (tag, codePath string) {
 		}
 	}
 	root := -1
-	for i := len(frames) - 1; i >= 0; i-- {
-		if !infraFrame(frames[i].fn) && !strings.HasPrefix(frames[i].fn, "runtime.") {
+	for i, frame := range slices.Backward(frames) {
+		if !infraFrame(frame.fn) && !strings.HasPrefix(frame.fn, "runtime.") {
 			root = i
 			break
 		}

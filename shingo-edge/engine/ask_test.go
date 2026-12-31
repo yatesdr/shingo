@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,12 +20,12 @@ func askSent(t *testing.T, e *Engine) (*protocol.Envelope, *protocol.EdgeAsk) {
 	t.Helper()
 	msgs, err := e.db.ListPendingOutbox(100)
 	testutil.MustNoErr(t, err, "list outbox")
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].MsgType != protocol.SubjectEdgeAsk {
+	for _, msg := range slices.Backward(msgs) {
+		if msg.MsgType != protocol.SubjectEdgeAsk {
 			continue
 		}
 		var env protocol.Envelope
-		testutil.MustNoErr(t, json.Unmarshal(msgs[i].Payload, &env), "decode ask envelope")
+		testutil.MustNoErr(t, json.Unmarshal(msg.Payload, &env), "decode ask envelope")
 		var data protocol.Data
 		testutil.MustNoErr(t, json.Unmarshal(env.Payload, &data), "decode ask data")
 		var ask protocol.EdgeAsk

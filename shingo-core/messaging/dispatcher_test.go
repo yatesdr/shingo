@@ -125,8 +125,8 @@ func TestDispatcherInterface_HasAllSevenOrderHandlers(t *testing.T) {
 	}
 
 	got := make(map[string]bool, rt.NumMethod())
-	for i := 0; i < rt.NumMethod(); i++ {
-		got[rt.Method(i).Name] = true
+	for method := range rt.Methods() {
+		got[method.Name] = true
 	}
 	for _, m := range want {
 		if !got[m] {

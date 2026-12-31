@@ -1683,7 +1683,7 @@ answer; it is station-broadcast and filtered per process on arrival.
 | `action` | string |  | Action is one of SupplyRefusalOpened / Acked / Closed and decides which of the fields below are authoritative in this message. |
 | `loader_node` | string |  |  |
 | `payload_code` | string |  |  |
-| `refused_at` | timestamp | omitempty | Opened fields. |
+| `refused_at` | timestamp |  | Opened fields. |
 | `refused_by` | string | omitempty | RefusedBy is STATION-level. The loader board carries no operator identity, so this is the station name and not a person — named honestly rather than dressed up as attribution it cannot make. |
 | `ack_at` | timestamp | omitempty | Acked fields. |
 | `ack_choice` | string | omitempty |  |

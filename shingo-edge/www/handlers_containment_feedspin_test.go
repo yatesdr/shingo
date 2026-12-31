@@ -3,6 +3,7 @@ package www
 import (
 	"encoding/json"
 	"html/template"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,7 +60,7 @@ func newContainmentCoreStub(t *testing.T) *containmentCoreStub {
 		case r.URL.Path == "/api/telemetry/node-bins":
 			s.count("node-bins")
 			out := []map[string]any{}
-			for _, n := range strings.Split(r.URL.Query().Get("nodes"), ",") {
+			for n := range strings.SplitSeq(r.URL.Query().Get("nodes"), ",") {
 				out = append(out, s.bins[n]...)
 			}
 			_ = json.NewEncoder(w).Encode(out)
@@ -81,9 +82,7 @@ func (s *containmentCoreStub) snapshot() map[string]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(map[string]int, len(s.calls))
-	for k, v := range s.calls {
-		out[k] = v
-	}
+	maps.Copy(out, s.calls)
 	return out
 }
 

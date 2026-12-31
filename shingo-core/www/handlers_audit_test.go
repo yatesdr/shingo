@@ -33,7 +33,7 @@ func TestApiAuditBinTimeline(t *testing.T) {
 	router := chi.NewRouter()
 	router.Get("/api/audit/bin/{id}", h.apiAuditBinTimeline)
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		v := i * 5
 		if err := audit.AppendBinUOP(db.DB, bin.ID, &v, v+1,
 			audit.OpReleasedPartial, "test", nil, sd.Payload.Code, "OPERATOR-AB", audit.BinUOPContext{}); err != nil {

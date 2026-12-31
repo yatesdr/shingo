@@ -88,7 +88,7 @@ func walkShuffleSlots(t *testing.T, db *store.DB, f *choiceFixture, asker reserv
 	t.Helper()
 	exclude := map[int64]bool{}
 	var got []string
-	for i := 0; i < 32; i++ {
+	for range 32 {
 		slots, err := findShuffleSlots(db, f.dug.ID, f.grp.ID, 1, asker, noClaimantYet, exclude)
 		if err != nil {
 			return got, err

@@ -85,7 +85,7 @@ func TestDig_ExcludesStoreAcrossLegs(t *testing.T) {
 	var storeEnteredDuringDig bool
 	var storeCompleted bool
 	var digDoneTick int
-	for tick := 0; tick < 400; tick++ {
+	for range 400 {
 		for _, v := range sim.Tick() {
 			t.Errorf("dig+store fired a checker at tick %d: %s: %s", sim.TickCount(), v.Checker, v.Detail)
 		}
@@ -182,7 +182,7 @@ func TestDig_HoldIsArmAgnostic(t *testing.T) {
 			testutil.MustNoErr(t, sim.Submit("DIGGER", digReq("dig-1", "S0", "S1", "LINE"), true), "Submit dig")
 			testutil.MustNoErr(t, sim.Submit("STORE", storeReq("store-1", "LINE", "S0"), false), "Submit store")
 			storeEnteredDuringDig := false
-			for tick := 0; tick < 400; tick++ {
+			for range 400 {
 				for _, v := range sim.Tick() {
 					t.Errorf("%s arm fired a checker at tick %d: %s: %s", arm.name, sim.TickCount(), v.Checker, v.Detail)
 				}
@@ -236,7 +236,7 @@ func TestDig_Soak_HoldIsRobust(t *testing.T) {
 		// Dig: unbury each blocker (shallowest first) then retrieve the target.
 		sortedBlockers := append([]int(nil), blockerIdxs...)
 		// shallowest-first unbury (production's front-to-back order)
-		for i := 0; i < len(sortedBlockers); i++ {
+		for i := range sortedBlockers {
 			for j := i + 1; j < len(sortedBlockers); j++ {
 				if sortedBlockers[j] < sortedBlockers[i] {
 					sortedBlockers[i], sortedBlockers[j] = sortedBlockers[j], sortedBlockers[i]
@@ -264,7 +264,7 @@ func TestDig_Soak_HoldIsRobust(t *testing.T) {
 		storeSubmitted := false
 		storeEnterDuringDig := false
 		var vios []Violation
-		for tick := 0; tick < 800; tick++ {
+		for tick := range 800 {
 			if !storeSubmitted && tick == 1+rng.Intn(6) {
 				if err := sim.AddRobot("STORE", "AISLE"); err == nil {
 					_ = sim.Submit("STORE", storeReq("store-"+digOrderID(seed), "LINE", slotName(storeSlotIdx)), false)

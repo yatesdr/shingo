@@ -58,7 +58,7 @@ func TestCloseReasonDefaultRendersUnknownAsItself(t *testing.T) {
 		// "unknown", "", "Other", or a truncation would pass a naive equality
 		// test written against one example and still throw the row's only
 		// information away.
-		for _, word := range strings.Split(strings.ReplaceAll(tc.in, "_", " "), " ") {
+		for word := range strings.SplitSeq(strings.ReplaceAll(tc.in, "_", " "), " ") {
 			if !strings.EqualFold("", word) && !strings.Contains(strings.ToLower(got), strings.ToLower(word)) {
 				t.Errorf("CloseReasonLabel(%q) = %q — the word %q from the original value "+
 					"is gone. An unrecognised reason must render AS ITSELF; the row's only "+
@@ -545,17 +545,15 @@ func TestKanbanRowFillsPlaceAndExpectedFromWhatIsStored(t *testing.T) {
 func TestShortfallDenominatorDoesNotLeakToOtherKinds(t *testing.T) {
 	now := time.Date(2026, 8, 17, 9, 0, 0, 0, time.UTC)
 	row := BuildEpisodeRow(domain.DemandEpisode{
-		DemandOrigin: domain.DemandOrigin{
-			OriginID:     "thr-1",
-			EpisodeKey:   "thr|SLN_002|PANEL-A",
-			Kind:         "threshold",
-			CoreNodeName: "SLN_002",
-			PayloadCode:  "PANEL-A",
-			OpenedAt:     now.Add(-at(20)),
-			OpenedTotal:  12,
-			Threshold:    40,
-		},
-		Children: 3,
+		OriginID:     "thr-1",
+		EpisodeKey:   "thr|SLN_002|PANEL-A",
+		Kind:         "threshold",
+		CoreNodeName: "SLN_002",
+		PayloadCode:  "PANEL-A",
+		OpenedAt:     now.Add(-at(20)),
+		OpenedTotal:  12,
+		Threshold:    40,
+		Children:     3,
 	}, now, disp())
 
 	if row.Expected.Kind != CellNoData {

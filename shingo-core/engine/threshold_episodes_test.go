@@ -40,7 +40,7 @@ func TestThresholdEpisode_OneEpisodeAcrossManyEvaluations(t *testing.T) {
 	eng := m.eng
 	b := episodeBinding(t, eng, "PANEL-EP1", 18)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		m.checkBindings([]thresholdEntry{b}, 40, "below_threshold")
 	}
 	// No mint is even attempted after the first. The row count below cannot see

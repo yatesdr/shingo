@@ -18,8 +18,8 @@ import (
 const atNodeSQL = `n.name = $2 AND ($3 = '' OR n.parent_id = (SELECT id FROM nodes WHERE name = $3))`
 
 func splitDotName(location string) (child, parent string) {
-	if i := strings.Index(location, "."); i >= 0 {
-		return location[i+1:], location[:i]
+	if before, after, ok := strings.Cut(location, "."); ok {
+		return after, before
 	}
 	return location, ""
 }

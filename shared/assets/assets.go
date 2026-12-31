@@ -137,9 +137,7 @@ func New(mounts ...Mount) (*Handler, error) {
 	var wg sync.WaitGroup
 	workers := min(runtime.GOMAXPROCS(0), len(jobs))
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			var buf bytes.Buffer
 			zw, _ := gzip.NewWriterLevel(&buf, gzipLevel)
 			for {
@@ -150,7 +148,7 @@ func New(mounts ...Mount) (*Handler, error) {
 				j := jobs[i]
 				built[i], src[i], errs[i] = buildFile(j.url, j.fsys, j.name, zw, &buf)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	for i, j := range jobs {
@@ -362,7 +360,7 @@ func etagMatch(inm, etag string) bool {
 	if inm == "" {
 		return false
 	}
-	for _, part := range strings.Split(inm, ",") {
+	for part := range strings.SplitSeq(inm, ",") {
 		part = strings.TrimSpace(part)
 		if part == "*" || strings.TrimPrefix(part, "W/") == etag {
 			return true
@@ -375,10 +373,10 @@ func etagMatch(inm, etag string) bool {
 // not named.
 func acceptsGzip(ae string) bool {
 	star := false
-	for _, part := range strings.Split(ae, ",") {
+	for part := range strings.SplitSeq(ae, ",") {
 		name, params, _ := strings.Cut(part, ";")
 		q := 1.0
-		for _, p := range strings.Split(params, ";") {
+		for p := range strings.SplitSeq(params, ";") {
 			k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
 			if ok && strings.EqualFold(k, "q") {
 				if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {

@@ -22,7 +22,7 @@ import (
 func planDigToDissolve(t *testing.T, db *store.DB, d *Dispatcher, prefix string, blockers int) (*orders.Order, *nodes.Node, []*nodes.Node, []*orders.Order) {
 	t.Helper()
 	_, lane, slots, bp := staleDigLane(t, db, prefix)
-	for i := 0; i < blockers; i++ {
+	for i := range blockers {
 		testdb.CreateBinAtNode(t, db, bp.Code, slots[i].ID, prefix+"-BLK-"+slots[i].Name)
 	}
 	target := testdb.CreateBinAtNode(t, db, bp.Code, slots[blockers].ID, prefix+"-TGT")

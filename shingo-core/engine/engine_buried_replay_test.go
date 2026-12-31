@@ -72,7 +72,7 @@ func TestBuriedAfterQueue_ScannerMustPlanReshuffle(t *testing.T) {
 
 	// Replay. Several passes: this is a liveness claim, not a timing one — if the
 	// order can ever recover, it recovers here.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		eng.RunFulfillmentScan()
 	}
 

@@ -312,7 +312,6 @@ func TestPinBins_ActionEveryVerb(t *testing.T) {
 	}
 
 	for _, r := range rows {
-		r := r
 		t.Run(r.verb, func(t *testing.T) {
 			t.Parallel()
 			h, db, sd, b := setupBinForAction(t)
@@ -465,7 +464,7 @@ func TestPinBins_DetailKeysAndFullAudit(t *testing.T) {
 	h, db, sd, b := setupBinForAction(t)
 
 	// 120 notes: well past any page a limit would cut at.
-	for i := 0; i < 120; i++ {
+	for i := range 120 {
 		code, _, raw := pinBinPost(t, h, b.ID, "add_note",
 			map[string]any{"note_type": "general", "message": fmt.Sprintf("n%d", i)})
 		if code != http.StatusOK {
@@ -527,7 +526,7 @@ func TestPinBins_DetailKeysAndFullAudit(t *testing.T) {
 func TestPinBins_DetailHistoryFree(t *testing.T) {
 	t.Parallel()
 	h, _, _, b := setupBinForAction(t)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if code, _, raw := pinBinPost(t, h, b.ID, "add_note",
 			map[string]any{"note_type": "general", "message": fmt.Sprintf("n%d", i)}); code != http.StatusOK {
 			t.Fatalf("note %d: %d %s", i, code, raw)

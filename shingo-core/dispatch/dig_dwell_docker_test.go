@@ -1505,10 +1505,8 @@ func TestNodeIDsForOrder_IncludesTheLaneItWaitedOn(t *testing.T) {
 	}
 
 	got := d.NodeIDsForOrder(dweller.ID)
-	for _, id := range got {
-		if id == wall.ID {
-			return
-		}
+	if slices.Contains(got, wall.ID) {
+		return
 	}
 	t.Errorf("NodeIDsForOrder(%d) = %v, which omits lane %s (%d) — the lane this order's robot is "+
 		"parked outside. When it goes terminal, the one place that certainly wants re-asking is "+

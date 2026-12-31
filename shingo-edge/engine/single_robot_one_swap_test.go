@@ -57,7 +57,7 @@ func oneSwapCell(t *testing.T, role protocol.ClaimRole, mode protocol.SwapMode, 
 		switch r.URL.Path {
 		case "/api/telemetry/node-bins":
 			out := []protocol.NodeBinInfo{}
-			for _, n := range strings.Split(r.URL.Query().Get("nodes"), ",") {
+			for n := range strings.SplitSeq(r.URL.Query().Get("nodes"), ",") {
 				if n != "" {
 					out = append(out, protocol.NodeBinInfo{NodeName: n, Occupied: n == osLine, PayloadCode: osPart})
 				}

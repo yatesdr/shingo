@@ -176,7 +176,7 @@ func readSliceJobs(f *file) (jobs []*sliceJob, findings []Finding) {
 			return
 		}
 		if m := sliceMatrixRe.FindStringSubmatch(line); m != nil {
-			for _, v := range strings.Split(m[1], ",") {
+			for v := range strings.SplitSeq(m[1], ",") {
 				if v = strings.TrimSpace(v); v != "" {
 					cur.matrix = append(cur.matrix, v)
 				}

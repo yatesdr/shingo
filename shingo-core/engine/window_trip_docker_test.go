@@ -715,8 +715,7 @@ func TestWindowTrip_AnotherCartsTripHasTheSamePlace(t *testing.T) {
 		"at once": func(one, two func()) {
 			var wg sync.WaitGroup
 			for _, f := range []func(){one, two} {
-				wg.Add(1)
-				go func() { defer wg.Done(); f() }()
+				wg.Go(f)
 			}
 			wg.Wait()
 		},

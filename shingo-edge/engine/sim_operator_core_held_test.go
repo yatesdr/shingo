@@ -148,7 +148,7 @@ func simPressesAt(t *testing.T, kind string, ops config.SimOperatorsConfig) int 
 	}
 
 	const cycles = 6
-	for i := 0; i < cycles; i++ {
+	for i := range cycles {
 		if i%2 == 0 {
 			op.mu.Lock()
 			op.releasing[o.ID] = true // as scheduleRelease does before it spawns the worker

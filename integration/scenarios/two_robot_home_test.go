@@ -424,7 +424,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_HoldsTheOldCartOffTheFull(t *testi
 				c.loseRelease(supply)
 			}
 			c.settle()
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				c.tick()
 			}
 			for _, l := range []struct {
@@ -519,7 +519,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_OneRobotFree(t *testing.T) {
 			c.eventually("the served leg parks at its wait", func() bool {
 				return c.edgeRow(served.ID).Status == protocol.StatusStaged
 			})
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				c.tick()
 			}
 			t.Logf("one robot: %s", c.legRow("supply", supply))
@@ -547,7 +547,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_OneRobotFree(t *testing.T) {
 					t.Errorf("RELEASE with one robot on the evac answers %v, want it held on the home's lift", err)
 				}
 				c.settle()
-				for i := 0; i < 3; i++ {
+				for range 3 {
 					c.tick()
 				}
 				t.Logf("one robot, after RELEASE: %s", c.legRow("supply", supply))
@@ -575,7 +575,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_OneRobotFree(t *testing.T) {
 			c.eventually("the second robot parks at its wait", func() bool {
 				return c.edgeRow(idle.ID).Status == protocol.StatusStaged || c.edgeRow(idle.ID).Status == protocol.StatusInTransit
 			})
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				c.tick()
 			}
 			t.Logf("two robots: %s", c.legRow("supply", supply))
@@ -676,7 +676,7 @@ func TestScenario_TwoRobotLine_ThroughItsHome_PartChange(t *testing.T) {
 				if evac.DeliveryNode == ksrLine {
 					supply, evac = evac, supply
 				}
-				for i := 0; i < 3; i++ {
+				for range 3 {
 					c.tick()
 				}
 				c.coreRoute("after START", supply, evac)

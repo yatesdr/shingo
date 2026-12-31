@@ -114,7 +114,7 @@ func TestArch_SwapTypeComparisonsStayPut(t *testing.T) {
 			return rerr
 		}
 		rel = filepath.ToSlash(rel)
-		for _, line := range strings.Split(string(data), "\n") {
+		for line := range strings.SplitSeq(string(data), "\n") {
 			s := strings.TrimSpace(line)
 			if strings.HasPrefix(s, "//") || strings.HasPrefix(s, "func ") {
 				continue

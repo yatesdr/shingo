@@ -109,7 +109,7 @@ func correctionWorld(t *testing.T, db *store.DB, uid, node string, seq int64) (*
 	testutil.MustNoErr(t, err, "A's lift")
 	s := newLogStation(t, db, uid)
 	s.beat(`{"log":{"era":1,"head":2,"starts":[{"id":1,"mark":"m-a"}]}}`)
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 10}
 	draw, err := json.Marshal(map[string]any{"seat": 11, "node": node, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": a, "told": seq + 1})

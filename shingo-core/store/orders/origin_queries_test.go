@@ -4,6 +4,7 @@ package orders_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,14 +115,14 @@ func TestListByOrigin_TiesBreakOnID(t *testing.T) {
 
 	same := time.Now().UTC().Add(-30 * time.Minute).Truncate(time.Millisecond)
 	var ids []int64
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		ids = append(ids, seedOrderWithOrigin(t, db, fmt.Sprintf("tie-%d", i), originID).ID)
 	}
 	// Stamped in DESCENDING id order so the heap order is the reverse of the id
 	// order — the closest this substrate gets to an adversarial physical layout.
 	// It is not enough; see the doc comment.
-	for i := len(ids) - 1; i >= 0; i-- {
-		setCreatedAt(t, db, ids[i], same)
+	for _, id := range slices.Backward(ids) {
+		setCreatedAt(t, db, id, same)
 	}
 
 	got, _, err := orders.ListByOrigin(db.DB, originID, 100)
@@ -176,7 +177,7 @@ func TestListByOrigin_CapIsReportedNotSilent(t *testing.T) {
 	const originID = "1a1a1a1a-0000-4000-8000-000000000005"
 	seedOriginRow(t, db, originID)
 
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		seedOrderWithOrigin(t, db, fmt.Sprintf("cap-%d", i), originID)
 	}
 

@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"shingo/protocol"
@@ -288,12 +289,7 @@ func (s *NodeService) applyKanbanSave(post *KanbanConfig, save KanbanSave) ([]st
 }
 
 func containsID(ids []int64, id int64) bool {
-	for _, x := range ids {
-		if x == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ids, id)
 }
 
 // applyLevelSave applies one level line to post, and returns what refuses it.

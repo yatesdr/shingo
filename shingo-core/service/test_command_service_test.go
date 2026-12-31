@@ -94,7 +94,7 @@ func TestTestCommandService_List_LimitsRows(t *testing.T) {
 	db := testDB(t)
 	svc := NewTestCommandService(db)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		makeTestCommand(t, svc, "type", "R-many")
 	}
 

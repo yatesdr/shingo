@@ -304,7 +304,7 @@ func TestThresholdEpisode_WithdrawnStationStopsMintingAndClosesExactlyOnce(t *te
 	// keeps running underneath them. Four
 	// passes is enough: the oscillator adds a row per pass, so the count is the
 	// measurement.
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		m.evaluatePayload(payload, "below_threshold")
 		m.reconcileThresholdBindings()
 	}

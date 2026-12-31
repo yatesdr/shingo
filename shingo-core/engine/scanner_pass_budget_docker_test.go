@@ -86,7 +86,7 @@ func TestBudget_ScannerPass(t *testing.T) {
 		testutil.MustNoErr(t, db.CreateNode(n), "create storage slot")
 		stor = append(stor, n)
 	}
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		testdb.CreateBinAtNode(t, db, sd.Payload.Code, stor[i].ID, fmt.Sprintf("BUD-BIN-%d", i+1))
 	}
 	var lines []*nodes.Node
@@ -112,7 +112,7 @@ func TestBudget_ScannerPass(t *testing.T) {
 	// The orders go in AFTER Start, through the plain handle and with no event,
 	// so Start's own boot scan cannot take the dispatching pass, and the next
 	// scan the engine would run by itself is the 60s sweep.
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		testdb.CreateOrder(t, db, func(o *orders.Order) {
 			o.EdgeUUID = fmt.Sprintf("bud-retrieve-%d", i+1)
 			o.OrderType = dispatch.OrderTypeRetrieve
@@ -186,12 +186,12 @@ func c2cBudgetGroup(t *testing.T, db *store.DB, prefix string, lanes, depth int)
 	testdb.MarkGroup(t, db, grp.ID)
 	var ls []*nodes.Node
 	var slots [][]*nodes.Node
-	for l := 0; l < lanes; l++ {
+	for l := range lanes {
 		lane := &nodes.Node{Name: fmt.Sprintf("%s-L%d", prefix, l), IsSynthetic: true, Enabled: true,
 			NodeTypeID: &laneType.ID, ParentID: &grp.ID}
 		testutil.MustNoErr(t, db.CreateNode(lane), "create a lane")
 		var ss []*nodes.Node
-		for i := 0; i < depth; i++ {
+		for i := range depth {
 			d := i
 			s := &nodes.Node{Name: fmt.Sprintf("%s-S%d", lane.Name, i), Enabled: true, ParentID: &lane.ID, Depth: &d}
 			testutil.MustNoErr(t, db.CreateNode(s), "create a slot")
@@ -300,7 +300,7 @@ func TestBudget_C2cGroupGateEvent(t *testing.T) {
 	// N waiters at G's one spot. Waiter i's drop is pencilled (paper, D13 F1) at
 	// the back of lane i, and lane i holds another order's robot (occupancy), so
 	// each is refused lane-occupied where it is pencilled. The last lane is full.
-	for i := 0; i < waiters; i++ {
+	for i := range waiters {
 		occupant := testdb.CreateOrder(t, db, func(o *orders.Order) {
 			o.EdgeUUID = fmt.Sprintf("budg-occupant-%d", i)
 			o.DeliveryNode = slots[i][0].Name
@@ -334,7 +334,7 @@ func TestBudget_C2cGroupGateEvent(t *testing.T) {
 		testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, w.ID, slots[i][1].ID, "groupRoom"), "paper")
 	}
 	// Settle every waiter's refusal before the measured event, uncounted.
-	for i := 0; i < waiters; i++ {
+	for i := range waiters {
 		eng.Dispatcher().EvaluateLaneReleases(lanes[i].ID)
 	}
 	quiesce(t, counter)
@@ -454,7 +454,7 @@ func c2cGateEventFixture(t *testing.T, prefix string, waiters int) c2cGateEvent 
 		testutil.MustNoErr(t, reservations.AcquireSlot(db.DB, w.ID, slots[i][1].ID, "groupRoom"), "paper")
 	}
 	// Settle every waiter's refusal before the measured event, uncounted.
-	for i := 0; i < waiters; i++ {
+	for i := range waiters {
 		eng.Dispatcher().EvaluateLaneReleases(lanes[i].ID)
 	}
 	quiesce(t, counter)

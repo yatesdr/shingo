@@ -16,9 +16,7 @@ func TestRace_AdoptLeavesUnchangedFieldsAlone(t *testing.T) {
 	live.Messaging.Kafka.Brokers = []string{"b1:9092"}
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case <-stop:
@@ -31,8 +29,8 @@ func TestRace_AdoptLeavesUnchangedFieldsAlone(t *testing.T) {
 			_ = live.StationUID
 			_ = len(live.Messaging.Kafka.Brokers)
 		}
-	}()
-	for i := 0; i < 50; i++ {
+	})
+	for i := range 50 {
 		draft := live.Clone()
 		draft.SimCoreAPI = "http://core.test/" + string(rune('a'+i%26))
 		live.Adopt(draft)

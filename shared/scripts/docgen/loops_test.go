@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -239,9 +240,7 @@ func TestLoops_ReadsEveryLaunchShape(t *testing.T) {
 // the generator reports rather than renders.
 func TestLoops_AnUndocumentedLoopIsAnError(t *testing.T) {
 	files := map[string]string{}
-	for k, v := range loopsFixture {
-		files[k] = v
-	}
+	maps.Copy(files, loopsFixture)
 	files["m/engine/engine.go"] = strings.Replace(files["m/engine/engine.go"], "// tickLoop ticks on a constant.\n", "", 1)
 	_, err := loopsInventory(gosrcWriteTree(t, files), "m/engine")
 	if err == nil || !strings.Contains(err.Error(), "tickLoop") {

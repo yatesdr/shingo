@@ -165,7 +165,7 @@ func TestKanbanLane_TheLevelCountsEveryEmptyInTheLane(t *testing.T) {
 	db := testdb.Open(t)
 	r := newLaneKanban(t, db, "KLC", 4, 5)
 	now := time.Now()
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		r.cart(t, fmt.Sprintf("KLC-C%d", i), i, now)
 	}
 	n, err := db.CountEmptyBinsOfTypeInGroup(r.code, r.k.ID, domain.Height{})

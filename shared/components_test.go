@@ -133,7 +133,7 @@ func TestSegmentChoicesDrawDisabled(t *testing.T) {
 	for _, sel := range []string{".pd-seg button:disabled", ".set-ui .set-seg button:disabled"} {
 		var decls string
 		for _, m := range rule.FindAllSubmatch(css, -1) {
-			for _, s := range strings.Split(string(m[1]), ",") {
+			for s := range strings.SplitSeq(string(m[1]), ",") {
 				if strings.TrimSpace(s) == sel {
 					decls = string(m[2])
 				}

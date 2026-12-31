@@ -789,12 +789,12 @@ func reportCoupling(cs []inputCoupling) {
 				"— no fill rate or no empties to drain")
 			continue
 		}
-		cells := ""
+		var cells strings.Builder
 		for _, a := range []float64{0.99, 0.97, 0.95, 0.90} {
 			drain := c.fillRate * (1 - a) // bins/min the consumer cannot take
-			cells += fmt.Sprintf("%-9s", fmt.Sprintf("%.1fh", float64(c.poolEmpty)/drain/60))
+			cells.WriteString(fmt.Sprintf("%-9s", fmt.Sprintf("%.1fh", float64(c.poolEmpty)/drain/60)))
 		}
-		fmt.Printf("  %-10s %-10.2f %s\n", c.payload, c.fillRate, strings.TrimRight(cells, " "))
+		fmt.Printf("  %-10s %-10.2f %s\n", c.payload, c.fillRate, strings.TrimRight(cells.String(), " "))
 	}
 
 	fmt.Println()

@@ -52,7 +52,7 @@ func TestManualTicker(t *testing.T) {
 	tk := m.NewTicker(time.Second)
 	defer tk.Stop()
 	ticks := 0
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		m.Advance(time.Second)
 		select {
 		case <-tk.C():

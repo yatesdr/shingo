@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"slices"
 	"strings"
 )
 
@@ -828,12 +829,7 @@ func (w *loopsWalker) identValue(x *ast.Ident, fr *loopsFrame, depth int) string
 }
 
 func loopsHas(s []string, v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s, v)
 }
 
 // paramValue is the argument a frame's parameter i was called with: the call
@@ -930,9 +926,9 @@ func (w *loopsWalker) yamlKey(t gosrcNamed, fields []string) (string, bool) {
 
 // loopsYAMLName is a struct tag's yaml name, or "".
 func loopsYAMLName(tag string) string {
-	for _, part := range strings.Fields(tag) {
-		if strings.HasPrefix(part, `yaml:"`) {
-			name := strings.SplitN(strings.TrimSuffix(strings.TrimPrefix(part, `yaml:"`), `"`), ",", 2)[0]
+	for part := range strings.FieldsSeq(tag) {
+		if after, ok := strings.CutPrefix(part, `yaml:"`); ok {
+			name, _, _ := strings.Cut(strings.TrimSuffix(after, `"`), ",")
 			if name != "-" {
 				return name
 			}

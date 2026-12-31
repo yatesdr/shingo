@@ -168,14 +168,14 @@ func (e *Engine) seatPressed(c coreCount, part string) {
 // Edge's order delivered: it drops the seat's hold and lifts its stop.
 func loadCount(bin, epoch int64, n int) coreCount {
 	return coreCount{load: true, writer: "LOAD's count", ends: holdEnd{by: holdDropByManualLoad, lift: true},
-		CoreCount: processes.CoreCount{Bin: bin, Epoch: epoch, Count: n, By: holdDropByManualLoad, Onto: processes.OntoAny}}
+		Bin: bin, Epoch: epoch, Count: n, By: holdDropByManualLoad, Onto: processes.OntoAny}
 }
 
 // zeroCount is the zero a clear by door by leaves in bin, which stays at the seat, at
 // Core's new epoch: an old one has Core discard every count after.
 func zeroCount(bin, epoch int64, by, writer string) coreCount {
 	return coreCount{load: true, writer: writer,
-		CoreCount: processes.CoreCount{Bin: bin, Epoch: epoch, By: by, Onto: processes.OntoRead}}
+		Bin: bin, Epoch: epoch, By: by, Onto: processes.OntoRead}
 }
 
 // holdEnd is what a write of a seat's cart or its number ends there; the zero one

@@ -37,7 +37,6 @@ func TestReleaseL11_RefusalsWriteNoCount(t *testing.T) {
 		{"staged past its last wait", single, 1, "",
 			"", "errors=[invalid_state] bin_uop=30"},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r := newReleaseRig(t)

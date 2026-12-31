@@ -839,9 +839,7 @@ func TestComposerCard_AGroupedCardOffersOnlyItsGroups(t *testing.T) {
 	for node, s := range got {
 		for _, to := range every {
 			moves := map[string]string{node: to}
-			for from, carried := range s.Carry[to] {
-				moves[from] = carried
-			}
+			maps.Copy(moves, s.Carry[to])
 			cases[node+"|"+to] = mintArgs{f.grouped, press6Pair, moves}
 		}
 	}

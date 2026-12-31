@@ -263,7 +263,7 @@ func TestEffectOf_AWrongPartMovesNothing(t *testing.T) {
 // so a change of the rule does not read as the station deciding otherwise.
 func TestPlace_TheRuleIsRunAgainOnlyAtItsOwnVersion(t *testing.T) {
 	t.Parallel()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "P",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "P",
 		Parts: 3, PLCPart: protocol.PLCPartOther, CartPresent: true, CartPart: "P", CartPartRecorded: true, Count: 10}
 	charged := protocol.StrokeOutcome{Kind: protocol.StrokeCharged, Charge: 3}
 	for _, c := range []struct {
@@ -348,7 +348,7 @@ func genDraw(r *rand.Rand) DrawFacts {
 	seqs := r.Perm(12)
 	n := r.Intn(5)
 	slices.Sort(seqs[:n])
-	for i := 0; i < n; i++ {
+	for i := range n {
 		p := NodePlacement{Seq: int64(seqs[i] + 1), Cart: int64(1 + r.Intn(3)), Part: []string{"P", "Q"}[r.Intn(2)],
 			Side: []Side{Arrived, Left, Reseated}[r.Intn(3)], Robot: r.Intn(6) != 0, Recorded: r.Intn(8) != 0,
 			Era: int64(1 + r.Intn(2)), Applied: int64(95 + r.Intn(10))}
@@ -454,7 +454,7 @@ func TestWhoseParts_Properties(t *testing.T) {
 				showStamp(d.ToldBefore), showVerdict(v))
 		}
 	}
-	for i := 0; i < 200_000; i++ {
+	for range 200_000 {
 		d := genDraw(r)
 		v := whoseParts(d)
 		var u []NodePlacement
@@ -558,7 +558,7 @@ func TestSettleWait_Properties(t *testing.T) {
 	t.Parallel()
 	r := rand.New(rand.NewSource(1210))
 	kinds := []string{KindTold, KindTold, KindTold, protocol.LogKindStart, KindCoreNotHeard, KindSeatDeleted, "draw"}
-	for i := 0; i < 100_000; i++ {
+	for range 100_000 {
 		d := draw(arrival(5, 7, "P"), leave(20, 7))
 		v := whoseParts(d)
 		if v.Row != 7 || v.Ends == nil {
@@ -648,8 +648,8 @@ func TestUnplacedParts_AFlaggedRowsPartsAreThoseItChargedTheCart(t *testing.T) {
 			Part: "P", Parts: 3, CartPresent: true, CartPart: "Q", CartPartRecorded: true, Count: 10}), 0},
 		{"a wrong part", KindDraw, draw(protocol.StrokeInput{CountSettings: consume, Part: "P", Parts: 3,
 			PLCPart: protocol.PLCPartOther, CartPresent: true, CartPart: "P", CartPartRecorded: true, Count: 10}), 0},
-		{"a held stroke", KindDraw, draw(protocol.StrokeInput{CountSettings: protocol.CountSettings{
-			Role: protocol.ClaimRoleProduce}, Part: "P", Parts: 3, CartComing: true}), 0},
+		{"a held stroke", KindDraw, draw(protocol.StrokeInput{
+			Role: protocol.ClaimRoleProduce, Part: "P", Parts: 3, CartComing: true}), 0},
 		{"a capture", KindCapture, []byte(`{"parts":3}`), 0},
 		{"a draw with no body read", KindDraw, nil, 0},
 	} {

@@ -36,7 +36,7 @@ func scriptsOn(t *testing.T, name string, depth int) []string {
 		t.Fatalf("read %s: %v", name, err)
 	}
 	var out []string
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		if m := templateCall.FindStringSubmatch(line); m != nil && depth > 0 {
 			if _, err := os.Stat(filepath.Join("templates", m[1]+".html")); err == nil {
 				out = append(out, scriptsOn(t, m[1]+".html", depth-1)...)

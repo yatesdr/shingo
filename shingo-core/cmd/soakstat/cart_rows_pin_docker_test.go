@@ -115,7 +115,7 @@ func (p *pinCart) applied(at time.Time, reason protocol.BinUOPDeltaReason, part 
 func (p *pinCart) produced(id int64, part string, before int) int {
 	p.t.Helper()
 	at := p.at()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleProduce}, Part: part,
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleProduce, Part: part,
 		Parts: 1, CartPresent: true, CartPart: part, CartPartRecorded: true, Count: before}
 	body, err := json.Marshal(map[string]any{"seat": 11, "node": pinSeat, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": p.cart, "after": map[string]any{"cart": p.cart, "count": before + 1}})
@@ -158,7 +158,7 @@ func (p *pinCart) effect(kind string, id int64, reason protocol.BinUOPDeltaReaso
 // part off the cart at count before, the seat after it.
 func (p *pinCart) draw(before int) json.RawMessage {
 	p.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: p.part,
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: p.part,
 		Parts: 1, CartPresent: true, CartPart: p.part, CartPartRecorded: true, Count: before}
 	b, err := json.Marshal(map[string]any{"seat": 11, "node": pinSeat, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": p.cart, "after": map[string]any{"cart": p.cart, "count": before - 1}})

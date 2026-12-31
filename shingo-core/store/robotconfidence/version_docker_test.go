@@ -220,7 +220,7 @@ func TestRollUp_IsIdempotentAcrossReruns(t *testing.T) {
 
 	cfg := rollUpCfg()
 	cfg.Versions = store.LaneVersionResolver{}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if _, err := db.RollUpRobotConfidence(testDay, cfg); err != nil {
 			t.Fatalf("roll-up pass %d: %v", i, err)
 		}

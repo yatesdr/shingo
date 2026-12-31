@@ -252,7 +252,7 @@ func TestConcurrentRetrieveEmpty_BothClaimed_NoOverlap(t *testing.T) {
 	errors := make([]error, 2)
 
 	wg.Add(2)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		go func(idx int) {
 			defer wg.Done()
 			orderID := order1.ID
@@ -263,7 +263,7 @@ func TestConcurrentRetrieveEmpty_BothClaimed_NoOverlap(t *testing.T) {
 			// claimFirstAvailable. Bounded so a genuine "no empties left"
 			// condition terminates rather than spinning; with two bins and
 			// two goroutines each loses at most once before claiming the other.
-			for attempt := 0; attempt < 4; attempt++ {
+			for range 4 {
 				found, err := db.FindEmptyCompatibleBin(bp.Code, "", 0, bins.EmptyFence{}, reservations.Anyone, domain.Height{})
 				if err != nil || found == nil {
 					if err != nil {
@@ -295,7 +295,7 @@ func TestConcurrentRetrieveEmpty_BothClaimed_NoOverlap(t *testing.T) {
 
 	// Count successful claims
 	successCount := 0
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if errors[i] == nil && results[i] > 0 {
 			successCount++
 		}

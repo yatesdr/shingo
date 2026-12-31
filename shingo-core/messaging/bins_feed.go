@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
@@ -488,7 +490,7 @@ func watchedGroupIDs(names []string, resolved map[string]*nodes.Node) []int64 {
 			ids = append(ids, n.ID)
 		}
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 	return ids
 }
 
@@ -548,9 +550,7 @@ func (r watchRead) first() map[int64]*bins.Bin {
 // levelled groups' names.
 func (r watchRead) places(names []string) map[string]*nodes.Node {
 	out := make(map[string]*nodes.Node, len(r.resolved))
-	for name, n := range r.resolved {
-		out[name] = n
-	}
+	maps.Copy(out, r.resolved)
 	for _, name := range names {
 		if n := r.resolved[name]; n != nil {
 			for _, m := range r.members[n.ID] {

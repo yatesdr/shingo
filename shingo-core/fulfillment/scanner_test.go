@@ -408,7 +408,7 @@ func TestScanner_AFinderWaitSaysItsLineOncePerWait(t *testing.T) {
 		})
 	passes := func(n, want int, when string) {
 		t.Helper()
-		for i := 0; i < n; i++ {
+		for range n {
 			s.RunOnce()
 		}
 		if said != want {
@@ -907,22 +907,22 @@ func TestScanner_StartPeriodicSweep_StopHaltsLoop(t *testing.T) {
 	f := newFakeStore()
 	s := newTestScanner(t, f)
 
-	var scanCount int32
-	f.onListQueuedOrders = func() { atomic.AddInt32(&scanCount, 1) }
+	var scanCount atomic.Int32
+	f.onListQueuedOrders = func() { scanCount.Add(1) }
 
 	s.StartPeriodicSweep(5 * time.Millisecond)
 	testutil.Eventually(t, 2*time.Second, func() bool {
-		return atomic.LoadInt32(&scanCount) >= 1
+		return scanCount.Load() >= 1
 	})
 	s.Stop()
 
-	afterStop := atomic.LoadInt32(&scanCount)
+	afterStop := scanCount.Load()
 	if afterStop == 0 {
 		t.Fatalf("sweep should have fired at least once before Stop")
 	}
 
 	time.Sleep(40 * time.Millisecond) // negative assertion: verify no further sweeps
-	final := atomic.LoadInt32(&scanCount)
+	final := scanCount.Load()
 	if final > afterStop+1 {
 		t.Errorf("sweep ran %d extra times after Stop (%d → %d), want ≤ 1",
 			final-afterStop, afterStop, final)

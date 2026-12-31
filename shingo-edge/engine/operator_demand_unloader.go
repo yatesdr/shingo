@@ -202,7 +202,7 @@ func (e *Engine) UnloaderAskNote(coreNodeName string) string {
 	var parts []string
 	e.unloaderAsks.Range(func(k, _ any) bool {
 		if key := k.(unloaderAskKey); key.window == coreNodeName {
-			for _, p := range strings.Split(key.parts, ",") {
+			for p := range strings.SplitSeq(key.parts, ",") {
 				if !seen[p] {
 					seen[p] = true
 					parts = append(parts, p)

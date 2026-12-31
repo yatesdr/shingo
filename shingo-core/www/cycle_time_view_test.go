@@ -33,7 +33,7 @@ func statsFor(gaps []time.Duration, c config.DisplayConfig) domain.CycleStats {
 // steady builds n gaps around 25 s with a real spread and no long ones.
 func steady(n int) []time.Duration {
 	out := make([]time.Duration, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		out = append(out, time.Duration(20+i%11)*time.Second)
 	}
 	return out
@@ -303,7 +303,7 @@ func TestDirectionLabelDefaultRendersUnknownAsItself(t *testing.T) {
 			continue
 		}
 		// The words must survive, whatever the presentation does to them.
-		for _, word := range strings.Split(unknown, "_") {
+		for word := range strings.SplitSeq(unknown, "_") {
 			if !strings.Contains(strings.ToLower(got), word) {
 				t.Errorf("DirectionLabel(%q) = %q — %q was lost", unknown, got, word)
 			}

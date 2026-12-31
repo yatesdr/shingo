@@ -460,7 +460,7 @@ func TestCarriedBin_ADisconnectedRobotDoesNotRefreshTheWitness(t *testing.T) {
 	down := loadedDeck("AMR-OFFLINE")
 	down.Connected = false
 	cacheRobot(eng, down)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		time.Sleep(60 * time.Millisecond)
 		eng.sweepCarriedBins()
 	}

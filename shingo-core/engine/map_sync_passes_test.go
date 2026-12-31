@@ -43,7 +43,7 @@ func passes(t *testing.T, db *store.DB, raw []byte, start time.Time, n int) int 
 	parsed, err := scenemap.Parse(raw)
 	testutil.MustNoErr(t, err, "parse test map")
 	fetches := 0
-	for i := 0; i < n; i++ {
+	for i := range n {
 		now := start.Add(time.Duration(i) * mapSyncInterval)
 		prev, found, err := db.LatestMapVersion(parsed.Name)
 		testutil.MustNoErr(t, err, "latest map version")

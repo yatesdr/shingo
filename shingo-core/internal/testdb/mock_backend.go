@@ -2,6 +2,7 @@ package testdb
 
 import (
 	"fmt"
+	"maps"
 	"sync"
 
 	"shingocore/fleet"
@@ -231,9 +232,7 @@ func NewSuccessBackend() *MockBackend {
 // Orders returns a copy of the orders created via CreateOrder.
 func (m *MockBackend) Orders() map[string]fleet.TransportOrderResult {
 	out := make(map[string]fleet.TransportOrderResult, len(m.orders))
-	for k, v := range m.orders {
-		out[k] = v
-	}
+	maps.Copy(out, m.orders)
 	return out
 }
 

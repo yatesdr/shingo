@@ -244,7 +244,7 @@ func TestBuildChangeoverViewData_CentralNodeTasksWhenNoStation(t *testing.T) {
 func TestStationBadge(t *testing.T) {
 	t.Parallel()
 	task := func(state domain.NodeTaskState, situation string) changeoverNodeView {
-		return changeoverNodeView{NodeTask: domain.NodeTask{State: state}, Situation: situation}
+		return changeoverNodeView{State: state, Situation: situation}
 	}
 	swap := task(domain.NodeTaskSwapRequired, "swap")
 	switched := task(domain.NodeTaskSwitched, "swap")

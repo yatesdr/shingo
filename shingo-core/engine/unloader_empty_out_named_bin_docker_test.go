@@ -35,7 +35,7 @@ func levelledEmptiesGroup(t *testing.T, db *store.DB, name string, slots int,
 	testutil.MustNoErr(t, err, "CreateGroup "+name)
 	testdb.MarkGroup(t, db, grpID)
 	var positions []*nodes.Node
-	for i := 0; i < slots; i++ {
+	for i := range slots {
 		n := &nodes.Node{Name: fmt.Sprintf("%s-P%02d", name, i+1), Enabled: true, ParentID: &grpID}
 		testutil.MustNoErr(t, db.CreateNode(n), "position")
 		positions = append(positions, n)

@@ -64,7 +64,7 @@ func surplusRigOn(t *testing.T, db *store.DB, sim *simulator.SimulatorBackend, e
 	lid, err := db.CreateLoader(loaders.Loader{Name: "SP-UNL", Role: loaders.RoleConsume,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator, OutboundDest: r.k.Name})
 	testutil.MustNoErr(t, err, "unloader")
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		w := &nodes.Node{Name: fmt.Sprintf("SP-W%d", i+1), Enabled: true}
 		testutil.MustNoErr(t, db.CreateNode(w), "window")
 		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: lid, PositionNodeID: w.ID, SortOrder: i}), "window row")
@@ -93,7 +93,7 @@ func (r *surplusRig) stand(t *testing.T, bt int64) int64 {
 // the rig's short types.
 func (r *surplusRig) blockWindows(t *testing.T, n int) {
 	t.Helper()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		id := landAt(t, r.db, r.t32, r.windows[i].ID, fmt.Sprintf("SP-FULL-%d", i))
 		testutil.MustNoErr(t, r.db.SetBinManifest(id, `{"items": []}`, "SP-PART", 10), "fill it")
 	}
@@ -159,7 +159,7 @@ func TestKanbanPin_NothingMovesAResidentOutOfAGroup(t *testing.T) {
 	r := newSurplusRig(t, 2)
 	r.level(t, r.k, r.small, 1)
 	over1, over2 := r.stand(t, r.small), r.stand(t, r.small)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.tick(t)
 	}
 	st := mntState(t, r.eng.KanbanKeeper(), "SP-K", "SP-SMALL")
@@ -286,7 +286,7 @@ func TestKanbanSurplus_NeverTheLastFreeWindow(t *testing.T) {
 			r := newSurplusRig(t, 3)
 			r.level(t, r.k, r.small, 1)
 			r.level(t, r.k, r.totes, 2) // need two
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				r.stand(t, r.small)
 			}
 			r.blockWindows(t, tc.blocked)
@@ -398,10 +398,10 @@ func TestKanbanSurplus_TheAsksAreNetted(t *testing.T) {
 	r := newSurplusRig(t, 4)
 	r.level(t, r.k, r.small, 0)
 	r.level(t, r.k, r.totes, 3)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.stand(t, r.small)
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		mntOutsideEmpty(t, r.db, r.totes, fmt.Sprintf("SP-OUT%d", i))
 	}
 	// A cart standing in the 4th child would hide the free slot: fill it, then free it.
@@ -521,7 +521,7 @@ func TestKanbanSurplus_CoverMovingAwayDrivesIt(t *testing.T) {
 		coverProcess(t, r.db, name, coverStyle{"SMALL", true, [][2]string{{"SP-K-SUPPORT", name + "-SP"}}},
 			coverStyle{"TOTES", false, [][2]string{{"SP-K-SUPPORT", name + "-TP"}}},
 			coverStyle{"C32", false, [][2]string{{"SP-K-SUPPORT", name + "-32"}}})
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			r.stand(t, r.small)
 		}
 		r.stand(t, r.totes)
@@ -599,7 +599,7 @@ func TestKanbanSurplus_R2Shape(t *testing.T) {
 	coverPart(t, r.db, "SPR2-T", r.totes)
 	coverProcess(t, r.db, "SPR2", coverStyle{"SMALL", true, [][2]string{{"SP-K-SUPPORT", "SPR2-S"}}},
 		coverStyle{"TOTES", false, [][2]string{{"SP-K-SUPPORT", "SPR2-T"}}})
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		r.stand(t, r.small)
 	}
 	r.stand(t, r.big)

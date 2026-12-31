@@ -91,7 +91,6 @@ func TestReleaseLayer_Order112_EveryStationWaitStages(t *testing.T) {
 		{name: "RUNNING between the waits not observed", firstNode: true, missedRunning: true,
 			want: "stage1=1/1 stage2=2/2 status=staged blocks=5"},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)

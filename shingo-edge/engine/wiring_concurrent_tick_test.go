@@ -84,7 +84,7 @@ func TestRegression_TickDuringABFlip(t *testing.T) {
 
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// Pre-flip tick → A's bin.
@@ -149,7 +149,7 @@ func TestRegression_TickDuringPullPartsLinesideWindow(t *testing.T) {
 
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// Operator pulls 20 parts to lineside.
@@ -167,7 +167,7 @@ func TestRegression_TickDuringPullPartsLinesideWindow(t *testing.T) {
 	// Cell keeps cycling: 8 ticks of 5 each = 40 total during the
 	// pickup window. First 20 should drain the bucket; the rest
 	// (clamped to 0 minimum) hit the bin.
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 5,
 		})
@@ -224,7 +224,7 @@ func TestRegression_TickDuringPartialBackPickupWindow(t *testing.T) {
 	eng.SetInventoryDeltaSink(sink)
 
 	// During-window: 3 ticks, all attribute to the released bin.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 2,
 		})
@@ -288,7 +288,7 @@ func TestRegression_TickDuringChangeoverRunout(t *testing.T) {
 	eng.SetInventoryDeltaSink(sink)
 
 	// Fire ticks under from-style — these are pre-release runout ticks.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: fromStyleID, Delta: 5,
 		})
@@ -296,7 +296,7 @@ func TestRegression_TickDuringChangeoverRunout(t *testing.T) {
 
 	// to-style ticks before cutover: the to-style claims the node too, so
 	// they are charged under its claim — to the bin still bound there.
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: toStyleID, Delta: 5,
 		})
@@ -367,7 +367,7 @@ func TestRegression_TickDuringTwoRobotSwap(t *testing.T) {
 
 	// Ticks during the swap (R1 enroute, hasn't picked up yet) attribute
 	// to evac bin.
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 3,
 		})

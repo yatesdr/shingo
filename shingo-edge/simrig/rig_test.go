@@ -5,6 +5,7 @@ package simrig
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -428,10 +429,5 @@ func TestRig_AKillMidPollThatNeverFiredIsNamedAtDisarm(t *testing.T) {
 }
 
 func contains(lines []string, want string) bool {
-	for _, l := range lines {
-		if l == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(lines, want)
 }

@@ -430,7 +430,7 @@ func v185Up(tx *sql.Tx) error {
 // PIN: TestV185_EveryRowLandsPerTheMoveRules
 func v185CommentsFor(tx *sql.Tx, comments string) string {
 	var out []string
-	for _, line := range strings.Split(comments, "\n") {
+	for line := range strings.SplitSeq(comments, "\n") {
 		if t := v185CommentTable(line); t != "" && !schema.TableExists(tx, t) {
 			continue
 		}
@@ -689,8 +689,7 @@ func v185Down(tx *sql.Tx) error {
 	if err := v185Exec(tx, "comments off", v185CommentsOff(schema.Comments)); err != nil {
 		return err
 	}
-	for i := len(v185Ops.checks) - 1; i >= 0; i-- {
-		c := v185Ops.checks[i]
+	for _, c := range slices.Backward(v185Ops.checks) {
 		if err := v185Exec(tx, "drop constraint "+c.name,
 			fmt.Sprintf(`ALTER TABLE %s DROP CONSTRAINT IF EXISTS %s`, c.table, c.name)); err != nil {
 			return err
@@ -700,15 +699,13 @@ func v185Down(tx *sql.Tx) error {
 		`CREATE UNIQUE INDEX edge_registry_station_uid_key ON public.edge_registry USING btree (station_uid) WHERE (station_uid <> ''::text)`); err != nil {
 		return err
 	}
-	for i := len(v185Ops.renames) - 1; i >= 0; i-- {
-		r := v185Ops.renames[i]
+	for _, r := range slices.Backward(v185Ops.renames) {
 		if err := v185Exec(tx, "rename back "+r.table+"."+r.to,
 			fmt.Sprintf(`ALTER TABLE %s RENAME COLUMN %s TO %s`, r.table, r.to, r.from)); err != nil {
 			return err
 		}
 	}
-	for i := len(v185Ops.relabels) - 1; i >= 0; i-- {
-		r := v185Ops.relabels[i]
+	for _, r := range slices.Backward(v185Ops.relabels) {
 		if err := v185Relabel1(tx, r.table, r.to, r.from, r.constraint); err != nil {
 			return err
 		}
@@ -721,8 +718,7 @@ func v185Down(tx *sql.Tx) error {
 	if err := v185Exec(tx, "the JSON guard", v185JSONGuardOn); err != nil {
 		return err
 	}
-	for i := len(v185Moves) - 1; i >= 0; i-- {
-		m := v185Moves[i]
+	for _, m := range slices.Backward(v185Moves) {
 		if err := v185Exec(tx, "invert: "+m.name, m.down); err != nil {
 			return err
 		}
@@ -730,8 +726,7 @@ func v185Down(tx *sql.Tx) error {
 	if err := v185JSONGuardOff(tx); err != nil {
 		return err
 	}
-	for i := len(v185Ops.adds) - 1; i >= 0; i-- {
-		a := v185Ops.adds[i]
+	for _, a := range slices.Backward(v185Ops.adds) {
 		if err := v185Exec(tx, "drop "+a.table+"."+a.column,
 			fmt.Sprintf(`ALTER TABLE %s DROP COLUMN %s`, a.table, a.column)); err != nil {
 			return err
@@ -777,7 +772,7 @@ func v185Down(tx *sql.Tx) error {
 // name. The statement inside still lands on every object that exists.
 func v185CommentsOff(comments string) string {
 	var out []string
-	for _, line := range strings.Split(comments, "\n") {
+	for line := range strings.SplitSeq(comments, "\n") {
 		if !strings.HasPrefix(line, "COMMENT ON ") {
 			continue
 		}

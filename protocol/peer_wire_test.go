@@ -267,7 +267,7 @@ func firstZeroField(v reflect.Value, path string) (string, bool) {
 		}
 		return firstZeroField(v.Elem(), path)
 	case reflect.Struct:
-		if v.Type() == reflect.TypeOf(time.Time{}) {
+		if v.Type() == reflect.TypeFor[time.Time]() {
 			return path, !v.IsZero()
 		}
 		for i := 0; i < v.NumField(); i++ {
@@ -396,7 +396,7 @@ type peerSupplyRefusalState struct {
 	Action       string     `json:"action"`
 	LoaderNode   string     `json:"loader_node"`
 	PayloadCode  string     `json:"payload_code"`
-	RefusedAt    time.Time  `json:"refused_at,omitempty"`
+	RefusedAt    time.Time  `json:"refused_at"`
 	RefusedBy    string     `json:"refused_by,omitempty"`
 	AckAt        *time.Time `json:"ack_at,omitempty"`
 	AckChoice    string     `json:"ack_choice,omitempty"`

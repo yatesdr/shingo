@@ -189,14 +189,14 @@ func vanishedThresholds(stationID string, prior map[string]int, seen map[string]
 		if seen[k] || old == 0 {
 			continue
 		}
-		sep := strings.IndexByte(k, 0)
-		if sep < 0 {
+		before, after, ok := strings.Cut(k, "\x00")
+		if !ok {
 			continue
 		}
 		changes = append(changes, RegistryChange{
 			StationID:    stationID,
-			CoreNodeName: k[:sep],
-			PayloadCode:  k[sep+1:],
+			CoreNodeName: before,
+			PayloadCode:  after,
 			OldThreshold: old,
 			NewThreshold: 0,
 		})

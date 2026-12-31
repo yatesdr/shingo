@@ -302,7 +302,7 @@ func TestReconciliationService_Summary_DeadLetterCritical(t *testing.T) {
 		t.Fatalf("want 1 pending row, got %d", len(pending))
 	}
 	id := pending[0].ID
-	for i := 0; i < store.MaxOutboxRetries; i++ {
+	for range store.MaxOutboxRetries {
 		testutil.MustNoErr(t, db.IncrementOutboxRetries(id), "increment")
 	}
 
@@ -486,7 +486,7 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 		t.Fatalf("want 1 pending row, got %d", len(pending))
 	}
 	id := pending[0].ID
-	for i := 0; i < store.MaxOutboxRetries; i++ {
+	for range store.MaxOutboxRetries {
 		testutil.MustNoErr(t, db.IncrementOutboxRetries(id), "increment")
 	}
 

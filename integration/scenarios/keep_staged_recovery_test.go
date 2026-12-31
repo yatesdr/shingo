@@ -457,7 +457,7 @@ func newKsrCell(t *testing.T, o ksrOpts) *ksrCell {
 		}
 	} else {
 		slotsB := slotsOf(c.mktB, 6)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			stock(fmt.Sprintf("KSR-B%d", i+1), ksrPartB, c.typeB, slotsB[i])
 		}
 	}
@@ -689,7 +689,7 @@ func (c *ksrCell) breached() int {
 // window misses is not lost; the next tick pumps it, and the waits on an
 // outcome go through eventually.
 func (c *ksrCell) settle() {
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		if c.pump() == 0 {
 			// Core runs a press of the station's log on a goroutine of its own.
 			select {
@@ -1124,7 +1124,7 @@ func (c *ksrCell) levelKeeper() {
 	c.sweep()
 	// The produce request's Core reads have taken several seconds on a loaded
 	// docker host; give the pass room.
-	for i := 0; i < 600; i++ {
+	for range 600 {
 		for _, o := range c.newRows(before) {
 			if o.OrderType == protocol.OrderTypeComplex {
 				return
@@ -1408,9 +1408,9 @@ func (c *ksrCell) dropsOnSpot(o domain.Order) bool {
 // plain order.
 func (c *ksrCell) lastDropAt(o domain.Order) string {
 	steps := c.legSteps(o)
-	for i := len(steps) - 1; i >= 0; i-- {
-		if steps[i].Action == protocol.ActionDropoff {
-			return steps[i].Node
+	for _, step := range slices.Backward(steps) {
+		if step.Action == protocol.ActionDropoff {
+			return step.Node
 		}
 	}
 	return o.DeliveryNode

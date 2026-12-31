@@ -107,7 +107,7 @@ func TestScenario_KeepStagedWrongTypeEmpty_CoreMoveIsTheExit(t *testing.T) {
 	)
 	harness.StartBinsFeed(t, bus, coreSide.Data, edge)
 	settle := func() {
-		for i := 0; i < 40; i++ {
+		for range 40 {
 			if bus.PumpAll() == 0 {
 				time.Sleep(50 * time.Millisecond)
 				if bus.PumpAll() == 0 {
@@ -124,7 +124,7 @@ func TestScenario_KeepStagedWrongTypeEmpty_CoreMoveIsTheExit(t *testing.T) {
 	}
 	eventually := func(what string, ok func() bool) {
 		t.Helper()
-		for i := 0; i < 60; i++ {
+		for range 60 {
 			settle()
 			if ok() {
 				return

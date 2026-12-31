@@ -254,7 +254,7 @@ func workModules(t *testing.T, root string) []string {
 	work, err := os.ReadFile(filepath.Join(root, "go.work"))
 	testutil.MustNoErr(t, err, "read go.work")
 	var mods []string
-	for _, line := range strings.Split(string(work), "\n") {
+	for line := range strings.SplitSeq(string(work), "\n") {
 		if m, ok := strings.CutPrefix(strings.TrimSpace(line), "./"); ok {
 			mods = append(mods, m)
 		}

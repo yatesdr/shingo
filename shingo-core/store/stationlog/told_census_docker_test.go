@@ -28,7 +28,7 @@ import (
 // body's told null as the Edge writes a seat's told_seq NULL, as page rows.
 func (w *judgedWorld) untoldDraws(n int, cart int64) []any {
 	w.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: cart != 0, CartPart: "PART-A", CartPartRecorded: cart != 0, Count: 10}
 	b, err := json.Marshal(map[string]any{"seat": 11, "node": w.node, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": cart, "told": nil})
@@ -215,7 +215,7 @@ func TestToldCensus_APreUpgradeSeatsDrawToldZeroIsJudgedAtRowThreeAndCounts(t *t
 func TestToldCensus_AClosedSeatsHeldStrokeCountsNothingAtCore(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleProduce}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleProduce, Part: "PART-A",
 		Parts: 1, CartComing: true}
 	out := protocol.Stroke(in)
 	if out.Kind != protocol.StrokeHeld || out.Charge != 0 {

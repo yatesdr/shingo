@@ -60,7 +60,7 @@ func TestOutbox_IncrementRetries(t *testing.T) {
 
 	id, _ := db.EnqueueOutbox([]byte(`{}`), "test")
 
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		testutil.MustNoErr(t, db.IncrementOutboxRetries(id), "increment retries")
 	}
 
@@ -80,7 +80,7 @@ func TestOutbox_MaxRetriesExcluded(t *testing.T) {
 	id, _ := db.EnqueueOutbox([]byte(`{}`), "test")
 
 	// Increment to max retries
-	for i := 0; i < MaxOutboxRetries; i++ {
+	for range MaxOutboxRetries {
 		db.IncrementOutboxRetries(id)
 	}
 
@@ -111,7 +111,7 @@ func TestOutbox_ListPendingLimit(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		db.EnqueueOutbox([]byte(`{}`), "test")
 	}
 

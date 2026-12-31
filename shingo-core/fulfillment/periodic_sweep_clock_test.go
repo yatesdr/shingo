@@ -33,15 +33,15 @@ func TestPeriodicSweep_FollowsTheSimClock(t *testing.T) {
 		clock.SetDefault(clock.NewRunningClock(tc.speed))
 
 		f := newFakeStore()
-		var sweeps int32
-		f.onListQueuedOrders = func() { atomic.AddInt32(&sweeps, 1) }
+		var sweeps atomic.Int32
+		f.onListQueuedOrders = func() { sweeps.Add(1) }
 		s := newTestScanner(t, f)
 		s.StartPeriodicSweep(interval)
 		time.Sleep(window)
 		s.Stop()
 		clock.SetDefault(prev)
 
-		if got := atomic.LoadInt32(&sweeps); got < tc.min || got > tc.max {
+		if got := sweeps.Load(); got < tc.min || got > tc.max {
 			t.Errorf("at %.0fx a %s sweep fired %d times in %s of wall, want %d..%d — the ticker is not "+
 				"following the sim clock", tc.speed, interval, got, window, tc.min, tc.max)
 		}

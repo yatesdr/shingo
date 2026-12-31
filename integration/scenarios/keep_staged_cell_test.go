@@ -179,7 +179,7 @@ func TestScenario_KeepStagedCell_CallChangeoverCancel(t *testing.T) {
 	mustNil(t, edgemessaging.NewPlantClaimsPublisher(edge.DB, "edge.test", 0).PublishChanged(processID),
 		"publish plant claims")
 	settle := func() {
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			if bus.PumpAll() == 0 {
 				time.Sleep(50 * time.Millisecond)
 				if bus.PumpAll() == 0 {

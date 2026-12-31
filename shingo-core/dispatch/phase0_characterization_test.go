@@ -158,7 +158,6 @@ func TestPhase0_UOPBranch_PostState(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)

@@ -30,11 +30,11 @@ func TestRace_HandleSSEValueChangeMapInsert(t *testing.T) {
 	const iterations = 100
 
 	var wg sync.WaitGroup
-	for g := 0; g < goroutines; g++ {
+	for g := range goroutines {
 		wg.Add(1)
 		go func(gID int) {
 			defer wg.Done()
-			for i := 0; i < iterations; i++ {
+			for i := range iterations {
 				// Each iteration uses a fresh PLC name to maximize the
 				// new-PLC insert path. Without the fix, the RLock check
 				// returns "not found" for every goroutine simultaneously
@@ -81,7 +81,7 @@ func TestRace_HandleSSEStatusChangeCrossLockDomain(t *testing.T) {
 	// Writer: alternates Connected/Disconnected status.
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for i := range iterations {
 			status := "Connected"
 			if i%2 == 0 {
 				status = "Disconnected"
@@ -98,7 +98,7 @@ func TestRace_HandleSSEStatusChangeCrossLockDomain(t *testing.T) {
 	// Reader: hits IsConnected which reads mp.Status under mp.mu.RLock().
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			_ = mgr.IsConnected(plcName)
 		}
 	}()
@@ -131,7 +131,7 @@ func TestRace_HandleSSEHealthCrossLockDomain(t *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for i := range iterations {
 			payload, _ := json.Marshal(sseHealthUpdate{
 				PLC:    plcName,
 				Online: i%2 == 0,
@@ -144,7 +144,7 @@ func TestRace_HandleSSEHealthCrossLockDomain(t *testing.T) {
 
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			_ = mgr.GetPLCHealth(plcName)
 		}
 	}()

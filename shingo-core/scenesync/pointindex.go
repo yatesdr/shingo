@@ -2,6 +2,7 @@ package scenesync
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -53,10 +54,8 @@ func (ix *PointIndex) add(name string) {
 		return
 	}
 	if names, clashed := ix.clash[id]; clashed {
-		for _, n := range names {
-			if n == name {
-				return
-			}
+		if slices.Contains(names, name) {
+			return
 		}
 		ix.clash[id] = append(names, name)
 		return

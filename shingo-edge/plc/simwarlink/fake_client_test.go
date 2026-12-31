@@ -46,8 +46,7 @@ func waitForCounter(t *testing.T, f *FakeClient, plcName, tagName string, want i
 }
 
 func TestFakeListsEveryPLCConnected(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, twoProcessCfg(), clock.NewManual(fakeStart))
 
 	plcs, err := f.ListPLCs(ctx)
@@ -66,8 +65,7 @@ func TestFakeListsEveryPLCConnected(t *testing.T) {
 // shape Manager.applyTags strips) and carries an int64 value (Manager.toInt64
 // accepts it).
 func TestFakeListTagsShape(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, twoProcessCfg(), clock.NewManual(fakeStart))
 
 	tags, err := f.ListTags(ctx, "PRESS-1")
@@ -93,8 +91,7 @@ func TestFakeListTagsShape(t *testing.T) {
 // outruns the goroutine).
 func TestFakeCountersClimbOnClock(t *testing.T) {
 	m := clock.NewManual(fakeStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, twoProcessCfg(), m)
 
 	waitForCounter(t, f, "PRESS-1", "PRESS-1_COUNTER", 0)
@@ -105,8 +102,7 @@ func TestFakeCountersClimbOnClock(t *testing.T) {
 }
 
 func TestFakeReadWriteAndStream(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, twoProcessCfg(), clock.NewManual(fakeStart))
 
 	if _, err := f.ReadTagValue(ctx, "NOPE", "x"); err == nil {
@@ -266,8 +262,7 @@ func lineOf(t *testing.T, f *FakeClient, plcName string) ProcessLine {
 // carried no answer.
 func TestFakeLineReadCarriesTheReadinessAnswer(t *testing.T) {
 	m := clock.NewManual(fakeStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, lineCfg(2), m)
 	if st := lineOf(t, f, "WELD-6"); st.Ready != nil {
 		t.Errorf("no gate: ready = %v, want absent", *st.Ready)
@@ -288,8 +283,7 @@ func TestFakeLineReadCarriesTheReadinessAnswer(t *testing.T) {
 func TestFakeLineCountsALoadLClicksAfterItsStation(t *testing.T) {
 	const depth = 3
 	m := clock.NewManual(fakeStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, lineCfg(depth), m)
 	for k := int64(1); k <= 6; k++ {
 		m.Advance(time.Second)
@@ -306,8 +300,7 @@ func TestFakeLineCountsALoadLClicksAfterItsStation(t *testing.T) {
 // under the new identity.
 func TestFakeProgramChangeDrainsThenResets(t *testing.T) {
 	m := clock.NewManual(fakeStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, lineCfg(2), m)
 	var stopped atomic.Bool
 	f.SetReadinessFunc(func(string) bool { return !stopped.Load() })
@@ -343,8 +336,7 @@ func TestFakeProgramChangeDrainsThenResets(t *testing.T) {
 // (booked to the identity they were loaded under).
 func TestFakeForcedChangeLeavesTheLineInFlight(t *testing.T) {
 	m := clock.NewManual(fakeStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, lineCfg(2), m)
 	_ = f.WriteTagValue(ctx, "WELD-6", "WELD-6_CATID", Identity(1001))
 	for k := int64(1); k <= 4; k++ {
@@ -372,8 +364,7 @@ func TestFakeForcedChangeLeavesTheLineInFlight(t *testing.T) {
 // the line read books one load per tick with nothing in flight.
 func TestFakeLineDepthZeroIsTodaysCounter(t *testing.T) {
 	m := clock.NewManual(fakeStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, twoProcessCfg(), m)
 	for i := int64(1); i <= 3; i++ {
 		m.Advance(time.Second)
@@ -391,8 +382,7 @@ func TestFakeLineDepthZeroIsTodaysCounter(t *testing.T) {
 // identity tag changes no program; the line keeps loading and counting.
 func TestFakeIntegerWriteIsNoProgramChange(t *testing.T) {
 	m := clock.NewManual(fakeStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, lineCfg(1), m)
 	_ = f.WriteTagValue(ctx, "WELD-6", "WELD-6_CATID", Identity(1001))
 	m.Advance(time.Second)
@@ -415,8 +405,7 @@ func TestFakeIntegerWriteIsNoProgramChange(t *testing.T) {
 // counts on is refused.
 func TestFakePauseLoading_TheLineDrainsUntilResumed(t *testing.T) {
 	m := clock.NewManual(fakeStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, lineCfg(2), m)
 	_ = f.WriteTagValue(ctx, "WELD-6", "WELD-6_CATID", Identity(1001))
 	_ = f.WriteTagValue(ctx, "WELD-6", "WELD-6_COUNTER", true)
@@ -464,8 +453,7 @@ func mesCfg() config.SimConfig {
 // struct's five and an integer write move nothing.
 func TestFakeCountingSlot_TheSiblingTicksReadByTheStructUntilEnabled(t *testing.T) {
 	m := clock.NewManual(fakeStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, mesCfg(), m)
 	const c1, c2, id1, id2 = "MES_WELD_6.Prod_Counter_01", "MES_WELD_6.Prod_Counter_02", "MES_WELD_6.CATID_01", "MES_WELD_6.CATID_02"
 	_ = f.WriteTagValue(ctx, "WELD-6", id1, Identity(1001))
@@ -561,8 +549,7 @@ func TestFakeKept_ACounterCountsOnAcrossAnEdgeStop(t *testing.T) {
 
 	wallNs.Add(int64(5 * time.Second))
 	m2 := clock.NewManual(at())
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	defer cancel2()
+	ctx2 := t.Context()
 	g := newKeptFakeClient(ctx2, cfg, m2, path, at)
 	if st := lineOf(t, g, "WELD-6"); st.Counter != 8 || st.ByIdentity[1001] != 9 || st.InFlight != 1 || st.Identity != 1001 {
 		t.Fatalf("booted on the kept file = %+v; want 4 loads + 5 made while down, all under 1001, counter 8, one in flight", st.LineState)
@@ -609,8 +596,7 @@ func tickedAt(f *FakeClient, plcName string) time.Time {
 // Unreadable write was discarded as an ordinary write and the tag read on.
 func TestFakeUnreadable_ATagErrorsWhileItsLineCounts(t *testing.T) {
 	m := clock.NewManual(fakeStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	f := NewFakeClient(ctx, twoProcessCfg(), m)
 	m.Advance(time.Second)
 	waitForCounter(t, f, "PRESS-1", "PRESS-1_COUNTER", 2)
@@ -657,8 +643,7 @@ func TestFakeUnreadable_TheManagerReadsAnErrorAndStaysConnected(t *testing.T) {
 	cfg.Sim = config.SimConfig{Enabled: true, Processes: []config.SimProcessConfig{
 		{PLCName: "PRESS-1", TagName: "PRESS-1_COUNTER", TickInterval: time.Second, UOPPerTick: 1},
 	}}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	fake := NewFakeClient(ctx, cfg.Sim, clock.NewManual(fakeStart))
 	mgr := plc.NewManager(nil, cfg.WarLink, cfg.PollRate, cfg.Counter.JumpThreshold, nopEmitter{}, fake)
 	mgr.StartWarLinkPoller()

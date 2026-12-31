@@ -198,7 +198,7 @@ func TestTheStationPictureCarriesNoLiteralColour(t *testing.T) {
 	body = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAll(body, []byte(" "))
 	lit := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|rgba?\(`)
 	var offenders []string
-	for _, line := range strings.Split(string(body), "\n") {
+	for line := range strings.SplitSeq(string(body), "\n") {
 		if lit.MatchString(line) {
 			offenders = append(offenders, strings.TrimSpace(line))
 		}

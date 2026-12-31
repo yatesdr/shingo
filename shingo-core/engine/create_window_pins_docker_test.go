@@ -214,7 +214,7 @@ func TestRefusingFleet_TheStuckFlagAgesItFromTheFirstPark(t *testing.T) {
 		t.Fatalf("fixture: the first refusal left %s/%s, want queued under fleet_unavailable", o.Status, o.QueueCode)
 	}
 	// Four passes ten minutes apart: forty minutes of refusals.
-	for pass := 0; pass < 4; pass++ {
+	for range 4 {
 		cwAge(t, db, o.ID, 10*time.Minute)
 		eng.RunFulfillmentScan()
 	}

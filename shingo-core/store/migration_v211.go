@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"shingocore/store/schema"
 )
@@ -69,14 +70,15 @@ func v211Up(tx *sql.Tx) error {
 			}
 		}
 	}
-	drop := `ALTER TABLE edge_registry`
+	var drop strings.Builder
+	drop.WriteString(`ALTER TABLE edge_registry`)
 	for i, c := range v211TickColumns {
 		if i > 0 {
-			drop += ","
+			drop.WriteString(",")
 		}
-		drop += ` DROP COLUMN IF EXISTS ` + c[0]
+		drop.WriteString(` DROP COLUMN IF EXISTS ` + c[0])
 	}
-	for _, q := range []string{`DROP TABLE IF EXISTS cell_part_events`, `DROP TABLE IF EXISTS bin_uop_delta_daily`, drop} {
+	for _, q := range []string{`DROP TABLE IF EXISTS cell_part_events`, `DROP TABLE IF EXISTS bin_uop_delta_daily`, drop.String()} {
 		if err := migrationExec(tx, "v211", q); err != nil {
 			return err
 		}
@@ -106,14 +108,15 @@ func v211Down(tx *sql.Tx) error {
 		}
 		comments = append(comments, c)
 	}
-	add := `ALTER TABLE edge_registry`
+	var add strings.Builder
+	add.WriteString(`ALTER TABLE edge_registry`)
 	for i, c := range v211TickColumns {
 		if i > 0 {
-			add += ","
+			add.WriteString(",")
 		}
-		add += ` ADD COLUMN IF NOT EXISTS ` + c[0] + ` ` + c[1]
+		add.WriteString(` ADD COLUMN IF NOT EXISTS ` + c[0] + ` ` + c[1])
 	}
-	qs := []string{add}
+	qs := []string{add.String()}
 	if !schema.TableExists(tx, "cell_part_events") {
 		qs = append(qs, v211Restore...)
 		qs = append(qs, comments...)

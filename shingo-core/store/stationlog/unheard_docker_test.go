@@ -54,7 +54,7 @@ func newUnheardRun(t *testing.T, db *store.DB, name string, stamp int64, off tim
 
 // use is n strokes of the line, a minute apart, the first a minute from now.
 func (u *unheardRun) use(n int) {
-	for i := 0; i < n; i++ {
+	for range n {
 		u.at = u.at.Add(time.Minute - time.Second)
 		u.stroke(1)
 		u.strokes++

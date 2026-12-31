@@ -147,7 +147,7 @@ func wantSpotAsks(t *testing.T, eng *Engine, when, spot string, want ...string) 
 // left unanswered.
 func sweeps(t *testing.T, eng *Engine, n int) []protocol.SpareKeepRequest {
 	t.Helper()
-	for i := 0; i < n; i++ {
+	for range n {
 		eng.sweepCellLevels()
 	}
 	return spareAsks(t, eng)

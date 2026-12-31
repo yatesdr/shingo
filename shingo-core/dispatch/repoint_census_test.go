@@ -75,7 +75,7 @@ func TestCensus_ThePlanIsWrittenThroughTheDoor(t *testing.T) {
 	for p, src := range scanCoreSources(t) {
 		p = filepath.ToSlash(p)
 		fn := "<package>"
-		for _, line := range strings.Split(src, "\n") {
+		for line := range strings.SplitSeq(src, "\n") {
 			if m := funcName.FindStringSubmatch(line); m != nil {
 				fn = m[2]
 			}

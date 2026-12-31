@@ -149,7 +149,7 @@ func TestStationBoot_ComposerModelBehindOneLoader(t *testing.T) {
 			continue // loaded behind the model (above): any name is safe there
 		}
 		for _, m := range stationFlowImportRe.FindAllStringSubmatch(src, -1) {
-			for _, name := range strings.Split(m[1], ",") {
+			for name := range strings.SplitSeq(m[1], ",") {
 				name = strings.TrimSpace(strings.SplitN(strings.TrimSpace(name), " as ", 2)[0])
 				if name != "" && !panelNames[name] {
 					t.Errorf("%s imports %s from operator-flow.js. The station calls the picture only through "+

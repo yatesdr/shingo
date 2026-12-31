@@ -2,6 +2,7 @@ package www
 
 import (
 	"log"
+	"maps"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 	"time"
 
@@ -127,9 +128,7 @@ func (a *alarmOnsets) firstSeen(vehicleID string) map[int]time.Time {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	out := make(map[int]time.Time, len(a.seen[vehicleID]))
-	for k, v := range a.seen[vehicleID] {
-		out[k] = v
-	}
+	maps.Copy(out, a.seen[vehicleID])
 	return out
 }
 

@@ -4,6 +4,7 @@ package messaging
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -24,8 +25,8 @@ func refusalFeedHeartbeat(svc *CoreDataService, station string, feeds map[string
 // lastAck returns the ack in a recorded trace.
 func lastAck(t *testing.T, resp *feedsPinResponder) *protocol.EdgeHeartbeatAck {
 	t.Helper()
-	for i := len(resp.events) - 1; i >= 0; i-- {
-		if ack, ok := resp.events[i].payload.(*protocol.EdgeHeartbeatAck); ok {
+	for _, v := range slices.Backward(resp.events) {
+		if ack, ok := v.payload.(*protocol.EdgeHeartbeatAck); ok {
 			return ack
 		}
 	}

@@ -64,7 +64,7 @@ func TestCMSTransactionService_ListByNode_RespectsLimitAndOffset(t *testing.T) {
 	node := &nodes.Node{Name: "CMS-PG", Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(node), "create node")
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		seedCMSTxn(t, db, node.ID, "CAT-P", int64(i+1))
 	}
 
@@ -131,7 +131,7 @@ func TestCMSPostingService_HistoryThatPredatesTheFeedIsHealthy(t *testing.T) {
 	node := &nodes.Node{Name: "CMS-DAYONE", IsSynthetic: true, Enabled: true}
 	testutil.MustNoErr(t, db.CreateNode(node), "create node")
 	history := make([]*cms.Transaction, 0, 12)
-	for i := 0; i < 12; i++ {
+	for range 12 {
 		history = append(history, &cms.Transaction{
 			NodeID: node.ID, NodeName: node.Name, CatID: "PART-OLD",
 			Delta: -1, SourceType: cms.SourceTypeMovement,

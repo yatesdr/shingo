@@ -467,7 +467,7 @@ func TestScenario_SequentialLine_SwapsThroughItsOwnMarket(t *testing.T) {
 							row.QueueCode == string(protocol.QueueWaitingForSlot)
 					}
 					c.eventually("the removal waits for a slot, with its sentence", waiting)
-					for i := 0; i < 5; i++ {
+					for range 5 {
 						c.tick()
 					}
 					if !waiting() {
@@ -621,7 +621,7 @@ func TestScenario_SequentialLine_SwapsThroughItsOwnHome(t *testing.T) {
 							row.QueueCode == string(protocol.QueueWaitingForSlot)
 					}
 					c.eventually("the removal waits for a spot of the loader, with its sentence", waiting)
-					for i := 0; i < 5; i++ {
+					for range 5 {
 						c.tick()
 					}
 					if !waiting() {

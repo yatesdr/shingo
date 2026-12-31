@@ -3,6 +3,7 @@ package www
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -179,9 +180,7 @@ func TestFlowSave_StatusMappingAndOnePublish(t *testing.T) {
 	stationID := flowStation(t, db, 1)
 	body := func(extra map[string]any) map[string]any {
 		out := map[string]any{"to_style_id": 7, "cells": []any{}, "fingerprint": "abc", "station_id": stationID}
-		for k, v := range extra {
-			out[k] = v
-		}
+		maps.Copy(out, extra)
 		return out
 	}
 
@@ -269,9 +268,7 @@ func TestFlowSave_TheHandlerChoosesTheSourceFromTheCaller(t *testing.T) {
 	// page deciding authorship, which is the thing the server stamp exists to
 	// prevent — the same rule the routing origin is held to.
 	lie := map[string]any{}
-	for k, v := range body {
-		lie[k] = v
-	}
+	maps.Copy(lie, body)
 	lie["source"] = domain.ClaimSourceHMI
 	lie["called_by"] = "not me"
 	resp = doRequest(t, router, "POST", "/api/processes/1/flow/save", lie, cookie)
@@ -303,9 +300,7 @@ func TestFlowSave_CarriesPresetProvenanceWhenTheBodyHasIt(t *testing.T) {
 	body := func(extra map[string]any) map[string]any {
 		out := map[string]any{"to_style_id": 7, "cells": []any{}, "fingerprint": "abc",
 			"station_id": stationID}
-		for k, v := range extra {
-			out[k] = v
-		}
+		maps.Copy(out, extra)
 		return out
 	}
 
@@ -381,9 +376,7 @@ func TestFlowSave_AProcessWithNoScreenSavesItsFirstStyle(t *testing.T) {
 
 	// A station of ANOTHER process is still refused, and nothing is written.
 	wrong := map[string]any{"station_id": otherStation}
-	for k, v := range body {
-		wrong[k] = v
-	}
+	maps.Copy(wrong, body)
 	resp := doRequest(t, router, "POST", "/api/processes/"+itoa(pid)+"/flow/save", wrong, cookie)
 	assertStatus(t, resp, http.StatusBadRequest)
 	if msg, _ := flowBody(t, resp)["error"].(string); msg != "station Other Screen is not a station of this process" {

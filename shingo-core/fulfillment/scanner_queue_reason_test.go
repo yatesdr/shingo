@@ -3,6 +3,7 @@ package fulfillment
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"shingo/protocol"
@@ -253,10 +254,8 @@ func assertYielded(t *testing.T, d *recordingDispatcher, f *fakeStore, orderID i
 // bare "not found" cannot tell them apart.
 func assertDemoted(t *testing.T, d *recordingDispatcher, want demoteCall) {
 	t.Helper()
-	for _, got := range d.demoteCalls {
-		if got == want {
-			return
-		}
+	if slices.Contains(d.demoteCalls, want) {
+		return
 	}
 	t.Errorf("order %d did not reach the fleet-refusal door as %+v; the door saw %+v",
 		want.orderID, want, d.demoteCalls)

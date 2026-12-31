@@ -51,7 +51,6 @@ func TestCreateOrder_StampsRobotGroup(t *testing.T) {
 		{"staged (Complete=false) also stamps the group", "heavy-1500", false, "heavy-1500"},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			srv, captured := captureSetOrder(t)
@@ -94,7 +93,6 @@ func TestCreateOrder_ThreadsKeyRoute(t *testing.T) {
 		{"empty key route stays empty", []string{}, nil},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			srv, captured := captureSetOrder(t)
@@ -139,7 +137,6 @@ func TestCreateOrder_ThreadsKeyTask(t *testing.T) {
 		{"empty task stays empty (SEER auto-picks)", "", ""},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			srv, captured := captureSetOrder(t)

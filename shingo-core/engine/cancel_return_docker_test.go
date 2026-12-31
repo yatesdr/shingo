@@ -56,7 +56,7 @@ func laneGroup(t *testing.T, db *store.DB, prefix string, nLanes, depth int) (*n
 	testutil.MustNoErr(t, db.CreateNode(grp), "create group")
 	var lanes []*nodes.Node
 	var slots [][]*nodes.Node
-	for i := 0; i < nLanes; i++ {
+	for i := range nLanes {
 		testdb.MarkGroup(t, db, grp.ID)
 		lane := &nodes.Node{Name: fmt.Sprintf("%s-L%d", prefix, i), NodeTypeID: &laneType.ID,
 			ParentID: &grp.ID, Enabled: true, IsSynthetic: true}
@@ -993,7 +993,7 @@ func TestCancelReturn_TwoHostsMakeOneReturn(t *testing.T) {
 	cacheRobot(eng, loadedDispatchable("AMR-CR12B"))
 
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		wg.Add(2)
 		go func() { defer wg.Done(); eng.sweepCarriedBins() }()
 		go func() { defer wg.Done(); eng.sweepStrandedBins() }()
@@ -1164,7 +1164,7 @@ func TestCancelReturn_TwoHostsOnTwoBinsNeverChooseOneSlot(t *testing.T) {
 	db := testdb.Open(t)
 	eng := newTestEngine(t, db, testdb.NewTrackingBackend())
 
-	for round := 0; round < 6; round++ {
+	for round := range 6 {
 		prefix := fmt.Sprintf("CR15-%d", round)
 		grp, _ := storeGroupWithSlot(t, db, prefix)
 		st := storNodeType(t, db)

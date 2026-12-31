@@ -21,7 +21,7 @@ import (
 // setSlots puts the five slots' CATIDs and counters of MES_Cell in the
 // manager's cache, as WarLink publishes them.
 func setSlots(eng *Engine, catids, counts [mesSlots]int64) {
-	for i := 0; i < mesSlots; i++ {
+	for i := range mesSlots {
 		n := slotSuffix(i + 1)
 		eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.CATID_"+n, float64(catids[i]))
 		eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.Prod_Counter_"+n, float64(counts[i]))
@@ -191,7 +191,7 @@ func TestSlotWatch_NeverTakesTheTickPath(t *testing.T) {
 	ticked := make(chan struct{})
 	go func() {
 		defer close(ticked)
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			cm.tick(time.Now())
 			_, _ = cm.liveCATID(pid)
 		}

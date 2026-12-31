@@ -157,7 +157,7 @@ func TestScenario_AQualityButtonCoreReadsAnHourLate(t *testing.T) {
 
 			sees()
 			mustNil(t, b.press(c, bin.ID), b.button+" again")
-			for i := 0; i < 5; i++ {
+			for range 5 {
 				c.tick()
 			}
 			if got := says(); got != "" || !robotComes() {

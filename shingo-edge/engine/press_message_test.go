@@ -16,6 +16,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -520,9 +521,7 @@ var pressesNoOne = map[string]string{
 func TestPress_EveryDoorHasARow(t *testing.T) {
 	t.Parallel()
 	named := map[string]string{}
-	for verb, why := range pressesNoOne {
-		named[verb] = why
-	}
+	maps.Copy(named, pressesNoOne)
 	for _, r := range pressRows() {
 		if why := pressesNoOne[r.door]; why != "" {
 			t.Errorf("%s has a row in pressRows and is in pressesNoOne (%q): keep one", r.door, why)

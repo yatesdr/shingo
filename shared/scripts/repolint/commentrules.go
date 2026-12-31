@@ -8,6 +8,7 @@ import (
 	"go/scanner"
 	"go/token"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -518,10 +519,8 @@ func (g *goFile) placement(s *scan) {
 		if !identRe.MatchString(w) || !g.names[w] {
 			return
 		}
-		for _, o := range own {
-			if o == w {
-				return
-			}
+		if slices.Contains(own, w) {
+			return
 		}
 		s.add(rulePlace, hit{line: g.fset.Position(doc.Pos()).Line, weight: 1,
 			why: "the doc on " + sym + " begins with " + w + ", which this file declares too"})

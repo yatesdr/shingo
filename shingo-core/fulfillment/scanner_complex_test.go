@@ -189,7 +189,7 @@ func TestScanner_ACoordinatedWaitSaysItsLineOncePerWait(t *testing.T) {
 
 	passes := func(n, want int, when string) {
 		t.Helper()
-		for i := 0; i < n; i++ {
+		for range n {
 			s.RunOnce()
 		}
 		if said != want {

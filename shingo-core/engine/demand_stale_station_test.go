@@ -144,7 +144,7 @@ func TestStaleStation_KeepsRegistryEpisodeAndOrders(t *testing.T) {
 
 	// Deltas keep arriving and the reconciling sweep keeps running underneath
 	// them. Four passes is enough: an oscillator adds a row per pass.
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		m.evaluatePayload(payload, "below_threshold")
 		m.reconcileThresholdBindings()
 	}

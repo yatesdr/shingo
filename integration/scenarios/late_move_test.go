@@ -79,7 +79,7 @@ func TestScenario_ALateMoveLiftsTheBinItWasPressedForOrNone(t *testing.T) {
 					c.moveByHand(onLine, away.ID, "the line's bin taken away")
 					c.moveByHand(other, line, "another set down")
 				}
-				for i := 0; i < 5; i++ {
+				for range 5 {
 					c.tick()
 				}
 

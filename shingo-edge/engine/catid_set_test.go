@@ -118,7 +118,7 @@ func seedCATIDStyles(t *testing.T, db *store.DB, processID int64, from, to int) 
 	for i := from; i < to; i++ {
 		sid, err := db.CreateStyle(fmt.Sprintf("S-%03d", i), "", processID)
 		testutil.MustNoErr(t, err, "create style")
-		for j := 0; j < 2; j++ {
+		for j := range 2 {
 			code := fmt.Sprintf("P-%03d-%d", i, j)
 			putCatalog(t, db, int64(1000+i*10+j), code, fmt.Sprintf("40%03d%d", i, j))
 			seedProduceClaim(t, db, sid, fmt.Sprintf("N-%d", j), code)

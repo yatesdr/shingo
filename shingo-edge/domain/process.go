@@ -1037,12 +1037,7 @@ func (d CarryoverDisposition) Valid() bool {
 	if d == "" {
 		return true
 	}
-	for _, k := range CarryoverDispositions() {
-		if d == k {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(CarryoverDispositions(), d)
 }
 
 // CarryoverFor is the claim's disposition, normalised: blank reads as replace.

@@ -28,9 +28,9 @@ func TestProcessIdentityHasOneTypeAcrossEveryWire(t *testing.T) {
 		typ   reflect.Type
 		field string
 	}{
-		{"DemandOriginState", reflect.TypeOf(protocol.DemandOriginState{}), "ProcessID"},
-		{"PlantClaimsReport", reflect.TypeOf(protocol.PlantClaimsReport{}), "ProcessID"},
-		{"SourcingState", reflect.TypeOf(protocol.SourcingState{}), "ProcessID"},
+		{"DemandOriginState", reflect.TypeFor[protocol.DemandOriginState](), "ProcessID"},
+		{"PlantClaimsReport", reflect.TypeFor[protocol.PlantClaimsReport](), "ProcessID"},
+		{"SourcingState", reflect.TypeFor[protocol.SourcingState](), "ProcessID"},
 	}
 
 	var want reflect.Type

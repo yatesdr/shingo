@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"testing"
 
 	"shingo/protocol"
@@ -141,9 +142,7 @@ func TestEveryEdgeAuthoredWaitIsStamped(t *testing.T) {
 		"changeover swap B":            swapCO.EvacSteps(),
 		"changeover tool change":       toolCO,
 	}
-	for name, steps := range keepStagedLegs(claim(), from, to) {
-		legs[name] = steps
-	}
+	maps.Copy(legs, keepStagedLegs(claim(), from, to))
 
 	seen := 0
 	for name, steps := range legs {
@@ -221,9 +220,7 @@ func TestEveryStagingDropoffIsDeclared(t *testing.T) {
 		"changeover swap B":      swapCO.EvacSteps(),
 		"changeover tool change": toolCO,
 	}
-	for name, steps := range keepStagedLegs(claim(), from, to) {
-		legs[name] = steps
-	}
+	maps.Copy(legs, keepStagedLegs(claim(), from, to))
 
 	seen := 0
 	for name, steps := range legs {

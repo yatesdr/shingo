@@ -7,6 +7,7 @@
 package heartbeat
 
 import (
+	"slices"
 	"sort"
 	"time"
 )
@@ -162,7 +163,7 @@ func EstimateTarget(events []PartEvent) time.Duration {
 	if len(gaps) == 0 {
 		return 0
 	}
-	sort.Slice(gaps, func(i, j int) bool { return gaps[i] < gaps[j] })
+	slices.Sort(gaps)
 	return gaps[len(gaps)/2]
 }
 
@@ -297,10 +298,7 @@ func ComputeMetrics(events []PartEvent, since, until time.Time, target time.Dura
 		}
 	}
 	m.TotalDowntimeMS = downtime.Milliseconds()
-	runTime := wall - downtime
-	if runTime < 0 {
-		runTime = 0
-	}
+	runTime := max(wall-downtime, 0)
 	m.RunMinutes = runTime.Minutes()
 	if m.StopCount > 0 {
 		m.MTBFMinutes = runTime.Minutes() / float64(m.StopCount)

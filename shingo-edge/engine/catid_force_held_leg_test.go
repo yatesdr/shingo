@@ -43,7 +43,7 @@ func TestPinForcedCutover_AHeldBackLegsStrokesAreLogged(t *testing.T) {
 		t.Fatalf("changeover = %s by %q, want completed by auto-catid-forced", co.State, co.TriggeredBy)
 	}
 	to := *mustProcess(t, db, pid).ActiveStyleID
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		countedStroke(eng, pid, to)
 	}
 	rt := runtimeOf(t, eng, nodeID)

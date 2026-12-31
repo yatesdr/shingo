@@ -2121,7 +2121,7 @@ type SupplyRefusalState struct {
 	PayloadCode string `json:"payload_code"`
 
 	// Opened fields.
-	RefusedAt time.Time `json:"refused_at,omitempty"`
+	RefusedAt time.Time `json:"refused_at"`
 	// RefusedBy is STATION-level. The loader board carries no operator identity,
 	// so this is the station name and not a person — named honestly rather than
 	// dressed up as attribution it cannot make.

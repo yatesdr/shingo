@@ -115,7 +115,7 @@ func cfgkeysSnapshot(path string) (map[string]string, error) {
 	}
 	out := map[string]string{}
 	section := ""
-	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			section = line
 			continue

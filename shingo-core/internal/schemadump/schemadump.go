@@ -85,15 +85,13 @@ func Start(ctx context.Context) (*Instance, error) {
 		postgres.WithPassword(pgPass),
 		testcontainers.WithEnv(map[string]string{"PGDATA": "/var/lib/postgresql/data/pgdata"}),
 		testcontainers.CustomizeRequest(testcontainers.GenericContainerRequest{
-			ContainerRequest: testcontainers.ContainerRequest{
-				Cmd: []string{
-					"-c", "fsync=off",
-					"-c", "synchronous_commit=off",
-					"-c", "full_page_writes=off",
-					"-c", "max_connections=500", // its lock table: many baselines at once
-				},
-				Tmpfs: map[string]string{"/var/lib/postgresql/data": "rw,size=1g"},
+			Cmd: []string{
+				"-c", "fsync=off",
+				"-c", "synchronous_commit=off",
+				"-c", "full_page_writes=off",
+				"-c", "max_connections=500", // its lock table: many baselines at once
 			},
+			Tmpfs: map[string]string{"/var/lib/postgresql/data": "rw,size=1g"},
 		}),
 		testcontainers.WithWaitStrategy(wait.ForAll(
 			wait.ForLog("database system is ready to accept connections").

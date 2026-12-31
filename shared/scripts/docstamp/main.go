@@ -279,7 +279,7 @@ func changedLines(diff []byte) (removed, added map[string]map[int]bool) {
 			m[p][i] = true
 		}
 	}
-	for _, l := range strings.Split(string(diff), "\n") {
+	for l := range strings.SplitSeq(string(diff), "\n") {
 		switch {
 		case strings.HasPrefix(l, "--- "):
 			oldPath = strings.TrimPrefix(strings.TrimPrefix(l, "--- "), "a/")
@@ -427,7 +427,7 @@ func Touched(root string, ix *docindex.Index, base string) ([]string, error) {
 		return nil, err
 	}
 	var paths []string
-	for _, p := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for p := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if p != "" {
 			paths = append(paths, p)
 		}

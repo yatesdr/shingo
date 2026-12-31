@@ -100,7 +100,7 @@ func (r *clockRig) loop(fn func()) {
 // firstRead moves the process clock a poll interval at a time until the
 // monitor has read the PLC once (its ticker is made as its loop starts).
 func (r *clockRig) firstRead() {
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		before := r.snap()
 		r.clk.Advance(plcPollInterval)
 		if r.waitRead(before, 20*time.Millisecond) && !r.snap().lastOK.IsZero() {
@@ -149,7 +149,7 @@ func (r *clockRig) confirm(v int64) {
 	r.t.Helper()
 	r.set(v)
 	want := strconv.FormatInt(v, 10)
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		r.step(plcPollInterval)
 		if r.snap().value == want {
 			return
@@ -364,7 +364,7 @@ func verifyWindowInEngineTime(t *testing.T, r *clockRig) {
 // slotWatchMinute: the slot watch passes once a minute of engine time.
 func slotWatchMinute(t *testing.T, r *clockRig) {
 	r.loop(r.cm.runSlotWatch)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		r.clk.Advance(slotWatchInterval)
 		for end := time.Now().Add(200 * time.Millisecond); time.Now().Before(end); time.Sleep(time.Millisecond) {
 			if r.cm.slotFactsOf(r.pid) != nil {
@@ -731,7 +731,7 @@ func TestCatidMonitor_UnmappedPartAtTheProductionVerifyWindow(t *testing.T) {
 	}
 
 	r.changedTo(1003)
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		r.stroke(plc.TickHeld)
 	}
 	if n := cellHeld(); n != 4 {
@@ -777,7 +777,7 @@ func TestCatidMonitor_UnmappedPartAtTheProductionVerifyWindow(t *testing.T) {
 		t.Fatalf("pinned, 1003 still maps to no style: %+v", it)
 	}
 	r.changedTo(1004)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.stroke(plc.TickHeld)
 	}
 	if n := cellHeld(); n != 4+3 {

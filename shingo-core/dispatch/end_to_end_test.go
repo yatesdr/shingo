@@ -10,6 +10,7 @@ package dispatch
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -2027,11 +2028,11 @@ func (g *gwPlant) laneWaitLane(t *testing.T, o *orders.Order) int64 {
 func (g *gwPlant) appended(o *orders.Order) string {
 	var where []string
 	calls := g.backend.ReleaseCalls()
-	for k := len(calls) - 1; k >= 0; k-- {
-		if calls[k].VendorOrderID != o.VendorOrderID {
+	for _, call := range slices.Backward(calls) {
+		if call.VendorOrderID != o.VendorOrderID {
 			continue
 		}
-		for _, b := range calls[k].Blocks {
+		for _, b := range call.Blocks {
 			where = append(where, strings.TrimPrefix(b.Location, g.prefix))
 		}
 		break

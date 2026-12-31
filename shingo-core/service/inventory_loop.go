@@ -520,7 +520,7 @@ func loaderRow(b inventory.Binding, idx loopIndex, leads map[string]orders.LeadT
 	row.HomeBins = 1
 	if b.Layout == loaders.LayoutSharedWindow {
 		row.HomeBins = max(b.Windows, 1)
-		for _, m := range strings.Split(b.Members, ",") {
+		for m := range strings.SplitSeq(b.Members, ",") {
 			if m != "" {
 				home[m] = true
 			}

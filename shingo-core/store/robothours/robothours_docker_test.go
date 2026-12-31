@@ -25,7 +25,7 @@ func TestFlush_ReplaceAcrossTwoFlushes(t *testing.T) {
 	testutil.MustNoErr(t, robothours.Flush(context.Background(), db.DB, []robothours.Hour{first}, nil), "flush 1")
 	second := first
 	second.ConnectedS, second.Metres, second.BatteryMin, second.LiftCount = 600, 30, new(float64(72)), new(1004)
-	for i := 0; i < 2; i++ { // the second pass is a retry of the same totals
+	for i := range 2 { // the second pass is a retry of the same totals
 		if err := robothours.Flush(context.Background(), db.DB, []robothours.Hour{second}, nil); err != nil {
 			t.Fatalf("flush 2 (pass %d): %v", i, err)
 		}

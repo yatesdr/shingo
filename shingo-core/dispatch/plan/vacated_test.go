@@ -151,7 +151,6 @@ func TestClearAtStep_TheOneCredit(t *testing.T) {
 			steps: ret, sib: &PairLeg{Partner: clearSibling, Steps: standingSupply}, want: CreditStanding, release: true},
 		{name: "a synthetic node is never clear", synth: true, steps: ret, want: CreditNone},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r := &clearReader{byName: map[string]*nodes.Node{}, byID: map[int64]*nodes.Node{},

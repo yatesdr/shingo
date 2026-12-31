@@ -465,8 +465,8 @@ func heartbeatAck(t *testing.T, svc *CoreDataService, resp *feedsPinResponder, f
 	t.Helper()
 	svc.HandleEdgeHeartbeat(feedsPinEnv("edge.a"), &protocol.EdgeHeartbeat{Feeds: feeds,
 		Owned: map[string]string{protocol.OwnedBinWatch: "not-the-digest"}})
-	for i := len(resp.events) - 1; i >= 0; i-- {
-		if a, ok := resp.events[i].payload.(*protocol.EdgeHeartbeatAck); ok {
+	for _, v := range slices.Backward(resp.events) {
+		if a, ok := v.payload.(*protocol.EdgeHeartbeatAck); ok {
 			return a
 		}
 	}
@@ -745,7 +745,7 @@ func TestBinsPush_AfterAChangeAtAWatchedBin(t *testing.T) {
 
 	exec(`UPDATE bins SET uop_remaining = 0 WHERE id = $1`, f.full) // emptied
 	counter.Reset()
-	for i := 0; i < 5; i++ { // one delivery emits several events
+	for range 5 { // one delivery emits several events
 		svc.BinsChanged(f.full, f.a1)
 	}
 	settle(t, svc)
@@ -779,7 +779,7 @@ func TestFlushPushes_RunsWhatIsArmedNow(t *testing.T) {
 
 	_, err := svc.db.DB.Exec(`UPDATE bins SET uop_remaining = 0 WHERE id = $1`, f.full) // emptied
 	testutil.MustNoErr(t, err, "empty the bin")
-	for i := 0; i < 5; i++ { // one delivery emits several events
+	for range 5 { // one delivery emits several events
 		svc.BinsChanged(f.full, f.a1)
 	}
 	if n := svc.FlushPushes(); n != 1 {

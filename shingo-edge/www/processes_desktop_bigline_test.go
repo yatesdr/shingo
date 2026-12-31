@@ -47,7 +47,7 @@ func TestBigLinePagePins(t *testing.T) {
 	// NO VIEW ASKS ONCE PER POSITION. bigline.js
 	// folds a per-position URL into one "N × …/{id}/…" line, so such a line in
 	// any view is the cost growing with the line.
-	for _, line := range strings.Split(got["bigline-requests.txt"], "\n") {
+	for line := range strings.SplitSeq(got["bigline-requests.txt"], "\n") {
 		if strings.Contains(line, " × ") && strings.Contains(line, "/{id}/") {
 			t.Errorf("a view makes one request per position: %s", strings.TrimSpace(line))
 		}

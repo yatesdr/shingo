@@ -207,12 +207,12 @@ func TestPlantClaim_AnOlderEdgesThirdPositionIsDroppedOnDecode(t *testing.T) {
 func syntheticPressLineReport(withLegs func(i int) (string, string, string)) PlantClaimsReport {
 	report := PlantClaimsReport{ProcessID: "SYN-PRESS-4", ConfigGen: 7}
 	claim := 0
-	for s := 0; s < 3; s++ {
+	for s := range 3 {
 		style := PlantClaimsStyle{
 			StyleID: fmt.Sprintf("SYN-STYLE-%03d", s),
 			Active:  s == 1,
 		}
-		for n := 0; n < 4; n++ {
+		for n := range 4 {
 			role, mode := ClaimRoleConsume, SwapModeSequential
 			if n >= 2 {
 				role, mode = ClaimRoleProduce, SwapModeTwoRobot

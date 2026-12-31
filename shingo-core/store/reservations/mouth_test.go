@@ -27,7 +27,7 @@ func laneWithSlots(t *testing.T, db *store.DB, laneName string, slotCount int) i
 	if err := db.CreateNode(lane); err != nil {
 		t.Fatalf("create lane %s: %v", laneName, err)
 	}
-	for i := 0; i < slotCount; i++ {
+	for i := range slotCount {
 		d := i
 		slot := &nodes.Node{
 			Name:     fmt.Sprintf("%s-S%d", laneName, i),
@@ -145,7 +145,7 @@ func TestMouth_Idempotent(t *testing.T) {
 	lane := laneWithSlots(t, db, "LANE-IDEM", 3)
 	a := holder(t, db)
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if err := reservations.AcquireLanes(db.DB, a.ID, reservations.ModeInbound, "test", lane); err != nil {
 			t.Fatalf("acquire #%d: %v", i, err)
 		}

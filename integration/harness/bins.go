@@ -91,7 +91,7 @@ func (f *BinsFeed) settle(pump bool) int {
 		f.heartbeat()
 		n += f.bus.pumpBoth()
 	}
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		ran := f.core.FlushPushes()
 		if ran == 0 || !pump {
 			return n

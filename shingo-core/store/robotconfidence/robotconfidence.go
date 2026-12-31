@@ -136,10 +136,7 @@ func Percentile(vals []float64, p float64) float64 {
 	}
 	s := append([]float64(nil), vals...)
 	sort.Float64s(s)
-	idx := int(math.Ceil(p*float64(len(s)))) - 1
-	if idx < 0 {
-		idx = 0
-	}
+	idx := max(int(math.Ceil(p*float64(len(s))))-1, 0)
 	if idx >= len(s) {
 		idx = len(s) - 1
 	}

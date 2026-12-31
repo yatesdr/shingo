@@ -127,7 +127,7 @@ func newCorrectionRig(t *testing.T, station, node string) *correctionRig {
 // second's row.
 func (r *correctionRig) draws() stationlog.Ref {
 	r.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 10}
 	var ref stationlog.Ref
 	for _, d := range []stationlog.Draw{{CatchUp: stationlog.CatchUpFailed}, {}} {

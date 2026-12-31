@@ -25,7 +25,7 @@ func seedStyleWithHistory(t *testing.T, db *DB, processName, styleName string) (
 	testutil.MustNoErr(t, err, "CreateStyle")
 
 	point := production(t, db, processID).Point
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		_, err := stationlog.Append(db.DB, stationlog.KindReading, stationlog.Reading{Process: processID, Point: point,
 			Style: styleID, Value: int64(i), At: stationlog.Stamp(time.Now())})
 		testutil.MustNoErr(t, err, "a reading")

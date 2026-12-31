@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -335,12 +336,7 @@ func (d *decls) addFile(f *ast.File) {
 // inModule reports whether a repo path lies in one of the five modules.
 func inModule(p string) bool {
 	top, _, _ := strings.Cut(p, "/")
-	for _, m := range Modules {
-		if top == m {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(Modules, top)
 }
 
 // moduleGo lists the tracked .go files of the five modules that Go builds:

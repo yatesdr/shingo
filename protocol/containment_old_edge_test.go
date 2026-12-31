@@ -42,7 +42,7 @@ func TestContainmentSnapshot_OldEdgeLogsOncePerBroadcast(t *testing.T) {
 	core := protocol.Address{Role: protocol.RoleCore, Station: "core"}
 	all := protocol.Address{Role: protocol.RoleEdge, Station: protocol.StationBroadcast}
 	const broadcasts = 2
-	for i := 0; i < broadcasts; i++ {
+	for range broadcasts {
 		env, err := protocol.NewDataEnvelope(protocol.SubjectContainmentSnapshot, core, all,
 			&protocol.ContainmentSnapshot{Digest: "d1", Flags: []protocol.PayloadContainmentRow{},
 				HeldBins: []protocol.HeldBinRow{}, Destinations: []protocol.ContainmentDestination{}})

@@ -98,7 +98,7 @@ func (w *buttonWorld) serveCore() {
 		out := []protocol.NodeBinInfo{}
 		if r.URL.Path == "/api/telemetry/node-bins" {
 			w.mu.Lock()
-			for _, n := range strings.Split(r.URL.Query().Get("nodes"), ",") {
+			for n := range strings.SplitSeq(r.URL.Query().Get("nodes"), ",") {
 				if n != "" {
 					out = append(out, protocol.NodeBinInfo{NodeName: n, Occupied: w.occ[n]})
 				}

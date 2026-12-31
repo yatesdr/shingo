@@ -31,7 +31,7 @@ func (r *kanbanCostRig) doorZone(t *testing.T, name string, slots, want, held in
 	if want > 0 {
 		testutil.MustNoErr(t, r.db.SetKanbanLevel(store.KanbanLevel{GroupNodeID: g.ID, BinTypeID: r.small, Want: want}), "level")
 	}
-	for i := 0; i < held; i++ {
+	for i := range held {
 		landAt(t, r.db, r.small, kids[i].ID, fmt.Sprintf("%s-S%d", name, i))
 	}
 	return g

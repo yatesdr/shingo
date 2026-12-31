@@ -72,7 +72,7 @@ func TestBuriedRetrieve_NoShuffleSlot_WaitsThenReshuffles(t *testing.T) {
 	// The scanner replays. NOW the reshuffle is plannable, and the order that waited
 	// gets its dig. This is the half that could not exist before the scanner could
 	// plan on replay: waiting is only useful if someone tries again.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		eng.RunFulfillmentScan()
 	}
 

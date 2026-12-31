@@ -3,6 +3,7 @@ package dispatch
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"shingo/protocol"
@@ -417,8 +418,7 @@ func shuffleSlotsFrom(db *store.DB, laneID, groupID int64, children []*nodes.Nod
 	// Pass 1: direct physical children of the group (always accessible).
 	// Reverse-iterate so any depth-carrying direct children are visited
 	// deepest-first — matches the lane-FIFO invariant maintained in Pass 2.
-	for i := len(children) - 1; i >= 0; i-- {
-		c := children[i]
+	for _, c := range slices.Backward(children) {
 		if !c.Enabled || c.IsSynthetic || exclude[c.ID] {
 			continue
 		}
@@ -482,8 +482,7 @@ func shuffleSlotsFrom(db *store.DB, laneID, groupID int64, children []*nodes.Nod
 			unreadable++
 			continue
 		}
-		for i := len(slots) - 1; i >= 0; i-- {
-			slot := slots[i]
+		for _, slot := range slices.Backward(slots) {
 			if !slot.Enabled || exclude[slot.ID] {
 				continue
 			}

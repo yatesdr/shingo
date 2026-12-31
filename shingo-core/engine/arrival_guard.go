@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 
@@ -194,9 +195,7 @@ func ArrivalRefusalTally() map[string]int {
 	arrivalRefusalTally.mu.Lock()
 	defer arrivalRefusalTally.mu.Unlock()
 	out := make(map[string]int, len(arrivalRefusalTally.bySite))
-	for k, v := range arrivalRefusalTally.bySite {
-		out[k] = v
-	}
+	maps.Copy(out, arrivalRefusalTally.bySite)
 	return out
 }
 

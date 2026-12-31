@@ -65,7 +65,7 @@ func IsTestFile(p string) bool {
 	if !strings.HasSuffix(p, "_test.go") {
 		return false
 	}
-	for _, seg := range strings.Split(path.Dir(p), "/") {
+	for seg := range strings.SplitSeq(path.Dir(p), "/") {
 		if seg == "testdata" || seg == "vendor" || seg == "node_modules" || strings.HasPrefix(seg, ".") || strings.HasPrefix(seg, "_") {
 			return false
 		}
@@ -118,7 +118,7 @@ func ChangedTestFiles(root, base string) ([]string, error) {
 
 func testFilesOf(listing []byte) []string {
 	var files []string
-	for _, l := range strings.Split(string(listing), "\n") {
+	for l := range strings.SplitSeq(string(listing), "\n") {
 		if l = strings.TrimSpace(l); IsTestFile(l) {
 			files = append(files, l)
 		}

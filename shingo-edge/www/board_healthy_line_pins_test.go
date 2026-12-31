@@ -255,7 +255,7 @@ func holdHealthyFeeds(t *testing.T, eng *engine.Engine, catalog []protocol.Catal
 		}
 	}
 	var why string
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		watched := eng.StationService().WatchedBinNodes()
 		listDigest, err := protocol.BinWatchDigest(watched)
 		testutil.MustNoErr(t, err, "watch digest")

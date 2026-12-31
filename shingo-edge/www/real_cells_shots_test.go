@@ -168,7 +168,7 @@ func inReview(c realCell) bool {
 func readCellPulls(t *testing.T, spec string) []*cellPull {
 	t.Helper()
 	var pulls []*cellPull
-	for _, part := range strings.Split(spec, ";") {
+	for part := range strings.SplitSeq(spec, ";") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -627,12 +627,7 @@ func (c realCell) modes() []string {
 // does a position of this station run a swap that changes over? Such a cell
 // is seeded a recipe (seedRealCell).
 func (c realCell) changeover() bool {
-	for _, m := range c.modes() {
-		if changeoverMode(m) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(c.modes(), changeoverMode)
 }
 
 // owns says whether a position is this station's own: bound to it, bound to
@@ -1263,7 +1258,7 @@ func (c chromeRun) screenshot(u, file string, w, h int, flags ...string) {
 	if info.Size() < 5_000 {
 		t.Errorf("%s is %d bytes — a blank page, not a picture", target, info.Size())
 	}
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		if rendererFailure(line) {
 			t.Errorf("%s: the renderer failed: %s", file, strings.TrimSpace(line))
 		}

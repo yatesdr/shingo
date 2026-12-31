@@ -152,7 +152,7 @@ func TestSpecChangeCoalescer_ASequentialBurstIsOnePublish(t *testing.T) {
 	// Forty saves, one after the other, with no sleep between: sequential
 	// means one call returns before the next begins, and forty sleeps on
 	// Windows' ~15 ms timer would stretch the burst far past the window.
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		h.requestSpecChangePublish(4)
 	}
 	time.Sleep(h.specChangeWindow * 4)

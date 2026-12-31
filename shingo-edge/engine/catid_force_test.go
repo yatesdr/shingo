@@ -128,7 +128,7 @@ func TestForcedCutover_PLCAlreadyOnIncomingAtStartNeverForces(t *testing.T) {
 	t.Parallel()
 	eng, db, pid, from, coID, _, cm := forceRig(t, "auto")
 	st := changedTo(cm, pid, "1002", time.Now().Add(-20*time.Minute))
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		countedStroke(eng, pid, from)
 	}
 	drainPokes(eng, cm)
@@ -200,15 +200,13 @@ func TestForcedCutover_FiredByTheMonitorNotThePoll(t *testing.T) {
 		return nil, errors.New("cannot cutover: spy")
 	}
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() { // the poll
-		defer wg.Done()
-		for i := 0; i < 20; i++ {
+	wg.Go(func() { // the poll
+		for range 20 {
 			countedStroke(eng, pid, from)
 		}
-	}()
+	})
 	start := time.Now()
-	for i := 0; i < 20; i++ { // the monitor
+	for i := range 20 { // the monitor
 		inMonitor.Store(true)
 		drainPokes(eng, cm)
 		cm.mu.Lock()

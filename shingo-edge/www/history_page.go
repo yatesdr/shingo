@@ -2,6 +2,7 @@ package www
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -44,10 +45,7 @@ func requestedPage(r *http.Request) int {
 // clampPage keeps page inside 1..last for total rows, so a stale link past the
 // end shows the oldest page rather than an empty one.
 func clampPage(page, total int) int {
-	last := (total + historyPageSize - 1) / historyPageSize
-	if last < 1 {
-		last = 1
-	}
+	last := max((total+historyPageSize-1)/historyPageSize, 1)
 	if page > last {
 		return last
 	}
@@ -68,9 +66,7 @@ func newHistoryPage(path string, query url.Values, page, shown, total int) *hist
 	}
 	link := func(n int) string {
 		q := url.Values{}
-		for k, v := range query {
-			q[k] = v
-		}
+		maps.Copy(q, query)
 		q.Set("page", strconv.Itoa(n))
 		return path + "?" + q.Encode()
 	}
@@ -90,10 +86,7 @@ func logsPage(all []debuglog.Entry, subsystem string, page int) ([]debuglog.Entr
 	total := len(all)
 	page = clampPage(page, total)
 	end := total - (page-1)*historyPageSize
-	start := end - historyPageSize
-	if start < 0 {
-		start = 0
-	}
+	start := max(end-historyPageSize, 0)
 	q := url.Values{}
 	if subsystem != "" {
 		q.Set("subsystem", subsystem)

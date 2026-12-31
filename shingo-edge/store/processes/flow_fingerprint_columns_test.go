@@ -10,7 +10,7 @@ import (
 // splitColumns reads a SQL column list into its names.
 func splitColumns(list string) []string {
 	var out []string
-	for _, col := range strings.Split(list, ",") {
+	for col := range strings.SplitSeq(list, ",") {
 		if col = strings.TrimSpace(col); col != "" {
 			out = append(out, col)
 		}

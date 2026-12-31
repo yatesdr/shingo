@@ -44,7 +44,7 @@ func TestSimpleRetrieve_UnsourceableWaits_NeverSkipped(t *testing.T) {
 
 	// Re-scanned several times with the source still absent — stays acquiring, is
 	// never skipped or failed (demand never evaporates).
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		o = dispatchSimpleViaScanner(t, d, db, "q1-wait-1")
 		if o.Status == protocol.StatusSkipped {
 			t.Fatalf("tick %d: unsourceable simple was SKIPPED — skip is complex-only", i)

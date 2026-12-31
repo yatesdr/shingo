@@ -78,10 +78,10 @@ func TestInventoryDeltaReporter_ConcurrentRecordsThenFlush(t *testing.T) {
 	const perGoroutine = 10
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
-	for i := 0; i < goroutines; i++ {
+	for range goroutines {
 		go func() {
 			defer wg.Done()
-			for j := 0; j < perGoroutine; j++ {
+			for range perGoroutine {
 				r.acc.markBucket(5, "CORE-CONC", "PART-CONC", protocol.LinesideBucketActive, 1)
 			}
 		}()

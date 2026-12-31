@@ -5,6 +5,7 @@ package www
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"testing"
 
@@ -184,9 +185,7 @@ func TestLoaderRetrieveDoor_ACopyThatLandsAnHourLate(t *testing.T) {
 	)
 	saw := func(more map[string]any) map[string]any {
 		seen := map[string]any{"bins": map[string]int64{"LR-W1": 0, "LR-W2": 0}}
-		for k, v := range more {
-			seen[k] = v
-		}
+		maps.Copy(seen, more)
 		return seen
 	}
 	for _, c := range []struct {

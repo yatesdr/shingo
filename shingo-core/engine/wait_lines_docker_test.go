@@ -116,7 +116,7 @@ func waitingPairPasses(t *testing.T, passes int, logs bool) ([]int64, []string) 
 		Steps: []protocol.ComplexOrderStep{pinStationWait(line.Name), pinPick(line.Name), pinDrop(outDest.Name)}})
 
 	perPass := make([]int64, 0, passes)
-	for p := 0; p < passes; p++ {
+	for p := range passes {
 		counter.Reset()
 		if n := eng.fulfillment.RunOnce(); n != 0 {
 			t.Fatalf("pass %d dispatched %d order(s): the pair's supply has no source, so it waits", p+1, n)

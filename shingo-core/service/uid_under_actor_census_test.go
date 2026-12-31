@@ -358,7 +358,7 @@ func uaCheckClass(t *testing.T, key string, w uaWriter, f uaFound) {
 		}
 	}
 	for _, op := range w.ops {
-		for _, v := range strings.Split(op, "/") {
+		for v := range strings.SplitSeq(op, "/") {
 			if v != "*" && !uaReadingConsts[v] && !slices.Contains(slices.Collect(maps.Values(uaConsts)), v) {
 				t.Errorf("%s: names op or kind %q, which no constant spells", key, v)
 			}
@@ -531,7 +531,7 @@ func uaResolve(key string) ([]string, bool) {
 		return nil, false
 	}
 	var out []string
-	for _, part := range strings.Split(arg, "/") {
+	for part := range strings.SplitSeq(arg, "/") {
 		if v, ok := uaConsts[part]; ok {
 			out = append(out, v)
 			continue

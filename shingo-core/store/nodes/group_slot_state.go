@@ -3,6 +3,7 @@ package nodes
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -302,13 +303,7 @@ func (s *GroupSlotState) parentLane(r *slotStateRow) int64 {
 func (s *GroupSlotState) ChildrenUnlocked(asker reservations.DigAsker) []*Node {
 	var rows []*slotStateRow
 	for _, r := range s.slotsOf(s.GroupID) {
-		shut := false
-		for _, h := range r.digHolders {
-			if asker.ExcludedBy(h) {
-				shut = true
-				break
-			}
-		}
+		shut := slices.ContainsFunc(r.digHolders, asker.ExcludedBy)
 		if !shut {
 			rows = append(rows, r)
 		}

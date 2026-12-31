@@ -140,7 +140,7 @@ func TestGetRobotsStatus(t *testing.T) {
 			t.Errorf("path = %q, want /robotsStatus", r.URL.Path)
 		}
 		json.NewEncoder(w).Encode(RobotsStatusResponse{
-			Response: Response{Code: 0},
+			Code: 0,
 			Report: []RobotStatus{
 				{VehicleID: "AMB-01", Dispatchable: true},
 			},

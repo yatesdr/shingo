@@ -180,7 +180,7 @@ func readPlantPairs(t *testing.T, plant, normalPath, changeoverPath string) []pl
 			if len(c) < 5 || c[0] != plant {
 				continue
 			}
-			for _, part := range strings.Split(c[4], " | ") {
+			for part := range strings.SplitSeq(c[4], " | ") {
 				m := plantSupplyRe.FindStringSubmatch(part)
 				if m == nil {
 					continue
@@ -192,7 +192,7 @@ func readPlantPairs(t *testing.T, plant, normalPath, changeoverPath string) []pl
 					continue
 				}
 				seen[sig] = true
-				line := strings.SplitN(part, " ", 2)[0]
+				line, _, _ := strings.Cut(part, " ")
 				a := protocol.ComplexOrderRequest{OrderUUID: "A", ProcessNode: line, Quantity: 1, SiblingOrderUUID: "B",
 					Steps: parseBracket(m[1])}
 				b := protocol.ComplexOrderRequest{OrderUUID: "B", ProcessNode: line, Quantity: 1, SiblingOrderUUID: "A",
@@ -514,7 +514,6 @@ func TestPlantCheck_PlantPairs(t *testing.T) {
 	var lines []string
 	t.Run("pairs", func(t *testing.T) {
 		for i, pp := range pairs {
-			i, pp := i, pp
 			t.Run(fmt.Sprintf("%03d", i), func(t *testing.T) {
 				t.Parallel()
 				db := testDB(t)
@@ -767,7 +766,6 @@ func TestPlantCheck_PickStatements(t *testing.T) {
 		{name: "store pick, a full of X, HOME and the buffers taken", stand: map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}, payload: "PART-X"},
 		{name: "store pick, a full of X, HOME taken, the buffers free", stand: map[string]string{"HOME": "PART-X"}, payload: "PART-X"},
 	} {
-		s := s
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()
 			cdb, counter := counting(t)
@@ -789,7 +787,6 @@ func TestPlantCheck_PickStatements(t *testing.T) {
 		})
 	}
 	for _, source := range []string{"HOME", "GROUP"} {
-		source := source
 		t.Run("source naming "+source, func(t *testing.T) {
 			t.Parallel()
 			cdb, counter := counting(t)
@@ -822,7 +819,6 @@ func TestPlantCheck_PickStatements(t *testing.T) {
 		{name: "pass, group: an empty, HOME and the buffers taken", world: "group",
 			stand: map[string]string{"HOME": "PART-X", "BUF": "PART-X", "BUF2": "PART-X"}, cart: ""},
 	} {
-		r := r
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 			cdb, counter := counting(t)

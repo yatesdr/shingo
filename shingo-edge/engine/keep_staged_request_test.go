@@ -61,7 +61,7 @@ func ksNodeBinsStub(t *testing.T, rows map[string]protocol.NodeBinInfo) *httptes
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		out := []protocol.NodeBinInfo{}
 		if r.URL.Path == "/api/telemetry/node-bins" {
-			for _, n := range strings.Split(r.URL.Query().Get("nodes"), ",") {
+			for n := range strings.SplitSeq(r.URL.Query().Get("nodes"), ",") {
 				if n == "" {
 					continue
 				}

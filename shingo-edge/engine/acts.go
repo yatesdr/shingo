@@ -468,7 +468,7 @@ func (b *askBook) pressed(rt *processes.RuntimeState) (as *processes.RuntimeStat
 		left.RemainingUOPCached, last = rt.RemainingUOPCached, nil
 		if n != nil && !p.counted {
 			left.RemainingUOPCached += *n - p.seen
-			last = &coreCount{sinceAct: !p.corrected, CoreCount: processes.CoreCount{Bin: p.BinID, Count: *n, At: p.row}}
+			last = &coreCount{sinceAct: !p.corrected, Bin: p.BinID, Count: *n, At: p.row}
 		}
 		as = &left
 	}

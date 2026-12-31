@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -599,9 +600,7 @@ func TestBinClearDoor_Arms(t *testing.T) {
 	}
 	clearBody := func(f *doorFix, fields map[string]any) map[string]any {
 		b := map[string]any{"node_name": f.sd.StorageNode.Name}
-		for k, v := range fields {
-			b[k] = v
-		}
+		maps.Copy(b, fields)
 		return b
 	}
 	cleared := func(label, payload string, uop int, typeCode string) func(*testing.T, *doorFix) (int, string) {

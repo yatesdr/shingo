@@ -139,7 +139,7 @@ func TestPinLogs_Paged(t *testing.T) {
 	testutil.MustNoErr(t, err, "debuglog.New")
 	dbg.SetStderr(nil)
 	h.debugLog = dbg
-	for i := 0; i < 250; i++ {
+	for i := range 250 {
 		dbg.Log("pin", "line %03d", i)
 	}
 	rows := regexp.MustCompile(`<tr class="debug-row"`)

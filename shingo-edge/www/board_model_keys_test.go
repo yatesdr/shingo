@@ -48,7 +48,7 @@ func readsIn(src string, receivers map[string]string) []string {
 // stripComments drops // line comments, so prose naming a key is not a read.
 func stripComments(src string) string {
 	var b strings.Builder
-	for _, line := range strings.Split(src, "\n") {
+	for line := range strings.SplitSeq(src, "\n") {
 		if i := strings.Index(line, "//"); i >= 0 && !strings.Contains(line[:i], "'") {
 			line = line[:i]
 		}
@@ -137,8 +137,8 @@ func objectKeys(t *testing.T, raw json.RawMessage) map[string]json.RawMessage {
 // jsonTags are a struct's own JSON keys, whatever a value of it leaves out.
 func jsonTags(typ reflect.Type) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
-	for i := 0; i < typ.NumField(); i++ {
-		if name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+	for field := range typ.Fields() {
+		if name, _, _ := strings.Cut(field.Tag.Get("json"), ","); name != "" && name != "-" {
 			out[name] = nil
 		}
 	}
@@ -167,8 +167,8 @@ func TestStationView_ModelReadsAreWireKeys(t *testing.T) {
 		"row":    objectKeys(t, rows[0]),
 		"bin":    objectKeys(t, tile["bin_state"]),
 		"wait":   objectKeys(t, tile["core_wait"]),
-		"entry":  jsonTags(reflect.TypeOf(domain.StationNodeView{})),
-		"stuck":  jsonTags(reflect.TypeOf(domain.SpotBlocked{})),
+		"entry":  jsonTags(reflect.TypeFor[domain.StationNodeView]()),
+		"stuck":  jsonTags(reflect.TypeFor[domain.SpotBlocked]()),
 	}
 
 	if _, ok := tile["active_claim"]; ok {

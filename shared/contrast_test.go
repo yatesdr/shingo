@@ -2,6 +2,7 @@ package shared
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"sort"
@@ -362,7 +363,7 @@ func TestVizSequentialRampIsOrdered(t *testing.T) {
 		// Direction is theme-dependent by design: light darkens with
 		// magnitude, dark brightens. Only monotonicity is the contract.
 		ascending := lums[4] > lums[0]
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			a, b := lums[i], lums[i+1]
 			if (ascending && b <= a) || (!ascending && b >= a) {
 				dir := "descending"
@@ -505,7 +506,7 @@ func TestSubstrateRampContrast(t *testing.T) {
 			}
 		}
 		// (2) strictly increasing
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			if r[i+1] <= r[i] {
 				t.Errorf("Substrate ramp NOT ordered — %s theme: --sub-%d (%s) is %.2f:1 and --sub-%d (%s) is %.2f:1 against --surface; step %d must be strictly stronger than step %d.\n"+
 					"  The ramp's steps have crossed, so 'weakest to strongest' no longer describes it.",
@@ -515,7 +516,7 @@ func TestSubstrateRampContrast(t *testing.T) {
 	}
 
 	// (3) cross-theme parity
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		l, d := ratios["light"][i], ratios["dark"][i]
 		if math.Abs(l-d) > parityTolerance {
 			t.Errorf("Substrate ramp parity FAIL — --sub-%d is %.2f:1 in light (%s on white) but %.2f:1 in dark (%s), a gap of %.2f against the %.2f tolerance.\n"+
@@ -549,14 +550,14 @@ func badgePalette(t *testing.T, css string) (light, dark map[string]map[string]s
 
 	for _, m := range cssRulePattern.FindAllStringSubmatch(css, -1) {
 		decls := map[string]string{}
-		for _, d := range strings.Split(m[2], ";") {
+		for d := range strings.SplitSeq(m[2], ";") {
 			k, v, ok := strings.Cut(d, ":")
 			if !ok {
 				continue
 			}
 			decls[strings.TrimSpace(k)] = strings.TrimSpace(v)
 		}
-		for _, sel := range strings.Split(m[1], ",") {
+		for sel := range strings.SplitSeq(m[1], ",") {
 			sel = strings.TrimSpace(sel)
 			cm := badgeClassPattern.FindStringSubmatch(sel)
 			if cm == nil {
@@ -570,9 +571,7 @@ func badgePalette(t *testing.T, css string) (light, dark map[string]map[string]s
 			if target[class] == nil {
 				target[class] = map[string]string{}
 			}
-			for k, v := range decls {
-				target[class][k] = v
-			}
+			maps.Copy(target[class], decls)
 		}
 	}
 	if len(lightRules) == 0 {
@@ -580,9 +579,7 @@ func badgePalette(t *testing.T, css string) (light, dark map[string]map[string]s
 	}
 
 	merge := func(dst, src map[string]string) {
-		for k, v := range src {
-			dst[k] = v
-		}
+		maps.Copy(dst, src)
 	}
 	light = map[string]map[string]string{}
 	dark = map[string]map[string]string{}
@@ -650,12 +647,8 @@ func tokenThemes(t *testing.T, src string) map[string]map[string]string {
 	}
 	light := parse(lightBlock)
 	dark := map[string]string{}
-	for k, v := range light {
-		dark[k] = v
-	}
-	for k, v := range parse(darkBlock) {
-		dark[k] = v
-	}
+	maps.Copy(dark, light)
+	maps.Copy(dark, parse(darkBlock))
 	if len(light) == 0 {
 		t.Fatal("tokenThemes parsed zero tokens out of tokens.css :root")
 	}

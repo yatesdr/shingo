@@ -1208,7 +1208,7 @@ func TestOrderBins_ReRecordingALiftUpdatesInPlace(t *testing.T) {
 	testutil.MustNoErr(t, orders.Create(db, o), "Create order")
 
 	lift := orders.OrderBinRow{BinID: bin.ID, PickStep: 1, DropStep: 2}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		testutil.MustNoErr(t, orders.ReplaceOrderBins(db, o.ID, []orders.OrderBinRow{lift}),
 			"re-record the same lift")
 	}

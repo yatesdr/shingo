@@ -262,7 +262,7 @@ func TestContainmentChanged_ABroadcastQuotedBackConverges(t *testing.T) {
 	stuck := change()
 	beat(applying, stuck)
 	beat(frozen, stuck)
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		took := change()
 		change() // broadcast after the heartbeat left
 		beat(applying, took)

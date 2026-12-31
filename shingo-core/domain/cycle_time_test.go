@@ -12,7 +12,7 @@ var t0 = time.Date(2026, 7, 28, 6, 0, 0, 0, time.UTC)
 func at(sec int) time.Time { return t0.Add(time.Duration(sec) * time.Second) }
 
 func ev(station, payload, dir string, sec int) CycleEvent {
-	return CycleEvent{CycleKey: CycleKey{Station: station, Payload: payload, Direction: dir}, At: at(sec)}
+	return CycleEvent{Station: station, Payload: payload, Direction: dir, At: at(sec)}
 }
 
 // TestGapsNeverCrossAKeyBoundary pins the invariant the surface rests on. Two
@@ -382,7 +382,7 @@ func TestP90IsWithheldBelowTheSampleFloor(t *testing.T) {
 	}
 
 	gaps := make([]time.Duration, 0, 9)
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		gaps = append(gaps, 25*time.Second)
 	}
 	gaps = append(gaps, 300*time.Second)
@@ -447,10 +447,10 @@ func TestSummarizeIsDrivenByItsConstants(t *testing.T) {
 	// gap identical the p90 equals the median, the tail cut is not computable at
 	// any k, and this test would pass vacuously against a hardcoded constant.
 	gaps := make([]time.Duration, 0, 100)
-	for i := 0; i < 90; i++ {
+	for i := range 90 {
 		gaps = append(gaps, time.Duration(20+i%11)*time.Second)
 	}
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		gaps = append(gaps, time.Duration(40+i*7)*time.Second)
 	}
 	series := CycleSeries{Key: CycleKey{Station: "S", Payload: "P", Direction: CycleDirectionProduce}, Gaps: gaps}

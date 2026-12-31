@@ -47,7 +47,7 @@ func cellOf(t *testing.T, view *MatrixView, path, vehicle string) Cell {
 func TestPluralityMinorityReds(t *testing.T) {
 	pulls := map[string]Pull{}
 	fleet := make([]string, 0, 10)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		v := string(rune('A' + i))
 		fleet = append(fleet, v)
 		val := "enabled"

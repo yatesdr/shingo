@@ -131,7 +131,7 @@ func TestRegister_DoesNotClearTheClaim(t *testing.T) {
 	if _, err := registry.Claim(db.DB, e.StationUID, "NAMED"); err != nil {
 		t.Fatalf("Claim: %v", err)
 	}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if _, err := registry.Register(db.DB, e.StationUID, "pi-new", "inst-1", "v2", "", sql.NullInt64{}); err != nil {
 			t.Fatalf("Register: %v", err)
 		}

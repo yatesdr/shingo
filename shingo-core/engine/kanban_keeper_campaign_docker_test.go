@@ -35,7 +35,7 @@ func campaignGroup(t *testing.T, db *store.DB, group string, slots int, levels m
 	grpID, err := nodes.CreateGroup(db.DB, group)
 	testutil.MustNoErr(t, err, "CreateGroup")
 	testdb.MarkGroup(t, db, grpID)
-	for i := 0; i < slots; i++ {
+	for i := range slots {
 		n := &nodes.Node{Name: fmt.Sprintf("%s-P%02d", group, i+1), Enabled: true, ParentID: &grpID}
 		testutil.MustNoErr(t, db.CreateNode(n), "create position")
 	}
@@ -132,7 +132,7 @@ func TestCampaign_S1_SteadyRefill(t *testing.T) {
 
 	children, err := db.ListChildNodes(grpID)
 	testutil.MustNoErr(t, err, "positions")
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		landCarrier(t, db, bt, children[i].ID, fmt.Sprintf("S1-BIN-%d", i+1))
 	}
 
@@ -212,7 +212,7 @@ func TestCampaign_S2_DryMarketParksThenUnparks(t *testing.T) {
 	}
 
 	// Ten ticks with nothing to source. THE COUNT MUST NOT MOVE.
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		m.Tick(t.Context())
 	}
 	st = evidence(t, m, "after 10 dry ticks", "CMP-S2", "S2-STD")
@@ -274,7 +274,7 @@ func TestCampaign_S3_LastSlotBoundsTheAskCount(t *testing.T) {
 		`INSERT INTO bin_types (code) VALUES ('S3-OTHER') RETURNING id`).Scan(&otherBT), "other type")
 	children, err := db.ListChildNodes(grpID)
 	testutil.MustNoErr(t, err, "positions")
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		landCarrier(t, db, otherBT, children[i].ID, fmt.Sprintf("S3-OTHER-%d", i+1))
 	}
 
@@ -476,7 +476,7 @@ func TestCampaign_S7_WrongTypePressureBaseline(t *testing.T) {
 		`INSERT INTO bin_types (code) VALUES ('S7-WRONG') RETURNING id`).Scan(&wrongBT), "wrong type")
 	children, err := db.ListChildNodes(grpID)
 	testutil.MustNoErr(t, err, "positions")
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		landCarrier(t, db, wrongBT, children[i].ID, fmt.Sprintf("S7-WRONG-%d", i+1))
 	}
 

@@ -75,7 +75,7 @@ func TestStaticServing_SharedFilesAnswerAlikeOnCore(t *testing.T) {
 		b, err := os.ReadFile(p)
 		testutil.MustNoErr(t, err, "read "+p)
 		out := map[string]string{}
-		for _, block := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n\n") {
+		for block := range strings.SplitSeq(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n\n") {
 			head, _, _ := strings.Cut(block, "\n")
 			if f := strings.Fields(head); len(f) > 1 && strings.Contains(f[1], "/static/shared/") {
 				out[head] = block

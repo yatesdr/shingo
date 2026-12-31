@@ -120,7 +120,7 @@ func ordersDDLColumns(t *testing.T) []string {
 	}
 
 	var cols []string
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -154,7 +154,7 @@ func insertColumns(t *testing.T) []string {
 	}
 
 	var cols []string
-	for _, c := range strings.Split(list, ",") {
+	for c := range strings.SplitSeq(list, ",") {
 		if c = strings.TrimSpace(c); c != "" {
 			cols = append(cols, c)
 		}

@@ -105,7 +105,7 @@ func importPath(mods map[string]string, dir string) string {
 // Rows returns the (import path, name) pairs the ledger's `- test:` lines name.
 func Rows(ledger []byte) map[[2]string]bool {
 	out := map[[2]string]bool{}
-	for _, l := range strings.Split(string(ledger), "\n") {
+	for l := range strings.SplitSeq(string(ledger), "\n") {
 		l = strings.TrimSpace(l)
 		name := rowNameRe.FindStringSubmatch(l)
 		pkg := rowPkgRe.FindStringSubmatch(l)

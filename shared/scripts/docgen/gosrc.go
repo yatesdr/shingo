@@ -118,7 +118,7 @@ func newGosrcTree(root string) (*gosrcTree, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, line := range strings.Split(string(mod), "\n") {
+		for line := range strings.SplitSeq(string(mod), "\n") {
 			if f := strings.Fields(line); len(f) == 2 && f[0] == "module" {
 				t.modules[f[1]] = dir
 			}
@@ -134,7 +134,7 @@ func newGosrcTree(root string) (*gosrcTree, error) {
 func gosrcWorkUses(work string) []string {
 	var out []string
 	inBlock := false
-	for _, line := range strings.Split(work, "\n") {
+	for line := range strings.SplitSeq(work, "\n") {
 		line = strings.TrimSpace(strings.SplitN(line, "//", 2)[0])
 		switch {
 		case line == "use (":

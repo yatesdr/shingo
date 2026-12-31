@@ -88,7 +88,6 @@ func TestMixedVersion_OldEdgeNewCore(t *testing.T) {
 			[]c1Msg{slot, {kind: "skipped"}}, protocol.StatusSkipped, ""},
 	}
 	for _, c := range cases {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			st, code := c1Feed(t, "ov-"+c.name, c.at, c.msgs...)

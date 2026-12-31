@@ -170,7 +170,7 @@ func TestFeedAging_NothingHeldIsNeverACrossing(t *testing.T) {
 	clock := time.Now()
 	e.feeds.now = func() time.Time { return clock }
 	nudges, containment := agingEvents(e)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		clock = clock.Add(time.Minute)
 		e.FeedDigests()
 	}

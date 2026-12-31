@@ -38,11 +38,11 @@ func TestEveryComposerWritableFieldHasAFlowspecRow(t *testing.T) {
 		what string
 		typ  reflect.Type
 	}{
-		{"FlowCell", reflect.TypeOf(FlowCell{})},
-		{"FlowAdvanced", reflect.TypeOf(FlowAdvanced{})},
+		{"FlowCell", reflect.TypeFor[FlowCell]()},
+		{"FlowAdvanced", reflect.TypeFor[FlowAdvanced]()},
 	} {
-		for i := 0; i < tc.typ.NumField(); i++ {
-			name := jsonName(tc.typ.Field(i))
+		for field := range tc.typ.Fields() {
+			name := jsonName(field)
 			if name == "" || exempt[name] {
 				continue
 			}
@@ -65,9 +65,9 @@ func TestFlowspecFieldsAreClaimColumns(t *testing.T) {
 	t.Parallel()
 
 	columns := map[string]bool{}
-	for _, typ := range []reflect.Type{reflect.TypeOf(NodeClaim{}), reflect.TypeOf(NodeClaimInput{})} {
-		for i := 0; i < typ.NumField(); i++ {
-			if n := jsonName(typ.Field(i)); n != "" {
+	for _, typ := range []reflect.Type{reflect.TypeFor[NodeClaim](), reflect.TypeFor[NodeClaimInput]()} {
+		for field := range typ.Fields() {
+			if n := jsonName(field); n != "" {
 				columns[n] = true
 			}
 		}

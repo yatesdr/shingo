@@ -56,7 +56,7 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		eng := testEngine(t, db)
 		eng.wireEventHandlers()
 		pid, nodeID, styleID, _ := emptySeat(t, eng, "R55A", "PART-A", 100)
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			tickConsume(eng, pid, styleID, 1)
 		}
 		// Logged — {0, 0, 3}.
@@ -75,7 +75,7 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		eng.wireEventHandlers()
 		pid, nodeID, from, to, fromClaim, toClaim := seedChangeoverScenario(t, db)
 		testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &fromClaim, nil, 0), "empty the seat")
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			tickConsume(eng, pid, from, 1)
 		}
 		// Logged — {0, 0, 2}.
@@ -100,7 +100,7 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		_, err := db.CaptureLinesideBucket(nodeID, "PART-C", 3)
 		testutil.MustNoErr(t, err, "seed the pile")
 		releaseEmptyAt(t, eng, nodeID, claimID, "R55C-NODE", 8571, 4)
-		for i := 0; i < 5; i++ {
+		for range 5 {
 			tickConsume(eng, pid, styleID, 1)
 		}
 		if got := pileQty(t, eng, nodeID); got != 0 {
@@ -123,7 +123,7 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		// Logged, under PART-OLD — {0, 0, 3}.
 		wantSeat55(t, eng, pid, nodeID, "after the 3 strokes in the gap", seat55{0, 0, 3})
 		landCart(t, eng, nodeID, 9102, "PART-NEW", 53)
-		for i := 0; i < 4; i++ {
+		for range 4 {
 			tickConsume(eng, pid, from, 1)
 		}
 		// A PART-OLD stroke at the PART-NEW cart is logged; the
@@ -137,7 +137,7 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		// Nothing to retag; the 3 before the start are logged —
 		// {0, 0, 3}.
 		wantSeat55(t, eng, pid, nodeID, "after the start", seat55{0, 0, 3})
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			tickConsume(eng, pid, from, 1)
 		}
 		// Logged — {0, 0, 5}.
@@ -261,7 +261,7 @@ func TestPinRuling55_SeatHoldsAndTheLedgersLandings(t *testing.T) {
 		eng.wireEventHandlers()
 		pid, nodeID, styleID, _ := emptySeat(t, eng, "R55L", "PART-L", 100)
 		sm := &strandedMonitor{eng: eng}
-		for i := 0; i < 4; i++ {
+		for range 4 {
 			tickConsume(eng, pid, styleID, 3)
 			sm.sweep()
 		}

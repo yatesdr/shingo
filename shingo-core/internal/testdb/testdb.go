@@ -199,19 +199,19 @@ var (
 // terminateFired the drops that hit "database is being accessed by other
 // users" and fell back to pg_terminate_backend, a connection-leak sign.
 var (
-	testDBsCreated int64
-	terminateFired int64
+	testDBsCreated atomic.Int64
+	terminateFired atomic.Int64
 )
 
 // TestDatabasesCreated returns the number of databases cloned so far in this
 // process.
-func TestDatabasesCreated() int64 { return atomic.LoadInt64(&testDBsCreated) }
+func TestDatabasesCreated() int64 { return testDBsCreated.Load() }
 
 // TerminateBackendFired returns the number of drops that fell back to
 // pg_terminate_backend. TestTemplateDB_TerminateBackendRate fails past 5% of
 // TestDatabasesCreated: a pool, in a test or the code under it, still open at
 // the drop.
-func TerminateBackendFired() int64 { return atomic.LoadInt64(&terminateFired) }
+func TerminateBackendFired() int64 { return terminateFired.Load() }
 
 // startContainer sets this process's server, once (containerOnce): the shared
 // one $SHINGO_TEST_PG names (useSharedServer), or a postgres:16-alpine
@@ -246,7 +246,7 @@ func startContainer() {
 	reapOrphansBestEffort()
 
 	var lastErr error
-	for i := 0; i < attempts; i++ {
+	for range attempts {
 		container, err := postgres.Run(ctx, "postgres:16-alpine",
 			postgres.WithDatabase("postgres"),
 			postgres.WithUsername("test"),
@@ -255,9 +255,7 @@ func startContainer() {
 			// provably gone. Stamped per attempt so a retry re-derives it
 			// from the current clock rather than inheriting a stale one.
 			testcontainers.CustomizeRequest(testcontainers.GenericContainerRequest{
-				ContainerRequest: testcontainers.ContainerRequest{
-					Labels: containerLabels(time.Now()),
-				},
+				Labels: containerLabels(time.Now()),
 			}),
 			// Wait for the ready log and the mapped host port both: under heavy
 			// parallelism a log-only wait can return before the host-side port
@@ -650,7 +648,7 @@ func openClone(t testing.TB, template string) (*store.DB, *config.DatabaseConfig
 	if createErr != nil {
 		t.Fatalf("create test database %s from template: %v%s", dbName, createErr, ownContainerHint())
 	}
-	atomic.AddInt64(&testDBsCreated, 1)
+	testDBsCreated.Add(1)
 
 	cfg := &config.DatabaseConfig{
 		Postgres: config.PostgresConfig{
@@ -682,7 +680,7 @@ func openClone(t testing.TB, template string) (*store.DB, *config.DatabaseConfig
 		if strings.Contains(strings.ToLower(dropErr.Error()), "is being accessed") {
 			cleanup.Exec(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, dbName)
 			cleanup.Exec(fmt.Sprintf("DROP DATABASE IF EXISTS %s", dbName))
-			atomic.AddInt64(&terminateFired, 1)
+			terminateFired.Add(1)
 		}
 	})
 
@@ -933,7 +931,7 @@ func openShared(t testing.TB, key, template string, build func()) (*store.DB, *c
 		sharedMu.Unlock()
 		t.Fatalf("create shared database %s: %v%s", dbName, err, ownContainerHint())
 	}
-	atomic.AddInt64(&testDBsCreated, 1)
+	testDBsCreated.Add(1)
 
 	cfg := &config.DatabaseConfig{
 		Postgres: config.PostgresConfig{
@@ -991,7 +989,7 @@ func releaseShared(key string) {
 		if strings.Contains(strings.ToLower(err.Error()), "is being accessed") {
 			admin.Exec(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, name)
 			admin.Exec(fmt.Sprintf("DROP DATABASE IF EXISTS %s", name))
-			atomic.AddInt64(&terminateFired, 1)
+			terminateFired.Add(1)
 		}
 	}
 }

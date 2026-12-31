@@ -53,7 +53,7 @@ func TestTallyValue_ReadsTheValueNotTheRepetition(t *testing.T) {
 	// A hundred repetitions of the same tally must read as its VALUE, not as 100.
 	// Counting lines fails it.
 	last := 0
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		if n, ok := tallyValue(bypassLine, "BYPASS="); ok {
 			last = n
 		}

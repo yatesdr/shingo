@@ -481,8 +481,7 @@ var recoveryNoteLabels = map[string]string{
 // construction — the writers keep their sentences to one line.
 func orderNotes(entries []*domain.AuditEntry) []orderNote {
 	var out []orderNote
-	for i := len(entries) - 1; i >= 0; i-- { // the store lists newest first
-		e := entries[i]
+	for _, e := range slices.Backward(entries) { // the store lists newest first
 		if auditDuplicatesHistory[e.Action] {
 			continue
 		}

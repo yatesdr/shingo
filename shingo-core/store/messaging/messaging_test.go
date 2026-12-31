@@ -51,7 +51,7 @@ func TestCoverage_OutboxDeadLetterReplay(t *testing.T) {
 	if err != nil || len(msgs) != 1 {
 		t.Fatalf("list pending: len=%d err=%v", len(msgs), err)
 	}
-	for i := 0; i < messaging.MaxOutboxRetries; i++ {
+	for range messaging.MaxOutboxRetries {
 		testutil.MustNoErr(t, messaging.IncrementOutboxRetries(db.DB, msgs[0].ID), "increment retries")
 	}
 

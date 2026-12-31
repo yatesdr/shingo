@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -151,10 +152,8 @@ func (r *scanRig) awaitAlarm(w *liveness.Watch, want *regexp.Regexp, within time
 	deadline := time.Now().Add(within)
 	for time.Now().Before(deadline) {
 		got := liveness.Sentences(w.Frozen())
-		for _, s := range got {
-			if want.MatchString(s) {
-				return got, true
-			}
+		if slices.ContainsFunc(got, want.MatchString) {
+			return got, true
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -508,7 +507,7 @@ func TestScanWorker_StopIsClean(t *testing.T) {
 			var left []string
 			for deadline := time.Now().Add(time.Second); ; time.Sleep(10 * time.Millisecond) {
 				left = left[:0]
-				for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+				for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
 					if strings.Contains(g, "fulfillment.(*Scanner)") {
 						left = append(left, g)
 					}

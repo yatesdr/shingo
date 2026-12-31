@@ -1121,7 +1121,7 @@ func readLog(source string) *logStats {
 	}
 	s := &logStats{source: source, lostSlots: map[string]int{}}
 	lifted, setDown, counted := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if m := liftRe.FindStringSubmatch(line); m != nil {
 			lifted[m[1]] = true
 		} else if m := setDownRe.FindStringSubmatch(line); m != nil {
@@ -1463,11 +1463,11 @@ func scalar(db *store.DB, q string, args ...any) (int, error) {
 // were printed. Returns false when the prefix is absent or not followed by
 // digits, so a format change degrades to "no reading" instead of to a wrong one.
 func tallyValue(line, prefix string) (int, bool) {
-	i := strings.Index(line, prefix)
-	if i < 0 {
+	_, after, ok := strings.Cut(line, prefix)
+	if !ok {
 		return 0, false
 	}
-	rest := line[i+len(prefix):]
+	rest := after
 	end := 0
 	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
 		end++

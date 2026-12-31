@@ -25,7 +25,7 @@ import (
 var suffixes = map[string]bool{}
 
 func init() {
-	for _, s := range strings.Fields(`
+	for s := range strings.FieldsSeq(`
 aix android darwin dragonfly freebsd hurd illumos ios js linux nacl netbsd
 openbsd plan9 solaris wasip1 windows zos
 386 amd64 amd64p32 arm arm64 arm64be armbe loong64 mips mips64 mips64le

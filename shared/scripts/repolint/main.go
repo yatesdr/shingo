@@ -165,7 +165,7 @@ func git(root string, stdin []byte, args ...string) ([]byte, error) {
 func listIndex(out []byte) (files []*file, regular map[string]bool, err error) {
 	seen := map[string]bool{}
 	regular = map[string]bool{}
-	for _, rec := range bytes.Split(out, []byte{0}) {
+	for rec := range bytes.SplitSeq(out, []byte{0}) {
 		if len(rec) == 0 {
 			continue
 		}
@@ -340,7 +340,7 @@ func reportN(w io.Writer, r rule, res result, limit int) bool {
 		}
 		fmt.Fprintf(w, "FAIL %s  %s  %s\n", r.name, f.where(), f.Why)
 		if f.Detail != "" {
-			for _, l := range strings.Split(strings.TrimRight(f.Detail, "\n"), "\n") {
+			for l := range strings.SplitSeq(strings.TrimRight(f.Detail, "\n"), "\n") {
 				fmt.Fprintf(w, "         %s\n", l)
 			}
 		}

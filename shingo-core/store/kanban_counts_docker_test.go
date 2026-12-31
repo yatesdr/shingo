@@ -4,7 +4,7 @@ package store_test
 
 import (
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +51,7 @@ func TestKanbanCounts_TheBatchedReadsAgreeWithTheSingleReads(t *testing.T) {
 		t.Helper()
 		id := testdb.MarkedGroup(t, db, name)
 		var kids []*nodes.Node
-		for i := 0; i < slots; i++ {
+		for i := range slots {
 			n := &nodes.Node{Name: name + "-S" + string(rune('A'+i)), Enabled: true, ParentID: id}
 			testutil.MustNoErr(t, db.CreateNode(n), "slot")
 			kids = append(kids, n)
@@ -217,7 +217,7 @@ func TestKanbanCounts_TheBatchedReadsAgreeWithTheSingleReads(t *testing.T) {
 		for _, c := range in {
 			out = append(out, c.BinID)
 		}
-		sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+		slices.Sort(out)
 		return out
 	}
 	for _, c := range []struct {
@@ -340,7 +340,7 @@ func TestKanbanAskReads_AnswerAsTheSingleReads(t *testing.T) {
 	db, cfg := testdb.OpenWithConfig(t)
 	g := testdb.MarkedGroup(t, db, "KAR")
 	var kids []*nodes.Node
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		n := &nodes.Node{Name: "KAR-S" + string(rune('A'+i)), Enabled: true, ParentID: g}
 		testutil.MustNoErr(t, db.CreateNode(n), "child")
 		kids = append(kids, n)

@@ -72,7 +72,6 @@ func TestClassifyResolutionError_AllShapes(t *testing.T) {
 		{"fatal unknown", errors.New("something else entirely"), ResolutionFatal, false, capacityUnknown},
 	}
 	for _, c := range cases {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			class, payload := classifyResolutionError(c.err)
@@ -191,7 +190,6 @@ func TestClassifyResolutionError_CarriesGroupAndStep(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			class, payload := classifyResolutionError(c.err)

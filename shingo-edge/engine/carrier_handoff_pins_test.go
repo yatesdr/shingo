@@ -197,7 +197,7 @@ func TestPinH5_LandingThenDeliveredKeepsTheTicks(t *testing.T) {
 
 	const bin, epoch, n, k = int64(8101), int64(4), 100, 3
 	landBound(eng, "HLD1-NODE", bin, epoch, n)
-	for i := 0; i < k; i++ {
+	for range k {
 		tickConsume(eng, processID, styleID, 1)
 	}
 	deliver(t, eng, nodeID, "uuid-hld1", "HLD1-NODE", bin)
@@ -225,7 +225,7 @@ func TestPinH5_DeliveredThenLandingKeepsTheTicks(t *testing.T) {
 	// ticks count from there, and the landing again keeps them.
 	l := protocol.BinLanded{BinID: bin, CoreNodeName: "HLD2-NODE", Count: n, Epoch: epoch, PlacedSeq: testPlacedSeq.Add(1)}
 	eng.HandleBinLanded(l)
-	for i := 0; i < k; i++ {
+	for range k {
 		tickConsume(eng, processID, styleID, 1)
 	}
 	eng.HandleBinLanded(l)
@@ -252,7 +252,7 @@ func TestPinH4_RedeliveredLandingKeepsTheTicks(t *testing.T) {
 	const bin, epoch, n, k = int64(8103), int64(4), 100, 3
 	l := protocol.BinLanded{BinID: bin, CoreNodeName: "HLD3-NODE", Count: n, Epoch: epoch, PlacedSeq: testPlacedSeq.Add(1)}
 	eng.HandleBinLanded(l)
-	for i := 0; i < k; i++ {
+	for range k {
 		tickConsume(eng, processID, styleID, 1)
 	}
 	eng.HandleBinLanded(l)
@@ -306,7 +306,7 @@ func TestPinR2_HeldTicksAreNotReplayedOntoADifferentPart(t *testing.T) {
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &fromClaimID, nil, 0), "empty the seat")
 
 	const k = 2
-	for i := 0; i < k; i++ {
+	for range k {
 		tickConsume(eng, processID, fromStyleID, 1)
 	}
 	if seat := readSeat55(t, eng, processID, nodeID); seat.hold != 0 || seat.logged != k {
@@ -649,14 +649,14 @@ func runOutRig(t *testing.T) (eng *Engine, db *store.DB, pid, nodeID, from, to i
 // the gap.
 func runOutToGap(t *testing.T, eng *Engine, pid, nodeID, from int64) {
 	t.Helper()
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		tickConsume(eng, pid, from, 1)
 	}
 	if got := runtimeOf(t, eng, nodeID).RemainingUOPCached; got != 15 {
 		t.Fatalf("old cart at the lift = %d, want 15 (R1: charged until the lift)", got)
 	}
 	testutil.MustNoErr(t, eng.carrierLeft(nodeID, runOutNode), "the lift")
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		tickConsume(eng, pid, from, 1)
 	}
 }
@@ -675,13 +675,13 @@ func TestPinChangeover_SamePartSwapAfterCutoverCharges(t *testing.T) {
 	eng, _, pid, nodeID, from, to := runOutRig(t)
 	runOutToGap(t, eng, pid, nodeID, from)
 	landCart(t, eng, nodeID, 9102, "PART-NEW", 53)
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		tickConsume(eng, pid, from, 1)
 	}
 	testutil.MustNoErr(t, eng.SetProcessActiveStyle(pid, &to), "cut over")
 
 	testutil.MustNoErr(t, eng.carrierLeft(nodeID, runOutNode), "a same-part swap's lift")
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		tickConsume(eng, pid, to, 1)
 	}
 	landCart(t, eng, nodeID, 9104, "PART-NEW", 60)
@@ -704,7 +704,7 @@ func runOutBeforeTheStart(t *testing.T) (eng *Engine, pid, nodeID, from int64) {
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &fromClaim, new(int64(9101)), 17), "bind the old cart")
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeLinesidePayload(nodeID, "PART-OLD", true, "delivery"), "the old cart is PART-OLD")
 	testutil.MustNoErr(t, eng.carrierLeft(nodeID, runOutNode), "the old cart is lifted before the changeover")
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		tickConsume(eng, pid, from, 1)
 	}
 	if seat := readSeat55(t, eng, pid, nodeID); seat.hold != 0 || seat.logged != 3 {

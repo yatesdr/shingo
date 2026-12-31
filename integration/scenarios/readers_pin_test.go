@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -812,8 +813,7 @@ func (r *corePin) timeline(v func(string, any), cp string) {
 	for _, id := range r.carts {
 		rows, err := r.eng.AuditService().ListBinUOPByBin(id, 500, 0)
 		mustNil(r.t, err, "a cart's timeline")
-		for i := len(rows) - 1; i >= 0; i-- {
-			row := rows[i]
+		for i, row := range slices.Backward(rows) {
 			reason := ""
 			if row.Metadata != nil {
 				var m struct {

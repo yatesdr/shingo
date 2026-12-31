@@ -200,7 +200,7 @@ func TestTurnRule_EverySwapLegUntouchedByAnAngleElsewhere(t *testing.T) {
 		if err != nil || shape(out) != before {
 			t.Errorf("leg %d: %s became %s (%v), want it untouched", i, before, shape(out), err)
 		}
-		for w := 0; w < len(steps); w++ {
+		for w := range steps {
 			if _, _, owes := d.turnApplies(steps, w); owes {
 				t.Errorf("leg %d: wait %d owes a turn at a node with no angle", i, w)
 			}

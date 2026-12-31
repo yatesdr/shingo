@@ -573,7 +573,7 @@ func TestFindSource_AGroupWithNoEmptyIsNotSaidOnEveryPass(t *testing.T) {
 		}
 	})
 	order := &orders.Order{ID: 1, OrderType: OrderTypeRetrieveEmpty, SourceNode: src.Name, DeliveryNode: "DEST"}
-	for pass := 0; pass < 3; pass++ {
+	for range 3 {
 		if res := f.FindSource(order, IntentEmpty); res.Outcome != OutcomeWait || res.QueueCause != CauseFinderGroupEmpty {
 			t.Fatalf("outcome=%v cause=%q, want Wait %q", res.Outcome, res.QueueCause, CauseFinderGroupEmpty)
 		}

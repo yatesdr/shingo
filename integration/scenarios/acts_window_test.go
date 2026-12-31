@@ -147,7 +147,7 @@ func TestScenario_Acts_ARefilledBinIsNotTakenAsAnEmpty(t *testing.T) {
 // apart by Core's record of its last try, until the LOAD waits for Core no more.
 func (r *actsWindow) triesAgain() {
 	r.t.Helper()
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		if said := r.edge.Engine.LocalNodeBins().Presses[lsoWindow]; said == nil || !strings.Contains(said.Text, "waiting for Core") {
 			r.t.Logf("the window's tile says %+v", said)
 			return

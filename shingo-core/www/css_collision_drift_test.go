@@ -77,7 +77,7 @@ func TestNoBareClassDeclaredInTwoCoLoadedStylesheets(t *testing.T) {
 	// colliding on four pages reports once with all four.
 	found := map[string]map[string]bool{}
 	for page, sheets := range pages {
-		for i := 0; i < len(sheets); i++ {
+		for i := range sheets {
 			for j := i + 1; j < len(sheets); j++ {
 				for _, c := range intersect(bareOf(sheets[i]), bareOf(sheets[j])) {
 					if found[c] == nil {
@@ -217,7 +217,7 @@ func linkedSheets(t *testing.T, src string) []sheet {
 		if m == nil {
 			continue
 		}
-		href := strings.SplitN(m[1]+m[2], "?", 2)[0]
+		href, _, _ := strings.Cut(m[1]+m[2], "?")
 		if !strings.HasSuffix(href, ".css") {
 			continue
 		}

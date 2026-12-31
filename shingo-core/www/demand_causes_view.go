@@ -2,6 +2,7 @@ package www
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -129,12 +130,7 @@ func ClassifyChild(status, vendorOrderID string) OutcomeClass {
 // Derived from protocol.AllStatuses() rather than from a list here, because a
 // list here is the drift this whole file is trying not to have.
 func isKnownStatus(s protocol.Status) bool {
-	for _, known := range protocol.AllStatuses() {
-		if known == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(protocol.AllStatuses(), s)
 }
 
 // ChildOutcomes is one episode's child mix.

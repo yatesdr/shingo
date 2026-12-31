@@ -60,7 +60,7 @@ func SeatWork(db DBTX, processID int64) (missing []SeatPlace, retire []int64, er
 // anySequential reports whether a comma-joined list of pair modes names one
 // whose two positions take the line in turn (flowspec.Facts.ABPartner).
 func anySequential(modes string) bool {
-	for _, m := range strings.Split(modes, ",") {
+	for m := range strings.SplitSeq(modes, ",") {
 		if f, ok := flowspec.FactsOf(protocol.SwapMode(m)); ok && f.ABPartner {
 			return true
 		}

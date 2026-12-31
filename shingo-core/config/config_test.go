@@ -194,10 +194,10 @@ func TestLockUnlock_ConcurrentCounters(t *testing.T) {
 	var counter int
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
-	for i := 0; i < goroutines; i++ {
+	for range goroutines {
 		go func() {
 			defer wg.Done()
-			for j := 0; j < iters; j++ {
+			for range iters {
 				c.Lock()
 				counter++
 				c.Unlock()

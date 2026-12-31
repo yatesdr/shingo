@@ -72,17 +72,15 @@ func TestRestoreRunbook_AnOlderMinorFailsByName(t *testing.T) {
 	defer cancel()
 	command := restoreCommand(t)
 	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image: olderMinorImage,
-			Env: map[string]string{
-				"POSTGRES_USER": "shingocore", "POSTGRES_DB": "shingocore", "POSTGRES_HOST_AUTH_METHOD": "trust",
-				"PGDATA": "/var/lib/postgresql/data/pgdata",
-			},
-			Cmd:   []string{"-c", "fsync=off"},
-			Tmpfs: map[string]string{"/var/lib/postgresql/data": "rw,size=256m"},
-			WaitingFor: wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).WithStartupTimeout(90 * time.Second),
+		Image: olderMinorImage,
+		Env: map[string]string{
+			"POSTGRES_USER": "shingocore", "POSTGRES_DB": "shingocore", "POSTGRES_HOST_AUTH_METHOD": "trust",
+			"PGDATA": "/var/lib/postgresql/data/pgdata",
 		},
+		Cmd:   []string{"-c", "fsync=off"},
+		Tmpfs: map[string]string{"/var/lib/postgresql/data": "rw,size=256m"},
+		WaitingFor: wait.ForLog("database system is ready to accept connections").
+			WithOccurrence(2).WithStartupTimeout(90 * time.Second),
 		Started: true,
 	})
 	if err != nil {
@@ -125,7 +123,7 @@ func TestRestoreRunbook_AnOlderMinorFailsByName(t *testing.T) {
 	}
 
 	var kept []string
-	for _, line := range strings.Split(attverDump, "\n") {
+	for line := range strings.SplitSeq(attverDump, "\n") {
 		if !strings.Contains(line, "pg_attver") {
 			kept = append(kept, line)
 		}

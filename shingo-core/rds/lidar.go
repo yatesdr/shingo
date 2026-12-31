@@ -88,10 +88,7 @@ func ReduceLaserFrame(f *LaserFrame) []LaserStats {
 func quantile(sorted []float64, p float64) float64 {
 	k := float64(len(sorted)-1) * p
 	f := int(k)
-	c := f + 1
-	if c > len(sorted)-1 {
-		c = len(sorted) - 1
-	}
+	c := min(f+1, len(sorted)-1)
 	return sorted[f] + (sorted[c]-sorted[f])*(k-float64(f))
 }
 

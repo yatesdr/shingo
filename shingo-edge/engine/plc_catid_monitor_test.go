@@ -359,7 +359,7 @@ func TestAutoCutover_NoChangeoverInProgress_NeverFires(t *testing.T) {
 	t.Parallel()
 	mon, st, processID, _, calls := setupAutoCutover(t, "auto", "70000001", "50029999", false)
 	t0 := time.Unix(0, 0)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		tickAutoCutover(mon, processID, st, "50029999", true, t0.Add(time.Duration(i)*30*time.Second))
 	}
 	if len(*calls) != 0 {
@@ -373,7 +373,7 @@ func TestAutoCutover_StillOnActiveStylePart_NeverFires(t *testing.T) {
 	t.Parallel()
 	mon, st, processID, _, calls := setupAutoCutover(t, "auto", "70000001", "50029999", true)
 	t0 := time.Unix(0, 0)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		tickAutoCutover(mon, processID, st, "70000001", true, t0.Add(time.Duration(i)*30*time.Second))
 	}
 	if len(*calls) != 0 {
@@ -403,7 +403,7 @@ func TestAutoCutover_ZeroAndUnreadable_NeverFire(t *testing.T) {
 	t.Parallel()
 	mon, st, processID, _, calls := setupAutoCutover(t, "auto", "70000001", "50029999", true)
 	t0 := time.Unix(0, 0)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		tickAutoCutover(mon, processID, st, "0", true, t0.Add(time.Duration(i)*30*time.Second))
 	}
 	if len(*calls) != 0 {
@@ -445,7 +445,7 @@ func TestAutoCutover_PromptMode_NeverFires(t *testing.T) {
 	t.Parallel()
 	mon, st, processID, _, calls := setupAutoCutover(t, "prompt", "70000001", "50029999", true)
 	t0 := time.Unix(0, 0)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		tickAutoCutover(mon, processID, st, "50029999", true, t0.Add(time.Duration(i)*30*time.Second))
 	}
 	if len(*calls) != 0 {
@@ -459,7 +459,7 @@ func TestAutoCutover_OffMode_Silent(t *testing.T) {
 	t.Parallel()
 	mon, st, processID, _, calls := setupAutoCutover(t, "off", "70000001", "50029999", true)
 	t0 := time.Unix(0, 0)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		tickAutoCutover(mon, processID, st, "50029999", true, t0.Add(time.Duration(i)*30*time.Second))
 	}
 	if len(*calls) != 0 {

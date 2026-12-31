@@ -72,9 +72,9 @@ func (s *SSEReader) Next() (SSERawEvent, bool, error) {
 		// Split on first ':'
 		field := line
 		value := ""
-		if idx := strings.Index(line, ":"); idx >= 0 {
-			field = line[:idx]
-			value = strings.TrimPrefix(line[idx+1:], " ")
+		if before, after, ok := strings.Cut(line, ":"); ok {
+			field = before
+			value = strings.TrimPrefix(after, " ")
 		}
 
 		switch field {

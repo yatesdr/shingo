@@ -42,7 +42,7 @@ func checkBudget(t *testing.T, size walkerBudget, got int64, formula string) {
 // it is the walk alone.
 func uniformConsumeNodes(n int, bin *int64) []walkerNode {
 	out := make([]walkerNode, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		out = append(out, walkerNode{
 			Suffix: fmt.Sprintf("C%02d", i+1), Role: protocol.ClaimRoleConsume,
 			SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "SYN-PART-A",
@@ -143,7 +143,7 @@ func TestStrandedMonitor_StatementsPerPass(t *testing.T) {
 			bin := int64(1)
 			var specs []walkerNode
 			add := func(n int, kind string, bound *int64, pending int) {
-				for i := 0; i < n; i++ {
+				for i := range n {
 					specs = append(specs, walkerNode{
 						Suffix: fmt.Sprintf("%s%02d", kind, i+1), Role: protocol.ClaimRoleProduce,
 						SwapMode: protocol.SwapModeSingleRobot, PayloadCode: "SYN-PART-P", Capacity: 40,

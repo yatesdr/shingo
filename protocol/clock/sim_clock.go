@@ -301,10 +301,8 @@ func (t *simTicker) Stop() {
 // rate in force when the ticker was created.
 func (t *simTicker) pump() {
 	for {
-		realDur := time.Duration(float64(t.base()) / t.clk.currentSpeed())
-		if realDur < time.Millisecond {
-			realDur = time.Millisecond // floor to avoid spinning
-		}
+		// The floor keeps a fast clock from spinning.
+		realDur := max(time.Duration(float64(t.base())/t.clk.currentSpeed()), time.Millisecond)
 		timer := time.NewTimer(realDur)
 		select {
 		case <-t.stop:

@@ -28,7 +28,7 @@ func (s *DataSender) PublishOnce(env *protocol.Envelope) error {
 func (s *DataSender) PublishEnvelope(env *protocol.Envelope, label string) error {
 	var err error
 	backoff := 2 * time.Second
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := range 3 {
 		if err = s.client.PublishEnvelope(s.topic, env); err == nil {
 			return nil
 		}

@@ -217,7 +217,7 @@ func TestDoorWalk_EveryWriteToAStationViewIsAnnounced(t *testing.T) {
 			t.Errorf("route %s has no fixture: add one to routeFixtures (door_walk_test.go) so its writes are walked", key)
 			continue
 		}
-		method := strings.SplitN(key, " ", 2)[0]
+		method, _, _ := strings.Cut(key, " ")
 		var head int64
 		w.door(key, fx.moves, fx.want, func() func() int {
 			path, body := fx.req(w)

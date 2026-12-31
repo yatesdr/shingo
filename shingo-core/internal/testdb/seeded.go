@@ -103,11 +103,9 @@ func BuildSeeded(t testing.TB, seeds ...Seed) {
 			errs[i] = err
 			continue
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			errs[i] = st.build(s)
-		}()
+		})
 	}
 	wg.Wait()
 	for i, err := range errs {

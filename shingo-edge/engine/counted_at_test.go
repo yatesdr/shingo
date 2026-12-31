@@ -68,7 +68,7 @@ func TestCountedAt_BindMidRunNetsWithinTheLine(t *testing.T) {
 		r.prodStroke(1) // the part `depth` loads earlier is counted at the end
 	}
 
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		cycle("A")
 	}
 	testutil.MustNoErr(t, r.eng.SetCountedAt(n, &lc), "bind mid-run")
@@ -77,7 +77,7 @@ func TestCountedAt_BindMidRunNetsWithinTheLine(t *testing.T) {
 			t.Fatalf("fixture: the line at the bind holds %v, want A's own %d parts", line, depth)
 		}
 	}
-	for i := 0; i < 30; i++ {
+	for range 30 {
 		cycle("A")
 	}
 	if got := 50 - r.left(n); got != loads["A"] {
@@ -86,7 +86,7 @@ func TestCountedAt_BindMidRunNetsWithinTheLine(t *testing.T) {
 
 	claim := runtimeOf(t, r.eng, n).ActiveClaimID
 	testutil.MustNoErr(t, r.db.SetProcessNodeRuntimeWithBin(n, claim, new(int64(9901)), 50), "cart B lands")
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		cycle("B")
 	}
 	r.prodStroke(depth) // the line drains: B's last parts are counted at the end, nothing loads

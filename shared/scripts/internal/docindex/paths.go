@@ -3,6 +3,7 @@ package docindex
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -146,8 +147,8 @@ func (r *Resolver) Exists(p string) bool {
 // relative joins a target to the doc's directory, "" when it climbs out of
 // the repo.
 func relative(doc, target string) string {
-	if strings.HasPrefix(target, "/") {
-		return path.Clean(strings.TrimPrefix(target, "/"))
+	if after, ok := strings.CutPrefix(target, "/"); ok {
+		return path.Clean(after)
 	}
 	j := path.Join(path.Dir(doc), target)
 	if j == ".." || strings.HasPrefix(j, "../") {
@@ -216,12 +217,7 @@ func fromImport(p string) string {
 
 func inModule(p string) bool {
 	top, _, _ := strings.Cut(p, "/")
-	for _, m := range Modules {
-		if top == m {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(Modules, top)
 }
 
 // LinkNames reports whether a link target in doc names changed: the link

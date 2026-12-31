@@ -43,7 +43,7 @@ func fenceGroup(t *testing.T, db *store.DB, name, code string, want, slots int,
 		ON CONFLICT (code) DO UPDATE SET code = EXCLUDED.code
 		RETURNING id`, code).Scan(&btID), "bin type")
 
-	for i := 0; i < slots; i++ {
+	for i := range slots {
 		n := &nodes.Node{Name: fmt.Sprintf("%s-P%02d", name, i+1), Enabled: true, ParentID: &grpID}
 		testutil.MustNoErr(t, db.CreateNode(n), "create position")
 	}

@@ -313,7 +313,7 @@ func snapshotStatementsFor(tables ...string) ([]string, error) {
 	}
 	var out []string
 	created := map[string]bool{}
-	for _, chunk := range strings.Split(string(b), ";\n") {
+	for chunk := range strings.SplitSeq(string(b), ";\n") {
 		stmt := strings.TrimSpace(chunk)
 		for _, t := range tables {
 			q := "public." + t

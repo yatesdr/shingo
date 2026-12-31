@@ -691,7 +691,7 @@ func (p *protoPkg) structFields(name string) ([]wireField, []string, error) {
 		typ, nested := p.wireType(f.Type)
 		refs = append(refs, nested...)
 		omit := ""
-		for _, o := range strings.Split(opts, ",") {
+		for o := range strings.SplitSeq(opts, ",") {
 			if o == "omitempty" || o == "omitzero" {
 				omit = o
 			}

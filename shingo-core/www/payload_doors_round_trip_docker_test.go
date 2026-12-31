@@ -5,6 +5,7 @@ package www
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -80,12 +81,8 @@ func payloadManifestJSON(t *testing.T, db *store.DB, id int64, withIDs bool) []m
 
 func overlay(row map[string]any, fields map[string]any) map[string]any {
 	out := make(map[string]any, len(row))
-	for k, v := range row {
-		out[k] = v
-	}
-	for k, v := range fields {
-		out[k] = v
-	}
+	maps.Copy(out, row)
+	maps.Copy(out, fields)
 	return out
 }
 

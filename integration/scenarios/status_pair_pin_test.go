@@ -208,7 +208,7 @@ func newSppCell(t *testing.T) *sppCell {
 
 // settle pumps whatever is not held until both sides are quiet.
 func (c *sppCell) settle() {
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		if c.bus.PumpAll() == 0 {
 			time.Sleep(50 * time.Millisecond)
 			if c.bus.PumpAll() == 0 {
@@ -348,12 +348,7 @@ func sppKinds(msgs []sppMsg) []string {
 }
 
 func sppHas(list []protocol.Status, s protocol.Status) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 // sppDeliveryOrders are the two orders the held messages can cross in.

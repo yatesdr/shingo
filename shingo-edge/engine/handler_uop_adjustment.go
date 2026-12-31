@@ -41,9 +41,9 @@ func (e *Engine) HandleUOPAdjustment(adj protocol.UOPAdjustment) {
 // PIN: TestRecount_APersonsCountBindsOverAPile, TestEmptySlotGuard_CostsNoStatement
 func (e *Engine) takeCount(node *processes.Node, rt *processes.RuntimeState, adj protocol.UOPAdjustment) {
 	person, empty := !protocol.IsLifecycleActor(adj.Actor), rt.ActiveBinID == nil
-	c := coreCount{node: node, writer: "Core's count", CoreCount: processes.CoreCount{Seat: processes.CarrierOf(rt),
+	c := coreCount{node: node, writer: "Core's count", Seat: processes.CarrierOf(rt),
 		Claim: rt.ActiveClaimID, Bin: adj.BinID, Epoch: adj.Epoch, Count: adj.NewRemaining,
-		At: stationlog.Ref{Era: adj.LogEra, ID: adj.LogID}, By: adj.Actor}}
+		At: stationlog.Ref{Era: adj.LogEra, ID: adj.LogID}, By: adj.Actor}
 	if person {
 		c.ends = byRecount
 	}

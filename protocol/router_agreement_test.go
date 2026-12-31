@@ -1,6 +1,7 @@
 package protocol_test
 
 import (
+	"slices"
 	"testing"
 
 	"shingo/protocol"
@@ -62,13 +63,7 @@ func TestAllTypes_MatchesAgreementCases(t *testing.T) {
 		}
 	}
 	for _, c := range cases {
-		found := false
-		for _, typ := range protocol.AllTypes() {
-			if typ == c.typ {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(protocol.AllTypes(), c.typ)
 		if !found {
 			t.Errorf("agreementCases() lists %s but protocol.AllTypes() does not — add it to the constants slice", c.typ)
 		}

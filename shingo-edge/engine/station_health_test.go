@@ -24,7 +24,7 @@ func healthStation(t *testing.T) (*pairRig, int64, int64) {
 }
 
 func (r *pairRig) prodStroke(n int) {
-	for i := 0; i < n; i++ {
+	for range n {
 		countStrokes(r.eng, CounterDeltaEvent{ProcessID: r.pid, StyleID: r.style, Delta: 1})
 	}
 }
@@ -48,7 +48,7 @@ func (r *pairRig) stationClickAt(lc int64, n int, at time.Time) {
 func TestHealth_QuietThroughARunOut(t *testing.T) {
 	t.Parallel()
 	r, _, lc := healthStation(t)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		r.stationClick(lc, 1)
 		r.prodStroke(1)
 	}
@@ -78,7 +78,7 @@ func TestHealth_ObservedRatioIgnoresTheStartUpLead(t *testing.T) {
 	t.Parallel()
 	r, _, lc := healthStation(t)
 	r.stationClick(lc, 5) // the lead
-	for i := 0; i < stationRatioWindow; i++ {
+	for range stationRatioWindow {
 		r.stationClick(lc, 1)
 		r.prodStroke(1)
 	}
@@ -92,7 +92,7 @@ func TestHealth_ObservedRatioIgnoresTheStartUpLead(t *testing.T) {
 func TestHealth_WeldGunRatioFires(t *testing.T) {
 	t.Parallel()
 	r, _, lc := healthStation(t)
-	for i := 0; i < stationRatioWindow; i++ {
+	for range stationRatioWindow {
 		r.stationClick(lc, 4)
 		r.prodStroke(1)
 	}
@@ -164,7 +164,7 @@ func TestHealth_ANewCounterCountsFromItsCreation(t *testing.T) {
 	eng, pid, style, _ := stationRig(t)
 	eng.wireEventHandlers()
 	prod := func(n int) {
-		for i := 0; i < n; i++ {
+		for range n {
 			countStrokes(eng, CounterDeltaEvent{ProcessID: pid, StyleID: style, Delta: 1})
 		}
 	}
@@ -189,7 +189,7 @@ func TestHealth_ANewCounterCountsFromItsCreation(t *testing.T) {
 func TestHealth_ARunOutNeverReadsAsNotOneClickPerPart(t *testing.T) {
 	t.Parallel()
 	r, _, lc := healthStation(t)
-	for i := 0; i < stationRatioWindow; i++ {
+	for range stationRatioWindow {
 		r.stationClick(lc, 1)
 		r.prodStroke(1)
 	}
@@ -204,7 +204,7 @@ func TestHealth_ARunOutNeverReadsAsNotOneClickPerPart(t *testing.T) {
 func TestHealth_RatioQuietWhileAChangeoverIsOpen(t *testing.T) {
 	t.Parallel()
 	r, _, lc := healthStation(t)
-	for i := 0; i < stationRatioWindow; i++ {
+	for range stationRatioWindow {
 		r.stationClick(lc, 4)
 		r.prodStroke(1)
 	}

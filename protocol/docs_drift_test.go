@@ -25,7 +25,7 @@ func TestWireProtocolDocNoExpiryProseCountsTheSet(t *testing.T) {
 			n++
 		}
 	}
-	for _, line := range strings.Split(readDoc(t), "\n") {
+	for line := range strings.SplitSeq(readDoc(t), "\n") {
 		if !strings.Contains(line, "carry NO expiry at all") {
 			continue
 		}

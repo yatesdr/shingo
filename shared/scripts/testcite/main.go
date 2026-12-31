@@ -354,7 +354,7 @@ func citations(text string) []citation {
 		}
 		c := citation{name: name, text: name + path, start: m[4], end: end, grave: gravestone(text[:m[4]], text[end:]),
 			run: runArg(text[:m[4]]) && path == "" && !strings.HasPrefix(text[end:], "$"), pin: pin}
-		for _, seg := range strings.Split(path, "/") {
+		for seg := range strings.SplitSeq(path, "/") {
 			if seg != "" {
 				c.path = append(c.path, seg)
 			}

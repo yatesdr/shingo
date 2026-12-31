@@ -32,12 +32,12 @@ func levelledGroup(t *testing.T, db *store.DB, name, code string, want, held, sl
 		RETURNING id`, code).Scan(&btID), "bin type")
 
 	slotIDs := make([]int64, slots)
-	for i := 0; i < slots; i++ {
+	for i := range slots {
 		n := &nodes.Node{Name: name + "-P" + string(rune('A'+i)), Enabled: true, ParentID: &grpID}
 		testutil.MustNoErr(t, db.CreateNode(n), "create position")
 		slotIDs[i] = n.ID
 	}
-	for i := 0; i < held; i++ {
+	for i := range held {
 		_, err := db.Exec(
 			`INSERT INTO bins (bin_type_id, label, node_id, status) VALUES ($1,$2,$3,'available')`,
 			btID, name+"-BIN-"+string(rune('A'+i)), slotIDs[i])

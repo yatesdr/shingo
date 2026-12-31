@@ -38,7 +38,7 @@ func TestNamedDifferences_ClassEveryValue(t *testing.T) {
 			t.Fatalf("%s records no values", f)
 		}
 		keys = append(keys, got...)
-		for _, line := range strings.Split(string(raw), "\n") {
+		for line := range strings.SplitSeq(string(raw), "\n") {
 			if name, ok := strings.CutPrefix(line, "# "); ok {
 				checkpoints[strings.Fields(name)[0]] = true
 			}
@@ -80,7 +80,7 @@ func goldenValues(t *testing.T, f string) (map[string]string, map[string]bool) {
 			"(the PIN list in readerspin.go names both; the release before's, %s)", f, err, BeforeRegen)
 	}
 	values, checkpoints := map[string]string{}, map[string]bool{}
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		if name, ok := strings.CutPrefix(line, "# "); ok {
 			checkpoints[strings.Fields(name)[0]] = true
 			continue
@@ -206,7 +206,7 @@ func TestReleaseBefore_IsOfThisScriptAndHoldsNoSecret(t *testing.T) {
 		text := string(raw)
 		if strings.HasSuffix(f, ".golden") {
 			var values []string
-			for _, line := range strings.Split(text, "\n") {
+			for line := range strings.SplitSeq(text, "\n") {
 				if _, v, ok := strings.Cut(line, " = "); ok {
 					values = append(values, v)
 				}

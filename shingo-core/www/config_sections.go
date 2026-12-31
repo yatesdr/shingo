@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,12 +28,7 @@ import (
 var configSectionOrder = []string{"plant", "fleet", "messaging", "notifications", "fire_alarm", "database"}
 
 func knownConfigSection(name string) bool {
-	for _, s := range configSectionOrder {
-		if s == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(configSectionOrder, name)
 }
 
 // fieldErrs maps a page field (its data-field) to what is wrong with it.

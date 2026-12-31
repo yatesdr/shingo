@@ -113,7 +113,7 @@ func buildBudgetTemplate(t *testing.T, fx scenefixtures.Plant) {
 	// from 0 so every BUDGET-PART code a claim below names has a row: a
 	// missing one resolves to capacity 0 and logs, a different fixture.
 	budgetParts := budgetCatalog - len(fx.PayloadCatalog)
-	for i := 0; i < budgetParts; i++ {
+	for i := range budgetParts {
 		code := fmt.Sprintf("BUDGET-PART-%04d", i)
 		// An explicit ID: the catalog is keyed by Core's id, so a run of
 		// entries left at zero is one row overwritten 227 times.
@@ -176,7 +176,7 @@ func buildBudgetTemplate(t *testing.T, fx scenefixtures.Plant) {
 	// 600 changeovers. Written directly: the point is the read, and the
 	// service Create would also mint node tasks and runtime rows the history
 	// read never looks at.
-	for i := 0; i < budgetChangeovs; i++ {
+	for i := range budgetChangeovs {
 		to := styleIDs[i%len(styleIDs)]
 		from := styleIDs[(i+1)%len(styleIDs)]
 		started := fmt.Sprintf("2026-%02d-%02d %02d:%02d:00", 1+(i%9), 1+(i%28), i%24, i%60)
@@ -191,7 +191,7 @@ func buildBudgetTemplate(t *testing.T, fx scenefixtures.Plant) {
 	// 12 routing rows, enabled — an adopted set, the state a press in
 	// production is in.
 	roles := []string{domain.RoutingRoleSource, domain.RoutingRoleStaging, domain.RoutingRoleDestination}
-	for i := 0; i < budgetRouting; i++ {
+	for i := range budgetRouting {
 		id, err := db.UpsertRoutingNode(domain.CoreNodeKinds{}, domain.RoutingNodeInput{
 			ProcessID:    seeded.ProcessID,
 			CoreNodeName: fmt.Sprintf("SMN_%02d", 10+i),
@@ -210,7 +210,7 @@ func buildBudgetTemplate(t *testing.T, fx scenefixtures.Plant) {
 	}
 
 	// Three presets.
-	for i := 0; i < budgetPresets; i++ {
+	for i := range budgetPresets {
 		// Complete rows, as a recipe saves only rows its mode can run: a back
 		// position each, the set's source (SMN_10, the first row) and its
 		// destination (SMN_12, the third).

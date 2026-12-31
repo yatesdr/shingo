@@ -59,8 +59,8 @@ func TestFlowspecTablesAreTotal(t *testing.T) {
 // TestRowsAreBoundOnlyHere guards the rows themselves).
 func TestFlowspecReadsTheSharedTable(t *testing.T) {
 	t.Parallel()
-	if reflect.TypeOf(flowspec.Field("")) != reflect.TypeOf(claimrules.Field("")) ||
-		reflect.TypeOf(flowspec.Need(0)) != reflect.TypeOf(claimrules.Need(0)) {
+	if reflect.TypeFor[flowspec.Field]() != reflect.TypeFor[claimrules.Field]() ||
+		reflect.TypeFor[flowspec.Need]() != reflect.TypeFor[claimrules.Need]() {
 		t.Fatal("flowspec.Field or flowspec.Need is a type of its own: alias claimrules'")
 	}
 	if !reflect.DeepEqual(flowspec.Fields(), claimrules.Fields()) ||

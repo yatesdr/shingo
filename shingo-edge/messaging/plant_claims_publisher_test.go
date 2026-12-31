@@ -36,11 +36,11 @@ func seedClaimsProcess(t *testing.T, db *store.DB, name string, styles, claims i
 		t.Fatalf("create process %s: %v", name, err)
 	}
 	ids := make([]int64, 0, styles)
-	for i := 0; i < styles; i++ {
+	for i := range styles {
 		sid, err := db.CreateStyle(fmt.Sprintf("%s-S-%03d", name, i), "", pid)
 		testutil.MustNoErr(t, err, "create style")
 		ids = append(ids, sid)
-		for j := 0; j < claims; j++ {
+		for j := range claims {
 			if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 				StyleID:       sid,
 				CoreNodeName:  fmt.Sprintf("N-%d", j),
@@ -99,7 +99,7 @@ func TestPlantClaimsPublisher_BuildProcessQueryCountIsConstant(t *testing.T) {
 	for i := 2; i < 8; i++ {
 		sid, err := db.CreateStyle(fmt.Sprintf("SMALL-S-%03d", i), "", pid)
 		testutil.MustNoErr(t, err, "create style")
-		for j := 0; j < 2; j++ {
+		for j := range 2 {
 			if _, err := db.UpsertStyleNodeClaim(domain.CoreNodeKinds{}, processes.NodeClaimInput{
 				StyleID: sid, CoreNodeName: fmt.Sprintf("N-%d", j),
 				Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSequential,

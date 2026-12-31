@@ -47,7 +47,7 @@ func styleindexList(root string) (string, error) {
 			return "", err
 		}
 		title := ""
-		for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
 			if t := strings.TrimLeft(line, "#"); t != line && strings.HasPrefix(t, " ") {
 				title = strings.TrimSpace(t)
 				break

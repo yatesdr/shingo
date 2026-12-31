@@ -5,6 +5,7 @@ package store_test
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,12 +81,7 @@ func seedAskRows(t *testing.T, db *store.DB) askFixture {
 }
 
 func idsHave(ids []int64, id int64) bool {
-	for _, x := range ids {
-		if x == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ids, id)
 }
 
 func orderIDs(os []*orders.Order) []int64 {

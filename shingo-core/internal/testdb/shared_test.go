@@ -89,15 +89,13 @@ func TestOpenShared_SetupStandardDataIdempotent(t *testing.T) {
 	// produces, where every test's fixture helper calls SetupStandardData.
 	var wg sync.WaitGroup
 	errs := make(chan error, 16)
-	for i := 0; i < 16; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 16 {
+		wg.Go(func() {
 			sd := SetupStandardData(t, db)
 			if sd.StorageNode.ID != sd1.StorageNode.ID {
 				errs <- nil // shape drift; detect via ID compare below
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

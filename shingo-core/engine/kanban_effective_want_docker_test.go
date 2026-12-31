@@ -275,7 +275,7 @@ func newSourcesRig(t *testing.T, name string, want int) *sourcesRig {
 func (r *sourcesRig) zone(t *testing.T, name string, n int) *nodes.Node {
 	t.Helper()
 	id := testdb.MarkedGroup(t, r.db, name)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		testutil.MustNoErr(t, r.db.CreateNode(&nodes.Node{Name: name + "-P" + string(rune('A'+i)), Enabled: true, ParentID: id}), "position")
 	}
 	g, err := r.db.GetNode(*id)

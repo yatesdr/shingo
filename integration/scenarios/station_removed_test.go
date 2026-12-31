@@ -244,7 +244,7 @@ func TestScenario_RemovedStationIsAddressedByNothing(t *testing.T) {
 	_, err = db.Exec(`INSERT INTO bin_placements (seq, bin_id, source, to_node_id, to_station_uid, to_era, to_applied)
 		VALUES (900000, $1, 'arrival', $2, $3, 1, 0)`, b.ID, seat.ID, live)
 	mustNil(t, err, "the cart's landing")
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: part,
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: part,
 		Parts: 1, CartPresent: true, CartPart: part, CartPartRecorded: true}
 	body, err := json.Marshal(map[string]any{"seat": 1, "node": seat.Name, "rule": protocol.CountRuleVersion,
 		"in": in, "out": protocol.Stroke(in), "cart": b.ID, "told": 900000})

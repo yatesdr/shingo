@@ -44,8 +44,7 @@ func TestSSEReconcileLoop_PromotesStaleConnecting(t *testing.T) {
 	// This manager's own interval — no package global to leak into others.
 	mgr.SetSSETimingsForTest(0, 10*time.Millisecond)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go mgr.sseReconcileLoop(ctx)
 
 	deadline := time.After(2 * time.Second)

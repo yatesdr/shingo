@@ -781,7 +781,7 @@ func parkedOnCellLock(gid, by string) bool {
 	for ; n == len(buf); n = runtime.Stack(buf, true) {
 		buf = make([]byte, 2*len(buf))
 	}
-	for _, g := range strings.Split(string(buf[:n]), "\n\n") {
+	for g := range strings.SplitSeq(string(buf[:n]), "\n\n") {
 		if !strings.HasPrefix(g, "goroutine "+gid+" [sync.Mutex.Lock") {
 			continue
 		}

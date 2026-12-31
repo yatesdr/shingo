@@ -554,7 +554,7 @@ func countedSeat(t *testing.T, db *store.DB, binType int64, station, seat string
 		RETURNING id`, binType).Scan(&cart), "its cart")
 	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO bin_placements (seq, bin_id, source, to_node_id, to_station_uid, to_era, to_applied)
 		VALUES (5000 + $1, $1, 'arrival', $2, $3, 1, 0) RETURNING seq`, cart, nodeID, station).Scan(&stamp), "its arrival")
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 10}
 	draw, err := json.Marshal(map[string]any{"seat": 11, "node": seat, "rule": protocol.CountRuleVersion,
 		"in": in, "out": protocol.Stroke(in), "cart": cart, "told": stamp})
@@ -663,7 +663,7 @@ func TestHandleLogPage_APersonsCountIsDeclaredAtItsRowAndFiresOnce(t *testing.T)
 	bt := testdb.SetupStandardData(t, db).BinType.ID
 	var nodeID int64
 	testutil.MustNoErr(t, db.QueryRow(`INSERT INTO nodes (name) VALUES ('PERSONS-SEAT') RETURNING id`).Scan(&nodeID), "the node")
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 10}
 	run := func(uid string) (cart int64, told, bins, declared []string) {
 		t.Helper()

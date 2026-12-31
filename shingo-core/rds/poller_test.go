@@ -364,19 +364,17 @@ func TestPollerConcurrentTrackDuringPoll(t *testing.T) {
 	defer srv.Close()
 
 	p := NewPoller(client, &mockPollerEmitter{}, &mockResolver{}, time.Minute)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		p.Track(fmt.Sprintf("rds-%d", i))
 	}
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 50; i++ {
+	wg.Go(func() {
+		for i := range 50 {
 			p.Track(fmt.Sprintf("rds-new-%d", i))
 			p.Untrack(fmt.Sprintf("rds-new-%d", i))
 		}
-	}()
+	})
 
 	p.poll()
 	wg.Wait()

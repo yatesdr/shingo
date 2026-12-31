@@ -166,8 +166,8 @@ func TestRecipeAdvanced_IsFlowAdvancedLessWhatARecipeMayNotSay(t *testing.T) {
 	keys := func(v any) map[string]bool {
 		out := map[string]bool{}
 		rt := reflect.TypeOf(v)
-		for i := 0; i < rt.NumField(); i++ {
-			out[strings.Split(rt.Field(i).Tag.Get("json"), ",")[0]] = true
+		for field := range rt.Fields() {
+			out[strings.Split(field.Tag.Get("json"), ",")[0]] = true
 		}
 		return out
 	}
@@ -184,8 +184,8 @@ func TestRecipeAdvanced_IsFlowAdvancedLessWhatARecipeMayNotSay(t *testing.T) {
 
 	var g RecipeAdvanced
 	rv := reflect.ValueOf(&g).Elem()
-	for i := 0; i < rv.NumField(); i++ {
-		switch f := rv.Field(i); f.Kind() {
+	for _, field := range rv.Fields() {
+		switch f := field; f.Kind() {
 		case reflect.Bool:
 			f.SetBool(true)
 		case reflect.Int:

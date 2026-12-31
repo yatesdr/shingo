@@ -696,8 +696,7 @@ func ownProcessNodes(o *orders.Order) []string {
 // row for that cart (domain.StepNode). A row in hand from birth has no pick
 // node, and an order with no row for the cart names none: o.SourceNode, then.
 func CartPickNode(o *orders.Order, binID int64) string {
-	for i := len(o.Carts) - 1; i >= 0; i-- {
-		c := o.Carts[i]
+	for _, c := range slices.Backward(o.Carts) {
 		if c.BinID != binID {
 			continue
 		}

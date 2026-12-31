@@ -49,7 +49,7 @@ func (r *kanbanRig) foundIsPool(when string) {
 // pinFly is fly, sampling after each pass.
 func (r *kanbanRig) pinFly(when string) {
 	r.t.Helper()
-	for pass := 0; pass < 12; pass++ {
+	for pass := range 12 {
 		r.eng.RunFulfillmentScan()
 		moved := false
 		for _, o := range r.live() {
@@ -114,7 +114,7 @@ func (r *kanbanRig) typeAt(node string) string {
 func (r *kanbanRig) change(when, part, code string) {
 	r.t.Helper()
 	r.openChangeover(part)
-	for round := 0; round < 24; round++ {
+	for round := range 24 {
 		r.tick()
 		r.foundIsPool(fmt.Sprintf("%s, round %d, ticked", when, round))
 		r.pinFly(fmt.Sprintf("%s, round %d, the arm", when, round))
@@ -276,7 +276,7 @@ func TestKanbanPin_TheRaidSteady(t *testing.T) {
 	r := newKanbanRig(t)
 	stock := r.stockSM()
 	s := rigSides[0]
-	for cycle := 0; cycle < 3; cycle++ {
+	for cycle := range 3 {
 		r.tick()
 		r.leave(s)
 		r.tick()

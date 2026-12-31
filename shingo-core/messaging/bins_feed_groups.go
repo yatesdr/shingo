@@ -3,6 +3,7 @@ package messaging
 import (
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 
 	"shingo/protocol"
@@ -74,7 +75,7 @@ func (s *CoreDataService) indexBinWatchGroups(station string, list *protocol.Bin
 	for _, n := range resolved {
 		ids = append(ids, n.ID)
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 	windows, err := s.db.ConsumeWindowsAt(ids)
 	if err != nil {
 		log.Printf("core_feeds: bins watch for %s: consume windows: %v — groups left out", station, err)
@@ -226,7 +227,7 @@ func binsReadIDs(places map[int64]*nodes.Node, groups []watchGroup) []int64 {
 	for id := range seen {
 		ids = append(ids, id)
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 	return ids
 }
 

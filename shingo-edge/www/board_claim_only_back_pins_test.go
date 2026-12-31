@@ -112,7 +112,7 @@ func holdToteAtBack(t *testing.T, eng *engine.Engine) {
 	t.Helper()
 	perLayer, onCart := 4, 8
 	var why string
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		watched := eng.StationService().WatchedBinNodes()
 		listDigest, err := protocol.BinWatchDigest(watched)
 		testutil.MustNoErr(t, err, "watch digest")

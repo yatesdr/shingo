@@ -30,14 +30,14 @@ func tailBlocks() []fleet.OrderBlock {
 // a read naming a robot all produced the same append.
 func TestReleaseOrder_RefusesWhenVehicleReadFails(t *testing.T) {
 	t.Parallel()
-	var addBlocksCalls int32
+	var addBlocksCalls atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/orderDetails/sg-9-abc":
 			w.WriteHeader(http.StatusInternalServerError)
 		case "/addBlocks":
-			atomic.AddInt32(&addBlocksCalls, 1)
+			addBlocksCalls.Add(1)
 			w.Write([]byte(`{"code":0,"msg":"ok"}`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -55,7 +55,7 @@ func TestReleaseOrder_RefusesWhenVehicleReadFails(t *testing.T) {
 	if !strings.Contains(err.Error(), "did not answer") {
 		t.Fatalf("the refusal must name which fact was missing; got %q", err)
 	}
-	if n := atomic.LoadInt32(&addBlocksCalls); n != 0 {
+	if n := addBlocksCalls.Load(); n != 0 {
 		t.Fatalf("nothing may be appended after a refusal; addBlocks called %d times", n)
 	}
 }
@@ -64,7 +64,7 @@ func TestReleaseOrder_RefusesWhenVehicleReadFails(t *testing.T) {
 // "no such order", which arrives as a read error, takes the same refusal.
 func TestReleaseOrder_RefusesWhenRDSDoesNotHoldTheOrder(t *testing.T) {
 	t.Parallel()
-	var addBlocksCalls int32
+	var addBlocksCalls atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -72,7 +72,7 @@ func TestReleaseOrder_RefusesWhenRDSDoesNotHoldTheOrder(t *testing.T) {
 			// code=0 with no order id: RDS's shape for "nothing here".
 			w.Write([]byte(`{"code":0,"msg":"ok"}`))
 		case "/addBlocks":
-			atomic.AddInt32(&addBlocksCalls, 1)
+			addBlocksCalls.Add(1)
 			w.Write([]byte(`{"code":0,"msg":"ok"}`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -86,7 +86,7 @@ func TestReleaseOrder_RefusesWhenRDSDoesNotHoldTheOrder(t *testing.T) {
 	if err := adapter.ReleaseOrder("sg-9-gone", tailBlocks(), true); err == nil {
 		t.Fatal("an order RDS does not hold must refuse the append")
 	}
-	if n := atomic.LoadInt32(&addBlocksCalls); n != 0 {
+	if n := addBlocksCalls.Load(); n != 0 {
 		t.Fatalf("nothing may be appended after a refusal; addBlocks called %d times", n)
 	}
 }
@@ -96,14 +96,14 @@ func TestReleaseOrder_RefusesWhenRDSDoesNotHoldTheOrder(t *testing.T) {
 // is nobody to hand them to.
 func TestReleaseOrder_RefusesWhenNoVehicleIsAssigned(t *testing.T) {
 	t.Parallel()
-	var addBlocksCalls int32
+	var addBlocksCalls atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/orderDetails/sg-9-idle":
 			w.Write([]byte(`{"code":0,"msg":"ok","id":"sg-9-idle","state":"WAITING","vehicle":""}`))
 		case "/addBlocks":
-			atomic.AddInt32(&addBlocksCalls, 1)
+			addBlocksCalls.Add(1)
 			w.Write([]byte(`{"code":0,"msg":"ok"}`))
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -121,7 +121,7 @@ func TestReleaseOrder_RefusesWhenNoVehicleIsAssigned(t *testing.T) {
 	if !strings.Contains(err.Error(), "no assigned vehicle") {
 		t.Fatalf("the refusal must name the missing robot; got %q", err)
 	}
-	if n := atomic.LoadInt32(&addBlocksCalls); n != 0 {
+	if n := addBlocksCalls.Load(); n != 0 {
 		t.Fatalf("nothing may be appended after a refusal; addBlocks called %d times", n)
 	}
 }

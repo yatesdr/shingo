@@ -80,7 +80,6 @@ func TestReleasePoints(t *testing.T) {
 			"found=true enters=[RP-PRESS,RP-B,RP-OUT] awaits=[]; " +
 				"found=true enters=[RP-PRESS] awaits=[rp-r1@RP-PRESS co=false]"},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r := newReleaseRig(t)

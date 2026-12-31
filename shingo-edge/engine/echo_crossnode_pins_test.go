@@ -285,7 +285,7 @@ func TestPinEcho_CoreAuthoredRowTakesTheDeliveryNodeGuess(t *testing.T) {
 		OrderUUID: "core-authored-1", OrderType: protocol.OrderTypeRetrieveEmpty, Status: string(protocol.StatusQueued),
 		Quantity: 1, SourceNode: "EMPTY-MKT", DeliveryNode: n.bCore, RetrieveEmpty: true,
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		_, err := n.eng.ApplyOrderProjection(p)
 		testutil.MustNoErr(t, err, "apply projection")
 		row, err := n.db.GetOrderByUUID(p.OrderUUID)

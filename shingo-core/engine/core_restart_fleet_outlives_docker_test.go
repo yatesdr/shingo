@@ -357,7 +357,7 @@ func (m *mailCatcher) subjects(subject string) []string {
 // header is the value of a message's header line, "" when it has none.
 func header(msg, name string) string {
 	head, _, _ := strings.Cut(msg, "\r\n\r\n")
-	for _, line := range strings.Split(head, "\r\n") {
+	for line := range strings.SplitSeq(head, "\r\n") {
 		if v, ok := strings.CutPrefix(line, name+": "); ok {
 			return v
 		}

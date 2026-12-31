@@ -29,10 +29,10 @@ import (
 // hashing it would stale every open preview.
 // PIN: TestFlowFingerprintColumnsAreCloneClaimColumnsPlusID, TestFlowFingerprintColumns_AreTheStructsOwnTags.
 func FlowFingerprintColumns() []string {
-	t := reflect.TypeOf(fingerprintClaim{})
+	t := reflect.TypeFor[fingerprintClaim]()
 	out := make([]string, 0, t.NumField())
-	for i := 0; i < t.NumField(); i++ {
-		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+	for field := range t.Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		if name != "" && name != "-" {
 			out = append(out, name)
 		}

@@ -111,10 +111,9 @@ func (s *PayloadService) CreateFromFloor(station string, req protocol.PartCreate
 	if err := s.checkSets(sets); err != nil {
 		return nil, false, err
 	}
-	submit := floorSubmit{StationUID: station, PartCreateRequest: protocol.PartCreateRequest{
+	submit := floorSubmit{StationUID: station,
 		ProcessID: req.ProcessID, PartNumber: p.Code, StandardPack: p.UOPCapacity, BinTypeCode: bt.Code,
-		CATID: catid, ToteLayers: p.ToteLayers, UOPPerTote: p.UOPPerTote,
-	}}
+		CATID: catid, ToteLayers: p.ToteLayers, UOPPerTote: p.UOPPerTote}
 	record, err := json.Marshal(submit)
 	if err != nil {
 		return nil, false, err

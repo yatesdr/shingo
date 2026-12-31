@@ -173,7 +173,7 @@ func cssRules(block string) []cssRule {
 	var out []cssRule
 	for _, m := range cssRuleRe.FindAllStringSubmatch(block, -1) {
 		d := map[string]string{}
-		for _, decl := range strings.Split(m[2], ";") {
+		for decl := range strings.SplitSeq(m[2], ";") {
 			p, v, ok := strings.Cut(decl, ":")
 			if ok {
 				d[strings.TrimSpace(p)] = strings.TrimSpace(v)

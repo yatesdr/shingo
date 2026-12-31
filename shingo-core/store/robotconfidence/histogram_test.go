@@ -14,18 +14,18 @@ func TestHist_WindowSumAgreesWithRawPercentile(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewSource(20260807))
 
-	for trial := 0; trial < 200; trial++ {
+	for trial := range 200 {
 		// Several "days", each with its own distribution, summed into a window.
 		var window Hist
 		var raw []float64
 		days := 1 + rng.Intn(30)
-		for d := 0; d < days; d++ {
+		for range days {
 			var day Hist
 			n := rng.Intn(120)
 			// Each day skews differently, so the window is not a single
 			// distribution sampled repeatedly.
 			lo := rng.Float64() * 0.6
-			for i := 0; i < n; i++ {
+			for range n {
 				var v float64
 				switch rng.Intn(6) {
 				case 0:
@@ -84,7 +84,7 @@ func TestHist_VendorThresholdsAreOnBinEdges(t *testing.T) {
 func TestHist_AllSentinelBandsExactlyZero(t *testing.T) {
 	t.Parallel()
 	var h Hist
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		h.Add(math.Copysign(0, -1)) // the real wire value; -0.0 is not a Go literal
 	}
 	got, ok := h.PercentileEstimate(0.50)
@@ -105,10 +105,10 @@ func TestHist_AllSentinelBandsExactlyZero(t *testing.T) {
 func TestHist_CarriesBothPopulations(t *testing.T) {
 	t.Parallel()
 	var h Hist
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		h.Add(math.Copysign(0, -1))
 	}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		h.Add(0.90)
 	}
 

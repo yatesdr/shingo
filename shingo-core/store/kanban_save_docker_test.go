@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -112,12 +113,7 @@ func TestSaveKanban_AuditsEachChangeOnce(t *testing.T) {
 }
 
 func contains(xs []string, x string) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(xs, x)
 }
 
 // A save of several families' pools writes one row per family whose pool it changed, named by
@@ -173,8 +169,8 @@ func TestSaveKanban_PoolRowsComeInFamilyCodeOrder(t *testing.T) {
 	rows, err := db.ListEntityAudit("node", *k)
 	testutil.MustNoErr(t, err, "audit")
 	got := []string{}
-	for i := len(rows) - 1; i >= 0; i-- { // newest first: read back to the order written
-		got = append(got, fmt.Sprintf("%s %s>%s", rows[i].Action, rows[i].OldValue, rows[i].NewValue))
+	for _, row := range slices.Backward(rows) { // newest first: read back to the order written
+		got = append(got, fmt.Sprintf("%s %s>%s", row.Action, row.OldValue, row.NewValue))
 	}
 	want := []string{"kanban:pool:SKO-ALPHA >1", "kanban:pool:SKO-BRAVO >2", "kanban:pool:SKO-CHARLIE >3",
 		"kanban:pool:SKO-DELTA >4", "kanban:pool:SKO-ECHO >5"}

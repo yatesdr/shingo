@@ -15,6 +15,7 @@ package scenarios
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -144,9 +145,9 @@ func (c *ksrCell) ppSeen(m ppMark) string {
 	rows, err := audit.ListBinUOPByBin(db.DB, bin.ID, 500, 0)
 	mustNil(c.t, err, "ledger")
 	var ops []string
-	for i := len(rows) - 1; i >= 0; i-- {
-		if rows[i].ID > m.ledger {
-			ops = append(ops, rows[i].Op)
+	for _, row := range slices.Backward(rows) {
+		if row.ID > m.ledger {
+			ops = append(ops, row.Op)
 		}
 	}
 	var cms int64
@@ -376,7 +377,6 @@ func ppFinishLaterRows() []ppRow {
 func TestProducePartialsPin_LiftDoors(t *testing.T) {
 	t.Parallel()
 	for _, r := range ppRows() {
-		r := r
 		t.Run(r.name(), func(t *testing.T) {
 			t.Parallel()
 			got := ppRun(t, r)
@@ -480,7 +480,6 @@ func (c *ksrCell) ppHeldPartial(label string, n int) {
 func TestProducePartials_TheLineFinishesItsPartial(t *testing.T) {
 	t.Parallel()
 	for _, mode := range protocol.ConfigurableSwapModes() {
-		mode := mode
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
 			c := ppCell(t, mode, ppPartial, true)
@@ -527,7 +526,6 @@ func TestProducePartials_ASequentialPairSendsItsPartialHome(t *testing.T) {
 	t.Parallel()
 	const home17 = "at=KSR-HOME uop=17 part=KSR-PA ledger=set_for_production,manifest_confirmed cms=0"
 	for _, door := range []string{"request", "changeover"} {
-		door := door
 		t.Run(door, func(t *testing.T) {
 			t.Parallel()
 			c := ppCellOf(t, ksrOpts{role: protocol.ClaimRoleProduce, mode: protocol.SwapModeSequential, plain: true, pair: true},

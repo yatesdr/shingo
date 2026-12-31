@@ -38,7 +38,7 @@ func CSSBareClassSelectors(src string) []string {
 		if sel == "" || strings.HasPrefix(sel, "@") {
 			continue
 		}
-		for _, part := range strings.Split(sel, ",") {
+		for part := range strings.SplitSeq(sel, ",") {
 			if mm := bareClassPattern.FindStringSubmatch(strings.TrimSpace(part)); mm != nil {
 				seen[mm[1]] = true
 			}

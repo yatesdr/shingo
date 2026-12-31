@@ -3,7 +3,6 @@
 package simwarlink
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -47,8 +46,7 @@ func TestFakeHandshakeWithRealManager(t *testing.T) {
 		},
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	fake := NewFakeClient(ctx, cfg.Sim, clock.Real())
 
 	// db=nil is safe: the WarLink poll loop does discovery only; reporting-point

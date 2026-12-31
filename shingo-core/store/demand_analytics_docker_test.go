@@ -159,7 +159,7 @@ func TestOrphanRateBuckets_BucketsOnCreatedAt(t *testing.T) {
 
 	// Hour 0: 1 orphan (never aged — the sweep has not reached it) + 3 normals.
 	insertOrder(t, db, "S1", "confirmed", "v", protocol.OriginClassOrphan, nil, base.Add(5*time.Minute), nil)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		insertOrder(t, db, "S1", "confirmed", "v", "attached", nil,
 			base.Add(time.Duration(10+i)*time.Minute), nil)
 	}
@@ -168,7 +168,7 @@ func TestOrphanRateBuckets_BucketsOnCreatedAt(t *testing.T) {
 	aged := h2.Add(time.Hour)
 	insertOrder(t, db, "S1", "confirmed", "v", protocol.OriginClassOrphan, nil, h2.Add(time.Minute), &aged)
 	insertOrder(t, db, "S1", "confirmed", "v", protocol.OriginClassOrphan, nil, h2.Add(2*time.Minute), nil)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		insertOrder(t, db, "S1", "confirmed", "v", "attached", nil,
 			h2.Add(time.Duration(5+i)*time.Minute), nil)
 	}

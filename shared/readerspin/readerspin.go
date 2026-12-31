@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -366,12 +367,7 @@ func (d *Difference) covers(key string) (string, bool, error) {
 }
 
 func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 // Differences decodes the checked-in table.
@@ -422,7 +418,7 @@ func Classify(rows []Difference, key string) (*Difference, string, error) {
 // starting with # and blank lines are not values.
 func GoldenKeys(text string) []string {
 	var keys []string
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

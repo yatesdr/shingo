@@ -4,6 +4,7 @@ import (
 	"container/heap"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"shingocore/domain"
@@ -115,10 +116,8 @@ func (s *Scene) reason(lanes []LaneMouth, open []bool, picked []string, n string
 		if n == l.WayIn {
 			return whose(lanes, l) + " way in", KindWayIn
 		}
-		for _, p := range l.Path {
-			if p == n {
-				return "On " + lower(whose(lanes, l)) + " path", KindOnPath
-			}
+		if slices.Contains(l.Path, n) {
+			return "On " + lower(whose(lanes, l)) + " path", KindOnPath
 		}
 	}
 	for i, l := range lanes {

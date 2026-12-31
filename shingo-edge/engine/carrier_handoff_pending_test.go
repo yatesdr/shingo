@@ -32,7 +32,7 @@ func TestPinH5_LandingSubjectThenDeliveredKeepsTheTicks(t *testing.T) {
 
 	const bin, epoch, n, k = int64(9101), int64(4), 100, 3
 	eng.HandleBinLanded(landing("HPL1-NODE", bin, epoch, n, "PART-HPL1", 11))
-	for i := 0; i < k; i++ {
+	for range k {
 		tickConsume(eng, processID, styleID, 1)
 	}
 	deliver(t, eng, nodeID, "uuid-hpl1", "HPL1-NODE", bin)
@@ -53,7 +53,7 @@ func TestPinH4_RedeliveredLandingSubjectKeepsTheTicks(t *testing.T) {
 
 	l := landing("HPL2-NODE", 9102, 4, 100, "PART-HPL2", 12)
 	eng.HandleBinLanded(l)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		tickConsume(eng, processID, styleID, 1)
 	}
 	eng.HandleBinLanded(l)

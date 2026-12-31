@@ -497,7 +497,7 @@ func (d *Doc) attrs(tag string, b Block, at int) {
 		}
 		line := b.LineAt(at + m[0])
 		if strings.EqualFold(tag[m[2]:m[3]], "srcset") {
-			for _, cand := range strings.Split(v, ",") {
+			for cand := range strings.SplitSeq(v, ",") {
 				if f := strings.Fields(cand); len(f) > 0 {
 					d.Links = append(d.Links, Ref{line, f[0], HTMLAttr})
 				}
@@ -590,7 +590,7 @@ func Tracked(root string) ([]string, error) {
 		return nil, fmt.Errorf("git ls-files: %v: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	var paths []string
-	for _, p := range strings.Split(string(out), "\x00") {
+	for p := range strings.SplitSeq(string(out), "\x00") {
 		if p != "" {
 			paths = append(paths, p)
 		}

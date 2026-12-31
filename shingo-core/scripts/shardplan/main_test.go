@@ -62,7 +62,7 @@ func TestPack_CoversEveryPackageExactlyOnce(t *testing.T) {
 func TestPack_IsDeterministic(t *testing.T) {
 	pkgs := keys(realTimings)
 	first, _ := pack(pkgs, realTimings, 6)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		// Shuffle the input order: the partition must depend on the SET and
 		// the timings, never on the order `go list` happened to emit. Every
 		// shard is handed the same plan, so an order-sensitive packer would

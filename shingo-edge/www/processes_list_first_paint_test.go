@@ -62,11 +62,11 @@ func TestProcessesPage_FirstPaintRowsAreTheListRows(t *testing.T) {
 	testutil.MustNoErr(t, json.Unmarshal([]byte(get("/api/processes")), &api), "decode /api/processes")
 	page := get("/processes")
 	const open = `data-processes='`
-	i := strings.Index(page, open)
-	if i < 0 {
+	_, after, ok := strings.Cut(page, open)
+	if !ok {
 		t.Fatal("the page carries no data-processes")
 	}
-	rest := page[i+len(open):]
+	rest := after
 	var painted []map[string]any
 	testutil.MustNoErr(t, json.Unmarshal([]byte(html.UnescapeString(rest[:strings.IndexByte(rest, '\'')])), &painted), "decode data-processes")
 

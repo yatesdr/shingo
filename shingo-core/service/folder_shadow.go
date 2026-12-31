@@ -2,9 +2,11 @@ package service
 
 import (
 	"log"
+	"maps"
 	"shingo/protocol/lockcheck"
 	"shingocore/internal/lockorder"
 	"sort"
+	"strings"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 )
 
@@ -41,9 +43,7 @@ func FolderShadowTally() map[string]int {
 	folderShadowTally.mu.Lock()
 	defer folderShadowTally.mu.Unlock()
 	out := make(map[string]int, len(folderShadowTally.coordinator))
-	for k, v := range folderShadowTally.coordinator {
-		out[k] = v
-	}
+	maps.Copy(out, folderShadowTally.coordinator)
 	return out
 }
 
@@ -55,9 +55,7 @@ func FolderShadowOrdinary() map[string]int {
 	folderShadowTally.mu.Lock()
 	defer folderShadowTally.mu.Unlock()
 	out := make(map[string]int, len(folderShadowTally.ordinary))
-	for k, v := range folderShadowTally.ordinary {
-		out[k] = v
-	}
+	maps.Copy(out, folderShadowTally.ordinary)
 	return out
 }
 
@@ -68,9 +66,7 @@ func FolderShadowSampled() map[string]int {
 	folderShadowTally.mu.Lock()
 	defer folderShadowTally.mu.Unlock()
 	out := make(map[string]int, len(folderShadowTally.seen))
-	for k, v := range folderShadowTally.seen {
-		out[k] = v
-	}
+	maps.Copy(out, folderShadowTally.seen)
 	return out
 }
 
@@ -162,14 +158,14 @@ func FolderShadowLine() string {
 	if len(sites) == 0 {
 		return "NO SITE SAMPLED YET"
 	}
-	out := ""
+	var out strings.Builder
 	for i, s := range sites {
 		if i > 0 {
-			out += "; "
+			out.WriteString("; ")
 		}
-		out += s + " " + itoa(coord[s]) + "/" + itoa(ord[s]) + "/" + itoa(seen[s])
+		out.WriteString(s + " " + itoa(coord[s]) + "/" + itoa(ord[s]) + "/" + itoa(seen[s]))
 	}
-	return out
+	return out.String()
 }
 
 // sampledSites returns the sites that have been asked, sorted. Keyed on the

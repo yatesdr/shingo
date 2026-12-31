@@ -96,7 +96,7 @@ func TestDoorbell_OnlyTheStoreInsertsIntoOutbox(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for _, line := range strings.Split(string(src), "\n") {
+		for line := range strings.SplitSeq(string(src), "\n") {
 			if outboxInsert.MatchString(line) && !strings.HasPrefix(strings.TrimSpace(line), "//") {
 				found = append(found, filepath.ToSlash(path))
 			}

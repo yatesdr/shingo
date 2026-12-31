@@ -112,7 +112,7 @@ func TestLoaderOutbound_IsFiledAtTheLoad_EdgeBorn(t *testing.T) {
 // problem. One door logged only on error, so the log showed half the orders.
 func TestLoaderOutbound_ConfirmAndLoadTogetherFileOne(t *testing.T) {
 	t.Parallel()
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		window := "SC-ATLOAD-RACE-" + string(rune('A'+i))
 		eng, db, core, _, nodeID := scLoaderEngine(t, window)
 		core.set(window, true, "")

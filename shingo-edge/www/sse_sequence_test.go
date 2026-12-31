@@ -123,11 +123,10 @@ func TestSSE_FramesAndHeartbeatCarryTheHubSequence(t *testing.T) {
 	hub := NewEventHub()
 	hub.keepalive = 40 * time.Millisecond
 	hub.Start()
-	defer hub.Stop()
+	t.Cleanup(hub.Stop)
 	srv := httptest.NewServer(http.HandlerFunc(hub.HandleSSE))
-	defer srv.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(srv.Close) // not a defer: it waits for the streams, which end with t.Context()
+	ctx := t.Context()
 
 	hub.Broadcast(SSEEvent{Type: "order-update", Data: 0})
 	time.Sleep(20 * time.Millisecond)
@@ -170,11 +169,10 @@ func TestSSE_HeartbeatSeqCountsOnlyTheClientsTopics(t *testing.T) {
 	hub := NewEventHub()
 	hub.keepalive = 40 * time.Millisecond
 	hub.Start()
-	defer hub.Stop()
+	t.Cleanup(hub.Stop)
 	srv := httptest.NewServer(http.HandlerFunc(hub.HandleSSE))
-	defer srv.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(srv.Close) // not a defer: it waits for the streams, which end with t.Context()
+	ctx := t.Context()
 
 	ch := sseFrames(t, ctx, srv.URL+"/events?topics=bins,order-update")
 	if _, ok := nextFrame(t, ch, "connected", frameWait); !ok {
@@ -204,11 +202,10 @@ func TestSSE_HonoursTopics(t *testing.T) {
 	t.Parallel()
 	hub := NewEventHub()
 	hub.Start()
-	defer hub.Stop()
+	t.Cleanup(hub.Stop)
 	srv := httptest.NewServer(http.HandlerFunc(hub.HandleSSE))
-	defer srv.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(srv.Close) // not a defer: it waits for the streams, which end with t.Context()
+	ctx := t.Context()
 
 	scoped := sseFrames(t, ctx, srv.URL+"/events?topics=order-update")
 	all := sseFrames(t, ctx, srv.URL+"/events")
@@ -243,11 +240,10 @@ func TestSSE_RobotPosReachesOnlyItsOwnStationsClient(t *testing.T) {
 	t.Parallel()
 	hub := NewEventHub()
 	hub.Start()
-	defer hub.Stop()
+	t.Cleanup(hub.Stop)
 	srv := httptest.NewServer(http.HandlerFunc(hub.HandleSSE))
-	defer srv.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(srv.Close) // not a defer: it waits for the streams, which end with t.Context()
+	ctx := t.Context()
 
 	clients := map[string]<-chan sseFrame{
 		"panel 3":  sseFrames(t, ctx, srv.URL+"/events?topics=robot-pos.3"),
@@ -381,11 +377,10 @@ func TestSSE_StreamTouchesItsStation(t *testing.T) {
 		mu.Unlock()
 	})
 	hub.Start()
-	defer hub.Stop()
+	t.Cleanup(hub.Stop)
 	srv := httptest.NewServer(http.HandlerFunc(hub.HandleSSE))
-	defer srv.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(srv.Close) // not a defer: it waits for the streams, which end with t.Context()
+	ctx := t.Context()
 
 	ch := sseFrames(t, ctx, srv.URL+"/events?station=7&topics=bins")
 	if _, ok := nextFrame(t, ch, "connected", frameWait); !ok {

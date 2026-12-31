@@ -2,6 +2,7 @@ package engine
 
 import (
 	"maps"
+	"slices"
 	"testing"
 
 	"shingoedge/store/processes"
@@ -27,10 +28,8 @@ func plannedPress(from, to []processes.NodeClaim, binTypes map[string]string,
 // seatOnly answers seat at the named nodes and SeatUnknown elsewhere.
 func seatOnly(seat Seat, names ...string) func(string) NodeState {
 	return func(n string) NodeState {
-		for _, name := range names {
-			if n == name {
-				return NodeState{Seat: seat}
-			}
+		if slices.Contains(names, n) {
+			return NodeState{Seat: seat}
 		}
 		return NodeState{}
 	}

@@ -66,7 +66,7 @@ func (op *simOperator) driveChangeovers() {
 }
 
 func (op *simOperator) earlierOpen(i int) bool {
-	for j := 0; j < i; j++ {
+	for j := range i {
 		p := op.changeovers[j]
 		if p.cfg.Process == op.changeovers[i].cfg.Process && (p.state == coWaiting || p.state == coStarted) {
 			return true

@@ -78,7 +78,7 @@ func TestDocReferences(t *testing.T) {
 func TestRunDocs_PrintsEveryFinding(t *testing.T) {
 	var body []string
 	body = append(body, "# Many", "")
-	for i := 0; i < maxShown+5; i++ {
+	for i := range maxShown + 5 {
 		body = append(body, fmt.Sprintf("`gone/file%d.go`", i))
 	}
 	var buf bytes.Buffer

@@ -180,7 +180,7 @@ func TestFloor_IsSilentWhenItFreesNobody(t *testing.T) {
 	// Three passes, because a floor that records once per ORDER rather than once
 	// per RELEASE would look clean on a single pass and produce a rising count on
 	// a real plant, where the same blocked order is swept every minute all shift.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if freed := d.SweepLaneWaiters(); freed != 0 {
 			t.Fatalf("pass %d reported %d release(s) — nothing could have moved, the dig still "+
 				"holds the lane", i+1, freed)

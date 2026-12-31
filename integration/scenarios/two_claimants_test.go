@@ -253,7 +253,7 @@ func (c *twoClaimants) pump() int {
 }
 
 func (c *twoClaimants) settle() {
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		if c.pump() == 0 {
 			time.Sleep(30 * time.Millisecond)
 			if c.pump() == 0 {
@@ -283,7 +283,7 @@ func (c *twoClaimants) eventually(what string, ok func() bool) {
 // second tick is taken only once the first pass is over.
 func (c *twoClaimants) sweep(e *claimantEdge) {
 	c.t.Helper()
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		select {
 		case e.kick.c <- time.Now():
 		case <-time.After(15 * time.Second):
@@ -733,7 +733,7 @@ func (c *twoClaimants) holdsSeatBin(o *coreorders.Order, bin int64) bool {
 func (c *twoClaimants) drive(o *coreorders.Order, states ...string) {
 	c.t.Helper()
 	for _, state := range states {
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			if _, _, deferred := c.core.sim.DriveStateWithRobot(o.VendorOrderID, state, "TC-AMR"); !deferred {
 				break
 			}

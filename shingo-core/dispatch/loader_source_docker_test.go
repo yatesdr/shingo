@@ -334,7 +334,6 @@ func TestFinder_ANamedLoaderGroupRanksAsItsPool(t *testing.T) {
 				testdb.ReserveBin(t, db, holder.ID, b.ID)
 			}},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)

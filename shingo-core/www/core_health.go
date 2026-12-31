@@ -292,10 +292,7 @@ func (h *Handlers) coreHealth(depsOK bool, depReasons []string) CoreHealth {
 	// wall-clock fact: under the sim's 10x fast-forward clock.Now() made
 	// seven real minutes read as "0d 06h 07m", which is exactly the kind of
 	// wrong number that makes a restart marker useless.
-	uptime := time.Since(bootAt)
-	if uptime < 0 {
-		uptime = 0
-	}
+	uptime := max(time.Since(bootAt), 0)
 
 	c := CoreHealth{
 		Verdict:          verdictOK,

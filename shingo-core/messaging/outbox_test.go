@@ -138,7 +138,7 @@ func TestCoreOutboxStore_ListPendingOutbox_HonoursLimit(t *testing.T) {
 	db := testdb.Open(t)
 	adapter := &coreOutboxStore{db: db}
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if err := db.EnqueueOutbox("shingo.dispatch", []byte(`{}`), "order.ack", "line-1"); err != nil {
 			t.Fatalf("enqueue %d: %v", i, err)
 		}

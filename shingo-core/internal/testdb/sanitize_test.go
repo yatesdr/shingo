@@ -104,7 +104,7 @@ func TestTestDBName_TwoSubtestsSharingTheirFirstFortyCharactersGetTwoNames(t *te
 func TestTestDBName_OneProcessNeverRepeatsAName(t *testing.T) {
 	const n = 100_001
 	seen := make(map[string]bool, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		name := nextTestDBName(t.Name())
 		if seen[name] {
 			t.Fatalf("name %d repeats %q", i+1, name)

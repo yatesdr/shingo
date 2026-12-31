@@ -555,10 +555,10 @@ func SimDerivedConstants() []ConstantProvenance {
 // makes the check total: a hand-written list of "the fields we have" would need
 // updating in the same act that the test exists to catch someone forgetting.
 func DisplayFieldPaths() []string {
-	t := reflect.TypeOf(DisplayConfig{})
+	t := reflect.TypeFor[DisplayConfig]()
 	out := make([]string, 0, t.NumField())
-	for i := 0; i < t.NumField(); i++ {
-		tag := t.Field(i).Tag.Get("yaml")
+	for field := range t.Fields() {
+		tag := field.Tag.Get("yaml")
 		if tag == "" || tag == "-" {
 			continue
 		}

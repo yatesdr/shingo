@@ -34,7 +34,7 @@ func TestPageDialogsAreTheLayers(t *testing.T) {
 		}
 		bound := map[string]bool{}
 		for _, m := range layerImport.FindAllStringSubmatch(string(body), -1) {
-			for _, name := range strings.Split(m[1], ",") {
+			for name := range strings.SplitSeq(m[1], ",") {
 				f := strings.Fields(name) // "confirm" or "confirm as uiConfirm"
 				if len(f) == 1 {
 					bound[f[0]] = true

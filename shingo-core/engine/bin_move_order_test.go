@@ -48,9 +48,9 @@ func sourceFunc(t *testing.T, path, sig string) string {
 		t.Fatalf("no %q in %s — did it move, or get renamed?", sig, path)
 	}
 	rest := src[start:]
-	end := strings.Index(rest, "\n}\n")
-	if end < 0 {
+	before, _, ok := strings.Cut(rest, "\n}\n")
+	if !ok {
 		t.Fatalf("could not find the end of %q in %s", sig, path)
 	}
-	return rest[:end]
+	return before
 }

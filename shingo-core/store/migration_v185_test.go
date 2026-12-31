@@ -52,7 +52,7 @@ func TestV185CommentTable_ReadsTheTableOfEveryStatement(t *testing.T) {
 	droppedLater := map[string]bool{"cell_config": true, "bin_loader_home_bin_types": true,
 		"cell_part_events": true, "bin_uop_delta_daily": true}
 	read := 0
-	for _, line := range strings.Split(schema.Comments, "\n") {
+	for line := range strings.SplitSeq(schema.Comments, "\n") {
 		if !strings.HasPrefix(line, "COMMENT ON ") {
 			continue
 		}

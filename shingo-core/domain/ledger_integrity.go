@@ -90,12 +90,9 @@ func (b CarrierBinding) BindingAge(now time.Time) (time.Duration, bool) {
 	if b.PayloadCode == "" || b.BoundAt == nil {
 		return 0, false
 	}
-	d := now.Sub(*b.BoundAt)
-	if d < 0 {
-		// Clock skew between the audit writer and the reader. Clamp for
-		// arithmetic; the caller says so in the title rather than the number
-		// lying about the direction.
-		d = 0
-	}
+	// Below 0 is clock skew between the audit writer and the reader. Clamp for
+	// arithmetic; the caller says so in the title rather than the number
+	// lying about the direction.
+	d := max(now.Sub(*b.BoundAt), 0)
 	return d, true
 }

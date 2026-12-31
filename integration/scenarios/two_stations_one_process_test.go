@@ -67,7 +67,7 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 	coreDB.SetConnMaxIdleTime(0)
 	coreDB.SetMaxIdleConns(8)
 	var held []*sql.Conn
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		c, err := coreDB.Conn(context.Background())
 		mustNil(t, err, "open a Core connection")
 		held = append(held, c)
@@ -183,7 +183,7 @@ func TestScenario_TwoStationsOneProcess_EachSendsOnce(t *testing.T) {
 			}
 		}
 
-		for m := 0; m < 10; m++ {
+		for range 10 {
 			beat(a)
 			time.Sleep(30 * time.Second)
 			beat(b)
@@ -240,7 +240,7 @@ func TestScenario_TwoEdges_EveryOwnedFamilyConverges(t *testing.T) {
 	coreDB.SetConnMaxIdleTime(0)
 	coreDB.SetMaxIdleConns(8)
 	var conns []*sql.Conn
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		c, err := coreDB.Conn(context.Background())
 		mustNil(t, err, "open a Core connection")
 		conns = append(conns, c)
@@ -300,7 +300,7 @@ func TestScenario_TwoEdges_EveryOwnedFamilyConverges(t *testing.T) {
 			_, err = db.EnqueueOutbox(data, "data.send")
 			return err
 		})
-		edges[i] = &ownedEdge{twinEdge: twinEdge{uid: uid, eng: eng, db: db}, catalog: catalog}
+		edges[i] = &ownedEdge{uid: uid, eng: eng, db: db, catalog: catalog}
 	}
 
 	synctest.Test(t, func(t *testing.T) {
@@ -375,7 +375,7 @@ func TestScenario_TwoEdges_EveryOwnedFamilyConverges(t *testing.T) {
 				t.Fatalf("%s: after the register Core holds cells %v at digest %q (err %v), want held with none", x.uid, held, d, err)
 			}
 		}
-		for m := 0; m < 7; m++ {
+		for range 7 {
 			beat(edges[0])
 			time.Sleep(30 * time.Second)
 			beat(edges[1])

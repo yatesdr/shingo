@@ -184,7 +184,6 @@ func TestCatidHealth_EveryItemShowsWhileTrueAndClears(t *testing.T) {
 			}},
 	}
 	for _, c := range cases {
-		c := c
 		t.Run(c.kind, func(t *testing.T) {
 			t.Parallel()
 			eng, db, pid, a, b, cm := healthRig(t, "1001")

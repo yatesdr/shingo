@@ -306,7 +306,7 @@ func TestBinWatch_AListThatMovesEveryHeartbeatIsNotFlagged(t *testing.T) {
 	eng, sent := binsEngine(t, db)
 	sid := stationIDByCode(t, db, "LDR-BINS-ST")
 	quoted := ""
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		eng.OnCoreAck(&protocol.EdgeHeartbeatAck{Feeds: map[string]string{}, Owned: ownedBinWatch(quoted)})
 		lists := watchLists(t, *sent)
 		quoted = lists[len(lists)-1].Digest // Core takes what was sent

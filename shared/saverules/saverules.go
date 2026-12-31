@@ -230,7 +230,7 @@ func (g Golden) Marshal() ([]byte, error) {
 	}
 	section := func(name string, n int, item func(i int) any) error {
 		fmt.Fprintf(&b, ",\n  %q: [", name)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			if i > 0 {
 				b.WriteString(",")
 			}

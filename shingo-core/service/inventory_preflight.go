@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"shingocore/store/bins"
 )
@@ -42,10 +43,8 @@ func (s *InventoryService) PreflightAvailability(ctx context.Context, payloads [
 		return result, nil
 	}
 
-	for _, p := range payloads {
-		if p == "" {
-			return result, ErrPreflightEmptyCode
-		}
+	if slices.Contains(payloads, "") {
+		return result, ErrPreflightEmptyCode
 	}
 
 	// Build a parameterized IN (...) clause. Postgres needs explicit

@@ -474,13 +474,7 @@ func nextRetry(attempts int, base time.Duration) time.Time {
 		base = DefaultPollInterval
 	}
 	const maxBackoff = 15 * time.Minute
-	shift := attempts - 1
-	if shift < 0 {
-		shift = 0
-	}
-	if shift > 20 {
-		shift = 20
-	}
+	shift := min(max(attempts-1, 0), 20)
 	d := time.Duration(math.Min(float64(base)*math.Pow(2, float64(shift)), float64(maxBackoff)))
 	return time.Now().Add(d)
 }

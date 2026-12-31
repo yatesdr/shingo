@@ -95,7 +95,7 @@ func (g *gitHistory) oid(path string) (string, error) {
 			return
 		}
 		g.tree = map[string]string{}
-		for _, rec := range strings.Split(string(out), "\x00") {
+		for rec := range strings.SplitSeq(string(out), "\x00") {
 			head, p, ok := strings.Cut(rec, "\t")
 			if f := strings.Fields(head); ok && len(f) == 3 && f[1] == "blob" {
 				g.tree[p] = f[2]

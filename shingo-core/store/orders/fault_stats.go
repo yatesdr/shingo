@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"shingo/protocol/clock"
@@ -100,7 +101,7 @@ faults AS (
 // robot; the other OrderScope fields are not read here). nBase is how many
 // args the query already binds, so the scope's placeholders follow them.
 func faultCTEFor(scope OrderScope, nBase int) (string, []any) {
-	cond := ""
+	var cond strings.Builder
 	var args []any
 	for _, c := range []struct{ col, val string }{
 		{RequesterColumn(scope.StationID), scope.StationID},
@@ -108,10 +109,10 @@ func faultCTEFor(scope OrderScope, nBase int) (string, []any) {
 	} {
 		if c.val != "" {
 			args = append(args, c.val)
-			cond += fmt.Sprintf(" AND o.%s = $%d", c.col, nBase+len(args))
+			cond.WriteString(fmt.Sprintf(" AND o.%s = $%d", c.col, nBase+len(args)))
 		}
 	}
-	return fmt.Sprintf(faultCTE, cond), args
+	return fmt.Sprintf(faultCTE, cond.String()), args
 }
 
 // GetFaultStats computes the Faults card over [start, end]. loc is the plant

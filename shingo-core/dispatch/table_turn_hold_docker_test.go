@@ -366,7 +366,7 @@ func TestTableTurn_TableNeverTurns(t *testing.T) {
 		t.Fatalf("press: %s", got)
 	}
 	r.table.turn(0.02, false) // the robot stopped short and stays there
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		r.d.forceTurnResend(o.ID, 0)
 		r.d.RedriveTableTurns(0)
 	}

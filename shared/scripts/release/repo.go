@@ -141,7 +141,7 @@ func ChangedPaths(root, tag string) ([]string, error) {
 	}
 	set := map[string]bool{}
 	for _, chunk := range [][]byte{diff, untracked} {
-		for _, p := range strings.Split(string(chunk), "\x00") {
+		for p := range strings.SplitSeq(string(chunk), "\x00") {
 			if p != "" {
 				set[p] = true
 			}
@@ -619,7 +619,7 @@ func tagConfigFiles(root, rev string) (map[string]map[string][]byte, error) {
 		return nil, err
 	}
 	var paths []string
-	for _, p := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for p := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if p != "" && isConfigSource(p) {
 			paths = append(paths, p)
 		}

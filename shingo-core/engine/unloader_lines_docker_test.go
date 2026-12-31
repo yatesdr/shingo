@@ -39,7 +39,7 @@ func newLinesFixture(t *testing.T, name string) linesFixture {
 	testutil.MustNoErr(t, err, "CreateGroup")
 	testdb.MarkGroup(t, db, grpID)
 	f := linesFixture{db: db}
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		n := &nodes.Node{Name: name + "-P" + string(rune('A'+i)), Enabled: true, ParentID: &grpID}
 		testutil.MustNoErr(t, db.CreateNode(n), "create position")
 		f.slots = append(f.slots, n.ID)

@@ -67,10 +67,7 @@ type logPage struct {
 // page past the end shows the oldest page.
 func pageLogEntries(all []debuglog.Entry, page int) ([]debuglog.Entry, logPage) {
 	total := len(all)
-	pages := (total + logPageSize - 1) / logPageSize
-	if pages < 1 {
-		pages = 1
-	}
+	pages := max((total+logPageSize-1)/logPageSize, 1)
 	if page < 1 {
 		page = 1
 	}

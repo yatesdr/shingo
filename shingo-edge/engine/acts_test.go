@@ -1822,7 +1822,7 @@ func TestActs_ThePileKeepsWhatWasMadeSinceThePress(t *testing.T) {
 				charSPTick(eng, processID, styleID, 3)
 				counted, made := 67, 3
 
-				for _, word := range strings.Split(comes, ", ") {
+				for word := range strings.SplitSeq(comes, ", ") {
 					switch word {
 					case "announced":
 						eng.HandleUOPAdjustment(protocol.UOPAdjustment{BinID: bin, CoreNodeName: node, NewRemaining: counted, Epoch: 3,

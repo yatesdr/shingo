@@ -434,7 +434,7 @@ func TestLogShip_PurgeNeverGoesAboveTheAppliedRow(t *testing.T) {
 	old := stationlog.Stamp(time.Now().Add(-logship.Keep - time.Hour))
 	seed := func(t *testing.T) *store.DB {
 		db := testdb.Open(t)
-		for i := 0; i < 10; i++ {
+		for range 10 {
 			_, err := stationlog.Append(db.DB, stationlog.KindCoreHeard, stationlog.Link{At: old})
 			testutil.MustNoErr(t, err, "an old row")
 		}

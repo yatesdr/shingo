@@ -509,13 +509,11 @@ func SelectUndeclaredCarriers(cs []domain.CarrierBinding, now time.Time) ([]Unde
 			continue
 		}
 		s.Flagged++
-		since := now.Sub(*c.UndeclaredCarrierAt)
-		if since < 0 {
+		since := max(now.Sub(*c.UndeclaredCarrierAt),
 			// Clock skew between the writer and the reader. Clamp for arithmetic;
 			// the cell's title says the direction rather than the number lying
 			// about it.
-			since = 0
-		}
+			0)
 		if since > longest {
 			longest = since
 		}

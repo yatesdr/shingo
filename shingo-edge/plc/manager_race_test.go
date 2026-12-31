@@ -31,10 +31,8 @@ func TestRace_ApplyWarLinkLeavesTheConfigAlone(t *testing.T) {
 	defer mgr.StopWarLinkPoller()
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 200; i++ {
+	wg.Go(func() {
+		for i := range 200 {
 			cfg.Lock()
 			cfg.WarLink.Host = fmt.Sprintf("wl%d.test", i)
 			cfg.WarLink.PollRate = time.Duration(1+i%5) * time.Millisecond
@@ -42,7 +40,7 @@ func TestRace_ApplyWarLinkLeavesTheConfigAlone(t *testing.T) {
 			cfg.Unlock()
 			mgr.ApplyWarLink(cfg.WarLinkSettings())
 		}
-	}()
+	})
 	wg.Wait()
 }
 

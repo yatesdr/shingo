@@ -99,7 +99,7 @@ func goModulePaths(t *tree) map[string]string {
 	modPath := map[string]string{}
 	for _, f := range t.files {
 		if dir, ok := strings.CutSuffix(f.path, "/go.mod"); ok && f.data != nil && !strings.Contains(dir, "/") {
-			for _, l := range strings.Split(string(f.data), "\n") {
+			for l := range strings.SplitSeq(string(f.data), "\n") {
 				if p, ok := strings.CutPrefix(strings.TrimSpace(l), "module "); ok {
 					modPath[strings.TrimSpace(p)] = dir
 				}

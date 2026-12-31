@@ -168,7 +168,7 @@ func TestV75_TheDownStepPutsTheHoldsBack(t *testing.T) {
 	}) string {
 		got := v75Keepers(t, q)
 		var out []string
-		for _, l := range strings.Split(got, "\n") {
+		for l := range strings.SplitSeq(got, "\n") {
 			if !strings.Contains(l, " '' '' '' '' NULL ''") {
 				out = append(out, l)
 			}

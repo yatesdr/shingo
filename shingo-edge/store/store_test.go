@@ -526,7 +526,7 @@ func TestReconciliationSummary_CriticalOnDeadLetter(t *testing.T) {
 	db := coverageDB(t)
 
 	id, _ := db.EnqueueOutbox([]byte(`{}`), "test")
-	for i := 0; i < MaxOutboxRetries; i++ {
+	for range MaxOutboxRetries {
 		db.IncrementOutboxRetries(id)
 	}
 

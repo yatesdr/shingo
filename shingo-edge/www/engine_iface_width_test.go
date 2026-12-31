@@ -17,8 +17,8 @@ func assertInterfaceWidth(t *testing.T, name string, rt reflect.Type, want []str
 		t.Fatalf("%s: kind = %v, want Interface", name, rt.Kind())
 	}
 	got := make(map[string]bool, rt.NumMethod())
-	for i := 0; i < rt.NumMethod(); i++ {
-		got[rt.Method(i).Name] = true
+	for method := range rt.Methods() {
+		got[method.Name] = true
 	}
 	wantSet := make(map[string]bool, len(want))
 	for _, m := range want {

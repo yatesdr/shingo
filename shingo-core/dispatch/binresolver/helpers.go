@@ -2,6 +2,7 @@ package binresolver
 
 import (
 	"fmt"
+	"slices"
 
 	"shingo/protocol"
 	"shingocore/domain"
@@ -201,11 +202,8 @@ func OfTypes(candidates []*bins.Bin, types []string) []*bins.Bin {
 	}
 	out := make([]*bins.Bin, 0, len(candidates))
 	for _, b := range candidates {
-		for _, t := range types {
-			if b.BinTypeCode == t {
-				out = append(out, b)
-				break
-			}
+		if slices.Contains(types, b.BinTypeCode) {
+			out = append(out, b)
 		}
 	}
 	return out

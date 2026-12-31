@@ -249,7 +249,7 @@ func containsAny(s string, subs []string) bool {
 func (r *kanbanRig) walk() {
 	r.t.Helper()
 	done := map[string]bool{} // vendor id | block id completed
-	for pass := 0; pass < 60; pass++ {
+	for range 60 {
 		r.eng.RunFulfillmentScan()
 		moved := false
 		for _, o := range r.live() {

@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -152,9 +153,7 @@ func TestRelease_NoWaitFollowsTheLastWorkAtTheLine(t *testing.T) {
 		InboundStaging: "IN-STAGING", OutboundStaging: "OUT-STAGING", OutboundDestination: "OUT", PairedCoreNode: "INDEX-B"}
 	to := *from
 	to.CoreNodeName = "PRESS-B"
-	for name, steps := range keepStagedLegs(from, from, &to) {
-		legs[name] = steps
-	}
+	maps.Copy(legs, keepStagedLegs(from, from, &to))
 	legs["the direct release"] = BuildReleaseSteps(from)
 	legs["the staged release"] = BuildStagedReleaseSteps(from)
 	legs["the sequential backfill"] = BuildSequentialBackfillSteps(from)

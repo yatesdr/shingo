@@ -132,7 +132,7 @@ func TestRecordKnownNodesOnly_ReadsTheListHeld(t *testing.T) {
 	}
 	few := cost()
 	big := append([]protocol.NodeInfo(nil), small...)
-	for i := 0; i < 396; i++ {
+	for i := range 396 {
 		big = append(big, protocol.NodeInfo{Name: fmt.Sprintf("N_%03d", i)})
 	}
 	e.SetCoreNodes(big, false)

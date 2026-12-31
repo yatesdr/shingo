@@ -45,7 +45,7 @@ func setupNodeGroup(t *testing.T, db *store.DB) (grp *nodes.Node, lanes []*nodes
 	// Create 2 lanes
 	lanes = make([]*nodes.Node, 2)
 	slots = make([][]*nodes.Node, 2)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		testdb.MarkGroup(t, db, grp.ID)
 		lane := &nodes.Node{
 			Name: fmt.Sprintf("GRP-1-L%d", i+1), IsSynthetic: true,
@@ -176,7 +176,7 @@ func TestGroupResolveStore_FullLane(t *testing.T) {
 	gr := &GroupResolver{DB: db}
 
 	// Fill all 3 slots of lane 0
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		createTestBinAtNode(t, db, bp.Code, slots[0][i].ID, fmt.Sprintf("BIN-FULL-%d", i))
 	}
 
@@ -379,7 +379,7 @@ func setupNodeGroup3Lane(t *testing.T, db *store.DB) (grp *nodes.Node, lanes []*
 
 	lanes = make([]*nodes.Node, 3)
 	slots = make([][]*nodes.Node, 3)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		testdb.MarkGroup(t, db, grp.ID)
 		lane := &nodes.Node{
 			Name: fmt.Sprintf("GRP-3L-L%d", i+1), IsSynthetic: true,

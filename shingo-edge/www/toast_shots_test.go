@@ -852,7 +852,7 @@ func shotChrome(t *testing.T, chrome, dir, u string, flags ...string) string {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("chrome %v: %v\n%s", flags, err, stderr.String())
 	}
-	for _, line := range strings.Split(stderr.String(), "\n") {
+	for line := range strings.SplitSeq(stderr.String(), "\n") {
 		if rendererFailure(line) {
 			t.Errorf("chrome %v: %s", flags, line)
 		}
@@ -864,8 +864,8 @@ func shotChrome(t *testing.T, chrome, dir, u string, flags ...string) string {
 func toastsUp(dom string) string {
 	var out []string
 	for _, part := range strings.Split(dom, `class="notice-text">`)[1:] {
-		if i := strings.Index(part, "<"); i >= 0 {
-			out = append(out, part[:i])
+		if before, _, ok := strings.Cut(part, "<"); ok {
+			out = append(out, before)
 		}
 	}
 	return "[" + strings.Join(out, " | ") + "]"
@@ -1746,7 +1746,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 					p.actOrders = []protocol.ChangeoverOrder{home(l1, "AMR-11", "SYN-L1-01", protocol.ChangeoverRedirect),
 						home(l1, "AMR-12", "SYN-L1-02", protocol.ChangeoverRedirect)}
 				})
-				for i := 0; i < 200; i++ {
+				for range 200 {
 					if o, err := db.GetOrderByUUID(l1.uuids["AMR-11"]); err == nil && o.SentHome {
 						return
 					}
@@ -1968,7 +1968,7 @@ func TestChangeoverConfirmShots(t *testing.T) {
 			t.Errorf("%s: the driver never finished", s.file)
 			continue
 		}
-		for _, line := range strings.Split(glass, "\n") {
+		for line := range strings.SplitSeq(glass, "\n") {
 			if strings.HasPrefix(line, "DRIVER: ") {
 				t.Errorf("%s: %s", s.file, line)
 			}

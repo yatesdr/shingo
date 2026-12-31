@@ -97,7 +97,7 @@ func bigLineStyles(p *scenefixtures.Plant, parts []string) {
 		return "BPN_005"
 	}
 	claimID := int64(900)
-	for i := 0; i < 13; i++ {
+	for i := range 13 {
 		node := press[i%len(press)]
 		if i == 0 {
 			node = "BPN_007KLM"

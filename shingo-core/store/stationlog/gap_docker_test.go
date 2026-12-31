@@ -78,8 +78,8 @@ func (g *gapWorld) stroke(parts int) json.RawMessage { return g.strokeOf("PART-A
 
 func (g *gapWorld) strokeOf(part string, parts int) json.RawMessage {
 	g.t.Helper()
-	return g.drawOf(protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume,
-		Pack: g.pack}, Part: part, Parts: parts}, 0, g.s+2)
+	return g.drawOf(protocol.StrokeInput{Role: protocol.ClaimRoleConsume,
+		Pack: g.pack, Part: part, Parts: parts}, 0, g.s+2)
 }
 
 // wantCount fails the test where bin's two counts, stored and folded, are not
@@ -353,7 +353,7 @@ func TestGap_OnePackIsTheMost(t *testing.T) {
 	g.arrive(g.s+3, g.x, g.next-1)
 	g.lift(g.s+4, g.x, g.next-1)
 	g.send("told", g.told("landing", g.s+3, g.x), "told", g.told("pickup", g.s+4, 0), "draw",
-		g.drawOf(protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume, Pack: 5},
+		g.drawOf(protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Pack: 5,
 			Part: "PART-A", Parts: 3}, 0, g.s+4))
 	g.wantCount("the next gap of the same bin", g.x, 22)
 }
@@ -389,7 +389,7 @@ func TestGap_WhatStaysOnNoBin(t *testing.T) {
 	g = newGap(t, db, "produce", 40500, 30, 500)
 	g.pickup()
 	g.send("told", g.leave(), "draw", g.drawOf(protocol.StrokeInput{
-		CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleProduce, Pack: 500}, Part: "PART-A", Parts: 2}, 0, g.s+2))
+		Role: protocol.ClaimRoleProduce, Pack: 500, Part: "PART-A", Parts: 2}, 0, g.s+2))
 	g.wantCount("a produce position", g.x, 30)
 	g.wantNoBin("a produce position", 2)
 
@@ -434,7 +434,7 @@ func TestGap_ALumpReadLateInsideTheGapChargesTheBinThatLeft(t *testing.T) {
 		g.releaseAt(g.next, audit.OpReleasedEmpty, 0)
 		g.send("release", g.releaseRow(g.x, 0))
 		g.pickup()
-		in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume, Pack: 500},
+		in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Pack: 500,
 			Part: "PART-A", Parts: c.parts}
 		body := map[string]any{"seat": 11, "node": g.node, "rule": protocol.CountRuleVersion, "in": in,
 			"out": protocol.Stroke(in), "cart": 0, "told": g.s + 2, "catch_up": "read_failed", "told_before": g.s + c.before}

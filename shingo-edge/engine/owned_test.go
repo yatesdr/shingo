@@ -47,7 +47,7 @@ func seedStyledProcess(t *testing.T, db *store.DB, name string, styles int) int6
 	t.Helper()
 	pid, err := db.CreateProcess(name, "", "", "", false)
 	testutil.MustNoErr(t, err, "create process "+name)
-	for s := 0; s < styles; s++ {
+	for s := range styles {
 		sid, err := db.CreateStyle(fmt.Sprintf("%s-S%d", name, s), "", pid)
 		testutil.MustNoErr(t, err, "create style")
 		seedProduceClaim(t, db, sid, "QA-N0", fmt.Sprintf("SYN-%s-%d", name, s))
@@ -233,7 +233,7 @@ func TestOnCoreAck_AQuietAckRunsNoStatementAndNoHash(t *testing.T) {
 			sent := 0
 			e.SetSendFunc(func(*protocol.Envelope) error { sent++; return nil })
 			// Process i has i%3+1 live styles.
-			for i := 0; i < p; i++ {
+			for i := range p {
 				seedStyledProcess(t, db, fmt.Sprintf("QA-PROC-%02d", i), i%3+1)
 			}
 
@@ -690,7 +690,7 @@ func TestOwned_ASavesPublishQuotedBackConverges(t *testing.T) {
 				return drainClaimsReports(t, db)["SAVES"]
 			}
 			coreHolds := save()
-			for i := 0; i < 4; i++ {
+			for range 4 {
 				took := save()
 				save() // published, not yet at Core when it answers
 				if !frozen {

@@ -636,7 +636,7 @@ func (w *judgedWorld) lift(seq, cart, applied int64) {
 // told.
 func (w *judgedWorld) consumeDraw(cart, told int64) json.RawMessage {
 	w.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: cart != 0, CartPart: "PART-A", CartPartRecorded: cart != 0, Count: 10}
 	b, err := json.Marshal(map[string]any{"seat": 11, "node": w.node, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": cart, "told": told})
@@ -1083,8 +1083,8 @@ func TestFold_StrictAfterAReplacementCapsTheCharge(t *testing.T) {
 	w.arrive(901, x, 0)
 	w.lift(902, x, 0)
 	w.arrive(903, b, 0)
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleProduce, Pack: 10,
-		Strict: true}, Part: "PART-A", Parts: 3}
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleProduce, Pack: 10,
+		Strict: true, Part: "PART-A", Parts: 3}
 	apply(t, db, w.station, w.page(1, "draw", w.drawOf(in, 0, 902)))
 	want := []string{fmt.Sprintf("1|draw|5|charged_to|%d|1|true|", b)}
 	if got := w.verdicts(); !reflect.DeepEqual(got, want) {
@@ -1113,7 +1113,7 @@ func (w *judgedWorld) corrections() []string {
 func TestCorrection_ACountIsAddressedOnlyToTheCartAtTheSeat(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	noCart := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume},
+	noCart := protocol.StrokeInput{Role: protocol.ClaimRoleConsume,
 		Part: "PART-A", Parts: 1}
 	for _, c := range []struct {
 		name     string
@@ -1165,7 +1165,7 @@ func TestCorrection_ACorrectionRacingNewStrokesIsAsOfItsRow(t *testing.T) {
 	w.arrive(1201, x, 0)
 	w.lift(1202, x, 0)
 	w.arrive(1203, b, 0)
-	noCart := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume},
+	noCart := protocol.StrokeInput{Role: protocol.ClaimRoleConsume,
 		Part: "PART-A", Parts: 1}
 	apply(t, db, w.station, w.page(1, "draw", w.drawOf(noCart, 0, 1202)))
 	apply(t, db, w.station, w.page(2, "draw", w.consumeDraw(b, 1203), "draw", w.consumeDraw(b, 1203)))
@@ -1225,7 +1225,7 @@ func dueOnly(w *judgedWorld) []string {
 // the stop.
 func (w *judgedWorld) catchUpDraw(cart, told, toldBefore int64) json.RawMessage {
 	w.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: cart != 0, CartPart: "PART-A", CartPartRecorded: cart != 0, Count: 10}
 	b, err := json.Marshal(map[string]any{"seat": 11, "node": w.node, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": cart, "told": told, "catch_up": "start", "told_before": toldBefore})
@@ -1478,7 +1478,7 @@ func TestCorrection_ACorrectionIsDueOnce(t *testing.T) {
 	v.arrive(1801, x, 0)
 	v.lift(1802, x, 0)
 	v.arrive(1803, b, 0)
-	noCart := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume},
+	noCart := protocol.StrokeInput{Role: protocol.ClaimRoleConsume,
 		Part: "PART-A", Parts: 1}
 	apply(t, db, v.station, v.page(1, "draw", v.drawOf(noCart, 0, 1802)))
 	if got, want := dueOnly(v), []string{fmt.Sprintf("count|%d|29@1|1", b)}; !reflect.DeepEqual(got, want) {
@@ -1538,7 +1538,7 @@ func TestFold_AWrongPartDrawMovesNothing(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
 	wrong := func(cart int64) protocol.StrokeInput {
-		return protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+		return protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 			Parts: 5, PLCPart: protocol.PLCPartUnplaced, CartPresent: cart != 0, CartPart: "PART-A",
 			CartPartRecorded: cart != 0, Count: 10}
 	}
@@ -1738,7 +1738,7 @@ func TestCartRows_EachStrokeIsReadFromOneSource(t *testing.T) {
 // told (nil for a seat no cart word reached).
 func (w *judgedWorld) noCartDraw(parts int, told *int64) json.RawMessage {
 	w.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: parts}
 	body := map[string]any{"seat": 11, "node": w.node, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in)}
@@ -2204,7 +2204,7 @@ func (p *drawsPlant) delta(part, reason string, moved, healed int, at time.Time)
 func (p *drawsPlant) draw(part string, seat int, role protocol.ClaimRole) protocol.LogRow {
 	p.t.Helper()
 	c := p.count[part]
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: role}, Part: part, Parts: 1,
+	in := protocol.StrokeInput{Role: role, Part: part, Parts: 1,
 		CartPresent: true, CartPart: part, CartPartRecorded: true, Count: c}
 	after := c + 1
 	if role == protocol.ClaimRoleConsume {
@@ -3167,7 +3167,7 @@ func TestSeatDisagreements_AnEmptySeatWhereCoreHoldsABin(t *testing.T) {
 	}
 
 	x, e := empty("wrong", 1920)
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, PLCPart: protocol.PLCPartOther}
 	other, err := json.Marshal(map[string]any{"seat": 11, "node": x.node, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": 0, "told": 1920})
@@ -3375,7 +3375,7 @@ func (e *edgeRun) read(value int64, anomaly, catchUp string, toldBefore int64) (
 	if delta <= 0 {
 		return reading, 0
 	}
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: int(delta), CartPresent: e.cart != 0, CartPart: "PART-A", CartPartRecorded: e.cart != 0, Count: 10}
 	d := map[string]any{"reading": reading, "seat": 11, "node": e.w.node, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": e.cart, "told": e.told, "after": map[string]any{"cart": e.cart, "count": 10}}
@@ -4176,7 +4176,7 @@ func TestRestore_ADrawToldALostPlacementAfterCorePlacesAtItsNodeIsFlagged(t *tes
 func TestCorrection_ACartWithNoDeclarationGetsNoCount(t *testing.T) {
 	t.Parallel()
 	db := testdb.Open(t)
-	noCart := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume},
+	noCart := protocol.StrokeInput{Role: protocol.ClaimRoleConsume,
 		Part: "PART-A", Parts: 1}
 	stamp := int64(7600)
 	for i, c := range []struct {
@@ -4499,7 +4499,7 @@ func (w *judgedWorld) repairBind(cart int64, count, n int) []any {
 		"by": "repair", "after": map[string]any{"cart": cart, "count": count, "told": told}})
 	testutil.MustNoErr(w.t, err, "the bind")
 	rs = append(rs, "bind", json.RawMessage(bind))
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 10}
 	for range n {
 		b, err := json.Marshal(map[string]any{"seat": 11, "node": w.node, "rule": protocol.CountRuleVersion, "in": in,
@@ -4745,7 +4745,7 @@ func TestFold_AFlaggedRowCountsThePartsItChargedTheCart(t *testing.T) {
 	w.lift(2103, a, 0)
 	w.arrive(2104, b, 0)
 	drawOnX := func(parts int, catchUp bool) json.RawMessage {
-		in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+		in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 			Parts: parts, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 2000}
 		body := map[string]any{"seat": 11, "node": w.node, "rule": protocol.CountRuleVersion, "in": in,
 			"out": protocol.Stroke(in), "cart": x, "told": 2100}
@@ -4798,7 +4798,7 @@ func TestFold_AFlaggedRowCountsThePartsItChargedTheCart(t *testing.T) {
 // the stop toldBefore (nil: the Edge kept none).
 func (w *judgedWorld) lateDraw(cart, told int64, toldBefore *int64, parts int) json.RawMessage {
 	w.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: parts, CartPresent: cart != 0, CartPart: "PART-A", CartPartRecorded: cart != 0, Count: 100}
 	body := map[string]any{"seat": 11, "node": w.node, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": cart, "told": told, "catch_up": "read_failed"}
@@ -5037,7 +5037,7 @@ func TestFold_ADrawOnAnArrivalCountsAfterACountMadeBeforeIt(t *testing.T) {
 func (w *judgedWorld) splitDraw(role protocol.ClaimRole, cart, told int64, parts, count int, toldBefore,
 	cartBefore int64, countBefore int) json.RawMessage {
 	w.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: role, Pack: 5000}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: role, Pack: 5000, Part: "PART-A",
 		Parts: parts, CartPresent: cart != 0, CartPart: "PART-A", CartPartRecorded: cart != 0, Count: count}
 	b, err := json.Marshal(map[string]any{"seat": 11, "node": w.node, "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": cart, "told": told, "catch_up": "read_failed", "told_before": toldBefore,

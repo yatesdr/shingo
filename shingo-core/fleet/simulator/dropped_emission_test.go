@@ -131,7 +131,7 @@ func TestDriveState_MissThenResolveCommitsAndEmitsExactlyOnce(t *testing.T) {
 	s.InitTracker(em, res)
 	id := mkTransport(t, s, "missy")
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		old, mapped, deferred := s.DriveState(id, "RUNNING")
 		if !deferred || old != "CREATED" || mapped != "" {
 			t.Fatalf("miss %d: expected deferred with old state; got (%q, %q, %v)", i, old, mapped, deferred)

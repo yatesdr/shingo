@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -221,9 +222,7 @@ func TestReadRegistrations_ResolvesEachHandlerShape(t *testing.T) {
 // structs in its module is an error, never a guess.
 func TestReadRegistrations_Refuses(t *testing.T) {
 	files := map[string]string{}
-	for k, v := range wireFixture {
-		files[k] = v
-	}
+	maps.Copy(files, wireFixture)
 	files["shingo-core/other/h.go"] = "package other\n\nfunc (x *X) HandlePing(env *protocol.Envelope, p *protocol.Pong) {}\n"
 	root := writeTree(t, files)
 	if _, err := readRegistrations(root, coreRoutersFile, "shingo-core"); err == nil || !strings.Contains(err.Error(), "HandlePing") {

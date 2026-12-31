@@ -57,7 +57,7 @@ func TestPinChangeover_ACommonPositionIsResuppliedWhileOpen(t *testing.T) {
 					at[o.DeliveryNode] = o.PayloadCode
 				}
 			}
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				if at[w6Pos[i]] != w6RunParts[i] {
 					c.dump(when)
 					t.Fatalf("the sweep with the changeover open asked %v, want %s's swap at %s", at, w6RunParts[i], w6Pos[i])
@@ -119,7 +119,7 @@ func TestPinChangeover_ACommonPositionIsResuppliedWhileOpen(t *testing.T) {
 func (c *w6Cell) wantFreshCommons(label string, drawn int64) {
 	c.t.Helper()
 	c.flush()
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		ts := c.tenures[i]
 		tn := c.cart(i)
 		if len(ts) < 2 || tn == nil || tn != ts[len(ts)-1] || tn.part != w6RunParts[i] {

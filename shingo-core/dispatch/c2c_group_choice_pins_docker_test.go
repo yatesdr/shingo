@@ -52,7 +52,7 @@ func c2cTwoLaneGroup(t *testing.T, db *store.DB, prefix string, depthA, depthB i
 		lane := &nodes.Node{Name: name, IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: &grp.ID}
 		testutil.MustNoErr(t, db.CreateNode(lane), "create "+name)
 		var slots []*nodes.Node
-		for i := 0; i < depth; i++ {
+		for i := range depth {
 			d := i
 			s := &nodes.Node{Name: fmt.Sprintf("%s-S%d", name, i), Enabled: true, ParentID: &lane.ID, Depth: &d}
 			testutil.MustNoErr(t, db.CreateNode(s), "create a slot of "+name)
@@ -443,9 +443,9 @@ func c2cOccupy(t *testing.T, db *store.DB, uuid string, lane, away *nodes.Node) 
 
 // c2cLastDrop is the plan's last dropoff.
 func c2cLastDrop(steps []resolvedStep) (int, resolvedStep) {
-	for i := len(steps) - 1; i >= 0; i-- {
-		if steps[i].Action == protocol.ActionDropoff {
-			return i, steps[i]
+	for i, step := range slices.Backward(steps) {
+		if step.Action == protocol.ActionDropoff {
+			return i, step
 		}
 	}
 	return -1, resolvedStep{}

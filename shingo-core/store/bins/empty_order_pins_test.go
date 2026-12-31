@@ -4,6 +4,7 @@ package bins_test
 
 import (
 	"shingocore/store/reservations"
+	"slices"
 	"testing"
 
 	"shingo/protocol/testutil"
@@ -56,11 +57,11 @@ func laneWithBins(t *testing.T, db *store.DB, prefix, code string) (int64, []int
 		testutil.MustNoErr(t, nodes.Create(sdb, slot), "create slot")
 		slotIDs[i] = slot.ID
 	}
-	for i := len(depths) - 1; i >= 0; i-- {
+	for i, depth := range slices.Backward(depths) {
 		var id int64
 		testutil.MustNoErr(t, sdb.QueryRow(
 			`INSERT INTO bins (bin_type_id, label, node_id, status) VALUES ($1,$2,$3,'available') RETURNING id`,
-			btID, prefix+"-BIN-D"+string(rune('0'+depths[i])), slotIDs[i]).Scan(&id), "carrier")
+			btID, prefix+"-BIN-D"+string(rune('0'+depth)), slotIDs[i]).Scan(&id), "carrier")
 		ids = append([]int64{id}, ids...)
 	}
 	return grpID, ids

@@ -106,7 +106,7 @@ func TestLevelSweep_StaleFlagNeverOrders(t *testing.T) {
 	setLevel(t, db, nodeID, claimID, 40)
 
 	before := countOrders(t, db)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		eng.sweepCellLevels()
 	}
 	if after := countOrders(t, db); after != before {
@@ -173,7 +173,7 @@ func TestLevelSweep_AsksOnceForAWedgedCell(t *testing.T) {
 			"at zero with a stopped counter had no way left to ask", got)
 	}
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		eng.sweepCellLevels()
 	}
 	if got := countOrders(t, db); got != 1 {
@@ -315,7 +315,7 @@ func TestLevelSweep_RecoveryClearsTheEdgeAndClosesTheEpisode(t *testing.T) {
 			"keeper had already refreshed in this same pass, so it had everything it needed")
 	}
 
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		eng.reconcileDemand()
 	}
 	if after := countOrders(t, db); after != before {

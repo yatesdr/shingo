@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func (seqResolver) ResolveVendorOrderID(vid string) (int64, error) {
 // runTicks advances the manual clock one second at a time and steps the driver
 // each tick — the same cadence StartDriver's goroutine uses, but synchronous.
 func runTicks(d *Driver, m *clock.Manual, n int) {
-	for i := 0; i < n; i++ {
+	for range n {
 		m.Advance(time.Second)
 		d.step(m.Now())
 	}
@@ -147,7 +148,7 @@ func TestDriverDeterministicWithSeed(t *testing.T) {
 	cfg := config.SimConfig{TransitTime: 5 * time.Second, JitterPct: 0.2, FailRate: 0.15}
 	run := func() []string {
 		d, s, m, em := newTestDriver(t, cfg, 99)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			mkTransport(t, s, fmt.Sprintf("o%d", i))
 		}
 		runTicks(d, m, 120)
@@ -189,12 +190,7 @@ func TestDriverEvictsFinishedOrders(t *testing.T) {
 }
 
 func contains(xs []string, want string) bool {
-	for _, x := range xs {
-		if x == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(xs, want)
 }
 
 // The tests below pin the driver's side of a deferred transition: held, not
@@ -289,7 +285,7 @@ func TestDriverDeferredWaitingDoesNotLatchStaged(t *testing.T) {
 	res.resist = false
 	// Step to the tick the pickup block completes (its EmitBlockCompleted).
 	// The WAITING attempt is due a transit (5 s) later.
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		runTicks(d, m, 1)
 		if len(em.blocks) == 1 {
 			break

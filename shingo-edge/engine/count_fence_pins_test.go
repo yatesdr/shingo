@@ -591,7 +591,7 @@ func atSeat(eng *Engine, nodeID int64, c coreCount) coreCount {
 
 // answered is Core's answer of n for bin at epoch, as a COUNT's lands.
 func answered(bin, epoch int64, n int) coreCount {
-	return coreCount{CoreCount: processes.CoreCount{Bin: bin, Epoch: epoch, Count: n, Onto: processes.OntoRead}}
+	return coreCount{Bin: bin, Epoch: epoch, Count: n, Onto: processes.OntoRead}
 }
 
 // TestSeatWriters_TakeTheCountLock: the seat writers wait for countMu. Each is

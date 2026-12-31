@@ -122,7 +122,7 @@ func docidxHeading(path string) (string, error) {
 		return "", err
 	}
 	fenced := false
-	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
 		if strings.HasPrefix(line, "```") {
 			fenced = !fenced
 			continue

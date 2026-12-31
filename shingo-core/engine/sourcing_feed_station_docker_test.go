@@ -300,7 +300,7 @@ func TestSourcingFeed_AnEdgeApplyingEveryPushIsNotFlagged(t *testing.T) {
 				apply(first)
 				held := quote()
 				beat(held)
-				for i := 0; i < 4; i++ {
+				for i := range 4 {
 					move(2*i + 1)
 					if !frozen {
 						held = quote() // the heartbeat left between the two pushes

@@ -5,6 +5,7 @@ package www
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -502,9 +503,7 @@ var (
 func loadBody(f *doorFix, fields map[string]any) map[string]any {
 	b := map[string]any{"node_name": f.sd.StorageNode.Name, "payload_code": f.sd.Payload.Code,
 		"manifest": []map[string]any{{"part_number": "P1", "quantity": 4}}}
-	for k, v := range fields {
-		b[k] = v
-	}
+	maps.Copy(b, fields)
 	return b
 }
 

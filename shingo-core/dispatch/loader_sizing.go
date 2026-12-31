@@ -35,10 +35,7 @@ func BinsToReachThreshold(threshold, currentUOP, perBinCapacity int) (bins int, 
 	if perBinCapacity <= 0 {
 		return 0, SizingNoCapacity, fmt.Sprintf("payload has no per-bin capacity (uop_capacity=%d)", perBinCapacity)
 	}
-	current := currentUOP
-	if current < 0 {
-		current = 0
-	}
+	current := max(currentUOP, 0)
 	gap := threshold - current
 	if gap <= 0 {
 		return 0, SizingAtThreshold, fmt.Sprintf("currentUOP=%d already meets threshold=%d", currentUOP, threshold)

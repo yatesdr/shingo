@@ -13,6 +13,8 @@ package flowspec
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"shingo/protocol"
 	"shingo/shared/claimrules"
@@ -147,12 +149,7 @@ func Roles() []protocol.ClaimRole {
 // table says what it does with one — so this is AllSwapModes, not the
 // configurable subset.
 func Known(mode protocol.SwapMode) bool {
-	for _, m := range protocol.AllSwapModes() {
-		if m == mode {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(protocol.AllSwapModes(), mode)
 }
 
 // ── Steady ────────────────────────────────────────────────────────────
@@ -215,9 +212,7 @@ func Export() Document {
 	for _, mode := range protocol.ConfigurableSwapModes() {
 		doc.StagingRead[mode] = StagingReads(mode)
 	}
-	for f, l := range fieldLabels {
-		doc.Labels[f] = l
-	}
+	maps.Copy(doc.Labels, fieldLabels)
 	for _, role := range Roles() {
 		doc.Steady[role] = map[protocol.SwapMode]map[Field]Need{}
 		for _, mode := range protocol.AllSwapModes() {

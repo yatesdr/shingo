@@ -3,6 +3,7 @@
 package dispatch
 
 import (
+	"slices"
 	"testing"
 
 	"shingo/protocol/testutil"
@@ -31,12 +32,7 @@ func occupantsOf(t *testing.T, d *Dispatcher, laneID int64) []int64 {
 }
 
 func containsID(ids []int64, id int64) bool {
-	for _, v := range ids {
-		if v == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ids, id)
 }
 
 // TestUnification_PlainStoreParksOnAnOccupiedLane pins the ask half.

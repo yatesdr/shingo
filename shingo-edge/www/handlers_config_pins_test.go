@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -103,7 +104,7 @@ func newPinRig(t *testing.T, withBackup bool) *pinRig {
 		// client's ten backoffs. The backup package holds the default.
 		// PIN: TestPinS3Attempts_TheDefaultRetriesAFailedRequest
 		svc.SetS3Attempts(1)
-		for i := 0; i < 64; i++ {
+		for range 64 {
 			svc.RequestBackup("prefill")
 		}
 		h.backup = svc
@@ -144,7 +145,7 @@ func (rig *pinRig) saved(t *testing.T) (map[string]any, bool) {
 // yamlAt walks a dotted path ("backup.s3.secret_key") through the saved file.
 func yamlAt(m map[string]any, path string) (any, bool) {
 	var cur any = m
-	for _, k := range strings.Split(path, ".") {
+	for k := range strings.SplitSeq(path, ".") {
 		mm, ok := cur.(map[string]any)
 		if !ok {
 			return nil, false
@@ -280,9 +281,7 @@ var oneBackup = []string{"config"}
 // (TestPinEdgeConfig_StationID).
 func stationBody(extra map[string]any) map[string]any {
 	s := map[string]any{"station_uid": "pin.uid"}
-	for k, v := range extra {
-		s[k] = v
-	}
+	maps.Copy(s, extra)
 	return map[string]any{"station": s}
 }
 
@@ -1086,9 +1085,7 @@ func TestRace_ConfigSaveLeavesUnchangedFieldsAlone(t *testing.T) {
 	rig.cfg.Unlock()
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case <-stop:
@@ -1101,8 +1098,8 @@ func TestRace_ConfigSaveLeavesUnchangedFieldsAlone(t *testing.T) {
 			_ = rig.cfg.Timezone
 			_ = len(rig.cfg.Messaging.Kafka.Brokers)
 		}
-	}()
-	for i := 0; i < 5; i++ {
+	})
+	for i := range 5 {
 		resp := doRequest(t, rig.r, "PUT", "/api/config",
 			map[string]any{"plc": map[string]any{"host": fmt.Sprintf("wl%d.test", i)}}, rig.cookie)
 		assertStatus(t, resp, 200)

@@ -80,7 +80,7 @@ func (f *processFixture) RunFor(d time.Duration) int {
 	f.elapsed += d
 	// Integer math: avoid float drift across long sim windows.
 	parts := int(int64(d) * int64(f.rate.parts) / int64(f.rate.period))
-	for i := 0; i < parts; i++ {
+	for range parts {
 		countStrokes(f.eng, CounterDeltaEvent{
 			ProcessID: f.processID,
 			StyleID:   f.styleID,
@@ -100,7 +100,7 @@ func (f *processFixture) EmitTicks(n int) {
 	if n <= 0 {
 		return
 	}
-	for i := 0; i < n; i++ {
+	for range n {
 		countStrokes(f.eng, CounterDeltaEvent{
 			ProcessID: f.processID,
 			StyleID:   f.styleID,

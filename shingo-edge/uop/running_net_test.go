@@ -31,7 +31,7 @@ func TestRunningNet_AccumulatorStatementsPerTickAndFlush(t *testing.T) {
 	r := New(db, "stn-test", nil, nil)
 
 	counter.Reset()
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		r.acc.markBucket(5, "CORE-NODE-1", "PART-B", protocol.LinesideBucketActive, 1)
 	}
 	if got := counter.Count(); got != 0 {

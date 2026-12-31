@@ -430,8 +430,8 @@ func (t toolingChangeover) carryOutFirst(a *changeover.NodeAction, carried map[s
 // lastSetDown is the index of the last step that sets a carrier down at node, -1
 // for none.
 func lastSetDown(steps []protocol.ComplexOrderStep, node string) int {
-	for i := len(steps) - 1; i >= 0; i-- {
-		if steps[i].Action == protocol.ActionDropoff && steps[i].Node == node {
+	for i, step := range slices.Backward(steps) {
+		if step.Action == protocol.ActionDropoff && step.Node == node {
 			return i
 		}
 	}

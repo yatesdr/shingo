@@ -358,14 +358,8 @@ func (m *Manager) handleSSEHealth(data string) {
 func (m *Manager) sseBackoff(attempt int) bool {
 	// Base delay: 1s * 2^(attempt-1), capped at 30s
 	// Cap the exponent to avoid int64 overflow (1<<63 wraps to 0).
-	exp := attempt - 1
-	if exp > 5 { // 2^5 = 32s, already above the 30s cap
-		exp = 5
-	}
-	base := time.Duration(1<<uint(exp)) * time.Second
-	if base > 30*time.Second {
-		base = 30 * time.Second
-	}
+	exp := min(attempt-1, 5) // 2^5 = 32s, already above the 30s cap
+	base := min(time.Duration(1<<uint(exp))*time.Second, 30*time.Second)
 
 	// Add ±20% jitter
 	jitter := time.Duration(float64(base) * (0.8 + 0.4*rand.Float64()))

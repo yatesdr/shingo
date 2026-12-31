@@ -32,7 +32,7 @@ func buildFleet() (baseline map[string]map[string]CellStat, sick, fine map[strin
 	// Three peer robots that work everywhere and define the baseline.
 	for _, peer := range []string{"AMR-P1", "AMR-P2", "AMR-P3"} {
 		baseline[peer] = map[string]CellStat{}
-		for i := 0; i < segs; i++ {
+		for i := range segs {
 			baseline[peer][goodSeg(i)] = CellStat{N: n, Mean: goodBase}
 			baseline[peer][badSeg(i)] = CellStat{N: n, Mean: badBase}
 		}
@@ -42,7 +42,7 @@ func buildFleet() (baseline map[string]map[string]CellStat, sick, fine map[strin
 	fine = map[string]CellStat{}
 	baseline["AMR-SICK"] = map[string]CellStat{}
 	baseline["AMR-FINE"] = map[string]CellStat{}
-	for i := 0; i < segs; i++ {
+	for i := range segs {
 		sick[goodSeg(i)] = CellStat{N: n, Mean: goodBase - offset}
 		fine[badSeg(i)] = CellStat{N: n, Mean: badBase}
 		baseline["AMR-SICK"][goodSeg(i)] = sick[goodSeg(i)]
@@ -350,7 +350,7 @@ func TestSegmentIndex_PruneAgreesWithBruteForce(t *testing.T) {
 	var segs []Segment
 	// A deterministic spread: straight lanes, gentle bows and severe bows,
 	// laid on a grid so many of them are plausible rivals for any sample.
-	for i := 0; i < 40; i++ {
+	for i := range 40 {
 		x := float64(i%8) * 3
 		y := float64(i/8) * 3
 		s := Segment{

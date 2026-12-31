@@ -3,6 +3,7 @@
 package dispatch
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,9 +94,9 @@ func terminalCodeFor(t *testing.T, db interface {
 	t.Helper()
 	rows, err := db.ListOrderHistory(orderID)
 	testutil.MustNoErr(t, err, "read order history")
-	for i := len(rows) - 1; i >= 0; i-- {
-		if protocol.IsTerminal(rows[i].Status) {
-			return rows[i].Code
+	for _, row := range slices.Backward(rows) {
+		if protocol.IsTerminal(row.Status) {
+			return row.Code
 		}
 	}
 	t.Fatalf("order %d has no terminal history row", orderID)

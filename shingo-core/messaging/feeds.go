@@ -3,6 +3,7 @@ package messaging
 import (
 	"fmt"
 	"log"
+	"maps"
 	"sort"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 	"time"
@@ -486,9 +487,7 @@ func (s *CoreDataService) sendDue(station string, due map[string]feedMemoEntry, 
 		return
 	}
 	rest := make(map[string]feedMemoEntry, len(due))
-	for key, e := range due {
-		rest[key] = e
-	}
+	maps.Copy(rest, due)
 	for _, key := range doors {
 		delete(rest, key)
 	}

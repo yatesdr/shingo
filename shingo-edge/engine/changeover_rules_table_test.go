@@ -164,7 +164,7 @@ func TestChangeoverRules_Table(t *testing.T) {
 		return
 	}
 	old := map[string]string{}
-	for _, l := range strings.Split(string(want), "\n") {
+	for l := range strings.SplitSeq(string(want), "\n") {
 		if k, _, ok := strings.Cut(l, "\tleave:"); ok && !strings.HasPrefix(l, "#") {
 			old[k] = l
 		}
@@ -973,10 +973,8 @@ func rulesClaimAt(claims []domain.NodeClaim, node string) *domain.NodeClaim {
 		}
 	}
 	for i := range claims {
-		for _, p := range claims[i].Positions() {
-			if p == node {
-				return &claims[i]
-			}
+		if slices.Contains(claims[i].Positions(), node) {
+			return &claims[i]
 		}
 	}
 	return nil

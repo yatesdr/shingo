@@ -42,10 +42,7 @@ func (m *mockStore) ListPendingOutbox(limit int) ([]Message, error) {
 	if m.listErr != nil {
 		return nil, m.listErr
 	}
-	n := len(m.pending)
-	if n > limit {
-		n = limit
-	}
+	n := min(len(m.pending), limit)
 	result := make([]Message, n)
 	copy(result, m.pending[:n])
 	return result, nil

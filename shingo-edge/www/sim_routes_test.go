@@ -3,7 +3,6 @@
 package www
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -33,8 +32,7 @@ func TestSimOverrun_RouteSetsListsAndClears(t *testing.T) {
 		{PLCName: "PRESS-1", TagName: "PRESS-1_COUNTER", TickInterval: time.Second},
 		{PLCName: "WELD-1", TagName: "WELD-1_COUNTER", TickInterval: time.Second},
 	}}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	fake := simwarlink.NewFakeClient(ctx, cfg, clock.NewManual(time.Unix(0, 0)))
 	mgr := plc.NewManager(nil, config.Defaults().WarLink, config.Defaults().PollRate, config.Defaults().Counter.JumpThreshold, nil, fake)
 	// Discovered as the poll would discover them.
@@ -103,8 +101,7 @@ func TestSimProgramChange_RouteChangesAndReadsLine(t *testing.T) {
 			StationTag: "WELD-6_STATION", LineDepth: 2, IdentityTag: "WELD-6_CATID"},
 		{PLCName: "PRESS-1", TagName: "PRESS-1_COUNTER", TickInterval: time.Second},
 	}}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	fake := simwarlink.NewFakeClient(ctx, cfg, clock.NewManual(time.Unix(0, 0)))
 	mgr := plc.NewManager(nil, config.Defaults().WarLink, config.Defaults().PollRate, config.Defaults().Counter.JumpThreshold, nil, fake)
 	mgr.SetTagValueForTest("WELD-6", "WELD-6_COUNTER", int64(0))
@@ -171,8 +168,7 @@ func TestSimCountingSlot_RouteMovesTheCountAndTheLineSaysSo(t *testing.T) {
 			StationTag: "STA_W6_LOAD.Load_Count", LineDepth: 2, IdentityTag: "MES_WELD_6.CATID_01"},
 		{PLCName: "PRESS-1", TagName: "PRESS-1_COUNTER", TickInterval: time.Second},
 	}}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	fake := simwarlink.NewFakeClient(ctx, cfg, clock.NewManual(time.Unix(0, 0)))
 	mgr := plc.NewManager(nil, config.Defaults().WarLink, config.Defaults().PollRate, config.Defaults().Counter.JumpThreshold, nil, fake)
 	mgr.SetTagValueForTest("WELD-6", "MES_WELD_6.Prod_Counter_01", int64(0))
@@ -230,8 +226,7 @@ func TestSimPauseLoading_RoutePausesAndResumesTheLine(t *testing.T) {
 		{PLCName: "WELD-6", TagName: "WELD-6_COUNTER", TickInterval: time.Second,
 			StationTag: "WELD-6_STATION", LineDepth: 2, IdentityTag: "WELD-6_CATID"},
 	}}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	fake := simwarlink.NewFakeClient(ctx, cfg, clock.NewManual(time.Unix(0, 0)))
 	mgr := plc.NewManager(nil, config.Defaults().WarLink, config.Defaults().PollRate, config.Defaults().Counter.JumpThreshold, nil, fake)
 	mgr.SetTagValueForTest("WELD-6", "WELD-6_COUNTER", int64(0))
@@ -295,8 +290,7 @@ func TestSimUnreadable_RouteMakesATagUnreadableAndReadable(t *testing.T) {
 	cfg := config.SimConfig{Enabled: true, Processes: []config.SimProcessConfig{
 		{PLCName: "WELD-6", TagName: "WELD-6_COUNTER", TickInterval: time.Second},
 	}}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	fake := simwarlink.NewFakeClient(ctx, cfg, clock.NewManual(time.Unix(0, 0)))
 	mgr := plc.NewManager(nil, config.Defaults().WarLink, config.Defaults().PollRate, config.Defaults().Counter.JumpThreshold, nil, fake)
 	mgr.SetTagValueForTest("WELD-6", "WELD-6_COUNTER", int64(0))

@@ -323,11 +323,11 @@ func TestInventoryLoop_PartsWithNoCart(t *testing.T) {
 			"out": protocol.Stroke(in), "cart": cart, "told": told})
 	}
 	consume := func(parts int, cart int64) protocol.StrokeInput {
-		return protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume, Pack: 100},
+		return protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Pack: 100,
 			Part: "P-NCIN", Parts: parts, CartPresent: cart != 0, CartPart: "P-NCIN", CartPartRecorded: cart != 0, Count: 50}
 	}
 	produce := func(parts int) protocol.StrokeInput {
-		return protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleProduce, Pack: 100},
+		return protocol.StrokeInput{Role: protocol.ClaimRoleProduce, Pack: 100,
 			Part: "P-NCOUT", Parts: parts, Stopped: true}
 	}
 	// place moves cart as Core's move writes it: a placement stamped seq whose
@@ -561,7 +561,7 @@ func TestInventoryLoop_FlaggedDrawsListTheBinUntilAPersonCountsIt(t *testing.T) 
 	}
 	draw := func(seat int64, node string, cart, told int64) {
 		t.Helper()
-		in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume, Pack: 100},
+		in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Pack: 100,
 			Part: "P-FL", Parts: 1, CartPresent: true, CartPart: "P-FL", CartPartRecorded: true, Count: 50}
 		ship("draw", map[string]any{"seat": seat, "node": node, "rule": protocol.CountRuleVersion, "in": in,
 			"out": protocol.Stroke(in), "cart": cart, "told": told})
@@ -804,7 +804,7 @@ func (l *catchUpLine) ship(kind string, body any) {
 // Edge kept none).
 func (l *catchUpLine) catchUp(cart, told int64, parts int, toldBefore *int64) {
 	l.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume, Pack: 2000},
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Pack: 2000,
 		Part: "P-CU", Parts: parts, CartPresent: cart != 0, CartPart: "P-CU", CartPartRecorded: cart != 0, Count: 2000}
 	body := map[string]any{"seat": 11, "node": "CU-SEAT", "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": cart, "told": told, "catch_up": "read_failed"}
@@ -981,7 +981,7 @@ func TestDoubt_ACatchUpListsItsBinsUntilEachIsCountedOrConfirmed(t *testing.T) {
 // count_before).
 func (l *catchUpLine) catchUpFrom(cart, told int64, parts int, toldBefore, cartBefore int64, countBefore int) {
 	l.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume, Pack: 2000},
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Pack: 2000,
 		Part: "P-CU", Parts: parts, CartPresent: cart != 0, CartPart: "P-CU", CartPartRecorded: cart != 0, Count: 1000}
 	l.ship("draw", map[string]any{"seat": 11, "node": "CU-SEAT", "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": cart, "told": told, "catch_up": "read_failed", "told_before": toldBefore,
@@ -1268,7 +1268,7 @@ func TestSplit_ABinReleasedEmptyWithNoNextBinLogsTheRestOnNoBin(t *testing.T) {
 // and was told stamp told last.
 func (l *catchUpLine) draw(cart, told int64, parts int) {
 	l.t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume, Pack: 2000},
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Pack: 2000,
 		Part: "P-CU", Parts: parts, CartPresent: cart != 0, CartPart: "P-CU", CartPartRecorded: cart != 0, Count: 2000}
 	l.ship("draw", map[string]any{"seat": 11, "node": "CU-SEAT", "rule": protocol.CountRuleVersion, "in": in,
 		"out": protocol.Stroke(in), "cart": cart, "told": told})

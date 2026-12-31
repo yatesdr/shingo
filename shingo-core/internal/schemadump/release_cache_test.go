@@ -245,9 +245,7 @@ func TestReleaseCache_AServedBinaryRunsAtOnce(t *testing.T) {
 		}
 	}
 	for w := range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for r := 0; r < rounds && !failed(); r++ {
 				dst := filepath.Join(filepath.Dir(f.dst), fmt.Sprintf("boot-%d-%d", w, r))
 				source, _, err := f.c.obtain(f.name, f.key, dst, notBuilt)
@@ -260,7 +258,7 @@ func TestReleaseCache_AServedBinaryRunsAtOnce(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	switch {

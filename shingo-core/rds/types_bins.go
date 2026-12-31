@@ -1,5 +1,7 @@
 package rds
 
+import "maps"
+
 import "encoding/json"
 
 // --- Bin/location types ---
@@ -51,9 +53,7 @@ func (s *BinPointStatus) TaskArgs() map[string]json.RawMessage {
 	}
 	out := make(map[string]json.RawMessage, len(s.BinTask))
 	for _, entry := range s.BinTask {
-		for name, args := range entry {
-			out[name] = args
-		}
+		maps.Copy(out, entry)
 	}
 	return out
 }

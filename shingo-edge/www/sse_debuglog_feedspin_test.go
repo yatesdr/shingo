@@ -67,12 +67,11 @@ func waitEvent(ch <-chan string, want string, timeout time.Duration) bool {
 func TestSSE_DebugLogReachesEveryClient_FeedsPin(t *testing.T) {
 	hub := NewEventHub()
 	hub.Start()
-	defer hub.Stop()
+	t.Cleanup(hub.Stop)
 	srv := httptest.NewServer(http.HandlerFunc(hub.HandleSSE))
-	defer srv.Close()
+	t.Cleanup(srv.Close) // not a defer: it waits for the streams, which end with t.Context()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	plain := sseEventNames(t, ctx, srv.URL+"/events")
 	debug := sseEventNames(t, ctx, srv.URL+"/events?debug=1")

@@ -68,15 +68,14 @@ func TestReservations_ConcurrentAcquire(t *testing.T) {
 
 	const N = 10
 	orderIDs := make([]int64, N)
-	for i := 0; i < N; i++ {
+	for i := range N {
 		orderIDs[i] = testdb.CreateOrder(t, db).ID
 	}
 	errs := make([]error, N)
 	ready := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(N)
-	for i := 0; i < N; i++ {
-		i := i
+	for i := range N {
 		go func() {
 			defer wg.Done()
 			<-ready

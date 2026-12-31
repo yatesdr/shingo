@@ -2,6 +2,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 
 	"shingo/protocol"
 	"shingocore/dispatch/binresolver"
@@ -475,8 +476,8 @@ func (p *Planner) siblingClears(need Need, steps []Step, i int, node string, b *
 
 // lastTouchAt is the index of the last pickup or dropoff of steps at node, or -1.
 func lastTouchAt(steps []Step, node string) int {
-	for k := len(steps) - 1; k >= 0; k-- {
-		if steps[k].Node == node && (steps[k].Action == protocol.ActionPickup || steps[k].Action == protocol.ActionDropoff) {
+	for k, step := range slices.Backward(steps) {
+		if step.Node == node && (step.Action == protocol.ActionPickup || step.Action == protocol.ActionDropoff) {
 			return k
 		}
 	}
@@ -551,7 +552,7 @@ func PartnerLiftsResident(steps []Step, k int, node string) bool {
 		return false
 	}
 	carried := 0
-	for j := 0; j < k; j++ {
+	for j := range k {
 		if steps[j].Node != node {
 			continue
 		}
@@ -587,7 +588,7 @@ func (p *Planner) VacatedGroupChild(need Need, steps []Step, i int, group *nodes
 			candidates = append(candidates, n)
 		}
 	}
-	for j := 0; j < i; j++ {
+	for j := range i {
 		if steps[j].Action == protocol.ActionPickup {
 			add(steps[j].Node)
 		}

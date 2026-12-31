@@ -97,7 +97,7 @@ func TestRefusalLoop_TheStationHoldsQueuedInsideEachCreate(t *testing.T) {
 		harness.CoreSide{CoreStore: db, CoreIngestor: coreSide.Ingestor},
 	)
 	settle := func() {
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			if bus.PumpAll() == 0 {
 				time.Sleep(50 * time.Millisecond)
 				if bus.PumpAll() == 0 {
@@ -138,7 +138,7 @@ func TestRefusalLoop_TheStationHoldsQueuedInsideEachCreate(t *testing.T) {
 		inside = append(inside, fmt.Sprintf("%s/%s", s, protocol.ChangeoverStartActionFor(s)))
 		return refused
 	})
-	for pass := 0; pass < 3; pass++ {
+	for pass := range 3 {
 		eng.RunFulfillmentScan()
 		settle()
 		s, r := edgeRow()

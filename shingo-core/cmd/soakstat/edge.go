@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -57,7 +58,7 @@ type edgeDBFlag []string
 func (f *edgeDBFlag) String() string { return strings.Join(*f, ",") }
 
 func (f *edgeDBFlag) Set(v string) error {
-	for _, p := range strings.Split(v, ",") {
+	for p := range strings.SplitSeq(v, ",") {
 		if p = strings.TrimSpace(p); p != "" {
 			*f = append(*f, p)
 		}
@@ -300,7 +301,7 @@ func starvation(samples []linesideSample) ([]seatStarve, int) {
 		steps = append(steps, samples[i].at.Sub(samples[i-1].at))
 	}
 	sorted := append([]time.Duration{}, steps...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	slices.Sort(sorted)
 	limit := time.Duration(edgeGapFactor * float64(sorted[len(sorted)/2]))
 
 	seen := map[string]bool{}

@@ -397,7 +397,7 @@ func TestEngine_HooksAreSetAndReadOnTwoGoroutines(t *testing.T) {
 				}
 			}},
 	}
-	engineType := reflect.TypeOf((*Engine)(nil)).Elem()
+	engineType := reflect.TypeFor[Engine]()
 	for _, h := range hooks {
 		t.Run(h.field, func(t *testing.T) {
 			f, ok := engineType.FieldByName(h.field)
@@ -414,13 +414,13 @@ func TestEngine_HooksAreSetAndReadOnTwoGoroutines(t *testing.T) {
 			wg.Add(2)
 			go func() {
 				defer wg.Done()
-				for i := 0; i < passes; i++ {
+				for range passes {
 					h.set(e)
 				}
 			}()
 			go func() {
 				defer wg.Done()
-				for i := 0; i < passes; i++ {
+				for range passes {
 					h.read(e)
 				}
 			}()
@@ -438,7 +438,7 @@ func TestEngine_HooksAreSetAndReadOnTwoGoroutines(t *testing.T) {
 // TestArch_NoDirectRecordBinOrRecordBucket) name them with no receiver, so
 // they hold for a call through deltaSink.
 func TestEngine_TheDeltaSinkIsStoredAsTheHooksAre(t *testing.T) {
-	f, ok := reflect.TypeOf((*Engine)(nil)).Elem().FieldByName("inventoryDelta")
+	f, ok := reflect.TypeFor[Engine]().FieldByName("inventoryDelta")
 	if !ok {
 		t.Fatal("Engine has no field inventoryDelta: this pin lost its input; name the field that replaced it")
 	}
@@ -766,7 +766,7 @@ func TestReconciliationService_ListDeadLetterAndRequeue(t *testing.T) {
 	// Seed an outbox row + bump retries above MaxOutboxRetries to dead-letter it.
 	id, err := db.EnqueueOutbox([]byte(`{"msg":1}`), "test")
 	testutil.MustNoErr(t, err, "enqueue")
-	for i := 0; i < store.MaxOutboxRetries; i++ {
+	for range store.MaxOutboxRetries {
 		testutil.MustNoErr(t, db.IncrementOutboxRetries(id), "increment")
 	}
 

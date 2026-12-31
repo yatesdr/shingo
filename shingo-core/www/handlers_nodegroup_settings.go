@@ -39,10 +39,8 @@ func nodeSettingRefused(key, value string) string {
 	if words == nil || value == "" {
 		return ""
 	}
-	for _, w := range words {
-		if value == w {
-			return ""
-		}
+	if slices.Contains(words, value) {
+		return ""
 	}
 	return fmt.Sprintf("%q is not a %s: use %s.", value, key, orList(words))
 }
@@ -187,9 +185,7 @@ func (h *Handlers) resolveGroupSettings(groupID int64, req groupSettingsReq) (gr
 	ns := h.engine.NodeService()
 	plan := groupSettingsWrite{props: req.properties()}
 	words := map[string]string{}
-	for k, v := range plan.props {
-		words[k] = v
-	}
+	maps.Copy(words, plan.props)
 	if req.StationMode != nil {
 		words["station_mode"] = *req.StationMode
 	}

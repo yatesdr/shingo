@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -78,12 +79,7 @@ func pinReadFile(t *testing.T, rel string) string {
 }
 
 func pinContains(keys []string, k string) bool {
-	for _, x := range keys {
-		if x == k {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(keys, k)
 }
 
 // TestPinWire_W1_EdgeProductionHideModalMapped: production.js imports

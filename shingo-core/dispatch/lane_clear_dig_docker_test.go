@@ -52,7 +52,7 @@ func clearLaneFixture(t *testing.T, db *store.DB, name string) (wall, park *node
 		lane := &nodes.Node{Name: lname, NodeTypeID: &lanType.ID, ParentID: &grp.ID, Enabled: true, IsSynthetic: true}
 		testutil.MustNoErr(t, db.CreateNode(lane), "create "+lname)
 		var slots []*nodes.Node
-		for i := 0; i < depth; i++ {
+		for i := range depth {
 			d := i
 			s := &nodes.Node{Name: fmt.Sprintf("%s-S%d", lname, i), ParentID: &lane.ID, Enabled: true, Depth: &d}
 			testutil.MustNoErr(t, db.CreateNode(s), "create slot")

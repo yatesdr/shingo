@@ -198,7 +198,7 @@ func realFlowRouterEngine(t *testing.T, db *store.DB) (*Handlers, *chi.Mux, *eng
 func holdRunningMoveBins(t *testing.T, eng *engine.Engine, leaving string, extra ...string) {
 	t.Helper()
 	var why string
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		watched := eng.StationService().WatchedBinNodes()
 		listDigest, err := protocol.BinWatchDigest(watched)
 		testutil.MustNoErr(t, err, "watch digest")

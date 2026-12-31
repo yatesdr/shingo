@@ -89,7 +89,7 @@ func TestPinOverpack_ANegativeReleaseIsWrittenAsZeroAndRecorded(t *testing.T) {
 	declared := -2
 	if err := manifest.SyncOrClearForReleasedFenced(bin.ID, order.ID, &declared,
 		protocol.DispositionReleasePartial, "operator",
-		&ReleaseFence{Station: pinStation, ReleaseFence: protocol.ReleaseFence{BinID: bin.ID, Epoch: e, AsOfSeq: 0, AsOfNet: 0}}); err != nil {
+		&ReleaseFence{Station: pinStation, BinID: bin.ID, Epoch: e, AsOfSeq: 0, AsOfNet: 0}); err != nil {
 		t.Fatalf("a release declaring -2: %v (want it written as 0 and recorded)", err)
 	}
 	if got := binRemaining(t, db, bin.ID); got != 0 {
@@ -144,7 +144,7 @@ func TestPinOverpack_AnEmptyReleaseOfABinBelowZeroIsTheSameNote(t *testing.T) {
 		claimBinForTest(t, db, bin.ID, order.ID)
 		zero := 0
 		testutil.MustNoErr(t, manifest.SyncOrClearForReleasedFenced(bin.ID, order.ID, &zero, tc.kind, "operator",
-			&ReleaseFence{Station: pinStation, ReleaseFence: protocol.ReleaseFence{BinID: bin.ID, Epoch: binEpoch(t, db, bin.ID)}}),
+			&ReleaseFence{Station: pinStation, BinID: bin.ID, Epoch: binEpoch(t, db, bin.ID)}),
 			tc.label+": the empty release")
 		if got := binRemaining(t, db, bin.ID); got != 0 {
 			t.Errorf("%s: uop_remaining = %d, want 0", tc.label, got)

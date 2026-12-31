@@ -654,7 +654,7 @@ func TestStrictPack_TickLedgerOverABinCycleEqualsStrokes(t *testing.T) {
 	p2Supply(t, eng, claimID) // the order bringing bin 2: the gap's strokes are held for it
 	strokes := 0
 	stroke := func(n int) {
-		for i := 0; i < n; i++ {
+		for range n {
 			charSPTick(eng, processID, styleID, 1)
 			strokes++
 		}

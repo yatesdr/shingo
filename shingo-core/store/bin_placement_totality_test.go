@@ -152,10 +152,7 @@ func binsUpdateStatements(text string) []binsUpdate {
 			return out
 		}
 		at := i + j
-		end := at + 600
-		if end > len(text) {
-			end = len(text)
-		}
+		end := min(at+600, len(text))
 		if tick := strings.Index(text[at:end], "`"); tick >= 0 {
 			end = at + tick
 		}

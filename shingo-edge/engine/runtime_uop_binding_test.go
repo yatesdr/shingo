@@ -229,7 +229,7 @@ func TestRuntimeBinding_PLCTicksWithNoBinAreLoggedTheNextBinStartsFresh(t *testi
 	// Three ticks during the gap — no bin to attribute to. They are logged
 	// in the ledger (durable), not dropped, and do not touch the
 	// cache.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 1,
 		})

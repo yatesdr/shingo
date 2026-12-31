@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -254,7 +255,7 @@ func (f *w6WarLink) cycle() {
 	}
 	if n := (after.Loads - int64(after.InFlight)) - (before.Loads - int64(before.InFlight)); n > 0 {
 		f.counted[after.Identity] += n
-		for k := int64(0); k < n; k++ {
+		for range n {
 			f.countIDs = append(f.countIDs, after.Identity)
 		}
 	}
@@ -277,9 +278,7 @@ func (f *w6WarLink) countedBy() map[int64]int64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := map[int64]int64{}
-	for k, v := range f.counted {
-		out[k] = v
-	}
+	maps.Copy(out, f.counted)
 	return out
 }
 
@@ -746,7 +745,7 @@ func (c *w6Cell) cycle(n int) {
 		c.publish()
 		c.tickers.poll.pass(c.t, "the poll")
 	}
-	for i := 0; i < n; i++ {
+	for range n {
 		before := c.plc.state().Identity
 		c.plc.cycle()
 		c.publish()

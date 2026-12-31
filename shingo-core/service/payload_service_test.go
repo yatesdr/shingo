@@ -469,8 +469,8 @@ func TestPayloadService_FloorCreate_ConcurrentSubmitIsARepeat(t *testing.T) {
 	}{{"edge.a", "SYN-FL-RACE-1", true}, {"edge.b", "SYN-FL-RACE-2", false}} {
 		r := req
 		r.PartNumber, r.CATID = c.code, ""
-		record, err := json.Marshal(floorSubmit{StationUID: "edge.a", PartCreateRequest: protocol.PartCreateRequest{
-			ProcessID: r.ProcessID, PartNumber: c.code, StandardPack: r.StandardPack, BinTypeCode: r.BinTypeCode}})
+		record, err := json.Marshal(floorSubmit{StationUID: "edge.a",
+			ProcessID: r.ProcessID, PartNumber: c.code, StandardPack: r.StandardPack, BinTypeCode: r.BinTypeCode})
 		testutil.MustNoErr(t, err, "record")
 		tx, err := db.Begin()
 		testutil.MustNoErr(t, err, "begin the other submit")

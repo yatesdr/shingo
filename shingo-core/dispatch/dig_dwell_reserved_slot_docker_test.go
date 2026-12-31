@@ -4,6 +4,7 @@ package dispatch
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"shingo/protocol"
@@ -150,13 +151,10 @@ func TestDwell_AStrangersPendingSlotReservationIsNotOffered(t *testing.T) {
 	a := askOnce(t, d, db, legA)
 	b := askOnce(t, d, db, legB)
 
-	for _, name := range offered {
-		if name == g.park.Name {
-			t.Errorf("the walk offered %s, which swap %d holds by a pending slot reservation; the claim "+
-				"door refuses it on every ask for as long as the swap waits for material (offered: %v)",
-				g.park.Name, swap.ID, offered)
-			break
-		}
+	if slices.Contains(offered, g.park.Name) {
+		t.Errorf("the walk offered %s, which swap %d holds by a pending slot reservation; the claim "+
+			"door refuses it on every ask for as long as the swap waits for material (offered: %v)",
+			g.park.Name, swap.ID, offered)
 	}
 
 	for _, leg := range []*orders.Order{a, b} {

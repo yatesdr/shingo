@@ -211,7 +211,7 @@ func TestBinResidenceOverlap_QuietOnARevisitingCarousel(t *testing.T) {
 	seedBins(t, db, "CAR", 9101, 9102)
 	now := time.Now().UTC()
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		base := now.Add(-time.Duration(30-i*8) * time.Minute)
 		arr := mustOrder(t, db, fmt.Sprintf("CAR-arr-%d", i), node, dropoffStep(node), 9101)
 		mustDelivered(t, db, arr, base)

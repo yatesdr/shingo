@@ -24,7 +24,7 @@ func TestTransitionsDocPointsAtLiveSymbols(t *testing.T) {
 
 	type row struct{ what, where string }
 	var rows []row
-	for _, line := range strings.Split(table, "\n") {
+	for line := range strings.SplitSeq(table, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "|") || strings.HasPrefix(line, "|---") {
 			continue
@@ -73,7 +73,7 @@ func TestTransitionsDocPredicateListIsComplete(t *testing.T) {
 
 	// Declared: every `func Name(` with the doc's naming shape.
 	declared := map[string]bool{}
-	for _, line := range strings.Split(statusSrc, "\n") {
+	for line := range strings.SplitSeq(statusSrc, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "func ") {
 			continue
@@ -184,7 +184,7 @@ func TestTransitionsDocTableMatchesTheCode(t *testing.T) {
 	docEdges := map[string][]string{}
 	docTerminal := map[string]bool{}
 	var order []string
-	for _, line := range strings.Split(table, "\n") {
+	for line := range strings.SplitSeq(table, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "|") || strings.HasPrefix(line, "|---") {
 			continue

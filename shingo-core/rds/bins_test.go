@@ -20,7 +20,7 @@ func TestGetBinDetails_NoFilter(t *testing.T) {
 			t.Errorf("rawQuery = %q, want empty", got)
 		}
 		json.NewEncoder(w).Encode(BinDetailsResponse{
-			Response: Response{Code: 0, Msg: "ok"},
+			Code: 0, Msg: "ok",
 			Data: []BinDetail{
 				{ID: "BIN-1", Filled: true, Holder: 2, Status: 1},
 				{ID: "BIN-2", Filled: false, Holder: 0, Status: 0},
@@ -59,8 +59,8 @@ func TestGetBinDetails_WithGroups(t *testing.T) {
 			t.Errorf("binGroups = %q, want %q", got, "GroupA,GroupB")
 		}
 		json.NewEncoder(w).Encode(BinDetailsResponse{
-			Response: Response{Code: 0},
-			Data:     []BinDetail{{ID: "BIN-A1"}},
+			Code: 0,
+			Data: []BinDetail{{ID: "BIN-A1"}},
 		})
 	})
 	defer srv.Close()
@@ -76,7 +76,7 @@ func TestGetBinDetails_ErrorEnvelope(t *testing.T) {
 	t.Parallel()
 	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(BinDetailsResponse{
-			Response: Response{Code: 42, Msg: "no bin group"},
+			Code: 42, Msg: "no bin group",
 		})
 	})
 	defer srv.Close()
@@ -114,7 +114,7 @@ func TestCheckBins(t *testing.T) {
 			t.Errorf("Bins = %v, want [B1 B2]", req.Bins)
 		}
 		json.NewEncoder(w).Encode(BinCheckResponse{
-			Response: Response{Code: 0},
+			Code: 0,
 			Bins: []BinCheckResult{
 				{ID: "B1", Exist: true, Valid: true, Status: &BinPointStatus{PointName: "P1"}},
 				{ID: "B2", Exist: false, Valid: false},
@@ -143,7 +143,7 @@ func TestCheckBins_Error(t *testing.T) {
 	t.Parallel()
 	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(BinCheckResponse{
-			Response: Response{Code: 1, Msg: "bad request"},
+			Code: 1, Msg: "bad request",
 		})
 	})
 	defer srv.Close()
@@ -164,7 +164,7 @@ func TestGetScene(t *testing.T) {
 			t.Errorf("method = %q, want GET", r.Method)
 		}
 		json.NewEncoder(w).Encode(SceneResponse{
-			Response: Response{Code: 0},
+			Code: 0,
 			Scene: &Scene{
 				Desc: "test-scene",
 				RobotGroups: []RobotGroup{
@@ -206,7 +206,7 @@ func TestGetScene_Error(t *testing.T) {
 	t.Parallel()
 	srv, client := testServer(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(SceneResponse{
-			Response: Response{Code: 1, Msg: "scene unavailable"},
+			Code: 1, Msg: "scene unavailable",
 		})
 	})
 	defer srv.Close()

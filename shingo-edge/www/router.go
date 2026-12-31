@@ -8,7 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
@@ -657,7 +657,7 @@ func (h *Handlers) takeSpecChangePending() (all bool, ids []int64) {
 		for id := range h.specChangePending {
 			ids = append(ids, id)
 		}
-		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		slices.Sort(ids)
 	}
 	clear(h.specChangePending)
 	return all, ids

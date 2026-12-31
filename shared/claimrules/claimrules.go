@@ -11,6 +11,8 @@
 // PIN: TestRowsAreBoundOnlyHere, TestFlowspecReadsTheSharedTable
 package claimrules
 
+import "maps"
+
 import "shingo/protocol"
 
 // Need is what a mode makes of a field. There are four answers because the
@@ -343,9 +345,7 @@ func Steady(role protocol.ClaimRole, mode protocol.SwapMode) map[Field]Need {
 		row = rows[protocol.SwapModeSimple]
 	}
 	out := make(map[Field]Need, len(row))
-	for f, n := range row {
-		out[f] = n
-	}
+	maps.Copy(out, row)
 	if role != protocol.ClaimRoleProduce {
 		role = protocol.ClaimRoleConsume
 	}

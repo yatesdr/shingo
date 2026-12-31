@@ -488,7 +488,6 @@ func TestLifecycle_TypedMethods_CorrectTargets(t *testing.T) {
 			StatusPending},
 	}
 	for i, c := range cases {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			ord := makeOrderAt(t, db, fmt.Sprintf("typed-%d", i), c.fromStatus)
 			if err := c.invoke(ord); err != nil {

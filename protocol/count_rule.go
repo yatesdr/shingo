@@ -9,6 +9,8 @@ package protocol
 // the lineside pile and the PLC part's attribution (shingo-edge's walkTick).
 // PIN: TestStroke_ConsumeChargesAnOpenCartOfItsPartAtAnyCount, TestRelease_DeclaresFullOnlyInsideTheTolerance, TestStroke_WrongPartChargesNoCart
 
+import "slices"
+
 // CountRuleVersion is the version of the rule Stroke and Release decide by.
 // It should move whenever the outcome for some input moves.
 const CountRuleVersion = 2
@@ -287,12 +289,7 @@ func (in StrokeInput) takes(part string) bool {
 	if part == in.Part {
 		return true
 	}
-	for _, p := range in.AllowedParts {
-		if p == part {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(in.AllowedParts, part)
 }
 
 // consume is a consume seat's arm: an open cart of the stroke's part is drawn

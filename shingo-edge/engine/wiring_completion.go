@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"shingo/protocol"
@@ -682,11 +683,11 @@ func (e *Engine) orderEndReason(orderID int64, status protocol.Status) string {
 	if err != nil {
 		return ""
 	}
-	for i := len(hist) - 1; i >= 0; i-- {
-		if hist[i].NewStatus != status {
+	for _, h := range slices.Backward(hist) {
+		if h.NewStatus != status {
 			continue
 		}
-		why := strings.TrimSpace(hist[i].Detail)
+		why := strings.TrimSpace(h.Detail)
 		if r := []rune(why); len(r) > orderEndReasonMax {
 			why = string(r[:orderEndReasonMax]) + "…"
 		}

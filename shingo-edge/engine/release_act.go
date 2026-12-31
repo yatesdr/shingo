@@ -6,7 +6,7 @@ package engine
 import (
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	_ "sync" // the plain lock inlines only where sync is imported (protocol/lockcheck)
 	"time"
 
@@ -366,7 +366,7 @@ func (e *Engine) nodeLock(nodeID int64) *lockcheck.Mutex[lockorder.Node] {
 // them) and returns their release.
 func (e *Engine) lockNodes(nodeIDs []int64) func() {
 	ids := append([]int64(nil), nodeIDs...)
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 	var held []*lockcheck.Mutex[lockorder.Node]
 	seen := map[int64]bool{}
 	for _, id := range ids {
@@ -380,8 +380,8 @@ func (e *Engine) lockNodes(nodeIDs []int64) func() {
 	}
 	e.sectionBegins()
 	return func() {
-		for i := len(held) - 1; i >= 0; i-- {
-			held[i].Unlock()
+		for _, h := range slices.Backward(held) {
+			h.Unlock()
 		}
 		e.sectionEnds()
 	}

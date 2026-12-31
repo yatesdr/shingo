@@ -149,7 +149,7 @@ func whenSet(root string, f Floor) (Floor, error) {
 	if err != nil {
 		return f, err
 	}
-	for _, sha := range strings.Fields(string(log)) {
+	for sha := range strings.FieldsSeq(string(log)) {
 		if valueAt(sha) != f.Version || valueAt(sha+"^") == f.Version {
 			continue
 		}
@@ -175,7 +175,7 @@ func tagsOf(root, how, rev string) ([]Version, error) {
 		return nil, err
 	}
 	var tags []Version
-	for _, name := range strings.Fields(string(out)) {
+	for name := range strings.FieldsSeq(string(out)) {
 		if v, ok := ParseVersion(name); ok {
 			tags = append(tags, v)
 		}

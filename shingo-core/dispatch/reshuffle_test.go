@@ -62,7 +62,7 @@ func setupNodeGroupWithShuffle(t *testing.T, db *store.DB) (grp, lane *nodes.Nod
 
 	// Create 4 direct physical children of the group (shuffle slots)
 	shuffleSlots = make([]*nodes.Node, 4)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		ss := &nodes.Node{
 			Name:     fmt.Sprintf("GRP-TEST-DC-%d", i+1),
 			ParentID: &grp.ID, Enabled: true,

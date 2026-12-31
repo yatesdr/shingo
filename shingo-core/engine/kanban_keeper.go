@@ -622,7 +622,7 @@ func (m *KanbanKeeper) createAsks(ask *kanbanAsks, lv store.KanbanLevel, originI
 	gap int) (created int, heldBy string) {
 
 	g := ask.group
-	for i := 0; i < gap; i++ {
+	for range gap {
 		// The slot is the planner's (plan.KanbanSlot), over the tick's one view
 		// of the kanban. The one door that has always named its carrier: the level
 		// IS a carrier type, so this asks for a free slot OF that type rather than

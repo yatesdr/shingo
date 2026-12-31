@@ -283,7 +283,7 @@ func TestRollUp_NoEstimateCountsAsZeroInTheBandedStatistic(t *testing.T) {
 	noEstimate := math.Copysign(0, -1)
 	var rows []robotconfidence.Sample
 	// Four strong readings and four no-estimates, on one lane, two robots.
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		rows = append(rows,
 			sample("AMR-01", at.Add(time.Duration(i)*time.Minute), 0.98, float64(i), 0, 1),
 			sample("AMR-02", at.Add(time.Duration(i)*time.Minute+30*time.Second), noEstimate, float64(i)+0.5, 0, 1))
@@ -345,7 +345,7 @@ func TestRollUp_SamplesFromAnotherMapAreQuarantined(t *testing.T) {
 	}
 	var rows []robotconfidence.Sample
 	// Majority: three robots, six readings, on the fleet map.
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		rows = append(rows, withMap(
 			sample(fmt.Sprintf("AMR-0%d", i%3+1), at.Add(time.Duration(i)*time.Minute),
 				0.90, float64(i), 0, 1), "fleet-map"))
@@ -429,7 +429,7 @@ func TestRollUp_ReciprocalTwinsAggregateAsOneLane(t *testing.T) {
 
 	at := testDay.Add(9 * time.Hour)
 	var rows []robotconfidence.Sample
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		rows = append(rows, sample("AMR-01", at.Add(time.Duration(i)*time.Minute),
 			0.90, float64(i), 0, 1))
 	}
@@ -535,7 +535,7 @@ func TestRollUp_IsIdempotent(t *testing.T) {
 		sample("AMR-01", at, 0.90, 5, 0, 1),
 		sample("AMR-02", at.Add(time.Minute), 0.80, 6, 0, 1),
 	)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if _, err := db.RollUpRobotConfidence(testDay, rollUpCfg()); err != nil {
 			t.Fatalf("roll-up %d: %v", i, err)
 		}

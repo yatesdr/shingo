@@ -30,7 +30,7 @@ func ticks(n int) func(h *relHarness) error {
 		if p.ActiveStyleID == nil {
 			h.t.Fatal("fixture: process has no active style")
 		}
-		for i := 0; i < n; i++ {
+		for range n {
 			countStrokes(h.eng, CounterDeltaEvent{ProcessID: h.processID, StyleID: *p.ActiveStyleID, Delta: 1})
 		}
 		return nil

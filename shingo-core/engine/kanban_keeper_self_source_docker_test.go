@@ -33,7 +33,7 @@ func TestKanbanKeeper_DoesNotSourceFromItsOwnGroup(t *testing.T) {
 
 	children, err := db.ListChildNodes(grpID)
 	testutil.MustNoErr(t, err, "positions")
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		landCarrier(t, db, bt, children[i].ID, fmt.Sprintf("SELF-BIN-%d", i+1))
 	}
 

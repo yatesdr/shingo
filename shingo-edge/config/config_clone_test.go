@@ -16,7 +16,7 @@ func fillConfig(t *testing.T, v reflect.Value, seed int, path string) {
 	t.Helper()
 	switch v.Kind() {
 	case reflect.Struct:
-		if v.Type() == reflect.TypeOf(time.Time{}) {
+		if v.Type() == reflect.TypeFor[time.Time]() {
 			v.Set(reflect.ValueOf(time.Unix(int64(1_700_000_000+seed), 0).UTC()))
 			return
 		}
@@ -39,7 +39,7 @@ func fillConfig(t *testing.T, v reflect.Value, seed int, path string) {
 		v.SetFloat(float64(seed) + 0.5)
 	case reflect.Slice:
 		s := reflect.MakeSlice(v.Type(), 2, 2)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			fillConfig(t, s.Index(i), seed+i, fmt.Sprintf("%s[%d]", path, i))
 		}
 		v.Set(s)
@@ -66,7 +66,7 @@ func assertNoZeroLeaf(t *testing.T, v reflect.Value, path string) {
 	t.Helper()
 	switch v.Kind() {
 	case reflect.Struct:
-		if v.Type() == reflect.TypeOf(time.Time{}) {
+		if v.Type() == reflect.TypeFor[time.Time]() {
 			if v.Interface().(time.Time).IsZero() {
 				t.Errorf("%s is zero", path)
 			}
@@ -148,7 +148,7 @@ func overwriteInPlace(t *testing.T, v reflect.Value, seed int, path string) {
 	t.Helper()
 	switch v.Kind() {
 	case reflect.Struct:
-		if v.Type() == reflect.TypeOf(time.Time{}) {
+		if v.Type() == reflect.TypeFor[time.Time]() {
 			v.Set(reflect.ValueOf(time.Unix(int64(1_800_000_000+seed), 0).UTC()))
 			return
 		}

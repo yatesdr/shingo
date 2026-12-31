@@ -52,7 +52,7 @@ func abPlant(t *testing.T, pairedClaims int, carriers int) *Plant {
 	// Exactly `carriers` bins of STANDARD, the payload's bin type — one slot
 	// each, distinct names, the count is the whole point.
 	p.Bins = nil
-	for i := 0; i < carriers; i++ {
+	for i := range carriers {
 		p.Bins = append(p.Bins, Bin{
 			Name: "BIN-" + string(rune('1'+i)), Slot: "SM-A0" + string(rune('1'+i)),
 			Payload: "PART-A", UOP: 1000, BinType: "STANDARD",

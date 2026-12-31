@@ -102,7 +102,7 @@ func TestPinSimOperator_LaneHeldChildIsNotReleased(t *testing.T) {
 	}
 
 	const cycles = 10
-	for i := 0; i < cycles; i++ {
+	for i := range cycles {
 		if i%2 == 0 {
 			op.releasing[o.ID] = true // as scheduleRelease does before it spawns the worker
 			op.runRelease(o.ID)

@@ -132,7 +132,6 @@ func TestProducePartialsPin_Fetch(t *testing.T) {
 			home: "elsewhere", today: "empty", after: "partial"},
 	}
 	for i, r := range rows {
-		r := r
 		prefix := fmt.Sprintf("PPF%d", i)
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()

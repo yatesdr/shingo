@@ -118,7 +118,7 @@ func TestRdsep_RealTree(t *testing.T) {
 			t.Errorf("missing %s", w)
 		}
 	}
-	for _, l := range strings.Split(got, "\n") {
+	for l := range strings.SplitSeq(got, "\n") {
 		if strings.HasSuffix(l, "| no |") {
 			t.Errorf("%s: shingo-core/fleet/seerrds does not reach this rds client func; "+
 				"call it from the adapter in the same change, or delete it with its tests", l)

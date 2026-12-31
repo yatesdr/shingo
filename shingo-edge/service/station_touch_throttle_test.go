@@ -51,7 +51,7 @@ func TestTouch_ThrottlesRepeatedSameStatus(t *testing.T) {
 	testutil.MustNoErr(t, svc.Touch(id, "online"), "first Touch")
 
 	sentinel(t, db, id)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if err := svc.Touch(id, "online"); err != nil {
 			t.Fatalf("throttled Touch %d: %v", i, err)
 		}

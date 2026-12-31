@@ -392,7 +392,7 @@ func snapshot(t *testing.T, work, origin string) state {
 	// One show-ref per repo: a git process costs a quarter second on Windows.
 	refs := func(dir string) map[string]string {
 		m := map[string]string{}
-		for _, line := range strings.Split(run(t, dir, "show-ref", "--head"), "\n") {
+		for line := range strings.SplitSeq(run(t, dir, "show-ref", "--head"), "\n") {
 			if sha, ref, ok := strings.Cut(line, " "); ok {
 				m[ref] = sha
 			}

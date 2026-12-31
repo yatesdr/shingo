@@ -199,7 +199,7 @@ func TestCurtainGate(t *testing.T) {
 		eng, _ := curtainGateFixture(t, wl)
 		node := curtainSeedNode(t, eng, true, "PRESS-PLC", "FG_CURTAIN", new(true))
 		act := &releaseAct{}
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			if err := eng.curtainForNode(act, node.CoreNodeName); err != nil {
 				t.Fatalf("read %d: %v", i, err)
 			}

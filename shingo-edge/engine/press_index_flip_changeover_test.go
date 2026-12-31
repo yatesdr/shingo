@@ -23,7 +23,6 @@ func TestPressIndexChangeover_HonoursTheFlip(t *testing.T) {
 	}{
 		{"two position", "INDEX-B"},
 	} {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			to := &processes.NodeClaim{

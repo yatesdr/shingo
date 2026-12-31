@@ -346,14 +346,12 @@ func TestStage2Pull_ConcurrentTriggersMakeOneMove(t *testing.T) {
 	eng := newTestEngine(t, db, simulator.New()) // its startup sweep is a ninth trigger
 
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			if _, err := eng.dispatcher.PullStage2(p.stage1); err != nil {
 				t.Errorf("pull: %v", err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if got := s2Moves(t, db); len(got) != 1 {

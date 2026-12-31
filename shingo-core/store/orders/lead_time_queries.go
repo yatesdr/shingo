@@ -185,7 +185,8 @@ func transitionsSQL(name string, fromStates []string, fromEarliest bool, toState
 	if byPayload {
 		payloadCol, payloadGroup = "o.payload_code, ", ", o.payload_code"
 	}
-	cte := fmt.Sprintf(`%s AS (
+	var cte strings.Builder
+	cte.WriteString(fmt.Sprintf(`%s AS (
 		SELECT h_from.order_id, %s
 		       %s(h_from.created_at) AS from_ts,
 		       MAX(h_to.created_at)   AS to_ts
@@ -198,7 +199,7 @@ func transitionsSQL(name string, fromStates []string, fromEarliest bool, toState
 		WHERE h_from.status IN (%s)
 		  AND h_from.created_at >= $%d
 		  AND h_from.created_at <= $%d`,
-		name, payloadCol, fromAgg, toArg, strings.Join(placeholders, ", "), startArg, endArg)
+		name, payloadCol, fromAgg, toArg, strings.Join(placeholders, ", "), startArg, endArg))
 	for _, c := range []struct{ col, val string }{
 		{"payload_code", scope.PayloadCode},
 		{"order_type", scope.OrderType},
@@ -207,11 +208,11 @@ func transitionsSQL(name string, fromStates []string, fromEarliest bool, toState
 	} {
 		if c.val != "" {
 			args = append(args, c.val)
-			cte += fmt.Sprintf(" AND o.%s = $%d", c.col, len(args))
+			cte.WriteString(fmt.Sprintf(" AND o.%s = $%d", c.col, len(args)))
 		}
 	}
-	cte += " GROUP BY h_from.order_id" + payloadGroup + ")"
-	return cte, args
+	cte.WriteString(" GROUP BY h_from.order_id" + payloadGroup + ")")
+	return cte.String(), args
 }
 
 // LeadTimeInputs are the calculator's observed inputs for one payload over a

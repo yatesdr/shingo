@@ -88,7 +88,7 @@ func nodeReportFixture(t *testing.T, h *Handlers, db *store.DB, tag string) (das
 
 	// Burn bin ids so the transit bin cannot share an id with its order. Without
 	// this the bin-keyed and order-keyed lookups agree and the test holds nothing.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		testdb.CreateBinAtNode(t, db, payload.Code, sd.StorageNode.ID, tag+"-FILLER-"+string(rune('A'+i)))
 	}
 

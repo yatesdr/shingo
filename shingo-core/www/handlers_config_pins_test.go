@@ -13,6 +13,7 @@ package www
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -143,7 +144,7 @@ func pinYAML(t *testing.T, path, key string) string {
 	var doc map[string]any
 	testutil.MustNoErr(t, yaml.Unmarshal(raw, &doc), "parse written yaml")
 	var cur any = doc
-	for _, part := range strings.Split(key, ".") {
+	for part := range strings.SplitSeq(key, ".") {
 		m, ok := cur.(map[string]any)
 		if !ok {
 			return "<absent>"
@@ -219,9 +220,7 @@ func with(body map[string]any, kv ...any) map[string]any {
 	out := map[string]any{}
 	for name, fields := range body {
 		m := map[string]any{}
-		for k, v := range fields.(map[string]any) {
-			m[k] = v
-		}
+		maps.Copy(m, fields.(map[string]any))
 		for i := 0; i+1 < len(kv); i += 2 {
 			if kv[i+1] == nil {
 				delete(m, kv[i].(string))
@@ -938,10 +937,10 @@ func TestConfigSave_ConcurrentSectionsBothLand(t *testing.T) {
 	cfg := pinBaselineConfig()
 	h, eng := newConfigPinHandlers(t, cfg)
 	done := make(chan struct{})
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		go func(i int) {
 			defer func() { done <- struct{}{} }()
-			for j := 0; j < 20; j++ {
+			for j := range 20 {
 				body := sect("fire_alarm", "enabled", false, "auto_resume_default", false)
 				if i == 1 {
 					body = sect("plant", "timezone", "America/Chicago")
@@ -1017,9 +1016,7 @@ func TestConfigTestDatabase(t *testing.T) {
 	t.Run("BadDraftIsFieldError", func(t *testing.T) {
 		h, _ := newConfigPinHandlers(t, pinBaselineConfig())
 		bad := map[string]any{}
-		for k, v := range body {
-			bad[k] = v
-		}
+		maps.Copy(bad, body)
 		bad["port"] = "54x2"
 		rec := pinRequest(t, http.MethodPost, h.apiConfigTestDatabase, "/api/config/test-database", bad)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "pg_port") {

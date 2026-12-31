@@ -188,7 +188,6 @@ func TestReleaseLayer_Na_Neighbours(t *testing.T) {
 			"appends=0 wait_index=1 status=in_transit errors=[invalid_state]",
 			"appends=0 wait_index=1 status=in_transit errors=[]"},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r := newReleaseRig(t)
@@ -328,7 +327,6 @@ func TestReleaseLayer_PairDeathRule(t *testing.T) {
 		{"exception: evac skipped, supply lives", "evac", StatusSkipped, SwapTerminalSkipped, StatusStaged, "peer=staged"},
 		{"exception: supply abandoned, evac lives", "supply", StatusCancelled, SwapTerminalAbandoned, StatusStaged, "peer=staged"},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r := newReleaseRig(t)

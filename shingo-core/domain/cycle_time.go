@@ -2,6 +2,7 @@ package domain
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -87,13 +88,10 @@ func BuildCycleSeries(events []CycleEvent) (series []CycleSeries, unattributable
 		sort.Slice(times, func(i, j int) bool { return times[i].Before(times[j]) })
 		s := CycleSeries{Key: k, First: times[0], Last: times[len(times)-1]}
 		for i := 1; i < len(times); i++ {
-			d := times[i].Sub(times[i-1])
-			if d < 0 {
-				// Two service clocks disagreeing. Clamp rather than carry a
-				// negative into a quantile, where it would sort below every real
-				// value and drag the low end of the distribution with it.
-				d = 0
-			}
+			// Below 0 is two service clocks disagreeing. Clamp rather than carry a
+			// negative into a quantile, where it would sort below every real
+			// value and drag the low end of the distribution with it.
+			d := max(times[i].Sub(times[i-1]), 0)
 			s.Gaps = append(s.Gaps, d)
 		}
 		series = append(series, s)
@@ -128,13 +126,7 @@ func Quantile(sorted []time.Duration, q float64) (time.Duration, bool) {
 	if n == 0 || q <= 0 || q > 1 {
 		return 0, false
 	}
-	rank := int(math.Ceil(q * float64(n)))
-	if rank < 1 {
-		rank = 1
-	}
-	if rank > n {
-		rank = n
-	}
+	rank := min(max(int(math.Ceil(q*float64(n))), 1), n)
 	return sorted[rank-1], true
 }
 
@@ -278,7 +270,7 @@ func CycleBands(median time.Duration, width float64) []CycleBand {
 	bands = append(bands, CycleBand{
 		LoMul: 0, HiMul: bottom, Lo: 0, Hi: mul(bottom), OpenLow: true,
 	})
-	for i := 0; i < total; i++ {
+	for i := range total {
 		lo := bottom + float64(i)*width
 		hi := lo + width
 		bands = append(bands, CycleBand{
@@ -311,7 +303,7 @@ func SummarizeCycles(s CycleSeries, minSamples int, spreadMultiple, bandWidth fl
 
 	sorted := make([]time.Duration, len(s.Gaps))
 	copy(sorted, s.Gaps)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	slices.Sort(sorted)
 
 	st.Median, st.HaveMedian = Quantile(sorted, 0.5)
 	st.Underpowered = st.Samples < minSamples

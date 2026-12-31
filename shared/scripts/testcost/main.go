@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -442,12 +443,7 @@ func exeSuffix() string {
 }
 
 func hasTag(tags []string, tag string) bool {
-	for _, t := range tags {
-		if t == tag {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tags, tag)
 }
 
 func firstLine(b []byte) string {
@@ -693,7 +689,7 @@ func (s *server) reset() error {
 		return err
 	}
 	var stmts []string
-	for _, db := range strings.Fields(string(out)) {
+	for db := range strings.FieldsSeq(string(out)) {
 		stmts = append(stmts, `ALTER DATABASE "`+db+`" WITH IS_TEMPLATE false`, `DROP DATABASE IF EXISTS "`+db+`" WITH (FORCE)`)
 	}
 	if len(stmts) == 0 {
@@ -722,8 +718,8 @@ func (s *server) stop() {
 		return
 	}
 	s.stopped = true
-	for i := len(s.cleanup) - 1; i >= 0; i-- {
-		s.cleanup[i]()
+	for _, v := range slices.Backward(s.cleanup) {
+		v()
 	}
 }
 

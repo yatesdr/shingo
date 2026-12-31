@@ -165,8 +165,7 @@ func TestBootWiring_EveryHeartbeatFieldHasItsSource(t *testing.T) {
 		}
 	}
 	hb, sources := reflect.TypeFor[messaging.Heartbeater](), 0
-	for i := range hb.NumField() {
-		f := hb.Field(i)
+	for f := range hb.Fields() {
 		if !f.IsExported() || !strings.HasSuffix(f.Name, "Fn") {
 			continue
 		}
@@ -545,11 +544,8 @@ func TestInboundGate_OnlyAnAnswerToThisProcessMovesAnything(t *testing.T) {
 		if eng.StationName() != "" {
 			out = append(out, "the station's name")
 		}
-		for _, k := range protocol.AskKinds() {
-			if eng.CoreAnswers(k) {
-				out = append(out, "the ask kinds")
-				break
-			}
+		if slices.ContainsFunc(protocol.AskKinds(), eng.CoreAnswers) {
+			out = append(out, "the ask kinds")
 		}
 		return out
 	}

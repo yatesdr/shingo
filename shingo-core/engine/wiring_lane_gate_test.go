@@ -23,7 +23,7 @@ func laneWithSlots(t *testing.T, db *store.DB, name string, slotCount int) (int6
 	testutil.MustNoErr(t, err, "get LANE type")
 	lane := &nodes.Node{Name: name, IsSynthetic: true, Enabled: true, NodeTypeID: &laneType.ID, ParentID: testdb.MarkedGroup(t, db, name+"-GRP")}
 	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
-	for i := 0; i < slotCount; i++ {
+	for i := range slotCount {
 		d := i
 		slot := &nodes.Node{Name: fmt.Sprintf("%s-S%d", name, i), Enabled: true, ParentID: &lane.ID, Depth: &d}
 		testutil.MustNoErr(t, db.CreateNode(slot), "create slot")

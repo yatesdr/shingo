@@ -42,7 +42,7 @@ func TestRegression_CaptureDeltaUsesActualBinPayload(t *testing.T) {
 
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// Capture target-style parts to lineside — bucket fills attribute to
@@ -95,7 +95,7 @@ func TestRegression_CaptureReleaseFlushBoundary(t *testing.T) {
 
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// Operator pulls 30 of PART-CAP to lineside.
@@ -154,7 +154,7 @@ func TestRegression_ReleasePartialEmitsNoBinDelta(t *testing.T) {
 
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	disp := ReleaseDisposition{
@@ -218,7 +218,7 @@ func TestRegression_ReleaseSupplyOrderSuppressesBinDelta(t *testing.T) {
 
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// Operator picks capture_lineside on Order A — the supply leg.
@@ -258,7 +258,7 @@ func TestRegression_ABInactivePairFlush(t *testing.T) {
 
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// Pre-condition: zero flushes so far.
@@ -340,7 +340,7 @@ func TestRegression_ReleaseAcceptsAfterFlush(t *testing.T) {
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
 	// Sink with no pending entries — release must succeed.
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	disp := ReleaseDisposition{
@@ -395,7 +395,7 @@ func TestRegression_ReleaseUnderpack_WireShape(t *testing.T) {
 
 	eng := testEngine(t, db)
 	eng.wireEventHandlers()
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// Drain pre-existing outbox.

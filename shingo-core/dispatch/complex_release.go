@@ -338,7 +338,7 @@ func releasedPastStationWait(order *orders.Order) bool {
 // stationReleased reports whether any wait before waitIndex is a station's:
 // the station has released this order at least once.
 func stationReleased(steps []resolvedStep, waitIndex int) bool {
-	for i := 0; i < waitIndex; i++ {
+	for i := range waitIndex {
 		if w, ok := waitAt(steps, i); ok && protocol.IsStationWaitKind(w.WaitKind) {
 			return true
 		}

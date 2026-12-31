@@ -49,8 +49,8 @@ func TestRelease_AFencedReleaseBumpsNothingAndMovesTheCursor(t *testing.T) {
 	declared := 94
 	testutil.MustNoErr(t, manifest.SyncOrClearForReleasedFenced(bin.ID, order.ID, &declared,
 		protocol.DispositionReleasePartial, "operator",
-		&ReleaseFence{Station: pinStation, ReleaseFence: protocol.ReleaseFence{BinID: bin.ID, Epoch: e, AsOfSeq: 2, AsOfNet: -6,
-			AsOfAt: time.Now().UTC()}}),
+		&ReleaseFence{Station: pinStation, BinID: bin.ID, Epoch: e, AsOfSeq: 2, AsOfNet: -6,
+			AsOfAt: time.Now().UTC()}),
 		"fenced release")
 	if got := binEpoch(t, db, bin.ID); got != e {
 		t.Fatalf("a fenced release moved delta_epoch %d -> %d; it declares inside the generation", e, got)
@@ -90,7 +90,7 @@ func TestRelease_UnfencedReleaseStillBumps(t *testing.T) {
 		fence *ReleaseFence
 	}{
 		{"BIN-NOFENCE", nil},
-		{"BIN-OLDFENCE", &ReleaseFence{Station: pinStation, ReleaseFence: protocol.ReleaseFence{Epoch: -1}}},
+		{"BIN-OLDFENCE", &ReleaseFence{Station: pinStation, Epoch: -1}},
 	} {
 		bin := createTestBin(t, db, sd.LineNode.ID, tc.label, "PART-A", 50)
 		order := createTestOrder(t, db, sd.StorageNode.ID)

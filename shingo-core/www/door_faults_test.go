@@ -464,7 +464,7 @@ func (p doorPress) world(t *testing.T) *pressWorld {
 		if p.act {
 			door = func() asks.Result {
 				return w.h.doors().ActDoors()[p.kind](acts.Act{Station: "line-1", Era: 1, Row: 1,
-					LogAct: protocol.LogAct{Act: "act-1", At: time.Now().UTC().Format(protocol.LogTimeLayout), Kind: p.kind, Node: out.node, Bin: w.bin, Ask: raw}},
+					Act: "act-1", At: time.Now().UTC().Format(protocol.LogTimeLayout), Kind: p.kind, Node: out.node, Bin: w.bin, Ask: raw},
 					func(*sql.Tx, acts.Outcome) error { return nil })
 			}
 		}

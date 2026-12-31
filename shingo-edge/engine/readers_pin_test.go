@@ -979,7 +979,7 @@ func (r *pinRig) coreCartAt(node string, at time.Time) (int64, int64) {
 // publishes it: each slot's CATID and counter, and the load station's counter.
 func (r *pinRig) publish(p *pinProc) {
 	pm := r.eng.PLCManager()
-	for i := 0; i < mesSlots; i++ {
+	for i := range mesSlots {
 		n := slotSuffix(i + 1)
 		pm.SetTagValueForTest(r.s.PLC, p.plc.structName+".CATID_"+n, float64(p.plc.catid[i]))
 		pm.SetTagValueForTest(r.s.PLC, p.plc.structName+".Prod_Counter_"+n, float64(p.plc.count[i]))

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"runtime/debug"
 	"strconv"
@@ -528,9 +529,7 @@ func (c *Client) EnsureConnected() {
 func (c *Client) restoreSubscriptions() {
 	c.mu.RLock()
 	handlers := make(map[string]MessageHandler, len(c.handlers))
-	for topic, h := range c.handlers {
-		handlers[topic] = h
-	}
+	maps.Copy(handlers, c.handlers)
 	c.mu.RUnlock()
 	for topic, handler := range handlers {
 		if err := c.Subscribe(topic, handler); err != nil {
@@ -549,9 +548,7 @@ func (c *Client) Reconfigure(cfg *config.MessagingConfig) error {
 	c.closeOnce = sync.Once{}
 	// Snapshot handlers before releasing lock
 	handlers := make(map[string]MessageHandler, len(c.handlers))
-	for k, v := range c.handlers {
-		handlers[k] = v
-	}
+	maps.Copy(handlers, c.handlers)
 	c.mu.Unlock()
 
 	if err := c.Connect(); err != nil {

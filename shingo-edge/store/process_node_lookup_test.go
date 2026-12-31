@@ -51,7 +51,7 @@ func TestGetProcessNodeByCoreNodeName_IsStableWhenTheNameIsAmbiguous(t *testing.
 	}
 
 	var got int64
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		n, err := db.GetProcessNodeByCoreNodeName("SHARED_SLOT")
 		if err != nil {
 			t.Fatalf("lookup %d: %v", i, err)

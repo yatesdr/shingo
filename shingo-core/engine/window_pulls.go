@@ -84,7 +84,6 @@ func (e *Engine) SaveLoader(u service.LoaderUpdate) error {
 // pullPairsAsync runs a pull for each stage-1 id on the tracked goroutine.
 func (e *Engine) pullPairsAsync(stage1IDs ...int64) {
 	for _, id := range stage1IDs {
-		id := id
 		e.stage2.spawn(func() {
 			if _, err := e.dispatcher.PullStage2(id); err != nil {
 				e.logFn("engine: stage-2 pull for loader %d: %v", id, err)
@@ -98,7 +97,6 @@ func (e *Engine) pullPairsAsync(stage1IDs ...int64) {
 // burst of triggers makes one move per free window.
 func (e *Engine) drainAsync(loaderIDs ...int64) {
 	for _, id := range loaderIDs {
-		id := id
 		e.stage2.spawn(func() {
 			if _, err := e.dispatcher.DrainLoader(id); err != nil {
 				e.logFn("engine: drain for loader %d: %v", id, err)

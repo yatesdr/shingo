@@ -217,7 +217,7 @@ func (r *kanbanRig) move(from, to string, cart int64) *orders.Order {
 // left live is parked, and quiet says so.
 func (r *kanbanRig) fly() {
 	r.t.Helper()
-	for pass := 0; pass < 12; pass++ {
+	for range 12 {
 		r.eng.RunFulfillmentScan()
 		moved := false
 		for _, o := range r.live() {

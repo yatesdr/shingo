@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -343,9 +344,7 @@ func (e *Engine) ownedChanged(key string) {
 // setCoreHeld records what Core holds of a family, by member.
 func (e *Engine) setCoreHeld(key string, core map[string]string) {
 	held := make(map[string]string, len(core))
-	for m, d := range core {
-		held[m] = d
-	}
+	maps.Copy(held, core)
 	e.feeds.mu.Lock()
 	e.feeds.ownedLocked(key).coreHeld = held
 	e.feeds.mu.Unlock()
@@ -383,9 +382,7 @@ func (e *Engine) updateOwnedMember(key, member, digest string, present bool) {
 		return
 	}
 	members := make(map[string]string, len(h.members)+1)
-	for m, d := range h.members {
-		members[m] = d
-	}
+	maps.Copy(members, h.members)
 	if present {
 		members[member] = digest
 	} else {

@@ -4,6 +4,7 @@ package main
 
 import (
 	"database/sql"
+	"maps"
 	"path/filepath"
 	"testing"
 
@@ -107,9 +108,7 @@ func TestSeedDemo_KanbanIsSeededAtItsPools(t *testing.T) {
 		places[c.ID] = true
 	}
 	pool := map[string]int{}
-	for code, n := range want {
-		pool[code] = n
-	}
+	maps.Copy(pool, want)
 	for _, pr := range mg.Supports {
 		most := map[string]int{}
 		perStyle := map[string]map[string]map[string]bool{} // style → type → positions

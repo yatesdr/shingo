@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -234,7 +234,7 @@ func (re *runEnd) nameWaitLanes(db *sql.DB) error {
 // are not its blockers there: a dig's legs work under their parent's lock.
 func (re *runEnd) waitsOn(o *activeOrder) ([]int64, string) {
 	if len(o.children) > 0 {
-		sort.Slice(o.children, func(i, j int) bool { return o.children[i] < o.children[j] })
+		slices.Sort(o.children)
 		return o.children, "its legs " + joinIDs(o.children)
 	}
 	what := o.reason
@@ -256,7 +256,7 @@ func (re *runEnd) waitsOn(o *activeOrder) ([]int64, string) {
 		seen[h.order] = true
 		by = append(by, h.order)
 	}
-	sort.Slice(by, func(i, j int) bool { return by[i] < by[j] })
+	slices.Sort(by)
 	return by, fmt.Sprintf("lane %s (%s)", o.waitLaneName, what)
 }
 

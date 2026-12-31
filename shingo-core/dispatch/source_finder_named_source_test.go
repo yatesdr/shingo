@@ -82,10 +82,10 @@ func TestNamedSource_LaneSourceTakesTheFullInTheLane(t *testing.T) {
 	db := namedSourceFixture()
 	slot := &nodes.Node{ID: 62, Name: "FG-LANE-07-S1", Enabled: true}
 	db.addNode(slot)
-	r := &laneRecordingResolver{filterHonouringResolver: filterHonouringResolver{cands: []*ResolveResult{
+	r := &laneRecordingResolver{cands: []*ResolveResult{
 		{Bin: &bins.Bin{ID: 610, PayloadCode: "PART-A", UOPRemaining: 40, UOPCapacity: 100, NodeID: &slot.ID}, Node: slot},
 		{Bin: &bins.Bin{ID: 611, PayloadCode: "PART-A", UOPRemaining: 100, UOPCapacity: 100, NodeID: &slot.ID}, Node: slot},
-	}}}
+	}}
 	res := NewSourceFinder(db, r, nil).FindSource(u1Order("FG-LANE-07"), IntentFull)
 	if res.Outcome != OutcomeFound || res.Bin == nil || res.Bin.ID != 611 {
 		t.Fatalf("outcome=%v cause=%q bin=%v, want the lane's full 611", res.Outcome, res.QueueCause, res.Bin)

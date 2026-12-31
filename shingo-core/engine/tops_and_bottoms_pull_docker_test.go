@@ -52,7 +52,7 @@ func newTBPPlant(t *testing.T, prefix string) *tbpPlant {
 	srcID, err := nodes.CreateGroup(db.DB, p.src)
 	testutil.MustNoErr(t, err, "the inbound source")
 	testdb.MarkGroup(t, db, srcID)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		slot := &nodes.Node{Name: fmt.Sprintf("%s-%d", p.src, i), Enabled: true, ParentID: &srcID}
 		testutil.MustNoErr(t, db.CreateNode(slot), "slot")
 		p.slots = append(p.slots, slot)

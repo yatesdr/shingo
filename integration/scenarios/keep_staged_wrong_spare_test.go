@@ -95,7 +95,7 @@ func TestScenario_KeepStagedWrongSpare_APersonsStopHoldsItUntilTheRestart(t *tes
 	c.eventually("the line's tile to name the bin on the spot", func() bool {
 		return c.edge.Engine.KeepStagedNote(ksrLine).Note == want
 	})
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		c.sweep()
 		c.tick()
 	}

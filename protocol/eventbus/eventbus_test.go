@@ -126,7 +126,7 @@ func TestEmit_MultipleSubscribers(t *testing.T) {
 	bus := New[testEventType]()
 	var count atomic.Int32
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		bus.Subscribe(func(e Event[testEventType]) {
 			count.Add(1)
 		})

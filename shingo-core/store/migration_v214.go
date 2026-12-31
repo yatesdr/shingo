@@ -1,5 +1,7 @@
 package store
 
+import "strings"
+
 import "database/sql"
 
 // v214 makes a group's rows what the group pop-up keeps, in five data steps:
@@ -72,14 +74,14 @@ const v214OffGroupKeys = `WHERE p.key IN ('retrieve_algorithm', 'store_algorithm
 	             WHERE g.id = p.node_id AND gt.code = 'NGRP')`
 
 func v214DeadKeyList() string {
-	list := ""
+	var list strings.Builder
 	for i, k := range v214DeadKeys {
 		if i > 0 {
-			list += ", "
+			list.WriteString(", ")
 		}
-		list += "'" + k + "'"
+		list.WriteString("'" + k + "'")
 	}
-	return list
+	return list.String()
 }
 
 // v214RecordKeys records the property rows with the keys in list.

@@ -577,7 +577,7 @@ func TestTakeCoreAnswer_OnlyThisProcesssRecentAsksInOrder(t *testing.T) {
 
 	// The ring keeps coreAsksKept asks: past that many newer ones, the
 	// boot's register is not kept and its reply is ignored like a leftover.
-	for i := 0; i < coreAsksKept; i++ {
+	for i := range coreAsksKept {
 		e.SentToCore(protocol.SubjectEdgeHeartbeat, fmt.Sprintf("hb-later-%d", i))
 	}
 	if e.TakeCoreAnswer(registered, "reg-boot") {

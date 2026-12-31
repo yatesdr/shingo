@@ -199,21 +199,17 @@ func runProcessSetupPinGroups(t *testing.T, nodePath, script string) map[string]
 		if reads[i] != nil {
 			continue
 		}
-		writers.Add(1)
-		go func() {
-			defer writers.Done()
+		writers.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			run(i, nil)
-		}()
+		})
 	}
 	for i := range groups {
 		if reads[i] == nil {
 			continue
 		}
-		readers.Add(1)
-		go func() {
-			defer readers.Done()
+		readers.Go(func() {
 			run(i, func(w io.Writer) error {
 				writers.Wait()
 				given := map[string]string{}
@@ -230,7 +226,7 @@ func runProcessSetupPinGroups(t *testing.T, nodePath, script string) map[string]
 				}
 				return json.NewEncoder(w).Encode(given)
 			})
-		}()
+		})
 	}
 	writers.Wait()
 	readers.Wait()

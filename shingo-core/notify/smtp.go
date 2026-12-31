@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/mail"
 	"net/smtp"
+	"strings"
 	"time"
 )
 
@@ -151,28 +152,29 @@ func formatMessage(from string, to []string, subject, body string, opts ...SendO
 	if _, err := mail.ParseAddress(from); err != nil {
 		rfcFrom = fmt.Sprintf("<%s>", from)
 	}
-	msg := fmt.Sprintf("From: %s\r\n", rfcFrom)
-	msg += fmt.Sprintf("To: %s\r\n", to[0])
+	var msg strings.Builder
+	msg.WriteString(fmt.Sprintf("From: %s\r\n", rfcFrom))
+	msg.WriteString(fmt.Sprintf("To: %s\r\n", to[0]))
 	if len(to) > 1 {
 		for _, r := range to[1:] {
-			msg += fmt.Sprintf("To: %s\r\n", r)
+			msg.WriteString(fmt.Sprintf("To: %s\r\n", r))
 		}
 	}
 	if o.messageID != "" {
-		msg += fmt.Sprintf("Message-ID: %s\r\n", o.messageID)
+		msg.WriteString(fmt.Sprintf("Message-ID: %s\r\n", o.messageID))
 	}
 	if o.inReplyTo != "" {
-		msg += fmt.Sprintf("In-Reply-To: %s\r\n", o.inReplyTo)
+		msg.WriteString(fmt.Sprintf("In-Reply-To: %s\r\n", o.inReplyTo))
 	}
 	if o.references != "" {
-		msg += fmt.Sprintf("References: %s\r\n", o.references)
+		msg.WriteString(fmt.Sprintf("References: %s\r\n", o.references))
 	}
-	msg += fmt.Sprintf("Subject: %s\r\n", subject)
-	msg += "MIME-Version: 1.0\r\n"
-	msg += "Content-Type: text/plain; charset=\"utf-8\"\r\n"
-	msg += "\r\n"
-	msg += body
-	return msg
+	msg.WriteString(fmt.Sprintf("Subject: %s\r\n", subject))
+	msg.WriteString("MIME-Version: 1.0\r\n")
+	msg.WriteString("Content-Type: text/plain; charset=\"utf-8\"\r\n")
+	msg.WriteString("\r\n")
+	msg.WriteString(body)
+	return msg.String()
 }
 
 func hostOnly(addr string) string {

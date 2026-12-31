@@ -40,7 +40,7 @@ func TestBinPickedUp_FlushesAccumulator(t *testing.T) {
 	testutil.MustNoErr(t, db.SetProcessNodeRuntimeWithBin(nodeID, &claimID, &bid, 50), "seed the released bin")
 
 	eng := testEngine(t, db)
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// Pre-condition: zero flushes recorded.
@@ -74,7 +74,7 @@ func TestBinPickedUp_HandlesMissingOrder(t *testing.T) {
 	t.Parallel()
 	db := testEngineDB(t)
 	eng := testEngine(t, db)
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// No order seeded — handler must early-return cleanly. Location
@@ -121,7 +121,7 @@ func TestRegression_PartialBackTicksAttributeToReleasedBin(t *testing.T) {
 
 	// Phase 1: 2 ticks during the pickup window — both must attribute
 	// to the released bin.
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		countStrokes(eng, CounterDeltaEvent{
 			ProcessID: processID, StyleID: styleID, Delta: 4,
 		})
@@ -510,7 +510,7 @@ func TestRegression_BinPickedUpEmptyLocationFailsClosed(t *testing.T) {
 	_ = db.UpdateProcessNodeRuntimeOrders(nodeID, &orderID, nil)
 
 	eng := testEngine(t, db)
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// Empty Location: gate must fail closed and skip all side effects.
@@ -558,7 +558,7 @@ func TestRegression_BinPickedUpWhitespaceLocationMatches(t *testing.T) {
 	testutil.MustNoErr(t, db.SetProcessNodeActiveBinID(nodeID, &bid), "bind active bin")
 
 	eng := testEngine(t, db)
-	sink := &flushTrackingSink{fakeDeltaSink: fakeDeltaSink{db: db}}
+	sink := &flushTrackingSink{db: db}
 	eng.SetInventoryDeltaSink(sink)
 
 	// Location has stray whitespace; gate trims both sides at compare

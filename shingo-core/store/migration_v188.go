@@ -68,7 +68,7 @@ func v188Down(tx *sql.Tx) error {
 // v185Comment is the statement of store/schema/comments.sql (the comments v185
 // applies) that opens with prefix: the text a later migration's down puts back.
 func v185Comment(prefix string) (string, error) {
-	for _, line := range strings.Split(schema.Comments, "\n") {
+	for line := range strings.SplitSeq(schema.Comments, "\n") {
 		if strings.HasPrefix(line, prefix) {
 			return line, nil
 		}

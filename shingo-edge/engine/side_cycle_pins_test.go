@@ -159,7 +159,7 @@ func (c *scCore) serve(w http.ResponseWriter, r *http.Request) {
 	case "/api/telemetry/node-bins":
 		c.binReads++
 		var out []protocol.NodeBinInfo
-		for _, n := range strings.Split(r.URL.Query().Get("nodes"), ",") {
+		for n := range strings.SplitSeq(r.URL.Query().Get("nodes"), ",") {
 			win := c.windows[n]
 			if win == nil {
 				out = append(out, protocol.NodeBinInfo{NodeName: n})

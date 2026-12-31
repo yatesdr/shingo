@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -1191,8 +1192,8 @@ func (p *rulePin) releaseRows() {
 	for _, set := range pinSettings {
 		p.section(fmt.Sprintf("RELEASE, produce %s (pack 100, the pair click)", set.name))
 		counts := []int{}
-		for i := len(pinMargins) - 1; i >= 0; i-- {
-			counts = append(counts, 100-marginParts(100, pinMargins[i]))
+		for _, pinMargin := range slices.Backward(pinMargins) {
+			counts = append(counts, 100-marginParts(100, pinMargin))
 		}
 		counts = append(counts, 100)
 		for _, pct := range pinMargins {

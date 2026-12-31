@@ -142,7 +142,7 @@ func fillWire(v reflect.Value, name string, depth int) {
 	if depth > 4 || !v.CanSet() {
 		return
 	}
-	if v.Type() == reflect.TypeOf(time.Time{}) {
+	if v.Type() == reflect.TypeFor[time.Time]() {
 		v.Set(reflect.ValueOf(time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)))
 		return
 	}

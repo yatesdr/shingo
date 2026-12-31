@@ -149,7 +149,7 @@ func (c *w6Cell) untapped(label string, run, before int64) {
 	c.wantMirrorShares(label+" untapped", c.counted()-run)
 	c.flush()
 	now := c.drawnNow()
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if now[i]-common[i] != n {
 			c.t.Errorf("%s untapped: the common position %s drew %d over %d ALT counts, want them all", label, w6Pos[i],
 				now[i]-common[i], n)

@@ -63,8 +63,8 @@ func newActWorld(t *testing.T) *actWorld {
 func (w *actWorld) act(t *testing.T, kind, node string, bin int64, ask any) acts.Act {
 	t.Helper()
 	w.row++
-	return acts.Act{Station: "line-1", Era: 1, Row: w.row, LogAct: protocol.LogAct{Act: uuid.NewString(), Kind: kind, Node: node, Bin: bin,
-		At: time.Now().UTC().Format(protocol.LogTimeLayout), Ask: mustJSON(t, ask)}}
+	return acts.Act{Station: "line-1", Era: 1, Row: w.row, Act: uuid.NewString(), Kind: kind, Node: node, Bin: bin,
+		At: time.Now().UTC().Format(protocol.LogTimeLayout), Ask: mustJSON(t, ask)}
 }
 
 // run runs a through its door, as the runner does.
@@ -501,7 +501,7 @@ func TestWindowActs_AHomesClear(t *testing.T) {
 			testutil.MustNoErr(t, w.db.QueryRow(`SELECT COALESCE(string_agg(o.status, ',' ORDER BY o.id), '') FROM orders o JOIN orders p
 				ON p.id IN (o.id, o.parent_order_id) WHERE p.edge_uuid = $1`, stored.ParentUUID).Scan(&statuses), "the clear's orders")
 			live := 0
-			for _, s := range strings.Split(statuses, ",") {
+			for s := range strings.SplitSeq(statuses, ",") {
 				if s != "" && !protocol.IsTerminal(protocol.Status(s)) {
 					live++
 				}

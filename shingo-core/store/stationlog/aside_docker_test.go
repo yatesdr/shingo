@@ -431,7 +431,7 @@ func TestApplyPage_ARowWhoseKindOrPartsCoreCannotHold(t *testing.T) {
 	w := newJudgedWorld(t, db, "edge-unholdable.line", "UNHOLDABLE")
 	a := w.cart("PART-A")
 	w.arrive(501, a, 0)
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleProduce}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleProduce, Part: "PART-A",
 		Parts: 2_000_000_000, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true}
 	res, err := w.applyWith(w.page(1, "reading", json.RawMessage(`{"delta":1}`), "read\x00ing", json.RawMessage(`{}`),
 		"draw", w.drawOf(in, a, 501), "draw", w.drawOf(in, a, 501)), panicAt(0))

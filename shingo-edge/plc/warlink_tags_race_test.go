@@ -31,7 +31,7 @@ func TestRace_WarlinkClientSwap(t *testing.T) {
 	// Reader: hammers ReadTagValue, which dereferences m.wl.
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			_, _ = mgr.ReadTagValue(ctx, "plc-a", "tag-a")
 		}
 	}()
@@ -39,7 +39,7 @@ func TestRace_WarlinkClientSwap(t *testing.T) {
 	// Writer: swaps m.wl under m.mu.Lock().
 	go func() {
 		defer wg.Done()
-		for i := 0; i < iterations; i++ {
+		for range iterations {
 			mgr.ReplaceClient(&mockWarlinkClient{})
 		}
 	}()

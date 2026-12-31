@@ -410,7 +410,7 @@ func TestOrderService_ListOrdersByStation_AppliesLimit(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 	svc, _ := newOrderSvc(db, false)
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		o := &orders.Order{
 			EdgeUUID:     fmt.Sprintf("svc-limit-%d", i),
 			StationUID:   "station-limit",

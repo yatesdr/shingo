@@ -94,7 +94,7 @@ func TestConfigPage_Shape(t *testing.T) {
 		t.Errorf("config page carries a hex colour %q", m)
 	}
 	for _, cls := range regexp.MustCompile(`class="([^"]*)"`).FindAllStringSubmatch(body, -1) {
-		for _, c := range strings.Fields(cls[1]) {
+		for c := range strings.FieldsSeq(cls[1]) {
 			switch {
 			case strings.HasPrefix(c, "set-"), c == "on", c == "ok", c == "warn", c == "danger",
 				c == "primary", c == "quiet", c == "mid", c == "wide", c == "v", c == "col",

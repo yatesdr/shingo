@@ -158,7 +158,7 @@ func (f *fakeRuns) config(out *bytes.Buffer) *config {
 func newTests(names ...string) []*test {
 	var ts []*test
 	for i, n := range names {
-		ts = append(ts, &test{Test: testset.Test{Dir: "app/eng", Name: n, File: "app/eng/a_test.go", Line: i + 1}, tags: []string{"lockcheck"}})
+		ts = append(ts, &test{Dir: "app/eng", Name: n, File: "app/eng/a_test.go", Line: i + 1, tags: []string{"lockcheck"}})
 	}
 	return ts
 }

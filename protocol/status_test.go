@@ -405,7 +405,7 @@ func containsToken(list, token string) bool {
 	if list == "" {
 		return false
 	}
-	for _, p := range strings.Split(list, ",") {
+	for p := range strings.SplitSeq(list, ",") {
 		if p == token {
 			return true
 		}

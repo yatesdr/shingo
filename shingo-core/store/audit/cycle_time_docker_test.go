@@ -223,7 +223,7 @@ func TestListCycleEvents_WindowAndCap(t *testing.T) {
 
 	base := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
 	const station = "CYCLE-WINDOW-STATION"
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		seedDelta(t, db, "bin_uop_delta", "PART-W", station, "produce_tick",
 			base.Add(time.Duration(i)*time.Minute))
 	}

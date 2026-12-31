@@ -73,9 +73,9 @@ func TestQueueParams_EveryFieldIsRead(t *testing.T) {
 		"FleetReason":       {set: func(p *QueueParams) { p.FleetReason = "RDS error 60009: no path" }},
 		"FleetUnanswered":   {set: func(p *QueueParams) { p.FleetUnanswered = true }},
 	}
-	typ := reflect.TypeOf(QueueParams{})
-	for i := range typ.NumField() {
-		name := typ.Field(i).Name
+	typ := reflect.TypeFor[QueueParams]()
+	for field := range typ.Fields() {
+		name := field.Name
 		c, ok := cases[name]
 		if !ok {
 			t.Errorf("QueueParams.%s has no case here: render it in a sentence and add the case, or delete the field", name)

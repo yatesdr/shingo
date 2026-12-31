@@ -530,16 +530,14 @@ func TestPlantClaims_TwoStationsRacingToOneNodeOneHoldsIt(t *testing.T) {
 		results := make([]plantclaims.Replaced, racers)
 		errs := make([]error, racers)
 		for i := range racers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				process, station := fmt.Sprintf("RACE-P%d", i), fmt.Sprintf("edge.race-%d", i)
 				<-start
 				results[i], errs[i] = svc.db.ReplacePlantClaimsFromStation(process, station,
 					[]plantclaims.StyleRow{{ProcessID: process, StyleID: "S", IsActive: true}},
 					[]plantclaims.ClaimRow{{ProcessID: process, StyleID: "S", CoreNodeName: node,
 						Role: protocol.ClaimRoleProduce, SwapMode: protocol.SwapModeSequential}}, nil, 0)
-			}()
+			})
 		}
 		close(start)
 		wg.Wait()

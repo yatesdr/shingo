@@ -674,8 +674,8 @@ func assignChanged(dst, src reflect.Value) {
 }
 
 func allExported(t reflect.Type) bool {
-	for i := 0; i < t.NumField(); i++ {
-		if !t.Field(i).IsExported() {
+	for field := range t.Fields() {
+		if !field.IsExported() {
 			return false
 		}
 	}

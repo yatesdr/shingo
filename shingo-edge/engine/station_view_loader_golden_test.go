@@ -384,7 +384,7 @@ func buildTwentyTwoHomeBoard(t *testing.T, db *store.DB, eng *Engine) int64 {
 			HomeKind: protocol.LoaderHomeKindBuffer, Ordinal: 22 + i})
 	}
 	sid, ids := loaderStation(t, db, "LDR-22", homes...)
-	for c := 0; c < 5; c++ {
+	for c := range 5 {
 		var parts []string
 		for i := c*5 + 1; i <= c*5+5 && i <= 22; i++ {
 			parts = append(parts, fmt.Sprintf("PART-%02d", i))

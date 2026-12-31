@@ -231,10 +231,7 @@ func BuildOrphanLane(sites []domain.OrphanSite, now time.Time) OrphanLane {
 			// heard about — the question has not got a subject.
 			row.OldestLive = NA("no live findings at this station")
 		default:
-			age := now.Sub(*s.OldestLive)
-			if age < 0 {
-				age = 0
-			}
+			age := max(now.Sub(*s.OldestLive), 0)
 			row.OldestLive = Value(FormatDuration(age))
 		}
 		lane.Sites = append(lane.Sites, row)

@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"database/sql/driver"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -264,12 +265,7 @@ func ValidTermCode(c TermCode) bool {
 	if c == "" {
 		return true
 	}
-	for _, v := range AllTermCodes() {
-		if c == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(AllTermCodes(), c)
 }
 
 // TermRef is what a reason concerns: VDA 5050's errorReferences idea. A code

@@ -966,11 +966,11 @@ func TestV202_CopiesTheLastNinetyDaysOnceAndDownRemovesThem(t *testing.T) {
 	want = append(want, reading("v202.a", 7, now.AddDate(0, 0, -5), 2, ""))
 	// Hopkinsville: four ids ticked, the Edge restored from an older backup,
 	// the same ids ticked again; a fifth id's first tick is past 90 days.
-	for k := int64(0); k < 4; k++ {
+	for k := range int64(4) {
 		earlier("v202.h", 628264+k, now.AddDate(0, 0, -3).Add(time.Duration(k)*time.Minute), 900+k)
 	}
 	tick("v202.h", 628268, now.AddDate(0, 0, -100), 904, "")
-	for k := int64(0); k < 5; k++ {
+	for k := range int64(5) {
 		at := now.AddDate(0, 0, -1).Add(time.Duration(k) * time.Minute)
 		tick("v202.h", 628264+k, at, 40+k, "")
 		want = append(want, reading("v202.h", 628264+k, at, 40+k, ""))

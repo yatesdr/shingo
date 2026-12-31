@@ -75,7 +75,7 @@ func renderStruct(prefix string, v reflect.Value) []string {
 			path = prefix + "." + name
 		}
 		fv := v.Field(i)
-		if fv.Kind() == reflect.Struct && fv.Type() != reflect.TypeOf(time.Time{}) {
+		if fv.Kind() == reflect.Struct && fv.Type() != reflect.TypeFor[time.Time]() {
 			out = append(out, renderStruct(path, fv)...)
 			continue
 		}
@@ -106,7 +106,7 @@ func renderValue(v reflect.Value) string {
 	case reflect.Int64:
 		// time.Duration is an int64; print it as a duration or the number is
 		// meaningless in review.
-		if v.Type() == reflect.TypeOf(time.Duration(0)) {
+		if v.Type() == reflect.TypeFor[time.Duration]() {
 			return time.Duration(v.Int()).String()
 		}
 		return fmt.Sprintf("%d", v.Int())

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -97,9 +98,7 @@ func NewRunner(db Store, answer Answer, rows func(names []string) ([]protocol.No
 func (r *Runner) Register(doors map[string]Door) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for kind, door := range doors {
-		r.doors[kind] = door
-	}
+	maps.Copy(r.doors, doors)
 }
 
 // Kinds is every kind of act this Core takes, sorted, for the heartbeat ack:

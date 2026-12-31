@@ -230,7 +230,7 @@ func TestComposerModelGrid(t *testing.T) {
 func gridLineDiff(want, got string) string {
 	count := func(s string) map[string]int {
 		m := map[string]int{}
-		for _, l := range strings.Split(s, "\n") {
+		for l := range strings.SplitSeq(s, "\n") {
 			m[l]++
 		}
 		return m
@@ -239,7 +239,7 @@ func gridLineDiff(want, got string) string {
 	var b strings.Builder
 	n := 0
 	emit := func(sign string, lines string, other map[string]int) {
-		for _, l := range strings.Split(lines, "\n") {
+		for l := range strings.SplitSeq(lines, "\n") {
 			if other[l] > 0 {
 				other[l]--
 				continue

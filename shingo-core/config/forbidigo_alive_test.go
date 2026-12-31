@@ -131,7 +131,7 @@ func parseForbidRules(t *testing.T) []forbidRule {
 	testutil.MustNoErr(t, err, "read .golangci.yml")
 	var out []forbidRule
 	inForbid := false
-	for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue

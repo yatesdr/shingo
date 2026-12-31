@@ -723,7 +723,7 @@ func TestChangeoverFlow_PartialCompletion(t *testing.T) {
 	}
 
 	// Complete nodes A and B fully (Order A + Order B for each)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		task := findTaskByNode(tasks, "PNODE-"+string(rune('A'+i)))
 		if task == nil {
 			continue

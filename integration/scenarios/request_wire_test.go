@@ -328,7 +328,7 @@ func (c *ksrCell) noRobotIsLeft(made []domain.Order) {
 	if len(left) != 0 {
 		c.t.Fatalf("fixture: %d messages are still on the Edge's outbox, want what ended the REQUEST sent", len(left))
 	}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		c.tick()
 	}
 	for _, o := range made {

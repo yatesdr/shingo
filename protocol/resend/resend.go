@@ -59,8 +59,8 @@ type Record struct {
 // the receiver holds it (held): short of that a copy is in flight, and the
 // guard keeps it from going twice.
 func (r *Record) Quoted(d string) bool {
-	for i := len(r.sent) - 1; i >= 0; i-- {
-		if r.sent[i] != d {
+	for i, v := range slices.Backward(r.sent) {
+		if v != d {
 			continue
 		}
 		r.sent = slices.Delete(r.sent, 0, i+1)

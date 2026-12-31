@@ -13,7 +13,7 @@ func fillNonZero(t *testing.T, v reflect.Value, seed int, path string) {
 	t.Helper()
 	switch v.Kind() {
 	case reflect.Struct:
-		if v.Type() == reflect.TypeOf(time.Time{}) {
+		if v.Type() == reflect.TypeFor[time.Time]() {
 			v.Set(reflect.ValueOf(time.Date(2026, 1, 2, 3, 4, 5+seed, 0, time.UTC)))
 			return
 		}
@@ -36,7 +36,7 @@ func fillNonZero(t *testing.T, v reflect.Value, seed int, path string) {
 		v.SetFloat(float64(seed) + 0.5)
 	case reflect.Slice:
 		s := reflect.MakeSlice(v.Type(), 2, 2)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			fillNonZero(t, s.Index(i), seed+i, path+"[]")
 		}
 		v.Set(s)
@@ -61,7 +61,7 @@ func fillNonZero(t *testing.T, v reflect.Value, seed int, path string) {
 // itself is proven complete before it is used to judge Clone/ReplaceFrom.
 func assertNoZero(t *testing.T, v reflect.Value, path string) {
 	t.Helper()
-	if v.Kind() == reflect.Struct && v.Type() != reflect.TypeOf(time.Time{}) {
+	if v.Kind() == reflect.Struct && v.Type() != reflect.TypeFor[time.Time]() {
 		for i := 0; i < v.NumField(); i++ {
 			f := v.Type().Field(i)
 			if f.IsExported() {

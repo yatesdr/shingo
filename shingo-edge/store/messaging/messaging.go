@@ -7,6 +7,7 @@ package messaging
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -173,16 +174,16 @@ func ListUnsentByType(db *sql.DB, msgTypes []string) ([]Message, error) {
 	if len(msgTypes) == 0 {
 		return nil, nil
 	}
-	placeholders := ""
+	var placeholders strings.Builder
 	args := make([]any, 0, len(msgTypes))
 	for i, mt := range msgTypes {
 		if i > 0 {
-			placeholders += ","
+			placeholders.WriteString(",")
 		}
-		placeholders += "?"
+		placeholders.WriteString("?")
 		args = append(args, mt)
 	}
-	q := `SELECT id, payload, msg_type, retries, created_at FROM outbox WHERE sent_at IS NULL AND msg_type IN (` + placeholders + `) ORDER BY id`
+	q := `SELECT id, payload, msg_type, retries, created_at FROM outbox WHERE sent_at IS NULL AND msg_type IN (` + placeholders.String() + `) ORDER BY id`
 	return listRows(db, q, args...)
 }
 

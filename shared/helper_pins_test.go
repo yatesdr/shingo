@@ -301,7 +301,7 @@ func sharedExports(srcs []sharedSource) map[string][]string {
 			if m[2] != "" {
 				continue // a re-export; TestSharedModulesHaveOneURL refuses it
 			}
-			for _, n := range strings.Split(m[1], ",") {
+			for n := range strings.SplitSeq(m[1], ",") {
 				if f := strings.Fields(n); len(f) > 0 {
 					out[file] = append(out[file], f[len(f)-1])
 				}
@@ -386,7 +386,7 @@ func TestSharedExportsHaveImporters(t *testing.T) {
 				continue
 			}
 			file := strings.TrimPrefix(u, "/static/shared/")
-			for _, n := range strings.Split(m[1], ",") {
+			for n := range strings.SplitSeq(m[1], ",") {
 				if f := strings.Fields(n); len(f) > 0 {
 					imported[file+" "+f[0]] = true
 				}

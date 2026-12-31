@@ -263,10 +263,8 @@ func TestHandover_ACancelReadBeforeTheYesStopsTheFleetJob(t *testing.T) {
 		t.Fatalf("the row reads %s naming fleet job %q, want cancelled naming %q: this pin is about an "+
 			"ending that lands on a row the yes has named (fixture broken)", after.Status, after.VendorOrderID, job)
 	}
-	for _, stopped := range backend.CancelRequests() {
-		if stopped == job {
-			return
-		}
+	if slices.Contains(backend.CancelRequests(), job) {
+		return
 	}
 	t.Errorf("order %d ended cancelled naming fleet job %s, and no stop was sent to the fleet for it "+
 		"(stops sent: %v). The job is live at the fleet under an order Core has ended: the cancel must "+
@@ -350,10 +348,8 @@ func TestHandover_ACancelQueuedBehindTheYesStopsTheFleetJob(t *testing.T) {
 		t.Fatalf("the row reads %s naming fleet job %q, want cancelled naming %q: the yes did not land "+
 			"ahead of the ending (fixture broken)", after.Status, after.VendorOrderID, job)
 	}
-	for _, stopped := range backend.CancelRequests() {
-		if stopped == job {
-			return
-		}
+	if slices.Contains(backend.CancelRequests(), job) {
+		return
 	}
 	t.Errorf("order %d ended cancelled naming fleet job %s, and no stop was sent to the fleet for it "+
 		"(stops sent: %v). HandleOrderCancel read the order before the yes and ended it after: the "+

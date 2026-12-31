@@ -67,7 +67,6 @@ func TestReserveComplexPlan_ConcurrentContention(t *testing.T) {
 	errs := make([]error, 2)
 	wg.Add(2)
 	for i, order := range []*orders.Order{order1, order2} {
-		i, order := i, order
 		go func() {
 			defer wg.Done()
 			<-ready // released simultaneously to maximise the race window

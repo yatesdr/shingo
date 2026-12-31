@@ -28,7 +28,7 @@ import (
 // a manual expected_catid pin and a synced catalog value — so the two cannot
 // drift apart.
 func addCATIDList(set map[string]struct{}, list string) {
-	for _, part := range strings.Split(list, ",") {
+	for part := range strings.SplitSeq(list, ",") {
 		if v := strings.TrimSpace(part); v != "" {
 			set[v] = struct{}{}
 		}

@@ -511,7 +511,7 @@ func TestAutoSwitch_AmbiguousPrompts(t *testing.T) {
 // each stroke's pokes handed over and a tick after it, then one more poke (a
 // landing or a terminal transition elsewhere on the process) and its tick.
 func sixStrokes(eng *Engine, cm *catidMonitor, pid, pointStyle int64, st *catidState, v string, start time.Time) {
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		countedStroke(eng, pid, pointStyle)
 		drainPokes(eng, cm)
 		tickAutoCutover(cm, pid, st, v, true, start.Add(time.Duration(61+i)*time.Second))

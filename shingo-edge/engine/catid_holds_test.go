@@ -152,10 +152,10 @@ func TestHold_OffPlanChargesNoCartHoldsEveryShare(t *testing.T) {
 	eng, pid, a, _, _ := holdRig(t, "1003")
 	s := pinnedStyle(t, eng, pid, "STYLE-S", "1003")
 	var same, other []int64
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		same = append(same, cartNode(t, eng, pid, s, fmt.Sprintf("S-SAME-%d", i), "PART-S", "PART-S", int64(9501+i)))
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		other = append(other, cartNode(t, eng, pid, s, fmt.Sprintf("S-OTHER-%d", i), "PART-S", "PART-A", int64(9601+i)))
 	}
 	if id := strokeAt(eng, pid, a, 2); id.Kind != plc.TickOffPlan || id.StyleID != s {

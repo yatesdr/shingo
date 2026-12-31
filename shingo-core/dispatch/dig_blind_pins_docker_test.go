@@ -54,7 +54,7 @@ func twoLaneAllBuried(t *testing.T, db *store.DB, prefix, code string) (heldLane
 		testutil.MustNoErr(t, db.CreateNode(lane), "create "+name)
 
 		slots := make([]int64, 2)
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			d := i
 			s := &nodes.Node{Name: fmt.Sprintf("%s-S%d", name, i), Enabled: true,
 				ParentID: &lane.ID, Depth: &d}
@@ -181,7 +181,7 @@ func TestDigExclusion_TheDigRowAloneDivertsToTheFreeLane(t *testing.T) {
 
 	// Three ticks, unchanged state. The free lane every time — the exclusion is
 	// a property of the query, not a retry that eventually wanders there.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		got, _ := selectedEmpty(t, d, group.Name, sd.LineNode.Name)
 		if got == heldEmpty {
 			t.Fatalf("tick %d selected bin %d, in dig-held lane %d, while bin %d sat equally "+
@@ -345,7 +345,7 @@ func TestDigExclusion_OneLaneSecondPullFindsTheCartBehindInTurn(t *testing.T) {
 
 	// THE SECOND PULL'S SEARCH, three times over unchanged state: the find is a
 	// property of the query.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		got := d.finder.FindSourceForNeed(SourceNeed{
 			SourceNode: "ONESRC-GRP", DeliveryNode: sd.LineNode.Name, Intent: IntentEmpty,
 		})

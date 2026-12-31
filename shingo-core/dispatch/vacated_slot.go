@@ -3,6 +3,7 @@ package dispatch
 import (
 	"encoding/json"
 	"log"
+	"slices"
 	"sort"
 
 	"shingo/protocol"
@@ -161,8 +162,8 @@ func clearsGatedFor(x, y []resolvedStep, isStorage func(string) bool) bool {
 			continue
 		}
 		k := -1
-		for j := len(x) - 1; j >= 0; j-- {
-			if x[j].Node == s.Node && (x[j].Action == protocol.ActionPickup || x[j].Action == protocol.ActionDropoff) {
+		for j, v := range slices.Backward(x) {
+			if v.Node == s.Node && (v.Action == protocol.ActionPickup || v.Action == protocol.ActionDropoff) {
 				k = j
 				break
 			}
@@ -235,8 +236,8 @@ func (d *Dispatcher) noOtherInFlight(node string, order *orders.Order) bool {
 
 // lastDropIndex is the index of a plan's final dropoff, or -1.
 func lastDropIndex(steps []resolvedStep) int {
-	for i := len(steps) - 1; i >= 0; i-- {
-		if steps[i].Action == protocol.ActionDropoff {
+	for i, step := range slices.Backward(steps) {
+		if step.Action == protocol.ActionDropoff {
 			return i
 		}
 	}

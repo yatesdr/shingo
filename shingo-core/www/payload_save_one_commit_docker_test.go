@@ -3,6 +3,7 @@
 package www
 
 import (
+	"maps"
 	"net/http"
 	"testing"
 )
@@ -59,9 +60,7 @@ func TestPayloadSave_CreateCommitsTogetherOrNotAtAll(t *testing.T) {
 		}, http.StatusBadRequest},
 	} {
 		body := map[string]any{"code": tc.code, "uop_capacity": 10}
-		for k, v := range tc.body {
-			body[k] = v
-		}
+		maps.Copy(body, tc.body)
 		rec := postJSON(t, h.apiCreatePayloadTemplate, "/api/payloads/templates/create", body)
 		if rec.Code != tc.want {
 			t.Errorf("%s: status %d, want %d; body=%s", tc.name, rec.Code, tc.want, rec.Body.String())

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
-	"sort"
+	"slices"
 	"testing"
 	"time"
 
@@ -213,7 +213,7 @@ func TestOverviewPin_FleetDay(t *testing.T) {
 		t.Fatalf("load series = %s × %d, want hour × 24", got.LoadGranularity, len(got.LoadSeries))
 	}
 	wantConc := make([]int64, 24)
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		wantConc[i] = 1
 	}
 	wantConc[10], wantConc[23] = 2, 2
@@ -425,7 +425,7 @@ func TestOverviewPin_StuckAlerts(t *testing.T) {
 	h, db := testHandlers(t)
 	now := time.Now().Truncate(time.Microsecond) // Postgres keeps microseconds
 
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		t0 := now.Add(-48*time.Hour - time.Duration(i)*time.Hour)
 		done := t0.Add(30 * time.Minute)
 		id := seedPinOrder(t, db, "pin-dwell-"+string(rune('a'+i)), "confirmed", "R9", t0, &done)
@@ -494,7 +494,7 @@ func TestOverviewPin_StuckAlerts(t *testing.T) {
 			t.Errorf("order %d in_status_ms = %d, want ≥ %d", it.OrderID, it.InStatusMS, wantSince[it.OrderID].Milliseconds())
 		}
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 	if got.StuckMissions != len(want) || !equalIDs(ids, want) {
 		t.Errorf("stuck = %d %v, want %d %v (A=%d B=%d C=%d D=%d)", got.StuckMissions, ids, len(want), want, a, b, c, d)
 	}

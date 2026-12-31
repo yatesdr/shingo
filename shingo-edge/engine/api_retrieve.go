@@ -50,10 +50,7 @@ func (r *LoaderRetrieveRefused) Error() string { return r.Sentence }
 // there is told as this station has it (requestSaw). Any other destination
 // makes count orders here (createRetrieveDirect).
 func (e *Engine) CreateRetrieveForAPI(req APIRetrieveRequest) ([]*orders.Order, error) {
-	count := req.Count
-	if count < 1 {
-		count = 1
-	}
+	count := max(req.Count, 1)
 
 	loader := e.loaderOwning(req.DeliveryNode)
 	if loader == nil {
@@ -128,7 +125,7 @@ func (e *Engine) loaderOwning(deliveryNode string) *domain.Loader {
 // createRetrieveDirect makes the orders for a destination no loader owns.
 func (e *Engine) createRetrieveDirect(req APIRetrieveRequest, count int) ([]*orders.Order, error) {
 	made := make([]*orders.Order, 0, count)
-	for i := 0; i < count; i++ {
+	for range count {
 		order, err := e.orderMgr.CreateRetrieveOrder(ordermgr.RetrieveSpec{Process: req.ProcessNodeID,
 			Delivery: req.DeliveryNode, Source: req.SourceNode, Staging: req.StagingNode, Payload: req.PayloadCode,
 			Quantity: req.Quantity, Empty: req.RetrieveEmpty, AutoConfirm: req.AutoConfirm,

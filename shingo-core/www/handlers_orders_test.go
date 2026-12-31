@@ -422,11 +422,11 @@ func boardRow(body string, id int64) string {
 // instant seedBoardOrder backdates to.
 func createdStamp(row string) string {
 	const open = `<time data-utc="2026-10-05T12:24:13Z">`
-	i := strings.Index(row, open)
-	if i < 0 {
+	_, after, ok := strings.Cut(row, open)
+	if !ok {
 		return ""
 	}
-	rest := row[i+len(open):]
+	rest := after
 	return rest[:strings.Index(rest, "</time>")]
 }
 

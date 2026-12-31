@@ -34,7 +34,7 @@ func funcBody(t *testing.T, src, sig string) string {
 		rest = rest[:j]
 	}
 	var code []string
-	for _, ln := range strings.Split(rest, "\n") {
+	for ln := range strings.SplitSeq(rest, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(ln), "//") {
 			continue
 		}

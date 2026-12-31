@@ -57,8 +57,8 @@ func enclosingFunc(src string, off int) string {
 func TestDemandTense_NoProductionWriterWritesAForecast(t *testing.T) {
 	t.Parallel()
 
-	f, ok := reflect.TypeOf(store.DemandOrigin{}).FieldByName("OpenedAt")
-	if !ok || f.Type != reflect.TypeOf(time.Time{}) {
+	f, ok := reflect.TypeFor[store.DemandOrigin]().FieldByName("OpenedAt")
+	if !ok || f.Type != reflect.TypeFor[time.Time]() {
 		t.Fatalf("DemandOrigin.OpenedAt is %v, want a non-pointer time.Time: a pointer can bind NULL, "+
 			"so the two writers below could write a forecast", f.Type)
 	}

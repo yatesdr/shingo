@@ -139,7 +139,7 @@ func TestSimChangeover_NoCutoverWhileTheGateBlocks(t *testing.T) {
 	if can, _, _ := eng.ChangeoverGateStatus(processID); can {
 		t.Fatal("fixture: the gate allows the cutover; the test checks nothing")
 	}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		clk.Advance(10 * time.Second)
 		op.driveChangeovers()
 	}

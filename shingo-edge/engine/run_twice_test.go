@@ -281,12 +281,7 @@ var twiceTouched = map[string][]string{
 
 // twiceTouchedColumn reports whether table's column is a clock a copy may stamp again.
 func twiceTouchedColumn(table, column string) bool {
-	for _, c := range append(append([]string(nil), twiceTouched[""]...), twiceTouched[table]...) {
-		if c == column {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(append(append([]string(nil), twiceTouched[""]...), twiceTouched[table]...), column)
 }
 
 // twiceState is everything a second delivery must leave as the first did.
@@ -517,9 +512,7 @@ func TestRunTwice_EveryInboundKey(t *testing.T) {
 	jobs := make(chan job)
 	var wg sync.WaitGroup
 	for range twiceWorkers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for j := range jobs {
 				mode := "again"
 				if j.restart {
@@ -527,7 +520,7 @@ func TestRunTwice_EveryInboundKey(t *testing.T) {
 				}
 				t.Run(j.r.key+"/"+j.r.name+"/"+mode, func(t *testing.T) { runTwice(t, j.r, j.restart) })
 			}
-		}()
+		})
 	}
 	for _, r := range rows {
 		for _, restart := range []bool{false, true} {
@@ -1142,7 +1135,7 @@ func twiceStrokes(w *twiceWorld, n int) {
 	var processID, styleID int64
 	testutil.MustNoErr(w.t, w.db.DB.QueryRow(`SELECT id, active_style_id FROM processes ORDER BY id LIMIT 1`).
 		Scan(&processID, &styleID), "the process")
-	for i := 0; i < n; i++ {
+	for range n {
 		tickConsume(w.eng, processID, styleID, 1)
 	}
 }

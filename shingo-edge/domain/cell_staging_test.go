@@ -215,7 +215,7 @@ func TestBuildCellPicture_CarriesTheKeyRouteAndNoCoordinates(t *testing.T) {
 // at one lane are captioned for the first position in the picture on every
 // read; the claims arrive from a map, whose order changes between reads.
 func TestBuildCellPicture_ASharedLaneIsCaptionedInPictureOrder(t *testing.T) {
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		pic := BuildCellPicture(CellPictureInput{
 			StationID: 5,
 			Nodes:     stagingNodes("PLN_01", "PLN_02", "PLN_03", "PLN_04"),

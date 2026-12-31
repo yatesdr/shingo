@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -116,12 +117,7 @@ func (e *mockEmitter) getEvents() []string {
 func (e *mockEmitter) waitFor(t *testing.T, event string, timeout time.Duration) {
 	t.Helper()
 	testutil.EventuallyWithInterval(t, 10*time.Millisecond, timeout, func() bool {
-		for _, ev := range e.getEvents() {
-			if ev == event {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(e.getEvents(), event)
 	})
 }
 

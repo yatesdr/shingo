@@ -10,6 +10,8 @@
 // same line semantics FakeClient ticks.
 package simwarlink
 
+import "maps"
+
 // Line is one process's line in the fake PLC. A load enters at the station
 // (the station counter clicks) and leaves as a counted part depth loads later
 // (the production counter ticks by per), so the counter trails the station by
@@ -120,9 +122,7 @@ func (l *Line) Resume() { l.paused = false }
 // State returns the line's ledger; the map is a copy.
 func (l *Line) State() LineState {
 	by := make(map[int64]int64, len(l.loads))
-	for id, n := range l.loads {
-		by[id] = n
-	}
+	maps.Copy(by, l.loads)
 	return LineState{Loads: l.station, ByIdentity: by, InFlight: l.inFlight, Identity: l.identity, Counter: l.counter,
 		Slot: l.CountingSlot(), Slots: l.Slots(), Paused: l.paused}
 }

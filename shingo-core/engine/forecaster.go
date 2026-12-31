@@ -264,10 +264,7 @@ func needAtMoved(old, cur *time.Time, now time.Time) bool {
 	if old == nil || cur == nil {
 		return (old == nil) != (cur == nil)
 	}
-	band := time.Duration(forecastBand * float64(old.Sub(now)))
-	if band < time.Minute {
-		band = time.Minute
-	}
+	band := max(time.Duration(forecastBand*float64(old.Sub(now))), time.Minute)
 	d := cur.Sub(*old)
 	if d < 0 {
 		d = -d

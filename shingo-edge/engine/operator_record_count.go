@@ -58,9 +58,9 @@ func personsCount(at pressedAt, counted *BinCountResponse, row stationlog.Ref, a
 	if fenced {
 		row = stationlog.Ref{}
 	}
-	c := coreCount{node: at.node, writer: "Record Count", CoreCount: processes.CoreCount{Seat: processes.CarrierOf(rt),
+	c := coreCount{node: at.node, writer: "Record Count", Seat: processes.CarrierOf(rt),
 		Claim: persistedClaimID(at.claim), Bin: counted.BinID, Epoch: counted.DeltaEpoch, Count: counted.UOPRemaining, At: row,
-		By: actor, Onto: processes.OntoRead}}
+		By: actor, Onto: processes.OntoRead}
 	holds := rt != nil && rt.ActiveBinID != nil && *rt.ActiveBinID == counted.BinID
 	if holds && (row != (stationlog.Ref{}) || fenced && rt.ActiveBinEpoch == counted.DeltaEpoch) {
 		c.ends = byRecount

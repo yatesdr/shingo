@@ -99,7 +99,6 @@ func TestReleaseEcho(t *testing.T) {
 		{"staged at a lane wait, echo 0: no-op, re-staged at the lane wait", StatusStaged, 0, laneThenStation, 0,
 			"appends=0 wait_index=0 status=staged errors=[] restaged=[lane]"},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r := newReleaseRig(t)

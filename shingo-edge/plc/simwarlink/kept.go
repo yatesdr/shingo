@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"sort"
 	"time"
@@ -213,9 +214,7 @@ func mergeKept[V any](into, from map[string]map[string]V) {
 		if into[plcName] == nil {
 			into[plcName] = make(map[string]V, len(tags))
 		}
-		for tag, v := range tags {
-			into[plcName][tag] = v
-		}
+		maps.Copy(into[plcName], tags)
 	}
 }
 

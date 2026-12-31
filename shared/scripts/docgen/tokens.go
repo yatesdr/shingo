@@ -79,7 +79,7 @@ func tokensBlocks(css string) (map[string][]tokensDecl, error) {
 // (only in an @media body) is not split into, which is why it is not read.
 func tokensDecls(body string) []tokensDecl {
 	var out []tokensDecl
-	for _, d := range strings.Split(body, ";") {
+	for d := range strings.SplitSeq(body, ";") {
 		d = strings.TrimSpace(d)
 		if !strings.HasPrefix(d, "--") {
 			continue

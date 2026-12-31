@@ -292,8 +292,7 @@ func TestConsumeVectors_Core(t *testing.T) {
 			if c.Burst {
 				var wg sync.WaitGroup
 				for _, p := range c.Events {
-					wg.Add(1)
-					go func() { defer wg.Done(); ask(p) }()
+					wg.Go(func() { ask(p) })
 				}
 				wg.Wait()
 			} else {
@@ -424,13 +423,11 @@ func TestPortedBudget_OneDecisionAtATimePerLoader(t *testing.T) {
 	cfg.Replenishment = loaders.ReplenishmentOperator
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if _, err := d.ReplenishLoader(operatorAsk(req, req.PayloadCode, 3), cfg); err != nil {
 				t.Errorf("ReplenishLoader: %v", err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	for _, w := range windows {

@@ -113,7 +113,7 @@ func kanbanCostFlat(t *testing.T, db *store.DB, name string, n int) (*nodes.Node
 	testutil.MustNoErr(t, err, "group "+name)
 	testdb.MarkGroup(t, db, id)
 	var kids []*nodes.Node
-	for i := 0; i < n; i++ {
+	for i := range n {
 		c := &nodes.Node{Name: fmt.Sprintf("%s-P%d", name, i+1), Enabled: true, ParentID: &id}
 		testutil.MustNoErr(t, db.CreateNode(c), "position")
 		kids = append(kids, c)
@@ -202,7 +202,7 @@ func newKanbanCostRig(t *testing.T, z45Small, z45Big, z45Totes int) *kanbanCostR
 	lid, err := db.CreateLoader(loaders.Loader{Name: "KC-UNL", Role: loaders.RoleConsume,
 		Layout: loaders.LayoutSharedWindow, Replenishment: loaders.ReplenishmentOperator, OutboundDest: r.k.Name})
 	testutil.MustNoErr(t, err, "unloader")
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		w := &nodes.Node{Name: fmt.Sprintf("KC-W%d", i+1), Enabled: true}
 		testutil.MustNoErr(t, db.CreateNode(w), "window")
 		testutil.MustNoErr(t, db.UpsertLoaderHome(loaders.Home{LoaderID: lid, PositionNodeID: w.ID, SortOrder: i}), "window row")

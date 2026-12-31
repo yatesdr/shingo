@@ -132,8 +132,8 @@ func countsOfLoop(carts []LoopCart) *KanbanCounts {
 func (c *KanbanCounts) Level(lv KanbanLevel, asked int) LevelState {
 	k := kanbanTypeKey{lv.GroupNodeID, lv.BinTypeCode}
 	inbound := c.inbound[k]
-	return LevelState{Level: lv, Have: kanban.Have{Resident: c.resident[k], Asked: asked,
-		Coming: orders.LevelComing(inbound) + c.toLine[k], Held: c.held[k]}, Inbound: inbound}
+	return LevelState{Level: lv, Resident: c.resident[k], Asked: asked,
+		Coming: orders.LevelComing(inbound) + c.toLine[k], Held: c.held[k], Inbound: inbound}
 }
 
 // Found is one (kanban, family)'s carts by place.

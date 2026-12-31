@@ -301,7 +301,7 @@ func TestImportRoots_MatchGoMod(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s/go.mod: %v", m, err)
 		}
-		for _, l := range strings.Split(string(b), "\n") {
+		for l := range strings.SplitSeq(string(b), "\n") {
 			if f := strings.Fields(l); len(f) == 2 && f[0] == "module" {
 				got[f[1]] = m
 			}

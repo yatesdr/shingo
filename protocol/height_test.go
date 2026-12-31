@@ -125,11 +125,11 @@ func TestOrderRequest_Want_MixedVersion(t *testing.T) {
 // it), and nothing anywhere read a load type.
 func TestOrderRequest_NoStagingNodeOrLoadType(t *testing.T) {
 	t.Parallel()
-	rt := reflect.TypeOf(OrderRequest{})
-	for i := range rt.NumField() {
-		tag := strings.Split(rt.Field(i).Tag.Get("json"), ",")[0]
+	rt := reflect.TypeFor[OrderRequest]()
+	for field := range rt.Fields() {
+		tag, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		if tag == "staging_node" || tag == "load_type" {
-			t.Errorf("OrderRequest.%s rides the wire as %q", rt.Field(i).Name, tag)
+			t.Errorf("OrderRequest.%s rides the wire as %q", field.Name, tag)
 		}
 	}
 }

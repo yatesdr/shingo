@@ -37,7 +37,7 @@ func TestCatidHealthStrip_ToneIsTokens(t *testing.T) {
 	testutil.MustNoErr(t, err, "")
 	literal := regexp.MustCompile(`#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(`)
 	rules := 0
-	for _, line := range strings.Split(string(b), "\n") {
+	for line := range strings.SplitSeq(string(b), "\n") {
 		if !strings.HasPrefix(strings.TrimSpace(line), ".pd-ch") {
 			continue
 		}

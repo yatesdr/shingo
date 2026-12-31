@@ -25,7 +25,7 @@ import (
 func openEpisodesFor(t *testing.T, db *store.DB, processName string, n int) map[string]string {
 	t.Helper()
 	byKey := map[string]string{}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		payload := "SYN-PANEL-" + string(rune('A'+i))
 		key := protocol.CellEpisodeKey(processName, payload, protocol.ClaimRoleConsume)
 		expected := 2

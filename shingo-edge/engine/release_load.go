@@ -65,7 +65,7 @@ type releaseAct struct {
 }
 
 func (e *Engine) newAct(origin release.Origin, node int64, calledBy string) *releaseAct {
-	return &releaseAct{Act: release.Act{Origin: origin, Node: node, CalledBy: calledBy}}
+	return &releaseAct{Origin: origin, Node: node, CalledBy: calledBy}
 }
 
 // ── A leg's release facts ─────────────────────────────────────────────────

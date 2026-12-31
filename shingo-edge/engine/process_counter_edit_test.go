@@ -227,7 +227,7 @@ func TestReprime_ConcurrentWithTick(t *testing.T) {
 			}
 		}
 	}()
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		cm.reprime(pid)
 		_, _ = cm.snapshot(pid)
 	}
@@ -293,9 +293,7 @@ func TestSnapshot_PublishedOnConfirmAndSwappedOnReprime(t *testing.T) {
 	eng.plcMgr.SetTagValueForTest("plc", "MES_Cell.CATID_01", float64(1001))
 	var readers sync.WaitGroup
 	stop := make(chan struct{})
-	readers.Add(1)
-	go func() {
-		defer readers.Done()
+	readers.Go(func() {
 		for {
 			select {
 			case <-stop:
@@ -307,7 +305,7 @@ func TestSnapshot_PublishedOnConfirmAndSwappedOnReprime(t *testing.T) {
 				}
 			}
 		}
-	}()
+	})
 	t0 := time.Unix(1000, 0)
 	cm.tick(t0)
 	snap, ok := cm.snapshot(pid)

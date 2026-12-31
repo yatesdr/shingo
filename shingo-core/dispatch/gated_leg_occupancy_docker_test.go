@@ -3,6 +3,7 @@
 package dispatch
 
 import (
+	"slices"
 	"testing"
 
 	"shingo/protocol/testutil"
@@ -115,10 +116,5 @@ func occupies(t *testing.T, db *store.DB, laneID, orderID int64) bool {
 	t.Helper()
 	occ, err := reservations.OccupantsOf(db.DB, laneID)
 	testutil.MustNoErr(t, err, "read occupants")
-	for _, o := range occ {
-		if o == orderID {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(occ, orderID)
 }

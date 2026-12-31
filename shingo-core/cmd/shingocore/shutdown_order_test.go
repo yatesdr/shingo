@@ -39,8 +39,8 @@ func TestShutdown_TheConsumerClosesBeforeTheEngineStops(t *testing.T) {
 		return true
 	})
 	var run []string
-	for i := len(registered) - 1; i >= 0; i-- {
-		run = append(run, registered[i]...)
+	for _, r := range slices.Backward(registered) {
+		run = append(run, r...)
 	}
 	at := func(name string) int {
 		for i, c := range run {

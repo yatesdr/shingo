@@ -49,24 +49,24 @@ func TestRouteIndex_Arithmetic(t *testing.T) {
 	next := func() int64 { id++; return id }
 
 	// LONG: 6 baseline @1000 pin the median, then 2 at nominal and 2 at twice it.
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		seedMission(t, db, next(), "RI", "AMR-BASE", "RI-SM", "RI-PLN", 1000)
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		seedMission(t, db, next(), "RI", "AMR-01", "RI-SM", "RI-PLN", 1000)
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		seedMission(t, db, next(), "RI", "AMR-02", "RI-SM", "RI-PLN", 2000)
 	}
 	// SHORT: same shape, one order of magnitude down, so a single global median
 	// cannot accidentally satisfy both routes.
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		seedMission(t, db, next(), "RI", "AMR-BASE", "RI-LN", "RI-LN2", 100)
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		seedMission(t, db, next(), "RI", "AMR-01", "RI-LN", "RI-LN2", 100)
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		seedMission(t, db, next(), "RI", "AMR-02", "RI-LN", "RI-LN2", 200)
 	}
 	// RARE: 2 missions, below the floor. AMR-03 only.
@@ -142,11 +142,11 @@ func TestRouteIndex_ImmuneToRouteMix(t *testing.T) {
 	next := func() int64 { id++; return id }
 
 	// The long haul: 8 missions, all AMR-SLOW, all 5000 ms. Median 5000.
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		seedMission(t, db, next(), "MX", "AMR-SLOW", "MX-SM", "MX-PLN", 5000)
 	}
 	// The short hop: 8 missions, all AMR-FAST, all 500 ms. Median 500.
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		seedMission(t, db, next(), "MX", "AMR-FAST", "MX-LN", "MX-LN2", 500)
 	}
 
@@ -212,11 +212,11 @@ func TestRouteIndex_ExcludesNonPositiveDurations(t *testing.T) {
 	next := func() int64 { id++; return id }
 
 	// 8 good missions on one route: qualifies, median 1000.
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		seedMission(t, db, next(), "NP", "AMR-01", "NP-SM", "NP-PLN", 1000)
 	}
 	// 8 skewed missions on another: must NOT qualify, because none of them count.
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		seedMission(t, db, next(), "NP", "AMR-02", "NP-X", "NP-Y", -3600000)
 	}
 

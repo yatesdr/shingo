@@ -242,7 +242,7 @@ func TestWriteBacklog_HoldsWhatTheFilesHoldNow(t *testing.T) {
 	data, err := os.ReadFile(out)
 	testutil.MustNoErr(t, err, "")
 	var got []string
-	for _, l := range strings.Split(string(data), "\n") {
+	for l := range strings.SplitSeq(string(data), "\n") {
 		if l != "" && !strings.HasPrefix(l, "#") {
 			got = append(got, l)
 		}

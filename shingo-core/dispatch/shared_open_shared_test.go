@@ -39,7 +39,7 @@ func TestSharedFilesCarryNoSchemaMutation(t *testing.T) {
 
 func checkSharedFile(t *testing.T, file, body string) {
 	t.Helper()
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		switch {
 		case strings.Contains(line, "ALTER TABLE"),
 			strings.Contains(line, "RENAME COLUMN"),

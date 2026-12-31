@@ -455,7 +455,7 @@ func TestApiBulkRegisterBins_HappyPath(t *testing.T) {
 	}
 
 	// Verify DB has labels BULK-0001..BULK-0003
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		label := fmt.Sprintf("BULK-%04d", i+1)
 		got, err := db.GetBinByLabel(label)
 		if err != nil || got == nil {

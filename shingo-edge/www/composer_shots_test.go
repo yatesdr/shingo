@@ -201,7 +201,7 @@ func TestComposerShots(t *testing.T) {
 		if info.Size() < 10_000 {
 			t.Fatalf("%s is %d bytes — a blank page, not a picture", target, info.Size())
 		}
-		for _, line := range strings.Split(string(raw), "\n") {
+		for line := range strings.SplitSeq(string(raw), "\n") {
 			if rendererFailure(line) {
 				t.Errorf("%s: the renderer failed: %s", file, strings.TrimSpace(line))
 			}

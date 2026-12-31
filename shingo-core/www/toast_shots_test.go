@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -174,9 +175,7 @@ func TestOrderControlsShots(t *testing.T) {
 			if !strings.Contains(page, "</body>") {
 				t.Errorf("the Orders page has no </body> to put the driver before:\n%.400s", page)
 			}
-			for k, v := range rec.Header() {
-				w.Header()[k] = v
-			}
+			maps.Copy(w.Header(), rec.Header())
 			w.WriteHeader(rec.Code)
 			_, _ = w.Write([]byte(strings.Replace(page, "</body>", orderControlsShotDriver+"</body>", 1)))
 		})
@@ -248,9 +247,7 @@ func TestTestOrdersFormShots(t *testing.T) {
 			if !strings.Contains(page, "</body>") {
 				t.Errorf("the page has no </body> to put the driver before")
 			}
-			for k, v := range rec.Header() {
-				w.Header()[k] = v
-			}
+			maps.Copy(w.Header(), rec.Header())
 			w.WriteHeader(rec.Code)
 			_, _ = w.Write([]byte(strings.Replace(page, "</body>", testOrdersFormDriver+"</body>", 1)))
 		})
@@ -334,10 +331,10 @@ func controlWords(dom string) string {
 			}
 		}
 	}
-	if i := strings.Index(dom, `class="layer-msg">`); i >= 0 {
-		msg := dom[i+len(`class="layer-msg">`):]
-		if j := strings.Index(msg, "<"); j >= 0 {
-			out = append(out, "dialog: "+msg[:j])
+	if _, after, ok := strings.Cut(dom, `class="layer-msg">`); ok {
+		msg := after
+		if before, _, ok := strings.Cut(msg, "<"); ok {
+			out = append(out, "dialog: "+before)
 		}
 	}
 	return "[" + strings.Join(out, " | ") + "]"
@@ -403,9 +400,7 @@ func testOrdersShotsServer(t *testing.T, mount ...func(h *Handlers, r chi.Router
 		if !strings.Contains(page, "</body>") {
 			t.Errorf("the page has no </body> to put the stream before")
 		}
-		for k, v := range rec.Header() {
-			w.Header()[k] = v
-		}
+		maps.Copy(w.Header(), rec.Header())
 		w.WriteHeader(rec.Code)
 		_, _ = w.Write([]byte(strings.Replace(page, "</body>", testOrdersShotStream+"</body>", 1)))
 	})
@@ -488,9 +483,7 @@ func TestEdgesRefusalShots(t *testing.T) {
 				"NotHearingCore": map[string]*time.Time{}, "SetAside": map[string]stationlog.SetAsideRows{},
 				"Closes": map[string][]stationlog.EraClose{}, "SilentPresses": map[string]int{},
 				"EdgeFloor": protocol.FloorEdge, "FlushWindow": protocol.InventoryDeltaFlushWindow.String()})
-			for k, v := range rec.Header() {
-				w.Header()[k] = v
-			}
+			maps.Copy(w.Header(), rec.Header())
 			w.WriteHeader(rec.Code)
 			_, _ = w.Write([]byte(strings.Replace(rec.Body.String(), "</body>", edgesShotStream+"</body>", 1)))
 		})
@@ -594,9 +587,7 @@ func TestEdgesLogShots(t *testing.T) {
 				"FeedFlags": map[string][]string{}, "Clocks": clocks, "Versions": versions, "Logs": logs,
 				"Verdicts": map[string]stationlog.VerdictCounts{}, "EdgeFloor": protocol.FloorEdge,
 				"FlushWindow": protocol.InventoryDeltaFlushWindow.String()})
-			for k, v := range rec.Header() {
-				w.Header()[k] = v
-			}
+			maps.Copy(w.Header(), rec.Header())
 			w.WriteHeader(rec.Code)
 			_, _ = w.Write([]byte(strings.Replace(rec.Body.String(), "</body>", edgesShotStream+"</body>", 1)))
 		})

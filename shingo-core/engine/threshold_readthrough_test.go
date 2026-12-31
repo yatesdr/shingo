@@ -242,7 +242,7 @@ func TestReadThrough_OneOpenPerPlaceAndFiresCarryIt(t *testing.T) {
 	r := newRTRig(t, "PANEL-RT-ONE", 500)
 	r.boot()
 	r.setUOP(40)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		r.delta()
 		r.pastDebounce()
 	}
@@ -395,7 +395,7 @@ func TestReadThrough_RegistryDeletedUnderARunningMonitor(t *testing.T) {
 
 	_, err := r.eng.db.Exec(`DELETE FROM demand_registry WHERE payload_code = $1`, r.b.payloadCode)
 	testutil.MustNoErr(t, err, "delete registry rows")
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.pastDebounce()
 		r.delta()
 	}
@@ -404,7 +404,7 @@ func TestReadThrough_RegistryDeletedUnderARunningMonitor(t *testing.T) {
 	}
 
 	r.eng.reconcileDemandEpisodes()
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.pastDebounce()
 		r.delta()
 	}
@@ -598,16 +598,15 @@ func TestReadThrough_ConcurrentFallingEdgeOpensOne(t *testing.T) {
 	t.Parallel()
 	r := newRTRig(t, "PANEL-RT-CC", 500)
 	r.boot()
-	for round := 0; round < 20; round++ {
+	for round := range 20 {
 		r.pastDebounce()
 		r.setUOP(40)
 		before := len(r.fired())
 		var wg sync.WaitGroup
-		for g := 0; g < 2; g++ {
-			wg.Add(1)
+		for range 2 {
 			// Two counts' checks cannot race each other (one queue runs them); a
 			// check can race any other door's, so the race is of two checks.
-			go func() { defer wg.Done(); r.m.evaluatePayload(r.b.payloadCode, "below_threshold") }()
+			wg.Go(func() { r.m.evaluatePayload(r.b.payloadCode, "below_threshold") })
 		}
 		wg.Wait()
 		open := r.openRows()
@@ -723,7 +722,7 @@ func TestReadThrough_NegativeLogThrottleDoesNotGateOrdering(t *testing.T) {
 	r := newRTRig(t, "PANEL-RT-NEG", 500)
 	r.boot()
 	r.setUOP(-443)
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		r.delta()
 		r.pastDebounce()
 	}

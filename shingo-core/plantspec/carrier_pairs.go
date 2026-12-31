@@ -3,6 +3,7 @@ package plantspec
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // carrier_pairs.go — the A/B two-container rule, as a census at birth.
@@ -62,14 +63,14 @@ func (c CarrierPairs) Findings() []string {
 }
 
 func joinNames(xs []string) string {
-	out := ""
+	var out strings.Builder
 	for i, x := range xs {
 		if i > 0 {
-			out += ", "
+			out.WriteString(", ")
 		}
-		out += x
+		out.WriteString(x)
 	}
-	return out
+	return out.String()
 }
 
 // CarrierPairsAtBirth walks the claims and the seed and reports every paired

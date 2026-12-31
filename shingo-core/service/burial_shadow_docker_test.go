@@ -34,7 +34,7 @@ func burialLane(t *testing.T, db *store.DB, name string, depth int) []*nodes.Nod
 	testutil.MustNoErr(t, db.CreateNode(lane), "create lane")
 
 	out := make([]*nodes.Node, 0, depth)
-	for i := 0; i < depth; i++ {
+	for i := range depth {
 		d := i
 		s := &nodes.Node{Name: name + "-S" + string(rune('0'+i)), Enabled: true, ParentID: &lane.ID, Depth: &d}
 		testutil.MustNoErr(t, db.CreateNode(s), "create slot")

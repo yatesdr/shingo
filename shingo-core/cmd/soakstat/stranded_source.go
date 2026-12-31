@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"shingo/protocol"
 	"shingocore/domain"
@@ -94,12 +95,7 @@ func (re *runEnd) bringer(near nearProgress) func(*activeOrder) (string, bool) {
 // of the group that needs room.
 func brings(h *activeOrder, w want, near nearProgress) bool {
 	within := func(node string) bool {
-		for _, p := range near.placesOf(node) {
-			if p == w.place {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(near.placesOf(node), w.place)
 	}
 	switch w.kind {
 	case "room":
@@ -116,9 +112,9 @@ func brings(h *activeOrder, w want, near nearProgress) bool {
 // else its delivery node.
 func dropOf(h *activeOrder) string {
 	steps := parseSteps(h.steps)
-	for i := len(steps) - 1; i >= 0; i-- {
-		if steps[i].Action == protocol.ActionDropoff {
-			return firstNonEmpty(steps[i].Group, steps[i].Node)
+	for _, step := range slices.Backward(steps) {
+		if step.Action == protocol.ActionDropoff {
+			return firstNonEmpty(step.Group, step.Node)
 		}
 	}
 	return h.dst

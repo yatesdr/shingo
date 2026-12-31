@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,8 +205,8 @@ func released(id uintptr, read bool) {
 
 func drop(g uint64, id uintptr, read bool) bool {
 	hs := book[g]
-	for i := len(hs) - 1; i >= 0; i-- {
-		if hs[i].id == id && hs[i].read == read {
+	for i, h := range slices.Backward(hs) {
+		if h.id == id && h.read == read {
 			hs = append(hs[:i], hs[i+1:]...)
 			if len(hs) == 0 {
 				delete(book, g)

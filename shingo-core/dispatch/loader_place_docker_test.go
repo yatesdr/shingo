@@ -685,7 +685,6 @@ func TestSpotClearAt_PassContextDecidesAsTheReads(t *testing.T) {
 		{name: "empty home", want: true},
 		{name: "the pass holds a leg that is not the sibling", occupied: true, foreignInPass: true, want: true},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)

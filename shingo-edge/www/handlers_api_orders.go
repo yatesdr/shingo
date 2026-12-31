@@ -69,10 +69,7 @@ func (h *Handlers) apiCreateRetrieveOrder(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	count := req.Count
-	if count < 1 {
-		count = 1
-	}
+	count := max(req.Count, 1)
 	if count > 1 {
 		if count > MaxBatchRetrieveCount {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("count exceeds maximum of %d", MaxBatchRetrieveCount))

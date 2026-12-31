@@ -84,7 +84,7 @@ func TestGap_AReleasedBinsCountsAgreeThroughItsNextLoad(t *testing.T) {
 			release()
 		}
 		l.leave(101, x, "lift")
-		in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume, Pack: 2000},
+		in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Pack: 2000,
 			Part: "P-CU", Parts: 2}
 		stroke := map[string]any{"seat": 11, "node": "CU-SEAT", "rule": protocol.CountRuleVersion, "in": in,
 			"out": protocol.Stroke(in), "cart": 0, "told": 101}

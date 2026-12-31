@@ -265,7 +265,7 @@ func readSnapshotShape(t *testing.T) snapshotShape {
 				continue
 			}
 			shape.tables++
-			for _, line := range strings.Split(m[2], "\n") {
+			for line := range strings.SplitSeq(m[2], "\n") {
 				line = strings.TrimSuffix(strings.TrimSpace(line), ",")
 				if line == "" {
 					continue
@@ -299,7 +299,7 @@ func readSnapshotShape(t *testing.T) snapshotShape {
 // indexColumns is an index's or key's column list, each column's first word.
 func indexColumns(list string) []string {
 	var out []string
-	for _, c := range strings.Split(list, ",") {
+	for c := range strings.SplitSeq(list, ",") {
 		if f := strings.Fields(c); len(f) > 0 {
 			out = append(out, strings.Trim(f[0], `"`))
 		}
@@ -312,7 +312,7 @@ func indexColumns(list string) []string {
 func snapshotStatements(dump string) []string {
 	var out, cur []string
 	inBody := false
-	for _, line := range strings.Split(dump, "\n") {
+	for line := range strings.SplitSeq(dump, "\n") {
 		if strings.Count(line, "$$")%2 == 1 {
 			inBody = !inBody
 		}

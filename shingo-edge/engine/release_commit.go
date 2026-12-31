@@ -17,6 +17,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -400,9 +401,7 @@ func capturedRecord(requested ReleaseDisposition, prior *store.ReleaseCaptureRec
 	}
 	merged := map[string]int{}
 	if prior != nil {
-		for part, qty := range prior.Parts {
-			merged[part] = qty
-		}
+		maps.Copy(merged, prior.Parts)
 	}
 	for part, qty := range requested.LinesideCapture {
 		if qty > merged[part] {

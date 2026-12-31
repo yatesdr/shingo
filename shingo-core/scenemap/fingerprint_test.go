@@ -115,7 +115,7 @@ func TestAreaFingerprint_GeometryCountsInBoth(t *testing.T) {
 // would break every series on every sync.
 func TestAreaFingerprint_IsStable(t *testing.T) {
 	first := AreaFingerprint(areaFixture())
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		if got := AreaFingerprint(areaFixture()); got != first {
 			t.Fatalf("fingerprint is not deterministic: run %d gave %+v, want %+v",
 				i, got, first)

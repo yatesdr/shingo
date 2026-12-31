@@ -450,7 +450,6 @@ func TestHeldStepBase_PressIndexReleaseOrder(t *testing.T) {
 			blkR1: "LINE1-IN/JackLoad HTP-OUT/JackUnload",
 			blkR2: "HTP-B/JackLoad LINE1-IN/JackUnload HTP-C/JackLoad HTP-B/JackUnload HTP-IN/JackLoad HTP-C/JackUnload"},
 	} {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)

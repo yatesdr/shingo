@@ -256,7 +256,7 @@ func TestCarrierKeys_ALocationTheSceneDoesNotListGetsTheDefault(t *testing.T) {
 			if got, want := simWire(sim, o.VendorOrderID), []string{"b1 STORAGE-A1 JackLoad", "b2 LINE1-IN JackUnload"}; !slices.Equal(got, want) {
 				t.Errorf("the fleet was sent %q, want the default lift %q", got, want)
 			}
-			for _, line := range strings.Split(logs.String(), "\n") {
+			for line := range strings.SplitSeq(logs.String(), "\n") {
 				if strings.Contains(line, "binTask") || strings.Contains(line, "carrier key") {
 					t.Errorf("a location without the key logged: %s", line)
 				}
@@ -283,7 +283,7 @@ func TestCarrierKeys_AFailedSceneReadSendsTheDefaultOnce(t *testing.T) {
 		t.Errorf("the fleet was sent %q, want the defaults %q", got, want)
 	}
 	said := 0
-	for _, line := range strings.Split(logs.String(), "\n") {
+	for line := range strings.SplitSeq(logs.String(), "\n") {
 		if strings.Contains(line, "binTask keys at [STORAGE-A1]") && strings.Contains(line, "send the default keys") {
 			said++
 		}

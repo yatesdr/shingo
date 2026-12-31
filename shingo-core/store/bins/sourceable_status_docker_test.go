@@ -38,7 +38,6 @@ func TestSourceableStatus_GoSQLAgree(t *testing.T) {
 	}
 
 	for _, status := range cases {
-		status := status
 		t.Run(string(status), func(t *testing.T) {
 			b := &bins.Bin{
 				BinTypeID: sd.BinType.ID,

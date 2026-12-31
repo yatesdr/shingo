@@ -146,7 +146,7 @@ func TestNodeFeed_MapDeletedOneSendThenConverged(t *testing.T) {
 	}
 
 	held[protocol.FeedScene] = protocol.SceneRevisionNone
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if _, sends := heartbeatWith(svc, resp, held); len(sends) != 0 {
 			t.Errorf("heartbeat %d holding no scene sent %d messages, want none", i+1, len(sends))
 		}

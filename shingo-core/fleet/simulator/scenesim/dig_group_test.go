@@ -63,7 +63,7 @@ func laneOccupancy(sim *Sim) int { return len(sim.committedTo("LANE")) }
 // set for itself.
 func runGroup(t *testing.T, sim *Sim, budget int, each func(tick int)) (maxInside int, settled bool) {
 	t.Helper()
-	for tick := 0; tick < budget; tick++ {
+	for tick := range budget {
 		for _, v := range sim.Tick() {
 			t.Errorf("checker fired at tick %d: %s: %s", sim.TickCount(), v.Checker, v.Detail)
 		}
@@ -383,10 +383,7 @@ func TestDigGroup_Soak(t *testing.T) {
 		sim.SetMouthGate(true)
 		sim.SetPriorityOnly(rng.Intn(2) == 0) // both arms across the seed space
 
-		nLegs := 2 + rng.Intn(2) // 2..3 legs, all shallower slots
-		if nLegs > depth-1 {
-			nLegs = depth - 1
-		}
+		nLegs := min(2+rng.Intn(2), depth-1) // 2..3 legs, all shallower slots
 		for i := range nLegs {
 			sim.PlaceBin(slotName(i))
 		}
@@ -423,7 +420,7 @@ func TestDigGroup_Soak(t *testing.T) {
 
 		bad := false
 		maxInside := 0
-		for tick := 0; tick < 1200; tick++ {
+		for range 1200 {
 			for _, v := range sim.Tick() {
 				t.Errorf("seed %d checker fired at tick %d: %s: %s", seed, sim.TickCount(), v.Checker, v.Detail)
 				bad = true

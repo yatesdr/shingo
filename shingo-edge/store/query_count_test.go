@@ -32,7 +32,7 @@ func TestOpenCounting_CountsEveryStatementPath(t *testing.T) {
 		t.Fatalf("exec: %v", err)
 	}
 	// 2, 3: direct Exec with args, twice.
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if _, err := db.Exec(`INSERT INTO probe (n) VALUES (?)`, i); err != nil {
 			t.Fatalf("insert: %v", err)
 		}
@@ -47,7 +47,7 @@ func TestOpenCounting_CountsEveryStatementPath(t *testing.T) {
 	// 6, 7: a prepared statement executed twice.
 	stmt, err := db.Prepare(`INSERT INTO probe (n) VALUES (?)`)
 	testutil.MustNoErr(t, err, "prepare")
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if _, err := stmt.Exec(10 + i); err != nil {
 			t.Fatalf("stmt exec: %v", err)
 		}

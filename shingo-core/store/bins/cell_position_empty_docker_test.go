@@ -48,7 +48,7 @@ func TestEmptyScan_SkipsACellsOwnPosition(t *testing.T) {
 	banked := testdb.CreateBinAtNode(t, db, "", bank.ID, "BIN-CELLPOS-BANK")
 
 	found := map[int64]bool{}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		// Take repeatedly: the scan returns one carrier, so a single call could
 		// miss the parked one by luck of the ordering rather than by the rule.
 		// A drained pool answers with sql.ErrNoRows rather than a nil bin — see
@@ -114,7 +114,7 @@ func TestEmptyScan_SkipsAPressCellsPairedPositions(t *testing.T) {
 	banked := testdb.CreateBinAtNode(t, db, "", bank.ID, "BIN-CELLPOS-PI-BANK")
 
 	found := map[int64]bool{}
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		b, err := db.FindEmptyCompatibleBin("", "", 0, bins.EmptyFence{}, reservations.DigAsker{}, domain.Height{})
 		if errors.Is(err, sql.ErrNoRows) || b == nil {
 			break

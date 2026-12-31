@@ -57,7 +57,7 @@ func newTBPCell(t *testing.T, db *store.DB, prefix string) *tbpCell {
 	c.srcID, err = nodes.CreateGroup(db.DB, c.src)
 	testutil.MustNoErr(t, err, "the inbound source")
 	testdb.MarkGroup(t, db, c.srcID)
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		slot := &nodes.Node{Name: fmt.Sprintf("%s-%d", c.src, i), Enabled: true, ParentID: &c.srcID}
 		testutil.MustNoErr(t, nodes.Create(db.DB, slot), "slot")
 		c.slots = append(c.slots, slot)

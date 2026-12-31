@@ -3,6 +3,7 @@
 package main
 
 import (
+	"maps"
 	"strings"
 )
 
@@ -191,9 +192,7 @@ func nameTokens(toks []string, ctes map[string][]string, depth int) (verb, table
 
 func withCTEs(outer map[string][]string) map[string][]string {
 	m := make(map[string][]string, len(outer)+2)
-	for k, v := range outer {
-		m[k] = v
-	}
+	maps.Copy(m, outer)
 	return m
 }
 
@@ -202,7 +201,7 @@ func withCTEs(outer map[string][]string) map[string][]string {
 // to its body's.
 func selectFrom(toks []string, ctes map[string][]string, depth int) string {
 	d := 0
-	for i := 0; i < len(toks); i++ {
+	for i := range toks {
 		switch {
 		case toks[i] == "(":
 			d++

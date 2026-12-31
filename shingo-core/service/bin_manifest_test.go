@@ -59,7 +59,7 @@ func createTestBin(t *testing.T, db *store.DB, nodeID int64, label, payloadCode 
 	return got
 }
 
-var testOrderSeq int64
+var testOrderSeq atomic.Int64
 
 // createTestOrder is a move order to nodeID that the fleet has: `dispatched`,
 // naming its job in the same write (orders_dispatched_names_its_job). Its
@@ -82,7 +82,7 @@ func createAskingTestOrder(t *testing.T, db *store.DB, nodeID int64) *orders.Ord
 
 func newTestOrder(t *testing.T, db *store.DB, nodeID int64, fleetHas bool) *orders.Order {
 	t.Helper()
-	seq := atomic.AddInt64(&testOrderSeq, 1)
+	seq := testOrderSeq.Add(1)
 	node, err := db.GetNode(nodeID)
 	testutil.MustNoErr(t, err, "read the delivery node")
 	job := fmt.Sprintf("sg-test-order-%d", seq)
@@ -102,7 +102,7 @@ func newTestOrder(t *testing.T, db *store.DB, nodeID int64, fleetHas bool) *orde
 // order with no ask open holds nothing hard.
 func dispatchedHolder(t *testing.T, db *store.DB) *orders.Order {
 	t.Helper()
-	return testdb.CreateOrder(t, db, testdb.FleetHas(fmt.Sprintf("sg-holder-%d", atomic.AddInt64(&testOrderSeq, 1))))
+	return testdb.CreateOrder(t, db, testdb.FleetHas(fmt.Sprintf("sg-holder-%d", testOrderSeq.Add(1))))
 }
 
 func TestBinManifestService_ClearForReuse(t *testing.T) {
@@ -647,7 +647,7 @@ func TestBinManifestService_ClaimForDispatch_ConcurrentRace(t *testing.T) {
 	}
 
 	orders := make([]int64, N)
-	for i := 0; i < N; i++ {
+	for i := range N {
 		o := createAskingTestOrder(t, db, sd.LineNode.ID)
 		orders[i] = o.ID
 	}
@@ -657,8 +657,7 @@ func TestBinManifestService_ClaimForDispatch_ConcurrentRace(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, N)
 	wg.Add(N)
-	for i := 0; i < N; i++ {
-		i := i
+	for i := range N {
 		go func() {
 			defer wg.Done()
 			<-ready

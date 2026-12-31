@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -271,8 +272,7 @@ func (ix *LaneVersionIndex) At(area, lane string, at time.Time) *int64 {
 		return nil
 	}
 	spans := ix.byLane[area+"\x00"+lane]
-	for i := len(spans) - 1; i >= 0; i-- {
-		s := spans[i]
+	for _, s := range slices.Backward(spans) {
 		if !at.Before(s.from) && (s.to == nil || at.Before(*s.to)) {
 			id := s.id
 			return &id

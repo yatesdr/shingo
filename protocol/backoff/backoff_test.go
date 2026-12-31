@@ -64,7 +64,7 @@ func TestNext_JitterRange(t *testing.T) {
 	b := New(1*time.Second, 10*time.Second)
 
 	var minVal, maxVal time.Duration
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		b.Reset()
 		d := b.Next()
 		if i == 0 || d < minVal {

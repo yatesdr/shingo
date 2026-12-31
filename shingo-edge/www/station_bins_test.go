@@ -65,7 +65,7 @@ func newCoreStub(t *testing.T, rows map[string]protocol.NodeBinInfo) (*coreStub,
 		switch {
 		case r.URL.Path == "/api/telemetry/node-bins":
 			var out []protocol.NodeBinInfo
-			for _, n := range strings.Split(r.URL.Query().Get("nodes"), ",") {
+			for n := range strings.SplitSeq(r.URL.Query().Get("nodes"), ",") {
 				row, ok := s.rows[n]
 				if !ok {
 					row = protocol.NodeBinInfo{NodeName: n}

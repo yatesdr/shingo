@@ -21,8 +21,10 @@ package main
 import (
 	"flag"
 	"fmt"
+	"maps"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -248,9 +250,7 @@ func walkClaims(plant *plantspec.Plant, rate map[string]float64) map[string]*flo
 // machine (a PRESS-10 counting LINE-2) is no longer read as never ticking.
 func processRates(plant *plantspec.Plant, plcRate map[string]float64) map[string]float64 {
 	out := map[string]float64{}
-	for k, v := range plcRate {
-		out[k] = v
-	}
+	maps.Copy(out, plcRate)
 	styleProcess := map[string]string{}
 	for _, s := range plant.Styles {
 		styleProcess[s.Name] = s.Process
@@ -756,7 +756,7 @@ func capacityPerMin(interval string) float64 {
 // processes together. The operator cadence and the speed are the first file's.
 func loadEdge(paths string) (*edgeSim, error) {
 	var out *edgeSim
-	for _, path := range strings.Split(paths, ",") {
+	for path := range strings.SplitSeq(paths, ",") {
 		data, err := os.ReadFile(strings.TrimSpace(path))
 		if err != nil {
 			return nil, err
@@ -775,10 +775,8 @@ func loadEdge(paths string) (*edgeSim, error) {
 }
 
 func appendUniq(s []string, v string) []string {
-	for _, x := range s {
-		if x == v {
-			return s
-		}
+	if slices.Contains(s, v) {
+		return s
 	}
 	return append(s, v)
 }

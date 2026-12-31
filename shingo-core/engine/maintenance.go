@@ -15,6 +15,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -194,9 +196,7 @@ func (e *Engine) SaveMaintenanceSetup(in MaintenanceSetupInput, actor string) er
 	if s.MinBattery < 0 || s.MinBattery > 100 {
 		fields["min_battery"] = "A percent, 0 to 100."
 	}
-	for k, v := range MaintenancePointProblems(s.Points, e.nodeService, e.dispatcher) {
-		fields[k] = v
-	}
+	maps.Copy(fields, MaintenancePointProblems(s.Points, e.nodeService, e.dispatcher))
 	if len(fields) > 0 {
 		return &MaintenanceSetupRefusal{Fields: fields}
 	}
@@ -235,13 +235,7 @@ func (e *Engine) CallOver(vehicleID, point, actor string) error {
 	if !ok || len(setup.Points) == 0 {
 		return errors.New("no move points are set up")
 	}
-	known := false
-	for _, p := range setup.Points {
-		if p == point {
-			known = true
-			break
-		}
-	}
+	known := slices.Contains(setup.Points, point)
 	if !known {
 		return fmt.Errorf("%s is not a saved move point", point)
 	}

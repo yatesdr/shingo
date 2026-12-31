@@ -469,7 +469,6 @@ func TestVacatedSlot_P6_LoaderArmRefusalsWait(t *testing.T) {
 		}},
 	}
 	for i, c := range cases {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)
@@ -802,7 +801,6 @@ func TestVacatedSlot_P18_P19_PartnerHeldWithTheStampedLeg(t *testing.T) {
 		name   string
 		status protocol.Status
 	}{{"P18 deferred, refired at staged", StatusStaged}, {"P19 already in transit", StatusInTransit}} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r := newReleaseRig(t)
@@ -824,7 +822,6 @@ func TestVacatedSlot_P18_P19_PartnerHeldWithTheStampedLeg(t *testing.T) {
 func TestVacatedSlot_P20_PressIndexReleasesAsToday(t *testing.T) {
 	t.Parallel()
 	for _, threePos := range []bool{false, true} {
-		threePos := threePos
 		t.Run(fmt.Sprintf("threePosition=%v", threePos), func(t *testing.T) {
 			t.Parallel()
 			r := newReleaseRig(t)

@@ -3,7 +3,6 @@
 package www
 
 import (
-	"context"
 	"encoding/json"
 	"math/rand"
 	"net/http"
@@ -53,8 +52,7 @@ func TestSimInjectionRoutes(t *testing.T) {
 	sim := simulator.New()
 	m := clock.NewManual(time.Unix(0, 0))
 	sim.NewDriverFromConfig(config.SimConfig{FleetSize: 2}, m, rand.New(rand.NewSource(1)))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	testutil.MustNoErr(t, sim.StartDriver(ctx), "StartDriver")
 	// The fleet snapshot is published by the driver's first tick. Its ticker is
 	// registered inside the goroutine, so keep advancing until a tick lands.

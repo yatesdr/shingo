@@ -5,6 +5,7 @@ package dispatch
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -26,7 +27,6 @@ func TestPinDispatch_ChildOrderRefusal(t *testing.T) {
 	t.Parallel()
 
 	for _, door := range []string{"release", "cancel", "redirect"} {
-		door := door
 		t.Run(door, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)
@@ -188,10 +188,8 @@ func TestPinDispatch_ForeignStationRefusal(t *testing.T) {
 	wantLog := fmt.Sprintf("station line-1 does not own order %s (owner: line-2)", o.EdgeUUID)
 	mu.Lock()
 	defer mu.Unlock()
-	for _, l := range lines {
-		if l == wantLog {
-			return
-		}
+	if slices.Contains(lines, wantLog) {
+		return
 	}
 	t.Errorf("no line %q; dbg lines: %q", wantLog, lines)
 }

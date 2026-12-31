@@ -41,7 +41,7 @@ func TestRun_WhatADoorAnswers(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			a := Act{Station: "edge.one", LogAct: protocol.LogAct{Act: "a-1", Kind: protocol.AskBinLoad}, Era: 2, Row: 7}
+			a := Act{Station: "edge.one", Act: "a-1", Kind: protocol.AskBinLoad, Era: 2, Row: 7}
 			var closed []Outcome
 			res := c.door.run(a, func(_ *sql.Tx, o Outcome) error {
 				closed = append(closed, o)

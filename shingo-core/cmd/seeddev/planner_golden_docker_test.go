@@ -835,7 +835,6 @@ func TestPlannerGolden_BinPicker(t *testing.T) {
 		},
 	}
 	for _, c := range cases {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			var g *goldenPlant
@@ -902,7 +901,6 @@ func TestPlannerGolden_GroupResolver(t *testing.T) {
 		{name: "retrieve-assy-market", need: need{Group: "SYN_MARKET", Mode: "retrieve", Payload: "ASSY"}},
 	}
 	for _, c := range cases {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			var g *goldenPlant
@@ -1261,7 +1259,6 @@ func TestPlannerGolden_Doors(t *testing.T) {
 		},
 	}
 	for _, c := range cases {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			g := newGoldenPlant(t)

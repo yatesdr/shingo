@@ -3,6 +3,7 @@ package dispatch
 import (
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,10 +24,10 @@ import (
 func TestAdmissionSkips_OnlyConditionalSkipIsOccupancyWhenGated(t *testing.T) {
 	t.Parallel()
 
-	typ := reflect.TypeOf(admissionSkips{})
+	typ := reflect.TypeFor[admissionSkips]()
 	got := make([]string, 0, typ.NumField())
-	for i := 0; i < typ.NumField(); i++ {
-		got = append(got, typ.Field(i).Name)
+	for field := range typ.Fields() {
+		got = append(got, field.Name)
 	}
 	want := []string{"reachability", "entryWhenGated"}
 	if !reflect.DeepEqual(got, want) {
@@ -64,13 +65,13 @@ func TestAdmissionSkips_EverySetHasItsJustification(t *testing.T) {
 	}
 	for name, mustMention := range sets {
 		decl := "var " + name + " = admissionSkips{"
-		at := strings.Index(src, decl)
-		if at < 0 {
+		before, _, ok := strings.Cut(src, decl)
+		if !ok {
 			t.Errorf("skip set %s is gone. If it was deleted deliberately, delete its entry here too; "+
 				"if it was renamed, the audit rule follows the name", name)
 			continue
 		}
-		doc := docBlockBefore(src[:at])
+		doc := docBlockBefore(before)
 		if doc == "" {
 			t.Errorf("%s has no doc block. Every skip set states what answers the questions it does "+
 				"not ask, at a named symbol — that is the audit rule, and a set with no prose has "+
@@ -99,8 +100,8 @@ func docBlockBefore(src string) string {
 		lines = lines[:len(lines)-1]
 	}
 	var out []string
-	for i := len(lines) - 1; i >= 0; i-- {
-		l := strings.TrimSpace(lines[i])
+	for _, line := range slices.Backward(lines) {
+		l := strings.TrimSpace(line)
 		if !strings.HasPrefix(l, "//") {
 			break
 		}

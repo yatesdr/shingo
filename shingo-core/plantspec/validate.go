@@ -277,7 +277,7 @@ func (p *Plant) Validate() error {
 		if s.ExpectedCATID == "" {
 			continue
 		}
-		for _, v := range strings.Split(s.ExpectedCATID, ",") {
+		for v := range strings.SplitSeq(s.ExpectedCATID, ",") {
 			if v = strings.TrimSpace(v); v == "" || strings.Trim(v, "0123456789") != "" {
 				add("style %q expected_catid %q is not a comma-separated list of integers", s.Name, s.ExpectedCATID)
 				break

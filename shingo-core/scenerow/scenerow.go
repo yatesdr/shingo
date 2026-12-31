@@ -11,6 +11,7 @@ package scenerow
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"shingocore/domain"
@@ -205,8 +206,7 @@ func (s *Scene) largestComponent(area string, vs []string) map[string]bool {
 	}
 	var best map[string]bool
 	bestMin := ""
-	for i := len(order) - 1; i >= 0; i-- {
-		v := order[i]
+	for _, v := range slices.Backward(order) {
 		if inComp[v] {
 			continue
 		}

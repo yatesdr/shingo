@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -204,8 +205,8 @@ func TestApiGetGroupLayout_TheGroupAsThePopUpDrawsIt(t *testing.T) {
 	// The same slots as separate spots of a group with no lane: a suggestion.
 	flatID, err := db.CreateNodeGroup("SYN-GET-FLAT")
 	testutil.MustNoErr(t, err, "a flat group")
-	for i := len(slots) - 1; i >= 0; i-- {
-		testutil.MustNoErr(t, db.ReparentNode(slots[i].ID, &flatID, 0), "move a slot into the flat group")
+	for _, slot := range slices.Backward(slots) {
+		testutil.MustNoErr(t, db.ReparentNode(slot.ID, &flatID, 0), "move a slot into the flat group")
 	}
 	f := get(flatID)
 	if get(grp.ID).Version == a.Version {

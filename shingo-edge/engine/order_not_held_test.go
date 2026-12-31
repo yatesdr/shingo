@@ -184,7 +184,7 @@ func TestOrderNotHeld_WhatEndsNothing(t *testing.T) {
 	const five = orderAskEvery
 	for name, run := range map[string]func(t *testing.T, core *orderAsker, uuid string){
 		"its request is still on the outbox": func(_ *testing.T, core *orderAsker, _ string) {
-			for i := 0; i < 4; i++ {
+			for range 4 {
 				core.answers(core.ask(five), nil, nil)
 			}
 		},
@@ -227,7 +227,7 @@ func TestOrderNotHeld_WhatEndsNothing(t *testing.T) {
 		},
 		"Core never answers": func(t *testing.T, core *orderAsker, _ string) {
 			requestsTaken(t, core.eng)
-			for i := 0; i < 4; i++ {
+			for range 4 {
 				core.ask(five)
 			}
 		},

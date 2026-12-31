@@ -3,6 +3,7 @@ package shared
 import (
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -143,12 +144,7 @@ func TestRawZIndexUsesRecognisesTheFormsThatMatter(t *testing.T) {
 }
 
 func slicesContains(hay []string, needle string) bool {
-	for _, h := range hay {
-		if h == needle {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(hay, needle)
 }
 
 func equalStrings(a, b []string) bool {

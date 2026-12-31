@@ -151,7 +151,7 @@ func applyUnseededPaired(p *plantspec.Plant, list string) error {
 	for _, c := range p.Claims {
 		claimed[styleProc[c.Style]+"|"+c.CoreNode] = true
 	}
-	for _, name := range strings.Split(list, ",") {
+	for name := range strings.SplitSeq(list, ",") {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			continue
@@ -199,7 +199,7 @@ func applyNoClaims(whole, edge *plantspec.Plant, list string) error {
 		return func(pr plantspec.Process) bool { return pr.Name == name }
 	}
 	drop := map[string]bool{}
-	for _, name := range strings.Split(list, ",") {
+	for name := range strings.SplitSeq(list, ",") {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			continue

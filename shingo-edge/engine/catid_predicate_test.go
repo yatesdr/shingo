@@ -21,7 +21,7 @@ import (
 // that lets the monitor decide on a value.
 func stableTicks(mon *catidMonitor, processID int64, st *catidState, v string) {
 	t0 := time.Unix(0, 0)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		tickAutoCutover(mon, processID, st, v, true, t0.Add(time.Duration(i)*30*time.Second))
 	}
 }
@@ -62,7 +62,6 @@ func TestPredicate_EveryTracedCaseUnchanged(t *testing.T) {
 		{"no changeover open", "auto", "1001", "1002", false, "1002", false},
 	}
 	for _, c := range cases {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			mon, st, processID, _, calls := setupAutoCutover(t, c.mode, c.active, c.target, c.changeover)
@@ -211,7 +210,7 @@ func TestVerify_SetComputedOnceAtOpen(t *testing.T) {
 
 	counter.Reset()
 	now := time.Now()
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		cm.checkPostCutoverVerify(processID, cm.states[processID], now)
 	}
 	if n := counter.Count(); n != 0 {
@@ -224,7 +223,6 @@ func TestVerify_SetComputedOnceAtOpen(t *testing.T) {
 func TestDecisionLine_LogsInEveryMode(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"auto", "prompt", "off"} {
-		mode := mode
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			mon, st, processID, _, _ := setupAutoCutover(t, mode, "1001", "1002", true)

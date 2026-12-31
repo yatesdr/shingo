@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1042,9 +1043,7 @@ func (e *Engine) CoreNodes() map[string]protocol.NodeInfo {
 	e.coreNodesMu.RLock()
 	defer e.coreNodesMu.RUnlock()
 	cp := make(map[string]protocol.NodeInfo, len(e.coreNodes))
-	for k, v := range e.coreNodes {
-		cp[k] = v
-	}
+	maps.Copy(cp, e.coreNodes)
 	return cp
 }
 

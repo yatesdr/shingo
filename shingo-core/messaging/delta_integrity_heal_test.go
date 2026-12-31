@@ -46,7 +46,7 @@ func TestCycleTime_PinACycleIsTheSendingStations(t *testing.T) {
 	}
 	tick := func(station string, bin, id int64) {
 		t.Helper()
-		in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+		in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 			Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true}
 		body, err := json.Marshal(map[string]any{"seat": 1, "node": r.seat.Name, "rule": protocol.CountRuleVersion,
 			"in": in, "out": protocol.Stroke(in), "cart": bin, "told": landed[bin]})

@@ -151,7 +151,7 @@ func TestAdminConn_OnePoolPerProcess(t *testing.T) {
 	if a != b {
 		t.Fatal("adminConn returned two pools in one process: each CREATE or DROP opens a backend of its own")
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		t.Run(fmt.Sprintf("clone %d", i), func(t *testing.T) { _ = Open(t) })
 	}
 	c, err := adminConn()

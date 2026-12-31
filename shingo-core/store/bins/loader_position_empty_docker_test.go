@@ -52,7 +52,7 @@ func loaderPositionFixture(t *testing.T, db *store.DB) (window, archivedWin, ban
 func drainEmpties(t *testing.T, db *store.DB, find func() (*bins.Bin, error)) map[int64]bool {
 	t.Helper()
 	found := map[int64]bool{}
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		b, err := find()
 		if errors.Is(err, sql.ErrNoRows) || b == nil {
 			break

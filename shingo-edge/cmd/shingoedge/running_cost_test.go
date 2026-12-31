@@ -249,7 +249,7 @@ func twentyTwoHomeBoard(t *testing.T, db *store.DB, eng *engine.Engine) int64 {
 		positions = append(positions, protocol.LoaderPosition{CoreNodeName: fmt.Sprintf("SMN_F%d", i),
 			HomeKind: protocol.LoaderHomeKindBuffer, Ordinal: 22 + i})
 	}
-	for c := 0; c < 5; c++ {
+	for c := range 5 {
 		var parts []string
 		for i := c*5 + 1; i <= c*5+5 && i <= 22; i++ {
 			parts = append(parts, fmt.Sprintf("PART-%02d", i))

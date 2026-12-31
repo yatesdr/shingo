@@ -480,10 +480,10 @@ func hasField(v any, name string) bool {
 
 func firstDurationField(v any) (string, bool) {
 	t := reflect.TypeOf(v)
-	dur := reflect.TypeOf(time.Duration(0))
-	for i := 0; i < t.NumField(); i++ {
-		if t.Field(i).Type == dur {
-			return t.Field(i).Name, true
+	dur := reflect.TypeFor[time.Duration]()
+	for field := range t.Fields() {
+		if field.Type == dur {
+			return field.Name, true
 		}
 	}
 	return "", false

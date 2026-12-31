@@ -88,7 +88,7 @@ func snapshotObjects(dump string) (map[string]string, error) {
 				continue
 			}
 			out["table "+m[1]] = ""
-			for _, line := range strings.Split(m[2], "\n") {
+			for line := range strings.SplitSeq(m[2], "\n") {
 				line = strings.TrimSuffix(strings.TrimSpace(line), ",")
 				if name, def, ok := strings.Cut(line, " "); ok && name == "CONSTRAINT" {
 					cname, cdef, _ := strings.Cut(def, " ")
@@ -136,7 +136,7 @@ func snapshotObjects(dump string) (map[string]string, error) {
 func splitSchemaStatements(dump string) []string {
 	var out, cur []string
 	inBody := false
-	for _, line := range strings.Split(strings.ReplaceAll(dump, "\r\n", "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.ReplaceAll(dump, "\r\n", "\n"), "\n") {
 		if !inBody && (strings.HasPrefix(line, "--") || strings.TrimSpace(line) == "" && len(cur) == 0) {
 			continue
 		}

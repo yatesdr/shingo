@@ -50,10 +50,7 @@ func TestBinsToReachThreshold_NeverNegativeOrAbsurd(t *testing.T) {
 					}
 					continue
 				}
-				clamped := current
-				if clamped < 0 {
-					clamped = 0
-				}
+				clamped := max(current, 0)
 				gap := threshold - clamped
 				if gap <= 0 {
 					if outcome != SizingAtThreshold || bins != 0 {

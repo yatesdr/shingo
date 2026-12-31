@@ -69,7 +69,7 @@ func TestSimOperator_DwellRefusesToActOnceCancelled(t *testing.T) {
 	op.ctx = ctx
 	cancel()
 
-	for i := 0; i < 200; i++ {
+	for i := range 200 {
 		if op.dwell(0) {
 			t.Fatalf("dwell said act on attempt %d, with the context already cancelled. "+
 				"select picks a ready case at random; the decision has to be re-made after "+

@@ -603,18 +603,19 @@ func (q *poolPlan) kanbanVerdict(mins float64) (string, bool) {
 			fails = append(fails, fmt.Sprintf("RATE SURPLUS %.2f/min of %s — no overflow, so it fills", over, family))
 		}
 	}
-	held := fmt.Sprintf("level-kept (want %d)", q.levelWant)
+	var held strings.Builder
+	held.WriteString(fmt.Sprintf("level-kept (want %d)", q.levelWant))
 	for _, f := range q.floors(mins) {
 		if f.stands < f.need {
 			fails = append(fails, fmt.Sprintf("%s UNDER ITS FLOOR by %d: stands %d, demand × transit %d",
 				f.binType, f.need-f.stands, f.stands, f.need))
 		}
-		held += fmt.Sprintf("; %s stands %d, floor %d", f.binType, f.stands, f.need)
+		held.WriteString(fmt.Sprintf("; %s stands %d, floor %d", f.binType, f.stands, f.need))
 	}
 	if len(fails) > 0 {
 		return strings.Join(fails, "; "), false
 	}
-	return held, true
+	return held.String(), true
 }
 
 // reportPulls prints each pull and where it is charged.

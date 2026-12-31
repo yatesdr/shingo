@@ -201,7 +201,7 @@ func newDebugRig(t *testing.T) *debugRig {
 		r.send(protocol.SubjectBinsWatch, l)
 		return nil
 	})
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		r.beat()
 	}
 	if flags := r.eng.FeedFlags(); len(flags) != 0 {

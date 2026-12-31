@@ -2,6 +2,7 @@ package domain
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -530,12 +531,7 @@ func serverEnforcesForbid(mode protocol.SwapMode, f flowspec.Field) bool {
 	if serverEnforcedForbids[f] {
 		return true
 	}
-	for _, m := range StrictSteadyModes() {
-		if m == mode {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(StrictSteadyModes(), mode)
 }
 
 // TestFlowspecMatchesValidateNodeClaim: the save-time validator and

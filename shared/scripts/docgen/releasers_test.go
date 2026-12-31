@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -99,9 +100,7 @@ func TestReleasers_Refuses(t *testing.T) {
 		"silent cause":   {`finding: "NO EVENT. Nothing will."`, `bridgeNote: "x"`, releasersCauses},
 	} {
 		files := map[string]string{}
-		for k, v := range releasersFixture {
-			files[k] = v
-		}
+		maps.Copy(files, releasersFixture)
 		p := "shingo-core/dispatch/queue_releasers.go"
 		files[p] = strings.Replace(files[p], c.old, c.new, 1)
 		if _, err := c.emit(gosrcWriteTree(t, files)); err == nil {

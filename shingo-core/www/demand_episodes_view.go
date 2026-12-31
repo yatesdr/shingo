@@ -141,13 +141,7 @@ func RampStep(d time.Duration, c config.DisplayConfig) int {
 	// buckets (45m/5 gives (0,9] (9,18] (18,27] (27,36] (36,45)). Truncating
 	// would give the top step only to the worry line itself, making it a
 	// synonym for the band rather than the last calm step.
-	step := int(math.Ceil(float64(d) / float64(c.WorryAfter) * float64(c.RampSteps)))
-	if step < 1 {
-		step = 1
-	}
-	if step > c.RampSteps {
-		step = c.RampSteps
-	}
+	step := min(max(int(math.Ceil(float64(d)/float64(c.WorryAfter)*float64(c.RampSteps))), 1), c.RampSteps)
 	return step
 }
 

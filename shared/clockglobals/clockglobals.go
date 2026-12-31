@@ -53,7 +53,7 @@ type resolver func(url string) (string, bool)
 // from the caller's.
 func newResolver(static fs.FS) resolver {
 	return func(url string) (string, bool) {
-		clean := strings.SplitN(url, "?", 2)[0]
+		clean, _, _ := strings.Cut(url, "?")
 		switch {
 		case strings.HasPrefix(clean, "/static/shared/"):
 			b, err := fs.ReadFile(shared.Files, strings.TrimPrefix(clean, "/static/shared/"))
@@ -100,7 +100,7 @@ func takesClockFunc(src, fromURL string) bool {
 // reachesClock walks a script and everything it imports, since a page's entry
 // may reach a clock function only through a module it imports.
 func reachesClock(res resolver, url string, seen map[string]bool) bool {
-	clean := strings.SplitN(url, "?", 2)[0]
+	clean, _, _ := strings.Cut(url, "?")
 	if seen[clean] {
 		return false
 	}

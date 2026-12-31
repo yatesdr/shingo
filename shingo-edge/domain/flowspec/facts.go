@@ -1,6 +1,7 @@
 package flowspec
 
 import (
+	"maps"
 	"shingo/protocol"
 	"shingo/shared/claimrules"
 )
@@ -99,9 +100,7 @@ var stagingReads = map[protocol.SwapMode]map[Field]StagingRead{
 // each call; a type with no row reads none (the retired simple, a loader card).
 func StagingReads(mode protocol.SwapMode) map[Field]StagingRead {
 	out := map[Field]StagingRead{}
-	for f, r := range stagingReads[mode] {
-		out[f] = r
-	}
+	maps.Copy(out, stagingReads[mode])
 	return out
 }
 

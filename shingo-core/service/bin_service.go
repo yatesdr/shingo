@@ -139,13 +139,13 @@ func batchLabels(label string, count int) []string {
 	if m := trailingDigits.FindStringSubmatch(label); m != nil {
 		if start, err := strconv.Atoi(m[2]); err == nil {
 			head, width := m[1], len(m[2])
-			for i := 0; i < count; i++ {
+			for i := range count {
 				labels = append(labels, head+fmt.Sprintf("%0*d", width, start+i))
 			}
 			return labels
 		}
 	}
-	for i := 0; i < count; i++ {
+	for i := range count {
 		labels = append(labels, label+fmt.Sprintf("%04d", i+1))
 	}
 	return labels

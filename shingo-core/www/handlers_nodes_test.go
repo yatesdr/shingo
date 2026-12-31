@@ -502,7 +502,7 @@ func TestHandleNodeUpdate_AnUnchangedDisplayNameIsNotAuditedAgain(t *testing.T) 
 	slot := typedLaneSlot(t, db, "DNSAVE")
 	form := pageSaveForm(slot)
 	form.Set("display_name", "Back slot")
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if rec := postForm(t, h.handleNodeUpdate, "/nodes/update", form); rec.Code != http.StatusSeeOther {
 			t.Fatalf("save %d: %d, want 303; body=%s", i+1, rec.Code, rec.Body.String())
 		}

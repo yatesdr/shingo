@@ -53,7 +53,7 @@ func newParkedPush(t *testing.T, db *store.DB, pfx string, withOverflow bool) pa
 		testutil.MustNoErr(t, err, "group "+name)
 		testdb.MarkGroup(t, db, id)
 		var ids []int64
-		for i := 0; i < positions; i++ {
+		for i := range positions {
 			n := &nodes.Node{Name: name + "-P" + string(rune('A'+i)), Enabled: true, ParentID: &id}
 			testutil.MustNoErr(t, db.CreateNode(n), "position")
 			ids = append(ids, n.ID)
@@ -350,7 +350,7 @@ func morePushes(t *testing.T, db *store.DB, pfx string, fx parkedPush, n int) {
 	t.Helper()
 	var btID int64
 	testutil.MustNoErr(t, db.QueryRow(`SELECT id FROM bin_types WHERE code = $1`, pfx+"-T").Scan(&btID), "the fixture's type")
-	for i := 0; i < n; i++ {
+	for i := range n {
 		src := &nodes.Node{Name: fmt.Sprintf("%s-SRC%d", pfx, i+2), Enabled: true}
 		testutil.MustNoErr(t, db.CreateNode(src), "a line")
 		var cart int64

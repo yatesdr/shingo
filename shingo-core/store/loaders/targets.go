@@ -135,8 +135,8 @@ func sharedWindows(in DeliveryTargetsInput) []Target {
 		// governs. Carrying the home's payload here would let a stray value on a
 		// window row look like a pinned position.
 		tmp = append(tmp, ordered{
-			Target: Target{NodeName: name},
-			Window: windoworder.Window{Ordinal: h.SortOrder, Name: name},
+			NodeName: name,
+			Ordinal:  h.SortOrder, Name: name,
 		})
 	}
 	sort.SliceStable(tmp, func(i, j int) bool { return windoworder.Less(tmp[i].Window, tmp[j].Window) })

@@ -447,7 +447,7 @@ func TestLoaderGroupLeftOutShots(t *testing.T) {
 		}
 		dom := loaderShotsChrome(t, chrome, 1100, srv.URL+"/nodes", "--dump-dom")
 		said := "no left-out note"
-		if i := strings.Index(dom, "stands in SYN-SUPERMARKET"); i >= 0 {
+		if found := strings.Contains(dom, "stands in SYN-SUPERMARKET"); found {
 			said = "the box says SYN-B1 stands in SYN-SUPERMARKET"
 		}
 		t.Logf("wrote %s (%s)", target, said)

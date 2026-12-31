@@ -1114,7 +1114,7 @@ func measureTimers(t *testing.T) timerCost {
 	// The log shipper apart from a poll: a backlog of a full page, then a
 	// pass a ring sends when the page before it read the rows already.
 	r.shipLog("the log before the passes")
-	for i := 0; i < logship.PageRows; i++ {
+	for i := range logship.PageRows {
 		_, err := stationlog.Append(r.db.DB, stationlog.KindReading, stationlog.Reading{Process: 1, Style: 1,
 			Value: int64(i), Delta: 1, At: stationlog.Stamp(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))})
 		testutil.MustNoErr(t, err, "a backlog row")

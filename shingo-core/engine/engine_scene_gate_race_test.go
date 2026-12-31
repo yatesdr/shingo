@@ -56,11 +56,11 @@ func TestRace_SceneGate_EveryCallerGetsADistinctPredecessor(t *testing.T) {
 		wg    sync.WaitGroup
 	)
 	wg.Add(goroutines)
-	for i := 0; i < goroutines; i++ {
+	for range goroutines {
 		go func() {
 			defer wg.Done()
 			local := make([]*time.Time, 0, perGoroutine)
-			for j := 0; j < perGoroutine; j++ {
+			for range perGoroutine {
 				_, prev := e.sceneGate()
 				local = append(local, prev)
 			}

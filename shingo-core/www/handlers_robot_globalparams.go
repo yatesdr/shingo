@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -87,12 +88,7 @@ func (h *Handlers) apiRobotGlobalParams(w http.ResponseWriter, r *http.Request) 
 }
 
 func contains(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(xs, s)
 }
 
 // The pull's own guards — single-flight per tab and the SHARED server-owned

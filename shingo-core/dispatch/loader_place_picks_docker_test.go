@@ -352,7 +352,6 @@ var loaderPickCases = []pickCase{
 func TestLoaderPlacementPicks(t *testing.T) {
 	t.Parallel()
 	for i, c := range loaderPickCases {
-		c := c
 		t.Run(fmt.Sprintf("%02d %s/%s", i, c.point, c.hold), func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)
@@ -402,7 +401,6 @@ func TestContainmentPlacementPicks(t *testing.T) {
 			})
 		}},
 	} {
-		c := c
 		t.Run(c.hold, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)
@@ -1183,7 +1181,6 @@ func TestLoaderGroup_AGroupWithNoPinnedMemberPicksAsToday(t *testing.T) {
 		{name: "unpinned: an empty, the buffers and HOME taken", world: "unpinned",
 			stand: map[string]string{"BUF": "PART-X", "BUF2": "PART-X", "HOME": "PART-X"}, cart: "", want: "sent drops=HOME-B"},
 	} {
-		r := r
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 			if got := groupPick(t, r); got != r.want {
@@ -1209,7 +1206,6 @@ func TestLoaderGroup_AFullOfXNeverLandsOnYsPinnedHome(t *testing.T) {
 		// An empty carries no part, so no pin refuses it (an empty is just an empty).
 		{name: "an empty, everything else taken", stand: taken, cart: "", want: "sent drops=HOME-B"},
 	} {
-		r := r
 		r.world = "group"
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
@@ -1236,7 +1232,6 @@ func TestLoaderGroup_ThePinnedHomeOfThePartBeforeAFreeBuffer(t *testing.T) {
 		{name: "a full of X, its home taken, depth-first", stand: map[string]string{"HOME": "PART-X"}, cart: "PART-X",
 			dpth: true, want: "sent drops=BUF"},
 	} {
-		r := r
 		r.world = "group"
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
@@ -1264,7 +1259,6 @@ func TestLoaderGroup_AnEmptyOnAnotherPartsHomeOnlyWhereItsCarrierRides(t *testin
 		{name: "its home and the buffers taken, Y rides another carrier: it waits", stand: taken, yRides: "OTHER",
 			want: "queued:loader-park-no-slot drops=GROUP"},
 	} {
-		r := r
 		r.world, r.cart = "group", ""
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
@@ -1383,7 +1377,6 @@ func TestLoaderGroup_AnEmptyPullTakesItsPartsHomeOnly(t *testing.T) {
 		{name: "only a buffer holds one", empties: []string{"BUF"},
 			want: "queued:ngrp-resolve drops=LINE lifts GROUP=-"},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)
@@ -1427,7 +1420,6 @@ func TestLoaderGroup_TheParkLeavesAGroupsSetDownToTheGroup(t *testing.T) {
 		{name: "named by the Edge", want: "queued:loader-park-no-slot drops=HOME-B | Waiting for a slot at HOME-B — " +
 			"empty one of HOME, BUF, BUF2 and it goes"},
 	} {
-		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			db := testDB(t)
@@ -1471,7 +1463,6 @@ func TestLoaderGroup_TheWaitSaysWhichMembersToEmpty(t *testing.T) {
 		{name: "a full of X in Springfield's buffer group", world: "spr", cart: "PART-X",
 			stand: map[string]string{"BUF": "PART-X", "BUF2": "PART-X"}, want: "Step 2: Waiting for a slot at MARKET-GRP"},
 	} {
-		r := r
 		if r.world == "" {
 			r.world = "group"
 		}
@@ -2388,7 +2379,6 @@ func TestLoaderPark_TheBriefsRows(t *testing.T) {
 		byName[c.Name] = c
 	}
 	for _, row := range parkBriefRows {
-		row := row
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
 			var unit []parkvectors.Case
@@ -2468,7 +2458,7 @@ func TestLoaderPark_TheCartOfTheStep(t *testing.T) {
 	if got, want := w.landing(t, db, uuids[0]), parkBuilderPins[key]; got != want {
 		t.Errorf("%s lands %q, pinned %q", key, got, want)
 	}
-	for _, line := range strings.Split(logs.String(), "\n") {
+	for line := range strings.SplitSeq(logs.String(), "\n") {
 		if strings.Contains(line, "does not belong on home") {
 			t.Errorf("the line's old cart was read as another part's: %s", line)
 		}

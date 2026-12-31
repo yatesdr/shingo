@@ -102,7 +102,7 @@ func fakeCoreBinServer(t *testing.T, occupied bool, payload string) *httptest.Se
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/telemetry/node-bins" {
 			var rows []map[string]any
-			for _, node := range strings.Split(r.URL.Query().Get("nodes"), ",") {
+			for node := range strings.SplitSeq(r.URL.Query().Get("nodes"), ",") {
 				bin := map[string]any{"node_name": node, "occupied": occupied}
 				if occupied {
 					bin["payload_code"] = payload

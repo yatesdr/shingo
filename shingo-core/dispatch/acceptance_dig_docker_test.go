@@ -111,7 +111,7 @@ func TestAcceptance_ADiggingDwellerProposesNoSecondDig(t *testing.T) {
 	}
 
 	// Every later pass re-asks. None of them may raise a second chapter.
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		d.EvaluateLaneReleases(wall.ID)
 	}
 	if after := childCount(t, db, dweller.ID); after != before {

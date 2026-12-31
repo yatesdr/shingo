@@ -205,7 +205,7 @@ func heldUntilReturnedOrAtTheGateLock(gid string, done chan error) string {
 			return "returned"
 		default:
 		}
-		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
 			header, _, _ := strings.Cut(g, "\n")
 			if strings.HasPrefix(header, "goroutine "+gid+" [sync.Mutex.Lock") &&
 				strings.Contains(g, "dispatch.(*laneGateSerializer).lock") {

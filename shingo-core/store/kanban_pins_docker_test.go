@@ -32,7 +32,7 @@ func TestKanbanPin_APassReadsAGroupsLevelsOnce(t *testing.T) {
 
 	pass := cdb.GroupPassReads(*a)
 	counter.Reset()
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lv, err := pass.ListKanbanLevels(*a)
 		testutil.MustNoErr(t, err, "levels")
 		if len(lv) != 1 || lv[0].Want != 2 {
@@ -44,7 +44,7 @@ func TestKanbanPin_APassReadsAGroupsLevelsOnce(t *testing.T) {
 	}
 	// A group with no row is remembered as well: nothing is not a miss.
 	counter.Reset()
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if _, err := pass.ListKanbanLevels(*b); err != nil {
 			t.Fatalf("levels of the other group: %v", err)
 		}

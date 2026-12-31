@@ -4,6 +4,7 @@ package www
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"testing"
 
@@ -164,9 +165,7 @@ func TestBinCountDoor_Arms(t *testing.T) {
 	}
 	countBody := func(f *doorFix, fields map[string]any) map[string]any {
 		b := map[string]any{"node_name": f.sd.StorageNode.Name, "actual_uop": 7, "actor": "line-operator"}
-		for k, v := range fields {
-			b[k] = v
-		}
+		maps.Copy(b, fields)
 		return b
 	}
 	counted := func(label string, actual int, warning string) func(*testing.T, *doorFix) (int, string) {

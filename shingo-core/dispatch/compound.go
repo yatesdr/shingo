@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -61,12 +62,7 @@ const reshuffleLegFailedDetail = ReshuffleLegFailedDetail
 // cancel put an advance in the middle of every operator teardown, and re-driving
 // on none of them leaves the disposition to the 30-second sweep.
 func IsChapterEndCancel(reason string) bool {
-	for _, d := range ChapterEndCancelDetails() {
-		if reason == d {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ChapterEndCancelDetails(), reason)
 }
 
 // ChapterEndCancelDetails is the same list for readers that need it as DATA

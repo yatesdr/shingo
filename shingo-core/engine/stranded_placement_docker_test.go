@@ -684,7 +684,7 @@ func TestDeclinedBin_UnchangedNoteDoesNotTouchUpdatedAt(t *testing.T) {
 	testutil.MustNoErr(t, err, "get bin")
 	first := b.UpdatedAt
 
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		eng.sweepCarriedBins()
 	}
 

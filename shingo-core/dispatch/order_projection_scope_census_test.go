@@ -90,7 +90,7 @@ func projectOrderSites(sources map[string]string) []string {
 	var out []string
 	for path, src := range sources {
 		fn := ""
-		for _, line := range strings.Split(src, "\n") {
+		for line := range strings.SplitSeq(src, "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "//") {
 				continue

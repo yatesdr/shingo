@@ -99,18 +99,14 @@ func TestDemandEpisodesPageRendersTheCauseColumn(t *testing.T) {
 	expected := 4
 	rows := []EpisodeRow{
 		BuildEpisodeRow(domain.DemandEpisode{
-			DemandOrigin: domain.DemandOrigin{
-				OriginID: "o1", EpisodeKey: "k1", Kind: "cell", Direction: "supply",
-				StationUID: "S1", PayloadCode: "PANEL-A",
-				OpenedAt: now.Add(-70 * time.Minute), ExpectedOrders: &expected,
-			}, Children: 2}, now, disp()),
+			OriginID: "o1", EpisodeKey: "k1", Kind: "cell", Direction: "supply",
+			StationUID: "S1", PayloadCode: "PANEL-A",
+			OpenedAt: now.Add(-70 * time.Minute), ExpectedOrders: &expected, Children: 2}, now, disp()),
 		// A zero-order episode: the page's worst case.
 		BuildEpisodeRow(domain.DemandEpisode{
-			DemandOrigin: domain.DemandOrigin{
-				OriginID: "o2", EpisodeKey: "k2", Kind: "threshold",
-				StationUID: "S2", OpenedAt: now.Add(-10 * time.Minute),
-				ExpectedOrders: &expected,
-			}, Children: 0}, now, disp()),
+			OriginID: "o2", EpisodeKey: "k2", Kind: "threshold",
+			StationUID: "S2", OpenedAt: now.Add(-10 * time.Minute),
+			ExpectedOrders: &expected, Children: 0}, now, disp()),
 	}
 	byOrigin := FoldChildCounts([]domain.ChildStatusCount{
 		{OriginID: "o1", Status: "cancelled", ReachedVendor: false, Count: 2},
@@ -157,11 +153,10 @@ func TestMaterialFlagsPageRenders(t *testing.T) {
 	// three absences.
 	thin := 1
 	flagRows := []EpisodeRow{
-		BuildEpisodeRow(domain.DemandEpisode{DemandOrigin: domain.DemandOrigin{
+		BuildEpisodeRow(domain.DemandEpisode{
 			OriginID: "o1", EpisodeKey: "k1", Kind: "cell", StationUID: "S1",
 			PayloadCode: "PANEL-A", OpenedAt: now.Add(-3 * time.Hour),
-			ExpectedOrders: &thin,
-		}, Children: 3}, now, c),
+			ExpectedOrders: &thin, Children: 3}, now, c),
 	}
 	flags, flagSummary := SelectMaterialFlags(flagRows)
 
@@ -492,7 +487,7 @@ func cellRendererSignature(body string) (string, bool) {
 		if strings.Contains(m[1], "{{") {
 			continue
 		}
-		for _, tok := range strings.Fields(m[1]) {
+		for tok := range strings.FieldsSeq(m[1]) {
 			classes[tok] = true
 		}
 	}

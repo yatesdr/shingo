@@ -63,7 +63,7 @@ func censusStub(t *testing.T, calls *atomic.Int32, occupied ...string) *httptest
 		calls.Add(1)
 		out := []protocol.NodeBinInfo{}
 		if r.URL.Path == "/api/telemetry/node-bins" {
-			for _, n := range strings.Split(r.URL.Query().Get("nodes"), ",") {
+			for n := range strings.SplitSeq(r.URL.Query().Get("nodes"), ",") {
 				if n != "" {
 					out = append(out, protocol.NodeBinInfo{NodeName: n, Occupied: occ[n]})
 				}

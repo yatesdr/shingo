@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -555,9 +556,9 @@ func (f *fireLog) count(stationID string) int {
 func (f *fireLog) find(stationID string) *firedBinding {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for i := len(f.fired) - 1; i >= 0; i-- {
-		if f.fired[i].StationID == stationID {
-			b := f.fired[i]
+	for _, b := range slices.Backward(f.fired) {
+		if b.StationID == stationID {
+
 			return &b
 		}
 	}
@@ -717,7 +718,7 @@ func TestCountHandlers_ReturnWhileTheScanLockIsHeld(t *testing.T) {
 		{"log page", 101, 0, func(t *testing.T, db *store.DB, svc *messaging.CoreDataService, env *protocol.Envelope, part, seat string, binID int64) {
 			// The station on era 1, the cart landed at the seat at stamp 700,
 			// and one stroke drawing 5 parts from it.
-			in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: part,
+			in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: part,
 				Parts: 5, CartPresent: true, CartPart: part, CartPartRecorded: true}
 			body, err := json.Marshal(map[string]any{"seat": 1, "node": seat, "rule": protocol.CountRuleVersion,
 				"in": in, "out": protocol.Stroke(in), "cart": binID, "told": 700})

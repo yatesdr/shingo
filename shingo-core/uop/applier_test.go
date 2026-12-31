@@ -109,7 +109,7 @@ func (a *effectsArm) stroke(s effectStroke) []stationlog.Counted {
 		if s.reason == protocol.ReasonConsumeTick {
 			role, n = protocol.ClaimRoleConsume, -s.parts
 		}
-		in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: role}, Part: s.part, Parts: n,
+		in := protocol.StrokeInput{Role: role, Part: s.part, Parts: n,
 			CartPresent: true, CartPart: s.part, CartPartRecorded: true}
 		body = map[string]any{"seat": 11, "node": a.seat, "rule": protocol.CountRuleVersion, "in": in,
 			"out": protocol.Stroke(in), "cart": a.cart, "told": a.stamp}

@@ -77,7 +77,7 @@ func TestScenario_AQualityHoldRidesItsOrder(t *testing.T) {
 			if made := c.newRows(before); len(made) != 1 {
 				t.Fatalf("the press made %d orders, want 1", len(made))
 			}
-			for i := 0; i < 5; i++ {
+			for range 5 {
 				c.tick()
 			}
 			now, err := db.GetBin(bin.ID)

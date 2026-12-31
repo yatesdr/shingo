@@ -229,10 +229,7 @@ func (m *ThresholdMonitor) expectedOrdersForThreshold(b thresholdEntry, total in
 	if p.UOPCapacity <= 0 {
 		return nil, "payload has no uop_capacity"
 	}
-	opened := total
-	if opened < 0 {
-		opened = 0
-	}
+	opened := max(total, 0)
 	gap := b.threshold - opened
 	if gap <= 0 {
 		// Below threshold but the gap rounds to nothing — one bin closes it.

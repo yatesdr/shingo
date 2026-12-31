@@ -629,7 +629,7 @@ func TestFold_ACountAtCoreMidStayKeepsTheStrokesAfterIt(t *testing.T) {
 	_, err := binSvc.MoveByHand(placedBinAt(t, db, a.ID), seat.ID)
 	testutil.MustNoErr(t, err, "A set down at the seat by hand")
 	landed := placementsOf(t, db, a.ID)[0].Seq
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 20}
 	strokes := func(first int64) {
 		t.Helper()
@@ -771,7 +771,7 @@ type stationRow struct {
 // cart the press read; any other kind names the seat's node.
 func logPageOf(t *testing.T, seat *nodes.Node, cart, told, first int64, rows []stationRow) protocol.LogPage {
 	t.Helper()
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 20}
 	p := protocol.LogPage{Era: 1, First: first}
 	for i, r := range rows {
@@ -1931,7 +1931,7 @@ func TestDeclaration_ACountAtCoreAndACountedPageNeverDeadlock(t *testing.T) {
 	sd := testdb.SetupStandardData(t, db)
 	binSvc := NewBinService(db, announcingService(db))
 	const rounds = 200
-	in := protocol.StrokeInput{CountSettings: protocol.CountSettings{Role: protocol.ClaimRoleConsume}, Part: "PART-A",
+	in := protocol.StrokeInput{Role: protocol.ClaimRoleConsume, Part: "PART-A",
 		Parts: 1, CartPresent: true, CartPart: "PART-A", CartPartRecorded: true, Count: 40}
 	type world struct {
 		station        string

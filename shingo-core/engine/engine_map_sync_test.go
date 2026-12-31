@@ -71,7 +71,7 @@ func TestMajorityMap_TieIsBrokenDeterministically(t *testing.T) {
 	}
 	// Re-run over a reordered slice: Go map iteration is randomised, so an
 	// order-sensitive tie-break shows up here rather than once in production.
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		again, ok := majorityMap([]fleet.RobotStatus{robots[1], robots[0]})
 		if !ok {
 			t.Fatal("expected a majority map")

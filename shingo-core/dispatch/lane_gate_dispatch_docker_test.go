@@ -205,7 +205,7 @@ func TestWaitSpot_TheFirstOrderGetsTheSpotNearestTheWayIn(t *testing.T) {
 		var got []string
 		before := len(backend.ReleaseCalls())
 		var first *orders.Order
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			if i == 2 {
 				in, err := db.GetOrder(first.ID)
 				testutil.MustNoErr(t, err, "reload the first order")
