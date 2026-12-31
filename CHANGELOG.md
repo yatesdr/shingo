@@ -19,6 +19,7 @@ binary is built from has changed since the last tag, the section opens with
 Deploy: no migration. Core and the Edges in either order.
 
 - No screen, button, order or count changes with this release: Core and the stations move to current versions of what they are built with
+- A page of the plant wiki cannot carry a script in a link, a bare address or an image
 
 ## v0.25.1 — 2026-12-31
 

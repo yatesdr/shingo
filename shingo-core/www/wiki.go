@@ -40,19 +40,21 @@ func resolveWikiRoot() string {
 	return filepath.Join("..", "wiki")
 }
 
-// wikiRenderer renders one page. Safe HTML is the default (goldmark escapes
-// raw HTML unless Unsafe is set - it is not); the extensions are the ones a
-// plant page uses: tables and links with sanity.
+// wikiRenderer renders one page. html.WithUnsafe is not set, so goldmark leaves
+// raw HTML out and empties the address of a link, an autolink or an image that
+// is a script's.
+// PIN: TestWiki_PageCannotCarryAScript.
+// The extensions are the ones a plant page uses: tables, and bare addresses
+// made links.
 var wikiRenderer = goldmark.New(
 	goldmark.WithExtensions(extension.Table, extension.Linkify),
 	goldmark.WithParserOptions(parser.WithAutoHeadingID()),
 	goldmark.WithRendererOptions(html.WithHardWraps()),
 )
 
-// wikiPage is one rendered page for the template. Content is template.HTML:
-// goldmark escapes raw HTML in the source (Unsafe is not set), so the string
-// it hands back is the safe one - the template escaping it again would show
-// the page as tags.
+// wikiPage is one rendered page for the template. Content is template.HTML,
+// which the template writes as it is: it is wikiRenderer's output and nothing
+// else, and escaping it would show the page as tags.
 type wikiPage struct {
 	Name    string
 	Title   string
@@ -142,10 +144,7 @@ func (h *Handlers) renderWikiPage(w http.ResponseWriter, r *http.Request, name s
 		"Page":    "wiki",
 		"Title":   title,
 		"Current": strings.TrimSuffix(filepath.ToSlash(clean), ".md"),
-		// template.HTML, deliberately: goldmark escapes raw HTML in the source
-		// (Unsafe is not set), so the string it hands back is the safe one -
-		// letting the template escape it again would show the page as tags.
-		"Doc": wikiPage{Name: strings.TrimSuffix(filepath.ToSlash(clean), ".md"), Title: title, Content: template.HTML(buf.String())},
+		"Doc":     wikiPage{Name: strings.TrimSuffix(filepath.ToSlash(clean), ".md"), Title: title, Content: template.HTML(buf.String())},
 	})
 }
 

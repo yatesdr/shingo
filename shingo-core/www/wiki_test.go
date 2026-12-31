@@ -14,12 +14,15 @@ package www
 // and the docker tier both caught).
 
 import (
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shingo/protocol/testutil"
 )
 
 func wikiTestRouter(t *testing.T) http.Handler {
@@ -84,6 +87,38 @@ func TestWiki_PageRendersAndLinkizes(t *testing.T) {
 	}
 	if !strings.Contains(rec2.Body.String(), "One row per robot") {
 		t.Errorf("the page's body did not render")
+	}
+}
+
+// TestWiki_PageCannotCarryAScript: what a page's markdown says never reaches
+// the reader's browser as script. Raw HTML is left out, and a link, an autolink
+// and an image whose address is a script's keep their text and lose the
+// address, spelled out or entity-coded (goldmark before v1.7.17 let the coded
+// link, the autolink and the coded image through). An ordinary link stands.
+func TestWiki_PageCannotCarryAScript(t *testing.T) {
+	router := wikiTestRouter(t)
+	page := "# Page\n\n<script>alert(0)</script>\n\n" +
+		"[plain](javascript:alert(1))\n\n" +
+		"[coded](javascript&colon;alert(2))\n\n" +
+		"<javascript:alert(3)>\n\n" +
+		"![image](javascript&colon;alert(4))\n\n" +
+		"[stands](https://example.com/ok)\n"
+	testutil.MustNoErr(t, os.WriteFile(filepath.Join(wikiRoot, "Script.md"), []byte(page), 0o644), "write the page")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/wiki/Script", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /wiki/Script = %d, want 200", rec.Code)
+	}
+	body := html.UnescapeString(rec.Body.String())
+	for _, gone := range []string{"alert(0)", `href="javascript:`, `src="javascript:`} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the page carries %s", gone)
+		}
+	}
+	for _, kept := range []string{">plain</a>", ">coded</a>", `alt="image"`, `href="https://example.com/ok"`} {
+		if !strings.Contains(body, kept) {
+			t.Errorf("the page lost %s", kept)
+		}
 	}
 }
 
