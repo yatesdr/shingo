@@ -94,7 +94,9 @@ func Get(db *sql.DB, loc *time.Location, loadedOp string, unloadedOps []string) 
 
 // cumulativeDaily runs a (day, count) query, accumulates a running total, and
 // returns the last n cumulative values — the tail of the growth curve for a
-// sparkline.
+// sparkline. A read that fails part way is empty, like one that fails at once:
+// a curve cut short reads as a plant that stopped growing.
+// PIN: TestSeries_AReadCutShortIsEmpty
 func cumulativeDaily(db *sql.DB, query string, n int) []int64 {
 	rows, err := db.Query(query)
 	if err != nil {
@@ -107,10 +109,14 @@ func cumulativeDaily(db *sql.DB, query string, n int) []int64 {
 		var d time.Time
 		var c int64
 		if err := rows.Scan(&d, &c); err != nil {
-			return all
+			return nil
 		}
 		cum += c
 		all = append(all, cum)
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("footprint: growth curve: %v", err)
+		return nil
 	}
 	if len(all) > n {
 		all = all[len(all)-n:]
@@ -152,9 +158,13 @@ func binsOccupancyDaily(db *sql.DB, loc *time.Location, n int) []BinDayBucket {
 	for rows.Next() {
 		var b BinDayBucket
 		if err := rows.Scan(&b.Day, &b.Full, &b.Empty, &b.Total); err != nil {
-			return out
+			return nil
 		}
 		out = append(out, b)
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("footprint: bins by day: %v", err)
+		return nil
 	}
 	return out
 }
@@ -232,9 +242,14 @@ func dayCounts(db *sql.DB, query string, args ...any) map[string]int64 {
 		var day string // 'YYYY-MM-DD', already plant-tz-bucketed in SQL
 		var c int64
 		if err := rows.Scan(&day, &c); err != nil {
-			return m
+			log.Printf("footprint: load/unload day-count row: %v", err)
+			return map[string]int64{}
 		}
 		m[day] = c
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("footprint: load/unload day-count read: %v", err)
+		return map[string]int64{}
 	}
 	return m
 }

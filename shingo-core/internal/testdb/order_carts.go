@@ -64,6 +64,9 @@ func CartRowBins(t testing.TB, db *store.DB, orderID int64) []int64 {
 		}
 		out = append(out, id)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("testdb.CartRowBins(order=%d): read: %v", orderID, err)
+	}
 	return out
 }
 

@@ -383,6 +383,9 @@ WHERE o.status IN ('in_transit', 'staged') AND NOT o.station_unaware
 		}
 		sent++
 	}
+	if err := rows.Err(); err != nil {
+		e.logFn("engine: eta backfill stopped after %d orders: %v", sent, err)
+	}
 	if sent > 0 {
 		e.logFn("engine: backfilled ETA for %d in-transit orders on boot", sent)
 	}

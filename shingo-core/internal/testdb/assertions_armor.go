@@ -194,6 +194,9 @@ func assertWindowRowIsItsDrop(t testing.TB, db *store.DB) {
 			"    A re-aim lets go of the order's row before it moves the delivery; a row left on the "+
 			"old drop holds a window nothing is coming to.", id, node, delivery)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("AssertArmorMatchesStatus: read the slot rows off their drop: %v", err)
+	}
 }
 
 // askLeftOpenOK records the tests that end with an ask open on purpose. Guarded

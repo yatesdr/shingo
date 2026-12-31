@@ -533,6 +533,9 @@ func crossValidate(coreDB coreNodeChecker, edgeDBPath string) error {
 		}
 	}
 	pnRows.Close()
+	if err := pnRows.Err(); err != nil {
+		return fmt.Errorf("read process_nodes: %w", err)
+	}
 
 	clRows, err := db.Query(`SELECT core_node_name, inbound_source, outbound_destination FROM style_node_claims`)
 	if err != nil {
@@ -552,6 +555,9 @@ func crossValidate(coreDB coreNodeChecker, edgeDBPath string) error {
 		}
 	}
 	clRows.Close()
+	if err := clRows.Err(); err != nil {
+		return fmt.Errorf("read style_node_claims: %w", err)
+	}
 
 	if len(problems) > 0 {
 		return fmt.Errorf("%d cross-DB mismatch(es):\n  - %s", len(problems), strings.Join(problems, "\n  - "))

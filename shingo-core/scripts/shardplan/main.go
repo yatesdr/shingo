@@ -172,6 +172,9 @@ func readLines(f *os.File) []string {
 			out = append(out, s)
 		}
 	}
+	if err := sc.Err(); err != nil {
+		fatal("shardplan: read the package list: %v", err)
+	}
 	return out
 }
 
@@ -276,6 +279,9 @@ func cmdRecord(args []string) {
 				merged[pkg] = d
 				seen++
 			}
+		}
+		if err := sc.Err(); err != nil {
+			fmt.Fprintf(os.Stderr, "shardplan: read only part of %s (%v)\n", path, err)
 		}
 		f.Close()
 	}

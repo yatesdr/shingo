@@ -18,9 +18,10 @@ binary is built from has changed since the last tag, the section opens with
 
 Deploy: no migration. Core and the Edges in either order. The first install on each box takes longer: its Go fetches Go 1.27.5 (about 75 MB) to build with. Before Core: its database server is PostgreSQL 15 or newer, and the database password in `shingocore.yaml` is written as it is; one written there with quotes of its own or with doubled backslashes, to get it through, is written plain now.
 
-- No screen, button, order or count changes with this release: Core and the stations move to current versions of what they are built with
+- Core and the stations move to current versions of what they are built with. Apart from the lines below, no screen, button, order or count changes
 - A page of the plant wiki cannot carry a script in a link, a bare address or an image
 - Core's database name, user and password may hold a space, a quote or a backslash; a space cut the password short before
+- On Core's Overview page, a Plant footprint trend line whose data could not be read to the end is left out. It was drawn from the part that came, and looked like a real one
 - With SSL mode verify-ca and no root certificate on the Core box, Core checks the database server's name too
 
 ## v0.25.1 — 2026-12-31
