@@ -2,6 +2,7 @@ package clock_test
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"shingo/protocol/clock"
@@ -45,20 +46,17 @@ func TestResolveAnchor_TwoProcessesAgreeDespiteBootSkew(t *testing.T) {
 	t.Setenv(clock.AnchorEnv, "2026-09-06T14:00:00Z")
 	epoch, anchor, _, err := clock.ResolveAnchor(time.Time{}, time.Time{})
 	testutil.MustNoErr(t, err, "ResolveAnchor")
-	a, _ := clock.BuildSimClock(epoch, anchor, 10, 0)
-	time.Sleep(20 * time.Millisecond) // stand in for boot skew
-	b, _ := clock.BuildSimClock(epoch, anchor, 10, 0)
+	synctest.Test(t, func(t *testing.T) {
+		a, _ := clock.BuildSimClock(epoch, anchor, 10, 0)
+		time.Sleep(20 * time.Second) // the boot skew
+		b, _ := clock.BuildSimClock(epoch, anchor, 10, 0)
 
-	// Both read at ONE frozen wall instant, so the answer is exact: equal under
-	// a shared anchor, 200ms apart under a per-process one (20ms of skew at
-	// 10x). Reading two live clocks one after the other measured the host
-	// instead: at 10x a 0.5ms preemption between the reads was a 5ms "skew".
-	wall := time.Now()
-	clock.FreezeWall(a, wall)
-	clock.FreezeWall(b, wall)
-	if an, bn := a.Now(), b.Now(); !an.Equal(bn) {
-		t.Errorf("clocks disagree by %s at one wall instant; a shared anchor must make them identical", an.Sub(bn))
-	}
+		// The bubble's wall stands still between the two reads, so the answer is
+		// exact: equal under a shared anchor, 200 s apart under a per-process one.
+		if an, bn := a.Now(), b.Now(); !an.Equal(bn) {
+			t.Errorf("clocks disagree by %s at one wall instant; a shared anchor must make them identical", an.Sub(bn))
+		}
+	})
 }
 
 // Absent the env the config still decides, so replaying history (an epoch

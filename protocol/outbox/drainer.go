@@ -49,8 +49,8 @@ const (
 // enqueue time to commit: Core's store/messaging EnqueueOutbox rings at its
 // INSERT, which may sit inside the caller's transaction. That is best-effort; a
 // row missed here waits for the ticker, and the settle and the ticker together
-// are what deliver it. A variable so tests can compress it.
-var wakeSettle = 50 * time.Millisecond
+// are what deliver it.
+const wakeSettle = 50 * time.Millisecond
 
 // Message represents a pending outbox message.
 type Message struct {

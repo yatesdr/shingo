@@ -8,8 +8,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"shingo/protocol/testutil"
 )
 
 // mockStore implements Store for testing.
@@ -253,16 +251,15 @@ func TestDrainer_ListPendingError(t *testing.T) {
 func TestDrainer_PurgeOld(t *testing.T) {
 	t.Parallel()
 	store := &mockStore{}
-	pub := &mockPublisher{connected: true}
-
-	d := NewDrainer(store, pub, "orders", 1*time.Millisecond, 50)
-	d.Start()
-	defer d.Stop()
-	// Poll until purge fires (drainer runs at 1ms interval, purging every PurgeCycleInterval ticks).
-	testutil.Eventually(t, 2*time.Second, func() bool {
-		store.mu.Lock()
-		defer store.mu.Unlock()
-		return store.purged
+	inBubble(t, store, &mockPublisher{connected: true}, 5*time.Second, func(*Drainer) {
+		after((PurgeCycleInterval - 1) * 5 * time.Second)
+		if store.didPurge() {
+			t.Errorf("purged before %d ticks", PurgeCycleInterval)
+		}
+		after(5 * time.Second)
+		if !store.didPurge() {
+			t.Errorf("not purged at tick %d", PurgeCycleInterval)
+		}
 	})
 }
 

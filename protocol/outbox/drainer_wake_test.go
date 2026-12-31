@@ -4,15 +4,27 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
-// compressWakeSettle shrinks the settle window for the duration of a test.
-func compressWakeSettle(t *testing.T, d time.Duration) {
+// inBubble runs fn on synctest's clock beside a started drainer, which it stops
+// after.
+func inBubble(t *testing.T, store Store, pub Publisher, interval time.Duration, fn func(*Drainer)) {
 	t.Helper()
-	prev := wakeSettle
-	wakeSettle = d
-	t.Cleanup(func() { wakeSettle = prev })
+	synctest.Test(t, func(t *testing.T) {
+		d := NewDrainer(store, pub, "orders", interval, 50)
+		d.Start()
+		defer d.Stop()
+		synctest.Wait()
+		fn(d)
+	})
+}
+
+// after lets d pass on the bubble's clock, and what falls due in it run.
+func after(d time.Duration) {
+	time.Sleep(d)
+	synctest.Wait()
 }
 
 func (m *mockStore) calls() int {
@@ -55,32 +67,20 @@ func (m *mockPublisher) setPublishErr(err error) {
 // measured at Springfield on a 5s interval: mean 2.839s, p95 5.009s, with zero
 // rows ever backlogged. A core->edge->core round trip paid it twice.
 func TestDrainer_NotifyDrainsBeforeTick(t *testing.T) {
-	compressWakeSettle(t, 5*time.Millisecond)
-
+	t.Parallel()
 	store := &mockStore{pending: []Message{{ID: 1, Topic: "orders", Payload: []byte("x")}}}
-	pub := &mockPublisher{connected: true}
-
-	d := NewDrainer(store, pub, "orders", time.Hour, 50)
-	d.Start()
-	defer d.Stop()
-
-	d.Notify()
-
-	deadline := time.After(2 * time.Second)
-	for {
-		pub.mu.Lock()
-		n := len(pub.published)
-		pub.mu.Unlock()
-		if n > 0 {
-			return
+	inBubble(t, store, &mockPublisher{connected: true}, time.Hour, func(d *Drainer) {
+		d.Notify()
+		after(wakeSettle - 1)
+		if got := store.calls(); got != 0 {
+			t.Errorf("%d drains inside the settle, want 0", got)
 		}
-		select {
-		case <-deadline:
-			t.Fatal("Notify did not trigger a drain — with an hour-long interval the " +
-				"only thing that can publish is the doorbell")
-		case <-time.After(2 * time.Millisecond):
+		after(1)
+		if got := store.calls(); got != 1 {
+			t.Errorf("%d drains once the settle was over, want 1: with an hour-long interval the only "+
+				"thing that can drain is the doorbell", got)
 		}
-	}
+	})
 }
 
 // TestDrainer_NotifyBurstCoalesces pins the bound on drains per burst. Each
@@ -92,29 +92,20 @@ func TestDrainer_NotifyDrainsBeforeTick(t *testing.T) {
 // zero. So what this guards is that capacity: widening the channel, or
 // spawning a drain per notification, would fail it.
 func TestDrainer_NotifyBurstCoalesces(t *testing.T) {
-	compressWakeSettle(t, 40*time.Millisecond)
-
+	t.Parallel()
 	store := &mockStore{}
-	pub := &mockPublisher{connected: true}
-
-	d := NewDrainer(store, pub, "orders", time.Hour, 50)
-	d.Start()
-	defer d.Stop()
-
-	for range 200 {
-		d.Notify()
-	}
-	time.Sleep(150 * time.Millisecond)
-
-	// An instantaneous burst yields the drain that answers the first wake plus
-	// at most a couple for signals raised while it settled — never one each.
-	if got := store.calls(); got > 5 {
-		t.Fatalf("200 notifications produced %d drains, want a handful — the "+
-			"settle window is not coalescing the burst", got)
-	}
-	if store.calls() == 0 {
-		t.Fatal("burst produced no drain at all")
-	}
+	inBubble(t, store, &mockPublisher{connected: true}, time.Hour, func(d *Drainer) {
+		for range 200 {
+			d.Notify()
+		}
+		after(10 * wakeSettle)
+		// The drain that answers the first wake, and one more for a signal raised
+		// after the loop took it.
+		if got := store.calls(); got < 1 || got > 2 {
+			t.Errorf("200 notifications at once produced %d drains, want 1 or 2: the wake channel is not "+
+				"coalescing the burst", got)
+		}
+	})
 }
 
 // TestDrainer_WakeDoesNotAdvancePurgeCadence guards the coupling that made
@@ -126,32 +117,22 @@ func TestDrainer_NotifyBurstCoalesces(t *testing.T) {
 // The interval is long enough that no tick fires, so any purge here came from
 // a wake.
 func TestDrainer_WakeDoesNotAdvancePurgeCadence(t *testing.T) {
-	compressWakeSettle(t, time.Millisecond)
-
+	t.Parallel()
 	store := &mockStore{}
-	pub := &mockPublisher{connected: true}
-
-	d := NewDrainer(store, pub, "orders", time.Hour, 50)
-	d.Start()
-	defer d.Stop()
-
-	// Well past PurgeCycleInterval drains.
-	deadline := time.After(3 * time.Second)
-	for store.calls() < PurgeCycleInterval*2 {
-		d.Notify()
-		select {
-		case <-deadline:
-			t.Fatalf("only reached %d drains, wanted %d — test could not establish "+
-				"the condition", store.calls(), PurgeCycleInterval*2)
-		case <-time.After(time.Millisecond):
+	inBubble(t, store, &mockPublisher{connected: true}, time.Hour, func(d *Drainer) {
+		const drains = PurgeCycleInterval * 2
+		for range drains {
+			d.Notify()
+			after(wakeSettle)
 		}
-	}
-
-	if store.didPurge() {
-		t.Fatalf("purge ran after %d wake-driven drains — purge must ride ticker "+
-			"cycles only, or its cadence becomes a function of message rate",
-			store.calls())
-	}
+		if got := store.calls(); got != drains {
+			t.Errorf("%d drains for %d spaced wakes: the test did not establish its condition", got, drains)
+		}
+		if store.didPurge() {
+			t.Errorf("purge ran after %d wake-driven drains — purge must ride ticker "+
+				"cycles only, or its cadence becomes a function of message rate", drains)
+		}
+	})
 }
 
 // TestDrainer_WakeDoesNotRetryFailedRows is the regression guard for the
@@ -165,28 +146,22 @@ func TestDrainer_WakeDoesNotAdvancePurgeCadence(t *testing.T) {
 // enqueues/s, wakes spent a failing row's retries ~2.5x faster than the tick;
 // at the settle window's limit a row would die in ~0.5s.
 func TestDrainer_WakeDoesNotRetryFailedRows(t *testing.T) {
-	compressWakeSettle(t, time.Millisecond)
-
+	t.Parallel()
 	store := &mockStore{pending: []Message{{ID: 1, Topic: "orders", Payload: []byte("x")}}}
 	pub := &mockPublisher{connected: true, publishErr: errors.New("kafka down")}
-
-	d := NewDrainer(store, pub, "orders", time.Hour, 50)
-	d.Start()
-	defer d.Stop()
-
-	for range 200 {
-		d.Notify()
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(20 * time.Millisecond)
-
-	// One failing drain is expected — the wake that arrives before anything has
-	// failed yet. Every wake after it must find the arm muted.
-	if got := store.retryCount(1); got > 1 {
-		t.Fatalf("row 1 advanced to %d retries on wakes alone, want at most 1 — a "+
-			"publish failure must mute the wake arm, or an outage burns MaxRetries "+
-			"at the enqueue rate instead of the drain interval", got)
-	}
+	inBubble(t, store, pub, time.Hour, func(d *Drainer) {
+		for range 200 {
+			d.Notify()
+			after(2 * wakeSettle)
+		}
+		// One failing drain is expected — the wake that arrives before anything has
+		// failed yet. Every wake after it must find the arm muted.
+		if got := store.retryCount(1); got != 1 {
+			t.Errorf("row 1 advanced to %d retries on wakes alone, want 1 — a "+
+				"publish failure must mute the wake arm, or an outage burns MaxRetries "+
+				"at the enqueue rate instead of the drain interval", got)
+		}
+	})
 }
 
 // TestDrainer_MuteClearsOnSuccessfulTick pins the other half: muting is not
@@ -197,45 +172,33 @@ func TestDrainer_WakeDoesNotRetryFailedRows(t *testing.T) {
 // that accepts one publish in ten would let the multiplier re-arm between
 // failures — which is the partial-failure case the mute exists for.
 func TestDrainer_MuteClearsOnSuccessfulTick(t *testing.T) {
-	compressWakeSettle(t, time.Millisecond)
-
-	const interval = 30 * time.Millisecond
+	t.Parallel()
+	const interval = 5 * time.Second
 	store := &mockStore{pending: []Message{{ID: 1, Topic: "orders", Payload: []byte("x")}}}
 	pub := &mockPublisher{connected: true, publishErr: errors.New("kafka down")}
-
-	d := NewDrainer(store, pub, "orders", interval, 50)
-	d.Start()
-	defer d.Stop()
-
-	// Establish the muted state: a pass that failed.
-	limit := time.Now().Add(10 * time.Second)
-	for store.retryCount(1) == 0 {
-		if time.Now().After(limit) {
-			t.Fatal("no publish failed in 10 s: the test could not mute the doorbell")
+	inBubble(t, store, pub, interval, func(d *Drainer) {
+		drains := func(when string, want int) {
+			t.Helper()
+			if got := store.calls(); got != want {
+				t.Errorf("%s: %d drains, want %d", when, got, want)
+			}
 		}
+		start := time.Now()
 		d.Notify()
-		time.Sleep(time.Millisecond)
-	}
+		after(wakeSettle)
+		drains("the wake whose publish fails", 1)
 
-	// Broker recovers. The ticker alone drains once an interval, and once more
-	// for a tick that was waiting, however slow the machine: passes beyond that
-	// are the doorbell's.
-	pub.setPublishErr(nil)
-	start, before := time.Now(), store.calls()
-	limit = start.Add(10 * time.Second)
-	for {
+		pub.setPublishErr(nil) // the broker recovers
 		d.Notify()
-		time.Sleep(2 * time.Millisecond)
-		got := store.calls() - before
-		ticks := int(time.Since(start)/interval) + 2
-		if got >= ticks+3 {
-			return
-		}
-		if time.Now().After(limit) {
-			t.Fatalf("%d drains in 10 s after recovery, and the ticker alone makes up to %d: the wake "+
-				"arm did not re-arm, so the doorbell stays dead until restart", got, ticks)
-		}
-	}
+		after(wakeSettle)
+		drains("a wake before a tick has drained", 1)
+
+		after(time.Until(start.Add(interval)))
+		drains("the tick", 2)
+		d.Notify()
+		after(wakeSettle)
+		drains("a wake after the tick, or the doorbell stays dead until a restart", 3)
+	})
 }
 
 // TestDrainer_PurgeUsesSeparateRetentions pins that the two cutoffs stay apart:
@@ -247,27 +210,15 @@ func TestDrainer_MuteClearsOnSuccessfulTick(t *testing.T) {
 // retried a message — it had, the proof had been purged — and two dead-lettered
 // production deltas were ~50 minutes from deletion before anyone knew of them.
 func TestDrainer_PurgeUsesSeparateRetentions(t *testing.T) {
-	compressWakeSettle(t, time.Millisecond)
-
+	t.Parallel()
 	store := &mockStore{}
-	pub := &mockPublisher{connected: true}
-
-	d := NewDrainer(store, pub, "orders", time.Millisecond, 50)
-	d.Start()
-	defer d.Stop()
-
-	deadline := time.After(3 * time.Second)
-	for !store.didPurge() {
-		select {
-		case <-deadline:
-			t.Fatal("no purge observed — the test could not establish its condition")
-		case <-time.After(2 * time.Millisecond):
-		}
+	inBubble(t, store, &mockPublisher{connected: true}, 5*time.Second, func(*Drainer) {
+		after(PurgeCycleInterval * 5 * time.Second)
+	})
+	if !store.purged {
+		t.Fatal("no purge observed — the test could not establish its condition")
 	}
-
-	store.mu.Lock()
 	gotDelivered, gotDead := store.purgeDelivered, store.purgeDeadLetter
-	store.mu.Unlock()
 
 	if gotDelivered != MessageRetentionPeriod {
 		t.Errorf("delivered cutoff = %v, want %v", gotDelivered, MessageRetentionPeriod)
@@ -297,7 +248,7 @@ func (s *overlapStore) ListPendingOutbox(limit int) ([]Message, error) {
 			break
 		}
 	}
-	time.Sleep(2 * time.Millisecond) // a pass long enough for the other arm to fire inside it
+	time.Sleep(3 * wakeSettle) // a pass long enough for the other arm to fire inside it
 	return s.mockStore.ListPendingOutbox(limit)
 }
 
@@ -306,25 +257,19 @@ func (s *overlapStore) ListPendingOutbox(limit int) ([]Message, error) {
 // tick's pass and a tick arriving mid-wake waits for the wake's. Two passes at
 // once would both read the same pending rows and publish each one twice.
 func TestDrainer_WakeNeverOverlapsATickerDrain(t *testing.T) {
-	compressWakeSettle(t, 0)
-
+	t.Parallel()
 	store := &overlapStore{mockStore: &mockStore{}}
-	pub := &mockPublisher{connected: true}
-
-	d := NewDrainer(store, pub, "orders", time.Millisecond, 50)
-	d.Start()
-	// Forty passes of 2 ms, with a tick due every 1 ms and a wake every 0.2 ms.
-	limit := time.Now().Add(10 * time.Second)
-	for store.calls() < 40 && time.Now().Before(limit) {
-		d.Notify()
-		time.Sleep(200 * time.Microsecond)
-	}
-	d.Stop()
-
+	// A pass is 3 settles long, with a tick due every 2 and a wake every one.
+	inBubble(t, store, &mockPublisher{connected: true}, 2*wakeSettle, func(d *Drainer) {
+		for range 150 {
+			d.Notify()
+			after(wakeSettle)
+		}
+	})
 	if got := store.calls(); got < 40 {
-		t.Fatalf("only %d drains in 10 s, want 40: the pin needs both arms firing", got)
+		t.Errorf("only %d drains in 150 settles, want 40: the pin needs both arms firing", got)
 	}
 	if p := store.peak.Load(); p != 1 {
-		t.Fatalf("%d drain passes ran at once, want 1: a wake and a tick overlapped", p)
+		t.Errorf("%d drain passes ran at once, want 1: a wake and a tick overlapped", p)
 	}
 }

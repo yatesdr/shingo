@@ -27,9 +27,7 @@ func (g *Group[R]) Spawn(fn func()) {
 	if g.stopped {
 		return
 	}
-	g.wg.Go(func() {
-		fn()
-	})
+	g.wg.Go(fn)
 }
 
 // Run runs fn on the calling goroutine, tracked as a spawned one is: a Stop

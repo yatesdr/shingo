@@ -2,6 +2,7 @@ package clock
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -83,18 +84,17 @@ func TestSimClockSpeedOne(t *testing.T) {
 }
 
 func TestSimClockTickerUsesSpeed(t *testing.T) {
-	// A 10-simulated-minute tick at 6000× is 100ms of real time. If the ticker
-	// applied no speed it would take 10 real minutes, so a fire within 3s proves
-	// the ticker is paced by the multiplier.
-	s := NewRunningClock(6000)
-	tk := s.NewTicker(10 * time.Minute)
-	defer tk.Stop()
-	select {
-	case <-tk.C():
-		// fired fast — speed is applied to the ticker
-	case <-time.After(3 * time.Second):
-		t.Fatal("cranked ticker did not fire within 3s; speed not applied")
-	}
+	t.Parallel()
+	// A 10-simulated-minute tick at 6000× is 100 ms of real time.
+	synctest.Test(t, func(t *testing.T) {
+		tk := NewRunningClock(6000).NewTicker(10 * time.Minute)
+		defer tk.Stop()
+		start := time.Now()
+		<-tk.C()
+		if got := time.Since(start); got != 100*time.Millisecond {
+			t.Errorf("a 10-minute tick at 6000x came after %s of real time, want 100ms", got)
+		}
+	})
 }
 
 func TestSimTickerStopIdempotent(t *testing.T) {
