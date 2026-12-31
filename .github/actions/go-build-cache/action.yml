@@ -71,7 +71,7 @@ runs:
     # A saver off main only asks whether an entry exists (lookup-only): it
     # warms only when none does, and then there is nothing to download.
     - id: restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ~/.cache/go-build
         key: go-build-${{ inputs.module }}-${{ inputs.flavour }}-${{ hashFiles('go.work') }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -112,7 +112,7 @@ runs:
         echo "pruned to the $FLAVOUR closure: $after of $before entries kept, $(du -sh "$gc" | cut -f1)"
 
     - if: steps.warm.outcome == 'success'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ~/.cache/go-build
         key: go-build-${{ inputs.module }}-${{ inputs.flavour }}-${{ hashFiles('go.work') }}-${{ github.run_id }}-${{ github.run_attempt }}

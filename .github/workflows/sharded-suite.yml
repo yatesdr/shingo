@@ -103,7 +103,7 @@ jobs:
       # carries the run id and restore-keys picks up the most recent previous
       # one. A miss is fine — shardplan falls back to equal weights and the run
       # is merely less balanced.
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: .shard/timings.json
           key: ${{ inputs.cache-prefix }}${{ github.run_id }}
@@ -158,7 +158,7 @@ jobs:
           set -euo pipefail
           cd shingo-core && go build -o "$GITHUB_WORKSPACE/.shard/shardplan" ./scripts/shardplan
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: shard-pkgs-${{ inputs.cache-prefix }}
           path: |
@@ -252,7 +252,7 @@ jobs:
       # always(): a shard that went red still produced timings for whatever ran
       # before it, and losing those would unbalance the next run.
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: shard-results-${{ inputs.cache-prefix }}${{ matrix.shard.id }}
           path: .shard/results-${{ matrix.shard.id }}.log
@@ -270,7 +270,7 @@ jobs:
       # three text files, all of which arrive as artifacts. Cloning the repo and
       # installing a toolchain to run it cost ~14s of a job that nothing waits
       # on but that the workflow's duration still includes.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: shard-*-${{ inputs.cache-prefix }}*
           path: .shard-artifacts
@@ -291,7 +291,7 @@ jobs:
           chmod +x "$bin"
           "$bin" record -timings .shard/timings.json $logs < "$pkgs"
 
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         with:
           path: .shard/timings.json
           key: ${{ inputs.cache-prefix }}${{ github.run_id }}
