@@ -1,6 +1,6 @@
 # Shingo Wire Protocol Specification
 
-Verified against: 06dfde0c
+Verified against: 7b0260a1
 
 **Protocol version:** 1
 

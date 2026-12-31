@@ -1,6 +1,6 @@
 # The sim's fault rigs
 
-Verified against: 06dfde0c
+Verified against: 7b0260a1
 
 Each rig forces one case on the dev stack ([sim.md](sim.md)) every time it is armed, is driven by one switch, and
 leaves a line that says it fired. One script drives them: `bash scripts/sim-rig.sh <verb>` (its header lists the

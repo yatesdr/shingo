@@ -1,6 +1,6 @@
 ## Glyphs: slots, bins and streams
 
-Verified against: 06dfde0c
+Verified against: 7b0260a1
 
 **A glyph is a picture of the press, not an icon.** Icons are monochrome
 affordances that take `currentColor` and live in the Lucide sprite (see

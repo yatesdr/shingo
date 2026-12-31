@@ -1,6 +1,6 @@
 # Shingo UI Style Guide
 
-Verified against: 06dfde0c
+Verified against: 7b0260a1
 
 The reference for the Shingo UI surfaces: Core admin, Edge admin and the
 Operator HMI. Each chapter below owns one subject and names the test that holds

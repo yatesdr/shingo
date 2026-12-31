@@ -1,6 +1,6 @@
 # UOP-Threshold Replenishment
 
-Verified against: 06dfde0c
+Verified against: 7b0260a1
 
 This document covers the continuous-review reorder levels: Core's loader L1 threshold and the Edge's cell
 autoreorder.

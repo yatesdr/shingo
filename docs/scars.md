@@ -1,6 +1,6 @@
 # Scars
 
-Verified against: 06dfde0c
+Verified against: 7b0260a1
 
 The incidents behind a rule in the code that no test pins yet. This is the one record page under `docs/`
 ([ground rules](ground-rules.md), "Comments and scars"): an incident a test pins is told in that test's doc, and a

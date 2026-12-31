@@ -1,6 +1,6 @@
 # Deploy artifacts
 
-Verified against: 06dfde0c
+Verified against: 7b0260a1
 
 Files installed onto a plant core box.
 

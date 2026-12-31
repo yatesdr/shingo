@@ -1,6 +1,6 @@
 # The changeover rules
 
-Verified against: 06dfde0c
+Verified against: 7b0260a1
 
 What a changeover does at each line position of a process, for every swap type a line can be set to (1-Robot Swap,
 2-Robot Swap, Index Swap, Sequential A/B with a partner and without; a loader's manual swap has no changeover). The
