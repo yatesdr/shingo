@@ -16,6 +16,8 @@ binary is built from has changed since the last tag, the section opens with
 
 ## Unreleased
 
+## v0.26.0 — 2027-01-01
+
 Deploy: no migration. Core and the Edges in either order. The first install on each box takes longer: its Go fetches Go 1.27.5 (about 75 MB) to build with. Before Core: its database server is PostgreSQL 15 or newer, and the database password in `shingocore.yaml` is written as it is; one written there with quotes of its own or with doubled backslashes, to get it through, is written plain now. Whitespace around the database name, user and password is ignored, as before, so a file with a space there needs no edit.
 
 - Core and the stations move to current versions of what they are built with. Apart from the lines below, no screen, button, order or count changes
