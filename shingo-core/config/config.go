@@ -12,6 +12,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	_ "sync" // a lockcheck lock inlines where sync is imported; PIN: TestEveryFileThatDeclaresALockImportsSync
 	"time"
 
@@ -282,6 +283,20 @@ type PostgresConfig struct {
 	ConnMaxLifetime time.Duration `yaml:"conn_max_lifetime"`
 }
 
+// TrimWords drops the whitespace around the host, database, user, password and
+// SSL mode; what is inside one stays. Load and the Config page's database
+// section call it, so neither the live config nor the file a save writes holds
+// any. The six characters are the ones a bare value of a connection string
+// ends at: strings.TrimSpace would take a no-break space too, which can be a
+// password's last character.
+// PIN: TestPgxConnConfig_ALoadedWordLosesItsOuterWhitespace (store)
+// PIN: TestConfigSave_ALoadedPasswordLosesItsOuterSpace (www)
+func (c *PostgresConfig) TrimWords() {
+	for _, w := range []*string{&c.Host, &c.Database, &c.User, &c.Password, &c.SSLMode} {
+		*w = strings.Trim(*w, " \t\n\v\f\r")
+	}
+}
+
 type RDSConfig struct {
 	BaseURL      string        `yaml:"base_url"`      // the fleet backend's (Seer RDS) API base URL
 	PollInterval time.Duration `yaml:"poll_interval"` // how often the poller reads RDS for order status changes
@@ -544,10 +559,10 @@ func Defaults() *Config {
 }
 
 // Load reads the YAML file at path over Defaults(), so a key the file omits
-// keeps its shipped value, and a missing file is the defaults. It repairs a
-// fault window that cannot work and a stranded-sweep window at or below zero,
-// each with a log line, and refuses a CMS block that cannot post
-// (CMSConfig.Validate).
+// keeps its shipped value, and a missing file is the defaults. It trims the
+// database words (PostgresConfig.TrimWords), repairs a fault window that cannot
+// work, with a log line, and a stranded-sweep window at or below zero, and
+// refuses a CMS block that cannot post (CMSConfig.Validate).
 func Load(path string) (*Config, error) {
 	cfg := Defaults()
 	data, err := os.ReadFile(path)
@@ -560,6 +575,7 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, err
 	}
+	cfg.Database.Postgres.TrimWords()
 	// A bad fault window degrades to a working one rather than killing the boot.
 	// See RDSConfig.Validate for why this is reported and not fatal.
 	if err := cfg.RDS.Validate(); err != nil {

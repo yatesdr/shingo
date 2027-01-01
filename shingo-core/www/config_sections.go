@@ -253,31 +253,34 @@ type databaseWire struct {
 
 var sslModes = []string{"disable", "require", "verify-ca", "verify-full"}
 
-// apply: SSL mode is one of the four libpq modes; a blank password keeps the
-// saved one, clear_password removes it.
+// apply: the typed words lose the whitespace around them, as a loaded config's
+// do. SSL mode is one of the four libpq modes; a blank password keeps the saved
+// one, clear_password removes it.
 func (w databaseWire) apply(pg *config.PostgresConfig, errs fieldErrs) {
+	typed := config.PostgresConfig{Host: w.Host, Database: w.Database, User: w.User, Password: w.Password, SSLMode: w.SSLMode}
+	typed.TrimWords()
 	port := portNumber(w.Port, "pg_port", errs)
 	open := positiveInt(w.MaxOpenConns, "pg_max_open_conns", "Open connections", errs)
 	idle := positiveInt(w.MaxIdleConns, "pg_max_idle_conns", "Idle connections", errs)
 	life := duration(w.ConnMaxLifetime, "pg_conn_max_lifetime", time.Nanosecond, errs)
 	ok := false
 	for _, m := range sslModes {
-		ok = ok || w.SSLMode == m
+		ok = ok || typed.SSLMode == m
 	}
 	if !ok {
 		errs["pg_sslmode"] = "SSL mode is one of disable, require, verify-ca or verify-full."
 	}
-	pg.Host = w.Host
+	pg.Host = typed.Host
 	pg.Port = port
-	pg.Database = w.Database
-	pg.User = w.User
+	pg.Database = typed.Database
+	pg.User = typed.User
 	switch {
 	case w.ClearPassword:
 		pg.Password = ""
-	case w.Password != "":
-		pg.Password = w.Password
+	case typed.Password != "":
+		pg.Password = typed.Password
 	}
-	pg.SSLMode = w.SSLMode
+	pg.SSLMode = typed.SSLMode
 	pg.MaxOpenConns = open
 	pg.MaxIdleConns = idle
 	pg.ConnMaxLifetime = life

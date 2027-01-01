@@ -1,8 +1,11 @@
 package store
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"shingo/protocol/testutil"
 	"shingocore/config"
@@ -56,6 +59,53 @@ func TestPgxConnConfig_ConfiguredWordsSurviveDSNParsing(t *testing.T) {
 			t.Errorf("password %q turned TLS on over sslmode=disable", word)
 		}
 	}
+}
+
+// loadedConnConfig writes pg to a config file, loads it as Core does and parses
+// what came back for pgx.
+func loadedConnConfig(t *testing.T, pg config.PostgresConfig) *pgx.ConnConfig {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "shingocore.yaml")
+	file := config.Defaults()
+	file.Database.Postgres = pg
+	testutil.MustNoErr(t, file.Save(path), "write the config file")
+	cfg, err := config.Load(path)
+	testutil.MustNoErr(t, err, "load it")
+	cc, err := pgxConnConfig(&cfg.Database.Postgres)
+	testutil.MustNoErr(t, err, "pgxConnConfig")
+	return cc
+}
+
+// TestPgxConnConfig_ALoadedWordLosesItsOuterWhitespace: the five words of
+// database.postgres, read from a config file, reach the server without the
+// whitespace around them and with the whitespace inside them. The DSN dropped
+// the outer whitespace while its values stood bare, so a file that has some
+// worked. What the DSN never dropped, a no-break space, stays.
+func TestPgxConnConfig_ALoadedWordLosesItsOuterWhitespace(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, in, want string }{
+		{"space after", "word ", "word"},
+		{"space before", " word", "word"},
+		{"space inside", "two words", "two words"},
+		{"every kind around, a space inside", " \t\n\v\f\rtwo words\r\f\v\n\t ", "two words"},
+		{"only whitespace", "  ", ""},
+		{"no-break space after", "word\u00a0", "word\u00a0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cc := loadedConnConfig(t, config.PostgresConfig{Host: "h", Port: 5432, Database: "d", User: "u", Password: tc.in, SSLMode: "disable"})
+			if cc.Password != tc.want {
+				t.Errorf("password %q reached pgx as %q, want %q", tc.in, cc.Password, tc.want)
+			}
+		})
+	}
+	t.Run("the other four words", func(t *testing.T) {
+		t.Parallel()
+		cc := loadedConnConfig(t, config.PostgresConfig{Host: " h.test ", Port: 5432, Database: " my db ", User: " u ", Password: "p", SSLMode: " disable "})
+		if cc.Host != "h.test" || cc.Database != "my db" || cc.User != "u" || cc.TLSConfig != nil {
+			t.Errorf("host %q, database %q, user %q, TLS on %v; want h.test, my db, u and TLS off", cc.Host, cc.Database, cc.User, cc.TLSConfig != nil)
+		}
+	})
 }
 
 // TestPgxConnConfig_TimeoutsSurviveDSNParsing is the untagged half of

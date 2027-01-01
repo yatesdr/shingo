@@ -409,6 +409,31 @@ func TestPinConfig_Database(t *testing.T) {
 			wantYAML: map[string]string{"database.postgres.password": "old-pg-secret"},
 		},
 		{
+			// The whitespace around a typed word is not the word's; what is
+			// inside it is.
+			name: "OuterWhitespaceDropped",
+			body: with(full, "host", " db-new.test ", "database", "newdb ", "user", "\tnewuser",
+				"password", " new pg secret ", "sslmode", "require "),
+			wantStatus: http.StatusOK, wantCalls: prepared, wantWritten: true, wantApplied: saved, wantRestart: restart,
+			wantCfg: func(t *testing.T, c *config.Config) {
+				pinEq(t, "password", c.Database.Postgres.Password, "new pg secret")
+			},
+			wantYAML: map[string]string{
+				"database.postgres.host":     "db-new.test",
+				"database.postgres.database": "newdb",
+				"database.postgres.user":     "newuser",
+				"database.postgres.password": "new pg secret",
+				"database.postgres.sslmode":  "require",
+			},
+		},
+		{
+			// A password of nothing but whitespace is blank, and blank keeps
+			// the saved one.
+			name: "WhitespacePasswordKeeps", body: with(full, "password", "  "),
+			wantStatus: http.StatusOK, wantCalls: prepared, wantWritten: true, wantApplied: saved, wantRestart: restart,
+			wantYAML: map[string]string{"database.postgres.password": "old-pg-secret"},
+		},
+		{
 			// The Remove control clears a saved secret.
 			name: "RemoveClearsPassword", body: with(full, "password", "", "clear_password", true),
 			wantStatus: http.StatusOK, wantCalls: prepared, wantWritten: true, wantApplied: saved, wantRestart: restart,
@@ -476,6 +501,39 @@ func TestPinConfig_Database(t *testing.T) {
 		},
 	}
 	runConfigSaveCases(t, cases)
+}
+
+// TestConfigSave_ALoadedPasswordLosesItsOuterSpace: Core booted from a file
+// whose password ends in a space writes it without the space at the next save,
+// of the database section or of any other.
+func TestConfigSave_ALoadedPasswordLosesItsOuterSpace(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+	}{
+		{"database section, password left blank", sect("database", "host", "db-old.test", "port", 5432, "database", "olddb", "user", "olduser",
+			"password", "", "sslmode", "disable", "max_open_conns", 10, "max_idle_conns", 5, "conn_max_lifetime", "30m0s")},
+		{"another section", sect("fire_alarm", "enabled", true)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "shingocore.yaml")
+			file := pinBaselineConfig()
+			file.Database.Postgres.Password = "old pg secret "
+			testutil.MustNoErr(t, file.Save(path), "write the config file")
+			cfg, err := config.Load(path)
+			testutil.MustNoErr(t, err, "load it")
+
+			h, eng := newConfigPinHandlers(t, cfg)
+			if rec := pinPut(t, h.apiConfigSave, "/api/config", tc.body); rec.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+			}
+			if got := pinYAML(t, eng.path, "database.postgres.password"); got != "old pg secret" {
+				t.Errorf("the save wrote the password %q, want %q", got, "old pg secret")
+			}
+		})
+	}
 }
 
 // The save fails after the ping: 500, nothing else ran (there is no

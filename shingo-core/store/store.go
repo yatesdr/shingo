@@ -75,7 +75,9 @@ const (
 
 // dsn is the connection string pgx parses, as libpq reads one: bare, a value
 // loses its backslashes, ends at a space, and when empty is the next key's
-// text. So every configured word is quoted.
+// text. So every configured word is quoted, and reaches the server as the
+// config holds it: config.Load and the Config page have dropped the whitespace
+// around it (PostgresConfig.TrimWords).
 // PIN: TestPgxConnConfig_ConfiguredWordsSurviveDSNParsing
 func dsn(cfg *config.PostgresConfig) string {
 	return fmt.Sprintf("host=%s port=%d dbname=%s user=%s password=%s sslmode=%s connect_timeout=%d statement_timeout=%d lock_timeout=%d idle_in_transaction_session_timeout=%d",
